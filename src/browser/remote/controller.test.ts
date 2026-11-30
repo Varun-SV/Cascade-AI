@@ -5031,9 +5031,14 @@ describe('page views and refs', () => {
     const locate = extra['locator'] as (s: string) => Record<string, unknown>;
     let waited = 0;
     let clicked = false;
+    let trials = 0;
     extra['locator'] = (selector: string) => ({ ...locate(selector),
       async click(opts: { trial?: boolean; timeout?: number }) {
-        if (opts.trial && (opts.timeout ?? Infinity) > 500) return;
+        // The first trial is the check against the view; the second is the
+        // wait just before sending. Told apart by order, not by its timeout:
+        // the send wait grows with the measured link time, which is not 0 ms
+        // on a busy machine even against this stub.
+        if (opts.trial && trials++ === 0) return;
         if (!opts.trial) { clicked = true; return; }
         waited = opts.timeout ?? Infinity;
         const err = new Error(`elementHandle.click: Timeout ${waited}ms exceeded.`);
@@ -5044,7 +5049,10 @@ describe('page views and refs', () => {
     const out = await c.controller({ kind: 'click', ref: 'e5', timeoutMs: 30_000 }, ctx('run', 'w1'));
     expect(out.ok).toBe(false);
     expect(out.detail).toContain('stopped being ready to use after it was checked, so it was not used');
-    expect(waited).toBeLessThanOrEqual(500);
+    // A moment (500 ms plus a few exchanges with the page), never the 30 s the
+    // action allowed.
+    expect(waited).toBeGreaterThan(0);
+    expect(waited).toBeLessThan(2_000);
     expect(clicked).toBe(false);
   });
 
