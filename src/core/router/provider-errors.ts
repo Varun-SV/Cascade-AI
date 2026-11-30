@@ -32,6 +32,7 @@ export type ProviderErrorKind =
   | 'context_length'     // prompt too big — per-task (a smaller subtask may fit)
   | 'content_filter'     // safety refusal — per-task
   | 'network'            // transport blip — transient, per-task
+  | 'plan_blocked'       // ChatGPT plan limit/eligibility — systemic, and NEVER failed over: another provider would bill the user
   | 'unknown';
 
 /** Kinds that will hit every worker on this model, not just the one that failed. */
@@ -40,6 +41,7 @@ const SYSTEMIC: ReadonlySet<ProviderErrorKind> = new Set<ProviderErrorKind>([
   'quota_exhausted',
   'auth',
   'model_unavailable',
+  'plan_blocked',
 ]);
 
 export function isSystemicKind(kind: ProviderErrorKind): boolean {
@@ -50,6 +52,8 @@ export interface ClassifiedError {
   kind: ProviderErrorKind;
   /** True when every other worker on this model is expected to fail the same way. */
   systemic: boolean;
+  /** The provider's own error code, when it gave one (ChatGPT plan errors carry it). */
+  code?: string;
   /** HTTP status, when the provider gave us one. */
   status?: number;
   /** The provider's own message, trimmed — never invented or paraphrased. */
@@ -192,9 +196,26 @@ function hasRetryField(err: unknown): boolean {
   return false;
 }
 
+/** ChatGPT plan errors name themselves; their wording must not be guessed at. */
+function planCodeOf(err: unknown): string | undefined {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && code.startsWith('subscription_sharing_') ? code : undefined;
+}
+
 export function classifyProviderError(err: unknown): ClassifiedError {
   const raw = messageOf(err).trim();
   const status = statusOf(err);
+  const planCode = planCodeOf(err);
+  if (planCode) {
+    // A spent plan limit or an ineligible plan stops the request: the router
+    // must not carry the call to another provider, which would bill the user
+    // there instead (see CascadeRouter.generateCall).
+    const kind: ProviderErrorKind =
+      planCode === 'subscription_sharing_usage_limit_exceeded' || planCode === 'subscription_sharing_user_not_eligible' ? 'plan_blocked'
+      : planCode === 'subscription_sharing_invalid_user' ? 'auth'
+      : 'unknown';
+    return { kind, systemic: isSystemicKind(kind), status, code: planCode, raw };
+  }
   // The retry hint is folded into the haystack so one predicate covers both
   // the text and the field forms.
   const m = raw.toLowerCase() + (hasRetryField(err) ? ' retry-after' : '');
@@ -261,6 +282,8 @@ export function enrichProviderError(err: unknown, c: ClassifiedError, modelId?: 
   if (typeof c.status === 'number') {
     (enriched as Error & { status?: number }).status = c.status;
   }
+  // The plan's own code survives the wrap, so the next classification does not re-guess from text.
+  if (c.code) (enriched as Error & { code?: string }).code = c.code;
   return enriched;
 }
 
@@ -274,6 +297,8 @@ export function enrichProviderError(err: unknown, c: ClassifiedError, modelId?: 
 export function describeProviderError(c: ClassifiedError, modelId?: string): string {
   const on = modelId ? ` on ${modelId}` : '';
   const detail = c.raw ? ` Provider said: ${c.raw}` : '';
+  // The ChatGPT plan's own message already says what to do and where.
+  if (c.code && c.raw) return c.raw;
 
   switch (c.kind) {
     case 'rate_limit':

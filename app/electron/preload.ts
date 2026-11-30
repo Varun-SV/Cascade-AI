@@ -190,6 +190,24 @@ contextBridge.exposeInMainWorld('cascade', {
     },
   },
 
+  // ChatGPT plan usage (chatgpt-ipc.ts). Accounts as emails and states only: the
+  // tokens stay in the main process.
+  chatgpt: {
+    status: () => ipcRenderer.invoke('chatgpt:status'),
+    signIn: (a?: { accountId?: string; enablePlan?: boolean }) => ipcRenderer.invoke('chatgpt:signIn', a),
+    cancel: () => ipcRenderer.invoke('chatgpt:cancel'),
+    signOut: (a?: { accountId?: string }) => ipcRenderer.invoke('chatgpt:signOut', a),
+    switch: (a: { accountId: string }) => ipcRenderer.invoke('chatgpt:switch', a),
+    dismissWelcome: () => ipcRenderer.invoke('chatgpt:dismissWelcome'),
+    manageUsage: () => ipcRenderer.invoke('chatgpt:manageUsage'),
+    // Returns the way to stop listening: several parts of the window listen, and each leaves when it unmounts.
+    onChanged: (cb: (v: unknown) => void) => {
+      const h = (_e: unknown, v: unknown): void => cb(v);
+      ipcRenderer.on('chatgpt:changed', h);
+      return () => { ipcRenderer.removeListener('chatgpt:changed', h); };
+    },
+  },
+
   // A folder on this computer as a cloud run's workspace (workspace-ipc.ts).
   workspace: {
     status: () => ipcRenderer.invoke('workspace:status'),

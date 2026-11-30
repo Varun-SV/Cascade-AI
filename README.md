@@ -199,8 +199,11 @@ Cascade is **bring your own keys**: it never resells model access.
 | Azure OpenAI | Any number of deployments, across resources |
 | OpenAI-compatible endpoints | OpenRouter, Groq, DeepSeek, xAI, Mistral, Together, Fireworks, llama.cpp, vLLM, LM Studio and more |
 | Ollama | Local models |
+| **ChatGPT plan** (CLI and desktop only) | Your paid ChatGPT plan through OpenAI's official Sign in with ChatGPT: no API key, and calls show as $0 (tokens are still counted). `cascade chatgpt signin`, or **Continue with ChatGPT** in Settings. |
 
 Models are discovered from each provider, so new releases compete in routing without a Cascade update.
+
+**Your ChatGPT plan (CLI and desktop).** With a paid ChatGPT plan you can run eligible requests on it instead of an API key. `cascade chatgpt signin` opens your browser (OpenAI's own sign-in; Cascade registers its own client and never reads another tool's login). `cascade chatgpt status` shows the account and when its token expires, `accounts` switches between several, `signout` revokes the session, and `export` / `import` move the sign-in to a machine with no browser. The models are the ones your account offers. Plus has a five-hour limit shared with every app you use your plan in; when you reach a limit Cascade tells you and links to *Manage usage* (chatgpt.com/settings/usage), and never switches to another billing path by itself. **Not available in the web app** (hosted apps need OpenAI's commercial partner program, and the sign-in forbids tokens in browser storage). Tokens live in `~/.cascade-ai/chatgpt-accounts.json` (mode 0600), not in the keys file and not in sync.
 
 **Where keys live**
 
@@ -211,6 +214,8 @@ Models are discovered from each provider, so new releases compete in routing wit
 **Encrypted key sync.** Provider keys, web-search keys, MCP servers and preferences can follow you between web, desktop and CLI. You **push and pull by hand** with a passphrase (`cascade sync push|pull`, `/sync` in the REPL, Account sync in the web and desktop apps). The bundle is encrypted on your device (AES-256-GCM, PBKDF2-derived key). The server stores one opaque envelope and cannot read it. The web app carries provider keys and web-search settings only. Details: [docs/key-sync.md](docs/key-sync.md).
 
 ### Local models (Ollama and OpenAI-compatible endpoints)
+
+Step-by-step setup for Ollama, LM Studio, llama.cpp and vLLM is in the docs: [Local models](https://cascadeai.in/docs/local-models).
 
 ```bash
 ollama pull llama3.2:3b         # a good T3 worker
@@ -474,6 +479,8 @@ print(reply.cascade)   # which tier and model served it, its cost, and the all-T
 - Any other model name returns `404 model_not_found`. Unsupported parameters (`n > 1`, `logprobs`, `tools`, `response_format` and others) are **rejected**, not silently ignored. `temperature` and `max_tokens` are honoured.
 - **Provider keys:** on a **single-account** instance (a self-host) the endpoint uses the provider keys in your `.env`. Once a second account exists this stops, so the operator's key never pays for others. Any instance can take keys per request with `extra_body={"providers": [...]}`.
 - `/v1` is for server-side clients: browser-side SDKs are deliberately not served. Tools, function calling and image inputs are not part of v1.
+
+Setting up AnythingLLM, Open WebUI, LibreChat or an SDK? See [Use Cascade from other apps](https://cascadeai.in/docs/other-apps).
 
 ---
 

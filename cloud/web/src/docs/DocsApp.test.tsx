@@ -43,13 +43,14 @@ describe('routing', () => {
     expect(screen.getByTestId('docs-home')).toBeInTheDocument();
     expect(h1()).toHaveTextContent('Everything about Cascade.');
     expect(screen.queryByTestId('chat-app')).toBeNull();
-    expect(document.title).toBe('Cascade docs');
+    // Set in an effect, which runs after the page is on screen: waited for.
+    await waitFor(() => expect(document.title).toBe('Cascade docs'));
   });
 
   it('opens a topic straight from its address, as a deep link does', async () => {
     await open('/docs/workspaces');
     expect(h1()).toHaveTextContent('Workspaces');
-    expect(document.title).toBe('Workspaces · Cascade docs');
+    await waitFor(() => expect(document.title).toBe('Workspaces · Cascade docs'));
     // The page is its own: its outline lists its headings.
     expect(screen.getByRole('navigation', { name: 'On this page' })).toHaveTextContent('Tool presets');
   });

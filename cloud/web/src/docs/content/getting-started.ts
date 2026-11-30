@@ -1,4 +1,5 @@
 import type { DocPage } from './types.js';
+import { OTHER_APPS } from './other-apps.js';
 import { code, h2, h3, note, ol, p, table, tip, ul, warn } from './dsl.js';
 
 const S = 'getting-started';
@@ -86,6 +87,7 @@ export const GETTING_STARTED: DocPage[] = [
         'To use your Cascade account (synced keys, Cloud runs), sign in from Settings.',
         'Ask for something. Open the Cockpit to watch the tiers work.',
       ),
+      p('To use your paid ChatGPT plan instead of an API key, open Settings, then Providers, then **Continue with ChatGPT**. Your browser opens to approve it. The app then shows **Using ChatGPT plan** with a **Manage usage** link by the model picker, and a clear message with **Manage usage** if you reach a limit. See [ChatGPT plan](/docs/providers-and-keys#chatgpt-plan).'),
       note('The app keeps settings in tabs: Providers, Models, Budget, Connectors, Cloud runs, Workspaces, Advanced, Data, Appearance and Updates.', 'Settings'),
       h2('Cloud runs and Workspaces'),
       p('Two settings let the desktop app serve your Cascade Cloud account. Both are off until you turn them on and both use one pairing of this computer to your account:'),
@@ -126,7 +128,8 @@ cascade link            # reuse credentials from other AI tools where possible`)
       ),
       p('`cascade link` goes further. It lists the credentials it finds on the machine and adopts the usable ones: also `GEMINI_API_KEY`, and the keys of OpenAI-compatible services, each together with its endpoint: `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY` and `FIREWORKS_API_KEY`. For example `cascade link groq`.'),
       p('Inside the REPL, `/settings` opens a panel for keys and everything else ([the settings panel](/docs/settings-panel)), and `/model` picks a provider and model for a tier.'),
-      warn('Subscription logins from other tools (for example a Claude Code or ChatGPT sign-in) cannot be used as API keys. `cascade link` shows what it finds and says why such a login cannot be adopted.', 'Subscriptions are not API keys'),
+      note('Your **ChatGPT plan** can be used instead of an API key, through OpenAI\'s official Sign in with ChatGPT: run `cascade chatgpt signin` (CLI and desktop app only, on a paid plan). See [Providers and API keys](/docs/providers-and-keys#chatgpt-plan).', 'Use your ChatGPT plan'),
+      warn('Other subscription logins (for example a Claude Code or Codex CLI sign-in) belong to the tool that issued them and cannot be adopted as API keys. `cascade link` shows what it finds and says why such a login cannot be adopted.', 'Other subscriptions are not API keys'),
       h2('Running a prompt'),
       code(`cascade                          # interactive
 cascade run "summarise this repo" # one prompt, then exit
@@ -196,6 +199,7 @@ await cascade.close();`, 'ts'),
     summary: 'Point an OpenAI SDK at a Cascade server and get an orchestrated run back.',
     blocks: [
       p('A Cascade server speaks enough of the OpenAI API for existing clients to use it. Set the client\'s `base_url` to your server\'s `/v1` and use a Cascade access token as the API key. `POST /v1/chat/completions` and `GET /v1/models` work, streaming and not.'),
+      p('Setting up AnythingLLM, Open WebUI, LibreChat or an SDK? See [Use Cascade from other apps](/docs/other-apps).'),
       code(`from openai import OpenAI
 
 client = OpenAI(api_key=CASCADE_ACCESS_TOKEN, base_url="https://cascadeai.in/v1")
@@ -239,4 +243,5 @@ print(reply.cascade)   # the tier and model that served it, its cost, and the al
       p('Errors use OpenAI\'s envelope (`error.message`, `error.type`, `error.code`), so an SDK raises its usual exceptions. If a streamed answer ever ends up different from the final answer, the stream ends with an error chunk (`stream_reconciliation_failed`) instead of a clean stop. Retry without `stream` to get the authoritative reply.'),
     ],
   },
+  OTHER_APPS,
 ];
