@@ -67,7 +67,7 @@ cascade doctor`),
     ol(
       'In LM Studio, download a model and load it.',
       'Start the local server from LM Studio\'s Developer tab, or with `lms server start` if you have the `lms` command line tool installed.',
-      'The server\'s address is shown there. The default Cascade checks is `http://localhost:1234`, and the API base is that address plus `/v1`.',
+      'The server\'s address is shown there. LM Studio\'s default is port 1234, so the API base is usually `http://localhost:1234/v1`, the address LM Studio\'s own OpenAI-compatibility docs use.',
       'Add it to Cascade as an OpenAI-compatible endpoint with that `/v1` address. The key can stay empty.',
       'Pin the model to a tier, using the model name that `/model` lists.',
     ),
