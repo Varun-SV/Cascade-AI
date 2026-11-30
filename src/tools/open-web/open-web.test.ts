@@ -480,8 +480,71 @@ describe('web_fetch', () => {
   });
 
   it('says plainly what it could not read', async () => {
-    const tool = new WebFetchTool({ fetchPage: async () => reply('%PDF', { type: 'application/pdf' }), state: new OpenWebState() });
-    expect(await tool.execute({ url: 'https://x.example/a.pdf' }, {} as never)).toBe("Can't read https://x.example/a.pdf as text: it is application/pdf, not a page of text.");
+    const tool = new WebFetchTool({ fetchPage: async () => reply('\x00\x01binary', { type: 'application/zip' }), state: new OpenWebState() });
+    expect(await tool.execute({ url: 'https://x.example/a.zip' }, {} as never)).toBe("Can't read https://x.example/a.zip as text: it is application/zip, not a page of text.");
+    // A .pdf name is not enough: the bytes must be a PDF.
+    const fake = new WebFetchTool({ fetchPage: async () => reply('not a pdf', { type: 'application/octet-stream' }), state: new OpenWebState() });
+    expect(await fake.execute({ url: 'https://x.example/a.pdf' }, {} as never)).toBe("Can't read https://x.example/a.pdf as text: it is application/octet-stream, not a page of text.");
+    const liar = new WebFetchTool({ fetchPage: async () => reply('%PDF', { type: 'application/pdf' }), state: new OpenWebState() });
+    expect(await liar.execute({ url: 'https://x.example/a.pdf' }, {} as never)).toContain("Can't read https://x.example/a.pdf as text: it says it is a PDF");
+  });
+
+  describe('PDFs', () => {
+    async function makePdf(pages: Array<string | null>): Promise<Buffer> {
+      const { default: PDFDocument } = await import('pdfkit');
+      const doc = new PDFDocument();
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      const done = new Promise<Buffer>((r) => doc.on('end', () => r(Buffer.concat(chunks))));
+      pages.forEach((t, i) => {
+        if (i > 0) doc.addPage();
+        if (t) doc.fontSize(14).text(t, 72, 72);
+        else doc.rect(100, 100, 200, 200).fill('#888');
+      });
+      doc.end();
+      return done;
+    }
+    const pdfReply = (body: Buffer, init: { type?: string; url?: string } = {}): Response => {
+      const resp = new Response(new Uint8Array(body), { status: 200, headers: { 'content-type': init.type ?? 'application/pdf' } });
+      if (init.url) Object.defineProperty(resp, 'url', { value: init.url });
+      return resp;
+    };
+
+    it('reads a PDF served as application/pdf, with page markers', async () => {
+      const pdf = await makePdf(['The saffron report begins here.', 'Page two mentions lemon.']);
+      const tool = new WebFetchTool({ fetchPage: async (url) => pdfReply(pdf, { url }), state: new OpenWebState() });
+      const out = await tool.execute({ url: 'https://paper.example/report.pdf' }, {} as never);
+      expect(out).toContain('--- page 1 ---');
+      expect(out).toContain('The saffron report begins here.');
+      expect(out).toContain('--- page 2 ---');
+      expect(out).toContain('Page two mentions lemon.');
+      expect(out).toContain('Content-Type: application/pdf');
+    });
+
+    it('reads a .pdf address served as a generic binary when the bytes are a PDF', async () => {
+      const pdf = await makePdf(['Octet stream paper text.']);
+      const tool = new WebFetchTool({ fetchPage: async (url) => pdfReply(pdf, { type: 'application/octet-stream', url }), state: new OpenWebState() });
+      expect(await tool.execute({ url: 'https://paper.example/dl/paper.pdf' }, {} as never)).toContain('Octet stream paper text.');
+    });
+
+    it('says plainly when a PDF holds no text, as a scanned one does', async () => {
+      const pdf = await makePdf([null]);
+      const tool = new WebFetchTool({ fetchPage: async (url) => pdfReply(pdf, { url }), state: new OpenWebState() });
+      const out = await tool.execute({ url: 'https://paper.example/scan.pdf' }, {} as never);
+      expect(out).toContain("Can't read https://paper.example/scan.pdf as text: this PDF has no text in it");
+    });
+
+    it('says plainly when the PDF is damaged', async () => {
+      const tool = new WebFetchTool({ fetchPage: async (url) => pdfReply(Buffer.from('%PDF-1.4\ngarbage that is not a document'), { url }), state: new OpenWebState() });
+      expect(await tool.execute({ url: 'https://paper.example/bad.pdf' }, {} as never)).toContain('the PDF could not be read');
+    });
+
+    it('refuses a PDF past the byte cap instead of reading half of it', async () => {
+      const pdf = await makePdf(['Some text.']);
+      const page = await fetchReadable('https://paper.example/a.pdf', { fetchPage: async (url) => pdfReply(pdf, { url }), state: new OpenWebState(), maxBytes: 100_000 });
+      expect(page.text).toContain('Some text.');
+      await expect(fetchReadable('https://paper.example/b.pdf', { fetchPage: async (url) => pdfReply(pdf, { url }), state: new OpenWebState(), maxBytes: 200 })).rejects.toThrow(/larger than/);
+    });
   });
 
   it('goes through the SSRF guard by default', async () => {

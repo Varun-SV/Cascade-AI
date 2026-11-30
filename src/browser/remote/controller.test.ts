@@ -300,6 +300,48 @@ describe('the six actions reach the page', () => {
     ]);
   });
 
+  it('tells the agent a PDF is a PDF, and to read it with web_fetch', async () => {
+    const { provider } = fakeProvider();
+    const c = new RemoteBrowserController({ provider });
+    const spy = vi.spyOn(page, 'goto').mockImplementation(async function (this: typeof page, u: string) {
+      this.calls.push(`goto:${u}`);
+      this.currentUrl = u;
+      return { headers: () => ({ 'content-type': 'application/pdf' }) } as never;
+    });
+    try {
+      const out = await c.controller({ kind: 'navigate', url: 'https://paper.test/download?id=7' }, ctx('run', 'w1'));
+      expect(out.ok).toBe(true);
+      expect(out.detail).toBe("This is a PDF. The browser shows it to the user, but its text can't be read through the page; use web_fetch on the same address to read it.");
+      expect(out.url).toBe('https://paper.test/download?id=7');
+    } finally { spy.mockRestore(); }
+  });
+
+  it('answers a .pdf address whose navigation detached or became a download with the same guidance, not the raw error', async () => {
+    const { provider } = fakeProvider();
+    const c = new RemoteBrowserController({ provider });
+    for (const message of ['page.goto: Frame has been detached.', 'page.goto: Download is starting']) {
+      const spy = vi.spyOn(page, 'goto').mockRejectedValue(new Error(message));
+      try {
+        const out = await c.controller({ kind: 'navigate', url: 'https://paper.test/papers/a.PDF' }, ctx('run', 'w1'));
+        expect(out.ok).toBe(false);
+        expect(out.detail).toContain('This is a PDF.');
+        expect(out.detail).toContain('use web_fetch on the same address');
+        expect(out.detail).not.toMatch(/detached|Download is starting/);
+      } finally { spy.mockRestore(); }
+    }
+  });
+
+  it('leaves a detached frame on a page that is not a .pdf address as the error it is', async () => {
+    const { provider } = fakeProvider();
+    const c = new RemoteBrowserController({ provider });
+    const spy = vi.spyOn(page, 'goto').mockRejectedValue(new Error('page.goto: Frame has been detached.'));
+    try {
+      const out = await c.controller({ kind: 'navigate', url: 'https://site.test/page' }, ctx('run', 'w1'));
+      expect(out.ok).toBe(false);
+      expect(out.detail ?? '').not.toContain('This is a PDF');
+    } finally { spy.mockRestore(); }
+  });
+
   it('presses to the focused element when no selector is given', async () => {
     // "Press Escape" usually means the page, not a particular field.
     const { provider } = fakeProvider();

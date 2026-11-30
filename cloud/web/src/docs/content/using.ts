@@ -143,6 +143,7 @@ export const USING: DocPage[] = [
         '**Open web**, which needs no key. It asks several free sources at once (DuckDuckGo, Marginalia and Wikipedia, plus Stack Overflow, GitHub, Hacker News, arXiv, npm and PyPI when the query is theirs) and merges the results.',
       ),
       p('Open web is always the fallback, and is what runs when you have configured nothing. When a run reads results, it opens the top ones and returns the passages that answer the question along with them, whichever backend found them.'),
+      p('The fetch tool reads web pages, plain text and JSON, and **PDFs** (papers and reports) as text, with a marker before each page. A scanned PDF with no text layer cannot be read.'),
       h2('Where to set a backend'),
       ul(
         '**Web:** **Settings**, **API keys**, then the web search section. Choose Brave, Tavily or SearXNG. Like provider keys, it is held in your browser and sent with a run.',
