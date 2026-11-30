@@ -360,7 +360,7 @@ async function fromCodex(home: string): Promise<DiscoveredCredential[]> {
       kind: 'oauth',
       secret: accessToken,
       directlyUsable: false,
-      warning: `${TOS_WARNING} This ChatGPT token is not accepted by the standard OpenAI API.`,
+      warning: `${TOS_WARNING} This ChatGPT token is not accepted by the standard OpenAI API. To use your ChatGPT plan in Cascade, sign in with \`cascade chatgpt signin\` instead.`,
       sourcePath: file,
     }];
   }
