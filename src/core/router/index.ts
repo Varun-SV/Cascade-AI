@@ -1663,6 +1663,14 @@ export class CascadeRouter extends EventEmitter {
       // terms and our own rule forbid, even for a pinned plan model. Nothing is
       // recorded either: a verdict would pull the plan from Auto for the run.
       if (classified.kind === 'plan_blocked') throw err;
+      // Nor is any other failure of the plan carried to another provider: a
+      // sign-in the route did not accept or a bare 429 is still the plan's, and
+      // the failover below would move the call (and its bill) elsewhere. It is
+      // raised as it is, for the user to act on.
+      if (model.provider === 'chatgpt'
+        && (classified.kind === 'quota_exhausted' || classified.kind === 'auth' || classified.kind === 'rate_limit' || this.isRateLimitError(errMsg))) {
+        throw err;
+      }
       // A dead key rides along with the spent wallet: same systemic class, same
       // "another provider can serve this" remedy, and the old code failed over
       // on neither — an auth failure fell straight through to `throw`.

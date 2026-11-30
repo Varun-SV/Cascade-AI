@@ -31,6 +31,7 @@ describe('ChatGPT plan errors never fail over to another provider', () => {
   for (const [code, status] of [
     ['subscription_sharing_usage_limit_exceeded', 429],
     ['subscription_sharing_user_not_eligible', 403],
+    ['subscription_sharing_invalid_user', 401],
   ] as const) {
     it(`${code}: the typed error is raised and no other provider is called`, async () => {
       const plan = vi.spyOn(ChatGptProvider.prototype, 'generateStream')
@@ -64,4 +65,21 @@ describe('ChatGPT plan errors never fail over to another provider', () => {
     }
     expect(other).not.toHaveBeenCalled();
   });
+
+  // A sign-in the route did not accept, or a bare 429 with no plan code, is
+  // still the plan's failure: carrying it to Anthropic would bill the user there.
+  for (const [label, err] of [
+    ['a direct-admission 401', Object.assign(new Error('401 {"detail":"not accepted"}'), { status: 401 })],
+    ['a bare 429', Object.assign(new Error('429 Too Many Requests'), { status: 429 })],
+  ] as const) {
+    it(`${label}: no other provider is called`, async () => {
+      vi.spyOn(ChatGptProvider.prototype, 'generateStream').mockRejectedValue(err);
+      const other = vi.spyOn(AnthropicProvider.prototype, 'generateStream').mockResolvedValue({
+        content: 'paid', usage: { inputTokens: 1, outputTokens: 1 }, finishReason: 'stop',
+      } as never);
+      const router = await pinnedRouter();
+      await expect(router.generate('T1', { messages: [{ role: 'user', content: 'hi' }], model: planModel, maxTokens: 64 })).rejects.toBeTruthy();
+      expect(other).not.toHaveBeenCalled();
+    });
+  }
 });
