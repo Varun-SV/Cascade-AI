@@ -796,8 +796,8 @@ describe('the page the user moved to during a takeover is the page the agent has
     expect(methodsOut(s.out)).toEqual([]);
     const before = s.tab.methods.length;
     s.lease.handBack();
-    await settle();
-    expect(s.tab.methods.slice(before)).toEqual(['Page.getFrameTree', 'Runtime.disable', 'Runtime.enable']);
+    // Three exchanges over real sockets: waited for, not given a fixed 50 ms.
+    await vi.waitFor(() => expect(s.tab.methods.slice(before)).toEqual(['Page.getFrameTree', 'Runtime.disable', 'Runtime.enable']));
     await s.done();
   });
 
@@ -809,8 +809,8 @@ describe('the page the user moved to during a takeover is the page the agent has
     expect(methodsOut(s.out)).toEqual([]);
     const before = s.tab.methods.length;
     s.lease.handBack();
-    await settle();
-    expect(s.tab.methods.slice(before)).toEqual(['Page.getFrameTree', 'Runtime.disable', 'Runtime.enable']);
+    // Three exchanges over real sockets: waited for, not given a fixed 50 ms.
+    await vi.waitFor(() => expect(s.tab.methods.slice(before)).toEqual(['Page.getFrameTree', 'Runtime.disable', 'Runtime.enable']));
     await s.done();
   });
 
