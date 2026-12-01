@@ -2867,6 +2867,14 @@ describe('reliability round 2: what a worker must deliver, and what it is told',
       .toEqual(['node.md']);
   });
 
+  it('a path the prose names still counts for the privacy decision, though only declared files are deliverables (Codex on #403)', () => {
+    const worker = new T3Worker(makeRouter(async () => makeResult('ok')), makeToolRegistry(), 't2');
+    const targets = (worker as unknown as { privacyTargets: (x: T2ToT3Assignment) => string[] }).privacyTargets(
+      makeAssignment({ description: 'Summarise secret/plan.md into the report', expectedOutput: 'report.md', files: ['report.md'] }));
+    expect(targets).toContain('secret/plan.md');
+    expect(targets).toContain('report.md');
+  });
+
   it('a worker in a folder with no repository is told git needs one first, and may make one', async () => {
     const { insideGitRepo } = await import('./t3-worker.js');
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-norepo-'));

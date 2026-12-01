@@ -2046,7 +2046,11 @@ export class T3Worker extends BaseTier {
     // Every file it declares, with an extension or not (`Dockerfile`,
     // `secrets/token`) — not only those artifact checks would verify.
     const declared = (assignment.files ?? []).map((f) => f.trim()).filter(Boolean);
-    return [...new Set([...declared, ...this.extractArtifactPaths(assignment), ...named.map((m) => m.trim())])];
+    // Every path the prose names, inputs too, whatever the deliverables are: a
+    // local-only file in the description keeps the first request private
+    // (Codex on #403: deliverables alone dropped `secret/plan.md`).
+    const prose = `${assignment.description}\n${assignment.expectedOutput}`.match(new RegExp(ARTIFACT_FILE_RE.source, 'gi')) ?? [];
+    return [...new Set([...declared, ...this.extractArtifactPaths(assignment), ...prose.map((m) => m.trim()), ...named.map((m) => m.trim())])];
   }
 
   private extractArtifactPaths(assignment: T2ToT3Assignment): string[] {
