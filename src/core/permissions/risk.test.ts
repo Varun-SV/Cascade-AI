@@ -338,6 +338,27 @@ describe('PermissionEscalator in auto mode with checkpoints', () => {
     expect(asked).toBe(0);
   });
 
+  it.skipIf(process.platform === 'win32')('a new file made through a symlink to a folder outside the project is checked, and asks (Codex on #396)', async () => {
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-outside-'));
+    fs.mkdirSync(root, { recursive: true });
+    const link = path.join(root, 'linked-dir');
+    fs.rmSync(link, { recursive: true, force: true });
+    fs.symlinkSync(outsideDir, link, 'dir');
+    try {
+      const e = new PermissionEscalator(1000, true, false, true);
+      // As Checkpoints.covers answers for a file that lands outside the project.
+      e.setCheckpointCoverage(async (paths) => paths.every((p) => !p.startsWith(link)));
+      const asked: PermissionRequest[] = [];
+      e.on('permission:user-required', (r: PermissionRequest) => { asked.push(r); e.resolveUserDecision(r.id, false); });
+      expect((await e.requestPermission(req('shell', { command: 'echo x > linked-dir/new.txt' }))).approved).toBe(false);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]!.risk).toMatchObject({ level: 'risky', category: 'unrecorded' });
+    } finally {
+      fs.rmSync(link, { force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
   it('an untrusted tool, or one only the person may answer, still asks', async () => {
     const e = new PermissionEscalator(1000, true, false, true);
     let asked = 0;

@@ -1,0 +1,106 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.1.0",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Varun SV",
+    "email": "varunsv@therevprogamers.com",
+    "phone": "",
+    "description": "Independent developer. I build and maintain Cascade AI in my own time as a hobby open-source project.",
+    "webpageUrl": {
+      "url": "https://github.com/Varun-SV"
+    }
+  },
+  "projects": [
+    {
+      "guid": "cascade-ai",
+      "name": "Cascade AI",
+      "description": "Cascade AI is an open-source, bring-your-own-key orchestrator for large language models. One prompt is split across a three-tier team of agents (T1 plans, T2 manages, T3 works) that use tools such as shell, files, git, web search and documents, and every run shows which model did each step and what it cost. It works with hosted providers and with local models through Ollama or any OpenAI-compatible server, and ships as a CLI, an SDK, a desktop app and a self-hostable web app. It is in early access: the orchestration controller is being reworked, and benchmarks will be published after that.",
+      "webpageUrl": {
+        "url": "https://github.com/Varun-SV/Cascade-AI"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/Varun-SV/Cascade-AI"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "artificial-intelligence",
+        "developer-tools",
+        "machine-learning",
+        "productivity"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/Varun-SV",
+        "description": "GitHub Sponsors."
+      },
+      {
+        "guid": "buymeacoffee",
+        "type": "payment-provider",
+        "address": "https://buymeacoffee.com/varunsv",
+        "description": "One-time support via Buy Me a Coffee"
+      }
+    ],
+    "plans": [
+      {
+        "guid": "infrastructure",
+        "status": "active",
+        "name": "Infrastructure",
+        "description": "Hosting for the demo and docs site, CI minutes, and the domain.",
+        "amount": 50,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors",
+          "buymeacoffee"
+        ]
+      },
+      {
+        "guid": "model-testing",
+        "status": "active",
+        "name": "Model testing credits",
+        "description": "API credits to test Cascade against OpenAI, Anthropic, Gemini and other providers, which is how reliability bugs are found and fixed.",
+        "amount": 100,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors",
+          "buymeacoffee"
+        ]
+      },
+      {
+        "guid": "maintainer-time",
+        "status": "active",
+        "name": "Maintainer time",
+        "description": "Part-time maintainer work on reliability, bug fixes, reviews and documentation.",
+        "amount": 12000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": [
+          "github-sponsors"
+        ]
+      },
+      {
+        "guid": "one-time-support",
+        "status": "active",
+        "name": "One-time support",
+        "description": "General support for the project, any amount. (An amount of 0 means any amount.)",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "buymeacoffee"
+        ]
+      }
+    ],
+    "history": []
+  }
+}

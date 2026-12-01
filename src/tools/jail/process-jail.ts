@@ -164,8 +164,9 @@ export interface Launch {
   /**
    * To call once the command has ended, whatever its outcome: for a
    * local-only caller, marks what it changed in the workspace local-only.
+   * `ran` false: the command failed to run, and gave no result to put a note in.
    */
-  done?: () => Promise<string | void>;
+  done?: (ran?: boolean) => Promise<string | void>;
 }
 
 /** Where a local-only caller's command may write: nowhere but these. */
@@ -280,7 +281,12 @@ export class ProcessJail {
   private prepareUnsandboxed(file: string, args: string[], opts: PrepareOptions, env: NodeJS.ProcessEnv): Prepared {
     if (this.policy.hasPrivacyPolicies?.()) return { ok: false, reason: noJailReason() };
     const text = opts.text ?? [file, ...args].join(' ');
-    const named = namedProtectedPath(text, opts.cwd, this.policy);
+    // The credential files the environment points to (GOOGLE_APPLICATION_CREDENTIALS…),
+    // wherever they are: the jail hides them, so no command here may name them either.
+    const named = namedProtectedPath(text, opts.cwd, {
+      ...this.policy,
+      hiddenSecrets: () => [...(this.policy.hiddenSecrets?.() ?? []), ...credentialFiles(process.env, opts.cwd)],
+    });
     if (named) {
       return { ok: false, reason: `The command names ${named}, which no command may read, and this computer has no sandbox to keep it from doing so, so it was not run. Name only the files the task needs; ${COMMANDS_SETTING} says how commands run here.` };
     }
@@ -291,8 +297,10 @@ export class ProcessJail {
       ok: true,
       launch: {
         file, args, env, cwd: opts.cwd, jail: null, unsandboxed: true,
-        // The notice is taken when the command has run, so one that never started does not use it up.
-        done: async () => [restorePolicy(), (this.policy.notice ?? takeUnsandboxedNotice)()].filter(Boolean).join('\n\n') || undefined,
+        // The notice is taken only when the command has run and its result will
+        // carry it (the CLI shows a result's [note]), so one that never started,
+        // or failed with no result, does not use it up.
+        done: async (ran = true) => [restorePolicy(), ran ? (this.policy.notice ?? takeUnsandboxedNotice)() : null].filter(Boolean).join('\n\n') || undefined,
       },
     };
   }

@@ -279,10 +279,18 @@ export class LiveDataProvider {
       const reconciled = reconcilePrice(m, p);
       if (reconciled.disagreement) this.recordDisagreement(reconciled.disagreement);
       if (!reconciled.accepted) return m;
+      // The stamped cached rate was set against the old input rate: kept as is,
+      // a cheaper live input made cached input cost more than uncached. Scale it
+      // with the input; with no old rate to scale from, drop it.
+      const { cachedInputCostPer1kTokens: cached, ...rest } = m;
+      const scaled = cached !== undefined && m.inputCostPer1kTokens > 0
+        ? cached * (reconciled.input / m.inputCostPer1kTokens)
+        : undefined;
       return {
-        ...m,
+        ...rest,
         inputCostPer1kTokens: reconciled.input,
         outputCostPer1kTokens: reconciled.output,
+        ...(scaled !== undefined ? { cachedInputCostPer1kTokens: scaled } : {}),
         pricingUnknown: false,
       };
     });

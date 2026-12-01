@@ -6,9 +6,9 @@ import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { assessRisk } from '../permissions/risk.js';
+import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type {
   ConversationMessage,
@@ -425,6 +425,11 @@ function fileStamp(p: string): string | null {
     const st = statSync(p);
     return st.isFile() ? `${st.size}:${st.mtimeMs}` : null;
   } catch { return null; }
+}
+
+/** Whether a regular file is there now (not a folder, and not a link to one). */
+function isPlainFile(p: string): boolean {
+  try { return lstatSync(p).isFile(); } catch { return false; }
 }
 
 export class T3Worker extends BaseTier {
@@ -1389,11 +1394,16 @@ export class T3Worker extends BaseTier {
     const authors = this.toolRegistry.getTool?.(tc.name)?.remote ? undefined : this.router.getRunMemory?.(this.artifactRoot());
     if (risk.category === 'delete' && risk.deletes?.length && authors) {
       const rel = (p: string): string => path.relative(this.artifactRoot(), p).split(path.sep).join('/') || p;
-      const theirs = risk.deletes.filter((p) => authors.otherWriters(this.id, p).length);
+      // A folder holding a file another worker wrote is theirs too: `rm -r dir` takes it.
+      const theirs = risk.deletes.filter((p) => authors.otherWriters(this.id, p).length || authors.otherWritersUnder(this.id, p).length);
       if (theirs.length) {
         return `Tool ${tc.name} was not run: ${theirs.map(rel).join(', ')} ${theirs.length === 1 ? 'was' : 'were'} written in this run by another worker, and is theirs to change. Leave it; if it is wrong, tell them with peer_message.`;
       }
-      if (risk.deletes.every((p) => authors.madeBy(this.id, p))) {
+      // Only when `deletes` is all the call removes (a compound command names
+      // just its first risky part), and only plain files: a folder may hold
+      // files this run's board never saw.
+      const whole = tc.name === 'file_delete' || (tc.name === 'shell' && singleDelete(String(tc.input['command'] ?? '')));
+      if (whole && risk.deletes.every((p) => isPlainFile(p) && authors.madeBy(this.id, p))) {
         risk = { level: 'recoverable', reason: `removes ${risk.deletes.map(rel).join(', ')}, which this subtask made in this run` };
       }
     }

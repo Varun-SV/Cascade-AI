@@ -131,15 +131,26 @@ export function toolNote(tool: string, input: Record<string, unknown>, output: s
       return oldText || newText ? `+${lines(newText)} −${lines(oldText)}` : undefined;
     }
     case 'shell': case 'run_code': {
-      const tests = testSummary(output);
-      if (tests) return tests;
-      const exit = /^Exit (\d+):/.exec(output);
-      if (exit) return `exit ${exit[1]}`;
-      if (/\[stopped after \d+s: it timed out/.test(output)) return 'timed out';
-      return undefined;
+      // A note for the person (the one-time "no sandbox" notice, a file put
+      // back): the tool's result is the only place it arrives, and the
+      // person's only view of that result is this line.
+      const said = output.lastIndexOf('\n[note] ');
+      const note = said >= 0 ? oneLine(output.slice(said + 8), 200) : undefined;
+      const summary = commandSummary(said >= 0 ? output.slice(0, said) : output);
+      return summary && note ? `${summary} · ${note}` : summary ?? note;
     }
     default: return undefined;
   }
+}
+
+/** How a command ended: its tests, its exit code, or a timeout. */
+function commandSummary(output: string): string | undefined {
+  const tests = testSummary(output);
+  if (tests) return tests;
+  const exit = /^Exit (\d+):/.exec(output);
+  if (exit) return `exit ${exit[1]}`;
+  if (/\[stopped after \d+s: it timed out/.test(output)) return 'timed out';
+  return undefined;
 }
 
 /** "12 passed", "3 failed, 9 passed" from the usual test runners' summaries. */

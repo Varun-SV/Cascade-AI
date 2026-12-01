@@ -5,7 +5,8 @@
 
 import EventEmitter from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import type { PermissionDecision, PermissionRequest } from '../../types.js';
 
 /** Tools that are inherently safe — T2 auto-approves via rules (no LLM call) */
@@ -40,6 +41,21 @@ type T1Evaluator = (req: PermissionRequest) => Promise<PermissionDecision | null
 /** The answer to a request its caller withdrew before it was decided. */
 function withdrawn(req: PermissionRequest): PermissionDecision {
   return { requestId: req.id, approved: false, decidedBy: 'USER', reasoning: 'Withdrawn: the caller stopped before it was decided' };
+}
+
+/**
+ * Whether a file not there yet would be made through a symlink: its nearest
+ * folder that is there resolves elsewhere. Such a write may land outside the
+ * project, where no checkpoint records it, so it is checked like an existing file.
+ */
+function throughLink(p: string): boolean {
+  let at = path.resolve(p);
+  while (!existsSync(at)) {
+    const up = path.dirname(at);
+    if (up === at) return false;
+    at = up;
+  }
+  try { return realpathSync(at) !== at; } catch { return true; }
 }
 
 export class PermissionEscalator extends EventEmitter {
@@ -143,10 +159,11 @@ export class PermissionEscalator extends EventEmitter {
     // overwritten with nothing to put it back. Settled first, so an earlier
     // "allow for this run" is looked up under what the call really is.
     // Only a file that is there now: a new one has nothing to lose, and asking
-    // about every build output or scratch file is what made auto mode nag.
-    const existing = req.risk?.writes?.filter((p) => existsSync(p)) ?? [];
-    if (this.autonomous && this.undoable && req.risk?.level === 'recoverable' && existing.length && this.checkpointed) {
-      const recorded = await this.checkpointed(existing).catch(() => false);
+    // about every build output or scratch file is what made auto mode nag. A new
+    // one made through a symlink is checked too: it may land outside the project.
+    const checked = req.risk?.writes?.filter((p) => existsSync(p) || throughLink(p)) ?? [];
+    if (this.autonomous && this.undoable && req.risk?.level === 'recoverable' && checked.length && this.checkpointed) {
+      const recorded = await this.checkpointed(checked).catch(() => false);
       if (signal?.aborted) return withdrawn(req);
       if (!recorded) {
         req.risk = {
