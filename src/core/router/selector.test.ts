@@ -260,3 +260,55 @@ describe('ModelSelector — selectVisionModel for a dynamically-discovered model
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
+describe('ModelSelector — Cascade Auto picks general models', () => {
+  const openai = (id: string): ModelInfo => ({ ...geminiModel(id), provider: 'openai' });
+
+  it('leaves domain variants out of the automatic candidates (a coding section went to a healthcare model)', async () => {
+    const { isSpecialistVariant } = await import('./selector.js');
+    expect(isSpecialistVariant('gpt-6.1-sol-healthcare')).toBe(true);
+    expect(isSpecialistVariant('gpt-6.2-astra-healthcare')).toBe(true);
+    expect(isSpecialistVariant('gpt-5-search-api-2025-10-14')).toBe(true);
+    expect(isSpecialistVariant('gpt-6.1-sol')).toBe(false);
+    const selector = new ModelSelector(new Set(['openai']));
+    selector.addDynamicModel(openai('gpt-6.1-sol-healthcare'));
+    selector.addDynamicModel(openai('gpt-9-general'));
+    for (const tier of ['T1', 'T2', 'T3'] as const) {
+      const ids = selector.getCandidatesForTier(tier).map((m) => m.id);
+      expect(ids, tier).not.toContain('gpt-6.1-sol-healthcare');
+      expect(ids, tier).toContain('gpt-9-general');
+    }
+  });
+
+  it('leaves out a dated snapshot when its alias is available, but keeps a lone snapshot', () => {
+    const selector = new ModelSelector(new Set(['openai']));
+    selector.addDynamicModel(openai('gpt-9-general'));
+    selector.addDynamicModel(openai('gpt-9-general-2026-03-05'));
+    selector.addDynamicModel(openai('gpt-9-other-2026-03-05'));
+    const ids = selector.getCandidatesForTier('T3').map((m) => m.id);
+    expect(ids).toContain('gpt-9-general');
+    expect(ids).not.toContain('gpt-9-general-2026-03-05');
+    expect(ids).toContain('gpt-9-other-2026-03-05');
+  });
+
+  it('keeps a snapshot whose alias is not in this tier\'s pool (Codex on #408)', async () => {
+    const { MODELS } = await import('../../constants.js');
+    const selector = new ModelSelector(new Set(['openai']));
+    const t3 = new Set(selector.getCandidatesForTier('T3').map((m) => m.id));
+    // A bundled OpenAI model that this tier does not route to.
+    const alias = Object.values(MODELS).find((m) => m.provider === 'openai' && !t3.has(m.id))!.id;
+    selector.addDynamicModel(openai(`${alias}-2026-03-05`));
+    const ids = selector.getCandidatesForTier('T3').map((m) => m.id);
+    expect(ids).not.toContain(alias);
+    expect(ids).toContain(`${alias}-2026-03-05`);
+  });
+
+  it('keeps a snapshot whose alias is listed but not usable on this account (Codex on #408)', () => {
+    const selector = new ModelSelector(new Set(['openai']));
+    // The catalog's gpt-5.4-mini is listed, but discovery confirmed only the dated snapshot.
+    selector.addDynamicModel(openai('gpt-5.4-mini-2026-03-05'));
+    selector.setValidatedModels('openai', ['gpt-5.4-mini-2026-03-05']);
+    const ids = selector.getCandidatesForTier('T3').map((m) => m.id);
+    expect(ids).not.toContain('gpt-5.4-mini');
+    expect(ids).toContain('gpt-5.4-mini-2026-03-05');
+  });
+});

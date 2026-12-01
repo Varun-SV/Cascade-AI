@@ -295,10 +295,21 @@ export class ModelSelector {
       // they are the account's own list, and compete as discovered models.
       if (this.availableProviders.has('chatgpt')) tierProviders.add('chatgpt');
       const have = new Set(candidates.map((c) => c.id));
+      const found: ModelInfo[] = [];
       for (const model of this.availableModels.values()) {
         if (have.has(model.id)) continue;
         if (!this.discovered.has(normalizeModelId(model.id))) continue;
-        if (tierProviders.has(model.provider) && this.isUsable(model)) candidates.push(model);
+        // Not a general-purpose pick: Cascade Auto routed a coding section to gpt-6.1-sol-healthcare.
+        if (isSpecialistVariant(model.id)) continue;
+        if (tierProviders.has(model.provider) && this.isUsable(model)) found.push(model);
+      }
+      // A dated snapshot steps aside only for its alias in THIS tier's pool: an alias that is
+      // listed elsewhere, or not usable here, replaces nothing (Codex on #408).
+      const inTier = new Set([...candidates, ...found].map((m) => m.id));
+      for (const model of found) {
+        const alias = model.id.replace(DATED_SNAPSHOT, '');
+        if (alias !== model.id && inTier.has(alias)) continue;
+        candidates.push(model);
       }
     }
     // Local-only tier: when the only available provider is Ollama, widen the
@@ -405,4 +416,15 @@ export class ModelSelector {
     }
     return undefined;
   }
+}
+
+/** A trailing release date: `-2026-03-05`, or `-20260305`. */
+const DATED_SNAPSHOT = /-(?:\d{4}-\d{2}-\d{2}|\d{8})$/;
+
+/**
+ * A model tuned for one domain or one job rather than general work: right when a user pins
+ * it, wrong as an automatic pick for whatever a subtask happens to be.
+ */
+export function isSpecialistVariant(id: string): boolean {
+  return /-(?:healthcare|medical|clinical|legal|finance|search-api)(?:-|$)/i.test(id);
 }
