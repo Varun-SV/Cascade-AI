@@ -2867,7 +2867,7 @@ describe('reliability round 2: what a worker must deliver, and what it is told',
       .toEqual(['node.md']);
   });
 
-  it('a worker in a folder with no repository is told not to run git there', async () => {
+  it('a worker in a folder with no repository is told git needs one first, and may make one', async () => {
     const { insideGitRepo } = await import('./t3-worker.js');
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-norepo-'));
     try {
@@ -2875,7 +2875,9 @@ describe('reliability round 2: what a worker must deliver, and what it is told',
       expect(insideGitRepo(process.cwd())).toBe(true);
       const tools = [{ name: 'shell', description: 's', inputSchema: {} }];
       const prompt = (root: string) => (new T3Worker(makeRouter(async () => makeResult('ok')), makeToolRegistry({ getToolDefinitions: () => tools, getWorkspaceRoot: () => root } as unknown as Partial<ToolRegistry>), 't2') as unknown as { buildSystemPrompt: (a: T2ToT3Assignment) => string }).buildSystemPrompt(makeAssignment());
-      expect(prompt(bare)).toMatch(/not a git repository: do not run git commands/);
+      expect(prompt(bare)).toMatch(/not a git repository yet, so git commands that need one \(status, diff, log\) fail/);
+      // Making one is allowed (Codex on #403).
+      expect(prompt(bare)).toMatch(/run `git init` first/);
       expect(prompt(process.cwd())).not.toMatch(/not a git repository/);
     } finally { fs.rmSync(bare, { recursive: true, force: true }); }
   });
