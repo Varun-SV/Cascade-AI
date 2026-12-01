@@ -888,8 +888,13 @@ export class RunMemory {
 
   /** The files this run's workers wrote that are still there, relative to the project. */
   filesWritten(): string[] {
+    // Names go into a prompt for a model that may be a cloud one: a file under
+    // privacy.paths (a local-only worker's) is left out, as changedFor leaves it
+    // out, since a file's name can say what it holds (Codex on #402).
+    const rules = this.privacy();
     return [...this.authors.keys()]
       .filter((abs) => { try { return fs.statSync(abs).isFile(); } catch { return false; } })
+      .filter((abs) => !(rules?.hasPolicies() && rules.coversFile(abs, this.root)))
       .map((abs) => path.relative(this.root, abs).split(path.sep).join('/') || abs);
   }
 
