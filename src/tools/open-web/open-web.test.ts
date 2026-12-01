@@ -395,6 +395,21 @@ describe('web_search with no keys', () => {
     });
   });
 
+  it('does not say search is working when only a narrow source answered and the web engines refused', async () => {
+    noKeys();
+    const { fetcher } = sources({
+      'html.duckduckgo.com': () => reply('', { status: 429 }),
+      'api.marginalia.nu': () => reply('', { status: 429 }),
+      'en.wikipedia.org': () => reply({ pages: [] }),
+    });
+    const tool = new WebSearchTool({}, { fetcher, state: new OpenWebState() });
+    const err = await tool.execute({ query: 'qqzz xxyy' }, {} as never).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).not.toContain('Web search is working');
+    expect((err as Error).message).toContain('The general web engines did not answer just now');
+    expect((err as Error).message).toContain('web_fetch');
+  });
+
   it('lists the merged results and the sources asked', async () => {
     noKeys();
     const { fetcher } = sources();

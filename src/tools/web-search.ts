@@ -201,6 +201,9 @@ export interface WebSearchDeps {
   state?: OpenWebState;
 }
 
+/** The engines that search the whole web; the others cover one site or kind of thing. */
+const GENERAL_ENGINES: ReadonlySet<string> = new Set(['duckduckgo', 'marginalia']);
+
 const OUTCOME_WORDS: Record<SourceOutcome['outcome'], string> = {
   answered: 'answered', empty: 'found nothing', blocked: 'turned us away', failed: 'failed', resting: 'resting after refusing', 'too slow': 'too slow',
 };
@@ -350,11 +353,17 @@ export class WebSearchTool extends BaseTool {
     // Search worked and found nothing: said so, with what to do next. A small
     // model told only "found nothing" took it for the tool being broken and
     // answered without doing the research.
-    const advice = anyBackendReachable
-      ? 'Web search is working: the sources answered but none had a match. Do not conclude that search is unavailable. '
-        + 'Try again with different or fewer words (a product\'s exact name, a site name), or read a page you know directly with web_fetch '
-        + '(the maker\'s site, a review site, a shop).'
-      : '';
+    // But only when a general web engine answered. When those refused or were limited and only a
+    // narrow source (Wikipedia, Stack Overflow) said "nothing", "search is working" was untrue, and
+    // the model kept searching the same way, every call failing.
+    const generalAnswered = open.sources.some((o) => GENERAL_ENGINES.has(o.engine) && (o.outcome === 'answered' || o.outcome === 'empty'));
+    const advice = !anyBackendReachable ? ''
+      : generalAnswered
+        ? 'Web search is working: the sources answered but none had a match. Do not conclude that search is unavailable. '
+          + 'Try again with different or fewer words (a product\'s exact name, a site name), or read a page you know directly with web_fetch '
+          + '(the maker\'s site, a review site, a shop).'
+        : 'The general web engines did not answer just now (they refuse or limit automated searches for a while), so more searches are likely to fail the same way. '
+          + 'Read the pages you need directly with web_fetch instead: the official site or its documentation, or another page you know covers it.';
     throw Object.assign(new Error([
       `Web search for "${query}" found nothing across all backends${simpler ? ` (also tried "${simpler}")` : ''}:`,
       ...errors.map((e) => `  • ${e}`),
