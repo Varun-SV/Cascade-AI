@@ -10,6 +10,7 @@ import { LiveDataProvider, normalizeModelId } from './live-data.js';
 import { isModelNotFoundError } from './index.js';
 import { benchmarkScore01, setBenchmarkLiveProvider } from './benchmarks.js';
 import { MODELS } from '../../constants.js';
+import { resolveModelPricing } from '../../utils/cost.js';
 
 const SNAPSHOT_URL_FRAGMENT = 'benchmark-data.json';
 const OPENROUTER_FRAGMENT = 'openrouter.ai';
@@ -182,6 +183,30 @@ describe('LiveDataProvider — live fetch', () => {
     const [updated] = ld.applyLivePricing([unpriced]);
     expect(updated!.pricingUnknown).toBe(false);
     expect(updated!.inputCostPer1kTokens).toBeCloseTo(0.0025, 6);
+  });
+
+  it('scales the stamped cached-input rate with a live input rate, so cached input never costs more than uncached (Codex on #397)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes(SNAPSHOT_URL_FRAGMENT)) return snapshotResponse() as unknown as Response;
+      return {
+        ok: true,
+        json: async () => ({
+          data: [{ id: 'openai/gpt-6.2-sol', pricing: { prompt: '0.00000005', completion: '0.00001' } }],
+        }),
+      } as unknown as Response;
+    }));
+    const ld = new LiveDataProvider({ cacheFile });
+    await ld.refresh(true);
+
+    // A copy, as a user's own model entry or a provider's listing makes one.
+    const copied = { ...MODELS['gpt-6.2-sol']! };
+    const [updated] = ld.applyLivePricing([copied]);
+    expect(updated!.inputCostPer1kTokens).toBeCloseTo(0.00005, 9);
+    // 0.0001 against the old 0.002 input: the same 5% of the live input.
+    expect(updated!.cachedInputCostPer1kTokens).toBeCloseTo(0.0000025, 10);
+    const rates = resolveModelPricing(updated!);
+    expect(rates.cachedInput!).toBeLessThan(rates.input);
   });
 
   it('persists a cache that a fresh provider loads as source "cache"', async () => {
