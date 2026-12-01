@@ -8,11 +8,15 @@
 
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeConsent, onConsentedSite, requestVerdict } from '../../src/browser/relay/egress-rules.js';
 import { startEgressProxy } from '../../src/browser/relay/egress-proxy.js';
 import { settlesWithin } from '../../src/browser/relay/settles.js';
-import { debuggerCdp, openRunBrowser, policeSession, ruleType, type ElectronDebugger, type RelayCore, type RunSession, type RunWindow } from './relay-device.js';
+import {
+  debuggerCdp, openRunBrowser, policeSession, removeRunPartition, ruleType, runPartitionDir, runPartitionName, sweepRunPartitions,
+  type ElectronDebugger, type RelayCore, type RunSession, type RunStorageFs, type RunWindow,
+} from './relay-device.js';
 
 const core: RelayCore = { startEgressProxy, requestVerdict, onConsentedSite, settlesWithin } as unknown as RelayCore;
 const closers: (() => unknown)[] = [];
@@ -33,6 +37,7 @@ function fakeSession(fetchVia?: (url: string, proxyPort: number) => Promise<void
     setPermissionCheckHandler: (h) => { check = h; },
     on: (_e, fn) => downloads.on('will-download', fn),
     clearStorageData: vi.fn(async () => {}),
+    clearCache: vi.fn(async () => {}),
   };
   const request = (url: string, resourceType: string) => new Promise<boolean>((r) => before!({ url, resourceType }, (res) => r(!res.cancel)));
   const download = (url: string) => {
@@ -156,7 +161,7 @@ describe("a run's window", () => {
     expect(s.session.clearStorageData).toHaveBeenCalled();
   });
 
-  it('opens on a fresh in-memory session once the proxy is proven, blank, with pop-ups and UDP off', async () => {
+  it('opens on a fresh persistent session once the proxy is proven, blank, with pop-ups and UDP off', async () => {
     const s = fakeSession(throughProxy);
     const { dbg, sent } = fakeDebugger(answers);
     const { win, opened } = fakeWindow(dbg);
@@ -166,7 +171,8 @@ describe("a run's window", () => {
       createWindow: (p) => { partitions.push(p); return win; },
     });
     closers.push(() => run.close());
-    expect(partitions[0]).toMatch(/^cascade-run-[0-9a-f-]{36}$/);
+    // persist: because the PDF viewer does not render in an in-memory partition.
+    expect(partitions[0]).toMatch(/^persist:cascade-run-[0-9a-f-]{36}$/);
     expect(partitions[1]).toBe(partitions[0]);
     expect(s.installed).toBe(true);
     expect(opened).toEqual(['about:blank']);
@@ -209,6 +215,85 @@ describe("a run's window", () => {
     expect(win.isDestroyed()).toBe(true);
     await run.close();
     expect(s.session.clearStorageData).toHaveBeenCalled();
+  });
+});
+
+describe("a run's partition on disk", () => {
+  const userData = join('/home/u/.config/Cascade');
+  const memFs = (dirs: string[]) => {
+    const removed: string[] = [];
+    const fs: RunStorageFs = {
+      rm: async (p) => { removed.push(p); },
+      readdir: async () => dirs,
+    };
+    return { fs, removed };
+  };
+
+  it('names a fresh persistent partition each run, and finds its folder the way Electron names it', () => {
+    const a = runPartitionName();
+    expect(a).toMatch(/^persist:cascade-run-[0-9a-f-]{36}$/);
+    expect(runPartitionName()).not.toBe(a);
+    expect(runPartitionDir(userData, a)).toBe(join(userData, 'Partitions', a.slice('persist:'.length)));
+    // Electron lower-cases it (checked on Electron 41).
+    expect(runPartitionDir(userData, 'persist:cascade-run-ABC-1')).toBe(join(userData, 'Partitions', 'cascade-run-abc-1'));
+  });
+
+  it('only ever maps one of its own partitions to a folder', () => {
+    for (const bad of ['cascade-run-x', 'persist:cascade-browser', 'persist:cascade-run-../../x', 'persist:cascade-run-a/b', 'persist:other', 'persist:']) {
+      expect(runPartitionDir(userData, bad), bad).toBeNull();
+    }
+  });
+
+  it('removes the folder of the run, and reports a failure rather than throwing', async () => {
+    const { fs, removed } = memFs([]);
+    const p = runPartitionName('11111111-2222-3333-4444-555555555555');
+    expect(await removeRunPartition(userData, p, fs)).toEqual({ removed: true });
+    expect(removed).toEqual([join(userData, 'Partitions', 'cascade-run-11111111-2222-3333-4444-555555555555')]);
+    expect(await removeRunPartition(userData, 'persist:cascade-browser', fs)).toMatchObject({ removed: false });
+    const failing: RunStorageFs = { rm: async () => { throw new Error('EBUSY'); }, readdir: async () => [] };
+    expect(await removeRunPartition(userData, p, failing)).toEqual({ removed: false, error: 'EBUSY' });
+  });
+
+  it('the startup sweep deletes leftover run folders and nothing else', async () => {
+    const { fs, removed } = memFs(['cascade-run-aaa-1', 'cascade-browser', 'cascade-run-bbb-2', 'cascade-run-..x', 'other', 'cascade-run-ccc-3']);
+    const gone = await sweepRunPartitions(userData, fs);
+    expect(gone).toEqual(['cascade-run-aaa-1', 'cascade-run-bbb-2', 'cascade-run-ccc-3']);
+    expect(removed.map((r) => r.split('/').pop())).toEqual(gone);
+    // No Partitions folder yet: nothing to do.
+    expect(await sweepRunPartitions(userData, { rm: async () => {}, readdir: async () => { throw new Error('ENOENT'); } })).toEqual([]);
+    // A folder that will not go is left for the next start; the rest still go.
+    const stubborn: RunStorageFs = { rm: async (p) => { if (p.endsWith('aaa-1')) throw new Error('EBUSY'); }, readdir: async () => ['cascade-run-aaa-1', 'cascade-run-bbb-2'] };
+    expect(await sweepRunPartitions(userData, stubborn)).toEqual(['cascade-run-bbb-2']);
+  });
+
+  it('closing a run clears storage and cache, then deletes the folder, after the window is gone', async () => {
+    const s = fakeSession(throughProxy);
+    const { dbg } = fakeDebugger({ 'Target.getTargetInfo': { targetInfo: { targetId: 'T1' } }, 'Page.getFrameTree': { frameTree: { frame: { url: 'about:blank' } } } });
+    const { win } = fakeWindow(dbg);
+    const order: string[] = [];
+    (s.session.clearStorageData as ReturnType<typeof vi.fn>).mockImplementation(async () => { order.push(`storage(window destroyed: ${win.isDestroyed()})`); });
+    (s.session.clearCache as ReturnType<typeof vi.fn>).mockImplementation(async () => { order.push('cache'); });
+    const removed: string[] = [];
+    const partitions: string[] = [];
+    const run = await openRunBrowser(makeConsent(['https://allowed.test']), core, {
+      sessionFromPartition: (p) => { partitions.push(p); return s.session; },
+      createWindow: () => win,
+      removePartitionData: async (p) => { order.push(`folder(window destroyed: ${win.isDestroyed()})`); removed.push(p); },
+    });
+    await run.close();
+    await run.close(); // a second close is a no-op
+    expect(order).toEqual(['storage(window destroyed: true)', 'cache', 'folder(window destroyed: true)']);
+    expect(removed).toEqual([partitions[0]]);
+  });
+
+  it('a run that fails to open still deletes its folder', async () => {
+    const s = fakeSession(async () => { /* never reaches the proxy */ });
+    const removed: string[] = [];
+    await expect(openRunBrowser(makeConsent(['https://allowed.test']), core, {
+      sessionFromPartition: () => s.session, createWindow: vi.fn(), removePartitionData: async (p) => { removed.push(p); },
+    })).rejects.toThrow(/proxy/);
+    expect(removed).toHaveLength(1);
+    expect(removed[0]).toMatch(/^persist:cascade-run-/);
   });
 });
 

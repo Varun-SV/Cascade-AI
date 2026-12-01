@@ -819,6 +819,14 @@ export interface Identity {
 
 // ── Config ────────────────────────────────────
 
+/** Outbound proxy. Unset fields fall back to the HTTPS_PROXY / HTTP_PROXY / NO_PROXY environment. */
+export interface ProxyConfig {
+  url?: string;
+  username?: string;
+  password?: string;
+  noProxy?: string;
+}
+
 export interface CascadeConfig {
   version: '1.0';
   defaultIdentityId?: string;
@@ -905,6 +913,8 @@ export interface CascadeConfig {
   };
   /** Render the TUI in the alternate screen buffer (vim-style). Default: false. */
   altScreen?: boolean;
+  /** Outbound proxy for everything Cascade sends (providers, web tools, plain fetch). */
+  proxy?: ProxyConfig;
 }
 
 export interface PlanReviewConfig {

@@ -71,7 +71,7 @@ export interface CliWorkspaceCore {
   ToolRegistry: new (config: Record<string, unknown>, root: string) => { setIgnoredPaths(patterns: string[]): void; setSecretValues(read: () => string[]): void };
   /** Every credential in a config, by field name (src/core/cascade.ts). */
   secretValuesIn(config: unknown): string[];
-  ConfigManager: new (root: string) => { load(): Promise<void>; getConfig(): { tools?: Record<string, unknown>; privacy?: { paths?: Array<{ pattern: string; policy: 'local-only' }> } }; getIgnore(): { getUserPatterns(): string[] }; getStore?(): { close?(): void } | undefined };
+  ConfigManager: new (root: string) => { load(opts?: { activateProxy?: boolean }): Promise<void>; getConfig(): { tools?: Record<string, unknown>; privacy?: { paths?: Array<{ pattern: string; policy: 'local-only' }> } }; getIgnore(): { getUserPatterns(): string[] }; getStore?(): { close?(): void } | undefined };
   PrivacyPaths: new (policies: Array<{ pattern: string; policy: 'local-only' }>, opts: { workspaceRoot: string }) => unknown;
   Checkpoints: new (root: string, dir: string) => CheckpointStore;
   statePath(root: string, ...parts: string[]): string;
@@ -310,7 +310,7 @@ export function createCliWorkspace(deps: CliWorkspaceDeps) {
     const mgr = new core.ConfigManager(v.folder);
     const release = (): void => { try { mgr.getStore?.()?.close?.(); } catch { /* nothing to release */ } };
     // Its own config, local-only rules included: unreadable means no workspace, not one without them.
-    await mgr.load();
+    await mgr.load({ activateProxy: false });
     // Stopped (and maybe started again) while the folder's config loaded: this
     // service no longer serves, and must not replace a newer run's state.
     if (owner && serving !== owner) { release(); throw new Error('serving was turned off'); }

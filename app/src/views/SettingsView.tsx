@@ -225,6 +225,13 @@ export function SettingsView({ socket }: Props) {
   const [searxngUrl, setSearxngUrl] = useState('');
   const [braveKey, setBraveKey] = useState('');
   const [tavilyKey, setTavilyKey] = useState('');
+  // Outbound proxy (config.proxy). Empty address: HTTPS_PROXY / HTTP_PROXY from the environment.
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [proxyUser, setProxyUser] = useState('');
+  const [proxyPass, setProxyPass] = useState('');
+  const [proxyHasPass, setProxyHasPass] = useState(false);
+  const [noProxy, setNoProxy] = useState('');
+  const [proxyFromEnv, setProxyFromEnv] = useState('');
   const [searchKeysSet, setSearchKeysSet] = useState<{ brave: boolean; tavily: boolean }>({ brave: false, tavily: false });
   // Azure configuration — multiple deployments, each its own resource/endpoint.
   const [azureDeployments, setAzureDeployments] = useState<AzureDeploymentDraft[]>([]);
@@ -281,6 +288,7 @@ export function SettingsView({ socket }: Props) {
     endpoints?: Record<string, string>;
     azureDeployments?: Array<{ label?: string; baseUrl?: string; deploymentName?: string; apiVersion?: string; hasKey: boolean }>;
     webSearch?: { searxngUrl?: string; hasBraveKey: boolean; hasTavilyKey: boolean };
+    proxy?: { url?: string; username?: string; hasPassword: boolean; noProxy?: string; fromEnv: string };
     advanced?: Record<string, unknown>;
   }) => {
     if (cfg.models && canHydrate('models', touchedSections.current)) {
@@ -333,6 +341,15 @@ export function SettingsView({ socket }: Props) {
       // survive in the form and be recreated by the next save.
       setSearxngUrl(fieldFromSnapshot(cfg.webSearch.searxngUrl, ''));
       setSearchKeysSet({ brave: cfg.webSearch.hasBraveKey, tavily: cfg.webSearch.hasTavilyKey });
+    }
+    if (cfg.proxy && canHydrate('proxy', touchedSections.current)) {
+      hydratedSections.current.add('proxy');
+      setProxyUrl(fieldFromSnapshot(cfg.proxy.url, ''));
+      setProxyUser(fieldFromSnapshot(cfg.proxy.username, ''));
+      setProxyPass('');
+      setProxyHasPass(cfg.proxy.hasPassword);
+      setNoProxy(fieldFromSnapshot(cfg.proxy.noProxy, ''));
+      setProxyFromEnv(cfg.proxy.fromEnv ?? '');
     }
     if (cfg.azureDeployments && canHydrate('azure', touchedSections.current)) {
       hydratedSections.current.add('azure');
@@ -442,6 +459,9 @@ export function SettingsView({ socket }: Props) {
       ),
       ...(speaks('webSearch') ? {
         webSearch: { searxngUrl: searxngUrl.trim(), braveApiKey: braveKey || undefined, tavilyApiKey: tavilyKey || undefined },
+      } : {}),
+      ...(speaks('proxy') ? {
+        proxy: { url: proxyUrl.trim(), username: proxyUser.trim(), password: proxyPass || undefined, noProxy: noProxy.trim() },
       } : {}),
       ...(speaks('azure') ? {
         azureDeployments: azureDeployments
@@ -695,6 +715,34 @@ export function SettingsView({ socket }: Props) {
                     placeholder={searchKeysSet.tavily ? 'Tavily key •••• (blank to keep)' : 'Tavily API key'}
                     style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
                 </div>
+              </div>
+              <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  <b style={{ color: 'var(--text)' }}>Proxy.</b> Behind a company proxy? Put its address here and Cascade sends everything through
+                  it: model providers, web search and web fetch, and the browser. Leave it empty to use the <code>HTTPS_PROXY</code> /
+                  {' '}<code>HTTP_PROXY</code> / <code>NO_PROXY</code> variables set outside Cascade. Models on this computer (localhost, such as
+                  Ollama or LM Studio) never go through it.
+                </label>
+                <span aria-live="polite" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Now using:{' '}
+                  <b style={{ color: 'var(--text)' }}>
+                    {proxyUrl.trim() ? 'the address below' : proxyFromEnv ? `the environment (${proxyFromEnv})` : 'no proxy'}
+                  </b>
+                </span>
+                <input type="text" value={proxyUrl} onChange={(e) => edits('proxy', setProxyUrl)(e.target.value)}
+                  placeholder="Proxy address — e.g. http://proxy.example.com:3128"
+                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input type="text" value={proxyUser} onChange={(e) => edits('proxy', setProxyUser)(e.target.value)}
+                    placeholder="User name (if it asks)" autoComplete="off"
+                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                  <input type="password" value={proxyPass} onChange={(e) => edits('proxy', setProxyPass)(e.target.value)}
+                    placeholder={proxyHasPass ? 'Password •••• (blank to keep)' : 'Password'} autoComplete="new-password"
+                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                </div>
+                <input type="text" value={noProxy} onChange={(e) => edits('proxy', setNoProxy)(e.target.value)}
+                  placeholder="No-proxy list — e.g. internal.example.com, 10.0.0.0/8"
+                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
               </div>
             </>
           )}

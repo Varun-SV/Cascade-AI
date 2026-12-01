@@ -8,6 +8,7 @@ import {
   nativeImage,
   nativeTheme,
   protocol,
+  session,
   net as electronNet,
 } from 'electron';
 import { join } from 'node:path';
@@ -15,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 import { registerCloudAuthIpc, type CloudAuthHandle } from './cloudAuth';
 import { registerRelayIpc } from './relay-ipc';
+import { applyChromiumProxy, proxyLoginAnswer, type ChromiumProxy } from './proxy-session';
 import { registerWorkspaceIpc } from './workspace-ipc';
 import { registerChatGptIpc } from './chatgpt-ipc';
 import { desktopNoticeStore } from './commands-notice';
@@ -117,8 +119,27 @@ type BrowserGateConfig = { tools?: { agentBrowserControl?: boolean }; approvalTi
  */
 function syncBrowserGates(config: BrowserGateConfig): void {
   if (!config) return;
+  // Every writer of settings already lands here, so the Proxy setting follows the same road.
+  void syncChromiumProxy();
   setAgentControlEnabled(config.tools?.agentBrowserControl === true);
   setApprovalWaitCeiling(approvalWaitCeilingFor(config.approvalTimeoutMs));
+}
+
+/**
+ * The Proxy setting (or the HTTPS_PROXY environment) on Chromium's sessions: the
+ * main window and the built-in browser. Node-side requests follow the SDK's own
+ * copy of the setting, which ConfigManager and the settings commit keep current.
+ * A run's window is left on Cascade's egress proxy, which chains upstream itself.
+ */
+let chromiumProxy: ChromiumProxy | null = null;
+async function syncChromiumProxy(): Promise<void> {
+  try {
+    const core = loadCore() as unknown as { chromiumProxyConfig?: () => ChromiumProxy | null };
+    chromiumProxy = core.chromiumProxyConfig?.() ?? null;
+    await applyChromiumProxy([session.defaultSession, session.fromPartition('persist:cascade-browser')], chromiumProxy);
+  } catch (err) {
+    console.warn('[main] Could not apply the proxy to the windows:', err);
+  }
 }
 
 async function startBackend(): Promise<void> {
@@ -141,6 +162,7 @@ async function startBackend(): Promise<void> {
     configManager = new ConfigManager(workspace);
     await configManager.load();
     cascadeConfig = configManager.getConfig();
+    await syncChromiumProxy();
   } catch (err) {
     console.warn('[main] Config load failed:', err);
     configManager = null;
@@ -763,6 +785,7 @@ function registerIPC(): void {
     endpoints?: Record<string, string | undefined>;
     azureDeployments?: Array<{ label?: string; apiKey?: string; baseUrl?: string; deploymentName?: string; apiVersion?: string }>;
     webSearch?: { searxngUrl?: string; braveApiKey?: string; tavilyApiKey?: string };
+    proxy?: { url?: string; username?: string; password?: string; clearPassword?: boolean; noProxy?: string };
     advanced?: Record<string, unknown>;
   }) => {
     try {
@@ -1052,6 +1075,13 @@ app.whenReady().then(async () => {
     updateTitleBarOverlay();
   });
 
+  // A proxy that asks for a login: answered for that proxy only (proxy-session.ts).
+  app.on('login', (event, _wc, _request, authInfo, callback) => {
+    const answer = proxyLoginAnswer(() => chromiumProxy, authInfo);
+    if (!answer) return;
+    event.preventDefault();
+    callback(answer.username, answer.password);
+  });
   buildAppMenu();
   registerIPC();
   await startBackend();

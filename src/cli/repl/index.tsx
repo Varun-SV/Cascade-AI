@@ -28,12 +28,13 @@ import type {
 import { CASCADE_VERSION, GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../../constants.js';
 import { statePath, STATE } from '../../config/project-state.js';
 import { writeProjectConfig } from '../../config/write-config.js';
+import { applyProxyConfig } from '../../utils/proxy.js';
 import { Cascade, type DecisionLogEntry } from '../../core/cascade.js';
 import { Checkpoints, type Checkpoint } from '../../core/checkpoints.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { CascadeView, stepSelection } from './cascade-view/CascadeView.js';
 import { ActivityLog } from './cascade-view/activity.js';
-import { SECTIONS, changedText, findSetting, parseValue, redactSecrets, tryChange, type SectionId, type SettingItem } from '../settings/spec.js';
+import { SECTIONS, changedText, findSetting, isProxySetting, parseValue, redactSecrets, tryChange, type SectionId, type SettingItem } from '../settings/spec.js';
 import { accountLine, pullSettings, pushSettings, signIn, signOut } from '../commands/cloud.js';
 import { ConfigManager } from '../../config/index.js';
 import { describeCheckpoints, describeUndo } from './checkpoint-text.js';
@@ -748,6 +749,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     const written = writeProjectConfig(workspacePath, config as never, undefined, base);
     if (!written.ok) return `Couldn't save ${item.label}: ${written.error}`;
     if (item.id === 'theme') setTheme(getTheme(String(value)));
+    // The running session's transports follow the saved proxy from here on, not from the next start.
+    if (isProxySetting(item)) applyProxyConfig(config);
     const running = runAbortRef.current !== null;
     if (item.applies !== 'restart') {
       if (running) pendingReconfigureRef.current = true;

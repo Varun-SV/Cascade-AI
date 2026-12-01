@@ -1216,3 +1216,27 @@ describe('automatic Azure env routing agrees with `cascade link azure`', () => {
     });
   });
 });
+
+describe('the process-wide proxy and passive config reads', () => {
+  it('a passive load of another folder does not replace the active proxy; an ordinary load does', async () => {
+    const { getProxySettings, setProxySettings } = await import('../utils/proxy.js');
+    const other = await makeTempWorkspace();
+    const configPath = statePath(other, STATE.config);
+    await fs.mkdir(path.dirname(configPath), { recursive: true });
+    await fs.writeFile(configPath, JSON.stringify({ proxy: { url: 'http://other-folder.example:3128' } }), 'utf-8');
+
+    setProxySettings({ url: 'http://active.example:3128' });
+    await new ConfigManager(other).load({ activateProxy: false });
+    expect(getProxySettings()?.url).toBe('http://active.example:3128');
+
+    // A folder with no proxy at all must not clear it either.
+    const bare = await makeTempWorkspace();
+    await new ConfigManager(bare).load({ activateProxy: false });
+    expect(getProxySettings()?.url).toBe('http://active.example:3128');
+
+    // Loaded for use, it is the proxy.
+    await new ConfigManager(other).load();
+    expect(getProxySettings()?.url).toBe('http://other-folder.example:3128');
+    setProxySettings(undefined);
+  });
+});

@@ -28,6 +28,7 @@ import { withResolvedPricing } from '../core/router/pricing.js';
 import { isChatModel } from './model-filter.js';
 import { toGeminiParameters } from './gemini-schema.js';
 import { clientApiRoot, fetchSameOrigin } from '../utils/net.js';
+import { installProxyDispatcher } from '../utils/proxy.js';
 import { geminiThinkingConfig } from './thinking.js';
 
 /**
@@ -222,6 +223,9 @@ export class GeminiProvider extends BaseProvider {
 
   constructor(config: ProviderConfig, model: ModelInfo) {
     super(config, model);
+    // The SDK calls the global fetch, so the proxy has to be on the global
+    // dispatcher (utils/proxy.ts) for it to be honoured.
+    installProxyDispatcher();
     // `baseUrl` was accepted by the config schema, preserved across edits and
     // compared by `credentialEndpointIdentity` — and then ignored here, so a
     // key configured for a proxy was sent to Google's public backend anyway.

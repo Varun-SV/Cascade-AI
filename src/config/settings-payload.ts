@@ -22,6 +22,7 @@ import { sameAzureEndpoint } from './azure-endpoint.js';
 import { applySettingsCredentials, type SettingsCredentialResult } from './credential-write.js';
 import { validateConfig } from './validate.js';
 import { hasProviderCredential } from './index.js';
+import { applyProxyConfig, envProxyForDisplay, normalizeProxySettings } from '../utils/proxy.js';
 
 /** One Azure deployment as the settings panel sends it. */
 export interface AzureDeploymentInput {
@@ -62,6 +63,11 @@ export interface SettingsPayload {
   azureDeployments?: AzureDeploymentInput[];
   webSearch?: { searxngUrl?: string; braveApiKey?: string; tavilyApiKey?: string };
   remoteBrowser?: { provider?: string; url?: string; apiKey?: string; maxSessions?: number };
+  /**
+   * Outbound proxy. A string field sets it ('' clears it); `password` follows the
+   * key rule (blank keeps the stored one) with `clearPassword` to remove it.
+   */
+  proxy?: { url?: string; username?: string; password?: string; clearPassword?: boolean; noProxy?: string };
   advanced?: Record<string, unknown>;
 }
 
@@ -80,6 +86,16 @@ export function priorAzureRow<T extends { deploymentName?: string; baseUrl?: str
   if (!incoming.deploymentName) return undefined;
   return prior.find((p) => p.deploymentName === incoming.deploymentName
     && sameAzureEndpoint(p.baseUrl, incoming.baseUrl));
+}
+
+/** `host:port` of a proxy address, for telling whether an edit moved to another proxy. */
+function proxyEndpoint(url: string): string {
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `http://${url}`);
+    return `${u.hostname.toLowerCase()}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`;
+  } catch {
+    return url;
+  }
 }
 
 /** Apply the whole payload to a live config, in place. */
@@ -183,6 +199,42 @@ export function applySettingsPayload(
     config.tools.webSearch = next;
   }
 
+  if (data.proxy && typeof data.proxy === 'object') {
+    // Credentials typed into the address move into their own fields, and a
+    // credential stored there by hand-editing the file is moved too before the
+    // merge, so a panel that only ever sees the bare address cannot drop it.
+    const next = normalizeProxySettings(config.proxy);
+    const incoming = data.proxy;
+    let typedUser: string | undefined;
+    if (typeof incoming.url === 'string') {
+      const typed = normalizeProxySettings({ url: incoming.url });
+      typedUser = typed.username;
+      // A different proxy never inherits the previous one's login: a blank password box means
+      // "keep" only for the SAME host and port. A new one must be given explicitly.
+      if (typed.url && next.url && proxyEndpoint(typed.url) !== proxyEndpoint(next.url)) {
+        delete next.username;
+        delete next.password;
+      }
+      if (typed.url) next.url = typed.url; else delete next.url;
+      if (typed.username) next.username = typed.username;
+      if (typed.password) next.password = typed.password;
+    }
+    if (typeof incoming.username === 'string') {
+      const u = incoming.username.trim();
+      // An empty box does not erase the name just typed into the address.
+      if (u) next.username = u; else if (!typedUser) delete next.username;
+    }
+    if (incoming.password) next.password = incoming.password;
+    if (incoming.clearPassword) delete next.password;
+    if (typeof incoming.noProxy === 'string') {
+      const n = incoming.noProxy.trim();
+      if (n) next.noProxy = n; else delete next.noProxy;
+    }
+    // Credentials for no proxy are nothing to keep.
+    if (!next.url) { delete next.username; delete next.password; }
+    if (Object.keys(next).length) config.proxy = next; else delete config.proxy;
+  }
+
   if (data.remoteBrowser && typeof data.remoteBrowser === 'object') {
     // Merged onto what is stored, not replacing it, and the KEY follows the
     // same rule as the search keys: a falsy value is ignored rather than
@@ -280,6 +332,8 @@ export interface SettingsSnapshot {
   }>;
   webSearch: { searxngUrl?: string; hasBraveKey: boolean; hasTavilyKey: boolean };
   remoteBrowser: { provider?: string; url?: string; hasApiKey: boolean; maxSessions?: number };
+  /** The address is bare (no credentials); `fromEnv` is what HTTPS_PROXY alone would use, password hidden. */
+  proxy: { url?: string; username?: string; hasPassword: boolean; noProxy?: string; fromEnv: string };
   advanced: Record<string, unknown>;
 }
 
@@ -337,6 +391,13 @@ export function settingsSnapshot(config: CascadeConfig): SettingsSnapshot {
       hasApiKey: typeof rb.apiKey === 'string' && rb.apiKey.length > 0,
       maxSessions: rb.maxSessions,
     },
+    proxy: (() => {
+      const p = normalizeProxySettings(config.proxy);
+      return {
+        url: p.url, username: p.username, hasPassword: !!p.password,
+        noProxy: p.noProxy, fromEnv: envProxyForDisplay(),
+      };
+    })(),
     advanced: {
       autonomy: config.autonomy,
       planApproval: config.planApproval,
@@ -434,6 +495,8 @@ export async function commitSettings(
     return { ok: false, refused, error: `Could not write the config file: ${written.error}` };
   }
   replaceInPlace(live, committed);
+  // Live from the next request: the setting is read per request, not per client.
+  applyProxyConfig(live);
   return { ok: true, refused };
 }
 

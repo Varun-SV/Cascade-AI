@@ -60,7 +60,7 @@ export interface DesktopWorkspaceCore {
   ToolRegistry: new (config: Record<string, unknown>, root: string) => { setIgnoredPaths(patterns: string[]): void; setSecretValues(read: () => string[]): void };
   /** Every credential in a config, by field name (src/core/cascade.ts). */
   secretValuesIn(config: unknown): string[];
-  ConfigManager: new (root: string) => { load(): Promise<void>; getConfig(): { tools?: Record<string, unknown>; privacy?: { paths?: Array<{ pattern: string; policy: 'local-only' }> } }; getIgnore(): { getUserPatterns(): string[] }; getStore?(): { close?(): void } | undefined };
+  ConfigManager: new (root: string) => { load(opts?: { activateProxy?: boolean }): Promise<void>; getConfig(): { tools?: Record<string, unknown>; privacy?: { paths?: Array<{ pattern: string; policy: 'local-only' }> } }; getIgnore(): { getUserPatterns(): string[] }; getStore?(): { close?(): void } | undefined };
   PrivacyPaths: new (policies: Array<{ pattern: string; policy: 'local-only' }>, opts: { workspaceRoot: string }) => unknown;
   Checkpoints: new (root: string, dir: string) => CheckpointStore;
   statePath(root: string, ...parts: string[]): string;
@@ -267,7 +267,7 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
     const { core } = deps;
     const mgr = new core.ConfigManager(v.folder);
     // Its own config, local-only rules included: unreadable means no workspace, not one without them.
-    await mgr.load();
+    await mgr.load({ activateProxy: false });
     // Turned off (and maybe on again) while the folder's config loaded: this
     // service no longer serves, and must not replace a newer run's state.
     if (owner && serving !== owner) { try { mgr.getStore?.()?.close?.(); } catch { /* nothing to release */ } throw new Error('serving was turned off'); }
