@@ -639,6 +639,7 @@ describe('Fast answer (direct single-model path)', () => {
       getSelector: () => selector,
       generate,
       getStats: () => ({ totalTokens: 8, totalCostUsd: 0.0001, costByTier: {}, tokensByTier: { T2: 8 }, costByFeature: {} }),
+      getRunStats: () => ({ totalTokens: 8, totalCostUsd: 0.0001, costByTier: {}, tokensByTier: { T2: 8 }, costByFeature: {} }),
       getTierCostPercentages: () => ({}),
       setRunSignal: () => {},
     };
