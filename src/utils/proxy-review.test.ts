@@ -249,11 +249,19 @@ describe('the relay sockets to a Cascade server go through the proxy', () => {
 
   it('both relay clients build their sockets with it', async () => {
     const { readFileSync } = await import('node:fs');
-    for (const f of ['../browser/relay/device.ts', '../workspace/device.ts']) {
-      const src = readFileSync(new URL(f, import.meta.url), 'utf-8');
-      expect(src, f).toContain('new WebSocket(opts.controlUrl, relaySocketOptions(opts.controlUrl))');
-      expect(src, f).toContain('new WebSocket(opts.runUrl, relaySocketOptions(opts.runUrl))');
-    }
+    const read = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8');
+    // The workspace device (Node only) uses it directly.
+    const ws = read('../workspace/device.ts');
+    expect(ws).toContain('new WebSocket(opts.controlUrl, relaySocketOptions(opts.controlUrl))');
+    expect(ws).toContain('new WebSocket(opts.runUrl, relaySocketOptions(opts.runUrl))');
+    // The browser relay device is also bundled into the extension, so it takes the
+    // options from its host and imports nothing Node-only; serve.ts (CLI, desktop)
+    // passes this helper.
+    const device = read('../browser/relay/device.ts');
+    expect(device).not.toMatch(/from '\.\.\/\.\.\/utils\/proxy\.js'/);
+    expect(device).toContain('new WebSocket(opts.controlUrl, opts.socketOptions?.(opts.controlUrl) ?? {})');
+    expect(device).toContain('new WebSocket(opts.runUrl, opts.socketOptions?.(opts.runUrl) ?? {})');
+    expect(read('../browser/relay/serve.ts')).toContain('socketOptions: relaySocketOptions');
   });
 });
 
@@ -306,5 +314,61 @@ describe('Chromium rules per scheme from the environment', () => {
   it('one proxy for both, or a setting, stays a single rule', () => {
     expect(chromiumProxyConfig({ HTTP_PROXY: 'http://one.corp:1' }, undefined)?.proxyRules).toBe('http://one.corp:1');
     expect(chromiumProxyConfig({ HTTP_PROXY: 'http://env.corp:1', HTTPS_PROXY: 'http://env2.corp:1' }, { url: 'http://set.corp:2' })?.proxyRules).toBe('http://set.corp:2');
+  });
+});
+
+describe('the CLI run browser goes out through the user\'s proxy', () => {
+  it('its egress proxy chains to the proxy setting', async () => {
+    // Both from the same module graph: an earlier test resets modules, so the top-level
+    // setProxySettings may belong to another copy of proxy.ts than the one the browser reads.
+    const { startDedicatedBrowser } = await import('../browser/relay/dedicated-browser.js');
+    const proxyModule = await import('./proxy.js');
+    open.push({ close: async () => proxyModule.setProxySettings(undefined) });
+    // The user's proxy: records the CONNECT it is asked for.
+    const seen: string[] = [];
+    const upstream = net.createServer((s) => s.once('data', (d) => { seen.push(d.toString().split('\r\n')[0]!); s.end('HTTP/1.1 200 OK\r\n\r\n'); }));
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    open.push({ close: () => new Promise<void>((r) => upstream.close(() => r())) });
+    proxyModule.setProxySettings({ url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}` });
+    // The launch seam stands in for Chromium: it sends one tunnel through the egress proxy, then stops.
+    const reply = await new Promise<string>((resolve) => {
+      startDedicatedBrowser({
+        consent: { origins: new Set(), privateOrigins: new Set() } as never,
+        chromiumPath: '/nonexistent',
+        launch: async (egress) => {
+          egress.open();
+          const got = await new Promise<string>((done) => {
+            const s = net.connect(egress.port, '127.0.0.1', () => s.write('CONNECT 93.184.216.34:443 HTTP/1.1\r\nHost: 93.184.216.34:443\r\n\r\n'));
+            let buf = '';
+            s.on('data', (d) => { buf += d.toString(); if (buf.includes('\r\n\r\n')) { s.destroy(); done(buf); } });
+            s.on('close', () => done(buf));
+            s.on('error', () => done(buf));
+          });
+          resolve(got);
+          throw new Error('stop here');
+        },
+      }).catch(() => {});
+    });
+    expect(reply).toContain('200');
+    expect(seen).toEqual(['CONNECT 93.184.216.34:443 HTTP/1.1']);
+  });
+});
+
+describe('/settings proxyUser and proxyPassword with a login inside the address', () => {
+  it('clearing a field clears it, instead of the address\'s login coming back', async () => {
+    const { SETTINGS } = await import('../cli/settings/spec.js');
+    const item = (id: string) => SETTINGS.find((s) => s.id === id)!;
+    const c = { proxy: { url: 'http://ann:pw@proxy.corp:3128' } } as never as Parameters<NonNullable<ReturnType<typeof item>['set']>>[0];
+    item('proxyPassword').set!(c, '');
+    expect(c.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann' });
+    expect(item('proxyPassword').get!(c)).toBeUndefined();
+    item('proxyUser').set!(c, '');
+    expect(c.proxy).toEqual({ url: 'http://proxy.corp:3128' });
+    // Setting one keeps the other, and the address stays bare.
+    const d = { proxy: { url: 'http://ann:pw@proxy.corp:3128' } } as never as typeof c;
+    item('proxyUser').set!(d, 'bob');
+    expect(d.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'bob', password: 'pw' });
+    item('proxyPassword').set!(d, ' new ');
+    expect(d.proxy?.password).toBe(' new ');
   });
 });

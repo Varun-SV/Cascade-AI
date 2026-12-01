@@ -76,6 +76,17 @@ function put(c: unknown, path: string, value: unknown): void {
   if (value === undefined) delete o[last];
   else o[last] = value;
 }
+/**
+ * The proxy user name or password. The login a hand-edited address carries is moved to its own
+ * fields first, so the address is stored bare: clearing a field then really clears it, rather
+ * than the login in the address coming back as the fallback.
+ */
+function setProxyLogin(c: CascadeConfig, key: 'username' | 'password', v: unknown): void {
+  const next = normalizeProxySettings(c.proxy);
+  if (typeof v === 'string' && (key === 'password' ? v : v.trim())) next[key] = key === 'password' ? v : v.trim();
+  else delete next[key];
+  if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
+}
 const field = (path: string, fallback?: unknown) => ({
   get: (c: CascadeConfig) => at(c, path) ?? fallback,
   set: (c: CascadeConfig, v: unknown) => put(c, path, v),
@@ -168,8 +179,8 @@ export const SETTINGS: SettingItem[] = [
       if (!next.url) { delete next.username; delete next.password; }
       if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
     } },
-  { id: 'proxyUser', section: 'tools', label: 'Proxy user name', help: 'If your proxy asks for a login. Needs a proxy address.', kind: 'text', get: (c) => normalizeProxySettings(c.proxy).username, set: (c, v) => put(c, 'proxy.username', v) },
-  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', verbatim: true, get: (c) => normalizeProxySettings(c.proxy).password, set: (c, v) => put(c, 'proxy.password', v) },
+  { id: 'proxyUser', section: 'tools', label: 'Proxy user name', help: 'If your proxy asks for a login. Needs a proxy address.', kind: 'text', get: (c) => normalizeProxySettings(c.proxy).username, set: (c, v) => setProxyLogin(c, 'username', v) },
+  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', verbatim: true, get: (c) => normalizeProxySettings(c.proxy).password, set: (c, v) => setProxyLogin(c, 'password', v) },
   { id: 'noProxy', section: 'tools', label: 'No-proxy list', help: 'Hosts that skip the proxy, comma-separated: names (example.com also covers its subdomains), IPs, or ranges like 10.0.0.0/8. Added to NO_PROXY when the address is empty.', kind: 'text', ...field('proxy.noProxy') },
   { id: 'mcp', section: 'tools', label: 'MCP servers', help: 'See your MCP servers. Add one with `cascade mcp connect <url>`.', kind: 'action', action: 'mcp' },
 
