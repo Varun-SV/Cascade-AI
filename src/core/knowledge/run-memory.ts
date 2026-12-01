@@ -541,6 +541,8 @@ export class RunMemory {
   private started = new Map<number, { epoch: number; mark: string; leave?: () => void; reads?: Array<[string, Snapshot | null]> }>();
   /** Per worker: the files it has read into its prompt, as they were when it last read them or was told of a change. */
   private readsBy = new Map<string, Map<string, Snapshot>>();
+  /** Whether a command or script ran in this run. See noteCommandRan. */
+  private commandsRan = false;
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   /**
@@ -894,6 +896,25 @@ export class RunMemory {
   madeBy(worker: string, abs: string): boolean {
     const a = this.authors.get(abs);
     return a?.createdBy === worker && a.writers.size === 1;
+  }
+
+  /** Whether a worker of this run wrote this file (and it hasn't been removed since). */
+  wroteThisRun(abs: string): boolean {
+    return this.authors.has(abs);
+  }
+
+  /**
+   * A command or script ran in this run (shell, run_code): it can write files
+   * whose names nothing inferred, so a planned file that changed may be its
+   * work (T1's wroteThisRun; Codex on #400).
+   */
+  noteCommandRan(): void {
+    this.commandsRan = true;
+  }
+
+  /** Whether any command or script ran in this run. */
+  ranCommands(): boolean {
+    return this.commandsRan;
   }
 
   /** The files this run's workers wrote that are still there, relative to the project. */
