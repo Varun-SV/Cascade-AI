@@ -27,6 +27,7 @@ import { WorkspaceGate } from './workspace-gate.js';
 import { LinkAliases, PROBE } from '../utils/link-aliases.js';
 import { assignMcpToolNames } from './tool-name.js';
 import { ShellTool } from './shell.js';
+import { commandsMode, type CommandsMode } from './jail/unsandboxed.js';
 import { FileReadTool, FileWriteTool, FileEditTool, FileDeleteTool, FileListTool, WithheldError } from './file.js';
 import { GitTool } from './git.js';
 import { GitHubTool } from './github.js';
@@ -201,6 +202,9 @@ export class ToolRegistry extends EventEmitter {
       hiddenSecrets: () => homeSecrets(),
       readOnlyFiles: () => READ_ONLY_POLICY.map((rel) => path.join(workspaceRoot, rel)),
       secretValues: () => this.secretValues(),
+      // Read each time a command launches: the Commands setting.
+      commands: () => commandsMode(this.config.commands),
+      hasPrivacyPolicies: () => !!this.privacyPaths?.hasPolicies(),
       taint: (rels) => this.markLocalOnly(rels),
       beginPrivateCommand: () => {
         const privacy = this.privacyPaths;
@@ -233,6 +237,11 @@ export class ToolRegistry extends EventEmitter {
   /** How commands are confined: "off" is the user's choice to run them as they are. */
   processJailMode(): string {
     return this.config.processJail ?? 'auto';
+  }
+
+  /** The Commands setting: "sandboxed", "ask" (every command asks first) or "never". */
+  commandsMode(): CommandsMode {
+    return commandsMode(this.config.commands);
   }
 
   /** The privacy policies the process jail hides local-only paths by. */

@@ -44,6 +44,8 @@ export interface WorkspaceRegistry {
   setPrivacyPaths?(paths: PrivacyPaths | undefined): void;
   /** How commands are confined: "off" means nothing hides a file from them. */
   processJailMode?(): string;
+  /** The Commands setting: "ask" means every shell and run_code call asks first. */
+  commandsMode?(): string;
 }
 
 /** What the executor needs of the folder's checkpoints (src/core/checkpoints.ts). */
@@ -239,8 +241,11 @@ export function createWorkspaceExecutor(opts: WorkspaceExecutorOptions): Workspa
     }
     let risk: Risk;
     try { risk = assessRisk(tool, input, root); } catch { risk = { level: 'risky', category: 'unclassified', reason: `${tool} could not be checked` }; }
-    if (risk.level !== 'safe') {
-      const cp = await firstChange();
+    // "Always ask first" (the Commands setting): a command asks whatever its risk.
+    const askAlways = PROCESS_TOOLS.has(tool) && opts.registry.commandsMode?.() === 'ask';
+    if (risk.level !== 'safe' || askAlways) {
+      // A command that only reads has nothing to checkpoint; it asks all the same.
+      const cp = risk.level === 'safe' ? null : await firstChange();
       // Undoable only with a checkpoint: without one, a change asks as a risky one does.
       let undoable = !!cp;
       if (risk.level === 'recoverable' && !cp) {
@@ -254,7 +259,7 @@ export function createWorkspaceExecutor(opts: WorkspaceExecutorOptions): Workspa
           risk = { ...risk, reason: `${risk.reason.replace(/ \(checkpointed\)$/, '')}, a file the checkpoint doesn't record, so undo couldn't put it back` };
         }
       }
-      if (risk.level === 'risky' || !undoable) {
+      if (risk.level === 'risky' || !undoable || askAlways) {
         waiting?.();
         // Withdrawn while the question is open: the call ends now, whatever the question does.
         const withdrawn = new Promise<false>((resolve) => {

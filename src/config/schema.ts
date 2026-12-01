@@ -170,15 +170,22 @@ export const ToolsConfigSchema = z.object({
    * that is not local-only — local-only paths; gives each command its own
    * process namespace; and cuts the network for a local-only caller.
    * - 'auto' (default): bubblewrap on Linux where it works. Elsewhere
-   *   (Windows, macOS, or a Linux without working bubblewrap)
-   *   `shell` and `run_code` are refused, since nothing would keep them from
-   *   reading protected files; `git`, whose operations it checks itself, runs
-   *   with provider keys removed from its environment and no configuration
-   *   that can start a program (tools/git-hermetic.ts).
+   *   (Windows, macOS, or a Linux without working bubblewrap) `shell` and
+   *   `run_code` run unjailed under the `commands` setting below (keys
+   *   scrubbed, risky calls asked about, protected paths refused); `git`,
+   *   whose operations it checks itself, runs with provider keys removed
+   *   from its environment and no configuration that can start a program
+   *   (tools/git-hermetic.ts). Before `commands` existed this refused them.
    * - 'bwrap': require bubblewrap. 'sandbox-exec' is retained but refuses commands.
    * - 'off': no jail and no scrubbing.
    */
   processJail: z.enum(['auto', 'bwrap', 'sandbox-exec', 'off']).default('auto'),
+  /**
+   * The Commands setting (Settings → Commands): what `shell` and `run_code`
+   * may do. 'sandboxed' (default): "sandboxed when available", as above.
+   * 'ask': every call asks first. 'never': no command runs.
+   */
+  commands: z.enum(['sandboxed', 'ask', 'never']).default('sandboxed'),
   /**
    * When set, ONLY these tool names are registered — the sole way to omit a
    * built-in tool (shell/file/git/…) from existing at all, rather than just

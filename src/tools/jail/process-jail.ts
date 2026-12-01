@@ -24,11 +24,14 @@
 //             prevent inspection of the parent process environment.
 //
 //  Every launch, jailed or not, gets an environment with the provider keys
-//  taken out. Where there is no jailer (Windows, or a Linux without a
-//  working bubblewrap), `auto` refuses arbitrary commands and gives only
-//  the git tool its independently checked hermetic fallback.
-//  Naming a jailer outright refuses commands when that jailer is missing;
-//  `off` is today's behaviour, and nothing is scrubbed.
+//  taken out. Where there is no jailer (Windows, macOS, or a Linux without a
+//  working bubblewrap), `auto` runs `shell` and `run_code` unjailed, with
+//  that scrubbed environment, risky calls asked about first and commands
+//  that name a protected path refused (unsandboxed.ts), and gives the git
+//  tool its independently checked hermetic fallback. `tools.commands` is
+//  the person's choice of this: "ask" asks about every call, "never" refuses
+//  them all. Naming a jailer outright refuses commands when that jailer is
+//  missing; `off` runs them as they are, and nothing is scrubbed.
 //
 //  A workspace's own `.cascadeignore` is not applied here: it commonly lists
 //  `node_modules/` and `dist/`, which builds and tests have to read.
@@ -43,6 +46,7 @@ export { reachesUnder, gitignoreRules } from '../../utils/ignore-patterns.js';
 import { isWithin } from '../../utils/real-path.js';
 import { onTrustedPath, trustedDirs } from '../../utils/trusted-exec.js';
 import { statePath } from '../../config/project-state.js';
+import { commandsMode, COMMANDS_SETTING, namedProtectedPath, takeUnsandboxedNotice, type CommandsMode } from './unsandboxed.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -114,6 +118,12 @@ export interface JailPolicy {
   readOnlyFiles?: () => string[];
   /** Values no command's environment may carry, under whatever name. */
   secretValues: () => string[];
+  /** The Commands setting (`tools.commands`), read each time a command launches. Default: sandboxed. */
+  commands?: () => CommandsMode;
+  /** Whether the workspace has local-only (privacy.paths) rules, which a command with no jail cannot be kept from. */
+  hasPrivacyPolicies?: () => boolean;
+  /** The one-time "commands run without a sandbox" notice, or null when it was shown before; injectable for tests. */
+  notice?: () => string | null;
   /**
    * Mark files a local-only caller's command changed (workspace-relative,
    * POSIX) as local-only: they may carry what it read.
@@ -149,6 +159,8 @@ export interface Launch {
    * from starting anything else (the git tool: git-hermetic.ts).
    */
   unconfined?: true;
+  /** No jail was available, and the command runs as it is, keys scrubbed, under the Commands setting (unsandboxed.ts). */
+  unsandboxed?: true;
   /**
    * To call once the command has ended, whatever its outcome: for a
    * local-only caller, marks what it changed in the workspace local-only.
@@ -203,23 +215,31 @@ export interface PrepareOptions {
    * cloud model.
    */
   confinesItself?: boolean;
+  /**
+   * What the command is, for checking it names no protected path where there
+   * is no jail: the shell command line, or a run_code script's source.
+   * Defaults to the launch's own arguments.
+   */
+  text?: string;
 }
 
-/** Why a command was refused for want of a jail, and what the user can do about it. */
+/** Why a command was refused for want of a jail, and what the person can do about it. */
 function noJailReason(): string {
   const why = process.platform === 'win32'
     ? 'Windows has no supported process jail'
     : process.platform === 'darwin'
       ? 'macOS has no supported process jail that isolates descendants and the parent process'
       : 'bubblewrap is missing here or cannot create user namespaces';
-  const fix = process.platform === 'linux'
-    ? 'Install bubblewrap, or set tools.processJail to "off" to run commands without a jail.'
-    : 'Set tools.processJail to "off" to run commands without a jail.';
-  return `${why}, so the command was not run: without one it could read protected files (.env, local-only paths, ~/.cascade-ai, credentials in your home folder) and hand them to a cloud model. ${fix}`;
+  return `${why}, and this folder has local-only files (privacy.paths) that a command could read and hand to a cloud model, so the command was not run. Remove the local-only rules, run Cascade where a jail works (Linux with bubblewrap), or set tools.processJail to "off" to run commands without any protection.`;
 }
+
+/** Why every command is refused when the Commands setting is "Never run commands". */
+const NEVER_REASON = `Commands are turned off (${COMMANDS_SETTING} is "Never run commands"), so the command was not run. Choose "Sandboxed when available" or "Always ask first" there to allow commands.`;
 
 export class ProcessJail {
   private warned = false;
+  /** What the last launch found: the jailer there is, or null; undefined before any. */
+  private detected: JailKind | null | undefined;
   /** Guarded files a command changed that could not be put back (guardFiles), kept on disk too, for later runs. */
   private unrestored = new Map<string, Guarded>();
   private gitChecks = new Map<string, { key: string; dirs: string[] }>();
@@ -231,6 +251,51 @@ export class ProcessJail {
   private gitTrust?: Map<string, string>;
 
   constructor(private readonly policy: JailPolicy) {}
+
+  private commands(): CommandsMode {
+    return commandsMode(this.policy.commands?.());
+  }
+
+  /**
+   * Whether a shell or run_code call must be asked about whatever else
+   * decides: the person chose "Always ask first", or the call is risky and
+   * no jail is known to be there — then nothing but the person's yes stands
+   * between it and the machine, so not even an earlier "always allow" counts.
+   * Sync, for the approval path; `detected` is what the last launch found,
+   * and with none yet there is no jail to count on.
+   */
+  asksFirst(risky: boolean): boolean {
+    const commands = this.commands();
+    if (commands === 'ask') return true;
+    return commands === 'sandboxed' && this.policy.mode !== 'off' && risky && !this.detected;
+  }
+
+  /**
+   * A command with no jail: as it is, with every provider key and configured
+   * secret out of its environment (`env`), unless it names what no command
+   * may see (`namedProtectedPath`). A workspace with local-only rules
+   * refuses it: those hold a hard guarantee, and a command's text cannot
+   * show which files it will read.
+   */
+  private prepareUnsandboxed(file: string, args: string[], opts: PrepareOptions, env: NodeJS.ProcessEnv): Prepared {
+    if (this.policy.hasPrivacyPolicies?.()) return { ok: false, reason: noJailReason() };
+    const text = opts.text ?? [file, ...args].join(' ');
+    const named = namedProtectedPath(text, opts.cwd, this.policy);
+    if (named) {
+      return { ok: false, reason: `The command names ${named}, which no command may read, and this computer has no sandbox to keep it from doing so, so it was not run. Name only the files the task needs; ${COMMANDS_SETTING} says how commands run here.` };
+    }
+    // As with the git tool's unjailed run: no mount keeps a command from
+    // changing .cascadeignore, so it is put back as it was when the command ends.
+    const restorePolicy = guardFiles(this.policy.readOnlyFiles?.() ?? [], (failed) => this.keepUnrestored(failed));
+    return {
+      ok: true,
+      launch: {
+        file, args, env, cwd: opts.cwd, jail: null, unsandboxed: true,
+        // The notice is taken when the command has run, so one that never started does not use it up.
+        done: async () => [restorePolicy(), (this.policy.notice ?? takeUnsandboxedNotice)()].filter(Boolean).join('\n\n') || undefined,
+      },
+    };
+  }
 
   private gitTrustRecord(): string {
     return statePath(this.policy.workspaceRoot, 'git-config-trust.json');
@@ -374,6 +439,9 @@ export class ProcessJail {
    */
   async prepare(file: string, args: string[], opts: PrepareOptions): Promise<Prepared> {
     const { mode } = this.policy;
+    // "Never run commands" stops shell and run_code whatever else is true; the
+    // git tool (confinesItself) is not one of the commands it speaks of.
+    if (!opts.confinesItself && this.commands() === 'never') return { ok: false, reason: NEVER_REASON };
     if (mode === 'off') {
       return { ok: true, launch: { file, args, env: { ...process.env }, cwd: opts.cwd, jail: null } };
     }
@@ -388,10 +456,13 @@ export class ProcessJail {
     // own `git` or `ssh` in ~/.local/bin for the next push to run.
     if (opts.keepGit) env['PATH'] = trustedDirs(this.policy.workspaceRoot).join(path.delimiter);
     const available = await (this.policy.detect ?? detectJail)();
+    this.detected = available === 'sandbox-exec' ? null : available;
     // sandbox-exec has neither a descendant lifecycle boundary nor parent
-    // process isolation. Git alone can use its independently checked fallback.
-    if (available === 'sandbox-exec' && (mode !== 'auto' || !opts.confinesItself || opts.offline)) {
-      return { ok: false, reason: 'Commands cannot run on macOS with sandbox-exec: it cannot isolate surviving descendants or the parent process environment. Set tools.processJail to "off" only to explicitly run without confinement.' };
+    // process isolation, so it is not used for commands. With `auto`, they
+    // run unjailed like any machine with no jail (below); git uses its
+    // independently checked fallback; an explicit "sandbox-exec" refuses.
+    if (available === 'sandbox-exec' && (mode !== 'auto' || opts.offline)) {
+      return { ok: false, reason: 'Commands cannot run on macOS with sandbox-exec: it cannot isolate surviving descendants or the parent process environment. Set tools.processJail to "auto" to run them with your keys removed and risky ones asked about (a local-only subtask cannot), or to "off" to run without any protection.' };
     }
     const usable = available === 'sandbox-exec' ? null : available;
     const kind = mode === 'auto' ? usable : (usable === mode ? mode : null);
@@ -403,13 +474,10 @@ export class ProcessJail {
       if (opts.offline) {
         return { ok: false, reason: 'A local-only subtask (privacy.paths) cannot run commands here: there is no process jail to keep them off the network.' };
       }
-      // Scrubbing the environment keeps the keys out of it, not the files
-      // on disk: an approved command could still read them. So `auto` fails
-      // closed here, and "off" is the user's own choice to run without.
-      if (!opts.confinesItself) return { ok: false, reason: noJailReason() };
+      if (!opts.confinesItself) return this.prepareUnsandboxed(file, args, opts, env);
       if (!this.warned) {
         this.warned = true;
-        this.policy.log('[jail] No process jail is available (bubblewrap on Linux): the git tool runs with provider keys removed from its environment and no configuration that can start a program, and shell and code commands are refused until tools.processJail is "off".');
+        this.policy.log('[jail] No process jail is available (bubblewrap on Linux): the git tool runs with provider keys removed from its environment and no configuration that can start a program.');
       }
       // No mount keeps git from changing .cascadeignore — a checkout of
       // another commit would — so it is put back as it was when git ends.

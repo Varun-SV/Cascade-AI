@@ -236,6 +236,8 @@ export function applySettingsPayload(
     // the schema because this allowlist is what a renderer's payload is filtered
     // through — a key it does not list is dropped, so a toggle wired only in the
     // UI would appear to save and then not.
+    // The Commands setting: what shell and run_code may do (tools/jail/unsandboxed.ts).
+    if (['sandboxed', 'ask', 'never'].includes(a['commands'] as string)) config.tools = { ...(config.tools ?? {}), commands: a['commands'] as NonNullable<ToolsConfig['commands']> };
     if (typeof a['agentBrowserControl'] === 'boolean') config.tools = { ...(config.tools ?? {}), agentBrowserControl: a['agentBrowserControl'] };
     if (['off', 'list', 'image', 'marked'].includes(a['browserVision'] as string)) config.tools = { ...(config.tools ?? {}), browserVision: a['browserVision'] as NonNullable<ToolsConfig['browserVision']> };
     if (typeof a['factsExtraction'] === 'boolean') config.knowledge = { ...(config.knowledge ?? {}), factsExtraction: a['factsExtraction'] };
@@ -348,6 +350,7 @@ export function settingsSnapshot(config: CascadeConfig): SettingsSnapshot {
       forceTier: config.routing?.forceTier,
       benchmarksLive: config.benchmarks?.live,
       dynamicToolSandbox: config.tools?.dynamicToolSandbox === 'worker' ? 'wasm' : config.tools?.dynamicToolSandbox,
+      commands: config.tools?.commands,
       agentBrowserControl: config.tools?.agentBrowserControl,
       browserVision: config.tools?.browserVision,
       factsExtraction: config.knowledge?.factsExtraction,

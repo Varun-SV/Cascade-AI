@@ -643,13 +643,19 @@ describe('ProcessJail.prepare — which way a command runs', () => {
     expect(r.ok && r.launch.env['ANTHROPIC_API_KEY']).toBe('kept-when-off');
   });
 
-  // Taking the keys out of the environment left the files on disk: an
-  // approved `cat .env` read them, and handed them to the cloud model.
-  it('"auto" without a jailer refuses a command, and says what to do instead', async () => {
-    const r = await new ProcessJail(policy({ detect: none })).prepare('sh', ['-c', 'cat .env'], { cwd: ws, offline: false });
-    expect(r.ok).toBe(false);
-    expect(!r.ok && r.reason).toMatch(/the command was not run: without one it could read protected files/);
-    expect(!r.ok && r.reason).toMatch(/tools\.processJail to "off"/);
+  // Taking the keys out of the environment leaves the files on disk, so a
+  // command that names one is refused where there is no jail to hide it.
+  it('"auto" without a jailer runs a command unjailed with the keys taken out, and refuses one naming a protected file', async () => {
+    process.env['OPENAI_API_KEY'] = 'removed-by-scrub';
+    const ran = await new ProcessJail(policy({ detect: none })).prepare('sh', ['-c', 'ls'], { cwd: ws, offline: false });
+    delete process.env['OPENAI_API_KEY'];
+    expect(ran.ok && ran.launch.unsandboxed).toBe(true);
+    expect(ran.ok && ran.launch.jail).toBe(null);
+    expect(ran.ok && ran.launch.env['OPENAI_API_KEY']).toBeUndefined();
+    const named = await new ProcessJail(policy({ detect: none })).prepare('sh', ['-c', 'cat .env'], { cwd: ws, offline: false });
+    expect(named.ok).toBe(false);
+    expect(!named.ok && named.reason).toMatch(/names \.env.*no sandbox.*was not run/);
+    expect(!named.ok && named.reason).toMatch(/Settings → Commands/);
   });
 
   it('"auto" without a jailer still runs the git tool, with the keys taken out, and says so once', async () => {
@@ -664,21 +670,37 @@ describe('ProcessJail.prepare — which way a command runs', () => {
     expect(said).toHaveLength(1);
   });
 
-  it('without a jailer, shell and run_code run nothing, and "off" is the way to run them anyway', async () => {
-    const make = (mode: 'auto' | 'off') => {
-      const reg = new ToolRegistry({ shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, webSearch: {}, processJail: mode } as never, ws);
+  it('without a jailer, shell and run_code run with the keys taken out, "off" runs them as they are, and "never" runs nothing', async () => {
+    const make = (mode: 'auto' | 'off', commands: 'sandboxed' | 'never' = 'sandboxed') => {
+      const reg = new ToolRegistry({ shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, webSearch: {}, processJail: mode, commands } as never, ws);
       // As on Windows, or a Linux without working bubblewrap.
       (reg as unknown as { processJail: { policy: JailPolicy } }).processJail.policy.detect = none;
+      reg.setSecretValues(() => [SECRET]);
       return reg;
     };
     const marker = path.join(ws, 'ran-without-jail.txt');
     const exec = { tierId: 't3', sessionId: 's' };
-    await expect(make('auto').execute('shell', { command: `echo ran > ${marker}` }, exec)).rejects.toThrow(/command was not run/);
-    await expect(make('auto').execute('run_code', { language: 'python', code: `open(${JSON.stringify(marker)}, 'w').write('ran')` }, exec)).rejects.toThrow(/command was not run/);
-    expect(fsSync.existsSync(marker)).toBe(false);
-    await make('off').execute('shell', { command: `echo ran > ${marker}` }, exec);
-    expect(fsSync.readFileSync(marker, 'utf8').trim()).toBe('ran');
-    await fs.rm(marker, { force: true });
+    process.env['ANTHROPIC_API_KEY'] = 'removed-by-scrub';
+    process.env['MY_CONFIGURED'] = SECRET;
+    const probe = `node -e "require('fs').writeFileSync(process.argv[1], JSON.stringify({ a: process.env.ANTHROPIC_API_KEY ?? null, c: process.env.MY_CONFIGURED ?? null, p: !!process.env.PATH }))" ${JSON.stringify(marker)}`;
+    try {
+      await make('auto').execute('shell', { command: probe }, exec);
+      expect(JSON.parse(fsSync.readFileSync(marker, 'utf8'))).toEqual({ a: null, c: null, p: true });
+      await fs.rm(marker, { force: true });
+      await make('auto').execute('run_code', { language: 'nodejs', code: `require('fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ a: process.env.ANTHROPIC_API_KEY ?? null, c: process.env.MY_CONFIGURED ?? null }))` }, exec);
+      expect(JSON.parse(fsSync.readFileSync(marker, 'utf8'))).toEqual({ a: null, c: null });
+      await fs.rm(marker, { force: true });
+      await make('off').execute('shell', { command: probe }, exec);
+      expect(JSON.parse(fsSync.readFileSync(marker, 'utf8'))).toMatchObject({ a: 'removed-by-scrub', c: SECRET });
+      await fs.rm(marker, { force: true });
+      await expect(make('auto', 'never').execute('shell', { command: `echo ran > ${marker}` }, exec)).rejects.toThrow(/Never run commands/);
+      await expect(make('auto', 'never').execute('run_code', { language: 'python', code: 'print(1)' }, exec)).rejects.toThrow(/Never run commands/);
+      expect(fsSync.existsSync(marker)).toBe(false);
+    } finally {
+      delete process.env['ANTHROPIC_API_KEY'];
+      delete process.env['MY_CONFIGURED'];
+      await fs.rm(marker, { force: true });
+    }
   });
 
   it('refuses a local-only caller when there is no jail to cut its network', async () => {
@@ -719,12 +741,16 @@ describe('ProcessJail.prepare — which way a command runs', () => {
   // sandbox-exec has no mount boundary to stop a hard link from outside the
   // workspace, nor a process namespace to end a child left running: what a
   // local-only command writes could land where it cannot be marked.
-  it('sandbox-exec: refuses arbitrary commands and gives auto git only its hermetic fallback', async () => {
+  it('sandbox-exec: auto runs commands unjailed as with no jail (never as a local-only caller), and git gets only its hermetic fallback', async () => {
     const jail = new ProcessJail(policy({ detect: async () => 'sandbox-exec' }));
-    for (const offline of [true, false]) {
-      const result = await jail.prepare('/bin/sh', ['-c', 'true'], { cwd: ws, offline });
-      expect(result.ok).toBe(false);
-    }
+    const local = await jail.prepare('/bin/sh', ['-c', 'true'], { cwd: ws, offline: true });
+    expect(local.ok).toBe(false);
+    const open = await jail.prepare('/bin/sh', ['-c', 'true'], { cwd: ws, offline: false });
+    expect(open.ok && open.launch.jail).toBe(null);
+    expect(open.ok && open.launch.unsandboxed).toBe(true);
+    const explicitCommand = await new ProcessJail(policy({ mode: 'sandbox-exec', detect: async () => 'sandbox-exec' }))
+      .prepare('/bin/sh', ['-c', 'true'], { cwd: ws, offline: false });
+    expect(explicitCommand.ok).toBe(false);
     const git = await jail.prepare('git', ['status'], { cwd: ws, offline: false, keepGit: true, confinesItself: true });
     expect(git.ok && git.launch.unconfined).toBe(true);
     if (git.ok) await git.launch.done?.();
