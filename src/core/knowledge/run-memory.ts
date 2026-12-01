@@ -886,6 +886,11 @@ export class RunMemory {
     return a?.createdBy === worker && a.writers.size === 1;
   }
 
+  /** Whether a worker of this run wrote this file (and it hasn't been removed since). */
+  wroteThisRun(abs: string): boolean {
+    return this.authors.has(abs);
+  }
+
   /** A file removed: whoever writes it next makes it anew. */
   noteRemoved(abs: string): void {
     this.authors.delete(abs);

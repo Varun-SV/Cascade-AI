@@ -2769,7 +2769,7 @@ ${prompt}`
       // Record model performance for future auto-selection
       if (this.taskAnalyzer) {
         try {
-          const stats = this.router.getStats();
+          const stats = this.router.getRunStats();
           // Pass the run's token volume so the tracker learns which models tend
           // to fail on larger contexts (drives "send big contexts elsewhere").
           this.taskAnalyzer.recordRunOutcome(runError ? 'failure' : 'success', stats.costByTier, stats.totalTokens);
@@ -2779,7 +2779,7 @@ ${prompt}`
       // Always emit telemetry for completion (or failure) so dashboards
       // don't silently drop failed runs.
       try {
-        const stats = this.router.getStats();
+        const stats = this.router.getRunStats();
         const durationMs = Date.now() - startMs;
         this.telemetry.capture(runError ? 'cascade:task_failed' : 'cascade:task_complete', {
           complexity,
@@ -2795,7 +2795,7 @@ ${prompt}`
       } catch { /* telemetry must never block task results */ }
     }
 
-    const stats = this.router.getStats();
+    const stats = this.router.getRunStats();
     const durationMs = Date.now() - startMs;
 
     // Opt-in: distill this finished session into durable project knowledge so
@@ -2940,7 +2940,7 @@ ${prompt}`
       if (err instanceof CascadeCancelledError || options.signal?.aborted) {
         this.emit('run:cancelled', { taskId, reason: err instanceof Error ? err.message : 'Task cancelled' });
         this.emit('tier:status', { tierId: 'fast', role: tier, status: 'COMPLETED', model: servedLabel(result) });
-        const stats = this.router.getStats();
+        const stats = this.router.getRunStats();
         return {
           output: streamed,
           sessionId: options.sessionId ?? '',
@@ -2972,7 +2972,7 @@ ${prompt}`
     // second one gave /why duplicate entries for a single switch and inflated
     // anything counting the trail.
 
-    const stats = this.router.getStats();
+    const stats = this.router.getRunStats();
     return {
       output: result.content || streamed,
       sessionId: options.sessionId ?? '',

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`browser_control` explains a PDF.** Opening a PDF now says it is a PDF that the browser shows to the user, whose text can't be read through the page, and to use `web_fetch` on the same address. A `.pdf` address that ended in "Frame has been detached" or a download error gets the same answer instead of the raw error.
 
 ### Fixed
+- **A run's usage is that run's alone.** When one Cascade served several runs (the CLI keeps one per session), each run's reported tokens and cost included every earlier run's. It now reports the run's own counters.
+- **The final answer names only files this run wrote.** A recent modified time was taken as proof, so a file saved just before the run, or changed by another program during it, could be claimed. It now uses what the planned files were before the run and which files the run's workers wrote.
 - **GPT-6.2 Sol and GPT-6.2 Astra have prices.** They were missing, so their cost was not tracked. Added with their context window (1.05M), output limit (128K), cached rates and Azure prices, and added to Auto's candidate chains.
 - **An Azure deployment Cascade cannot identify no longer gets an invented price.** It was billed at a placeholder $2.50 in / $10 out per 1M tokens; its cost now shows as not tracked.
 - **A PDF opens in the desktop run window.** When a Cascade Cloud run drives the browser on your desktop app and opens a PDF, the window stayed a blank grey page and the run got "Frame has been detached". The run window's request rules refused Electron's own built-in PDF viewer; its address (and only that one) is now allowed. It is local to Electron and sends nothing over the network; every other extension address is still refused.

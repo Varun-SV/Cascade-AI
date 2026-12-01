@@ -179,6 +179,8 @@ export class T1Administrator extends BaseTier {
   private escalations: EscalationPayload[] = [];
   /** When this run began: files changed after it are this run's, for the final answer. */
   private runStartedAt = 0;
+  /** Per planned file (absolute): its mtime before any section ran, or null if it wasn't there. */
+  private filesBefore = new Map<string, number | null>();
   private store?: MemoryStore;
   private runBreaker?: RunBreaker;
   private escalationCallback?: (
@@ -391,6 +393,9 @@ export class T1Administrator extends BaseTier {
     // Every section planned so far, fix passes included: the files they named
     // are what a fix pass is shown as already on disk.
     const plannedSections = [...plan.sections];
+    // What the planned files were before any section ran: the final answer names
+    // only the ones this run changed (filesOnDisk).
+    await this.noteFilesBefore(plannedSections);
     while (pass <= maxReplanPasses && !this.router.isWrappingUp?.()) {
       const reviewResult = await this.reviewT2Outputs(enrichedPrompt, plan, allT2Results);
       if (reviewResult.approved) {
@@ -627,6 +632,34 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
    * with their sizes: names and sizes only, never their contents. The names
    * are the plan's own, already shown to the planner.
    */
+  private async noteFilesBefore(sections: readonly T1ToT2Assignment[]): Promise<void> {
+    this.filesBefore.clear();
+    const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
+    for (const sec of sections) for (const sub of sec.t3Subtasks ?? []) for (const f of sub.files ?? []) {
+      const abs = path.resolve(root, f);
+      const stat = await fs.stat(abs).catch(() => null);
+      this.filesBefore.set(abs, stat?.isFile() ? stat.mtimeMs : null);
+    }
+  }
+
+  /**
+   * Whether this run wrote the file, by what is known of it: made during the
+   * run, or changed and written by one of its workers (the run board). A recent
+   * mtime alone is not enough (Codex on #395): a file saved just before the run,
+   * or changed by another program during it, is not this run's.
+   */
+  private wroteThisRun(abs: string, mtimeMs: number, since: number): boolean {
+    const board = this.router.getRunMemory?.(this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd());
+    const authored = board?.wroteThisRun?.(abs);
+    if (authored) return true;
+    // Not planned at the start (a fix pass's file): by time, with a second's slack
+    // for filesystems that round mtimes, unless the board says no worker wrote it.
+    if (!this.filesBefore.has(abs)) return mtimeMs >= since - 1000 && authored !== false;
+    const before = this.filesBefore.get(abs);
+    if (before === null) return true;
+    return mtimeMs !== before && !board;
+  }
+
   private async filesOnDisk(sections: readonly T1ToT2Assignment[], writtenSince?: number): Promise<string> {
     const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
     const named = new Set<string>();
@@ -639,7 +672,7 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
       const stat = await fs.stat(abs).catch(() => null);
       // For the final answer, only what this run wrote: a file that was there
       // before it says nothing about whether the run made it.
-      if (stat?.isFile() && (writtenSince === undefined || stat.mtimeMs >= writtenSince - 1000)) {
+      if (stat?.isFile() && (writtenSince === undefined || this.wroteThisRun(abs, stat.mtimeMs, writtenSince))) {
         found.push(`- ${rel.split(path.sep).join('/')} (${sizeLabel(stat.size)})`);
       }
       if (found.length >= 40) break;
