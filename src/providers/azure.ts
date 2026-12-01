@@ -8,6 +8,7 @@ import type { ModelInfo, ProviderConfig } from '../types.js';
 import { OpenAIProvider, isReasoningModel, isParamShapeError } from './openai.js';
 import { resolvePricing } from '../core/router/pricing.js';
 import cloudModelCatalog from './cloud-model-catalog.json' with { type: 'json' };
+import { proxyFetch } from '../utils/proxy.js';
 
 const DEFAULT_AZURE_API_VERSION = '2024-12-01-preview';
 
@@ -167,6 +168,7 @@ export class AzureOpenAIProvider extends OpenAIProvider {
       endpoint,
       deployment: config.deploymentName ?? model.id,
       apiVersion: config.apiVersion ?? DEFAULT_AZURE_API_VERSION,
+      fetch: proxyFetch as never,
     });
   }
 

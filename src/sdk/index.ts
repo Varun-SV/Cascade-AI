@@ -11,6 +11,7 @@ import type {
 import { Cascade } from '../core/cascade.js';
 import { ConfigManager } from '../config/index.js';
 import { CascadeConfigSchema } from '../config/schema.js';
+import { applyProxyConfig } from '../utils/proxy.js';
 
 export { Cascade } from '../core/cascade.js';
 export * from '../types.js';
@@ -87,6 +88,7 @@ export function createCascade(
   workspacePath: string = process.cwd(),
 ): Cascade {
   const parsed = CascadeConfigSchema.parse(config);
+  applyProxyConfig(parsed);
   return new Cascade(parsed, workspacePath);
 }
 

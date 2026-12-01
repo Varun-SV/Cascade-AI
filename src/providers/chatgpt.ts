@@ -27,6 +27,7 @@ import { ChatGptAuth, chatGptAuth } from '../auth/chatgpt/manager.js';
 import { CHATGPT_RESOURCE } from '../auth/chatgpt/constants.js';
 import { ChatGptAuthError, ChatGptRequestError, requestErrorFrom } from '../auth/chatgpt/errors.js';
 import type { FetchLike } from '../auth/chatgpt/oidc.js';
+import { proxyFetch } from '../utils/proxy.js';
 
 /** The one namespace every Cascade tool is grouped in. */
 export const TOOL_NAMESPACE = 'cascade';
@@ -140,7 +141,7 @@ export class ChatGptProvider extends OpenAIProvider {
       // A fresh token each time: it may have been renewed since the last call.
       const { accessToken } = await this.auth.getAccessToken();
       let rawBody: string | undefined;
-      const send = this.fetchImpl ?? ((input: string | URL, init?: RequestInit) => fetch(input, init));
+      const send = this.fetchImpl ?? ((input: string | URL, init?: RequestInit) => proxyFetch(input, init));
       const client = new OpenAI({
         apiKey: accessToken,
         baseURL: this.apiBase,

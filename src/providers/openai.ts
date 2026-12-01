@@ -19,6 +19,7 @@ import { BaseProvider } from './base.js';
 import { withResolvedPricing } from '../core/router/pricing.js';
 import { isChatModel } from './model-filter.js';
 import { isOpenAIReasoningModel, openaiReasoningEffort } from './thinking.js';
+import { proxyFetch } from '../utils/proxy.js';
 
 /**
  * Reasoning-family models (o1/o3/o4, gpt-5*) reject the classic `max_tokens`
@@ -155,6 +156,10 @@ export class OpenAIProvider extends BaseProvider {
     this.client = new OpenAI({
       apiKey: config.apiKey,
       baseURL: config.baseUrl,
+      // The v4 SDK sends through Node's http with its own agent, which ignores
+      // HTTPS_PROXY. Handing it `fetch` puts it on the proxy-aware path
+      // (Settings → Proxy, or the environment; see utils/proxy.ts).
+      fetch: proxyFetch as never,
     });
   }
 

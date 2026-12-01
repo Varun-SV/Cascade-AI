@@ -12,6 +12,7 @@ import { CascadeIgnore } from './ignore.js';
 import { loadCascadeMd, type CascadeMdContent } from './cascade-md.js';
 import { MemoryStore } from '../memory/store.js';
 import { validateConfig } from './validate.js';
+import { applyProxyConfig } from '../utils/proxy.js';
 import {
   adoptProjectCredentials, loadGlobalCredentials, loadProjectCredentials, mergeGlobalCredentials,
   saveGlobalCredentials, saveProjectCredentials, withoutCredentials,
@@ -242,6 +243,8 @@ export class ConfigManager {
     // Note: loadConfig() resets `retiredCleanup` on entry, so everything below
     // reads this load's result and never a previous one's.
     this.config = await this.loadConfig();
+    // The Proxy setting reaches every client the moment the config is read.
+    applyProxyConfig(this.config);
     // Desktop and CLI share this one config file, and only the desktop's OAuth
     // connect flow ever checked for a colliding sanitized tool prefix —
     // `cascade mcp connect` did not, and a file that already contains a
@@ -452,6 +455,7 @@ export class ConfigManager {
       throw err;
     }
     this.providersBase = structuredClone(config.providers ?? []);
+    applyProxyConfig(config);
   }
 
   async updateConfig(updates: Partial<CascadeConfig>): Promise<void> {

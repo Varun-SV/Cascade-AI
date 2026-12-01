@@ -29,12 +29,17 @@ import http from 'node:http';
 import net from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
 import { type Consent, bareHost, isPrivateHost } from './egress-rules.js';
+import { type ResolvedProxy, connectViaProxy } from '../../utils/proxy.js';
 
 export interface ProxyNetwork {
   /** Every address of a name. */
   resolve(name: string): Promise<string[]>;
-  /** A connection to exactly this address. */
-  dial(address: string, port: number): Socket;
+  /**
+   * A connection to exactly this address. May resolve later (a tunnel through the
+   * user's own proxy has to be negotiated first); a returned socket is either
+   * connecting, or already connected.
+   */
+  dial(address: string, port: number): Socket | Promise<Socket>;
 }
 
 export const systemNetwork: ProxyNetwork = {
@@ -78,8 +83,32 @@ const CANARY_HOST = 'cascade-egress-canary.invalid';
 const HOP_BY_HOP = /^(connection|proxy-connection|proxy-authorization|proxy-authenticate|keep-alive|te|trailer|transfer-encoding|upgrade)$/i;
 const defaultPort = (proto: string): string => (proto === 'https:' || proto === 'wss:' ? '443' : '80');
 
-export async function startEgressProxy(opts: { consent: Consent; network?: ProxyNetwork }): Promise<EgressProxy> {
-  const network = opts.network ?? systemNetwork;
+/**
+ * `upstream`: the user's own proxy (Settings → Proxy, or the environment), for a
+ * machine whose only way out is one. It is asked, per checked address, whether to
+ * dial through it. The checks are unchanged and still happen FIRST, on this
+ * machine's own lookup; what changes is how the checked address is reached: a
+ * CONNECT to that exact address through the user's proxy, so the address that
+ * passed is the address the proxy is told to open (no second name lookup, even
+ * there). A machine that cannot resolve public names itself therefore cannot use
+ * this window, which is the safe side of that trade.
+ */
+export async function startEgressProxy(opts: {
+  consent: Consent;
+  network?: ProxyNetwork;
+  upstream?: (address: string) => ResolvedProxy | undefined;
+}): Promise<EgressProxy> {
+  const base = opts.network ?? systemNetwork;
+  const upstream = opts.upstream;
+  const network: ProxyNetwork = upstream
+    ? {
+      resolve: (name) => base.resolve(name),
+      dial: (address, port) => {
+        const via = upstream(address);
+        return via ? connectViaProxy(via, address, port) : base.dial(address, port);
+      },
+    }
+    : base;
   const decisions: ProxyDecision[] = [];
   const canaries = new Set<string>();
   const seenCanaries = new Set<string>();
@@ -140,10 +169,10 @@ export async function startEgressProxy(opts: { consent: Consent; network?: Proxy
       if (req.socket.destroyed || (phase as string) === 'shut') { res.destroy(); return; }
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !HOP_BY_HOP.test(k)));
       const out = http.request({
-        createConnection: () => {
-          const upstream = network.dial(to.address, to.port);
-          track(upstream);
-          return upstream;
+        // The callback form, because a dial through the user's proxy is not instant.
+        createConnection: (_o, cb) => {
+          Promise.resolve(network.dial(to.address, to.port)).then((s) => { track(s); cb(null, s); }, (e: Error) => cb(e, null as never));
+          return undefined as never;
         },
         method: req.method, path: `${u.pathname}${u.search}`, headers,
       }, (upstream) => {
@@ -173,14 +202,17 @@ export async function startEgressProxy(opts: { consent: Consent; network?: Proxy
       const to = m && port >= 1 && port <= 65535 ? await decide('connect', m[1]!, m[2]!) : null;
       if (!to) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
       if ((phase as string) === 'shut') { socket.destroy(); return; }
-      const out = network.dial(to.address, to.port);
+      let out: Socket;
+      try { out = await network.dial(to.address, to.port); } catch { socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); return; }
       track(out);
-      out.once('connect', () => {
+      const ready = (): void => {
         socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head?.length) out.write(head);
         out.pipe(socket);
         socket.pipe(out);
-      });
+      };
+      // A tunnel through the user's proxy arrives already connected.
+      if (out.connecting) out.once('connect', ready); else ready();
       out.on('error', () => socket.destroy());
       socket.on('close', () => out.destroy());
     })().catch(() => { socket.destroy(); });

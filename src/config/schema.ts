@@ -81,6 +81,27 @@ export const WebSearchConfigSchema = z.object({
   guardSearxngUrl: z.boolean().optional(),
 });
 
+export const ProxyConfigSchema = z.object({
+  /**
+   * HTTP(S) proxy for everything Cascade sends: `http://host:3128` or
+   * `https://host:3128`, optionally `http://user:pass@host:3128`. Empty or
+   * absent: fall back to HTTPS_PROXY / HTTP_PROXY from the environment.
+   */
+  url: z.string().optional().refine((v) => {
+    if (!v?.trim()) return true;
+    try {
+      const t = v.trim();
+      const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `http://${t}`);
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch { return false; }
+  }, { message: 'A proxy address looks like http://host:3128 or https://host:3128.' }),
+  /** Credentials, when not written into `url`. */
+  username: z.string().optional(),
+  password: z.string().optional(),
+  /** Hosts that skip the proxy: comma-separated names, .domains, IPs, CIDR ranges. Loopback always does. */
+  noProxy: z.string().optional(),
+});
+
 export const ToolsConfigSchema = z.object({
   shellAllowlist: z.array(z.string()).default([]),
   shellBlocklist: z.array(z.string()).default(['rm -rf', 'sudo rm', 'format', 'mkfs']),
@@ -307,6 +328,8 @@ export const CascadeConfigSchema = z.object({
   budget: BudgetConfigSchema.default({}),
   theme: z.string().default('cascade'),
   workspace: WorkspaceConfigSchema.default({}),
+  /** Outbound proxy (Settings → Proxy). Unset: the HTTPS_PROXY / HTTP_PROXY environment. */
+  proxy: ProxyConfigSchema.optional(),
   /**
    * Per-provider tokens-per-minute overrides for the router's TpmLimiter (see
    * DEFAULT_PROVIDER_TPM in core/router/tpm-limiter.ts). Documented as a raw
