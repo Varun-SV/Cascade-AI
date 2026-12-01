@@ -6,6 +6,8 @@
 //  tested here rather than beside its tier, so a new door that forgets the
 //  rule has an obvious place to be missed from.
 
+import fsp from 'node:fs/promises';
+import os from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -876,5 +878,31 @@ describe('the rule reaches every prompt that can answer the user', () => {
     const compile = calls.find((c) => c.content.startsWith('Compile a final, coherent response'));
     expect(compile, 'the compile ran').toBeDefined();
     expect(compile?.systemPrompt).toContain(REPORTING_INTEGRITY_RULE);
+  });
+
+  it('T1 — a file a failed section wrote this run is named to the compile, and an older one is not', async () => {
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'cascade-written-'));
+    try {
+      await fsp.writeFile(path.join(root, 'old.md'), 'before the run');
+      const longAgo = new Date(Date.now() - 3_600_000);
+      await fsp.utimes(path.join(root, 'old.md'), longAgo, longAgo);
+      const { router, calls } = recordingRouter('compiled');
+      const admin = new T1Administrator(router, { getWorkspaceRoot: () => root } as unknown as ToolRegistry, {} as CascadeConfig);
+      (admin as unknown as { runStartedAt: number }).runStartedAt = Date.now();
+      await fsp.writeFile(path.join(root, 'comparison.docx'), 'a report');
+      const sections = [{ sectionId: 's2', sectionTitle: 'Report', t3Subtasks: [{ files: ['comparison.docx', 'old.md'] }] }];
+      await (admin as unknown as { compileFinalOutput: (p: string, plan: TaskPlan, r: T2Result[], s: unknown[]) => Promise<string> })
+        .compileFinalOutput('write the report', { complexity: 'Moderate', sections: [], reasoning: '' } as unknown as TaskPlan, [
+          { sectionId: 's1', sectionTitle: 'Research', status: 'COMPLETED', sectionSummary: 'notes', t3Results: [], issues: [] } as T2Result,
+          { sectionId: 's2', sectionTitle: 'Report', status: 'FAILED', sectionSummary: '', t3Results: [], issues: ['self-test failed'] } as T2Result,
+        ], sections);
+      const compile = calls.find((c) => c.content.startsWith('Compile a final, coherent response'));
+      expect(compile?.content).toContain('FILES THIS RUN WROTE');
+      expect(compile?.content).toContain('comparison.docx');
+      expect(compile?.content).not.toContain('old.md');
+      expect(compile?.content).toContain('never say it was not created');
+    } finally {
+      await fsp.rm(root, { recursive: true, force: true });
+    }
   });
 });
