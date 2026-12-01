@@ -80,10 +80,11 @@ describe('azureModelForDeployment — base-model economics', () => {
     expect(m.inputCostPer1kTokens).toBe(MODELS['gpt-5-mini']!.inputCostPer1kTokens);
   });
 
-  it('keeps neutral estimate defaults when the base model is unknown', () => {
+  it('does not invent a price when the base model is unknown', () => {
     const m = azureModelForDeployment({ type: 'azure', deploymentName: 'prod-fast' })!;
     expect(m.baseModelId).toBeUndefined();
-    expect(m.inputCostPer1kTokens).toBeGreaterThan(0);
+    expect(m.inputCostPer1kTokens).toBe(0);
+    expect(m.outputCostPer1kTokens).toBe(0);
     expect(m.contextWindow).toBe(128_000);
     expect(m.pricingUnknown).toBe(true);
   });

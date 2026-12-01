@@ -221,6 +221,7 @@ export class AnthropicProvider extends BaseProvider {
     let fullContent = '';
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedInputTokens = 0;
 
     const maxTokens = options.maxTokens ?? this.model.maxOutputTokens;
     // Thinking, effort and temperature, as this model takes them (src/providers/thinking.ts).
@@ -260,7 +261,22 @@ export class AnthropicProvider extends BaseProvider {
       } else if (event.type === 'message_delta' && event.usage) {
         outputTokens = event.usage.output_tokens;
       } else if (event.type === 'message_start' && event.message.usage) {
-        inputTokens = event.message.usage.input_tokens;
+        // Anthropic reports `input_tokens` EXCLUDING cache traffic: cache reads
+        // and cache writes arrive in their own fields. Total input is the sum;
+        // counting only `input_tokens` under-counted every cached call.
+        const u = event.message.usage as {
+          input_tokens?: number;
+          cache_read_input_tokens?: number | null;
+          cache_creation_input_tokens?: number | null;
+        };
+        const cacheRead = u.cache_read_input_tokens ?? 0;
+        const cacheWrite = u.cache_creation_input_tokens ?? 0;
+        inputTokens = (u.input_tokens ?? 0) + cacheRead + cacheWrite;
+        // Only cache READS are discounted. Cache writes cost MORE than plain
+        // input (1.25x for the 5-minute TTL) but are billed here at the plain
+        // input rate: Cascade does not model a write rate yet, so a run that
+        // writes the cache is slightly under-reported rather than guessed at.
+        cachedInputTokens = cacheRead;
       }
     }
 
@@ -283,7 +299,7 @@ export class AnthropicProvider extends BaseProvider {
 
     return {
       content: fullContent,
-      usage: this.makeUsage(inputTokens, outputTokens),
+      usage: this.makeUsage(inputTokens, outputTokens, cachedInputTokens),
       toolCalls: toolCalls.length ? toolCalls : undefined,
       finishReason,
     };

@@ -22,6 +22,12 @@ export interface ModelInfo {
   isVisionCapable: boolean;
   inputCostPer1kTokens: number;   // USD
   outputCostPer1kTokens: number;  // USD
+  /**
+   * USD per 1k CACHED input tokens (a prompt-cache hit), where the vendor bills
+   * those at a discount. Absent means "no cached rate known": cached tokens are
+   * then billed at the full input rate — an overstatement, never an invention.
+   */
+  cachedInputCostPer1kTokens?: number;
   maxOutputTokens: number;
   supportsStreaming: boolean;
   isLocal: boolean;
@@ -118,6 +124,11 @@ export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  /**
+   * How many of `inputTokens` were served from the provider's prompt cache. A
+   * SUBSET of `inputTokens`, not an addition to it. Absent means none/unknown.
+   */
+  cachedInputTokens?: number;
   estimatedCostUsd: number;
   /**
    * True when `estimatedCostUsd` is 0 because the model's price is UNKNOWN, not

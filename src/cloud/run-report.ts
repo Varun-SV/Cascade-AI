@@ -98,6 +98,7 @@ export function cloudRunReport(input: {
   const savings = computeDelegationSavings({
     totalCostUsd,
     inputTokensByTier: minus(stats.inputTokensByTier, before?.inputTokensByTier),
+    cachedInputTokensByTier: minus(stats.cachedInputTokensByTier ?? {}, before?.cachedInputTokensByTier),
     outputTokensByTier: minus(stats.outputTokensByTier, before?.outputTokensByTier),
     untrackedCostCalls: Math.max(0, stats.untrackedCostCalls - (before?.untrackedCostCalls ?? 0)),
   }, input.t1Model);
