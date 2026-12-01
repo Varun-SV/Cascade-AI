@@ -2394,6 +2394,77 @@ describe("workers don't delete each other's files (the write/delete churn)", () 
   });
 });
 
+describe('a worker removing its own scratch file goes ahead only when that is all the call removes (Codex on #396)', () => {
+  // One worker's run against a board that already knows who wrote what.
+  async function run(root: string, memory: unknown, worker: string, command: string) {
+    const router = {
+      generate: vi.fn()
+        .mockResolvedValueOnce(makeResult('', [{ id: 'c-sh', name: 'shell', input: { command } }], 'tool_use'))
+        .mockResolvedValue(makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}')),
+      getModelForTier: () => undefined,
+      getRunMemory: () => memory,
+    } as unknown as CascadeRouter;
+    const execute = vi.fn(async () => 'ok');
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'shell', description: 's', inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } }],
+      getWorkspaceRoot: () => root,
+      requiresApproval: () => true,
+      isDangerous: () => true,
+      execute,
+    } as unknown as Partial<ToolRegistry>);
+    const escalator = new PermissionEscalator(1000, true, false, true);
+    const asked: PermissionRequest[] = [];
+    escalator.on('permission:user-required', (r: PermissionRequest) => { asked.push(r); escalator.resolveUserDecision(r.id, false); });
+    const w = new T3Worker(router, registry, 't2-a');
+    Object.defineProperty(w, 'id', { value: worker });
+    w.setPermissionEscalator(escalator);
+    await w.execute(makeAssignment({ subtaskId: 's-a' }), 'task-scratch');
+    return { asked, execute };
+  }
+
+  it('asks when the command removes more than its own scratch file: `rm scratch.txt; rm important.txt`', async () => {
+    const { RunMemory } = await import('../knowledge/run-memory.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-scratch-'));
+    try {
+      const memory = new RunMemory(root);
+      fs.writeFileSync(path.join(root, 'important.txt'), 'keep');
+      fs.writeFileSync(path.join(root, 'scratch.txt'), 'tmp');
+      memory.noteAuthor('T3-a', path.join(root, 'scratch.txt'), true);
+
+      const compound = await run(root, memory, 'T3-a', 'rm scratch.txt; rm important.txt');
+      expect(compound.asked).toHaveLength(1);
+      expect(compound.execute).not.toHaveBeenCalled();
+
+      // The lone delete of its own file still goes ahead.
+      const lone = await run(root, memory, 'T3-a', 'rm scratch.txt');
+      expect(lone.asked).toEqual([]);
+      expect(lone.execute).toHaveBeenCalledWith('shell', expect.anything(), expect.anything());
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("refuses `rm -r` of a folder holding another worker's file, and asks before removing even its own folder", async () => {
+    const { RunMemory } = await import('../knowledge/run-memory.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-scratch-'));
+    try {
+      const memory = new RunMemory(root);
+      fs.mkdirSync(path.join(root, 'scratch'));
+      fs.writeFileSync(path.join(root, 'scratch/report.txt'), 'B');
+      memory.noteAuthor('T3-a', path.join(root, 'scratch'), true);
+      memory.noteAuthor('T3-b', path.join(root, 'scratch/report.txt'), true);
+
+      const theirs = await run(root, memory, 'T3-a', 'rm -r scratch');
+      expect(theirs.asked).toEqual([]);
+      expect(theirs.execute).not.toHaveBeenCalled();
+
+      fs.mkdirSync(path.join(root, 'mine'));
+      memory.noteAuthor('T3-a', path.join(root, 'mine'), true);
+      const mine = await run(root, memory, 'T3-a', 'rm -r mine');
+      expect(mine.asked).toHaveLength(1);
+      expect(mine.execute).not.toHaveBeenCalled();
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
 describe('workers share what they find (run-memory.ts)', () => {
   // The run that prompted this: one worker ran git in a folder with no
   // repository, and the next ran the same command there and paid to learn it again.

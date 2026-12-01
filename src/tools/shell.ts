@@ -159,6 +159,7 @@ export class ShellTool extends BaseTool {
 
     let output: string;
     let note: string | void;
+    let hasResult = false;
     try {
       // windowsHide: prevent a console window flash per command on Windows.
       // Output is piped, never inherited — it cannot write over the live TUI.
@@ -168,8 +169,9 @@ export class ShellTool extends BaseTool {
       const text = [ran.stdout, ran.stderr].filter(Boolean).join('\n').trim();
       output = ran.code === 0 && !ran.timedOut ? text || '(no output)' : `Exit ${ran.code}:\n${text}`;
       if (ran.timedOut) output += `\n[stopped after ${Math.round(timeout / 1000)}s: it timed out, and the command and everything it started were stopped]`;
+      hasResult = true;
     } finally {
-      note = await launch?.done?.();
+      note = await launch?.done?.(hasResult);
     }
     return note ? `${output}\n\n[note] ${note}` : output;
   }

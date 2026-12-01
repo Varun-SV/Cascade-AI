@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MemoryStore } from '../memory/store.js';
 import { DashboardServer } from './server.js';
+import type { Checkpoints } from '../core/checkpoints.js';
 import { attachmentIdsFrom, filesForRun, parseNewAttachment, withDocuments } from './run-files.js';
 import type { CascadeConfig } from '../types.js';
 
@@ -253,5 +254,39 @@ describe('auto mode on the desktop records the project first (the "auto keeps as
 
     const ask = await begin({ ...config, autonomy: 'ask' } as unknown as CascadeConfig, root, 'a run');
     expect(ask.options).toEqual({});
+  });
+
+  it.skipIf(!hasSqlite)("the next run's checkpoint waits for the last one to finish, which keeps its `after` (Codex on #396)", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-cp-'));
+    closers.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(root, 'a.txt'), 'x');
+    const server = new DashboardServer(config, tempStore(), root);
+    const begin = (server as unknown as { beginCheckpoint: Begin }).beginCheckpoint.bind(server);
+    const auto = { ...config, autonomy: 'auto' } as CascadeConfig;
+
+    const first = await begin(auto, root, 'first');
+    const cps = (server as unknown as { checkpointsFor: Map<string, Checkpoints> }).checkpointsFor.get(root)!;
+    // The overlap made certain: the first run's end() saves between the next
+    // begin() reading the list and saving it, unless begin() waits for it.
+    let reached!: () => void;
+    const beginReadList = new Promise<void>((r) => { reached = r; });
+    let finished!: () => void;
+    const ended = new Promise<void>((r) => { finished = r; });
+    const end = cps.end.bind(cps);
+    cps.end = async (cp) => {
+      await Promise.race([beginReadList, new Promise((r) => setTimeout(r, 200))]);
+      return end(cp).finally(finished);
+    };
+    const inner = cps as unknown as { git: (...a: unknown[]) => Promise<string> };
+    const git = inner.git.bind(cps);
+    inner.git = async (...a: unknown[]) => {
+      if ((a[0] as string[])[0] === 'ls-files') { reached(); await ended; }
+      return git(...a);
+    };
+
+    fs.writeFileSync(path.join(root, 'a.txt'), 'changed');
+    first.end();
+    await begin(auto, root, 'next');
+    expect(cps.list()[0]).toMatchObject({ label: 'first', after: expect.any(String) });
   });
 });

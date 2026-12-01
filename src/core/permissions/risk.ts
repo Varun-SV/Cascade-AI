@@ -62,6 +62,20 @@ function withDeletes(risk: Risk, targets: string[], cwd: string): Risk {
   return { ...risk, deletes: targets.map((t) => path.resolve(cwd, t)) };
 }
 
+/** Deleters that remove only what they name (truncate and shred keep the file). */
+const PLAIN_DELETERS = new Set(['rm', 'del', 'erase', 'unlink', 'remove-item', 'ri']);
+
+/**
+ * Whether a command line is one delete and nothing else: a delete's `deletes`
+ * is then all it does. assessShell stops at the first risky part, so for
+ * `rm a; rm b` it names only `a`.
+ */
+export function singleDelete(command: string): boolean {
+  if (/[;&|\n`<>(){}]|\$\(/.test(command)) return false;
+  const w = words(command.trim());
+  return w.length > 1 && PLAIN_DELETERS.has(programName(w[0]!));
+}
+
 /** The risk of one tool call, given the project folder it runs in. */
 export function assessRisk(tool: string, input: Record<string, unknown>, workspaceRoot: string): Risk {
   const str = (k: string): string => (typeof input[k] === 'string' ? (input[k] as string) : '');

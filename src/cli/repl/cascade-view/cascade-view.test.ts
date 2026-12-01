@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import React from 'react';
 import { render } from 'ink';
 import { ActivityLog, commsLine, testSummary, toolNote, clock } from './activity.js';
+import { UNSANDBOXED_NOTICE } from '../../../tools/jail/unsandboxed.js';
 import { CascadeView, flatten, focusOf, stepSelection } from './CascadeView.js';
 import { getTheme } from '../../themes/index.js';
 import type { TierNode } from '../components/AgentTree.js';
@@ -60,6 +61,16 @@ describe('activity', () => {
     expect(testSummary('hello')).toBeUndefined();
     expect(toolNote('file_edit', { old_string: 'a\nb', new_string: 'c' }, '')).toBe('+1 −2');
     expect(clock(72_000)).toBe('1:12');
+  });
+  it("shows a command's [note], so the one-time no-sandbox notice reaches the person (Codex on #398)", () => {
+    const output = `hello\n\n[note] ${UNSANDBOXED_NOTICE}`;
+    expect(toolNote('shell', { command: 'echo hello' }, output)).toBe(UNSANDBOXED_NOTICE);
+    expect(toolNote('shell', { command: 'false' }, `Exit 1:\nboom\n\n[note] ${UNSANDBOXED_NOTICE}`)).toBe(`exit 1 · ${UNSANDBOXED_NOTICE}`);
+    expect(toolNote('run_code', { code: 'print(1)' }, `Execution successful (3ms):\nStdout: 1\n\n[note] ${UNSANDBOXED_NOTICE}`)).toBe(UNSANDBOXED_NOTICE);
+    const a = new ActivityLog();
+    a.toolCall({ id: 'c', tierId: 'n', toolName: 'shell', input: { command: 'echo hello' } }, 0);
+    a.toolResult({ id: 'c', tierId: 'n', toolName: 'shell', output }, 1);
+    expect(a.get('n')!.items[0]!.note).toBe(UNSANDBOXED_NOTICE);
   });
   it('reads a summary in linear time, however hostile the output (CodeQL on 53bc237)', () => {
     const t = Date.now();
