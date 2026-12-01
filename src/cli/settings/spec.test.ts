@@ -65,6 +65,21 @@ describe('settings', () => {
     expect(tryChange(c, item('contextMultiplier'), 3)).toEqual({ ok: true });
   });
 
+  it('Commands: three choices, default sandboxed, written to tools.commands and checked by the schema', () => {
+    const c = validateConfig({ providers: [], theme: 'cascade' });
+    const commands = item('commands');
+    expect(commands.section).toBe('tools');
+    expect(commands.choices).toEqual(['sandboxed', 'ask', 'never']);
+    expect(display(commands, c)).toBe('sandboxed');
+    expect(parseValue(commands, 'NEVER')).toEqual({ ok: true, value: 'never' });
+    expect(parseValue(commands, 'sometimes').ok).toBe(false);
+    expect(nextValue(commands, c)).toBe('ask');
+    expect(tryChange(c, commands, 'ask')).toEqual({ ok: true });
+    commands.set!(c, 'ask');
+    expect(c.tools.commands).toBe('ask');
+    expect(findSetting('Commands')?.id).toBe('commands');
+  });
+
   it('Enter cycles a choice and flips a toggle', () => {
     const c = config();
     expect(nextValue(item('autonomy'), c)).toBe('auto');

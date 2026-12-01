@@ -984,12 +984,21 @@ export interface ToolsConfig {
    */
   dynamicToolSandbox?: 'isolate' | 'wasm' | 'auto' | 'worker';
   /**
-   * Confinement for `shell`, `run_code` and `git`, on top of approvals: 'auto'
-   * (default) = bubblewrap on Linux; elsewhere shell/code are refused and Git
-   * uses its hermetic fallback. 'bwrap' requires bubblewrap; 'sandbox-exec'
-   * is retained but refuses commands. 'off' explicitly disables confinement.
+   * Which jailer `shell`, `run_code` and `git` use, on top of approvals: 'auto'
+   * (default) = bubblewrap on Linux where it works; elsewhere commands run
+   * unjailed with keys scrubbed (see `commands`) and Git uses its hermetic
+   * fallback. 'bwrap' requires bubblewrap; 'sandbox-exec' is retained but
+   * refuses commands. 'off' explicitly disables confinement and scrubbing.
    */
   processJail?: 'auto' | 'bwrap' | 'sandbox-exec' | 'off';
+  /**
+   * The Commands setting: what `shell` and `run_code` may do. 'sandboxed'
+   * (default) = in the jail where there is one; otherwise as they are, with
+   * every provider key and configured secret out of their environment,
+   * risky calls asked about first and commands naming protected paths
+   * refused. 'ask' = every call asks first. 'never' = no command runs.
+   */
+  commands?: 'sandboxed' | 'ask' | 'never';
   /**
    * When set, ONLY these tool names are registered — every other built-in tool
    * (including shell/file/git, which have no other off-switch) is omitted

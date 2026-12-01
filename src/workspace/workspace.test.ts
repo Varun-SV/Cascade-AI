@@ -319,6 +319,20 @@ describe('Codex on 596e50e', () => {
     expect(given).toEqual([privacy]);
   });
 
+  it('"Always ask first" (the Commands setting) asks about a command that only reads', async () => {
+    const asked: string[] = [];
+    const make = (commandsMode: string) => createWorkspaceExecutor({
+      registry: { getWorkspaceRoot: () => '/w', getToolDefinitions: () => [], execute: async () => 'ran', commandsMode: () => commandsMode },
+      tools: ['shell'], ask: async (q) => { asked.push(q.tool); return false; },
+      checkpoints: { begin: async () => ({ n: 1 }), end: async () => undefined },
+    });
+    const signal = new AbortController().signal;
+    expect(await make('sandboxed').run('shell', { command: 'ls' }, { signal })).toEqual({ ok: true, output: 'ran' });
+    expect(asked).toEqual([]);
+    expect(await make('ask').run('shell', { command: 'ls' }, { signal })).toMatchObject({ ok: false, error: expect.stringMatching(/Declined/) });
+    expect(asked).toEqual(['shell']);
+  });
+
   it('a write the checkpoint doesn\'t record is asked about, since undo couldn\'t put it back', async () => {
     const w = await world();
     const dir = folder();
