@@ -140,3 +140,21 @@ describe('proxy settings typed on the command line', () => {
     expect(redactSecrets('/settings noProxy internal.corp')).toBe('/settings noProxy internal.corp');
   });
 });
+
+describe('changing the proxy address when a login is already saved', () => {
+  it('the new address\'s own login replaces the stored one', () => {
+    const c = config();
+    item('proxy').set!(c, 'http://old-user:old-pw@old-proxy.example:3128');
+    item('proxy').set!(c, 'http://new-user:new-pw@new-proxy.example:3128');
+    expect(c.proxy).toEqual({ url: 'http://new-proxy.example:3128', username: 'new-user', password: 'new-pw' });
+  });
+
+  it('a different proxy without a login does not inherit the old one; the same proxy keeps it', () => {
+    const c = config();
+    item('proxy').set!(c, 'http://old-user:old-pw@old-proxy.example:3128');
+    item('proxy').set!(c, 'http://old-proxy.example:3128');
+    expect(c.proxy).toEqual({ url: 'http://old-proxy.example:3128', username: 'old-user', password: 'old-pw' });
+    item('proxy').set!(c, 'http://new-proxy.example:3128');
+    expect(c.proxy).toEqual({ url: 'http://new-proxy.example:3128' });
+  });
+});

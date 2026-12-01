@@ -426,6 +426,9 @@ export function connectViaProxy(proxy: ResolvedProxy, host: string, port: number
           if (buf.length > 16_384) fail(new Error('The proxy sent an oversized reply.'));
           return;
         }
+        // Paused first: removing the listener does not stop a flowing stream, and the tunnel's
+        // first bytes may be in this very chunk. The consumer resumes it once it is reading.
+        socket.pause();
         socket.off('data', onData);
         const status = /^HTTP\/1\.[01] (\d{3})/.exec(buf.subarray(0, end).toString('latin1'));
         if (!status || status[1] !== '200') {

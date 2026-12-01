@@ -177,6 +177,7 @@ export async function startEgressProxy(opts: {
             // the socket was not tracked yet, so shut() could not cut it. Nothing goes through it.
             if ((phase as string) === 'shut' || req.socket.destroyed) { s.destroy(); cb(new Error('closed'), null as never); return; }
             track(s);
+            s.resume(); // a tunnel from connectViaProxy arrives paused
             cb(null, s);
           }, (e: Error) => cb(e, null as never));
           return undefined as never;

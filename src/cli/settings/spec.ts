@@ -149,7 +149,17 @@ export const SETTINGS: SettingItem[] = [
     get: (c) => c.proxy?.url,
     set: (c, v) => {
       // A user:password typed into the address moves to its own fields, so it is never shown.
-      const next = normalizeProxySettings({ ...c.proxy, url: typeof v === 'string' ? v : undefined });
+      // The new address is read ON ITS OWN, and only the login it actually carries replaces the stored
+      // one: spreading the stored fields in first made them win, so a new address kept the old login.
+      const typed = normalizeProxySettings({ url: typeof v === 'string' ? v : undefined });
+      const next = normalizeProxySettings({ ...c.proxy, url: typed.url });
+      if (typed.username) next.username = typed.username;
+      if (typed.password) next.password = typed.password;
+      // A different proxy never inherits the previous one's login unless the new address brought its own.
+      if (typed.url && c.proxy?.url && typed.url !== normalizeProxySettings({ url: c.proxy.url }).url) {
+        if (!typed.username) delete next.username;
+        if (!typed.password) delete next.password;
+      }
       if (!next.url) { delete next.username; delete next.password; }
       if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
     } },

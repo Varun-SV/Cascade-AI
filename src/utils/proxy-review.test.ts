@@ -12,7 +12,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { PassThrough } from 'node:stream';
 import type { AddressInfo } from 'node:net';
-import { chromiumProxyConfig, getProxySettings, normalizeProxySettings, proxyFetch, resolveProxy, setProxySettings, upstreamProxyFor } from './proxy.js';
+import { chromiumProxyConfig, connectViaProxy, getProxySettings, normalizeProxySettings, proxyFetch, resolveProxy, setProxySettings, upstreamProxyFor } from './proxy.js';
 import { startEgressProxy } from '../browser/relay/egress-proxy.js';
 
 const open: Array<{ close(): Promise<void> }> = [];
@@ -188,5 +188,27 @@ describe('a proxy password is kept exactly as entered', () => {
     // Spaces alone are still a password; an empty string is none.
     expect(normalizeProxySettings({ url: 'http://p:1', password: '   ' }).password).toBe('   ');
     expect(normalizeProxySettings({ url: 'http://p:1', password: '' }).password).toBeUndefined();
+  });
+});
+
+describe('connectViaProxy keeps the first tunnelled bytes', () => {
+  it('delivers bytes that arrive in the same chunk as the CONNECT reply', async () => {
+    const conns = new Set<net.Socket>();
+    const server = net.createServer((s) => {
+      conns.add(s);
+      s.once('data', () => s.write('HTTP/1.1 200 OK\r\n\r\nHELLO'));
+      s.on('error', () => {});
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    open.push({ close: () => new Promise<void>((r) => { for (const c of conns) c.destroy(); server.close(() => r()); }) });
+    const tunnel = await connectViaProxy({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, source: 'setting' }, '1.2.3.4', 80);
+    // Attached AFTER the await, as a consumer does.
+    const got = await new Promise<string>((resolve) => {
+      let buf = '';
+      tunnel.on('data', (d) => { buf += d.toString(); if (buf.length >= 5) resolve(buf); });
+      tunnel.resume();
+    });
+    expect(got).toBe('HELLO');
+    tunnel.destroy();
   });
 });
