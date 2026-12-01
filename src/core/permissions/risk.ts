@@ -76,12 +76,22 @@ export function singleDelete(command: string): boolean {
   return w.length > 1 && PLAIN_DELETERS.has(programName(w[0]!));
 }
 
+/**
+ * The folder a `shell` call runs in: a relative `cwd` is the workspace's, not the process's.
+ * The one place that decides it, for the command and for its risk alike: a classifier that
+ * resolved `cwd: "."` elsewhere would judge a write to one file and approve an overwrite of
+ * another that no checkpoint covers.
+ */
+export function shellWorkingDir(workspaceRoot: string, asked: unknown): string {
+  return typeof asked === 'string' && asked.trim() ? path.resolve(workspaceRoot, asked) : workspaceRoot;
+}
+
 /** The risk of one tool call, given the project folder it runs in. */
 export function assessRisk(tool: string, input: Record<string, unknown>, workspaceRoot: string): Risk {
   const str = (k: string): string => (typeof input[k] === 'string' ? (input[k] as string) : '');
   switch (tool) {
     case 'shell':
-      return assessShell(str('command'), workspaceRoot, str('cwd') || workspaceRoot);
+      return assessShell(str('command'), workspaceRoot, shellWorkingDir(workspaceRoot, input['cwd']));
     case 'run_code':
       // run_code runs in the project folder.
       return assessCode(str('code'), workspaceRoot, workspaceRoot);
