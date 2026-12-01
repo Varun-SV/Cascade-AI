@@ -111,9 +111,11 @@ describe("a run's usage is that run's alone (Codex on #395)", () => {
       inputTokensByTier: { T3: input }, cachedInputTokensByTier: {}, outputTokensByTier: { T3: output }, costByFeature: {},
       costByTierModel: {}, tokensByTierModel: {}, untrackedByTierModel: {}, untrackedCostCalls: 0, untrackedCostModels: [],
     });
-    router['getStats'] = () => stats(5_000, 4_000, 1_000, 0.5);
-    router['getRunStats'] = () => stats(150, 100, 50, 0.01);
+    router['getStats'] = () => ({ ...stats(5_000, 4_000, 1_000, 0.5), costByTier: { T1: 0.4, T3: 0.1 } });
+    router['getRunStats'] = () => ({ ...stats(150, 100, 50, 0.01), costByTier: { T3: 0.01 } });
     const result = await cascade.run({ prompt: 'summarise the plan in one line' });
     expect(result.usage).toMatchObject({ inputTokens: 100, outputTokens: 50, totalTokens: 150, estimatedCostUsd: 0.01 });
+    // Its shares are of its own cost, with no earlier run's T1 in them (Codex on #400).
+    expect(result.costPercentByTier).toEqual({ T3: 100 });
   });
 });

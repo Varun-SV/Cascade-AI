@@ -2824,7 +2824,7 @@ ${prompt}`
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,
       costByFeature: stats.costByFeature,
-      costPercentByTier: this.router.getTierCostPercentages(),
+      costPercentByTier: this.router.getTierCostPercentages(stats),
     };
   }
 
@@ -2957,7 +2957,7 @@ ${prompt}`
           costByTier: stats.costByTier,
           tokensByTier: stats.tokensByTier,
           costByFeature: stats.costByFeature,
-          costPercentByTier: this.router.getTierCostPercentages(),
+          costPercentByTier: this.router.getTierCostPercentages(stats),
         };
       }
       throw err;
@@ -2989,7 +2989,7 @@ ${prompt}`
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,
       costByFeature: stats.costByFeature,
-      costPercentByTier: this.router.getTierCostPercentages(),
+      costPercentByTier: this.router.getTierCostPercentages(stats),
     };
   }
 

@@ -2230,11 +2230,15 @@ export class CascadeRouter extends EventEmitter {
    * Returns the percentage of total cost attributed to each tier.
    * Useful for identifying which tier is the dominant cost driver.
    */
-  getTierCostPercentages(): Record<string, number> {
-    const total = this.stats.totalCostUsd;
+  /**
+   * Each tier's share of the cost: the session's, or of `stats` when given (a
+   * run's, from getRunStats, so its shares match its own costByTier).
+   */
+  getTierCostPercentages(stats: Pick<RouterStats, 'totalCostUsd' | 'costByTier'> = this.stats): Record<string, number> {
+    const total = stats.totalCostUsd;
     if (total === 0) return {};
     const pcts: Record<string, number> = {};
-    for (const [tier, cost] of Object.entries(this.stats.costByTier)) {
+    for (const [tier, cost] of Object.entries(stats.costByTier)) {
       pcts[tier] = Math.round((cost / total) * 1000) / 10; // e.g. 42.5
     }
     return pcts;

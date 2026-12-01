@@ -460,6 +460,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       // same section twice on every screen.
       const fixSections = correctionPlan.sections.map((sec) => ({ ...sec, sectionTitle: fixTitle(pass, sec.sectionTitle) }));
       plannedSections.push(...fixSections);
+      await this.noteFilesBefore(fixSections, false);
       const correctionResults = await this.dispatchT2Managers(fixSections);
       allT2Results = [...allT2Results, ...correctionResults];
 
@@ -634,11 +635,17 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
    * with their sizes: names and sizes only, never their contents. The names
    * are the plan's own, already shown to the planner.
    */
-  private async noteFilesBefore(sections: readonly T1ToT2Assignment[]): Promise<void> {
-    this.filesBefore.clear();
+  /**
+   * Records each planned file as it is before its sections run. `fresh`: the
+   * run's first plan, which forgets an earlier run's record. A fix pass adds
+   * the files it newly plans and keeps the earlier entries (Codex on #400).
+   */
+  private async noteFilesBefore(sections: readonly T1ToT2Assignment[], fresh = true): Promise<void> {
+    if (fresh) this.filesBefore.clear();
     const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
     for (const sec of sections) for (const sub of sec.t3Subtasks ?? []) for (const f of sub.files ?? []) {
       const abs = path.resolve(root, f);
+      if (this.filesBefore.has(abs)) continue;
       const stat = await fs.stat(abs).catch(() => null);
       this.filesBefore.set(abs, stat?.isFile() ? stat.mtimeMs : null);
     }
