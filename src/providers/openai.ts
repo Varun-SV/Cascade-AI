@@ -18,7 +18,7 @@ import { MODELS } from '../constants.js';
 import { BaseProvider } from './base.js';
 import { withResolvedPricing } from '../core/router/pricing.js';
 import { isChatModel } from './model-filter.js';
-import { isOpenAIReasoningModel, openaiReasoningEffort } from './thinking.js';
+import { isNoReasoningRefusal, isOpenAIReasoningModel, noteNoReasoningRefused, openaiReasoningEffort, rejectsNoReasoning } from './thinking.js';
 import { proxyFetch } from '../utils/proxy.js';
 
 /**
@@ -189,6 +189,24 @@ export class OpenAIProvider extends BaseProvider {
     options: GenerateOptions,
     onChunk: (chunk: StreamChunk) => void,
   ): Promise<GenerateResult> {
+    try {
+      return await this.generateStreamOnce(options, onChunk);
+    } catch (err) {
+      // A model that refuses reasoning_effort 'none' takes 'low' instead, from now on: once
+      // per model, so a small call is not lost to a parameter the model does not take.
+      const modelId = this.model.baseModelId ?? this.model.id;
+      if (options.thinking === 'off' && isNoReasoningRefusal(err) && !rejectsNoReasoning(modelId)) {
+        noteNoReasoningRefused(modelId);
+        return this.generateStreamOnce(options, onChunk);
+      }
+      throw err;
+    }
+  }
+
+  private async generateStreamOnce(
+    options: GenerateOptions,
+    onChunk: (chunk: StreamChunk) => void,
+  ): Promise<GenerateResult> {
     const modelId = this.model.baseModelId ?? this.model.id;
     // First-party OpenAI only: Azure and OpenAI-compatible gateways extend this
     // class but publish their own Responses support, so they stay on Chat
@@ -246,6 +264,7 @@ export class OpenAIProvider extends BaseProvider {
     let isThinking = false;
 
     for await (const chunk of stream) {
+      onChunk({ text: '', finishReason: null }); // life, for the router's idle clock
       const delta = chunk.choices[0]?.delta;
 
       const reasoningContent = (delta as any)?.reasoning_content;
@@ -417,6 +436,7 @@ export class OpenAIProvider extends BaseProvider {
     };
 
     for await (const event of stream) {
+      onChunk({ text: '', finishReason: null }); // life, for the router's idle clock
       switch (event.type) {
         case 'response.reasoning_summary_text.delta': {
           if (!isThinking) {

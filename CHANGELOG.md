@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- **Cascade no longer does worse than the model on its own.** Run side by side on 13 benchmark tasks (12 Polyglot exercises and a SWE-bench issue), the bare model passed 26/26 and Cascade 23/26, at about twice the cost and 6-8x the time. Three causes, fixed:
+  - **One agent's work stays with one agent.** The routing prompt counted implementing, verifying or producing a file as "Complex", so a single module or bug fix went through a planner, managers and several workers. Anything one capable agent can finish in one sitting, tests included, is now "Simple": one worker, the same shape as a model working alone.
+  - **A long answer is no longer cut off.** A cloud call was stopped after two minutes in total, then asked again without streaming under the same limit, which lost tasks to GPT-6.2 Sol while it was still writing. The limit is now on silence: a stream that sends nothing for 5 minutes (`cloudInferenceTimeoutMs`) is stopped, any call is capped at 3x that, and a timed-out stream is not asked again.
+  - **"Thinking off" uses an effort the model accepts.** GPT-6.2 refuses `reasoning_effort: none`, which failed every small structured call on Sol, the task classifier included. It now gets `low`, and a model seen to refuse `none` is remembered.
+
 ## 0.99.14 - 2026-12-01
 
 ### Added

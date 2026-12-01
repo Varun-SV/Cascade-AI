@@ -99,7 +99,7 @@ export const CONFIGURATION: DocPage[] = [
         ['`budget.dailyBudgetUsd`', 'unset', 'Cost ceiling for a day.'],
         ['`budget.warnAtPct`', '`80`', 'Percent of a cap at which to warn.'],
         ['`budget.failureThreshold`', '`3`', 'Consecutive failures of one model before a run stops launching work that would fail the same way (1 to 20).'],
-        ['`cloudInferenceTimeoutMs`', '`120000`', 'Timeout for one cloud model call.'],
+        ['`cloudInferenceTimeoutMs`', '`300000`', 'How long a cloud model may send nothing before the call counts as stalled. A long answer that keeps streaming is never cut off; one call is capped at 3x this (15 minutes by default).'],
         ['`localInferenceTimeoutMs`', '`300000`', 'Timeout for one local model call.'],
       ),
       h2('Tools'),

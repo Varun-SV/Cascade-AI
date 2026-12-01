@@ -213,6 +213,57 @@ export async function withTimeoutAbort<T>(
   }
 }
 
+/**
+ * Like withTimeoutAbort, but the clock is the time since the operation last showed life:
+ * `run` gets a `touch` to call whenever data arrives, and the call fails only after
+ * `idleMs` with nothing, or at `maxMs` in all. A model still streaming a long answer
+ * is not cut off; a stalled connection still is.
+ */
+/** The idle or total clock of withIdleTimeoutAbort ran out (not an error from the operation). */
+export class CallTimeoutError extends Error {
+  constructor(message: string) { super(message); this.name = 'CallTimeoutError'; }
+}
+
+export async function withIdleTimeoutAbort<T>(
+  run: (signal: AbortSignal, touch: () => void) => Promise<T>,
+  idleMs: number,
+  maxMs: number,
+  idleMessage: string,
+  maxMessage: string,
+  outer?: AbortSignal | ReadonlyArray<AbortSignal | undefined>,
+): Promise<T> {
+  let fail: ((err: Error) => void) | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const watchdog = new AbortController();
+  const failed = new Promise<never>((_, reject) => { fail = reject; });
+  failed.catch(() => undefined);
+  const arm = (): void => {
+    if (idle !== undefined) clearTimeout(idle);
+    idle = setTimeout(() => { const e = new CallTimeoutError(idleMessage); fail?.(e); watchdog.abort(e); }, idleMs);
+  };
+  arm();
+  try {
+    return await withTimeoutAbort(
+      (signal) => {
+        const both = new AbortController();
+        const pass = (): void => both.abort(signal.aborted ? signal.reason : watchdog.signal.reason);
+        signal.addEventListener('abort', pass, { once: true });
+        watchdog.signal.addEventListener('abort', pass, { once: true });
+        return Promise.race([run(both.signal, arm), failed]);
+      },
+      maxMs,
+      maxMessage,
+      outer,
+    );
+  } catch (err) {
+    // withTimeoutAbort's own total clock: the same kind of failure as the idle one.
+    if (err instanceof Error && !(err instanceof CallTimeoutError) && err.message === maxMessage) throw new CallTimeoutError(maxMessage);
+    throw err;
+  } finally {
+    if (idle !== undefined) clearTimeout(idle);
+  }
+}
+
 // ── Helpers ────────────────────────────────────
 
 function defaultIsRetryable(err: Error): boolean {

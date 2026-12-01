@@ -2140,17 +2140,18 @@ export class Cascade extends EventEmitter {
 
 ${workspaceContext}
 
-Classification:
-- "Simple": basic conversation, direct single-step work, or small troubleshooting
-- "Moderate": requires a few steps, some tool use, or a manager coordinating workers
-- "Complex": requires planning, multiple agents/sections, file artifact production, verification, research, or substantial implementation
+Classification. Judge by whether ONE capable agent with tools (read and write files, run commands and tests) could do the whole task in one sitting. Splitting such a task across a planner, managers and several workers makes it slower and costlier and no better.
+- "Simple": one agent can do it, however many steps or tool calls that takes: a conversation or question, one file or document, one module or script with its tests, one bug fix in an existing codebase including running its tests, an edit to existing files, a small data task.
+- "Moderate": two or three distinct deliverables that each need their own focused work, where one coordinator splitting them helps (for example, a guide plus a separate cheat sheet built from it).
+- "Complex": a multi-part project or investigation with several independent pieces of work: an application with several components, research across many sources ending in a report, or a change spanning many parts of a system.
 
 Important rules:
+- Implementing, fixing, testing and verifying ONE thing is "Simple": verification is part of doing it, not a reason to add tiers.
 - Treat short follow-ups like "proceed", "continue", "do it", "yes" as referring to the recent context.
 - If the earlier context is complex, keep the inherited complexity unless the user clearly narrows scope.
 - Reading, explaining, summarizing, or analyzing existing files/code and answering a question — WITHOUT creating files or implementing changes — is "Simple" (single agent), never "Complex".
-- If the task asks for a simple single-file artifact like hello.txt, it is usually Moderate.
-- If the task asks for a saved report, PDF, implementation, or deeper verification workflow, it is at least Moderate and often Complex.${
+- A single-file artifact (hello.txt, one PDF, one report from material already at hand) is "Simple".
+- Research across several sources ending in a report is at least "Moderate"; a broad investigation or comparison is "Complex".${
   // Only when this run has one: a classifier that has never heard of the
   // browser reads "go to this site and ask it…" as research, and research is
   // Complex — which turned a one-agent errand into a plan with no browser in it.

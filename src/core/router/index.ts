@@ -45,7 +45,7 @@ import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
 import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, workShare, type RunBudget } from './run-budget.js';
 import { hasProviderCredential } from '../../config/index.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
-import { withTimeout, withTimeoutAbort, anySignal, CascadeCancelledError } from '../../utils/retry.js';
+import { withTimeout, withTimeoutAbort, withIdleTimeoutAbort, CallTimeoutError, anySignal, CascadeCancelledError } from '../../utils/retry.js';
 import { wireProfileFor, geminiImageCopies } from './wire-profile.js';
 import { ModelProfiler } from './model-profiler.js';
 import type { MemoryStore } from '../../memory/store.js';
@@ -1562,22 +1562,37 @@ export class CascadeRouter extends EventEmitter {
       } else if (useStream && onChunk) {
         // Cloud streaming MUST be time-boxed: a stalled SSE connection (TCP open,
         // no terminal chunk) would otherwise hang the whole run with no output.
-        const cloudTimeoutMs = this.config.cloudInferenceTimeoutMs ?? 120_000;
+        // Idle, not total: a reasoning model writing a long file (GPT-6.2 Sol on a test
+        // suite) was cut off at two minutes while still answering, then asked again
+        // without streaming under the same cap, and failed a task the bare model finished
+        // in ten seconds. The clock now restarts on every chunk; a stalled stream still ends.
+        const idleMs = this.config.cloudInferenceTimeoutMs ?? CLOUD_IDLE_TIMEOUT_MS;
+        const maxMs = cloudCallCapMs(idleMs);
+        let timedOut = false;
         try {
-          result = await withTimeoutAbort(
-            (signal) => provider.generateStream({ ...options, signal }, (chunk) => {
+          result = await withIdleTimeoutAbort(
+            (signal, touch) => provider.generateStream({ ...options, signal }, (chunk) => {
+              touch();
               const text = typeof chunk?.text === 'string' ? chunk.text : '';
               if (text) onChunk({ ...chunk, text });
             }),
-            cloudTimeoutMs,
-            `Model ${model.id} stream timed out after ${cloudTimeoutMs}ms`,
+            idleMs,
+            maxMs,
+            `Model ${model.id} stream timed out: nothing for ${Math.round(idleMs / 1000)}s`,
+            `Model ${model.id} stream timed out after ${Math.round(maxMs / 1000)}s`,
             [options.signal, runAbort.signal],
-          );
+          ).catch((e: unknown) => {
+            if (e instanceof CallTimeoutError) timedOut = true;
+            throw e;
+          });
         } catch (streamErr) {
           // Cancelled mid-stream — propagate the abort, don't retry.
           if ((streamErr instanceof Error && streamErr.name === 'AbortError') || runSignal?.aborted || options.signal?.aborted) {
             throw streamErr;
           }
+          // Our own clock ran out: asking again without streaming would wait the same
+          // again for the same answer. The worker hears of it now.
+          if (timedOut) throw streamErr;
           // A SYSTEMIC failure is not a stalled stream, and retrying it
           // non-streaming just asks the same dead account the same question.
           // The built-in OpenAI and Anthropic providers implement generate()
@@ -1593,17 +1608,18 @@ export class CascadeRouter extends EventEmitter {
           noteShots();
           result = await withTimeoutAbort(
             (signal) => provider.generate({ ...options, signal }),
-            cloudTimeoutMs,
-            `Model ${model.id} inference timed out after ${cloudTimeoutMs}ms`,
+            maxMs,
+            `Model ${model.id} inference timed out after ${Math.round(maxMs / 1000)}s`,
             [options.signal, runAbort.signal],
           );
         }
       } else {
-        const cloudTimeoutMs = this.config.cloudInferenceTimeoutMs ?? 120_000;
+        // No chunks to watch: the whole answer arrives at once, so only a total cap applies.
+        const maxMs = cloudCallCapMs(this.config.cloudInferenceTimeoutMs ?? CLOUD_IDLE_TIMEOUT_MS);
         result = await withTimeoutAbort(
           (signal) => provider.generate({ ...options, signal }),
-          cloudTimeoutMs,
-          `Model ${model.id} inference timed out after ${cloudTimeoutMs}ms`,
+          maxMs,
+          `Model ${model.id} inference timed out after ${Math.round(maxMs / 1000)}s`,
           [options.signal, runAbort.signal],
         );
       }
@@ -3354,4 +3370,12 @@ export class CascadeRouter extends EventEmitter {
  */
 export function isModelNotFoundError(msg: string): boolean {
   return /not[_\s]?found|404|does not exist|no such model|unknown model|invalid model|model_not_found|not supported for generatecontent|is not supported for/i.test(msg);
+}
+
+/** How long a cloud stream may go without a chunk before it counts as stalled. */
+export const CLOUD_IDLE_TIMEOUT_MS = 300_000;
+
+/** The most one cloud call may take in all: three idle windows (15 minutes by default). */
+export function cloudCallCapMs(idleMs: number): number {
+  return idleMs * 3;
 }
