@@ -5,7 +5,7 @@
     "type": "individual",
     "role": "owner",
     "name": "Varun SV",
-    "email": "",
+    "email": "varunsv@therevprogamers.com",
     "phone": "",
     "description": "Independent developer. I build and maintain Cascade AI in my own time as a hobby open-source project.",
     "webpageUrl": {
@@ -23,8 +23,15 @@
       "repositoryUrl": {
         "url": "https://github.com/Varun-SV/Cascade-AI"
       },
-      "licenses": ["spdx:MIT"],
-      "tags": ["artificial-intelligence", "developer-tools", "machine-learning", "productivity"]
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "artificial-intelligence",
+        "developer-tools",
+        "machine-learning",
+        "productivity"
+      ]
     }
   ],
   "funding": {
@@ -34,8 +41,66 @@
         "type": "payment-provider",
         "address": "https://github.com/sponsors/Varun-SV",
         "description": "GitHub Sponsors."
+      },
+      {
+        "guid": "buymeacoffee",
+        "type": "payment-provider",
+        "address": "https://buymeacoffee.com/varunsv",
+        "description": "One-time support via Buy Me a Coffee"
       }
     ],
-    "plans": []
+    "plans": [
+      {
+        "guid": "infrastructure",
+        "status": "active",
+        "name": "Infrastructure",
+        "description": "Hosting for the demo and docs site, CI minutes, and the domain.",
+        "amount": 50,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors",
+          "buymeacoffee"
+        ]
+      },
+      {
+        "guid": "model-testing",
+        "status": "active",
+        "name": "Model testing credits",
+        "description": "API credits to test Cascade against OpenAI, Anthropic, Gemini and other providers, which is how reliability bugs are found and fixed.",
+        "amount": 100,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors",
+          "buymeacoffee"
+        ]
+      },
+      {
+        "guid": "maintainer-time",
+        "status": "active",
+        "name": "Maintainer time",
+        "description": "Part-time maintainer work on reliability, bug fixes, reviews and documentation.",
+        "amount": 12000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": [
+          "github-sponsors"
+        ]
+      },
+      {
+        "guid": "one-time-support",
+        "status": "active",
+        "name": "One-time support",
+        "description": "General support for the project, any amount. (An amount of 0 means any amount.)",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "buymeacoffee"
+        ]
+      }
+    ],
+    "history": []
   }
 }
