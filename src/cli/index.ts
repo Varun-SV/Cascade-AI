@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASCADE_VERSION, DEFAULT_THEME } from '../constants.js';
 import { ConfigManager, hasUsableProvider } from '../config/index.js';
+import { installServerProxyHook } from './server-proxy.js';
 import { Repl } from './repl/index.js';
 import { Cascade } from '../core/cascade.js';
 import { initCommand } from './commands/init.js';
@@ -177,6 +178,9 @@ function guardReplErrors(guard: ExitGuard): void {
 }
 
 const program = new Command();
+
+// Commands that only talk to a server still go out through the saved Proxy setting.
+installServerProxyHook(program);
 
 program
   .name('cascade')
