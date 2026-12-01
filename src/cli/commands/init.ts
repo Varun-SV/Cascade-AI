@@ -12,8 +12,26 @@ import { ConfigManager } from '../../config/index.js';
 import { projectStateDir, statePath, STATE } from '../../config/project-state.js';
 import { applySetup, runSetupWizard } from '../setup/index.js';
 
-export async function initCommand(workspacePath = process.cwd()): Promise<void> {
-  const spin = ora({ text: 'Initializing Cascade project…', color: 'magenta' }).start();
+/** Where a key can come from without the wizard. */
+export const ENV_KEYS_HINT = 'ANTHROPIC_API_KEY, OPENAI_API_KEY or GOOGLE_API_KEY';
+
+/** Whether stdin and stdout are both a terminal, which Ink's interactive screens need. */
+export function hasTerminal(stdin: { isTTY?: boolean } = process.stdin, stdout: { isTTY?: boolean } = process.stdout): boolean {
+  return stdin.isTTY === true && stdout.isTTY === true;
+}
+
+/** Said, on stderr, when `cascade init` is run without a terminal and without --yes. */
+export const INIT_NEEDS_TERMINAL =
+  `cascade init needs a terminal for its setup wizard. Without one: cascade init --yes (project files and default settings; keys from ${ENV_KEYS_HINT}).`;
+
+export async function initCommand(workspacePath = process.cwd(), opts: { yes?: boolean } = {}): Promise<void> {
+  // Ink's wizard crashes ("Raw mode is not supported") without a terminal: said
+  // in a line, before anything is written.
+  if (!opts.yes && !hasTerminal()) {
+    console.error(chalk.red(INIT_NEEDS_TERMINAL));
+    process.exit(1);
+  }
+  const spin = ora({ text: 'Initializing Cascade project…', color: 'magenta', isEnabled: hasTerminal() }).start();
 
   try {
     // Cascade's own files go in the project's state folder, outside it.
@@ -43,6 +61,17 @@ export async function initCommand(workspacePath = process.cwd()): Promise<void> 
     if (await fileExists(configPath)) {
       console.log(chalk.yellow(`  ${configPath} already exists — launching wizard to reconfigure.`));
       console.log();
+    }
+
+    if (opts.yes) {
+      // No wizard: the default settings, saved, and the keys from the environment.
+      const cm = new ConfigManager(workspacePath);
+      await cm.load();
+      await cm.updateConfig({});
+      console.log(chalk.green(`  ◈ Saved the default settings in ${configPath}.`));
+      console.log(chalk.gray(`  Keys are read from ${ENV_KEYS_HINT}; or run \`cascade init\` in a terminal to set them up.`));
+      console.log();
+      return;
     }
 
     const config = await runSetupWizard(workspacePath);

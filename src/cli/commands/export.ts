@@ -21,8 +21,23 @@ export interface ExportOptions {
   workspacePath?: string;
 }
 
-export async function exportCommand(options: ExportOptions = {}): Promise<void> {
-  const format = options.format ?? 'markdown';
+/** The formats `export` writes. Anything else is refused rather than written as Markdown under another name. */
+export const EXPORT_FORMATS = ['markdown', 'json'] as const;
+export type ExportFormat = typeof EXPORT_FORMATS[number];
+
+/** A format as typed (`md` counts as markdown), or null for one `export` can't write. */
+export function parseExportFormat(raw: string | undefined): ExportFormat | null {
+  const f = (raw ?? 'markdown').trim().toLowerCase();
+  if (f === 'md') return 'markdown';
+  return (EXPORT_FORMATS as readonly string[]).includes(f) ? f as ExportFormat : null;
+}
+
+export async function exportCommand(options: Omit<ExportOptions, 'format'> & { format?: string } = {}): Promise<void> {
+  const format = parseExportFormat(options.format);
+  if (!format) {
+    console.error(chalk.red(`Unknown format "${options.format}". Valid formats: ${EXPORT_FORMATS.join(', ')}.`));
+    process.exit(2);
+  }
   const spin = ora({ text: 'Loading sessions…', color: 'magenta' }).start();
 
   let store: MemoryStore;

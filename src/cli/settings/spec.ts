@@ -10,7 +10,7 @@
 import type { CascadeConfig, ProviderType } from '../../types.js';
 import { applyProviderApiKey } from '../../config/index.js';
 import { validateConfig } from '../../config/validate.js';
-import { listThemes } from '../themes/index.js';
+import { listThemes, resolveThemeName } from '../themes/index.js';
 import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
 import { normalizeProxySettings } from '../../utils/proxy.js';
 
@@ -188,7 +188,7 @@ export const SETTINGS: SettingItem[] = [
   { id: 'telemetry', section: 'privacy', label: 'Anonymous usage stats', help: 'Counts of features used and errors; never your prompts, files or results.', kind: 'toggle', applies: 'restart', ...field('telemetry.enabled', false) },
 
   // ── Appearance ──
-  { id: 'theme', section: 'appearance', label: 'Theme', help: 'Colours of the terminal interface.', kind: 'choice', get: (c) => c.theme, set: (c, v) => { c.theme = String(v); } },
+  { id: 'theme', section: 'appearance', label: 'Theme', help: 'Colours of the terminal interface.', kind: 'choice', get: (c) => resolveThemeName(c.theme ?? 'midnight'), set: (c, v) => { c.theme = String(v); } },
   { id: 'altScreen', section: 'appearance', label: 'Full-screen mode', help: 'Draw in the terminal\'s alternate screen, like vim; the shell comes back as it was when you quit.', kind: 'toggle', applies: 'restart', ...field('altScreen', false) },
 ];
 

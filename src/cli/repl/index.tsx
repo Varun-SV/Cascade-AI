@@ -38,6 +38,10 @@ import { SECTIONS, changedText, findSetting, isProxySetting, parseValue, redactS
 import { accountLine, pullSettings, pushSettings, signIn, signOut } from '../commands/cloud.js';
 import { ConfigManager } from '../../config/index.js';
 import { describeCheckpoints, describeUndo } from './checkpoint-text.js';
+import { conversationHistory, formatRunReceipt, lastAnswer, lastPrompt, rollbackCount, rootLabel, sessionTitleFrom, withoutCancelNote } from './transcript.js';
+import { explainStartupError } from '../net-error.js';
+import { READ_ONLY_GUIDANCE, isWritableFolder, readOnlyWorkspaceNotice } from '../workspace-arg.js';
+import { resolveThemeName } from '../themes/index.js';
 import { MemoryStore } from '../../memory/store.js';
 import { CloudClient } from '../../cloud/client.js';
 import { cloudTurnAccounting, settledRunReport, type CloudRunReport } from '../../cloud/run-report.js';
@@ -179,7 +183,15 @@ interface TierStatusEvent {
 }
 
 /** A message as the REPL holds it: a reply carries the thumbnails it shows (see terminal-image.ts). */
-type ReplMessage = Message & { thumbnails?: Thumbnails };
+type ReplMessage = Message & {
+  thumbnails?: Thumbnails;
+  /**
+   * A slash command as typed, or what it printed: shown in the transcript, but
+   * not a turn of the conversation. Never sent to the model, saved with the
+   * session, copied by /copy or re-planned by /replan.
+   */
+  command?: boolean;
+};
 
 /** Calls per model with no known price, summed over the tiers that made them. */
 export function unpricedByModel(byTier: Record<string, Record<string, number>> | undefined): Record<string, number> {
@@ -191,6 +203,8 @@ export function unpricedByModel(byTier: Record<string, Record<string, number>> |
 }
 
 interface ReplState {
+  /** How many times the transcript was cleared: the scrollback view is drawn afresh after each. */
+  clears: number;
   /** Calls per model with no known price: their cost isn't in totalCostUsd. */
   unpricedByModel: Record<string, number>;
   messages: ReplMessage[];
@@ -217,9 +231,9 @@ interface ReplState {
 }
 
 type ReplAction =
-  | { type: 'ADD_MESSAGE'; message: Message }
+  | { type: 'ADD_MESSAGE'; message: ReplMessage }
   /** A message that arrives mid-run: unlike ADD_MESSAGE, it leaves the reply being streamed alone. */
-  | { type: 'ADD_NOTICE'; message: Message }
+  | { type: 'ADD_NOTICE'; message: ReplMessage }
   | { type: 'APPEND_STREAM'; text: string }
   | { type: 'COMMIT_STREAM'; finalText: string; timestamp?: string; thumbnails?: Thumbnails }
   | { type: 'SET_TREE'; tree: TierNode | null }
@@ -232,6 +246,7 @@ type ReplAction =
   | { type: 'TOGGLE_COMMS' }
   | { type: 'CLEAR' }
   | { type: 'TOGGLE_COST' }
+  | { type: 'HIDE_COST' }
   | { type: 'TOGGLE_DETAILS' }
   | { type: 'SET_ERROR'; error: string | null }
   | { type: 'SET_ACTIVE_TOOL'; toolName: string | null }
@@ -272,11 +287,13 @@ function replReducer(state: ReplState, action: ReplAction): ReplState {
     case 'TOGGLE_COMMS':
       return { ...state, showComms: !state.showComms };
     case 'CLEAR':
-      return { ...state, messages: [], agentTree: null, streamBuffer: '', unpricedByModel: {}, totalTokens: 0, totalCostUsd: 0, callsByProvider: {}, callsByTier: {}, costByTier: {}, tokensByTier: {}, costByFeature: {}, savedUsd: 0, savedPct: 0, peerEvents: [], activeTool: null };
+      return { ...state, clears: state.clears + 1, showCost: false, messages: [], agentTree: null, streamBuffer: '', unpricedByModel: {}, totalTokens: 0, totalCostUsd: 0, callsByProvider: {}, callsByTier: {}, costByTier: {}, tokensByTier: {}, costByFeature: {}, savedUsd: 0, savedPct: 0, peerEvents: [], activeTool: null };
     case 'CLEAR_TREE':
       return { ...state, agentTree: null };
     case 'TOGGLE_COST':
       return { ...state, showCost: !state.showCost };
+    case 'HIDE_COST':
+      return state.showCost ? { ...state, showCost: false } : state;
     case 'TOGGLE_DETAILS':
       return { ...state, showDetails: !state.showDetails };
     case 'SET_ERROR':
@@ -333,7 +350,7 @@ async function refreshModelCache(store: MemoryStore, providers: CascadeConfig['p
 
 export function Repl({ config, workspacePath, themeName, initialPrompt, identityName, startupNotice, altScreen = false }: ReplProps): React.ReactElement {
   const { exit } = useApp();
-  const { stdout } = useStdout();
+  const { stdout, write: writeToTerminal } = useStdout();
   const [theme, setTheme] = useState<Theme>(() => getTheme(themeName));
   const [input, setInput] = useState('');
   const [inputHistory, setInputHistory] = useState<string[]>([]);
@@ -341,7 +358,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   const [slashIndex, setSlashIndex] = useState(0);
   const [identities, setIdentities] = useState<Array<{ id: string; name: string; isDefault: boolean }>>([]);
   const [currentIdentityId, setCurrentIdentityId] = useState<string | undefined>(config.defaultIdentityId);
-  const [state, dispatch] = useReducer(replReducer, { unpricedByModel: {}, messages: [], agentTree: null, isStreaming: false, isExecuting: false, streamBuffer: '', totalTokens: 0, totalCostUsd: 0, callsByProvider: {}, callsByTier: {}, costByTier: {}, tokensByTier: {}, costByFeature: {}, savedUsd: 0, savedPct: 0, peerEvents: [], showComms: true, approvalRequest: null, showCost: false, showDetails: false, error: null, activeTool: null });
+  const [state, dispatch] = useReducer(replReducer, { clears: 0, unpricedByModel: {}, messages: [], agentTree: null, isStreaming: false, isExecuting: false, streamBuffer: '', totalTokens: 0, totalCostUsd: 0, callsByProvider: {}, callsByTier: {}, costByTier: {}, tokensByTier: {}, costByFeature: {}, savedUsd: 0, savedPct: 0, peerEvents: [], showComms: true, approvalRequest: null, showCost: false, showDetails: false, error: null, activeTool: null });
   const [isShowingModels, setIsShowingModels] = useState(false);
   const [planApprovalRequest, setPlanApprovalRequest] = useState<PlanApprovalRequest | null>(null);
   // Alt-screen transcript scroll position, in lines up from the newest line.
@@ -416,7 +433,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     lockTimerRef.current = setTimeout(() => { isInputLockedRef.current = false; }, 200);
   }, []);
 
-  const sessionTitle = state.messages.find(m => m.role === 'user')?.content.slice(0, 72) ?? 'Cascade Session';
+  const sessionTitle = sessionTitleFrom(state.messages);
   const lastUserPrompt = useRef<string | null>(null);
   const lastSubmittedInputRef = useRef<string | null>(null);
   const sessionTitleGeneratedRef = useRef(false);
@@ -444,9 +461,28 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     ),
   );
 
+  /**
+   * The session is saved with its first message, not at launch: a launch that
+   * never sent a prompt used to leave an empty "Cascade Session" behind every time.
+   */
+  const sessionSavedRef = useRef(false);
+  const ensureSessionSaved = useCallback((): boolean => {
+    const store = storeRef.current;
+    if (!store) return false;
+    if (!sessionSavedRef.current) {
+      store.createSession({ id: sessionIdRef.current, title: 'Cascade Session', createdAt: startedAtRef.current, updatedAt: startedAtRef.current, identityId: config.defaultIdentityId ?? 'default', workspacePath, messages: [], metadata: { totalTokens: 0, totalCostUsd: 0, modelsUsed: [], toolsUsed: [], taskCount: 0 } });
+      sessionSavedRef.current = true;
+    }
+    return true;
+  }, [config.defaultIdentityId, workspacePath]);
   const persistMessage = useCallback((role: 'user' | 'assistant' | 'system', content: string, timestamp: string) => {
+    if (!ensureSessionSaved()) return;
     storeRef.current?.addMessage({ id: randomUUID(), sessionId: sessionIdRef.current, role, content, timestamp });
-  }, []);
+  }, [ensureSessionSaved]);
+  /** The runs (checkpoint numbers) this session made: what /rollback takes back. */
+  const sessionCheckpointsRef = useRef(new Set<number>());
+  /** The workspace can't be written to: said once at launch, and told to each run's workers. */
+  const readOnlyRef = useRef(false);
 
   // Cloud session mirror. When signed in to a Cascade account, each finished turn
   // is appended to a SHARED cloud conversation so this CLI chat also shows up on
@@ -600,6 +636,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   const globalStoreRef = useRef<MemoryStore | null>(null);
 
   const persistRuntimeSession = useCallback((status: 'ACTIVE' | 'COMPLETED' | 'FAILED', latestPrompt?: string) => {
+    // Nothing to list for a session that never had a message.
+    if (!sessionSavedRef.current) return;
     const runtimeSession = { sessionId: sessionIdRef.current, title: sessionTitle, workspacePath, status, startedAt: startedAtRef.current, updatedAt: new Date().toISOString(), latestPrompt, isGlobal: false };
     storeRef.current?.upsertRuntimeSession(runtimeSession);
     globalStoreRef.current?.upsertRuntimeSession({ ...runtimeSession, isGlobal: true });
@@ -685,8 +723,11 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       message: { id: randomUUID(), role: 'system', content: `⚠ ${text}`, timestamp: new Date().toISOString() },
     });
     guardEvents.on('notice', onGuardNotice);
-    store.createSession({ id: sessionIdRef.current, title: 'Cascade Session', createdAt: startedAtRef.current, updatedAt: startedAtRef.current, identityId: config.defaultIdentityId ?? 'default', workspacePath, messages: [], metadata: { totalTokens: 0, totalCostUsd: 0, modelsUsed: [], toolsUsed: [], taskCount: 0 } });
-    persistRuntimeSession('ACTIVE');
+    // The session itself is saved with its first message (ensureSessionSaved).
+    if (!isWritableFolder(workspacePath)) {
+      readOnlyRef.current = true;
+      dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'system', content: `⚠ ${readOnlyWorkspaceNotice(workspacePath)}`, timestamp: new Date().toISOString(), command: true } });
+    }
     // Signed in? Prepare to mirror finished turns into a shared cloud session
     // (created lazily on the first turn). Best-effort — never blocks startup.
     try {
@@ -696,7 +737,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     cascadeRef.current = new Cascade(config, workspacePath);
     // Before anything can call a model: /plan, the session's title and runs alike.
     attachCostNotice(cascadeRef.current.getRouter(), config, dispatch);
-    cascadeRef.current.init().catch(err => setStartupWarning(`Init failed: ${err.message}`));
+    cascadeRef.current.init().catch(async (err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      setStartupWarning(`Init failed: ${await explainStartupError(message, config.providers).catch(() => message)}`);
+    });
     validateConfiguredModels(config).then(setStartupWarning);
     return () => {
       guardEvents.off('notice', onGuardNotice);
@@ -808,11 +852,14 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       onOutput: (text) => {
         const safeText = stringifySlashOutput(text);
         if (!safeText) return;
-        const timestamp = new Date().toISOString();
-        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'assistant', content: safeText, timestamp } });
-        persistMessage('assistant', safeText, timestamp);
+        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'assistant', content: safeText, timestamp: new Date().toISOString(), command: true } });
       },
-      onClear: () => dispatch({ type: 'CLEAR' }),
+      onClear: () => {
+        dispatch({ type: 'CLEAR' });
+        // What was printed is in the terminal's scrollback, which the screen
+        // can't take back: the terminal is cleared, screen and scrollback.
+        if (!altScreen && process.stdout.isTTY) writeToTerminal('\x1b[2J\x1b[3J\x1b[H');
+      },
       onExit: () => { markQuitByUser(); exit(); },
       onThemeChange: (name) => setTheme(getTheme(name)),
       onExport: async (fmt) => {
@@ -825,15 +872,26 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
           await fs.writeFile(exportPath, markdown, 'utf-8');
         }
       },
-      onRollback: async () => {
-        const store = storeRef.current;
-        if (!store) return 'No database connection.';
-        const snapshots = store.getLatestFileSnapshots(sessionIdRef.current);
-        if (!snapshots.length) return 'No file snapshots found for this session.';
-        for (const { filePath, content } of snapshots) {
-          try { await fs.writeFile(filePath, content, 'utf-8'); } catch (err) { console.error(`Restore failed: ${filePath}`, err); }
+      // /rollback is /undo for every run this session made, from the same
+      // checkpoints. (It used to restore file snapshots looked up by session,
+      // which are filed under each run's task id, so it never found any.)
+      onRollback: async (args: string[]) => {
+        if (runAbortRef.current) return 'A run is in progress. Stop it first (Esc or Ctrl+C), then /rollback.';
+        await checkpointEndRef.current;
+        const { count, blocked } = rollbackCount(checkpointsRef.current!.list(), sessionCheckpointsRef.current);
+        if (!count) {
+          return blocked
+            ? `Not rolled back: another Cascade has run in this project since this session's last run, and /undo takes runs back newest first. /checkpoints lists them.`
+            : 'Nothing to roll back: this session has no run left that isn\'t undone already.';
         }
-        return `Restored ${snapshots.length} files to their initial session state.`;
+        const undoing = undoingRef.current.then(async () => describeUndo(await checkpointsRef.current!.undo(count, args.includes('--force'))));
+        undoingRef.current = undoing.catch(() => undefined);
+        try {
+          const text = await undoing;
+          return blocked ? `${text}\n\n${blocked} earlier run${blocked === 1 ? '' : 's'} of this session came before another Cascade's run and ${blocked === 1 ? 'was' : 'were'} left as ${blocked === 1 ? 'it was' : 'they were'}.` : text;
+        } catch (err) {
+          return `Couldn't roll back: ${err instanceof Error ? err.message : String(err)}`;
+        }
       },
       onUndo: async (args: string[]) => {
         if (runAbortRef.current) return 'A run is in progress. Stop it first (Esc or Ctrl+C), then /undo.';
@@ -896,12 +954,16 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       onBranch: async () => {
         const store = storeRef.current;
         if (!store) return;
+        if (!sessionSavedRef.current) {
+          dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'system', content: 'Nothing to branch yet: send a prompt first.', timestamp: new Date().toISOString(), command: true } });
+          return;
+        }
         const newSessionId = randomUUID();
         try {
           store.branchSession(sessionIdRef.current, newSessionId);
           sessionIdRef.current = newSessionId;
           const timestamp = new Date().toISOString();
-          dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'assistant', content: `Branched session. New Session ID: ${newSessionId}`, timestamp } });
+          dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'assistant', content: `Branched session. New Session ID: ${newSessionId}`, timestamp, command: true } });
         } catch (err) { console.error(`Branching failed:`, err); }
       },
       onModelInfo: () => {
@@ -931,6 +993,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         const snapshot = await loadSessionSnapshot(args, workspacePath);
         if (typeof snapshot === 'string') return snapshot;
         hydrateResumeState(snapshot, { dispatch, treeNodesRef, nodeLogsRef, sessionIdRef, startedAtRef, setInputHistory, setHistoryIndex, setCurrentIdentityId, storeRef });
+        sessionSavedRef.current = true;
+        sessionCheckpointsRef.current = new Set();
         return `Restored session ${snapshot.session.title} with ${snapshot.messages.length} messages.`;
       },
       onMcpList: async () => {
@@ -951,9 +1015,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       },
       onCopy: (args) => {
         const n = Math.max(1, Number.parseInt(args[0] ?? '1', 10) || 1);
-        const assistants = state.messages.filter((m) => m.role === 'assistant');
-        const msg = assistants[assistants.length - n];
-        if (!msg) return n === 1 ? 'No assistant response to copy yet.' : `No response found ${n} back.`;
+        // The model's answers only: a slash command's output is not one.
+        const msg = lastAnswer(state.messages, n);
+        if (!msg) return n === 1 ? 'No answer from the model to copy yet.' : `No answer found ${n} back.`;
         const method = writeClipboardSync(msg.content);
         if (!method) {
           return 'Copy failed — no clipboard tool found (pbcopy/clip/xclip/wl-copy) and not running in a terminal.';
@@ -1082,12 +1146,13 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         }
       },
       onReplan: async (args) => {
-        const lastUser = [...state.messages].reverse().find((m) => m.role === 'user');
-        if (!lastUser || typeof lastUser.content !== 'string') return 'Nothing to re-plan yet — run a task first.';
+        // The last prompt, not the last thing typed: /replan itself is a slash command.
+        const last = lastPrompt(state.messages);
+        if (!last) return 'Nothing to re-plan yet — run a task first.';
         const guidance = args.join(' ').trim();
         const prompt = guidance
-          ? `Re-plan and improve on the previous attempt. Guidance: ${guidance}\n\nOriginal task: ${lastUser.content}`
-          : `Re-plan and improve on the previous attempt at this task:\n\n${lastUser.content}`;
+          ? `Re-plan and improve on the previous attempt. Guidance: ${guidance}\n\nOriginal task: ${last}`
+          : `Re-plan and improve on the previous attempt at this task:\n\n${last}`;
         await handleSubmit(prompt);
         return guidance ? 'Re-planning with your guidance…' : 'Re-planning the last task…';
       },
@@ -1126,9 +1191,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
 
     if (result.output) {
       const safeOutput = stringifySlashOutput(result.output);
-      const timestamp = new Date().toISOString();
-      dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'assistant', content: safeOutput, timestamp } });
-      persistMessage('assistant', safeOutput, timestamp);
+      // Shown, as a command's output: not a turn of the conversation, so not saved with it.
+      dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: result.handled ? 'assistant' : 'error', content: safeOutput, timestamp: new Date().toISOString(), command: true } });
     }
   }, [workspacePath, exit, state.messages, identities, currentIdentityId, persistMessage, applySetting]);
   slashCommandRef.current = handleSlashCommand;
@@ -1151,7 +1215,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     if (state.isExecuting) {
       if (slashRef.current.isSlashCommand(trimmed)) {
         setInput('');
-        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString() } });
+        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString(), command: true } });
         setCommandRunning(true);
         try { await handleSlashCommand(trimmed); } finally { setCommandRunning(false); }
         return;
@@ -1166,11 +1230,13 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       setInputHistory((prev) => [trimmed, ...prev.filter((item) => item !== trimmed)].slice(0, 100));
     }
     setHistoryIndex(null);
+    // The /cost panel is an answer to /cost: the next thing sent puts it away.
+    if (trimmed.split(/\s+/)[0] !== '/cost') dispatch({ type: 'HIDE_COST' });
     if (slashRef.current.isSlashCommand(trimmed)) {
       // Echo the command immediately so there's a visual cue it was sent, and
       // show a running indicator while async commands (e.g. /plan) do their work.
       // A key typed into it is masked: the chat is sent to the model later.
-      dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString() } });
+      dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString(), command: true } });
       // Cleared first: a command that opens a panel (/settings, /model) takes
       // the keyboard, and the line would stay behind it with its suggestions open.
       setInput('');
@@ -1181,6 +1247,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     const timestamp = new Date().toISOString();
     dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: trimmed, timestamp } });
     persistMessage('user', trimmed, timestamp);
+    // Listed from its first prompt on (not from launch).
+    persistRuntimeSession('ACTIVE', trimmed);
     lastUserPrompt.current = trimmed;
     lastSubmittedInputRef.current = trimmed;
     setInput('');
@@ -1204,7 +1272,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     const onRoot = ({ role }: RootTierEvent) => {
       const tierId = role === 'T1' ? 'T1' : `${role.toLowerCase()}-root` as 't2-root' | 't3-root';
       rootTierIdRef.current = tierId;
-      recordNodeEvent({ tierId, role, label: 'Initializing', status: 'ACTIVE' });
+      recordNodeEvent({ tierId, role, label: rootLabel(role), currentAction: 'Starting…', status: 'ACTIVE' });
     };
     let currentStreamBuffer = '';
     let streamThrottleTimeout: NodeJS.Timeout | null = null;
@@ -1376,7 +1444,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       await reconfiguringRef.current;
       await undoingRef.current;
       checkpoint = await checkpointsRef.current!.begin(trimmed).catch(() => null);
+      if (checkpoint) sessionCheckpointsRef.current.add(checkpoint.n);
       setLastCheckpoint(checkpoint);
+      if (readOnlyRef.current) cascade.injectGuidance(READ_ONLY_GUIDANCE);
       const result = await cascade.run({
         prompt: trimmed,
         workspacePath,
@@ -1385,7 +1455,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         ...(checkpoint ? { checkpointed: (paths: string[]) => checkpointsRef.current!.covers(paths) } : {}),
         signal: runAbortRef.current.signal,
         identityId: currentIdentityId,
-        conversationHistory: toConversationHistory(state.messages),
+        conversationHistory: conversationHistory(state.messages),
         approvalCallback: async (req) => {
           // Written down at once: if the session dies here, the next start says where.
           noteStep(`waiting for your answer on ${req.toolName}`);
@@ -1402,18 +1472,23 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       const savings = cascade.getRouter().getDelegationSavings();
       dispatch({ type: 'UPDATE_COST', tokens: stats.totalTokens, costUsd: stats.totalCostUsd, byProvider: stats.callsByProvider, byTier: stats.callsByTier, costByTier: stats.costByTier, tokensByTier: stats.tokensByTier, costByFeature: stats.costByFeature, savedUsd: savings.savedUsd, savedPct: savings.savedPct, unpricedByModel: unpricedByModel(stats.untrackedByTierModel) });
       // Drawn now, before the reply goes to the scrollback, which never draws it again.
-      const thumbnails = result.output
-        ? await prepareThumbnails(result.output, workspacePath, process.stdout.columns ?? 80, [workspacePath, statePath(workspacePath)]).catch(() => ({}))
+      const stopped = runAbortRef.current?.signal.aborted === true;
+      // A stopped run keeps what it wrote, without the core's raw "incomplete" note.
+      const output = stopped ? withoutCancelNote(result.output) : result.output;
+      const thumbnails = output
+        ? await prepareThumbnails(output, workspacePath, process.stdout.columns ?? 80, [workspacePath, statePath(workspacePath)]).catch(() => ({}))
         : {};
-      dispatch({ type: 'COMMIT_STREAM', finalText: result.output, timestamp: new Date().toISOString(), thumbnails });
-      persistMessage('assistant', result.output, new Date().toISOString());
+      if (output) {
+        dispatch({ type: 'COMMIT_STREAM', finalText: output, timestamp: new Date().toISOString(), thumbnails });
+        persistMessage('assistant', output, new Date().toISOString());
+      } else {
+        dispatch({ type: 'SET_STREAMING', isStreaming: false });
+      }
       // Mirror the finished turn into the shared cloud session (best-effort),
       // with what this run cost: the cloud's /why and spend report read it.
       // A run with no text resolves normally: stopped by the user, or a model
       // that answered with nothing. What it spent is recorded either way,
       // with no empty reply.
-      const output = result.output;
-      const stopped = runAbortRef.current?.signal.aborted === true;
       // Name the session on its first exchange (async). Started before the
       // run's report, which waits for it: the title's model call is part of
       // what this run spent.
@@ -1438,7 +1513,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         return recordRunSpendInCloud(stopped ? 'stopped' : 'answered', report, endedAt);
       }, authGen);
       // One-line run receipt — the delegation economics in scrollback.
-      const receipt = formatRunReceipt(result, stats.totalCostUsd, savings);
+      const receipt = formatRunReceipt(result, stats.totalCostUsd, savings, stopped);
       if (receipt) {
         dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'system', content: receipt, timestamp: new Date().toISOString() } });
       }
@@ -1685,7 +1760,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
           </Text>
         </Box>
       ) : (
-        <Static items={state.messages}>
+        <Static key={state.clears} items={state.messages}>
           {(msg) => (
             <ChatMessage
               key={msg.id}
@@ -1957,30 +2032,6 @@ function formatDecisionTrail(entries: DecisionLogEntry[]): string {
   return ['Decision trail for the last run', ...lines].join('\n');
 }
 
-function formatRunReceipt(
-  result: { durationMs: number; t2Results: Array<{ t3Results?: unknown[] }> },
-  totalCostUsd: number,
-  savings: { savedUsd: number; savedPct: number },
-): string {
-  const seconds = Math.max(1, Math.round(result.durationMs / 1000));
-  const managers = result.t2Results.length;
-  const workers = result.t2Results.reduce((sum, r) => sum + (r.t3Results?.length ?? 0), 0);
-  const parts = [`✔ Done in ${seconds}s`];
-  if (managers > 0) parts.push(`${managers} manager${managers !== 1 ? 's' : ''}`);
-  if (workers > 0) parts.push(`${workers} worker${workers !== 1 ? 's' : ''}`);
-  parts.push(`$${totalCostUsd.toFixed(4)}`);
-  const line = parts.join(' · ');
-  return savings.savedUsd > 0
-    ? `${line} (saved $${savings.savedUsd.toFixed(4)} — ${savings.savedPct}% vs. all-T1)`
-    : line;
-}
-
-function toConversationHistory(messages: Message[]): ConversationMessage[] {
-  return messages
-    .filter((m): m is Message & { role: 'user' | 'assistant' | 'system' } => m.role !== 'error')
-    .map((m) => ({ role: m.role, content: m.content }));
-}
-
 function buildTreeFromFlatNodes(nodes: FlatTreeNode[]): TierNode | null {
   if (!nodes.length) return null;
   const cloned = new Map<string, FlatTreeNode>();
@@ -2028,7 +2079,7 @@ function formatConfigSummary(config: CascadeConfig): string {
   const t2 = config.models?.t2 ?? 'auto';
   const t3 = config.models?.t3 ?? 'auto';
   return [
-    `Theme:         ${config.theme ?? 'cascade'}`,
+    `Theme:         ${resolveThemeName(config.theme ?? 'midnight')}`,
     `Providers:     ${providers}`,
     `Models:        T1 ${t1}  ·  T2 ${t2}  ·  T3 ${t3}`,
     `Dashboard:     port ${config.dashboard?.port ?? '(unset)'}`,

@@ -14,7 +14,6 @@ import { CASCADE_VERSION, DEFAULT_THEME } from '../constants.js';
 import { ConfigManager, hasUsableProvider } from '../config/index.js';
 import { installServerProxyHook } from './server-proxy.js';
 import { Repl } from './repl/index.js';
-import { Cascade } from '../core/cascade.js';
 import { initCommand } from './commands/init.js';
 import { doctorCommand } from './commands/doctor.js';
 import { indexCommand } from './commands/index-cmd.js';
@@ -46,6 +45,9 @@ import {
 import { onCrashNote } from '../utils/crash-note.js';
 import { armFatalReport, takeFatalReport } from './fatal-report.js';
 import { STATE, statePath } from '../config/project-state.js';
+import { EXIT, isEmptyPrompt, runHeadless } from './headless.js';
+import { WorkspaceArgError, resolveWorkspace } from './workspace-arg.js';
+import { hasTerminal } from './commands/init.js';
 
 // bin/cascade.js set NODE_ENV only so React loaded its production build (by
 // now it has). Cleared before anything reads it, so neither a project's .env
@@ -188,45 +190,71 @@ program
   .version(CASCADE_VERSION, '-v, --version')
   .option('-p, --prompt <text>', 'Run a single prompt non-interactively')
   .option('-t, --theme <name>', 'Color theme', DEFAULT_THEME)
-  .option('-w, --workspace <path>', 'Workspace path', process.cwd())
+  .option('-w, --workspace <path>', 'Workspace folder (default: the current folder); every command that works in a project uses it')
   .option('-i, --identity <name>', 'Identity name or ID')
   .option('--alt-screen', 'Render in the alternate screen buffer (vim-style; flicker-proof, no native scrollback)')
   .option('--no-color', 'Disable colors')
   .action(async (options) => {
-    if (options.prompt) {
-      await runHeadless(options.prompt, options);
+    // `-p ""` is a prompt too, an empty one: refused, not taken for "no prompt" and the TUI.
+    if (options.prompt !== undefined) {
+      if (isEmptyPrompt(options.prompt)) process.exit(await runHeadless(options.prompt, { workspace: process.cwd() }));
+      process.exit(await runHeadless(options.prompt, { workspace: workspaceOrExit(), identity: options.identity }));
     } else {
-      await startRepl(options);
+      await startRepl({ ...options, workspace: workspaceOrExit() });
     }
   });
+
+/**
+ * The workspace folder: `-w`, which commander takes before or after the
+ * subcommand, else the current folder. One that isn't there, or is a file,
+ * is said in those words and the command goes no further.
+ */
+function workspaceOrExit(raw: string | undefined = program.opts<{ workspace?: string }>().workspace): string {
+  try {
+    return resolveWorkspace(raw);
+  } catch (err) {
+    if (!(err instanceof WorkspaceArgError)) throw err;
+    console.error(chalk.red(err.message));
+    process.exit(EXIT.usage);
+  }
+}
+
+// Every command checks `-w` before it runs, so none of them gets as far as a
+// message about project identity or an earlier version's state first.
+program.hook('preAction', () => {
+  if (program.getOptionValueSource('workspace') === 'cli') workspaceOrExit();
+});
 
 // Parse --workspace early so the identity subcommand can use the correct path.
 // Commander doesn't run the main action before subcommands, so we resolve the
 // workspace from argv directly rather than relying on action callbacks.
 const workspaceArgIdx = process.argv.findIndex((a) => a === '-w' || a === '--workspace');
-const earlyWorkspace =
-  workspaceArgIdx !== -1 ? process.argv[workspaceArgIdx + 1] : process.cwd();
+const workspaceEq = process.argv.find((a) => a.startsWith('--workspace='));
+const earlyWorkspace = path.resolve(
+  workspaceArgIdx !== -1 ? (process.argv[workspaceArgIdx + 1] ?? '.') : workspaceEq ? workspaceEq.slice('--workspace='.length) : process.cwd(),
+);
 program.addCommand(makeIdentityCommand(earlyWorkspace));
 
 program
   .command('init [path]')
   .description('Initialize Cascade in a project directory')
-  .action(async (dirPath?: string) => {
-    await initCommand(dirPath ?? process.cwd());
+  .option('-y, --yes', 'No wizard: write the project files and the default settings (keys come from ANTHROPIC_API_KEY, OPENAI_API_KEY or GOOGLE_API_KEY)')
+  .action(async (dirPath: string | undefined, opts: { yes?: boolean }) => {
+    await initCommand(dirPath ? workspaceOrExit(dirPath) : workspaceOrExit(), { yes: opts.yes });
   });
 
 program
   .command('doctor')
   .description('Check system configuration and API key availability')
   .action(async () => {
-    await doctorCommand();
+    await doctorCommand(workspaceOrExit());
   });
 
 program
   .command('index [path]')
   .description('Build or refresh the workspace code index (powers the code_search tool)')
   .action(async (dirPath?: string) => {
-    await indexCommand(dirPath);
+    await indexCommand(dirPath ? workspaceOrExit(dirPath) : workspaceOrExit());
   });
 
   // ── Cascade Cloud account (optional sign-in) ──
@@ -393,11 +421,11 @@ const sync = program
 sync
   .command('push')
   .description('Encrypt & upload this device\'s settings')
-  .action(async () => { await syncPushCommand(); });
+  .action(async () => { await syncPushCommand(workspaceOrExit()); });
 sync
   .command('pull')
   .description('Download & apply your synced settings on this device')
-  .action(async () => { await syncPullCommand(); });
+  .action(async () => { await syncPullCommand(workspaceOrExit()); });
 
 const mcp = program
   .command('mcp')
@@ -406,15 +434,15 @@ mcp
   .command('connect <url>')
   .description('Connect a remote MCP server via OAuth (opens your browser)')
   .option('--name <name>', 'A name for this server (defaults to its hostname)')
-  .action(async (url: string, opts: { name?: string }) => { await mcpConnectCommand(url, opts); });
+  .action(async (url: string, opts: { name?: string }) => { await mcpConnectCommand(url, opts, workspaceOrExit()); });
 mcp
   .command('list')
   .description('List configured MCP servers')
-  .action(async () => { await mcpListCommand(); });
+  .action(async () => { await mcpListCommand(workspaceOrExit()); });
 mcp
   .command('remove <name>')
   .description('Remove an MCP server (and its stored OAuth tokens)')
-  .action(async (name: string) => { await mcpRemoveCommand(name); });
+  .action(async (name: string) => { await mcpRemoveCommand(name, workspaceOrExit()); });
 
 program
   .command('link [provider]')
@@ -424,14 +452,16 @@ program
   // the provider, so there is no working configuration for it to unlock.
   .option('--accept-risk', 'Deprecated — subscription tokens can no longer be adopted')
   .action(async (provider: string | undefined, opts: { acceptRisk?: boolean }) => {
-    await linkCommand(provider, { acceptRisk: opts.acceptRisk, workspace: process.cwd() });
+    await linkCommand(provider, { acceptRisk: opts.acceptRisk, workspace: workspaceOrExit() });
   });
 
 program
   .command('update')
-  .description('Update Cascade to the latest version')
-  .action(async () => {
-    await updateCommand();
+  .description('Update Cascade to the latest version (asks first)')
+  .option('--check', 'Only say whether a newer version is available')
+  .option('-y, --yes', 'Install it without asking')
+  .action(async (opts: { check?: boolean; yes?: boolean }) => {
+    await updateCommand(opts);
   });
 
 program
@@ -439,11 +469,12 @@ program
   .description('Launch the web dashboard')
   .option('-p, --port <number>', 'Port number', '4891')
   .action(async (opts) => {
-    const cm = new ConfigManager(process.cwd());
+    const workspace = workspaceOrExit();
+    const cm = new ConfigManager(workspace);
     await cm.load();
     const config = cm.getConfig();
     config.dashboard.port = parseInt(opts.port, 10);
-    await dashboardCommand(config, process.cwd());
+    await dashboardCommand(config, workspace);
   });
 
 program
@@ -452,7 +483,9 @@ program
   .option('-t, --theme <name>', 'Color theme', DEFAULT_THEME)
   .option('-i, --identity <name>', 'Identity name or ID')
   .action(async (prompt: string, opts) => {
-    await runHeadless(prompt, { theme: opts.theme, workspace: process.cwd(), identity: opts.identity });
+    // Checked before the workspace: an empty prompt is a mistake wherever it is run.
+    if (isEmptyPrompt(prompt)) process.exit(await runHeadless(prompt, { workspace: process.cwd() }));
+    process.exit(await runHeadless(prompt, { workspace: workspaceOrExit(), identity: opts.identity ?? program.opts<{ identity?: string }>().identity }));
   });
 
 program
@@ -461,9 +494,12 @@ program
   .option('-v, --verbose', 'Show all models per provider with pricing')
   .action(async (action, tier, value, opts) => {
     if (action === 'set' || action === 'unset') {
-      await setModelCommand(action, tier, value);
+      await setModelCommand(action, tier, value, workspaceOrExit());
+    } else if (action === undefined || action === 'list') {
+      await modelsCommand({ verbose: opts.verbose }, workspaceOrExit());
     } else {
-      await modelsCommand({ verbose: opts.verbose });
+      console.error(chalk.red(`Unknown action: ${action}. Use: models | models set <tier> <provider:model> | models unset <tier>`));
+      process.exit(EXIT.usage);
     }
   });
 
@@ -476,7 +512,7 @@ program
       console.error(chalk.red(`Unknown action: ${action}. Use: on | off | status`));
       process.exit(1);
     }
-    await telemetryCommand(normalized);
+    await telemetryCommand(normalized, workspaceOrExit());
   });
 
 program
@@ -488,8 +524,9 @@ program
   .action(async (opts) => {
     await exportCommand({
       sessionId: opts.session,
-      format: opts.format as 'markdown' | 'json',
+      format: opts.format as string,
       output: opts.output,
+      workspacePath: workspaceOrExit(),
     });
   });
 
@@ -510,6 +547,13 @@ async function startRepl(options: {
   altScreen?: boolean;
 }): Promise<void> {
   const workspacePath = options.workspace ?? process.cwd();
+
+  // Ink needs a terminal on both ends: without one it crashed with "Raw mode is
+  // not supported" and a React stack trace. Said in a line instead.
+  if (!hasTerminal()) {
+    console.error(chalk.red('Cascade\'s interactive mode needs a terminal (stdin and stdout must both be one). Without one: cascade run "<prompt>" (or cascade -p "<prompt>").'));
+    process.exit(EXIT.failed);
+  }
 
   // Print banner
   printBanner();
@@ -604,73 +648,7 @@ async function startRepl(options: {
   process.exit(0);
 }
 
-// ── Headless single-prompt execution (cascade run / -p) ────────
-//
-// Bypasses the Ink Repl so the command works in non-TTY contexts
-// (CI, pipes, scripts). Progress goes to stderr; the final answer
-// goes to stdout so `cascade run "..." | jq ...` works cleanly.
-
-async function runHeadless(prompt: string, options: {
-  theme?: string;
-  workspace?: string;
-  identity?: string;
-}): Promise<void> {
-  const workspacePath = options.workspace ?? process.cwd();
-
-  const cm = new ConfigManager(workspacePath);
-  try {
-    await cm.load();
-  } catch (err) {
-    console.error(chalk.red(`Config error: ${err instanceof Error ? err.message : String(err)}`));
-    console.error(chalk.gray('Run `cascade init` to set up this directory.'));
-    process.exit(1);
-  }
-  const config = cm.getConfig();
-
-  const needsSetup = !hasUsableProvider(config.providers);
-  if (needsSetup) {
-    console.error(chalk.red('No providers configured. Run `cascade init` first.'));
-    process.exit(1);
-  }
-
-  const cascade = new Cascade(config, workspacePath);
-  try {
-    await cascade.init();
-  } catch (err) {
-    console.error(chalk.red(`Initialization failed: ${err instanceof Error ? err.message : String(err)}`));
-    process.exit(1);
-  }
-
-  console.error(chalk.gray('  ◈ Running headlessly — tool approvals are auto-granted.'));
-
-  // Dedup consecutive identical status lines to keep stderr tidy.
-  let lastProgress = '';
-  cascade.on('tier:status', (ev: { role?: string; currentAction?: string }) => {
-    const action = ev?.currentAction?.trim();
-    if (!action) return;
-    const line = `  · ${ev.role ?? ''} ${action}`.trimEnd();
-    if (line === lastProgress) return;
-    lastProgress = line;
-    console.error(chalk.gray(line));
-  });
-
-  try {
-    const result = await cascade.run({
-      prompt,
-      workspacePath,
-      identityId: options.identity,
-      approvalCallback: async () => ({ approved: true, always: true }),
-    });
-    process.stdout.write(result.output.trimEnd() + '\n');
-  } catch (err) {
-    console.error(chalk.red(`Error: ${err instanceof Error ? err.message : String(err)}`));
-    await cascade.close().catch(() => { /* ignore */ });
-    process.exit(1);
-  }
-
-  await cascade.close().catch(() => { /* ignore */ });
-  process.exit(0);
-}
+// ── Headless single-prompt execution (cascade run / -p): see headless.ts ──
 
 function printBanner(): void {
   if (process.stdout.columns < 60) return;

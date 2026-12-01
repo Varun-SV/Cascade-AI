@@ -7,8 +7,8 @@ import { ConfigManager } from '../../config/index.js';
 
 type TelemetryAction = 'on' | 'off' | 'status';
 
-export async function telemetryCommand(action: TelemetryAction): Promise<void> {
-  const cm = new ConfigManager(process.cwd());
+export async function telemetryCommand(action: TelemetryAction, workspace = process.cwd()): Promise<void> {
+  const cm = new ConfigManager(workspace);
   await cm.load();
   const config = cm.getConfig();
 
