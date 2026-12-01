@@ -8,7 +8,7 @@ import { formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type {
   ConversationMessage,
@@ -418,6 +418,14 @@ const READS_SEEN = new Set([
   'image_analyze', 'pdf_create', 'generate_document', 'transcribe_audio',
   'web_search', 'web_fetch', 'peer_message',
 ]);
+
+/** A file's size and mtime, to tell whether a call changed it; null when it isn't there. */
+function fileStamp(p: string): string | null {
+  try {
+    const st = statSync(p);
+    return st.isFile() ? `${st.size}:${st.mtimeMs}` : null;
+  } catch { return null; }
+}
 
 export class T3Worker extends BaseTier {
   /** The tool calls of the last correction round, so a check after it can see what it did. */
@@ -1517,7 +1525,7 @@ export class T3Worker extends BaseTier {
     // the board then knows who made each file (see authorize's delete check).
     const touches = board ? assessRisk(tc.name, tc.input, this.artifactRoot()) : undefined;
     const writes = touches?.writes ?? [];
-    const before = new Map(writes.map((p) => [p, existsSync(p)] as const));
+    const before = new Map(writes.map((p) => [p, fileStamp(p)] as const));
 
     this.emit('tool:call', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), input: this.localOnlyMatch ? {} : tc.input });
     const toolStartMs = Date.now();
@@ -1576,7 +1584,12 @@ export class T3Worker extends BaseTier {
       if (this.isFileOperation(tc.name) && typeof tc.input['path'] === 'string') {
         try { board?.noteWritten(this.id, resolveInWorkspace(this.artifactRoot(), tc.input['path']), heldWasCurrent); } catch { /* outside the workspace: not tracked */ }
       }
-      for (const p of writes) if (existsSync(p)) board?.noteAuthor(this.id, p, !before.get(p));
+      // Only a file the call really changed: a command that failed before
+      // writing leaves an old file that is not this run's (Codex on #400).
+      for (const p of writes) {
+        const now = fileStamp(p);
+        if (now && now !== before.get(p)) board?.noteAuthor(this.id, p, !before.get(p));
+      }
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
       // Judged now, not before the call: a read during it can make this subtask
       // local-only, and then what it got stays here.

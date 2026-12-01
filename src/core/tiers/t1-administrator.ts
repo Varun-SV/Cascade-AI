@@ -374,6 +374,11 @@ export class T1Administrator extends BaseTier {
     // ── Cancellation checkpoint: after planning, before T2 dispatch ──
     this.throwIfCancelled();
 
+    // What the planned files were before any section ran: the final answer names
+    // only the ones this run changed (filesOnDisk). Taken before the dispatch, so a
+    // file the first pass makes counts as made (Codex on #400).
+    await this.noteFilesBefore(plan.sections);
+
     // Step 3: Dispatch T2 managers in parallel
     let allT2Results = await this.dispatchT2Managers(plan.sections);
 
@@ -393,9 +398,6 @@ export class T1Administrator extends BaseTier {
     // Every section planned so far, fix passes included: the files they named
     // are what a fix pass is shown as already on disk.
     const plannedSections = [...plan.sections];
-    // What the planned files were before any section ran: the final answer names
-    // only the ones this run changed (filesOnDisk).
-    await this.noteFilesBefore(plannedSections);
     while (pass <= maxReplanPasses && !this.router.isWrappingUp?.()) {
       const reviewResult = await this.reviewT2Outputs(enrichedPrompt, plan, allT2Results);
       if (reviewResult.approved) {

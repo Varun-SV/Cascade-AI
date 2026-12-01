@@ -483,3 +483,38 @@ describe('T1Administrator tells each section where it sits in the plan', () => {
     }
   });
 });
+
+describe('the planned files are recorded before any section runs (Codex on #400)', () => {
+  it('a file the first pass makes counts as made by this run', async () => {
+    const fsp = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'cascade-before-'));
+    try {
+      const router = { getModelForTier: () => null } as unknown as CascadeRouter;
+      const admin = new T1Administrator(router, { getWorkspaceRoot: () => root } as unknown as ToolRegistry, {} as CascadeConfig);
+      const inner = admin as unknown as {
+        decomposeTask: () => Promise<TaskPlan>;
+        dispatchT2Managers: () => Promise<T2Result[]>;
+        reviewT2Outputs: () => Promise<unknown>;
+        compileFinalOutput: (p: string, plan: TaskPlan, r: T2Result[], s: unknown[]) => Promise<string>;
+        filesOnDisk: (s: unknown[], since?: number) => Promise<string>;
+        runStartedAt: number;
+      };
+      const section = { ...makeSection('s1'), t3Subtasks: [{ files: ['made.md'] }] } as unknown as T1ToT2Assignment;
+      inner.decomposeTask = async () => ({ complexity: 'Moderate', sections: [section] } as TaskPlan);
+      inner.dispatchT2Managers = async () => {
+        // A write no inferred path could have seen (a script's own filename).
+        await fsp.writeFile(path.join(root, 'made.md'), 'the deliverable');
+        return [{ sectionId: 's1', sectionTitle: 't', status: 'FAILED', t3Results: [], sectionSummary: '', issues: ['x'] } as T2Result];
+      };
+      inner.reviewT2Outputs = async () => ({ approved: true, reason: '', gaps: [] });
+      let written = '';
+      inner.compileFinalOutput = async (_p, _plan, _r, sections) => { written = await inner.filesOnDisk(sections, inner.runStartedAt); return 'done'; };
+      await admin.execute('make it', 'run-1');
+      expect(written).toContain('made.md');
+    } finally {
+      await fsp.rm(root, { recursive: true, force: true });
+    }
+  });
+});
