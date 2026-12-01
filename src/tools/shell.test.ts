@@ -135,7 +135,9 @@ describe('the blocklist matches where a command starts (a script that said "form
     const { blocklistHit } = await import('./shell.js');
     for (const cmd of ['format C:', 'ls; format C:', 'echo ok && sudo rm -rf build', "trap 'rm -rf \"$d\"' EXIT", 'find . -name x -exec rm -rf {} \;', 'xargs rm -rf < list', 'bash -c "rm -rf out"', 'x=$(rm -rf tmp)',
       // Codex on #403: a path, an assignment, a wrapper's options.
-      '/bin/rm -rf build', 'TMPDIR=/tmp rm -rf build', 'env TMPDIR=/tmp rm -rf build', 'sudo -u root rm -rf build', 'timeout 10 rm -rf build', '/usr/bin/env -i rm -rf build']) {
+      '/bin/rm -rf build', 'TMPDIR=/tmp rm -rf build', 'env TMPDIR=/tmp rm -rf build', 'sudo -u root rm -rf build', 'timeout 10 rm -rf build', '/usr/bin/env -i rm -rf build',
+      // Codex on #403: after control-flow keywords.
+      'if true; then rm -rf build; fi', 'for d in build; do rm -rf "$d"; done', 'while x; do sudo rm -rf y; done']) {
       const entry = /format/.test(cmd) ? 'format' : /sudo rm/.test(cmd) ? 'sudo rm' : 'rm -rf';
       expect(blocklistHit(cmd, entry), cmd).toBe(true);
     }
@@ -156,5 +158,16 @@ describe('a blocklist entry a person adds still matches anywhere', () => {
     await expect(tool.execute({ command: 'echo $secret' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).rejects.toThrow(/blocklist/i);
     await expect(tool.execute({ command: 'format C:' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).rejects.toThrow(/blocklist/i);
     await expect(tool.execute({ command: 'echo "{}".format' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).resolves.toBeDefined();
+  });
+});
+
+describe('the blocklist check takes linear time (Codex on #403: a crafted command stalled the regex)', () => {
+  it('answers at once for long wrapper-option chains', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    const crafted = 'env ' + '-u env '.repeat(5000) + 'printf ok';
+    const t0 = Date.now();
+    expect(blocklistHit(crafted, 'rm -rf')).toBe(false);
+    expect(blocklistHit(crafted + '; rm -rf x', 'rm -rf')).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 });

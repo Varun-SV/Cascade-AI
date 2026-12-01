@@ -107,25 +107,68 @@ export function stopsCascade(command: string, pids: number[] = [process.pid, pro
 /** The default blocklist's entries (config schema): commands, matched as commands. */
 const BUILTIN_COMMAND_ENTRIES = new Set(['rm -rf', 'sudo rm', 'format', 'mkfs']);
 
-const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Programs that run the command after them (with their own options first). */
+const WRAPPERS = new Set(['sudo', 'doas', 'env', 'exec', 'xargs', 'nohup', 'time', 'command', 'nice', 'ionice', 'stdbuf', 'timeout', 'builtin']);
+/** Shell words after which a command starts. */
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'fi', 'done']);
+/** Wrapper options that take the next word as their value (sudo -u root, env -u NAME, nice -n 5). */
+const VALUE_OPTIONS = new Set(['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '-n', '-S', '-k', '-s', '-I', '-L', '-P', '-d', '-a', '-E', '-i', '-o', '-e']);
+
+/** The commands a command line runs, as word lists: split at separators, quotes, $( ) and find -exec. */
+function commandsIn(command: string, depth = 0): string[][] {
+  const out: string[][] = [];
+  // Quoted text a shell may run later (sh -c '…', trap '…'): checked as a command line of its own.
+  if (depth < 2) {
+    for (const m of command.matchAll(/'([^']*)'|"([^"]*)"/g)) out.push(...commandsIn(m[1] ?? m[2] ?? '', depth + 1));
+  }
+  const flat = command.replace(/'[^']*'|"[^"]*"/g, (q) => q.replace(/[\s;&|()`]/g, '_')).replace(/&&|\|\||\$\(|[;&|()`\n{}]/g, '\n');
+  for (const line of flat.split('\n')) {
+    let words: string[] = [];
+    for (const w of line.trim().split(/\s+/).filter(Boolean)) {
+      if (/^-(?:exec|execdir|ok|okdir)$/.test(w)) { if (words.length) out.push(words); words = []; continue; }
+      words.push(w);
+    }
+    if (words.length) out.push(words);
+  }
+  return out;
+}
 
 /**
  * Whether a blocklist entry is run by this command: its words where a command
- * starts (the start, after ; & | ( or a newline, inside quotes a shell runs
- * later, as in `trap '…'`, after find's -exec, or after sudo/env/exec/xargs/nohup), followed by the
- * end of the command or a separator. A plain substring check refused
- * any script that mentioned the word: `format` (the disk command) blocked
- * Python's str.format and a note about a table's "format".
+ * starts. A command starts at the beginning, after ; & | ( or a newline, inside
+ * quotes a shell runs later (sh -c '…', trap '…'), after find's -exec, and
+ * after if/then/do and the like. Before the program may come assignments
+ * (TMPDIR=/tmp), wrappers with their options (sudo -u root, env -i, timeout 10),
+ * and the program may be named by its path (/bin/rm). A plain substring check
+ * refused any script that mentioned the word: `format` (the disk command)
+ * blocked Python's str.format. Linear in the command's length: no regex
+ * backtracking for a crafted command to stall on.
  */
 export function blocklistHit(command: string, entry: string): boolean {
-  const parts = entry.trim().split(/\s+/).filter(Boolean).map(escapeRe);
-  if (!parts.length) return false;
-  // The program may be named by its path (/bin/rm), and follow assignments
-  // (TMPDIR=/tmp rm), wrappers and their options (env -i, sudo -u root, xargs -0).
-  const words = [`(?:[^\\s;&|()'"\`]*/)?${parts[0]}`, ...parts.slice(1)].join('\\s+');
-  const start = '(?:^|[\\n;&|(`\'"]|\\$\\(|\\s-(?:exec|execdir|ok|okdir)\\s)\\s*';
-  const lead = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=\\S*|(?:[^\\s;&|()\'"`]*/)?(?:sudo|doas|env|exec|xargs|nohup|time|command|nice|ionice|stdbuf|timeout)|-\\S+(?:\\s+[^\\s;&|-]\\S*)?|\\d+)\\s+)*';
-  return new RegExp(`${start}${lead}${words}(?=$|[\\s;&|)\`'"])`, 'im').test(command);
+  const want = entry.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!want.length) return false;
+  const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1).toLowerCase();
+  const matchesAt = (words: string[], k: number): boolean =>
+    base(words[k]!) === want[0] && want.slice(1).every((x, n) => (words[k + 1 + n] ?? '').toLowerCase() === x);
+  for (const words of commandsIn(command)) {
+    // One pass: check each word that could be the program, while the words
+    // before it could all come before a program. An option's value is taken
+    // both ways (`env -i rm`: -i takes none; `sudo -u root rm`: -u takes one).
+    let wrapped = false;
+    let valueNext = false;
+    for (let k = 0; k < words.length; k++) {
+      if (matchesAt(words, k)) return true;
+      const w = words[k]!;
+      const optionValue = wrapped && valueNext && !w.startsWith('-');
+      valueNext = false;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || KEYWORDS.has(w)) continue;
+      if (WRAPPERS.has(base(w))) { wrapped = true; continue; }
+      if (wrapped && w.startsWith('-')) { valueNext = VALUE_OPTIONS.has(w); continue; }
+      if (wrapped && (/^\d+(?:\.\d+)?[smhd]?$/.test(w) || optionValue)) continue;
+      break;
+    }
+  }
+  return false;
 }
 
 export class ShellTool extends BaseTool {
