@@ -742,6 +742,30 @@ describe('T3Worker adaptive fallback never stands in a tool that needs approval'
   });
 });
 
+describe('T3Worker adaptive fallback is only for a tool name that does not exist', () => {
+  it('returns a registered tool\'s own error without a sibling or a synthesized wrapper', async () => {
+    const ran: string[] = [];
+    const createTool = vi.fn(async () => 'dynamic_web_search');
+    const toolRegistry = makeToolRegistry({
+      getToolDefinitions: () => ['web_search', 'web_fetch'].map((name) => ({ name, description: name, inputSchema: {} })),
+      hasTool: (name: string) => ['web_search', 'web_fetch'].includes(name),
+      requiresApproval: () => false,
+      isDangerous: () => false,
+      execute: vi.fn(async (name: string) => {
+        ran.push(name);
+        throw new Error('fetch failed');
+      }),
+    } as unknown as Partial<ToolRegistry>);
+    const worker = new T3Worker(makeRouter(vi.fn()), toolRegistry, 't2-parent');
+    (worker as unknown as { toolCreator: unknown }).toolCreator = { createTool };
+    const out = await (worker as unknown as { executeTool: (tc: ToolCall) => Promise<string> })
+      .executeTool({ id: 'tc-1', name: 'web_search', input: { query: 'x' } });
+    expect(out).toBe('Tool error: fetch failed');
+    expect(ran).toEqual(['web_search']);
+    expect(createTool).not.toHaveBeenCalled();
+  });
+});
+
 describe('T3Worker.selfTest — fails closed, not open, when grading itself breaks', () => {
   function makeWorkerForSelfTest(generateImpl: CascadeRouter['generate']) {
     return new T3Worker(makeRouter(generateImpl), makeToolRegistry(), 't2-parent');
