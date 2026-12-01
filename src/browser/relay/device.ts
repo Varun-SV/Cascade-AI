@@ -100,6 +100,13 @@ export interface DeviceClientOptions {
   /** The control endpoint, and the run endpoint beside it. */
   controlUrl: string;
   runUrl: string;
+  /**
+   * Options for each relay WebSocket, by its URL: the Node hosts (CLI, desktop)
+   * pass the proxy agent (utils/proxy relaySocketOptions). Injected rather than
+   * imported, so this module still builds for the browser extension, which uses
+   * the browser's own proxy settings.
+   */
+  socketOptions?: (url: string) => Record<string, unknown>;
   device: Identity;
   serverId: string;
   serverKey: KeyObject;
@@ -169,7 +176,7 @@ export function connectDeviceClient(opts: DeviceClientOptions): DeviceClient {
   const now = opts.now ?? Date.now;
   const log = opts.log ?? (() => {});
   const approvals = createDeviceApprovals({ device: opts.device, serverId: opts.serverId, serverKey: opts.serverKey, now });
-  const control = new WebSocket(opts.controlUrl, { perMessageDeflate: false });
+  const control = new WebSocket(opts.controlUrl, opts.socketOptions?.(opts.controlUrl) ?? {});
   interface Active { nonce: string; lease: TabLease; relay: DeviceRelay | null; cancelled: boolean; withdrawn: AbortController }
   /** One per tab of the run being served. All the same run's. */
   const actives: Active[] = [];
@@ -201,7 +208,7 @@ export function connectDeviceClient(opts: DeviceClientOptions): DeviceClient {
   /** One claim over a fresh run connection. The socket is returned only on a win. */
   const claimOverRun = (grant: Signed<GrantPayload>, approval: Signed<ApprovalPayload>): Promise<{ result: ServerClaim; claimed: ClaimedSocket | null }> =>
     new Promise((resolve) => {
-      const socket = new WebSocket(opts.runUrl, { perMessageDeflate: false });
+      const socket = new WebSocket(opts.runUrl, opts.socketOptions?.(opts.runUrl) ?? {});
       let done = false;
       const finish = (result: ServerClaim, keep = false): void => {
         if (done) return;

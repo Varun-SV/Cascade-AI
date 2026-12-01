@@ -6,6 +6,7 @@ import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
+import { proxyFetch, proxyHttpAgentFor } from './proxy.js';
 
 // Node resolves `localhost` to IPv6 `::1` first, but local model servers bind
 // IPv4 `127.0.0.1` by default. Prefer IPv4 resolution process-wide.
@@ -170,7 +171,7 @@ export async function fetchSameOrigin(
   let current = url;
   let options: RequestInit = { ...init };
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const res = await fetch(current, { ...options, redirect: 'manual' });
+    const res = await proxyFetch(current, { ...options, redirect: 'manual' });
     // Only the statuses Fetch itself treats as redirects. 300, 304 and 305 can
     // carry a `Location` without being one, and following a 304 in particular
     // would turn a cache revalidation into a second request.
@@ -263,6 +264,8 @@ export async function nodeHttpFetch(
     : typeof init.body === 'string' ? init.body
     : Buffer.from(init.body as unknown as ArrayBuffer);
 
+  const agent = proxyHttpAgentFor(u);
+
   return new Promise<Response>((resolve, reject) => {
     const req = lib.request(
       {
@@ -271,6 +274,8 @@ export async function nodeHttpFetch(
         path: u.pathname + u.search,
         method,
         headers,
+        // Through the user's proxy when one applies (loopback never does).
+        ...(agent ? { agent } : {}),
       },
       (res) => {
         const status = res.statusCode ?? 200;

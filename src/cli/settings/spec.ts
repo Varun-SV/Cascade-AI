@@ -12,6 +12,7 @@ import { applyProviderApiKey } from '../../config/index.js';
 import { validateConfig } from '../../config/validate.js';
 import { listThemes } from '../themes/index.js';
 import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
+import { normalizeProxySettings } from '../../utils/proxy.js';
 
 export type SectionId = 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
 
@@ -42,6 +43,8 @@ export interface SettingItem {
   min?: number;
   max?: number;
   integer?: boolean;
+  /** A secret taken exactly as typed, spaces included (a proxy password); not an API key. */
+  verbatim?: boolean;
   get?: (c: CascadeConfig) => unknown;
   set?: (c: CascadeConfig, value: unknown) => void;
   action?: ActionId;
@@ -72,6 +75,17 @@ function put(c: unknown, path: string, value: unknown): void {
   const last = keys.at(-1)!;
   if (value === undefined) delete o[last];
   else o[last] = value;
+}
+/**
+ * The proxy user name or password. The login a hand-edited address carries is moved to its own
+ * fields first, so the address is stored bare: clearing a field then really clears it, rather
+ * than the login in the address coming back as the fallback.
+ */
+function setProxyLogin(c: CascadeConfig, key: 'username' | 'password', v: unknown): void {
+  const next = normalizeProxySettings(c.proxy);
+  if (typeof v === 'string' && (key === 'password' ? v : v.trim())) next[key] = key === 'password' ? v : v.trim();
+  else delete next[key];
+  if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
 }
 const field = (path: string, fallback?: unknown) => ({
   get: (c: CascadeConfig) => at(c, path) ?? fallback,
@@ -143,6 +157,31 @@ export const SETTINGS: SettingItem[] = [
   { id: 'searxng', section: 'tools', label: 'SearXNG address', help: 'Your own SearXNG for web search. Empty: the free default.', kind: 'text', applies: 'restart', ...field('tools.webSearch.searxngUrl') },
   { id: 'braveKey', section: 'tools', label: 'Brave Search key', help: 'For web search through Brave.', kind: 'secret', applies: 'restart', ...field('tools.webSearch.braveApiKey') },
   { id: 'tavilyKey', section: 'tools', label: 'Tavily key', help: 'For web search through Tavily.', kind: 'secret', applies: 'restart', ...field('tools.webSearch.tavilyApiKey') },
+  // Proxy. Empty: the HTTPS_PROXY / HTTP_PROXY / NO_PROXY environment is used instead.
+  { id: 'proxy', section: 'tools', label: 'Proxy address', help: 'An HTTP(S) proxy for everything Cascade sends, e.g. http://proxy.corp:3128. Empty: HTTPS_PROXY / HTTP_PROXY from the environment. Local models (localhost) never use it.', kind: 'text',
+    // Without a login that a hand-edited file may have put in the address: it is shown, and edited, bare.
+    get: (c) => normalizeProxySettings(c.proxy).url,
+    set: (c, v) => {
+      // A user:password typed into the address moves to its own fields, so it is never shown.
+      // The new address is read ON ITS OWN, and only the login it actually carries replaces the stored
+      // one: spreading the stored fields in first made them win, so a new address kept the old login.
+      const typed = normalizeProxySettings({ url: typeof v === 'string' ? v : undefined });
+      // The stored login too is read out of the address first, so editing the bare address keeps it.
+      const stored = normalizeProxySettings(c.proxy);
+      const next = normalizeProxySettings({ ...stored, url: typed.url });
+      if (typed.username) next.username = typed.username;
+      if (typed.password) next.password = typed.password;
+      // A different proxy never inherits the previous one's login unless the new address brought its own.
+      if (typed.url && stored.url && typed.url !== stored.url) {
+        if (!typed.username) delete next.username;
+        if (!typed.password) delete next.password;
+      }
+      if (!next.url) { delete next.username; delete next.password; }
+      if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
+    } },
+  { id: 'proxyUser', section: 'tools', label: 'Proxy user name', help: 'If your proxy asks for a login. Needs a proxy address.', kind: 'text', get: (c) => normalizeProxySettings(c.proxy).username, set: (c, v) => setProxyLogin(c, 'username', v) },
+  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', verbatim: true, get: (c) => normalizeProxySettings(c.proxy).password, set: (c, v) => setProxyLogin(c, 'password', v) },
+  { id: 'noProxy', section: 'tools', label: 'No-proxy list', help: 'Hosts that skip the proxy, comma-separated: names (example.com also covers its subdomains), IPs, or ranges like 10.0.0.0/8. Added to NO_PROXY when the address is empty.', kind: 'text', ...field('proxy.noProxy') },
   { id: 'mcp', section: 'tools', label: 'MCP servers', help: 'See your MCP servers. Add one with `cascade mcp connect <url>`.', kind: 'action', action: 'mcp' },
 
   // ── Privacy ──
@@ -156,6 +195,11 @@ export const SETTINGS: SettingItem[] = [
 // Themes are known only once the module that lists them has loaded.
 const themeItem = SETTINGS.find((s) => s.id === 'theme')!;
 themeItem.choices = listThemes().map((t) => t.name);
+
+/** A setting that is part of the Proxy: saving one must reach the running transports. */
+export function isProxySetting(item: Pick<SettingItem, 'id'>): boolean {
+  return item.id === 'proxy' || item.id === 'proxyUser' || item.id === 'proxyPassword' || item.id === 'noProxy';
+}
 
 /** The setting a name means: its id, or one label that contains it. */
 export function findSetting(name: string): SettingItem | undefined {
@@ -180,7 +224,10 @@ export function redactSecrets(line: string): string {
   const m = /^(\/settings\s+)(\S+)(\s+[\s\S]*)?$/i.exec(line.trim());
   if (!m) return line;
   const [, head, name, rest] = m;
-  const masked = (words: string) => words.replace(/\S+/g, (w) => (LOOKS_LIKE_KEY.test(w) ? '••••' : w));
+  // Also the password in an address's `user:password@`: `/settings proxy http://ann:pw@host` is a
+  // secret on a setting that is not one, and the line goes to the transcript, the model and /export.
+  const userinfo = (w: string) => w.replace(/^([a-z][a-z0-9+.-]*:\/\/[^\s/@:]*):[^\s/]*@/i, '$1:••••@');
+  const masked = (words: string) => words.replace(/\S+/g, (w) => (LOOKS_LIKE_KEY.test(w) ? '••••' : userinfo(w)));
   if (LOOKS_LIKE_KEY.test(name!)) return `${head}•••• ${rest ? masked(rest).trim() : ''}`.trim();
   if (!rest?.trim()) return line.trim();
   return findSetting(name!)?.kind === 'secret' ? `${head}${name} ••••` : `${head}${name} ${masked(rest).trim()}`;
@@ -223,6 +270,8 @@ export function parseValue(item: SettingItem, raw: string): { ok: true; value: u
       if (text && /address|url/i.test(item.label) && !/^https?:\/\/\S+$/i.test(text)) return { ok: false, error: `${item.label} is a web address, starting http:// or https://.` };
       return { ok: true, value: text || undefined };
     case 'secret':
+      // A password may hold spaces, leading and trailing ones too (Codex on #399).
+      if (item.verbatim) return { ok: true, value: raw === '' ? undefined : raw };
       if (/\s/.test(text)) return { ok: false, error: 'A key has no spaces in it.' };
       return { ok: true, value: text || undefined };
     default:

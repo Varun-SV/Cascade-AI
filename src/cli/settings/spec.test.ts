@@ -110,3 +110,91 @@ describe('redactSecrets (Codex on 9c6b865)', () => {
     expect(redactSecrets('/why')).toBe('/why');
   });
 });
+
+describe('proxy settings', () => {
+  it('sets, validates and clears the proxy, keeping a typed password out of the address', () => {
+    const c = config();
+    expect(parseValue(item('proxy'), 'proxy.corp:3128').ok).toBe(false);
+    expect(parseValue(item('proxy'), 'http://ann:pw@proxy.corp:3128')).toEqual({ ok: true, value: 'http://ann:pw@proxy.corp:3128' });
+    expect(tryChange(c, item('proxy'), 'http://ann:pw@proxy.corp:3128')).toEqual({ ok: true });
+    item('proxy').set!(c, 'http://ann:pw@proxy.corp:3128');
+    expect(c.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann', password: 'pw' });
+    expect(display(item('proxy'), c)).toBe('http://proxy.corp:3128');
+    expect(display(item('proxyPassword'), c)).toBe('set \u2022\u2022\u2022\u2022pw');
+    item('noProxy').set!(c, 'internal.corp');
+    expect(validateConfig(c).proxy?.noProxy).toBe('internal.corp');
+    item('proxy').set!(c, undefined);
+    expect(c.proxy?.url).toBeUndefined();
+    expect(c.proxy?.password).toBeUndefined();
+  });
+});
+
+describe('proxy settings typed on the command line', () => {
+  it('keeps the password of a pasted address out of the echoed line', () => {
+    const line = redactSecrets('/settings proxy http://ann:pw@proxy.corp:3128');
+    expect(line).not.toContain('pw@');
+    expect(line).toBe('/settings proxy http://ann:••••@proxy.corp:3128');
+    expect(redactSecrets('/settings proxy http://ann:p@ss:w@proxy.corp:3128')).toBe('/settings proxy http://ann:••••@proxy.corp:3128');
+    // An address with no login is left as typed.
+    expect(redactSecrets('/settings proxy http://proxy.corp:3128')).toBe('/settings proxy http://proxy.corp:3128');
+    expect(redactSecrets('/settings noProxy internal.corp')).toBe('/settings noProxy internal.corp');
+  });
+});
+
+describe('changing the proxy address when a login is already saved', () => {
+  it('the new address\'s own login replaces the stored one', () => {
+    const c = config();
+    item('proxy').set!(c, 'http://old-user:old-pw@old-proxy.example:3128');
+    item('proxy').set!(c, 'http://new-user:new-pw@new-proxy.example:3128');
+    expect(c.proxy).toEqual({ url: 'http://new-proxy.example:3128', username: 'new-user', password: 'new-pw' });
+  });
+
+  it('a different proxy without a login does not inherit the old one; the same proxy keeps it', () => {
+    const c = config();
+    item('proxy').set!(c, 'http://old-user:old-pw@old-proxy.example:3128');
+    item('proxy').set!(c, 'http://old-proxy.example:3128');
+    expect(c.proxy).toEqual({ url: 'http://old-proxy.example:3128', username: 'old-user', password: 'old-pw' });
+    item('proxy').set!(c, 'http://new-proxy.example:3128');
+    expect(c.proxy).toEqual({ url: 'http://new-proxy.example:3128' });
+  });
+});
+
+describe('a proxy changed in the running CLI', () => {
+  it('names the settings that must reach the transports, and the REPL applies them after a successful save', async () => {
+    const { isProxySetting } = await import('./spec.js');
+    expect(SETTINGS.filter((s) => isProxySetting(s)).map((s) => s.id).sort()).toEqual(['noProxy', 'proxy', 'proxyPassword', 'proxyUser']);
+    expect(isProxySetting(item('theme'))).toBe(false);
+    // applySetting is inside an Ink component, so the order is pinned in its source: save, then apply.
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../repl/index.tsx', import.meta.url), 'utf-8');
+    const body = src.slice(src.indexOf('const applySetting = useCallback'));
+    expect(body.indexOf('writeProjectConfig(workspacePath')).toBeGreaterThan(-1);
+    expect(body.indexOf('if (isProxySetting(item)) applyProxyConfig(config);')).toBeGreaterThan(body.indexOf('writeProjectConfig(workspacePath'));
+    expect(body.indexOf('applyProxyConfig(config)')).toBeLessThan(body.indexOf('reconfigureNow()'));
+  });
+});
+
+describe('a proxy address with a login written into the config file', () => {
+  it('is shown and edited without the login, which stays', () => {
+    const c = config();
+    c.proxy = { url: 'http://ann:hunter2@proxy.corp:3128' };
+    expect(display(item('proxy'), c)).toBe('http://proxy.corp:3128');
+    expect(item('proxy').get!(c)).toBe('http://proxy.corp:3128');
+    expect(display(item('proxyPassword'), c)).toBe('set ••••ter2');
+    expect(item('proxyUser').get!(c)).toBe('ann');
+    // Saving the bare address (what the editor was pre-filled with) keeps the login.
+    item('proxy').set!(c, 'http://proxy.corp:3128');
+    expect(c.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann', password: 'hunter2' });
+  });
+});
+
+describe('a proxy password is taken exactly as typed (Codex on #399)', () => {
+  it('keeps spaces, inside and around it; an API key still refuses them', async () => {
+    const { SETTINGS, parseValue } = await import('./spec.js');
+    const pw = SETTINGS.find((i) => i.id === 'proxyPassword')!;
+    expect(parseValue(pw, ' my pass ')).toEqual({ ok: true, value: ' my pass ' });
+    expect(parseValue(pw, '')).toEqual({ ok: true, value: undefined });
+    const key = SETTINGS.find((i) => i.id === 'braveKey')!;
+    expect(parseValue(key, 'a b')).toMatchObject({ ok: false });
+  });
+});

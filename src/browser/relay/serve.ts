@@ -7,6 +7,7 @@
 
 import { type DeviceClient, type DeviceClientOptions, connectDeviceClient } from './device.js';
 import { identityFromPrivateKey, publicKeyFromText } from './capability.js';
+import { relaySocketOptions } from '../../utils/proxy.js';
 
 /** What a device keeps once paired: its key, and the server it pinned. */
 export interface PairedDeviceKey {
@@ -60,6 +61,8 @@ export async function serveDevice(opts: ServeOptions): Promise<'stopped' | 'refu
     const client = connect({
       ...opts.endpoints, device, serverId: opts.stored.serverId, serverKey,
       askUser: opts.askUser, startBrowser: opts.startBrowser, log: opts.log,
+      // Through the user's proxy where one is set (CLI and desktop hosts only).
+      socketOptions: relaySocketOptions,
     });
     const stop = (): void => { void client.close(); };
     opts.signal.addEventListener('abort', stop, { once: true });

@@ -18,11 +18,27 @@
 //  connection, and no amount of strictness in a pre-flight lookup can see that.
 //
 //  Set CASCADE_ALLOW_LOCAL_FETCH=1 to opt out (e.g. fetching local dev docs).
+//
+//  BEHIND A PROXY (Settings → Proxy, or HTTPS_PROXY / HTTP_PROXY) the guarantee
+//  is weaker, and this says exactly how. The proxy opens the connection and
+//  does its own DNS lookup, so connect-time pinning (ssrfAgent) cannot run: we
+//  never see the socket's address. Instead, before a request is handed to the
+//  proxy we resolve the host here and refuse private, loopback and link-local
+//  answers, on the first request and on every redirect hop, exactly as for a
+//  direct connection. Literal IPs and local names are refused as before. What
+//  remains is a TRUST decision: the proxy is trusted to connect where the name
+//  points, and a hostile DNS server that answers publicly to us and privately
+//  to the proxy, between our check and the proxy's own lookup, is not caught.
+//  A name this machine cannot resolve at all is let through to the proxy (a
+//  proxy-only network often has no public DNS of its own), since there is no
+//  private answer to refuse. Hosts in the no-proxy list, and loopback, never use
+//  the proxy and keep the full connect-time guarantee.
 
 import dns from 'node:dns/promises';
 import dnsCallback from 'node:dns';
 import net from 'node:net';
 import { Agent } from 'undici';
+import { proxyDispatcherFor, resolveProxy } from '../../utils/proxy.js';
 
 export class SsrfBlockedError extends Error {
   constructor(message: string) {
@@ -217,8 +233,12 @@ function leading7Zero(g: number[]): boolean {
 /**
  * Validate that `rawUrl` is an http(s) URL whose host resolves only to public
  * addresses. Throws SsrfBlockedError otherwise. Returns the parsed URL.
+ *
+ * `viaProxy`: the request will go through a proxy that does its own DNS. A
+ * private answer is still refused; a name that does not resolve here is left
+ * for the proxy to resolve (see the note at the top of this file).
  */
-export async function assertPublicUrl(rawUrl: string): Promise<URL> {
+export async function assertPublicUrl(rawUrl: string, opts: { viaProxy?: boolean } = {}): Promise<URL> {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -253,6 +273,8 @@ export async function assertPublicUrl(rawUrl: string): Promise<URL> {
     const records = await dns.lookup(host, { all: true });
     addresses = records.map((r) => r.address);
   } catch {
+    // Behind a proxy there is nothing here to refuse: the proxy resolves it.
+    if (opts.viaProxy) return url;
     throw new SsrfBlockedError(`Could not resolve host "${host}".`);
   }
   if (addresses.length === 0 || addresses.some((addr) => isPrivateAddress(addr))) {
@@ -314,7 +336,7 @@ const ssrfAgent = new Agent({
  * address (see {@link ssrfAgent}). Drop-in for `fetch` for agent-supplied URLs.
  */
 export async function safeFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
-  let currentUrl = (await assertPublicUrl(rawUrl)).toString();
+  let currentUrl = (await assertPublicUrl(rawUrl, { viaProxy: !!resolveProxy(rawUrl) })).toString();
   let origin = new URL(currentUrl).origin;
 
   // Per-hop request state, seeded from the caller's init and then MUTATED as
@@ -336,10 +358,14 @@ export async function safeFetch(rawUrl: string, init: RequestInit = {}): Promise
     // mismatch: `ssrfAgent` is the standalone `undici` package's Agent and the
     // declared type is Node's own bundled copy of the same class, so the two
     // are nominally distinct and structurally identical. Assert that one value
-    // and nothing else. Nothing in this repo installs a global dispatcher, so
-    // scoping one here overrides no proxy or pool configured elsewhere.
+    // and nothing else. The per-request `dispatcher` below overrides the process-wide
+    // proxy-routing one (utils/proxy.ts), so this hop decides its own route.
     // `& { dispatcher?: unknown }`: a DOM-typed build (the desktop's Electron tests
     // compile this file too) has no `dispatcher` on RequestInit; Node's types do.
+    // Through the user's proxy when one applies to this hop (the address was
+    // validated above, before this request; see the note at the top of this
+    // file for what that does and does not cover), else pinned direct.
+    const dispatcher = proxyDispatcherFor(currentUrl) ?? ssrfAgent;
     const request: RequestInit & { dispatcher?: unknown } = {
       ...init,
       method,
@@ -351,7 +377,7 @@ export async function safeFetch(rawUrl: string, init: RequestInit = {}): Promise
       // genuine hazard for any dispatcher that read headers lazily.
       headers: new Headers(headers),
       redirect: 'manual',
-      dispatcher: ssrfAgent as never,
+      dispatcher: dispatcher as never,
     };
     const resp = await fetch(currentUrl, request);
 
@@ -362,7 +388,7 @@ export async function safeFetch(rawUrl: string, init: RequestInit = {}): Promise
     if (!location) return resp;
 
     const next = new URL(location, currentUrl);
-    await assertPublicUrl(next.toString()); // re-validate each hop
+    await assertPublicUrl(next.toString(), { viaProxy: !!resolveProxy(next) }); // re-validate each hop
 
     // 303 is defined as "GET the other thing" — but only for a method that was
     // asking for something else. A GET or a HEAD is already that request, and

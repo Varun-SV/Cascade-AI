@@ -6,8 +6,12 @@
 // extension's: the user approves it here, naming the sites it may open, and the run
 // drives one window of its own through the relay.
 //
-// Each run gets a FRESH in-memory session, never the app's built-in browser profile:
-// an empty profile like the CLI's, closed and wiped with the run. That is what lets the
+// Each run gets a FRESH session of its own, never the app's built-in browser profile:
+// an empty profile like the CLI's, closed and wiped with the run (storage and cache
+// cleared, its folder on disk deleted, and any left by a crashed run swept at startup).
+// It is a `persist:` partition, not an in-memory one, for one reason: Electron's built-in
+// PDF viewer does not render in an in-memory partition (a dark, empty viewer), and does
+// in a persistent one. That is what lets the
 // desktop enforce everything the CLI does, in Electron's main process, out of the
 // agent's reach:
 //
@@ -23,6 +27,7 @@
 //    detaching ends the run, and nothing reattaches without a new approval.
 
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 
 // ── What this module needs from the SDK bundle and from Electron ──
 
@@ -38,7 +43,7 @@ export interface Consent { readonly origins: ReadonlySet<string>; readonly priva
 export interface UserConsent { allowedOrigins: string[]; privateOrigins: string[]; anyPublic?: boolean; screenshots?: boolean; maxTabs?: number }
 
 export interface RelayCore {
-  startEgressProxy(opts: { consent: Consent }): Promise<{
+  startEgressProxy(opts: { consent: Consent; upstream?: (host: string, port: number, scheme: 'http' | 'https') => unknown }): Promise<{
     port: number; canaryUrl(): string; canarySeen(url: string): boolean; open(): void; shut(): void;
     onClose(fn: () => void): void; close(): Promise<void>;
   }>;
@@ -66,6 +71,7 @@ export interface RunSession {
   setPermissionCheckHandler(handler: (() => boolean) | null): void;
   on(event: 'will-download', fn: (event: { preventDefault(): void }, item: { cancel(): void; getURL(): string }) => void): unknown;
   clearStorageData(): Promise<void>;
+  clearCache?(): Promise<void>;
 }
 
 export interface RunWindow {
@@ -86,6 +92,76 @@ export interface ElectronDeps {
   sessionFromPartition(partition: string): RunSession;
   /** A new, visible window on that partition, sandboxed, with no preload. */
   createWindow(partition: string): RunWindow;
+  /**
+   * Deletes the partition's folder on disk, once its window is gone. Absent in a
+   * deployment with nothing on disk to delete.
+   */
+  removePartitionData?(partition: string): Promise<void>;
+}
+
+// ── A run's storage on disk ──
+
+/** Every run's partition name starts with this (after `persist:`). The startup sweep keys on it. */
+export const RUN_PARTITION_PREFIX = 'cascade-run-';
+
+/**
+ * A run's partition: PERSISTENT, so Electron's PDF viewer renders in it, and fresh,
+ * a new id each run. Gone with the run (see `teardown` and the sweep below).
+ */
+export function runPartitionName(id: string = randomUUID()): string {
+  return `persist:${RUN_PARTITION_PREFIX}${id}`;
+}
+
+/**
+ * Where Electron keeps a persistent partition: `<userData>/Partitions/<name>`, the name
+ * being what follows `persist:`, lowercased (checked against Electron 41: `persist:Foo`
+ * is `Partitions/foo`). Anything that is not one of ours maps to null, so nothing
+ * outside `Partitions/cascade-run-*` can be deleted by this.
+ */
+export function runPartitionDir(userData: string, partition: string): string | null {
+  if (!partition.startsWith(`persist:${RUN_PARTITION_PREFIX}`)) return null;
+  const name = partition.slice('persist:'.length).toLowerCase();
+  if (!/^[a-z0-9-]+$/.test(name)) return null;
+  return join(userData, 'Partitions', name);
+}
+
+/** The slice of node:fs/promises the cleanup uses, injectable for tests. */
+export interface RunStorageFs {
+  rm(path: string, opts: { recursive: true; force: true; maxRetries?: number; retryDelay?: number }): Promise<void>;
+  readdir(path: string): Promise<string[]>;
+}
+
+/** Deletes one run's partition folder. Best effort: a failure is returned, never thrown. */
+export async function removeRunPartition(userData: string, partition: string, fs: RunStorageFs): Promise<{ removed: boolean; error?: string }> {
+  const dir = runPartitionDir(userData, partition);
+  if (!dir) return { removed: false, error: 'not a run partition' };
+  try {
+    // Retries: on Windows, Chromium can hold a file for a moment after its session is cleared.
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    return { removed: true };
+  } catch (e) {
+    return { removed: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * At startup, before any run window exists: deletes every `cascade-run-*` folder under
+ * `Partitions/`, which can only be left by a run that never got to tear down (a crash,
+ * a kill). Returns the folders it removed.
+ */
+export async function sweepRunPartitions(userData: string, fs: RunStorageFs): Promise<string[]> {
+  const root = join(userData, 'Partitions');
+  let names: string[];
+  try { names = await fs.readdir(root); } catch { return []; }
+  const removed: string[] = [];
+  for (const name of names) {
+    if (!name.startsWith(RUN_PARTITION_PREFIX) || !/^[a-z0-9-]+$/.test(name)) continue;
+    try {
+      await fs.rm(join(root, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      removed.push(name);
+    } catch { /* still held: the next start tries again */ }
+  }
+  return removed;
 }
 
 // ── CDP over webContents.debugger ──
@@ -196,9 +272,14 @@ export interface RunBrowser {
  * and the proxy proven in use before anything leaves. A failure at any step takes down
  * what came before it.
  */
-export async function openRunBrowser(consent: Consent, core: RelayCore, electron: ElectronDeps): Promise<RunBrowser> {
-  const proxy = await core.startEgressProxy({ consent });
-  const partition = `cascade-run-${randomUUID()}`; // no "persist:": in memory, gone with the run
+export async function openRunBrowser(
+  consent: Consent, core: RelayCore, electron: ElectronDeps,
+  /** The user's own proxy (Settings → Proxy), for the egress proxy to chain through; see startEgressProxy. */
+  upstream?: (host: string, port: number, scheme: 'http' | 'https') => unknown,
+): Promise<RunBrowser> {
+  const proxy = await core.startEgressProxy({ consent, ...(upstream ? { upstream } : {}) });
+  // Persistent so the PDF viewer renders, fresh per run, and deleted with it (teardown).
+  const partition = runPartitionName();
   const session = electron.sessionFromPartition(partition);
   const cancelledDownloads: string[] = [];
   const { refused } = policeSession(session, consent, core, (url) => cancelledDownloads.push(url));
@@ -217,7 +298,10 @@ export async function openRunBrowser(consent: Consent, core: RelayCore, electron
     if (win && !win.isDestroyed()) win.destroy();
     session.webRequest.onBeforeRequest(null);
     await session.clearStorageData().catch(() => {});
+    await session.clearCache?.().catch(() => {});
     await proxy.close().catch(() => {});
+    // Last, and only now that the window is destroyed: nothing of the run is left open on it.
+    await electron.removePartitionData?.(partition).catch(() => {});
   };
 
   try {

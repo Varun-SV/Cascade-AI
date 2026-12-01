@@ -21,10 +21,10 @@
 
 /** The sections a settings save can write, each hydrated and dirtied on its own. */
 export type SettingsSection =
-  | 'models' | 'budget' | 'endpoints' | 'azure' | 'webSearch' | 'advanced';
+  | 'models' | 'budget' | 'endpoints' | 'azure' | 'webSearch' | 'proxy' | 'advanced';
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  'models', 'budget', 'endpoints', 'azure', 'webSearch', 'advanced',
+  'models', 'budget', 'endpoints', 'azure', 'webSearch', 'proxy', 'advanced',
 ];
 
 /**

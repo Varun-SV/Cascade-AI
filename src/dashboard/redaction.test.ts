@@ -156,3 +156,15 @@ describe('redactProviderSecrets', () => {
     expect(safe.telemetry).toBeUndefined();
   });
 });
+
+describe('redactProviderSecrets: the proxy login', () => {
+  it('masks the proxy password and a password written into the address, without touching the live config', () => {
+    const config = { providers: [], models: {}, proxy: { url: 'http://ann:hunter2@proxy.corp:3128', username: 'ann', password: 'hunter2', noProxy: 'a.corp' } } as unknown as CascadeConfig;
+    const safe = redactProviderSecrets(config);
+    expect(JSON.stringify(safe)).not.toContain('hunter2');
+    expect(safe.proxy).toMatchObject({ username: 'ann', password: '***', noProxy: 'a.corp' });
+    expect(safe.proxy?.url).toBe('http://ann:***@proxy.corp:3128');
+    expect(config.proxy?.password).toBe('hunter2');
+    expect(config.proxy?.url).toContain('hunter2');
+  });
+});

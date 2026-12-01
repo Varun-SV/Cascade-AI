@@ -73,6 +73,19 @@ function masked<K extends string>(key: K, value: unknown): Record<K, string> | R
   return { [key]: value ? MASK : undefined } as Record<K, string> | Record<K, undefined>;
 }
 
+/** `http://user:secret@host` as `http://user:***@host`; an address that will not parse is masked whole if it holds a login. */
+function maskUrlPassword(raw: string): string {
+  try {
+    const t = raw.trim();
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `http://${t}`);
+    if (!u.password) return raw;
+    u.password = 'MASKED';
+    return u.href.replace('MASKED', MASK).replace(/\/$/, '');
+  } catch {
+    return raw.includes('@') ? MASK : raw;
+  }
+}
+
 /**
  * A copy of the config with every credential masked.
  *
@@ -132,6 +145,13 @@ export function redactProviderSecrets(config: CascadeConfig): CascadeConfig {
   // holding it can mint a session for the route they read it from.
   if (config.dashboard) {
     safe.dashboard = { ...config.dashboard, ...masked('secret', config.dashboard.secret) };
+  }
+
+  // The proxy's login: the password field, and a password written into the
+  // address by hand-editing the file. Rebuilt, never edited in place.
+  if (config.proxy) {
+    safe.proxy = { ...config.proxy, ...masked('password', config.proxy.password) };
+    if (config.proxy.url) safe.proxy.url = maskUrlPassword(config.proxy.url);
   }
 
   if (config.telemetry) {

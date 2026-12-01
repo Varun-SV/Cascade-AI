@@ -7,6 +7,7 @@ import type { ProviderConfig } from '../types.js';
 import type { Embedder } from './types.js';
 import { OLLAMA_BASE_URL } from '../constants.js';
 import { clientApiRoot, stripTrailingSlashes } from '../utils/net.js';
+import { proxyFetch } from '../utils/proxy.js';
 
 const DEFAULT_OPENAI_EMBED_MODEL = 'text-embedding-3-small';
 const DEFAULT_OLLAMA_EMBED_MODEL = 'nomic-embed-text';
@@ -37,7 +38,7 @@ export class OpenAICompatibleEmbedder implements Embedder {
     this.model = opts.model;
     this.dimensions = opts.dimensions;
     // A dummy key keeps the SDK happy for keyless local endpoints (Ollama).
-    this.client = new OpenAI({ apiKey: opts.apiKey || 'sk-none', baseURL: opts.baseURL });
+    this.client = new OpenAI({ apiKey: opts.apiKey || 'sk-none', baseURL: opts.baseURL, fetch: proxyFetch as never });
   }
 
   get dims(): number {

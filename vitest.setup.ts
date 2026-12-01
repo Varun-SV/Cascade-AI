@@ -21,6 +21,7 @@ import { afterAll, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setProxySettings } from './src/utils/proxy.js';
 
 // Cascade's machine-global folder — credentials, and every project's state
 // (config/project-state.ts) — is a temporary one for each test file, never
@@ -48,6 +49,13 @@ const PROVIDER_ENV = [
   'CLAUDE_CONFIG_DIR',
 ] as const;
 
+// Proxy variables get the same treatment: a developer behind a corporate proxy (or
+// this suite run inside a sandbox that has one) must not have tests routed through it,
+// and a test that sets the Proxy setting must not leak it into the next.
+const PROXY_ENV = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'ALL_PROXY', 'all_proxy'] as const;
+
 beforeEach(() => {
   for (const name of PROVIDER_ENV) delete process.env[name];
+  for (const name of PROXY_ENV) delete process.env[name];
+  setProxySettings(undefined);
 });

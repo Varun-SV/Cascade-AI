@@ -12,6 +12,7 @@ import { CascadeIgnore } from './ignore.js';
 import { loadCascadeMd, type CascadeMdContent } from './cascade-md.js';
 import { MemoryStore } from '../memory/store.js';
 import { validateConfig } from './validate.js';
+import { applyProxyConfig, installProxyDispatcher } from '../utils/proxy.js';
 import {
   adoptProjectCredentials, loadGlobalCredentials, loadProjectCredentials, mergeGlobalCredentials,
   saveGlobalCredentials, saveProjectCredentials, withoutCredentials,
@@ -237,11 +238,18 @@ export class ConfigManager {
     for (const notice of stateNotices(this.workspacePath)) console.warn(notice);
   }
 
-  async load(): Promise<void> {
+  /**
+   * `activateProxy: false` for a passive read, such as the desktop reading another folder's
+   * policies for a Cloud run: the Proxy setting is process-wide, and another folder's must
+   * not replace (or clear) the one the app is running on.
+   */
+  async load(opts: { activateProxy?: boolean } = {}): Promise<void> {
     this.migrateLegacyState();
     // Note: loadConfig() resets `retiredCleanup` on entry, so everything below
     // reads this load's result and never a previous one's.
     this.config = await this.loadConfig();
+    // The Proxy setting reaches every client the moment the config it belongs to is loaded for use.
+    if (opts.activateProxy === false) installProxyDispatcher(); else applyProxyConfig(this.config);
     // Desktop and CLI share this one config file, and only the desktop's OAuth
     // connect flow ever checked for a colliding sanitized tool prefix —
     // `cascade mcp connect` did not, and a file that already contains a

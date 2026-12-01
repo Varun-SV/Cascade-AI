@@ -16,6 +16,7 @@ import OpenAI from 'openai';
 import type { ProviderConfig } from '../types.js';
 import type { ScoredChunk } from './types.js';
 import { pickOpenAIRoute } from './embedder.js';
+import { proxyFetch } from '../utils/proxy.js';
 
 /** A small, cheap Gemini model for ordering a handful of candidates. */
 const DEFAULT_GEMINI_RERANK_MODEL = 'gemini-3.5-flash-lite';
@@ -105,7 +106,7 @@ export function chatCompleterFromProviders(
   const type = route.provider.type;
   const model = opts.model || route.provider.model
     || (type === 'ollama' ? 'llama3' : type === 'gemini' ? DEFAULT_GEMINI_RERANK_MODEL : 'gpt-4o-mini');
-  const client = new OpenAI({ apiKey: route.apiKey, baseURL: route.baseURL });
+  const client = new OpenAI({ apiKey: route.apiKey, baseURL: route.baseURL, fetch: proxyFetch as never });
   return async (prompt: string) => {
     const res = await client.chat.completions.create({
       model,
