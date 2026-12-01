@@ -54,6 +54,14 @@ const worst = (a: Risk, b: Risk): Risk => {
   return order[b.level] > order[a.level] ? b : a;
 };
 
+/** Plain paths only: a glob, a variable or a substitution names files only as it runs. */
+const PLAIN_PATH = /^[^*?[\]{}$`~!<>|;&'"\\]+$/;
+/** A delete, with the files it removes when every one is a plain path. */
+function withDeletes(risk: Risk, targets: string[], cwd: string): Risk {
+  if (!targets.length || !targets.every((t) => PLAIN_PATH.test(t))) return risk;
+  return { ...risk, deletes: targets.map((t) => path.resolve(cwd, t)) };
+}
+
 /** The risk of one tool call, given the project folder it runs in. */
 export function assessRisk(tool: string, input: Record<string, unknown>, workspaceRoot: string): Risk {
   const str = (k: string): string => (typeof input[k] === 'string' ? (input[k] as string) : '');
@@ -65,8 +73,10 @@ export function assessRisk(tool: string, input: Record<string, unknown>, workspa
       return assessCode(str('code'), workspaceRoot, workspaceRoot);
     case 'file_read': case 'file_list': case 'grep': case 'glob': case 'diff_view':
       return SAFE;
-    case 'file_delete':
-      return risky('delete', `deletes ${str('path') || 'a file'}`);
+    case 'file_delete': {
+      const target = str('path');
+      return withDeletes(risky('delete', `deletes ${target || 'a file'}`), target ? [target] : [], workspaceRoot);
+    }
     case 'file_write': case 'file_edit': case 'pdf_create': case 'generate_document': {
       const target = str('path') || str('output') || str('filename');
       if (target && outside(target, workspaceRoot, workspaceRoot)) return risky('outside-project', `writes ${target}, outside the project`);
@@ -392,7 +402,10 @@ function assessSegment(segment: string, root: string, cwd: string): Risk {
   const has = (...flags: string[]): boolean => args.some((a) => flags.includes(a.toLowerCase()) || flags.some((f) => f.startsWith('--') && a.toLowerCase().startsWith(`${f}=`)));
   const base = writesTo(redirects, root, cwd);
 
-  if (DELETERS.has(prog)) return risky('delete', `deletes ${args.filter((a) => !a.startsWith('-')).join(' ') || 'files'}`);
+  if (DELETERS.has(prog)) {
+    const named = args.filter((a) => !a.startsWith('-'));
+    return withDeletes(risky('delete', `deletes ${named.join(' ') || 'files'}`), named, cwd);
+  }
   if (prog === 'find') {
     if (has('-delete') || args.some((a, i) => /^-(exec|execdir|ok|okdir)$/.test(a) && DELETERS.has(programName(args[i + 1] ?? '')))) return risky('delete', 'deletes the files it finds');
     const exec = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));

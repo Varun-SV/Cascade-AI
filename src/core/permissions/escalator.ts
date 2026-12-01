@@ -5,6 +5,7 @@
 
 import EventEmitter from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import type { PermissionDecision, PermissionRequest } from '../../types.js';
 
 /** Tools that are inherently safe — T2 auto-approves via rules (no LLM call) */
@@ -141,8 +142,11 @@ export class PermissionEscalator extends EventEmitter {
     // writes: a file the .gitignore leaves out (local-data/, .env) would be
     // overwritten with nothing to put it back. Settled first, so an earlier
     // "allow for this run" is looked up under what the call really is.
-    if (this.autonomous && this.undoable && req.risk?.level === 'recoverable' && req.risk.writes?.length && this.checkpointed) {
-      const recorded = await this.checkpointed(req.risk.writes).catch(() => false);
+    // Only a file that is there now: a new one has nothing to lose, and asking
+    // about every build output or scratch file is what made auto mode nag.
+    const existing = req.risk?.writes?.filter((p) => existsSync(p)) ?? [];
+    if (this.autonomous && this.undoable && req.risk?.level === 'recoverable' && existing.length && this.checkpointed) {
+      const recorded = await this.checkpointed(existing).catch(() => false);
       if (signal?.aborted) return withdrawn(req);
       if (!recorded) {
         req.risk = {
