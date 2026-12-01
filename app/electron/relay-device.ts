@@ -43,7 +43,7 @@ export interface Consent { readonly origins: ReadonlySet<string>; readonly priva
 export interface UserConsent { allowedOrigins: string[]; privateOrigins: string[]; anyPublic?: boolean; screenshots?: boolean; maxTabs?: number }
 
 export interface RelayCore {
-  startEgressProxy(opts: { consent: Consent; upstream?: (host: string, port: number) => unknown }): Promise<{
+  startEgressProxy(opts: { consent: Consent; upstream?: (host: string, port: number, scheme: 'http' | 'https') => unknown }): Promise<{
     port: number; canaryUrl(): string; canarySeen(url: string): boolean; open(): void; shut(): void;
     onClose(fn: () => void): void; close(): Promise<void>;
   }>;
@@ -275,7 +275,7 @@ export interface RunBrowser {
 export async function openRunBrowser(
   consent: Consent, core: RelayCore, electron: ElectronDeps,
   /** The user's own proxy (Settings → Proxy), for the egress proxy to chain through; see startEgressProxy. */
-  upstream?: (host: string, port: number) => unknown,
+  upstream?: (host: string, port: number, scheme: 'http' | 'https') => unknown,
 ): Promise<RunBrowser> {
   const proxy = await core.startEgressProxy({ consent, ...(upstream ? { upstream } : {}) });
   // Persistent so the PDF viewer renders, fresh per run, and deleted with it (teardown).

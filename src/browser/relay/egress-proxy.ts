@@ -39,7 +39,7 @@ export interface ProxyNetwork {
    * user's own proxy has to be negotiated first); a returned socket is either
    * connecting, or already connected.
    */
-  dial(address: string, port: number, host?: string): Socket | Promise<Socket>;
+  dial(address: string, port: number, host?: string, scheme?: 'http' | 'https'): Socket | Promise<Socket>;
 }
 
 export const systemNetwork: ProxyNetwork = {
@@ -96,17 +96,17 @@ const defaultPort = (proto: string): string => (proto === 'https:' || proto === 
 export async function startEgressProxy(opts: {
   consent: Consent;
   network?: ProxyNetwork;
-  upstream?: (host: string, port: number) => ResolvedProxy | undefined;
+  upstream?: (host: string, port: number, scheme: 'http' | 'https') => ResolvedProxy | undefined;
 }): Promise<EgressProxy> {
   const base = opts.network ?? systemNetwork;
   const upstream = opts.upstream;
   const network: ProxyNetwork = upstream
     ? {
       resolve: (name) => base.resolve(name),
-      dial: (address, port, host) => {
+      dial: (address, port, host, scheme) => {
         // Decided on the name the browser asked for; connected to the address that passed the check.
-        const via = upstream(host ?? address, port);
-        return via ? connectViaProxy(via, address, port) : base.dial(address, port, host);
+        const via = upstream(host ?? address, port, scheme ?? 'https');
+        return via ? connectViaProxy(via, address, port) : base.dial(address, port, host, scheme);
       },
     }
     : base;
@@ -126,7 +126,7 @@ export async function startEgressProxy(opts: {
   }
 
   let phase: 'closed' | 'open' | 'shut' = 'closed';
-  const decide = async (kind: ProxyDecision['kind'], host: string, port: string): Promise<{ address: string; port: number; host: string } | null> => {
+  const decide = async (kind: ProxyDecision['kind'], host: string, port: string): Promise<{ address: string; port: number; host: string; scheme: 'http' | 'https' } | null> => {
     const bare = bareHost(host);
     const record: ProxyDecision = { kind, host, port, allowed: false, addresses: [], dialed: null, reason: '' };
     decisions.push(record);
@@ -146,7 +146,8 @@ export async function startEgressProxy(opts: {
     }
     record.allowed = true;
     record.dialed = record.addresses[0]!;
-    return { address: record.dialed, port: Number(port), host: bare };
+    // A plain-http request goes out as http, a tunnel as https: the user's proxy is chosen by that.
+    return { address: record.dialed, port: Number(port), host: bare, scheme: kind === 'http' ? 'http' : 'https' };
   };
 
   const server = http.createServer((req, res) => {
@@ -172,7 +173,7 @@ export async function startEgressProxy(opts: {
       const out = http.request({
         // The callback form, because a dial through the user's proxy is not instant.
         createConnection: (_o, cb) => {
-          Promise.resolve(network.dial(to.address, to.port, to.host)).then((s) => {
+          Promise.resolve(network.dial(to.address, to.port, to.host, to.scheme)).then((s) => {
             // The lease may have ended, or the browser left, while a tunnel was being negotiated:
             // the socket was not tracked yet, so shut() could not cut it. Nothing goes through it.
             if ((phase as string) === 'shut' || req.socket.destroyed) { s.destroy(); cb(new Error('closed'), null as never); return; }
@@ -211,7 +212,7 @@ export async function startEgressProxy(opts: {
       if (!to) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
       if ((phase as string) === 'shut') { socket.destroy(); return; }
       let out: Socket;
-      try { out = await network.dial(to.address, to.port, to.host); } catch { socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); return; }
+      try { out = await network.dial(to.address, to.port, to.host, to.scheme); } catch { socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); return; }
       // Same as the plain-http path: a dial that outlived the lease or the browser is dropped unused.
       if ((phase as string) === 'shut' || socket.destroyed) { out.destroy(); socket.destroy(); return; }
       track(out);

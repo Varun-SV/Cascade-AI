@@ -27,7 +27,7 @@ export function registerRelayIpc(opts: {
   void sweepRunPartitions(userData, storage).then((gone) => {
     if (gone.length) console.log(`[relay] removed ${gone.length} leftover run window folder(s)`);
   });
-  const core = opts.loadCore() as DesktopRelayCore & { upstreamProxyFor?: (host: string, port: number) => unknown };
+  const core = opts.loadCore() as DesktopRelayCore & { upstreamProxyFor?: (host: string, port: number, scheme: 'http' | 'https') => unknown };
   const electron: ElectronDeps = {
     removePartitionData: async (partition) => { await removeRunPartition(userData, partition, storage); },
     sessionFromPartition: (partition) => session.fromPartition(partition, { cache: false }) as never,

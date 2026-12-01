@@ -394,9 +394,10 @@ export function chromiumProxyConfig(env: NodeJS.ProcessEnv = process.env, config
  * for a name (or for a name with a port) is honoured, though the connection itself
  * is made to the address that was checked.
  */
-export function upstreamProxyFor(host: string, port: number): ResolvedProxy | undefined {
+export function upstreamProxyFor(host: string, port: number, scheme: 'http' | 'https' = 'https'): ResolvedProxy | undefined {
   const bare = host.replace(/^\[|\]$/g, '');
-  return resolveProxy(`https://${net.isIPv6(bare) ? `[${bare}]` : bare}:${port}`);
+  // The destination's own scheme, so a plain-http request picks HTTP_PROXY and a tunnel HTTPS_PROXY.
+  return resolveProxy(`${scheme}://${net.isIPv6(bare) ? `[${bare}]` : bare}:${port}`);
 }
 
 /**

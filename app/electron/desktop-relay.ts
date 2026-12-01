@@ -57,7 +57,7 @@ export interface DesktopRelayDeps {
   notify(channel: 'relay:ask' | 'relay:ask-closed' | 'relay:status', payload: unknown): void;
   hostname?: () => string;
   /** The user's proxy for a run window's egress proxy to chain through (see openRunBrowser). */
-  upstream?: (host: string, port: number) => unknown;
+  upstream?: (host: string, port: number, scheme: 'http' | 'https') => unknown;
 }
 
 /** What a takeover needs of the connection: the lease of the run it serves. */

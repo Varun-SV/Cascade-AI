@@ -256,3 +256,34 @@ describe('the relay sockets to a Cascade server go through the proxy', () => {
     }
   });
 });
+
+describe('the egress proxy picks HTTP_PROXY for plain http and HTTPS_PROXY for tunnels', () => {
+  it('asks the upstream selector with the destination\'s own scheme', async () => {
+    const asked: string[] = [];
+    const egress = await startEgressProxy({
+      consent: { origins: new Set(), privateOrigins: new Set() } as never,
+      network: { resolve: async () => ['93.184.216.34'], dial: async () => new PassThrough() as unknown as net.Socket },
+      upstream: (host, port, scheme) => { asked.push(`${scheme}://${host}:${port}`); return undefined; },
+    });
+    open.push(egress);
+    egress.open();
+    const send = (raw: string): Promise<void> => new Promise((resolve) => {
+      const s = net.connect(egress.port, '127.0.0.1', () => s.write(raw));
+      s.on('data', () => { s.destroy(); });
+      s.on('close', () => resolve());
+      s.on('error', () => resolve());
+      setTimeout(() => { s.destroy(); resolve(); }, 300);
+    });
+    await send('GET http://plain.example.invalid/x HTTP/1.1\r\nHost: plain.example.invalid\r\n\r\n');
+    await send('CONNECT tunnel.example.invalid:443 HTTP/1.1\r\nHost: tunnel.example.invalid:443\r\n\r\n');
+    expect(asked).toEqual(['http://plain.example.invalid:80', 'https://tunnel.example.invalid:443']);
+  });
+
+  it('upstreamProxyFor follows the scheme: different HTTP_PROXY and HTTPS_PROXY are each used', () => {
+    process.env['HTTP_PROXY'] = 'http://plain-proxy.corp:3128';
+    process.env['HTTPS_PROXY'] = 'http://tls-proxy.corp:3128';
+    expect(upstreamProxyFor('a.example.invalid', 80, 'http')?.url).toBe('http://plain-proxy.corp:3128');
+    expect(upstreamProxyFor('a.example.invalid', 443, 'https')?.url).toBe('http://tls-proxy.corp:3128');
+    expect(upstreamProxyFor('a.example.invalid', 443)?.url).toBe('http://tls-proxy.corp:3128');
+  });
+});
