@@ -35,7 +35,8 @@ export class WebFetchTool extends BaseTool {
   readonly name = 'web_fetch';
   readonly description =
     'Fetch a URL and read it: the main content as text (headings, lists, code, tables), without menus and page furniture, '
-    + 'plus the links on it. Long pages come in parts of about 10,000 characters: pass offset to read on. '
+    + 'plus the links on it. Also reads PDFs (papers, reports) as text, with a "--- page N ---" marker before each page; '
+    + 'a scanned PDF with no text layer can\'t be read. Long pages come in parts of about 10,000 characters: pass offset to read on. '
     + 'Give prompt to get the passages that answer it first.';
   readonly inputSchema = {
     type: 'object',

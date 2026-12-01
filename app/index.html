@@ -28,6 +28,15 @@
         --bg-base:        #f4f5f7;
         --bg-surface:     #ffffff;
         --bg-raised:      #eef0f3;
+        /* Names some components use. They resolve per theme, since each points at
+           a variable every theme sets. */
+        --bg:             var(--bg-base);
+        --bg-panel:       var(--bg-surface);
+        --bg-elev:        var(--bg-raised);
+        --text-faint:     var(--text-muted);
+        --warn-bg:        var(--warn-soft);
+        --warn-fg:        var(--warn);
+        --accent-rgb:     47, 111, 230;
         --bg-overlay:     #ffffff;
         --bg-hover:       #e8eaee;
         --bg-active:      #dfe2e7;
@@ -92,6 +101,7 @@
       }
 
       :root[data-theme="dark"] {
+        --accent-rgb:     76, 141, 255;
         color-scheme: dark;
 
         /* Neutral ramp — warm-neutral charcoal (not pure black) */
@@ -138,6 +148,7 @@
       }
 
       :root[data-theme="midnight"] {
+        --accent-rgb:     76, 141, 255;
         color-scheme: dark;
 
         /* Midnight — deep navy + the cascade (azure → teal), the Cascade brand */

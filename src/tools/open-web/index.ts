@@ -25,6 +25,7 @@ import { BlockedError, BROWSER_UA, type EngineId, type Fetch, UnreadableAnswerEr
 import { type FusedResult, fuse } from './fuse.js';
 import { type ReadablePage, readHtml } from './html.js';
 import { type Passage, bestPassages } from './passages.js';
+import { PdfTextError, isPdfBytes, readPdf } from './pdf.js';
 import { route } from './route.js';
 
 /** How long the whole fan-out may take: the sources that answered by then are used. */
@@ -303,6 +304,35 @@ function pageKey(url: string): string {
   try { const u = new URL(url); u.hash = ''; return u.toString(); } catch { return url; }
 }
 
+/** A response's body as bytes, no more than `maxBytes` of it; `cut` when there was more. */
+export async function bodyBytes(resp: Response, maxBytes: number): Promise<{ bytes: Uint8Array; cut: boolean }> {
+  const reader = resp.body?.getReader?.();
+  if (!reader) {
+    const all = new Uint8Array(await resp.arrayBuffer());
+    return { bytes: all.subarray(0, maxBytes), cut: all.byteLength > maxBytes };
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let cut = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.byteLength > maxBytes) {
+      chunks.push(value.subarray(0, maxBytes - size));
+      size = maxBytes;
+      cut = true;
+      await reader.cancel().catch(() => {});
+      break;
+    }
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+  return { bytes, cut };
+}
+
 /** Pages we can't read as text. */
 export class UnreadablePageError extends Error {}
 
@@ -325,7 +355,7 @@ export async function fetchReadable(url: string, opts: { signal?: AbortSignal; f
   const resp = await fetchPage(url, {
     headers: {
       'User-Agent': `${BROWSER_UA} Cascade-AI/1`,
-      Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.5',
+      Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,application/pdf;q=0.8,*/*;q=0.5',
       'Accept-Language': 'en-US,en;q=0.8',
     },
     signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
@@ -334,7 +364,26 @@ export async function fetchReadable(url: string, opts: { signal?: AbortSignal; f
   const contentType = (resp.headers?.get?.('content-type') ?? '').toLowerCase();
   const finalUrl = resp.url || url;
   if (contentType && !/text\/|html|json|xml|javascript/.test(contentType)) {
-    throw new UnreadablePageError(`it is ${contentType.split(';')[0]}, not a page of text`);
+    const isPdfType = contentType.includes('application/pdf');
+    let pdfUrl = false;
+    try { pdfUrl = new URL(finalUrl).pathname.toLowerCase().endsWith('.pdf'); } catch { /* not an address */ }
+    if (!isPdfType && !pdfUrl) throw new UnreadablePageError(`it is ${contentType.split(';')[0]}, not a page of text`);
+    // A PDF, by its type or by its name and its first bytes. The same byte cap as a page.
+    const limit = opts.maxBytes ?? MAX_PAGE_BYTES;
+    const { bytes, cut } = await bodyBytes(resp, limit);
+    if (!isPdfBytes(bytes)) {
+      throw new UnreadablePageError(isPdfType ? 'it says it is a PDF but is not one that can be read' : `it is ${contentType.split(';')[0]}, not a page of text`);
+    }
+    if (cut) throw new UnreadablePageError(`it is a PDF larger than the ${Math.round(limit / 1_000_000)} MB Cascade reads`);
+    try {
+      const pdf = await readPdf(bytes);
+      const pdfPage: FetchedPage = { title: pdf.title, text: pdf.text, links: [], url: finalUrl, contentType, ...(pdf.cut ? { cut: true } : {}) };
+      state.pages.set(key, pdfPage, now());
+      return pdfPage;
+    } catch (err) {
+      if (err instanceof PdfTextError) throw new UnreadablePageError(err.message);
+      throw err;
+    }
   }
   const { text, cut } = await bodyText(resp, opts.maxBytes ?? MAX_PAGE_BYTES);
   const isHtml = contentType.includes('html') || (!contentType && /^\s*<(?:!doctype|html|head|body)/i.test(text));

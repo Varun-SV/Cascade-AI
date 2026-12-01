@@ -134,12 +134,20 @@ export function ruleType(resourceType: string): string {
 }
 
 /**
+ * Electron's built-in PDF viewer: a component extension shipped inside Electron, loaded
+ * locally with no network egress. A PDF opens in it by frames and styles of its own, which
+ * the rules below would otherwise refuse. Only this exact prefix: no other extension.
+ */
+export const PDF_VIEWER_PREFIX = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/';
+
+/**
  * The run session's rules: what loads, what's asked, what's saved. Returns what it did,
  * for the log and the tests.
  */
 export function policeSession(session: RunSession, consent: Consent, core: Pick<RelayCore, 'requestVerdict'>, onDownload: (url: string) => void) {
   const refused: string[] = [];
   session.webRequest.onBeforeRequest((details, callback) => {
+    if (details.url.startsWith(PDF_VIEWER_PREFIX)) { callback({ cancel: false }); return; }
     const verdict = core.requestVerdict(details.url, ruleType(details.resourceType), consent);
     if (!verdict.allow) refused.push(`${details.resourceType} ${verdict.reason ?? ''}`.trim());
     callback({ cancel: !verdict.allow });

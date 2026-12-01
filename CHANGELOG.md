@@ -5,6 +5,18 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+- **`web_fetch` reads PDFs.** A paper or report at an address that serves `application/pdf` (or a `.pdf` address whose content is a PDF) now comes back as text, with a `--- page N ---` marker before each page. It works in the SDK, the CLI and Cascade Cloud, goes through the same SSRF guard, size limit and timeout as any page, and the text is capped like a page's. A scanned PDF with no text layer, or a damaged one, is reported as unreadable rather than returned empty. Text is extracted with `unpdf` (MIT licence).
+
+### Changed
+- **`browser_control` explains a PDF.** Opening a PDF now says it is a PDF that the browser shows to the user, whose text can't be read through the page, and to use `web_fetch` on the same address. A `.pdf` address that ended in "Frame has been detached" or a download error gets the same answer instead of the raw error.
+
+### Fixed
+- **A PDF opens in the desktop run window.** When a Cascade Cloud run drives the browser on your desktop app and opens a PDF, the window stayed a blank grey page and the run got "Frame has been detached". The run window's request rules refused Electron's own built-in PDF viewer; its address (and only that one) is now allowed. It is local to Electron and sends nothing over the network; every other extension address is still refused.
+- **The workspace and browser-relay consent dialogs are opaque.** They were see-through because the desktop theme lacked the variables they used; the theme now defines them.
+
 ## 0.99.13 - 2026-11-25
 
 ### Added

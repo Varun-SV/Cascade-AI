@@ -758,6 +758,13 @@ function notify(deliver: () => unknown): void {
   }
 }
 
+const PDF_GUIDANCE = "This is a PDF. The browser shows it to the user, but its text can't be read through the page; use web_fetch on the same address to read it.";
+
+/** An http(s) address whose path ends in .pdf. */
+function looksLikePdfAddress(address: string): boolean {
+  try { return new URL(address).pathname.toLowerCase().endsWith('.pdf'); } catch { return false; }
+}
+
 export class RemoteBrowserController {
   private provider: RemoteBrowserProvider;
   private maxSessions: number;
@@ -3732,7 +3739,23 @@ export class RemoteBrowserController {
           if (!/^https?:\/\//i.test(target)) {
             return { ok: false, detail: 'Only http and https addresses can be opened.' };
           }
-          await stoppable(page.goto(target, { timeout: ACTION_TIMEOUT_MS, waitUntil: 'domcontentloaded' }));
+          let response: { headers?: () => Record<string, string> } | null | undefined;
+          try {
+            response = (await stoppable(page.goto(target, { timeout: ACTION_TIMEOUT_MS, waitUntil: 'domcontentloaded' }))) as typeof response;
+          } catch (err) {
+            // A PDF the browser shows in its viewer (or downloads) can end the
+            // navigation with a detached frame or a download error: that is not
+            // a failure to reach the page, and the raw error would mislead.
+            if (looksLikePdfAddress(target) && /frame has been detached|download is starting/i.test(err instanceof Error ? err.message : String(err))) {
+              return { ok: false, detail: PDF_GUIDANCE, ...(await where()) };
+            }
+            throw err;
+          }
+          let served = '';
+          try { served = response?.headers?.()['content-type'] ?? ''; } catch { /* no headers to read */ }
+          if (/^\s*application\/pdf\b/i.test(served)) {
+            return { ok: true, detail: PDF_GUIDANCE, ...(await where()) };
+          }
           return finish({ ok: true, detail: `Opened ${withoutCredentials(target)}`, ...(await where()) }, true);
         }
         case 'click': {
