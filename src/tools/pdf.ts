@@ -42,6 +42,11 @@ export class PDFCreateTool extends BaseTool {
       try {
         const doc = new PDFDocument({ margin: 50 });
         const stream = fs.createWriteStream(absPath);
+        // Said in the result, so a "one page" request is checked without
+        // another tool call (a worker rewrote a PDF seven times, reading its
+        // page count with pdfinfo after each one).
+        let pages = 1;
+        doc.on('pageAdded', () => { pages += 1; });
 
         doc.pipe(stream);
 
@@ -63,7 +68,7 @@ export class PDFCreateTool extends BaseTool {
         doc.end();
 
         stream.on('finish', () => {
-          resolve(`Successfully created PDF at ${filePath} (${content.length} characters)`);
+          resolve(`Successfully created PDF at ${filePath} (${pages} page${pages === 1 ? '' : 's'}, ${content.length} characters)`);
         });
 
         stream.on('error', (err) => {

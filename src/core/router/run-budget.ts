@@ -184,8 +184,21 @@ export function keepFirst<T extends { dependsOn?: string[] }>(items: readonly T[
  * question itself, as a fast answer would, rather than reporting a failure
  * the budget caused.
  */
-export function directAnswerPrompt(request: string): string {
-  return 'Answer this request directly, in one reply, as well as you can without further research or tools. '
-    + 'The planned multi-step work did not fit within this task\'s budget, so end with one short line on what a fuller answer would still need.'
-    + `\n\nRequest: ${request}`;
+export function directAnswerPrompt(request: string, work?: { done?: string; written?: string[] }): string {
+  const done = work?.done?.trim();
+  const written = work?.written?.length ? work.written : undefined;
+  if (!done && !written) {
+    return 'Answer this request directly, in one reply, as well as you can without further research or tools. '
+      + 'The planned multi-step work did not fit within this task\'s budget, so end with one short line on what a fuller answer would still need.'
+      + `\n\nRequest: ${request}`;
+  }
+  // Work was done before the budget ran down: the answer reports it. Written
+  // from the request alone, it told the user a file this run had made and
+  // checked was never created.
+  return 'Write the answer to this request from the work this run already did, shown below, in one reply, without further research or tools. '
+    + 'Report what was done and what it found. A file listed as written exists now: never say it was not created. '
+    + 'The budget ran down before everything planned was finished, so end with one short line on anything still missing.'
+    + `\n\nRequest: ${request}`
+    + (written ? `\n\nFILES THIS RUN WROTE (they exist now):\n${written.map((f) => `- ${f}`).join('\n')}` : '')
+    + (done ? `\n\nWORK DONE (from the workers' own records):\n${done}` : '');
 }

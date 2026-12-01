@@ -90,6 +90,15 @@ const QUERY_STOP = new Set([
  * quotes or operators, no common words, at most six terms. Null when that is
  * the query already, or leaves nothing. Exported for tests.
  */
+/**
+ * `site:` with a path (`site:nodejs.org/en/blog`) cut to its host. The free
+ * engines match `site:` on a host only, and with a path they answered with
+ * pages from anywhere, or nothing.
+ */
+export function siteToHost(query: string): string {
+  return query.replace(/\bsite:(?:https?:\/\/)?([^\s/]+)\/\S*/gi, 'site:$1');
+}
+
 export function simplerQuery(query: string): string | null {
   const words = query
     .replace(/\b(?:site|intitle|inurl|filetype):\S+/gi, ' ')

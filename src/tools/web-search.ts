@@ -23,7 +23,7 @@
 import type { ToolExecuteOptions } from '../types.js';
 import { BaseTool } from './base.js';
 import type { Fetch } from './open-web/engines.js';
-import { type OpenWebState, type PageFetch, type ReadResult, type SourceOutcome, openWebSearch, readTopResults, reportOpenWebSearch, simplerQuery } from './open-web/index.js';
+import { type OpenWebState, type PageFetch, type ReadResult, type SourceOutcome, openWebSearch, readTopResults, reportOpenWebSearch, simplerQuery, siteToHost } from './open-web/index.js';
 import { safeFetch } from './utils/safe-fetch.js';
 
 export { parseDdgAnchors, unwrapDdgRedirect } from './open-web/engines.js';
@@ -309,7 +309,7 @@ export class WebSearchTool extends BaseTool {
       ...(this.deps.fetcher ? { fetcher: this.deps.fetcher } : {}),
       ...(this.deps.state ? { state: this.deps.state } : {}),
     });
-    let open = await searchOpenWeb(query);
+    let open = await searchOpenWeb(siteToHost(query));
     // Nothing for the query as written, though sources answered: once more with
     // its key words alone, before a run is told there is nothing. A long,
     // chatty query is the commonest reason a search engine finds nothing.
