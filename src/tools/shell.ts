@@ -4,8 +4,9 @@
 
 import { type ChildProcess, type SpawnOptions, execFile, spawn } from 'node:child_process';
 import type { ToolExecuteOptions } from '../types.js';
+import fs from 'node:fs';
 import { BaseTool } from './base.js';
-import { assessRisk } from '../core/permissions/risk.js';
+import { assessRisk, shellWorkingDir } from '../core/permissions/risk.js';
 
 export interface Ran { stdout: string; stderr: string; code: number; timedOut: boolean }
 
@@ -229,7 +230,15 @@ export class ShellTool extends BaseTool {
 
   async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {
     const command = input['command'] as string;
-    const cwd = (input['cwd'] as string | undefined) ?? this.workspaceRoot;
+    // A relative cwd is the workspace's, not wherever the process happens to run: a worker's
+    // `cwd: "."` ran its tests outside the project and found no package. And a folder that
+    // does not exist is said in so many words, not as "spawn /bin/sh ENOENT".
+    const asked = input['cwd'];
+    // The same resolution the risk check used to decide whether this may run unasked.
+    const cwd = shellWorkingDir(this.workspaceRoot, asked);
+    if (!isDirectory(cwd)) {
+      throw new Error(`Working directory ${asked} does not exist. The workspace is ${this.workspaceRoot}: leave cwd out to run there, or give a folder inside it.`);
+    }
     const timeout = (input['timeout'] as number | undefined) ?? 30_000;
 
     this.validateCommand(command);
@@ -321,4 +330,8 @@ export class ShellTool extends BaseTool {
       }
     }
   }
+}
+
+function isDirectory(p: string): boolean {
+  try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }

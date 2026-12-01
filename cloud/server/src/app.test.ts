@@ -117,6 +117,14 @@ describe('cloud/server app', () => {
     expect(res.headers.get('cache-control')).toContain('max-age=300');
   });
 
+  it('GET /api/leaderboard adds the image-generation ranking as its own field, leaving the text board as it was', async () => {
+    const res = await fetch(`${baseUrl}/api/leaderboard`);
+    const body = await res.json() as { tasks: Record<string, unknown[]>; imageGeneration: { source: Record<string, string>; models: Array<{ model: string; name: string; score: number; elo?: number }> } };
+    expect(Object.keys(body.tasks).sort()).toEqual(['analysis', 'code', 'creative', 'data', 'mixed']);
+    expect(body.imageGeneration.source).toMatchObject({ name: 'Arena text-to-image', capturedAt: '2026-09-21', url: 'https://arena.ai/leaderboard/text-to-image' });
+    expect(body.imageGeneration.models[0]).toMatchObject({ model: 'gpt-image-2.5-sunburst', name: 'GPT Image 2.5 Sunburst', score: 98, elo: 1421 });
+  });
+
   it('GET /health returns ok', async () => {
     const res = await fetch(`${baseUrl}/health`);
     expect(res.status).toBe(200);

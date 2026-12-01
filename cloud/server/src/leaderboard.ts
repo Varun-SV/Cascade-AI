@@ -8,10 +8,20 @@
 //  (core/router/leaderboard.ts); this keeps a snapshot a day beside the pool,
 //  so the board can show a week's trend and say when a model stopped being
 //  run, and caches the answer so a busy landing page reads the pool rarely.
+//
+//  Beside it, under `imageGeneration`, the published image-generation ranking
+//  (image-leaderboard.ts): a separate table, never mixed into the text rows.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { buildLeaderboard, withSnapshot, type Leaderboard, type LeaderboardHistory, type PoolStat } from '#cascade-ai';
+import { imageGenerationBoard, type ImageGenerationBoard } from './image-leaderboard.js';
+
+/** What `/api/leaderboard` serves: the SDK's board, plus image generation as a field of its own. */
+export interface CloudLeaderboard extends Leaderboard {
+  /** Published scores only, percentile within one source: not comparable with `tasks`. */
+  imageGeneration: ImageGenerationBoard;
+}
 
 /** How long one answer is served before the pool is read again. */
 const CACHE_MS = 5 * 60_000;
@@ -53,8 +63,8 @@ export function poolFrom(raw: unknown): Record<string, PoolStat> {
 }
 
 export class LeaderboardService {
-  private cached: { at: number; board: Leaderboard } | null = null;
-  private building: Promise<Leaderboard> | null = null;
+  private cached: { at: number; board: CloudLeaderboard } | null = null;
+  private building: Promise<CloudLeaderboard> | null = null;
   private readonly poolFile: string;
   private readonly historyFile: string;
   private readonly now: () => Date;
@@ -68,21 +78,21 @@ export class LeaderboardService {
   }
 
   /** The board, at most `cacheMs` old. One read of the pool at a time, however many ask. */
-  async get(): Promise<Leaderboard> {
+  async get(): Promise<CloudLeaderboard> {
     const t = this.now().getTime();
     if (this.cached && t - this.cached.at < this.cacheMs) return this.cached.board;
     this.building ??= this.build().finally(() => { this.building = null; });
     return this.building;
   }
 
-  private async build(): Promise<Leaderboard> {
+  private async build(): Promise<CloudLeaderboard> {
     const now = this.now();
     const pool = poolFrom(await readJson(this.poolFile));
     const before = (await readJson<LeaderboardHistory>(this.historyFile)) ?? {};
     const history = withSnapshot(before, pool, now.toISOString().slice(0, 10));
     // Today's snapshot, once a day. Losing one (a full disk) costs a day of trend, not the board.
     if (history !== before && Object.keys(pool).length) await writeJson(this.historyFile, history).catch(() => {});
-    const board = buildLeaderboard(pool, { history, now });
+    const board: CloudLeaderboard = { ...buildLeaderboard(pool, { history, now }), imageGeneration: imageGenerationBoard() };
     this.cached = { at: now.getTime(), board };
     return board;
   }

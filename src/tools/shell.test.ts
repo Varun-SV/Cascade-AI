@@ -212,3 +212,28 @@ describe('a redirection written apart from its target is skipped (Codex on #403)
     }
   });
 });
+
+describe('ShellTool — the working directory is the workspace\'s', () => {
+  it('resolves a relative cwd inside the workspace, not the process directory', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-shellcwd-'));
+    try {
+      fs.mkdirSync(path.join(root, 'sub'));
+      const tool = new ShellTool();
+      tool.setWorkspaceRoot(root);
+      const ctx = { tierId: 'T3', sessionId: 's' };
+      expect((await tool.execute({ command: 'pwd', cwd: '.' }, ctx)).trim()).toContain(fs.realpathSync(root));
+      expect((await tool.execute({ command: 'pwd', cwd: 'sub' }, ctx)).trim()).toContain(path.join(fs.realpathSync(root), 'sub'));
+      expect((await tool.execute({ command: 'pwd' }, ctx)).trim()).toContain(fs.realpathSync(root));
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('says a folder that does not exist, and where the workspace is', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-shellcwd-'));
+    try {
+      const tool = new ShellTool();
+      tool.setWorkspaceRoot(root);
+      await expect(tool.execute({ command: 'pwd', cwd: '/workspace-that-is-not-here' }, { tierId: 'T3', sessionId: 's' }))
+        .rejects.toThrow(/Working directory \/workspace-that-is-not-here does not exist\. The workspace is .*leave cwd out/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});

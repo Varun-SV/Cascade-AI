@@ -18,16 +18,41 @@ export interface LeaderboardRow {
   inactive?: boolean;
 }
 
+/**
+ * Published image-generation quality, served beside the text board. `score` is a
+ * 0–100 percentile within ONE leaderboard (Arena text-to-image): it says nothing
+ * next to a text score, so it never shares a table with one.
+ */
+export interface ImageGenerationRow {
+  rank: number;
+  model: string;
+  name: string;
+  score: number;
+  elo?: number;
+}
+
+export interface ImageGenerationBoard {
+  source: { name: string; label: string; url: string; capturedAt: string };
+  models: ImageGenerationRow[];
+}
+
 export interface Leaderboard {
   generatedAt: string;
   totalRuns: number;
   models: number;
   tasks: Record<LeaderboardTask, LeaderboardRow[]>;
+  /** Absent from servers older than the image table. */
+  imageGeneration?: ImageGenerationBoard;
 }
 
 export const TASK_LABELS: Array<[LeaderboardTask, string]> = [
   ['code', 'Coding'], ['analysis', 'Analysis'], ['creative', 'Writing'], ['data', 'Data'], ['mixed', 'Mixed'],
 ];
+
+/** "Arena text-to-image, captured 2026-09-21". */
+export function imageSourceLine(board: ImageGenerationBoard): string {
+  return board.source.capturedAt ? `${board.source.name}, captured ${board.source.capturedAt}` : board.source.name;
+}
 
 export async function fetchLeaderboard(signal?: AbortSignal): Promise<Leaderboard> {
   const res = await fetch('/api/leaderboard', signal ? { signal } : undefined);

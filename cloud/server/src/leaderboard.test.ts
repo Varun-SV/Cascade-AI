@@ -47,6 +47,15 @@ describe('LeaderboardService', () => {
     expect(await svc.get()).toMatchObject({ totalRuns: 0, models: 0 });
     await expect(fs.access(path.join(dir, 'leaderboard-history.json'))).rejects.toThrow();
   });
+
+  it('serves image generation beside the text board, as a field of its own, even before any run', async () => {
+    const svc = new LeaderboardService({ dataDir: dir, cacheMs: 0 });
+    const board = await svc.get();
+    expect(board.imageGeneration.source).toMatchObject({ name: 'Arena text-to-image', capturedAt: '2026-09-21' });
+    expect(board.imageGeneration.models[0]).toMatchObject({ rank: 1, model: 'gpt-image-2.5-sunburst' });
+    // Never mixed into the text rows.
+    expect(Object.values(board.tasks).flat()).toEqual([]);
+  });
 });
 
 describe('poolFrom', () => {
