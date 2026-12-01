@@ -274,7 +274,8 @@ Rules:
 - Use the "web_search" tool to find current information, documentation, news, or general web data.
 - Use the "pdf_create" tool for PDF requests.
 - No image-generation model is available on this run, so there is NO tool that can draw a picture. Do not emit a Markdown image reference, a bracketed placeholder such as [image: a cat], or any claim that an illustration is included. If the request needs a data visualization use a \`\`\`chart: block, which needs no image model; otherwise describe the visual in words and say plainly that no image could be generated.
-- Use the "run_code" tool for data processing, archives, and file formats not covered by a dedicated tool. Do NOT use it to build a PDF — "pdf_create" does that. Always cleanup after code execution.
+- Use the "run_code" tool for data processing, archives, and file formats not covered by a dedicated tool. Do NOT use it to build a PDF — "pdf_create" does that. It removes its own script afterwards.
+- Do not delete files to tidy up. Never delete or overwrite a file another worker wrote in this run: if it is wrong, tell them with "peer_message". Remove only a scratch file you made yourself in this subtask, and only if it would otherwise be mistaken for a deliverable.
 - If you are not making meaningful progress, stop and escalate rather than looping or padding the response.
 ${ACTING_INTEGRITY_RULE}
 - Use the "peer_message" tool to communicate with other T3 workers if your tasks have dependencies or shared state. You can send updates or wait for signals.
@@ -2326,6 +2327,70 @@ describe('a worker whose dependency failed', () => {
     expect(statuses[0]).toBe('ACTIVE');
     expect(statuses.at(-1)).toBe('BLOCKED');
     expect(router.generate).not.toHaveBeenCalled();
+  });
+});
+
+describe("workers don't delete each other's files (the write/delete churn)", () => {
+  it("refuses a delete of a file another worker wrote in this run, without asking; lets a worker remove its own scratch file in auto mode", async () => {
+    const { RunMemory } = await import('../knowledge/run-memory.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-churn-'));
+    try {
+      const memory = new RunMemory(root);
+      const router = (calls: GenerateResult[]) => {
+        const queue = [...calls];
+        return {
+          generate: vi.fn(async (_tier: string, options: { messages: Array<{ content: unknown }> }) => {
+            const latest = options.messages[options.messages.length - 1];
+            if (typeof latest?.content === 'string' && latest.content.startsWith('Self-test this output')) {
+              return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+            }
+            return queue.shift() ?? makeResult('done');
+          }),
+          getModelForTier: () => undefined,
+          getRunMemory: () => memory,
+        } as unknown as CascadeRouter;
+      };
+      const execute = vi.fn(async (name: string, input: Record<string, unknown>) => {
+        const abs = path.join(root, String(input['path']));
+        if (name === 'file_write') fs.writeFileSync(abs, String(input['content'] ?? ''));
+        if (name === 'file_delete') fs.rmSync(abs, { force: true });
+        return 'ok';
+      });
+      const schema = { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path'] };
+      const registry = makeToolRegistry({
+        getToolDefinitions: () => [{ name: 'file_write', description: 'w', inputSchema: schema }, { name: 'file_delete', description: 'd', inputSchema: schema }],
+        getWorkspaceRoot: () => root,
+        requiresApproval: () => true,
+        isDangerous: () => true,
+        execute,
+      } as unknown as Partial<ToolRegistry>);
+      // Auto mode with checkpoints: a delete asks, unless it removes the worker's own new file.
+      const escalator = new PermissionEscalator(1000, true, false, true);
+      const asked: PermissionRequest[] = [];
+      escalator.on('permission:user-required', (r: PermissionRequest) => { asked.push(r); escalator.resolveUserDecision(r.id, true); });
+      const call = (name: string, input: Record<string, unknown>) => makeResult('', [{ id: `c-${name}-${String(input['path'])}`, name, input }], 'tool_use');
+
+      const a = new T3Worker(router([call('file_write', { path: 'shared.md', content: 'A' }), call('file_write', { path: 'scratch.txt', content: 'tmp' }), makeResult('a done')]), registry, 't2-a');
+      a.setPermissionEscalator(escalator);
+      await a.execute(makeAssignment({ subtaskId: 's-a' }), 'task-churn');
+
+      const seen: string[] = [];
+      const b = new T3Worker(router([call('file_delete', { path: 'shared.md' }), makeResult('b done')]), registry, 't2-b');
+      b.on('tool:result', (e: { output?: string; error?: string }) => seen.push(String(e.output ?? e.error ?? '')));
+      b.setPermissionEscalator(escalator);
+      await b.execute(makeAssignment({ subtaskId: 's-b', subtaskTitle: 'Another part' }), 'task-churn');
+      expect(fs.existsSync(path.join(root, 'shared.md'))).toBe(true);
+      expect(execute).not.toHaveBeenCalledWith('file_delete', expect.anything(), expect.anything());
+      expect(asked).toEqual([]);
+
+      const a2 = new T3Worker(router([call('file_delete', { path: 'scratch.txt' }), makeResult('a2 done')]), registry, 't2-a');
+      // The same worker: a2 stands in for A's next turn.
+      Object.defineProperty(a2, 'id', { value: a.id });
+      a2.setPermissionEscalator(escalator);
+      await a2.execute(makeAssignment({ subtaskId: 's-a' }), 'task-churn');
+      expect(fs.existsSync(path.join(root, 'scratch.txt'))).toBe(false);
+      expect(asked).toEqual([]);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
 

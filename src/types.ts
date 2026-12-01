@@ -1198,6 +1198,12 @@ export interface Risk {
    * .gitignore leaves out is not (see CascadeRunOptions.checkpointed).
    */
   writes?: string[];
+  /**
+   * For a delete: the files it names as what it removes, absolute, when every
+   * one is a plain path (no glob or variable). Lets a worker tell a file it
+   * created in this run from one another worker or the person wrote.
+   */
+  deletes?: string[];
 }
 
 export interface ApprovalResponse {

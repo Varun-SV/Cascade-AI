@@ -254,6 +254,19 @@ describe('what an undoable call writes, for the checkpoint to vouch for (Codex o
   });
 });
 
+describe('what a delete names', () => {
+  it('lists the plain paths it removes, absolute', () => {
+    expect(assessRisk('file_delete', { path: 'notes/a.txt' }, root).deletes).toEqual([path.join(root, 'notes/a.txt')]);
+    expect(sh('rm -f a.txt b/c.txt').deletes).toEqual([path.join(root, 'a.txt'), path.join(root, 'b/c.txt')]);
+  });
+
+  it('names none for a glob or a variable: what it removes is known only as it runs', () => {
+    expect(sh('rm *.txt').deletes).toBeUndefined();
+    expect(sh('rm $OUT').deletes).toBeUndefined();
+    expect(sh('rm -r build/').category).toBe('delete');
+  });
+});
+
 describe('PermissionEscalator in auto mode with checkpoints', () => {
   const req = (toolName: string, input: Record<string, unknown>, extra: Partial<PermissionRequest> = {}): PermissionRequest => ({
     id: `r-${Math.random()}`, requestedBy: 'T3-a', parentT2Id: 'T2-a', toolName, input, isDangerous: true,
@@ -292,6 +305,11 @@ describe('PermissionEscalator in auto mode with checkpoints', () => {
   });
 
   it('a write the checkpoint does not record asks, saying /undo could not put it back (Codex on f8f4a10)', async () => {
+    // Files that are there: overwriting one the checkpoint leaves out loses it.
+    for (const f of ['local-data/notes.txt', 'ignored.txt']) {
+      fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+      fs.writeFileSync(path.join(root, f), 'before');
+    }
     const e = new PermissionEscalator(1000, true, false, true);
     const recorded = new Set([path.join(root, 'src/a.ts')]);
     e.setCheckpointCoverage(async (paths) => paths.every((p) => recorded.has(p)));
@@ -307,6 +325,17 @@ describe('PermissionEscalator in auto mode with checkpoints', () => {
     await e.requestPermission(req('run_code', { code: 'from pathlib import Path; Path("ignored.txt").write_text("replacement")' }));
     expect(asked).toHaveLength(2);
     expect(asked[1]!.risk).toMatchObject({ level: 'risky', category: 'unrecorded' });
+  });
+
+  it('a new file the checkpoint leaves out goes ahead: nothing that was there is lost (the auto-mode nag)', async () => {
+    const e = new PermissionEscalator(1000, true, false, true);
+    e.setCheckpointCoverage(async () => false);
+    let asked = 0;
+    e.on('permission:user-required', (r: PermissionRequest) => { asked += 1; e.resolveUserDecision(r.id, true); });
+    fs.rmSync(path.join(root, 'dist'), { recursive: true, force: true });
+    expect((await e.requestPermission(req('file_write', { path: 'dist/bundle.js' }))).approved).toBe(true);
+    expect((await e.requestPermission(req('shell', { command: 'echo x > dist/out.log' }))).approved).toBe(true);
+    expect(asked).toBe(0);
   });
 
   it('an untrusted tool, or one only the person may answer, still asks', async () => {
