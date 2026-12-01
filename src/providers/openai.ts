@@ -39,7 +39,24 @@ export function isReasoningModel(id: string): boolean {
  * they cannot run a tool loop — which is everything T1 and T2 do.
  */
 export function requiresResponsesForTools(id: string): boolean {
-  return /gpt-?6(?:\.1-(?:sol|terra)|-astra)/i.test(id || '');
+  // GPT-6.1 Sol/Terra, GPT-6 Astra, and every GPT-6.2+ model ("Function tools
+  // with reasoning_effort are not supported for gpt-6.2-sol in
+  // /v1/chat/completions. To use function tools, use /v1/responses").
+  return /gpt-?6(?:\.1-(?:sol|terra)|-astra|\.(?:[2-9]|\d{2,})-\w+)/i.test(id || '') || learnedResponsesForTools.has((id || '').toLowerCase());
+}
+
+/**
+ * Models the API itself said take function tools only through Responses,
+ * learned at run time: a model released after this list was written routes
+ * itself there on its first refusal instead of failing over to another model.
+ */
+const learnedResponsesForTools = new Set<string>();
+
+/** The Chat Completions refusal that names /v1/responses as the way to call tools. */
+export function isUseResponsesForToolsError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string; error?: { message?: string } } | undefined;
+  const msg = `${e?.message ?? ''} ${e?.error?.message ?? ''}`;
+  return (e?.status === 400 || /\b400\b/.test(msg)) && /tools?\b[^]*\/v1\/responses/i.test(msg);
 }
 
 /**
@@ -208,6 +225,13 @@ export class OpenAIProvider extends BaseProvider {
     try {
       stream = await this.client.chat.completions.create(buildParams(this.useMaxCompletionTokens) as any, { signal: options.signal });
     } catch (err: any) {
+      // The API said this model takes tools only through Responses: go there, and
+      // remember it. Read as "model not found" before, it failed the call over to
+      // a weaker model, once per call, for the whole run.
+      if (tools?.length && this.model.provider === 'openai' && isUseResponsesForToolsError(err)) {
+        learnedResponsesForTools.add(modelId.toLowerCase());
+        return this.generateViaResponses(options, onChunk);
+      }
       // The API told us the param shape was wrong — flip to max_completion_tokens
       // (dropping temperature), remember it for the rest of this run, and retry.
       if (!this.useMaxCompletionTokens && isParamShapeError(err)) {

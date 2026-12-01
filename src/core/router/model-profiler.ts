@@ -62,7 +62,8 @@ async function queryModelDirectly(router: CascadeRouter, model: ModelInfo): Prom
         role: 'user',
         content: 'What are your top 3 task specializations? Reply with valid JSON only: {"specializations": ["<area1>", "<area2>", "<area3>"]}',
       }],
-      maxTokens: 60,
+      maxTokens: 200,
+      thinking: 'off',
     });
     const match = /\{[\s\S]*?\}/.exec(result.content);
     if (!match) return [];

@@ -1374,7 +1374,9 @@ Reply with exactly one word: YES, NO, or UNSURE.
       const result = await this.generateTracked('T1', {
         messages: [{ role: 'user', content: prompt }],
         systemPrompt: this.systemPromptOverride + 'You are a T1 Administrator evaluating permissions.',
-        maxTokens: 10,
+        // See T2's evaluator: no thinking, and room for the one word.
+        maxTokens: 64,
+        thinking: 'off',
         temperature: 0,
       });
       const answer = result.content.trim().toUpperCase();

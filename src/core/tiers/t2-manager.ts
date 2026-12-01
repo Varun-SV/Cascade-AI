@@ -1256,7 +1256,10 @@ Reply with exactly one word: YES, NO, or UNSURE.`;
       const result = await this.generateTracked('T2', {
         messages: [{ role: 'user', content: prompt }],
         systemPrompt: this.systemPromptOverride + 'You are a T2 Manager evaluating permissions.' + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : ''),
-        maxTokens: 10,
+        // A reasoning model thinks from the same allowance: at 10 tokens it
+        // answered nothing, and every request went on to the person.
+        maxTokens: 64,
+        thinking: 'off',
         temperature: 0,
         ...(this.sectionModel
           ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType }

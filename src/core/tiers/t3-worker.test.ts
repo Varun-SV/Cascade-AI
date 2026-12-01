@@ -2843,3 +2843,58 @@ describe('workers share what they find (run-memory.ts)', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+describe('reliability round 1: a worker stopped or looping', () => {
+  const scripted = (calls: Array<GenerateResult | Error>) => {
+    const queue = [...calls];
+    return {
+      generate: vi.fn(async (_tier: string, options: { messages: Array<{ content: unknown }> }) => {
+        const latest = options.messages[options.messages.length - 1];
+        if (typeof latest?.content === 'string' && latest.content.startsWith('Self-test this output')) {
+          return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        }
+        const next = queue.shift() ?? makeResult('done');
+        if (next instanceof Error) throw next;
+        return next;
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+  };
+  const schema = { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path'] };
+
+  it('stopped by the budget before its summary, hands on what it did instead of nothing', async () => {
+    const wrapUp = Object.assign(new Error('Most of this task\'s budget is spent'), { name: 'BudgetWrapUpError' });
+    const router = scripted([makeResult('', [{ id: 'w1', name: 'file_write', input: { path: 'node.md', content: 'v26' } }], 'tool_use'), wrapUp]);
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'file_write', description: 'w', inputSchema: schema }],
+      execute: vi.fn().mockResolvedValue('Wrote node.md'),
+    } as unknown as Partial<ToolRegistry>);
+    const result = await new T3Worker(router, registry, 't2').execute(makeAssignment(), 'task-wrap');
+    expect(result.status).toBe('FAILED');
+    expect(result.output).toMatch(/Stopped by the budget before writing a summary/);
+    expect(result.output).toContain('file_write');
+    expect(result.output).toContain('node.md');
+  });
+
+  it('says to stop rewriting a file from the third write, and refuses a sixth', async () => {
+    const write = (n: number) => makeResult('', [{ id: `w${n}`, name: 'file_write', input: { path: 'plan.md', content: `v${n}` } }], 'tool_use');
+    const router = scripted([write(1), write(2), write(3), write(4), write(5), write(6), makeResult('finished')]);
+    const execute = vi.fn().mockResolvedValue('Wrote plan.md');
+    const seen: string[] = [];
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'file_write', description: 'w', inputSchema: schema }],
+      getWorkspaceRoot: () => os.tmpdir(),
+      execute,
+    } as unknown as Partial<ToolRegistry>);
+    const worker = new T3Worker(router, registry, 't2');
+    await worker.execute(makeAssignment(), 'task-rewrite');
+    // The tool results the model was given are in its later prompts.
+    for (const [, options] of (router.generate as ReturnType<typeof vi.fn>).mock.calls as Array<[string, { messages: Array<{ role: string; content: unknown }> }]>) {
+      for (const m of options.messages) if (m.role === 'tool' && typeof m.content === 'string') seen.push(m.content);
+    }
+    expect(execute).toHaveBeenCalledTimes(5);
+    expect(seen.some((c) => /This is write 3 of this file/.test(c))).toBe(true);
+    expect(seen.some((c) => /This is write 5 of this file.*a further write of it will not be run/s.test(c))).toBe(true);
+    expect(seen.some((c) => /was not run: plan\.md has been written 5 times/.test(c))).toBe(true);
+  });
+});
