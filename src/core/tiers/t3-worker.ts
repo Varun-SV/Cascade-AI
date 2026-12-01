@@ -78,6 +78,11 @@ export class CriticalToolError extends Error {
  * partial output the worker had built so the caller can surface it
  * instead of just the bare error string.
  */
+/** From this many writes of one file in a subtask, its result says to stop rewriting. */
+const REWRITE_NOTE_AT = 3;
+/** After this many, a further write of it is not run. */
+const REWRITE_STOP_AT = 5;
+
 export class WorkerStallError extends Error {
   constructor(message: string, public readonly partialOutput: string) {
     super(message);
@@ -465,6 +470,8 @@ export class T3Worker extends BaseTier {
    * See describeToolRecord.
    */
   private toolRecord: ToolRecordEntry[] = [];
+  /** Per file (absolute): how many times this subtask has written it. See REWRITE_NOTE_AT. */
+  private rewrites = new Map<string, number>();
   /** Workspace files this subtask read into a prompt: its facts' sources. */
   private readForModel = new Set<string>();
   /** Whether it ran a tool whose reads are not seen (READS_SEEN): then its facts' sources are unknown. */
@@ -540,6 +547,7 @@ export class T3Worker extends BaseTier {
     this.assignment = assignment;
     this.taskId = taskId;
     this.toolRecord = [];
+    this.rewrites.clear();
     this.readForModel = new Set();
     this.readsUnseen = false;
     this.handedWork = [];
@@ -884,9 +892,15 @@ export class T3Worker extends BaseTier {
           return this.buildResult('COMPLETED', output, { checksRun, passed, failed }, issues, correctionAttempts);
         }
         issues.push(`Not finished: ${errMsg}`);
-        this.setStatus('FAILED', '');
-        this.publishOutcome(assignment.subtaskId, '', 'FAILED');
-        return this.buildResult('FAILED', '', { checksRun, passed, failed }, issues, correctionAttempts);
+        // Stopped before it wrote a summary, but not before it worked: what it did
+        // is handed on, so the answer is written from that work. Handed on empty,
+        // the run's answer said a file it had written and checked was never made.
+        const worked = this.toolRecord.length
+          ? `Stopped by the budget before writing a summary. What this worker did, from its tool record:\n${describeToolRecord(this.toolRecord)}`
+          : '';
+        this.setStatus('FAILED', this.shareable(worked, 'FAILED'));
+        this.publishOutcome(assignment.subtaskId, worked, 'FAILED');
+        return this.buildResult('FAILED', worked, { checksRun, passed, failed }, issues, correctionAttempts);
       }
       // A budget stop is FAILED, never ESCALATED. The router has permanently
       // marked this run over its hard cap, so every further generation fails
@@ -1465,6 +1479,15 @@ export class T3Worker extends BaseTier {
     const denied = await this.authorize(tc);
     if (denied) return denied;
 
+    // The same file rewritten again and again: a worker chasing a requirement it
+    // can't meet (one page, an exact length) redid a PDF seven times and spent the
+    // run's budget. Past REWRITE_STOP_AT the file stays as it is.
+    const rewriting = this.rewriteTarget(tc);
+    if (rewriting && (this.rewrites.get(rewriting) ?? 0) >= REWRITE_STOP_AT) {
+      const rel = path.relative(this.artifactRoot(), rewriting).split(path.sep).join('/') || rewriting;
+      return `Tool ${tc.name} was not run: ${rel} has been written ${REWRITE_STOP_AT} times in this subtask already. Finish with it as it is, and say plainly what about it is still not right.`;
+    }
+
     // Emit tool:use before execution so the TUI can display the active tool.
     //
     // Only for a tool that EXISTS. A model can call a name it was never given —
@@ -1572,6 +1595,15 @@ export class T3Worker extends BaseTier {
       }
       const durationMs = Date.now() - toolStartMs;
       const text = typeof result === 'string' ? result : JSON.stringify(result);
+      // Counted once it has run: a refused or failed write is not a rewrite.
+      let rewriteNote = '';
+      if (rewriting && !/^(Tool error|Error:|Exit [1-9])/.test(text)) {
+        const n = (this.rewrites.get(rewriting) ?? 0) + 1;
+        this.rewrites.set(rewriting, n);
+        if (n >= REWRITE_NOTE_AT) {
+          rewriteNote = `\n\n[note] This is write ${n} of this file in this subtask. If it is acceptable, stop rewriting and finish. If a requirement can't be met, say so in your answer rather than trying again${n >= REWRITE_STOP_AT ? ' — a further write of it will not be run' : ''}.`;
+        }
+      }
       // Its own write is no news to it (the next model call doesn't say the file changed).
       if (this.isFileOperation(tc.name) && typeof tc.input['path'] === 'string') {
         try { board?.noteWritten(this.id, resolveInWorkspace(this.artifactRoot(), tc.input['path']), heldWasCurrent); } catch { /* outside the workspace: not tracked */ }
@@ -1583,7 +1615,7 @@ export class T3Worker extends BaseTier {
       board?.observe(tc.name, tc.input, text, this.id, boardAt, { failed: /^Exit [1-9]\d*:/.test(text), publish: !this.localOnlyMatch });
       this.callsOpen = Math.max(0, this.callsOpen - 1);
       this.emit('tool:result', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), output: this.shareable(text, 'tool result'), durationMs });
-      return text;
+      return rewriteNote ? `${text}${rewriteNote}` : text;
     } catch (err) {
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -2551,6 +2583,14 @@ Begin execution now.`;
       localOnly: this.localOnlyMatch || undefined,
       reinforcements: this.pendingReinforcements.length ? this.pendingReinforcements : undefined,
     };
+  }
+
+  /** The file a call writes whole (a rewrite, not an edit), absolute; undefined for any other call. */
+  private rewriteTarget(tc: ToolCall): string | undefined {
+    if (!['file_write', 'pdf_create', 'generate_document'].includes(tc.name)) return undefined;
+    const named = tc.input['path'] ?? tc.input['output'] ?? tc.input['filename'];
+    if (typeof named !== 'string' || !named) return undefined;
+    try { return resolveInWorkspace(this.artifactRoot(), named); } catch { return undefined; }
   }
 
   private isFileOperation(toolName: string): boolean {

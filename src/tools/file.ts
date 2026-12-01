@@ -181,9 +181,11 @@ export class FileListTool extends BaseTool {
   readonly inputSchema = {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'Path to list (relative to workspace root)' },
+      path: { type: 'string', description: 'Path to list (relative to workspace root). Optional: the workspace root when left out.' },
     },
-    required: ['path'],
+    // Not required: the listing defaults to the workspace root, and a model that
+    // left it out was refused a call that would have worked.
+    required: [] as string[],
   };
 
   async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {

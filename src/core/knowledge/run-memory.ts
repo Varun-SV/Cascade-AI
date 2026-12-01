@@ -886,6 +886,13 @@ export class RunMemory {
     return a?.createdBy === worker && a.writers.size === 1;
   }
 
+  /** The files this run's workers wrote that are still there, relative to the project. */
+  filesWritten(): string[] {
+    return [...this.authors.keys()]
+      .filter((abs) => { try { return fs.statSync(abs).isFile(); } catch { return false; } })
+      .map((abs) => path.relative(this.root, abs).split(path.sep).join('/') || abs);
+  }
+
   /** A file removed: whoever writes it next makes it anew. */
   noteRemoved(abs: string): void {
     this.authors.delete(abs);
