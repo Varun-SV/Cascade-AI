@@ -19,6 +19,7 @@ import { registerRelayIpc } from './relay-ipc';
 import { applyChromiumProxy, proxyLoginAnswer, type ChromiumProxy } from './proxy-session';
 import { registerWorkspaceIpc } from './workspace-ipc';
 import { registerChatGptIpc } from './chatgpt-ipc';
+import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { insideWorkspace, isRunnable } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
@@ -88,8 +89,16 @@ function loadCore(): { DashboardServer: any; ConfigManager: any; CascadeRouter: 
   const corePath = isDev
     ? join(__dirname, '../../dist/index.cjs')
     : join(process.resourcesPath, 'cascade-core/desktop-core.cjs');
-  return require(corePath);
+  const core = require(corePath);
+  // The one-time "commands run without a sandbox" notice is remembered in the
+  // app's own settings, not in ~/.cascade-ai (the CLI's).
+  if (!commandsNoticeWired && typeof core.setUnsandboxedNoticeStore === 'function') {
+    commandsNoticeWired = true;
+    core.setUnsandboxedNoticeStore(desktopNoticeStore(loadDesktopMeta, saveDesktopMeta));
+  }
+  return core;
 }
+let commandsNoticeWired = false;
 
 /** The slice of config the browser module's gates are derived from. */
 type BrowserGateConfig = { tools?: { agentBrowserControl?: boolean }; approvalTimeoutMs?: number } | null;

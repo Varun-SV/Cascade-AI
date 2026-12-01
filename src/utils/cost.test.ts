@@ -25,7 +25,7 @@ describe('cost — registry pricing fallback (the $0.00 bug)', () => {
     // The hand-maintained catalogue still said $15/$75 (the Opus 4.1 price);
     // the dataset is the authoritative baseline and corrects it.
     expect(resolveModelPricing({ ...base, id: 'claude-opus-4-8' }))
-      .toEqual({ input: 0.005, output: 0.025, unknown: false });
+      .toEqual({ input: 0.005, output: 0.025, cachedInput: 0.0005, unknown: false });
   });
 
   it('keeps genuinely-local models at zero cost', () => {

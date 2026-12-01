@@ -44,6 +44,7 @@ export const CONFIGURATION: DocPage[] = [
   "tools": {
     "shellBlocklist": ["rm -rf", "sudo rm", "format", "mkfs"],
     "requireApprovalFor": ["shell"],
+    "commands": "sandboxed",
     "processJail": "auto"
   },
   "privacy": { "paths": [{ "pattern": "clients/**", "policy": "local-only" }] },
@@ -109,6 +110,7 @@ export const CONFIGURATION: DocPage[] = [
         ['`tools.requireApprovalFor`', '`[]`', 'Tool names that always ask.'],
         ['`tools.enabledTools`', 'all', 'When set, only these built-in tools are registered.'],
         ['`tools.disabledTools`', 'none', 'Tools to remove, including MCP and media tools.'],
+        ['`tools.commands`', '`"sandboxed"`', 'What `shell` and `run_code` may do: `sandboxed`, `ask` or `never`. See [The process jail](/docs/process-jail).'],
         ['`tools.processJail`', '`"auto"`', '`auto`, `bwrap`, `sandbox-exec` or `off`. See [The process jail](/docs/process-jail).'],
         ['`tools.browserEnabled`', '`false`', 'Headless Playwright browser tool.'],
         ['`tools.agentBrowserControl`', '`false`', 'Let runs act (click, type) on the desktop app\'s own browser.'],

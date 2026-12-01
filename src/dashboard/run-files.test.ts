@@ -235,3 +235,23 @@ describe.skipIf(!hasSqlite)('the backend routes', () => {
     expect(runFiles(null, [fresh.id])).toMatchObject({ documents: [], images: [{ mimeType: 'image/jpeg' }] });
   });
 });
+
+describe('auto mode on the desktop records the project first (the "auto keeps asking" report)', () => {
+  type Begin = (cfg: CascadeConfig, root: string, label: string) => Promise<{ options: { undoable?: boolean; checkpointed?: (p: string[]) => Promise<boolean> }; end: () => void }>;
+
+  it.skipIf(!hasSqlite)('an auto-mode run is undoable and says what the checkpoint records; any other mode is left as it was', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-cp-'));
+    closers.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(root, 'a.txt'), 'x');
+    const server = new DashboardServer(config, tempStore(), root);
+    const begin = (server as unknown as { beginCheckpoint: Begin }).beginCheckpoint.bind(server);
+
+    const auto = await begin({ ...config, autonomy: 'auto' } as CascadeConfig, root, 'a run');
+    expect(auto.options.undoable).toBe(true);
+    expect(await auto.options.checkpointed!([path.join(root, 'a.txt')])).toBe(true);
+    auto.end();
+
+    const ask = await begin({ ...config, autonomy: 'ask' } as unknown as CascadeConfig, root, 'a run');
+    expect(ask.options).toEqual({});
+  });
+});

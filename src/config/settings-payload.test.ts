@@ -115,6 +115,16 @@ describe('applySettingsPayload — the whole Settings save, not part of it', () 
     expect((config as unknown as Record<string, unknown>)['somethingElse']).toBeUndefined();
   });
 
+  it('applies the Commands setting, and only its three values', () => {
+    const config = base();
+    applySettingsPayload(config, { advanced: { commands: 'ask' } });
+    expect(config.tools.commands).toBe('ask');
+    applySettingsPayload(config, { advanced: { commands: 'whenever' } });
+    expect(config.tools.commands).toBe('ask');
+    expect(settingsSnapshot(config).advanced['commands']).toBe('ask');
+    expect(CascadeConfigSchema.parse({}).tools.commands).toBe('sandboxed');
+  });
+
   it('applies what the browser shows the model, and only the four known values', () => {
     const config = base();
     applySettingsPayload(config, { advanced: { browserVision: 'image' } });

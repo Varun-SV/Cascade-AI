@@ -185,6 +185,7 @@ export class OpenAIProvider extends BaseProvider {
     let fullContent = '';
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedInputTokens = 0;
     let finishReason: GenerateResult['finishReason'] = 'stop';
 
     const budget = options.maxTokens ?? this.model.maxOutputTokens;
@@ -260,6 +261,9 @@ export class OpenAIProvider extends BaseProvider {
       if (chunk.usage) {
         inputTokens = chunk.usage.prompt_tokens;
         outputTokens = chunk.usage.completion_tokens;
+        // prompt_tokens already INCLUDES the cached part; this is the subset
+        // OpenAI billed at the discounted cached-input rate.
+        cachedInputTokens = chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
       }
     }
 
@@ -288,7 +292,7 @@ export class OpenAIProvider extends BaseProvider {
 
     return {
       content: fullContent,
-      usage: this.makeUsage(inputTokens, outputTokens),
+      usage: this.makeUsage(inputTokens, outputTokens, cachedInputTokens),
       toolCalls: toolCalls.length ? toolCalls : undefined,
       finishReason,
     };
@@ -374,6 +378,7 @@ export class OpenAIProvider extends BaseProvider {
     let isThinking = false;
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedInputTokens = 0;
     let finishReason: GenerateResult['finishReason'] = 'stop';
     let completed = false;
     // Keyed by output item id, in the order the items appear.
@@ -445,6 +450,8 @@ export class OpenAIProvider extends BaseProvider {
           if (usage) {
             inputTokens = usage.input_tokens;
             outputTokens = usage.output_tokens;
+            // Responses API: input_tokens includes the cached subset.
+            cachedInputTokens = usage.input_tokens_details?.cached_tokens ?? 0;
           }
           if (event.type === 'response.incomplete') {
             // A content-filter stop has no slot in GenerateResult; only a
@@ -485,7 +492,7 @@ export class OpenAIProvider extends BaseProvider {
     onChunk({ text: '', finishReason });
     return {
       content: fullContent,
-      usage: this.makeUsage(inputTokens, outputTokens),
+      usage: this.makeUsage(inputTokens, outputTokens, cachedInputTokens),
       toolCalls: toolCalls.length ? toolCalls : undefined,
       finishReason,
     };

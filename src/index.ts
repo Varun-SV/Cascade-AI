@@ -10,6 +10,7 @@ export { T3Worker } from './core/tiers/t3-worker.js';
 export * from './core/orchestration/index.js';
 export * from './core/verification/index.js';
 
+export { setUnsandboxedNoticeStore, fileNoticeStore, UNSANDBOXED_NOTICE, commandsMode, COMMANDS_MODES, type CommandsMode, type NoticeStore } from './tools/jail/unsandboxed.js';
 export { runCascade, createCascade, streamCascade } from './sdk/index.js';
 
 export { ConfigManager, hasUsableProvider, hasProviderCredential, applyProviderApiKey, withChatGptPlan } from './config/index.js';
