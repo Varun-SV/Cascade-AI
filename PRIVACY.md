@@ -1,0 +1,36 @@
+# Privacy notice
+
+Cascade AI is an open-source program you run yourself: the CLI, the SDK and the desktop app run on your own computer. This notice says what Cascade handles and where it goes. Cascade Cloud, the optional hosted web app, has its own account data, described at the end.
+
+## Sign in with ChatGPT
+
+When you choose **Continue with ChatGPT** (`cascade chatgpt signin`, or Settings in the desktop app), your browser opens OpenAI's sign-in page. If you agree there, OpenAI gives Cascade:
+
+- your ChatGPT account's **email address and name**, and an **account ID**, from OpenAI's sign-in (the `openid`, `profile` and `email` scopes). Cascade uses them only to show which account is signed in and to let you switch between accounts;
+- **sign-in tokens** (an access token and a refresh token) that let Cascade send your requests to your ChatGPT plan.
+
+Where they are kept, and what happens to them:
+
+- **Only on your computer**, in `~/.cascade-ai/chatgpt-accounts.json`, readable by your user account only. They are never sent to Cascade's authors or to Cascade Cloud, never synced (Cascade's key sync leaves them out), and never written to logs.
+- They are used **only by Cascade**, for requests you start (a run, a chat, a command). Cascade makes no background requests on your plan, and no other program or person's activity can use your sign-in.
+- Cascade cannot read your ChatGPT conversations, and the sign-in does not give it access to them.
+- Requests you run on your plan go from your computer to OpenAI, under OpenAI's own terms and privacy policy. Usage counts against your plan's limits; see *Manage usage* in your ChatGPT settings.
+- Sign-ins cannot be exported or copied to another computer. To use your plan on another machine, sign in on that machine.
+
+To stop: `cascade chatgpt signout` (or **Sign out** in the desktop app) revokes the sign-in with OpenAI and deletes it from your computer. You can also disconnect Cascade in your ChatGPT settings.
+
+## Everything else Cascade does on your computer
+
+- **Provider keys** you add are stored on your computer (`~/.cascade-ai`), sent only to the provider they belong to.
+- **Your files and prompts** go only to the model providers you configured, for the runs you start. Files under `privacy.paths` local-only rules, and those in `.cascadeignore`, are not sent to cloud models.
+- **Telemetry** is off unless you turn it on (`telemetry.enabled`).
+
+## Cascade Cloud (the hosted web app)
+
+If you use Cascade Cloud, its server keeps your account (email and sign-in), your chats and runs, and the provider keys you save there. Cascade Cloud never uses a ChatGPT sign-in: the ChatGPT plan works only in the CLI and the desktop app.
+
+## Contact
+
+Questions, or a request about your data: open an issue at https://github.com/Varun-SV/Cascade-AI/issues, or write to varunsv@therevprogamers.com. Security problems: see [SECURITY.md](SECURITY.md).
+
+*Last updated: 1 December 2026.*

@@ -33,7 +33,7 @@ import { modelsCommand, setModelCommand } from './commands/models.js';
 import { exportCommand } from './commands/export.js';
 import { linkCommand } from './commands/link.js';
 import {
-  chatgptAccountsCommand, chatgptExportCommand, chatgptImportCommand, chatgptSigninCommand, chatgptSignoutCommand, chatgptStatusCommand,
+  chatgptAccountsCommand, chatgptMovedCommand, chatgptSigninCommand, chatgptSignoutCommand, chatgptStatusCommand,
 } from './commands/chatgpt.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { statsCommand } from './commands/stats.js';
@@ -284,21 +284,15 @@ chatgpt
   .action((action?: string, account?: string) => {
     chatgptAccountsCommand(action, account);
   });
+// Removed: a sign-in's tokens may not be copied between machines. Kept as names so the
+// command explains what to do instead.
 chatgpt
-  .command('export')
-  .description('Write one account\'s protected credential record, to move it to a machine with no browser')
-  .option('--account <account>', 'Which account (default: the active one)')
-  .option('--out <file>', 'Where to write it (default: ./cascade-chatgpt-account.json, owner-only)')
-  .option('--stdout', 'Print it instead, to pipe over SSH')
-  .action((opts: { account?: string; out?: string; stdout?: boolean }) => {
-    chatgptExportCommand(opts);
-  });
+  .command('export', { hidden: true })
+  .allowUnknownOption()
+  .action(() => { chatgptMovedCommand(); });
 chatgpt
-  .command('import <file>')
-  .description('Import an exported account on this machine (use - to read stdin); this machine keeps its own host ID')
-  .action((file: string) => {
-    chatgptImportCommand(file);
-  });
+  .command('import [file]', { hidden: true })
+  .action(() => { chatgptMovedCommand(); });
 
 // ── This machine's browser, for your cloud runs ──
 const relay = program

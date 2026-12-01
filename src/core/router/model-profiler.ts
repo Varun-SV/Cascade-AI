@@ -56,6 +56,9 @@ async function fetchOpenRouterModels(): Promise<OpenRouterModel[]> {
 }
 
 async function queryModelDirectly(router: CascadeRouter, model: ModelInfo): Promise<string[]> {
+  // A background call, made at start-up with nobody asking: never on the user's ChatGPT plan,
+  // whose terms allow background use only with express consent.
+  if (router.getModelForTier('T3')?.provider === 'chatgpt') return [];
   try {
     const result = await router.generate('T3', {
       messages: [{

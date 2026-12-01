@@ -33,6 +33,17 @@ export const CALLBACK_HOST = '127.0.0.1';
 
 export const MANAGE_USAGE_URL = 'https://chatgpt.com/settings/usage';
 
+/** What Sign in with ChatGPT gives Cascade and where it is kept (PRIVACY.md in the repository). */
+export const PRIVACY_URL = 'https://github.com/Varun-SV/Cascade-AI/blob/main/PRIVACY.md';
+/**
+ * Shown before the browser opens, as the Sign in with ChatGPT Terms require a privacy
+ * notice before personal data is processed (section 2.3).
+ */
+export const PRIVACY_NOTICE =
+  'Signing in gives Cascade your ChatGPT email, name and account ID, and sign-in tokens. '
+  + 'They are kept only on this computer and never sent to Cascade or synced. '
+  + `Privacy notice: ${PRIVACY_URL}`;
+
 export const ACCOUNTS_FILE = 'chatgpt-accounts.json';
 export const HOST_ID_FILE = 'chatgpt-host.json';
 

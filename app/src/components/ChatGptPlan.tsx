@@ -87,6 +87,25 @@ export function ChatGptNotices() {
   return null;
 }
 
+/** Where the privacy notice lives (PRIVACY.md); the same address the CLI prints. */
+export const CHATGPT_PRIVACY_URL = 'https://github.com/Varun-SV/Cascade-AI/blob/main/PRIVACY.md';
+
+/**
+ * Shown next to every Continue with ChatGPT button, so the notice comes before the sign-in
+ * (Sign in with ChatGPT Terms, section 2.3: a privacy notice before personal data is processed).
+ */
+export function ChatGptPrivacyNote() {
+  const open = (): void => { void window.cascade?.browser?.openExternal(CHATGPT_PRIVACY_URL); };
+  return (
+    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+      Signing in gives Cascade your ChatGPT email, name and account ID, and sign-in tokens. They stay on this computer and are never sent to Cascade or synced.{' '}
+      <button type="button" onClick={open} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--accent)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline' }}>
+        Privacy notice
+      </button>
+    </div>
+  );
+}
+
 /** Settings → Providers: Continue with ChatGPT, the active account, switching, sign-out, Manage usage. */
 export function ChatGptPlanSection() {
   const { view, refresh } = useChatGptPlan();
@@ -142,6 +161,7 @@ export function ChatGptPlanSection() {
           <button type="button" style={btn(true)} disabled={busy} onClick={() => void signIn()}>Continue with ChatGPT</button>
         </div>
       )}
+      {(!active || !active.signedIn) && <ChatGptPrivacyNote />}
       {busy && view.signingIn && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11.5, color: 'var(--text-muted)' }}>
           <span>Finish in your browser…</span>

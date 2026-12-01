@@ -110,3 +110,20 @@ describe('model selection', () => {
     expect(sel.getCandidatesForTier('T1').some((m) => m.id === 'chatgpt:gpt-7')).toBe(true);
   });
 });
+
+describe('Sign in with ChatGPT terms: privacy notice and remote sign-in', () => {
+  it('a remote machine is told to tunnel its own sign-in port, not to copy tokens', async () => {
+    const { remoteSignInTip } = await import('./chatgpt.js');
+    const tip = remoteSignInTip('http://127.0.0.1:1457/auth/callback');
+    expect(tip).toContain('ssh -L 1457:127.0.0.1:1457 <host>');
+    expect(tip).toContain('cascade chatgpt signin');
+    expect(tip).not.toMatch(/import|export/);
+  });
+
+  it('the privacy notice says what sign-in gives Cascade, where it stays, and links the notice', async () => {
+    const { PRIVACY_NOTICE, PRIVACY_URL } = await import('../../auth/chatgpt/constants.js');
+    expect(PRIVACY_NOTICE).toMatch(/email, name and account ID/);
+    expect(PRIVACY_NOTICE).toMatch(/only on this computer/);
+    expect(PRIVACY_NOTICE).toContain(PRIVACY_URL);
+  });
+});
