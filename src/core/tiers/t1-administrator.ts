@@ -663,10 +663,13 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
     if (authored) return true;
     // Not planned at the start (a fix pass's file): by time, with a second's slack
     // for filesystems that round mtimes, unless the board says no worker wrote it.
-    if (!this.filesBefore.has(abs)) return mtimeMs >= since - 1000 && authored !== false;
+    // A command or script that ran may have written it under a name worked out
+    // as it ran, which no worker's record holds (Codex on #400): its change counts.
+    const unrecorded = !board || board.ranCommands?.() === true;
+    if (!this.filesBefore.has(abs)) return mtimeMs >= since - 1000 && (authored !== false || unrecorded);
     const before = this.filesBefore.get(abs);
     if (before === null) return true;
-    return mtimeMs !== before && !board;
+    return mtimeMs !== before && unrecorded;
   }
 
   private async filesOnDisk(sections: readonly T1ToT2Assignment[], writtenSince?: number): Promise<string> {
@@ -1416,7 +1419,9 @@ Reply with exactly one word: YES, NO, or UNSURE.
       const result = await this.generateTracked('T1', {
         messages: [{ role: 'user', content: prompt }],
         systemPrompt: this.systemPromptOverride + 'You are a T1 Administrator evaluating permissions.',
-        maxTokens: 10,
+        // See T2's evaluator: no thinking, and room for the one word.
+        maxTokens: 64,
+        thinking: 'off',
         temperature: 0,
       });
       const answer = result.content.trim().toUpperCase();

@@ -560,3 +560,49 @@ describe('files a fix pass newly plans are recorded before it runs (Codex on #40
     }
   });
 });
+
+describe('an existing planned file a script changed counts as written (Codex on #400)', () => {
+  async function written(commandRan: boolean): Promise<string> {
+    const fsp = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'cascade-script-'));
+    try {
+      const report = path.join(root, 'report.md');
+      await fsp.writeFile(report, 'from before the run');
+      const longAgo = new Date(Date.now() - 3_600_000);
+      await fsp.utimes(report, longAgo, longAgo);
+      const { RunMemory } = await import('../knowledge/run-memory.js');
+      const board = new RunMemory(root);
+      const router = { getModelForTier: () => null, getRunMemory: () => board } as unknown as CascadeRouter;
+      const admin = new T1Administrator(router, { getWorkspaceRoot: () => root } as unknown as ToolRegistry, {} as CascadeConfig);
+      const inner = admin as unknown as {
+        decomposeTask: () => Promise<TaskPlan>;
+        dispatchT2Managers: () => Promise<T2Result[]>;
+        reviewT2Outputs: () => Promise<unknown>;
+        compileFinalOutput: (p: string, plan: TaskPlan, r: T2Result[], s: unknown[]) => Promise<string>;
+        filesOnDisk: (s: unknown[], since?: number) => Promise<string>;
+        runStartedAt: number;
+      };
+      const section = { ...makeSection('s1'), t3Subtasks: [{ files: ['report.md'] }] } as unknown as T1ToT2Assignment;
+      inner.decomposeTask = async () => ({ complexity: 'Moderate', sections: [section] } as TaskPlan);
+      inner.dispatchT2Managers = async () => {
+        // A script rewrote it under a name only it knew; no worker's record holds it.
+        if (commandRan) board.noteCommandRan();
+        await fsp.writeFile(report, 'updated');
+        return [{ sectionId: 's1', sectionTitle: 't', status: 'FAILED', t3Results: [], sectionSummary: '', issues: ['x'] } as T2Result];
+      };
+      inner.reviewT2Outputs = async () => ({ approved: true, reason: '', gaps: [] });
+      let out = '';
+      inner.compileFinalOutput = async (_p, _plan, _r, sections) => { out = await inner.filesOnDisk(sections, inner.runStartedAt); return 'done'; };
+      await admin.execute('update the report', 'run-1');
+      return out;
+    } finally {
+      await fsp.rm(root, { recursive: true, force: true });
+    }
+  }
+  it('is named when a command ran, and not when nothing in the run could have changed it', async () => {
+    expect(await written(true)).toContain('report.md');
+    expect(await written(false)).not.toContain('report.md');
+  });
+});

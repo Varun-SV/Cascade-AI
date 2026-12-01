@@ -24,7 +24,7 @@ vi.mock('openai', () => {
   return { default: FakeOpenAI };
 });
 
-import { OpenAIProvider, isReasoningModel, isParamShapeError } from './openai.js';
+import { OpenAIProvider, isReasoningModel, isParamShapeError, isUseResponsesForToolsError } from './openai.js';
 import { MODELS } from '../constants.js';
 import type { ModelInfo } from '../types.js';
 
@@ -262,6 +262,29 @@ describe('OpenAIProvider — tool transport per model', () => {
     await p.generateStream({ messages: [{ role: 'user', content: 'plan it' }], tools: [tool] }, () => {});
     expect(chat).not.toHaveBeenCalled();
     expect(responses).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends GPT-6.2 tool calls through the Responses API (the reliability run: they failed over to Luna)', async () => {
+    for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
+      const { p, chat, responses } = provider(id);
+      await p.generateStream({ messages: [{ role: 'user', content: 'plan it' }], tools: [tool] }, () => {});
+      expect(chat).not.toHaveBeenCalled();
+      expect(responses).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('a model the API says takes tools only through Responses goes there, and is remembered', async () => {
+    const refusal = Object.assign(new Error("400 Function tools with reasoning_effort are not supported for gpt-7-nova in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."), { status: 400 });
+    const { p, chat, responses } = provider('gpt-7-nova');
+    chat.mockRejectedValueOnce(refusal);
+    await p.generateStream({ messages: [{ role: 'user', content: 'plan it' }], tools: [tool] }, () => {});
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(responses).toHaveBeenCalledTimes(1);
+    // The next call goes straight there.
+    await p.generateStream({ messages: [{ role: 'user', content: 'again' }], tools: [tool] }, () => {});
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(responses).toHaveBeenCalledTimes(2);
+    expect(isUseResponsesForToolsError(new Error('400 The model `gpt-x` does not exist'))).toBe(false);
   });
 
   it('throws on a stream-level error event instead of returning an empty success', async () => {

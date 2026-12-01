@@ -541,6 +541,8 @@ export class RunMemory {
   private started = new Map<number, { epoch: number; mark: string; leave?: () => void; reads?: Array<[string, Snapshot | null]> }>();
   /** Per worker: the files it has read into its prompt, as they were when it last read them or was told of a change. */
   private readsBy = new Map<string, Map<string, Snapshot>>();
+  /** Whether a command or script ran in this run. See noteCommandRan. */
+  private commandsRan = false;
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   /**
@@ -899,6 +901,32 @@ export class RunMemory {
   /** Whether a worker of this run wrote this file (and it hasn't been removed since). */
   wroteThisRun(abs: string): boolean {
     return this.authors.has(abs);
+  }
+
+  /**
+   * A command or script ran in this run (shell, run_code): it can write files
+   * whose names nothing inferred, so a planned file that changed may be its
+   * work (T1's wroteThisRun; Codex on #400).
+   */
+  noteCommandRan(): void {
+    this.commandsRan = true;
+  }
+
+  /** Whether any command or script ran in this run. */
+  ranCommands(): boolean {
+    return this.commandsRan;
+  }
+
+  /** The files this run's workers wrote that are still there, relative to the project. */
+  filesWritten(): string[] {
+    // Names go into a prompt for a model that may be a cloud one: a file under
+    // privacy.paths (a local-only worker's) is left out, as changedFor leaves it
+    // out, since a file's name can say what it holds (Codex on #402).
+    const rules = this.privacy();
+    return [...this.authors.keys()]
+      .filter((abs) => { try { return fs.statSync(abs).isFile(); } catch { return false; } })
+      .filter((abs) => !(rules?.hasPolicies() && rules.coversFile(abs, this.root)))
+      .map((abs) => path.relative(this.root, abs).split(path.sep).join('/') || abs);
   }
 
   /** A file removed: whoever writes it next makes it anew. */

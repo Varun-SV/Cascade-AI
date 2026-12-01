@@ -264,6 +264,23 @@ const SUBTASK_SHARE_OF_WORK = 4;
 const EXPECTED_WORK_OUTPUT_TOKENS = 1_500;
 /** An answer call's output when neither it nor its model names a limit. */
 const DEFAULT_FINAL_OUTPUT_TOKENS = 4_096;
+/**
+ * What a call counts toward the per-task token budget: cached input at the
+ * model's cached-to-input price ratio (a tenth for GPT-6, Claude), everything
+ * else whole. A worker's long tool loop resends its conversation each call, and
+ * the provider serves nearly all of it from the prompt cache. Counted whole,
+ * that cheap loop ran a 200k budget down in a dozen calls and the run's answer
+ * was refused while the spend was a fraction of a cent. With no known cached
+ * rate, every token counts whole, as before.
+ */
+export function budgetTokens(model: ModelInfo, usage: TokenUsage): number {
+  const cached = Math.min(Math.max(usage.cachedInputTokens ?? 0, 0), Math.max(usage.inputTokens, 0));
+  if (!cached) return usage.totalTokens;
+  const p = resolveModelPricing(model, { inputTokens: usage.inputTokens });
+  const ratio = p.cachedInput !== undefined && p.input > 0 ? Math.min(1, Math.max(0, p.cachedInput / p.input)) : 1;
+  return Math.round(usage.totalTokens - cached * (1 - ratio));
+}
+
 const WRAP_UP_MESSAGE = 'Most of this task\'s budget is spent, so no more work was started and the rest pays for writing the answer from what is done.';
 
 /**
@@ -948,7 +965,10 @@ export class CascadeRouter extends EventEmitter {
           description: 'Echo the given text back to the caller.',
           inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'Text to echo' } }, required: ['text'] },
         }],
-        maxTokens: 80,
+        // No thinking: a reasoning model that spent the allowance thinking made
+        // no call, and was recorded as unable to call tools at all.
+        maxTokens: 400,
+        thinking: 'off',
         temperature: 0,
         signal,
       }), 30_000, 'tool-support probe timed out');
@@ -2050,6 +2070,11 @@ export class CascadeRouter extends EventEmitter {
    * The run's shared board of what its workers have found (see run-memory.ts):
    * one per run, made on first use, for every section's workers alike.
    */
+  /** The current run's board, if one was made: read without making or replacing one. */
+  peekRunMemory(): RunMemory | undefined {
+    return this.runMemory;
+  }
+
   getRunMemory(root: string): RunMemory {
     if (!this.runMemory || this.runMemoryRoot !== root) {
       // Kept in the project's knowledge only while the setting allows it, asked at
@@ -2726,7 +2751,7 @@ export class CascadeRouter extends EventEmitter {
     // cap must not be escapable by crossing a task boundary.
     const currentRun = runGeneration === undefined || runGeneration === this.runGeneration;
     if (currentRun) {
-      this.runTokens += usage.totalTokens;
+      this.runTokens += budgetTokens(model, usage);
       this.runCostUsd += usage.estimatedCostUsd;
     }
 
