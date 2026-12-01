@@ -573,3 +573,15 @@ describe('the Proxy setting', () => {
     expect(resolveProxy('https://api.openai.com/')?.url).toBe('http://p.corp:3128');
   });
 });
+
+describe('the Proxy setting: a login pasted into the address', () => {
+  it('keeps the user name from the address when the user name box is empty', () => {
+    const config = base();
+    // The desktop panel sends an empty user name box along with the pasted address.
+    applySettingsPayload(config, { proxy: { url: 'http://ann:pw@proxy.corp:3128', username: '' } });
+    expect(config.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann', password: 'pw' });
+    // An empty box with a plain address is still an explicit clear.
+    applySettingsPayload(config, { proxy: { url: 'http://proxy.corp:3128', username: '' } });
+    expect(config.proxy?.username).toBeUndefined();
+  });
+});

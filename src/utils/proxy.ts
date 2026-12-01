@@ -274,12 +274,19 @@ export function proxyHttpAgentFor(target: string | URL): http.Agent | undefined 
 
 /** `fetch`, through the proxy that applies to the URL. For SDKs that take a `fetch` option. */
 export const proxyFetch = ((input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  const dispatcher = proxyDispatcherFor(url);
+  // A ROUTING dispatcher for the whole fetch, not the proxy chosen for the first URL: a
+  // redirect to a host the no-proxy list covers (or to loopback) must go direct, and a
+  // fixed ProxyAgent would carry it through the proxy anyway. Each hop is decided afresh.
   // `dispatcher` is undici's, which Node's own fetch is built on. DOM-typed builds
   // (the desktop's Electron tests) have no such field on RequestInit.
-  return fetch(input as never, dispatcher ? ({ ...init, dispatcher } as unknown as RequestInit) : init);
+  const own = (init as { dispatcher?: unknown } | undefined)?.dispatcher;
+  return fetch(input as never, own ? init : ({ ...init, dispatcher: routingDispatcher() } as unknown as RequestInit));
 }) as typeof fetch;
+
+let routing: Dispatcher | undefined;
+function routingDispatcher(): Dispatcher {
+  return routing ??= new RoutingDispatcher(new Agent());
+}
 
 /** Marks the dispatcher this module installed, so installing twice does nothing. */
 const INSTALLED = Symbol.for('cascade.proxyDispatcher');
@@ -311,6 +318,8 @@ export function installProxyDispatcher(): void {
 
 /** A proxy as Chromium (Electron sessions) is told about it. */
 export interface ChromiumProxy {
+  /** Everything is excluded: go direct, not through the system's proxy. */
+  direct?: true;
   proxyRules: string;
   proxyBypassRules: string;
   /** For the app's `login` event: Chromium takes no credentials in the rules. */
@@ -328,12 +337,19 @@ export interface ChromiumProxy {
  * subdomains here, as it does everywhere else in Cascade.
  */
 export function chromiumProxyConfig(env: NodeJS.ProcessEnv = process.env, config: ProxySettings | undefined = settings): ChromiumProxy | null {
-  const proxy = resolveProxy('https://cascade-probe.invalid/', env, config);
-  if (!proxy) return null;
-  const url = new URL(proxy.url);
   const noProxy = config?.url
     ? config.noProxy
     : [envFirst(env, ['NO_PROXY', 'no_proxy']), config?.noProxy].filter(Boolean).join(',');
+  // "No proxy for anything" means DIRECT, said outright: leaving it to the system would
+  // bring back an OS-level proxy the person has just excluded everything from.
+  if (noProxy?.split(/[\s,]+/).includes('*')) {
+    return { direct: true, proxyRules: '', proxyBypassRules: '*', host: '', port: 0 };
+  }
+  // A probe name no exclusion names (a lone `*` was handled above); Chromium applies the
+  // list itself, through the bypass rules below.
+  const proxy = resolveProxy('https://cascade-probe.invalid/', env, config);
+  if (!proxy) return null;
+  const url = new URL(proxy.url);
   const bypass: string[] = [];
   for (const raw of (noProxy ?? '').split(/[\s,]+/)) {
     const e = raw.trim();

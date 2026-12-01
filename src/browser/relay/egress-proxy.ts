@@ -171,7 +171,13 @@ export async function startEgressProxy(opts: {
       const out = http.request({
         // The callback form, because a dial through the user's proxy is not instant.
         createConnection: (_o, cb) => {
-          Promise.resolve(network.dial(to.address, to.port)).then((s) => { track(s); cb(null, s); }, (e: Error) => cb(e, null as never));
+          Promise.resolve(network.dial(to.address, to.port)).then((s) => {
+            // The lease may have ended, or the browser left, while a tunnel was being negotiated:
+            // the socket was not tracked yet, so shut() could not cut it. Nothing goes through it.
+            if ((phase as string) === 'shut' || req.socket.destroyed) { s.destroy(); cb(new Error('closed'), null as never); return; }
+            track(s);
+            cb(null, s);
+          }, (e: Error) => cb(e, null as never));
           return undefined as never;
         },
         method: req.method, path: `${u.pathname}${u.search}`, headers,
@@ -204,6 +210,8 @@ export async function startEgressProxy(opts: {
       if ((phase as string) === 'shut') { socket.destroy(); return; }
       let out: Socket;
       try { out = await network.dial(to.address, to.port); } catch { socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); return; }
+      // Same as the plain-http path: a dial that outlived the lease or the browser is dropped unused.
+      if ((phase as string) === 'shut' || socket.destroyed) { out.destroy(); socket.destroy(); return; }
       track(out);
       const ready = (): void => {
         socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');

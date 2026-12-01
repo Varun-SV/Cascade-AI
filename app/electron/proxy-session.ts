@@ -14,6 +14,8 @@
 
 /** What `chromiumProxyConfig` returns, the slice used. */
 export interface ChromiumProxy {
+  /** Everything is excluded: direct, not the system's proxy. */
+  direct?: true;
   proxyRules: string;
   proxyBypassRules: string;
   host: string;
@@ -28,7 +30,7 @@ export interface ProxyableSession {
 
 /** Point every session at the proxy, or back at the system's own when there is none. */
 export async function applyChromiumProxy(sessions: readonly ProxyableSession[], proxy: ChromiumProxy | null): Promise<void> {
-  const config = proxy ? { proxyRules: proxy.proxyRules, proxyBypassRules: proxy.proxyBypassRules } : { mode: 'system' as const };
+  const config = proxy?.direct ? { mode: 'direct' as const } : proxy ? { proxyRules: proxy.proxyRules, proxyBypassRules: proxy.proxyBypassRules } : { mode: 'system' as const };
   await Promise.all(sessions.map((s) => s.setProxy(config)));
 }
 

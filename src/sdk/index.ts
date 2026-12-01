@@ -49,6 +49,8 @@ export async function runCascade(
     ? CascadeConfigSchema.parse({ ...cm.getConfig(), ...options.config })
     : cm.getConfig();
 
+  // The merged config's proxy, not just the workspace's that load() installed.
+  applyProxyConfig(config);
   const cascade = new Cascade(config, workspacePath);
   await cascade.init();
 

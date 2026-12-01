@@ -195,15 +195,18 @@ export function applySettingsPayload(
     // merge, so a panel that only ever sees the bare address cannot drop it.
     const next = normalizeProxySettings(config.proxy);
     const incoming = data.proxy;
+    let typedUser: string | undefined;
     if (typeof incoming.url === 'string') {
       const typed = normalizeProxySettings({ url: incoming.url });
+      typedUser = typed.username;
       if (typed.url) next.url = typed.url; else delete next.url;
       if (typed.username) next.username = typed.username;
       if (typed.password) next.password = typed.password;
     }
     if (typeof incoming.username === 'string') {
       const u = incoming.username.trim();
-      if (u) next.username = u; else delete next.username;
+      // An empty box does not erase the name just typed into the address.
+      if (u) next.username = u; else if (!typedUser) delete next.username;
     }
     if (incoming.password) next.password = incoming.password;
     if (incoming.clearPassword) delete next.password;
