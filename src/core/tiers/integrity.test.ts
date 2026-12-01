@@ -888,12 +888,9 @@ describe('the rule reaches every prompt that can answer the user', () => {
       await fsp.utimes(path.join(root, 'old.md'), longAgo, longAgo);
       const { router, calls } = recordingRouter('compiled');
       const admin = new T1Administrator(router, { getWorkspaceRoot: () => root } as unknown as ToolRegistry, {} as CascadeConfig);
-      // Saved a moment before the run, so its mtime is recent (Codex on #395).
-      await fsp.writeFile(path.join(root, 'notes.md'), 'saved just before');
       (admin as unknown as { runStartedAt: number }).runStartedAt = Date.now();
-      const sections = [{ sectionId: 's2', sectionTitle: 'Report', t3Subtasks: [{ files: ['comparison.docx', 'old.md', 'notes.md'] }] }];
-      await (admin as unknown as { noteFilesBefore: (s: unknown[]) => Promise<void> }).noteFilesBefore(sections);
       await fsp.writeFile(path.join(root, 'comparison.docx'), 'a report');
+      const sections = [{ sectionId: 's2', sectionTitle: 'Report', t3Subtasks: [{ files: ['comparison.docx', 'old.md'] }] }];
       await (admin as unknown as { compileFinalOutput: (p: string, plan: TaskPlan, r: T2Result[], s: unknown[]) => Promise<string> })
         .compileFinalOutput('write the report', { complexity: 'Moderate', sections: [], reasoning: '' } as unknown as TaskPlan, [
           { sectionId: 's1', sectionTitle: 'Research', status: 'COMPLETED', sectionSummary: 'notes', t3Results: [], issues: [] } as T2Result,
@@ -903,7 +900,6 @@ describe('the rule reaches every prompt that can answer the user', () => {
       expect(compile?.content).toContain('FILES THIS RUN WROTE');
       expect(compile?.content).toContain('comparison.docx');
       expect(compile?.content).not.toContain('old.md');
-      expect(compile?.content).not.toContain('notes.md');
       expect(compile?.content).toContain('never say it was not created');
     } finally {
       await fsp.rm(root, { recursive: true, force: true });

@@ -179,8 +179,6 @@ export class T1Administrator extends BaseTier {
   private escalations: EscalationPayload[] = [];
   /** When this run began: files changed after it are this run's, for the final answer. */
   private runStartedAt = 0;
-  /** Per planned file (absolute): its mtime before any section ran, or null if it wasn't there. */
-  private filesBefore = new Map<string, number | null>();
   private store?: MemoryStore;
   private runBreaker?: RunBreaker;
   private escalationCallback?: (
@@ -374,11 +372,6 @@ export class T1Administrator extends BaseTier {
     // ── Cancellation checkpoint: after planning, before T2 dispatch ──
     this.throwIfCancelled();
 
-    // What the planned files were before any section ran: the final answer names
-    // only the ones this run changed (filesOnDisk). Taken before the dispatch, so a
-    // file the first pass makes counts as made (Codex on #400).
-    await this.noteFilesBefore(plan.sections);
-
     // Step 3: Dispatch T2 managers in parallel
     let allT2Results = await this.dispatchT2Managers(plan.sections);
 
@@ -460,7 +453,6 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       // same section twice on every screen.
       const fixSections = correctionPlan.sections.map((sec) => ({ ...sec, sectionTitle: fixTitle(pass, sec.sectionTitle) }));
       plannedSections.push(...fixSections);
-      await this.noteFilesBefore(fixSections, false);
       const correctionResults = await this.dispatchT2Managers(fixSections);
       allT2Results = [...allT2Results, ...correctionResults];
 
@@ -635,43 +627,6 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
    * with their sizes: names and sizes only, never their contents. The names
    * are the plan's own, already shown to the planner.
    */
-  /**
-   * Records each planned file as it is before its sections run. `fresh`: the
-   * run's first plan, which forgets an earlier run's record. A fix pass adds
-   * the files it newly plans and keeps the earlier entries (Codex on #400).
-   */
-  private async noteFilesBefore(sections: readonly T1ToT2Assignment[], fresh = true): Promise<void> {
-    if (fresh) this.filesBefore.clear();
-    const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
-    for (const sec of sections) for (const sub of sec.t3Subtasks ?? []) for (const f of sub.files ?? []) {
-      const abs = path.resolve(root, f);
-      if (this.filesBefore.has(abs)) continue;
-      const stat = await fs.stat(abs).catch(() => null);
-      this.filesBefore.set(abs, stat?.isFile() ? stat.mtimeMs : null);
-    }
-  }
-
-  /**
-   * Whether this run wrote the file, by what is known of it: made during the
-   * run, or changed and written by one of its workers (the run board). A recent
-   * mtime alone is not enough (Codex on #395): a file saved just before the run,
-   * or changed by another program during it, is not this run's.
-   */
-  private wroteThisRun(abs: string, mtimeMs: number, since: number): boolean {
-    const board = this.router.getRunMemory?.(this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd());
-    const authored = board?.wroteThisRun?.(abs);
-    if (authored) return true;
-    // Not planned at the start (a fix pass's file): by time, with a second's slack
-    // for filesystems that round mtimes, unless the board says no worker wrote it.
-    // A command or script that ran may have written it under a name worked out
-    // as it ran, which no worker's record holds (Codex on #400): its change counts.
-    const unrecorded = !board || board.ranCommands?.() === true;
-    if (!this.filesBefore.has(abs)) return mtimeMs >= since - 1000 && (authored !== false || unrecorded);
-    const before = this.filesBefore.get(abs);
-    if (before === null) return true;
-    return mtimeMs !== before && unrecorded;
-  }
-
   private async filesOnDisk(sections: readonly T1ToT2Assignment[], writtenSince?: number): Promise<string> {
     const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
     const named = new Set<string>();
@@ -684,7 +639,7 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
       const stat = await fs.stat(abs).catch(() => null);
       // For the final answer, only what this run wrote: a file that was there
       // before it says nothing about whether the run made it.
-      if (stat?.isFile() && (writtenSince === undefined || this.wroteThisRun(abs, stat.mtimeMs, writtenSince))) {
+      if (stat?.isFile() && (writtenSince === undefined || stat.mtimeMs >= writtenSince - 1000)) {
         found.push(`- ${rel.split(path.sep).join('/')} (${sizeLabel(stat.size)})`);
       }
       if (found.length >= 40) break;

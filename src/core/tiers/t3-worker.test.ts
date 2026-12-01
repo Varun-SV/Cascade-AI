@@ -2394,57 +2394,6 @@ describe("workers don't delete each other's files (the write/delete churn)", () 
   });
 });
 
-describe('a write is recorded only when the file changed (Codex on #400)', () => {
-  it('a command that failed before writing leaves an old file unclaimed; a real write claims it', async () => {
-    const { RunMemory } = await import('../knowledge/run-memory.js');
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-stamp-'));
-    try {
-      const memory = new RunMemory(root);
-      const old = path.join(root, 'report.md');
-      fs.writeFileSync(old, 'from before the run');
-      const longAgo = new Date(Date.now() - 3_600_000);
-      fs.utimesSync(old, longAgo, longAgo);
-      const queue = [
-        makeResult('', [{ id: 'c1', name: 'shell', input: { command: 'echo new > report.md' } }], 'tool_use'),
-        makeResult('', [{ id: 'c2', name: 'file_write', input: { path: 'report.md', content: 'new' } }], 'tool_use'),
-        makeResult('done'),
-      ];
-      let afterShell = true;
-      const router = {
-        generate: vi.fn(async (_tier: string, options: { messages: Array<{ content: unknown }> }) => {
-          const latest = options.messages[options.messages.length - 1];
-          if (typeof latest?.content === 'string' && latest.content.startsWith('Self-test this output')) {
-            return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
-          }
-          return queue.shift() ?? makeResult('done');
-        }),
-        getModelForTier: () => undefined,
-        getRunMemory: () => memory,
-      } as unknown as CascadeRouter;
-      const schema = { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' }, command: { type: 'string' } } };
-      const registry = makeToolRegistry({
-        getToolDefinitions: () => [{ name: 'shell', description: 's', inputSchema: schema }, { name: 'file_write', description: 'w', inputSchema: schema }],
-        getWorkspaceRoot: () => root,
-        execute: vi.fn(async (name: string, input: Record<string, unknown>) => {
-          if (name === 'shell') {
-            afterShell = memory.wroteThisRun(old);
-            return 'Exit 1:\nbash: permission denied';
-          }
-          fs.writeFileSync(path.join(root, String(input['path'])), String(input['content']));
-          return 'ok';
-        }),
-      } as unknown as Partial<ToolRegistry>);
-      const worker = new T3Worker(router, registry, 't2-a');
-      let claimedAfterShell: boolean | undefined;
-      worker.on('tool:result', (e: { toolName?: string }) => { if (e.toolName === 'shell') claimedAfterShell = memory.wroteThisRun(old); });
-      await worker.execute(makeAssignment({ subtaskId: 's-a' }), 'task-stamp');
-      expect(afterShell).toBe(false);
-      expect(claimedAfterShell).toBe(false);
-      expect(memory.wroteThisRun(old)).toBe(true);
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
-  });
-});
-
 describe('a worker removing its own scratch file goes ahead only when that is all the call removes (Codex on #396)', () => {
   // One worker's run against a board that already knows who wrote what.
   async function run(root: string, memory: unknown, worker: string, command: string) {

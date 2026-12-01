@@ -88,6 +88,16 @@ export function priorAzureRow<T extends { deploymentName?: string; baseUrl?: str
     && sameAzureEndpoint(p.baseUrl, incoming.baseUrl));
 }
 
+/** `host:port` of a proxy address, for telling whether an edit moved to another proxy. */
+function proxyEndpoint(url: string): string {
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `http://${url}`);
+    return `${u.hostname.toLowerCase()}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`;
+  } catch {
+    return url;
+  }
+}
+
 /** Apply the whole payload to a live config, in place. */
 export function applySettingsPayload(
   config: CascadeConfig,
@@ -199,6 +209,12 @@ export function applySettingsPayload(
     if (typeof incoming.url === 'string') {
       const typed = normalizeProxySettings({ url: incoming.url });
       typedUser = typed.username;
+      // A different proxy never inherits the previous one's login: a blank password box means
+      // "keep" only for the SAME host and port. A new one must be given explicitly.
+      if (typed.url && next.url && proxyEndpoint(typed.url) !== proxyEndpoint(next.url)) {
+        delete next.username;
+        delete next.password;
+      }
       if (typed.url) next.url = typed.url; else delete next.url;
       if (typed.username) next.username = typed.username;
       if (typed.password) next.password = typed.password;

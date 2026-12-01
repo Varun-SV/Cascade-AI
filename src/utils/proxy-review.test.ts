@@ -12,7 +12,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { PassThrough } from 'node:stream';
 import type { AddressInfo } from 'node:net';
-import { chromiumProxyConfig, connectViaProxy, getProxySettings, normalizeProxySettings, proxyFetch, resolveProxy, setProxySettings, upstreamProxyFor } from './proxy.js';
+import { chromiumProxyConfig, relaySocketOptions, connectViaProxy, getProxySettings, normalizeProxySettings, proxyFetch, resolveProxy, setProxySettings, upstreamProxyFor } from './proxy.js';
 import { startEgressProxy } from '../browser/relay/egress-proxy.js';
 
 const open: Array<{ close(): Promise<void> }> = [];
@@ -210,5 +210,49 @@ describe('connectViaProxy keeps the first tunnelled bytes', () => {
     });
     expect(got).toBe('HELLO');
     tunnel.destroy();
+  });
+});
+
+describe('the relay sockets to a Cascade server go through the proxy', () => {
+  it('a ws connection tunnels through a CONNECT proxy, and loopback and no-proxy hosts go direct', async () => {
+    const { WebSocketServer, WebSocket } = await import('ws');
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((r) => wss.on('listening', () => r()));
+    wss.on('connection', (s) => s.send('welcome'));
+    const wssPort = (wss.address() as AddressInfo).port;
+    open.push({ close: () => new Promise<void>((r) => { for (const c of wss.clients) c.terminate(); wss.close(() => r()); }) });
+
+    const seen: string[] = [];
+    const proxy = http.createServer();
+    proxy.on('connect', (req, socket) => {
+      seen.push(`CONNECT ${req.url}`);
+      const up = net.connect(wssPort, '127.0.0.1', () => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); up.pipe(socket); socket.pipe(up); });
+      up.on('error', () => socket.destroy());
+      socket.on('error', () => up.destroy());
+    });
+    await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r));
+    open.push({ close: () => new Promise<void>((r) => { proxy.closeAllConnections(); proxy.close(() => r()); }) });
+    setProxySettings({ url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, noProxy: 'direct.example.invalid' });
+
+    const hello = (url: string): Promise<string> => new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, relaySocketOptions(url));
+      ws.on('message', (m) => { resolve(m.toString()); ws.close(); });
+      ws.on('error', reject);
+    });
+    expect(await hello('ws://relay.example.invalid/control')).toBe('welcome');
+    expect(seen).toEqual(['CONNECT relay.example.invalid:80']);
+    // Loopback is never proxied.
+    expect(await hello(`ws://127.0.0.1:${wssPort}/x`)).toBe('welcome');
+    expect(seen).toHaveLength(1);
+    expect(relaySocketOptions('ws://direct.example.invalid/x').agent).toBeUndefined();
+  });
+
+  it('both relay clients build their sockets with it', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['../browser/relay/device.ts', '../workspace/device.ts']) {
+      const src = readFileSync(new URL(f, import.meta.url), 'utf-8');
+      expect(src, f).toContain('new WebSocket(opts.controlUrl, relaySocketOptions(opts.controlUrl))');
+      expect(src, f).toContain('new WebSocket(opts.runUrl, relaySocketOptions(opts.runUrl))');
+    }
   });
 });

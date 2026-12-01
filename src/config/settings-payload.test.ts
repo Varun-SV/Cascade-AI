@@ -585,3 +585,25 @@ describe('the Proxy setting: a login pasted into the address', () => {
     expect(config.proxy?.username).toBeUndefined();
   });
 });
+
+describe('the Proxy setting: moving to another proxy on the desktop', () => {
+  it('does not send the old proxy\'s password to the new one, but keeps it for the same proxy', () => {
+    const config = base();
+    config.proxy = { url: 'http://old-proxy.example:3128', username: 'ann', password: 'old-pw' };
+    // Same host and port, blank password box: kept.
+    applySettingsPayload(config, { proxy: { url: 'http://old-proxy.example:3128', username: 'ann' } });
+    expect(config.proxy?.password).toBe('old-pw');
+    // A different host: the panel sends no password, so none is carried over.
+    applySettingsPayload(config, { proxy: { url: 'http://new-proxy.example:3128', username: 'ann' } });
+    expect(config.proxy).toEqual({ url: 'http://new-proxy.example:3128', username: 'ann' });
+  });
+
+  it('a new user name with a new port still drops the old password; one given with it is used', () => {
+    const config = base();
+    config.proxy = { url: 'http://p.example:3128', username: 'ann', password: 'old-pw' };
+    applySettingsPayload(config, { proxy: { url: 'http://p.example:8080', username: 'bob' } });
+    expect(config.proxy).toEqual({ url: 'http://p.example:8080', username: 'bob' });
+    applySettingsPayload(config, { proxy: { url: 'http://q.example:8080', username: 'cy', password: 'new-pw' } });
+    expect(config.proxy).toEqual({ url: 'http://q.example:8080', username: 'cy', password: 'new-pw' });
+  });
+});

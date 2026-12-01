@@ -158,3 +158,18 @@ describe('changing the proxy address when a login is already saved', () => {
     expect(c.proxy).toEqual({ url: 'http://new-proxy.example:3128' });
   });
 });
+
+describe('a proxy changed in the running CLI', () => {
+  it('names the settings that must reach the transports, and the REPL applies them after a successful save', async () => {
+    const { isProxySetting } = await import('./spec.js');
+    expect(SETTINGS.filter((s) => isProxySetting(s)).map((s) => s.id).sort()).toEqual(['noProxy', 'proxy', 'proxyPassword', 'proxyUser']);
+    expect(isProxySetting(item('theme'))).toBe(false);
+    // applySetting is inside an Ink component, so the order is pinned in its source: save, then apply.
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../repl/index.tsx', import.meta.url), 'utf-8');
+    const body = src.slice(src.indexOf('const applySetting = useCallback'));
+    expect(body.indexOf('writeProjectConfig(workspacePath')).toBeGreaterThan(-1);
+    expect(body.indexOf('if (isProxySetting(item)) applyProxyConfig(config);')).toBeGreaterThan(body.indexOf('writeProjectConfig(workspacePath'));
+    expect(body.indexOf('applyProxyConfig(config)')).toBeLessThan(body.indexOf('reconfigureNow()'));
+  });
+});

@@ -180,6 +180,11 @@ export const SETTINGS: SettingItem[] = [
 const themeItem = SETTINGS.find((s) => s.id === 'theme')!;
 themeItem.choices = listThemes().map((t) => t.name);
 
+/** A setting that is part of the Proxy: saving one must reach the running transports. */
+export function isProxySetting(item: Pick<SettingItem, 'id'>): boolean {
+  return item.id === 'proxy' || item.id === 'proxyUser' || item.id === 'proxyPassword' || item.id === 'noProxy';
+}
+
 /** The setting a name means: its id, or one label that contains it. */
 export function findSetting(name: string): SettingItem | undefined {
   const q = name.toLowerCase();

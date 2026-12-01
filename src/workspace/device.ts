@@ -25,6 +25,7 @@ import {
   SERVER_RESTART_CLOSE,
 } from '../browser/relay/hub.js';
 import type { WorkspaceExecutor } from './executor.js';
+import { relaySocketOptions } from '../utils/proxy.js';
 import {
   type DeviceRunFrame, MAX_IN_FLIGHT, WORKSPACE_FAMILY, WORKSPACE_PROTOCOL, isWorkspaceTool, readServerFrame,
 } from './protocol.js';
@@ -98,7 +99,7 @@ export function connectWorkspaceDevice(opts: WorkspaceDeviceOptions): WorkspaceD
   const approvals = createDeviceApprovals({
     device: opts.device, serverId: opts.serverId, serverKey: opts.serverKey, now, family: WORKSPACE_FAMILY,
   });
-  const control = new WebSocket(opts.controlUrl, { perMessageDeflate: false });
+  const control = new WebSocket(opts.controlUrl, relaySocketOptions(opts.controlUrl));
   let session: Session | null = null;
   /** Runs the user stopped on this machine: offered again, they are refused without asking. */
   const stoppedRuns = new Set<string>();
@@ -117,7 +118,7 @@ export function connectWorkspaceDevice(opts: WorkspaceDeviceOptions): WorkspaceD
   /** One claim over a fresh run connection. Frames after the server's yes are held for serving. */
   const claimOverRun = (grant: Signed<GrantPayload>, approval: object): Promise<{ socket: WebSocket; held: string[] } | { refused: string }> =>
     new Promise((resolve) => {
-      const socket = new WebSocket(opts.runUrl, { perMessageDeflate: false });
+      const socket = new WebSocket(opts.runUrl, relaySocketOptions(opts.runUrl));
       let done = false;
       const held: string[] = [];
       const finish = (outcome: { socket: WebSocket; held: string[] } | { refused: string }): void => {

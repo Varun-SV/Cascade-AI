@@ -273,6 +273,17 @@ export function proxyHttpAgentFor(target: string | URL): http.Agent | undefined 
   return agent;
 }
 
+/**
+ * Options for a `ws` connection to a Cascade server (the relay's control and run sockets).
+ * `ws` is Node's http stack, so neither the undici dispatcher nor Electron's session proxy
+ * reaches it: it needs the tunnelling agent, chosen per URL like every other request
+ * (no-proxy list and loopback respected).
+ */
+export function relaySocketOptions(url: string): { perMessageDeflate: false; agent?: http.Agent } {
+  const agent = proxyHttpAgentFor(url);
+  return { perMessageDeflate: false, ...(agent ? { agent } : {}) };
+}
+
 /** `fetch`, through the proxy that applies to the URL. For SDKs that take a `fetch` option. */
 export const proxyFetch = ((input: string | URL | Request, init?: RequestInit): Promise<Response> => {
   // A ROUTING dispatcher for the whole fetch, not the proxy chosen for the first URL: a
