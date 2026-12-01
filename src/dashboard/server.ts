@@ -232,6 +232,8 @@ export class DashboardServer {
   private workspacePath: string;
   /** Per project folder: its checkpoints (beginCheckpoint). */
   private checkpointsFor = new Map<string, Checkpoints>();
+  /** Per project folder: the last run's checkpoint `end`, still finishing in the background. */
+  private checkpointEnds = new Map<string, Promise<unknown>>();
 
   constructor(
     config: CascadeConfig,
@@ -645,11 +647,15 @@ export class DashboardServer {
       this.checkpointsFor.set(workspacePath, cps);
     }
     const chosen = cps;
+    // begin() saves the list it read before its snapshot: run while the last
+    // run's end() is still going, it would save over that run's `after`, and
+    // /undo would take that run for one that never finished (as the CLI's checkpointEndRef).
+    await this.checkpointEnds.get(workspacePath);
     const cp = await chosen.begin(label).catch(() => null);
     if (!cp) return none;
     return {
       options: { undoable: true, checkpointed: (paths: string[]) => chosen.covers(paths) },
-      end: () => { void chosen.end(cp).catch(() => undefined); },
+      end: () => { this.checkpointEnds.set(workspacePath, chosen.end(cp).catch(() => undefined)); },
     };
   }
 

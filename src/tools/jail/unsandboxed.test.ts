@@ -117,6 +117,34 @@ describe('namedProtectedPath', () => {
       expect(named(command), command).toBeNull();
     }
   });
+
+  it('finds them under a home folder with a space in its name (Codex on #398)', () => {
+    const home = '/Users/Jane Doe';
+    const spaced: NamedPathPolicy = { ...policy, hiddenDirs: [`${home}/.cascade-ai`], hiddenSecrets: () => [`${home}/.ssh`, `${home}/.aws`] };
+    const at = (text: string) => namedProtectedPath(text, '/work/app', spaced, home);
+    expect(at('cat ~/.aws/credentials')).toMatch(/\.aws/);
+    expect(at('cat $HOME/.ssh/id_rsa')).toMatch(/\.ssh/);
+    expect(at('cat "/Users/Jane Doe/.aws/credentials"')).toMatch(/\.aws/);
+    expect(at('ls ~/.sshkeys ~/Documents')).toBeNull();
+  });
+
+  it('keeps a quoted path whole: a protected file in a folder with a space in its name', () => {
+    const p: NamedPathPolicy = { ...policy, isProtected: (rel) => rel === 'my dir/.env' };
+    expect(namedProtectedPath('cat "my dir/.env"', '/work/app', p, '/home/me')).toMatch(/my dir\/\.env/);
+  });
+});
+
+describe('credential files the environment points to, outside the home folder (Codex on #398)', () => {
+  it('a command naming GOOGLE_APPLICATION_CREDENTIALS is refused with no jail, as the jail hides it', async () => {
+    const saved = process.env['GOOGLE_APPLICATION_CREDENTIALS'];
+    const file = path.join(os.tmpdir(), 'service-account.json');
+    process.env['GOOGLE_APPLICATION_CREDENTIALS'] = file;
+    try {
+      await expect(registry().execute('shell', { command: `cat ${file}` }, exec)).rejects.toThrow(/service-account\.json/);
+    } finally {
+      if (saved === undefined) delete process.env['GOOGLE_APPLICATION_CREDENTIALS']; else process.env['GOOGLE_APPLICATION_CREDENTIALS'] = saved;
+    }
+  });
 });
 
 describe('risky calls and "Always ask first" still ask, with no jail', () => {
@@ -254,6 +282,17 @@ describe('the one-time notice', () => {
     const jailed = await jailOf(registry({}, async () => 'bwrap', () => takeUnsandboxedNotice(store))).prepare('sh', ['-c', 'ls'], { cwd: ws, offline: false });
     if (jailed.ok) await jailed.launch.done?.();
     expect(store.seen()).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('a command stopped with no result does not use it up: nothing would carry it to the person (Codex on #398)', async () => {
+    const store = memory();
+    const reg = registry({}, noJail, () => takeUnsandboxedNotice(store));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 200);
+    await expect(reg.execute('shell', { command: 'sleep 5' }, { ...exec, signal: stop.signal })).rejects.toThrow(/stopped/);
+    expect(store.seen()).toBe(false);
+    expect(await reg.execute('shell', { command: 'echo one' }, exec)).toContain('without a sandbox');
+    expect(store.seen()).toBe(true);
   });
 
   it('is remembered on disk by the CLI\'s store, and by a store of the host\'s own', async () => {
