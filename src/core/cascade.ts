@@ -1697,10 +1697,10 @@ export class Cascade extends EventEmitter {
    * the approval dialog, not an invoice — always label it "est."
    */
   /** One direct answer from the budget kept back for it; null if even that cannot be paid for. */
-  private async answerDirectlyWithinBudget(request: string): Promise<string | null> {
+  private async answerDirectlyWithinBudget(request: string, work?: { done?: string; written?: string[] }): Promise<string | null> {
     try {
       const result = await this.router.generate('T2', {
-        messages: [{ role: 'user', content: directAnswerPrompt(request) }],
+        messages: [{ role: 'user', content: directAnswerPrompt(request, work) }],
         systemPrompt: REPORTING_INTEGRITY_RULE,
         maxTokens: 4000,
         budgetClass: 'final',
@@ -2177,7 +2177,11 @@ ${prompt}`
       const result = await this.router.generate('T1', {
         messages: [{ role: 'user', content: routedPrompt }],
         systemPrompt: sysPrompt,
-        maxTokens: 40,
+        // One word is the answer, but a reasoning model spends its thinking from
+        // the same allowance: at 40 tokens GPT-6.1 Terra returned nothing, and
+        // every run fell back to a guess by length. No thinking, and room.
+        maxTokens: 200,
+        thinking: 'off',
         temperature: 0,
       });
       const content = result.content.trim();
@@ -2602,8 +2606,13 @@ ${prompt}`
         );
         // Nothing to show because the budget ran down to the answer's reserve:
         // that reserve answers the request directly instead.
-        const direct = !partial && this.router.isWrappingUp()
-          ? await this.answerDirectlyWithinBudget(rootPrompt)
+        // Wrapping up: the reserve writes the answer, from whatever the workers
+        // did (their records, the files they wrote), not from the request alone.
+        const direct = this.router.isWrappingUp()
+          ? await this.answerDirectlyWithinBudget(rootPrompt, {
+            ...(partial ? { done: partial } : {}),
+            written: this.router.peekRunMemory?.()?.filesWritten?.() ?? [],
+          })
           : null;
         if (direct) {
           finalOutput = direct;

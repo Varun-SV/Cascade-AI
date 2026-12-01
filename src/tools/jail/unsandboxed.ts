@@ -133,6 +133,10 @@ function expandHome(text: string, home: string): string {
     .replace(/\$\{?(?:HOME|USERPROFILE)\}?|%(?:USERPROFILE|HOME)%|\$env:(?:USERPROFILE|HOME)/gi, home);
 }
 
+/** Where a path named in a command ends: a separator, quote, operator or the end. */
+const PATH_END = '(?=$|[/\\s"\'`;|&<>(){},=])';
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
  * What a command's text names that no command may see, as a phrase for the
  * refusal, or null. See the limits at the top of this file.
@@ -151,8 +155,19 @@ export function namedProtectedPath(
   let root = policy.workspaceRoot;
   try { root = fs.realpathSync(root); } catch { /* as given */ }
 
-  // Words and path-like pieces: a path inside an option (`--out=.env`) and one in quotes are found too.
-  for (const token of expanded.split(/[\s"'`;|&<>(){},=]+/)) {
+  // Anywhere in the text: a home folder with a space in it (`/Users/Jane Doe`)
+  // splits `~/.aws/credentials`, once expanded, into words that name nothing.
+  const slashed = expanded.replace(/\\/g, '/');
+  const named = outside.find((dir) => {
+    const spelled = escapeRegExp(path.resolve(dir).replace(/\\/g, '/').replace(/\/+$/, ''));
+    return new RegExp(spelled + PATH_END, process.platform === 'win32' ? 'i' : '').test(slashed);
+  });
+  if (named) return named.startsWith(home) ? `~${named.slice(home.length).replace(/\\/g, '/')}` : named;
+
+  // Words and path-like pieces: a path inside an option (`--out=.env`) and one
+  // in quotes are found too, a quoted one also whole (`"my dir/.env"`).
+  const quoted = [...expanded.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? '');
+  for (const token of [...quoted, ...expanded.split(/[\s"'`;|&<>(){},=]+/)]) {
     if (token.length < 2 || token.startsWith('-') && !/[\\/]/.test(token)) continue;
     // A glob is not resolved; see the limits above.
     if (/[*?[\]]/.test(token)) continue;

@@ -270,7 +270,9 @@ export const BudgetConfigSchema = z.object({
    * a runaway multi-agent burn. At 80% of it the run starts no new work and
    * writes its answer from what is done; it is stopped outright only past it
    * (router/run-budget.ts). Resets every run. Raise it for genuinely large
-   * jobs. Defaults to 200k.
+   * jobs. Defaults to 200k. Input served from the provider's prompt cache
+   * counts at its price ratio (a tenth for most models), so a long, cheap tool
+   * loop isn't cut short by tokens that cost almost nothing.
    */
   maxTokensPerRun:  z.number().int().positive().default(200_000),
   /**

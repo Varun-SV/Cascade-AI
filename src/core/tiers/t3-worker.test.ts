@@ -2394,6 +2394,77 @@ describe("workers don't delete each other's files (the write/delete churn)", () 
   });
 });
 
+describe('a worker removing its own scratch file goes ahead only when that is all the call removes (Codex on #396)', () => {
+  // One worker's run against a board that already knows who wrote what.
+  async function run(root: string, memory: unknown, worker: string, command: string) {
+    const router = {
+      generate: vi.fn()
+        .mockResolvedValueOnce(makeResult('', [{ id: 'c-sh', name: 'shell', input: { command } }], 'tool_use'))
+        .mockResolvedValue(makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}')),
+      getModelForTier: () => undefined,
+      getRunMemory: () => memory,
+    } as unknown as CascadeRouter;
+    const execute = vi.fn(async () => 'ok');
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'shell', description: 's', inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } }],
+      getWorkspaceRoot: () => root,
+      requiresApproval: () => true,
+      isDangerous: () => true,
+      execute,
+    } as unknown as Partial<ToolRegistry>);
+    const escalator = new PermissionEscalator(1000, true, false, true);
+    const asked: PermissionRequest[] = [];
+    escalator.on('permission:user-required', (r: PermissionRequest) => { asked.push(r); escalator.resolveUserDecision(r.id, false); });
+    const w = new T3Worker(router, registry, 't2-a');
+    Object.defineProperty(w, 'id', { value: worker });
+    w.setPermissionEscalator(escalator);
+    await w.execute(makeAssignment({ subtaskId: 's-a' }), 'task-scratch');
+    return { asked, execute };
+  }
+
+  it('asks when the command removes more than its own scratch file: `rm scratch.txt; rm important.txt`', async () => {
+    const { RunMemory } = await import('../knowledge/run-memory.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-scratch-'));
+    try {
+      const memory = new RunMemory(root);
+      fs.writeFileSync(path.join(root, 'important.txt'), 'keep');
+      fs.writeFileSync(path.join(root, 'scratch.txt'), 'tmp');
+      memory.noteAuthor('T3-a', path.join(root, 'scratch.txt'), true);
+
+      const compound = await run(root, memory, 'T3-a', 'rm scratch.txt; rm important.txt');
+      expect(compound.asked).toHaveLength(1);
+      expect(compound.execute).not.toHaveBeenCalled();
+
+      // The lone delete of its own file still goes ahead.
+      const lone = await run(root, memory, 'T3-a', 'rm scratch.txt');
+      expect(lone.asked).toEqual([]);
+      expect(lone.execute).toHaveBeenCalledWith('shell', expect.anything(), expect.anything());
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("refuses `rm -r` of a folder holding another worker's file, and asks before removing even its own folder", async () => {
+    const { RunMemory } = await import('../knowledge/run-memory.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-scratch-'));
+    try {
+      const memory = new RunMemory(root);
+      fs.mkdirSync(path.join(root, 'scratch'));
+      fs.writeFileSync(path.join(root, 'scratch/report.txt'), 'B');
+      memory.noteAuthor('T3-a', path.join(root, 'scratch'), true);
+      memory.noteAuthor('T3-b', path.join(root, 'scratch/report.txt'), true);
+
+      const theirs = await run(root, memory, 'T3-a', 'rm -r scratch');
+      expect(theirs.asked).toEqual([]);
+      expect(theirs.execute).not.toHaveBeenCalled();
+
+      fs.mkdirSync(path.join(root, 'mine'));
+      memory.noteAuthor('T3-a', path.join(root, 'mine'), true);
+      const mine = await run(root, memory, 'T3-a', 'rm -r mine');
+      expect(mine.asked).toHaveLength(1);
+      expect(mine.execute).not.toHaveBeenCalled();
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
 describe('workers share what they find (run-memory.ts)', () => {
   // The run that prompted this: one worker ran git in a folder with no
   // repository, and the next ran the same command there and paid to learn it again.
@@ -2807,5 +2878,60 @@ describe('reliability round 2: what a worker must deliver, and what it is told',
       expect(prompt(bare)).toMatch(/not a git repository: do not run git commands/);
       expect(prompt(process.cwd())).not.toMatch(/not a git repository/);
     } finally { fs.rmSync(bare, { recursive: true, force: true }); }
+  });
+});
+
+describe('reliability round 1: a worker stopped or looping', () => {
+  const scripted = (calls: Array<GenerateResult | Error>) => {
+    const queue = [...calls];
+    return {
+      generate: vi.fn(async (_tier: string, options: { messages: Array<{ content: unknown }> }) => {
+        const latest = options.messages[options.messages.length - 1];
+        if (typeof latest?.content === 'string' && latest.content.startsWith('Self-test this output')) {
+          return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        }
+        const next = queue.shift() ?? makeResult('done');
+        if (next instanceof Error) throw next;
+        return next;
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+  };
+  const schema = { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path'] };
+
+  it('stopped by the budget before its summary, hands on what it did instead of nothing', async () => {
+    const wrapUp = Object.assign(new Error('Most of this task\'s budget is spent'), { name: 'BudgetWrapUpError' });
+    const router = scripted([makeResult('', [{ id: 'w1', name: 'file_write', input: { path: 'node.md', content: 'v26' } }], 'tool_use'), wrapUp]);
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'file_write', description: 'w', inputSchema: schema }],
+      execute: vi.fn().mockResolvedValue('Wrote node.md'),
+    } as unknown as Partial<ToolRegistry>);
+    const result = await new T3Worker(router, registry, 't2').execute(makeAssignment(), 'task-wrap');
+    expect(result.status).toBe('FAILED');
+    expect(result.output).toMatch(/Stopped by the budget before writing a summary/);
+    expect(result.output).toContain('file_write');
+    expect(result.output).toContain('node.md');
+  });
+
+  it('says to stop rewriting a file from the third write, and refuses a sixth', async () => {
+    const write = (n: number) => makeResult('', [{ id: `w${n}`, name: 'file_write', input: { path: 'plan.md', content: `v${n}` } }], 'tool_use');
+    const router = scripted([write(1), write(2), write(3), write(4), write(5), write(6), makeResult('finished')]);
+    const execute = vi.fn().mockResolvedValue('Wrote plan.md');
+    const seen: string[] = [];
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'file_write', description: 'w', inputSchema: schema }],
+      getWorkspaceRoot: () => os.tmpdir(),
+      execute,
+    } as unknown as Partial<ToolRegistry>);
+    const worker = new T3Worker(router, registry, 't2');
+    await worker.execute(makeAssignment(), 'task-rewrite');
+    // The tool results the model was given are in its later prompts.
+    for (const [, options] of (router.generate as ReturnType<typeof vi.fn>).mock.calls as Array<[string, { messages: Array<{ role: string; content: unknown }> }]>) {
+      for (const m of options.messages) if (m.role === 'tool' && typeof m.content === 'string') seen.push(m.content);
+    }
+    expect(execute).toHaveBeenCalledTimes(5);
+    expect(seen.some((c) => /This is write 3 of this file/.test(c))).toBe(true);
+    expect(seen.some((c) => /This is write 5 of this file.*a further write of it will not be run/s.test(c))).toBe(true);
+    expect(seen.some((c) => /was not run: plan\.md has been written 5 times/.test(c))).toBe(true);
   });
 });

@@ -880,10 +880,32 @@ export class RunMemory {
     return [...(this.authors.get(abs)?.writers ?? [])].filter((w) => w !== worker);
   }
 
+  /** The workers other than `worker` that wrote a file inside folder `dirAbs` in this run. */
+  otherWritersUnder(worker: string, dirAbs: string): string[] {
+    const prefix = dirAbs.endsWith(path.sep) ? dirAbs : dirAbs + path.sep;
+    const out = new Set<string>();
+    for (const [abs, a] of this.authors) {
+      if (abs.startsWith(prefix)) for (const w of a.writers) if (w !== worker) out.add(w);
+    }
+    return [...out];
+  }
+
   /** Whether `worker` made this file in this run and no other worker has written it since. */
   madeBy(worker: string, abs: string): boolean {
     const a = this.authors.get(abs);
     return a?.createdBy === worker && a.writers.size === 1;
+  }
+
+  /** The files this run's workers wrote that are still there, relative to the project. */
+  filesWritten(): string[] {
+    // Names go into a prompt for a model that may be a cloud one: a file under
+    // privacy.paths (a local-only worker's) is left out, as changedFor leaves it
+    // out, since a file's name can say what it holds (Codex on #402).
+    const rules = this.privacy();
+    return [...this.authors.keys()]
+      .filter((abs) => { try { return fs.statSync(abs).isFile(); } catch { return false; } })
+      .filter((abs) => !(rules?.hasPolicies() && rules.coversFile(abs, this.root)))
+      .map((abs) => path.relative(this.root, abs).split(path.sep).join('/') || abs);
   }
 
   /** A file removed: whoever writes it next makes it anew. */

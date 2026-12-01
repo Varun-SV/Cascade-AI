@@ -994,3 +994,20 @@ describe('the planners (T1, T2) are told what workers found', () => {
     expect(mem.unseenBy('T3-b').map((f) => f.key)).toEqual(['git-repo:the project folder']);
   });
 });
+
+describe('filesWritten leaves out local-only files (Codex on #402)', () => {
+  it('names the files the run wrote, without those under privacy.paths', async () => {
+    const { PrivacyPaths } = await import('../privacy/paths.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-written-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'secret'));
+      fs.writeFileSync(path.join(dir, 'report.md'), 'r');
+      fs.writeFileSync(path.join(dir, 'secret', 'patient-names.csv'), 'p');
+      const rules = new PrivacyPaths([{ pattern: 'secret/**', policy: 'local-only' }]);
+      const mem = new RunMemory(dir, undefined, () => true, () => rules);
+      mem.noteAuthor('T3-a', path.join(dir, 'report.md'), true);
+      mem.noteAuthor('T3-local', path.join(dir, 'secret', 'patient-names.csv'), true);
+      expect(mem.filesWritten()).toEqual(['report.md']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
