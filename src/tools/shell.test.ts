@@ -129,3 +129,86 @@ describe('stopsCascade: commands that would end Cascade itself', () => {
       .rejects.toThrow(/would stop Cascade itself.*by its own process id, or by the port/);
   });
 });
+
+describe('the blocklist matches where a command starts (a script that said "format" was refused)', () => {
+  it('blocks an entry run as a command, however it is reached', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['format C:', 'ls; format C:', 'echo ok && sudo rm -rf build', "trap 'rm -rf \"$d\"' EXIT", 'find . -name x -exec rm -rf {} \;', 'xargs rm -rf < list', 'bash -c "rm -rf out"', 'x=$(rm -rf tmp)',
+      // Codex on #403: a path, an assignment, a wrapper's options.
+      '/bin/rm -rf build', 'TMPDIR=/tmp rm -rf build', 'env TMPDIR=/tmp rm -rf build', 'sudo -u root rm -rf build', 'timeout 10 rm -rf build', '/usr/bin/env -i rm -rf build',
+      // Codex on #403: after control-flow keywords.
+      'if true; then rm -rf build; fi', 'for d in build; do rm -rf "$d"; done', 'while x; do sudo rm -rf y; done']) {
+      const entry = /format/.test(cmd) ? 'format' : /sudo rm/.test(cmd) ? 'sudo rm' : 'rm -rf';
+      expect(blocklistHit(cmd, entry), cmd).toBe(true);
+    }
+  });
+  it('does not block a command that only mentions it', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    expect(blocklistHit(`python - <<'PY'\nprint("{} rows".format(n))\nPY`, 'format')).toBe(false);
+    expect(blocklistHit('grep -n "table format" README.md', 'format')).toBe(false);
+    expect(blocklistHit('prettier --check src/formatter.ts', 'format')).toBe(false);
+    expect(blocklistHit('echo "do not rm -rfx this"', 'rm -rf')).toBe(false);
+  });
+});
+
+describe('a blocklist entry a person adds still matches anywhere', () => {
+  it('blocks a mention of it; the built-in "format" only blocks the command', async () => {
+    const { ShellTool } = await import('./shell.js');
+    const tool = new ShellTool([], ['SECRET', 'format']);
+    await expect(tool.execute({ command: 'echo $secret' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).rejects.toThrow(/blocklist/i);
+    await expect(tool.execute({ command: 'format C:' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).rejects.toThrow(/blocklist/i);
+    await expect(tool.execute({ command: 'echo "{}".format' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).resolves.toBeDefined();
+  });
+});
+
+describe('the blocklist check takes linear time (Codex on #403: a crafted command stalled the regex)', () => {
+  it('answers at once for long wrapper-option chains', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    const crafted = 'env ' + '-u env '.repeat(5000) + 'printf ok';
+    const t0 = Date.now();
+    expect(blocklistHit(crafted, 'rm -rf')).toBe(false);
+    expect(blocklistHit(crafted + '; rm -rf x', 'rm -rf')).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+});
+
+describe('rm -rf stays a substring match: every form of it is blocked (Codex on #403)', () => {
+  it('blocks combined flags and a leading redirection; format is blocked after one too', async () => {
+    const { ShellTool } = await import('./shell.js');
+    const tool = new ShellTool([], ['rm -rf', 'sudo rm', 'format', 'mkfs']);
+    const run = (command: string) => tool.execute({ command }, { tierId: 't', sessionId: 's', requireApproval: false } as never);
+    await expect(run('rm -rfv build')).rejects.toThrow(/blocklist/i);
+    await expect(run('2>/dev/null rm -rf build')).rejects.toThrow(/blocklist/i);
+    await expect(run('2>/dev/null format C:')).rejects.toThrow(/blocklist/i);
+    await expect(run('echo "{} rows".format')).resolves.toBeDefined();
+  });
+});
+
+describe('format named as a Windows executable is still blocked (Codex on #403)', () => {
+  it('blocks format.com, FORMAT.EXE and a backslash path', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['format.com D: /Q', 'FORMAT.EXE D:', 'C:\\Windows\\System32\\format.com D: /Q', '"C:\\Windows\\System32\\format.com" D:']) {
+      expect(blocklistHit(cmd, 'format'), cmd).toBe(true);
+    }
+    expect(blocklistHit('python -c "print(1)" > formatted.txt', 'format')).toBe(false);
+  });
+});
+
+describe('format run through a Windows interpreter is still blocked (Codex on #403)', () => {
+  it('blocks cmd /c, cmd /k, powershell -Command and wsl', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['cmd /c format D: /Q', 'cmd.exe /k format D:', 'CMD /S /C format D:', 'powershell -Command format D:', 'pwsh -c format D:']) {
+      expect(blocklistHit(cmd, 'format'), cmd).toBe(true);
+    }
+    expect(blocklistHit('cmd /c dir', 'format')).toBe(false);
+  });
+});
+
+describe('a redirection written apart from its target is skipped (Codex on #403)', () => {
+  it('blocks format after > NUL, 2> err.txt and < in.txt', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['cmd /c > NUL format D:', '2> err.txt format D:', '< in.txt format D:', '>> log format D:']) {
+      expect(blocklistHit(cmd, 'format'), cmd).toBe(true);
+    }
+  });
+});
