@@ -368,3 +368,19 @@ describe('PermissionEscalator in auto mode with checkpoints', () => {
     expect(asked).toBe(2);
   });
 });
+
+describe('a relative shell cwd is judged where it runs: in the workspace (Codex on #405)', () => {
+  it('names the workspace file a write in cwd "." touches, not the process directory\'s', async () => {
+    const { assessRisk, shellWorkingDir } = await import('./risk.js');
+    const root = path.join(os.tmpdir(), 'cascade-risk-root');
+    const risk = assessRisk('shell', { command: 'echo replacement > config.local', cwd: '.' }, root);
+    expect(risk.writes).toEqual([path.join(root, 'config.local')]);
+    const sub = assessRisk('shell', { command: 'echo x > a.txt', cwd: 'sub' }, root);
+    expect(sub.writes).toEqual([path.join(root, 'sub', 'a.txt')]);
+    // The command runs in exactly the folder the check judged.
+    expect(shellWorkingDir(root, '.')).toBe(root);
+    expect(shellWorkingDir(root, 'sub')).toBe(path.join(root, 'sub'));
+    expect(shellWorkingDir(root, '')).toBe(root);
+    expect(shellWorkingDir(root, undefined)).toBe(root);
+  });
+});

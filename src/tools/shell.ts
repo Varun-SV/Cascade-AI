@@ -5,9 +5,8 @@
 import { type ChildProcess, type SpawnOptions, execFile, spawn } from 'node:child_process';
 import type { ToolExecuteOptions } from '../types.js';
 import fs from 'node:fs';
-import path from 'node:path';
 import { BaseTool } from './base.js';
-import { assessRisk } from '../core/permissions/risk.js';
+import { assessRisk, shellWorkingDir } from '../core/permissions/risk.js';
 
 export interface Ran { stdout: string; stderr: string; code: number; timedOut: boolean }
 
@@ -235,7 +234,8 @@ export class ShellTool extends BaseTool {
     // `cwd: "."` ran its tests outside the project and found no package. And a folder that
     // does not exist is said in so many words, not as "spawn /bin/sh ENOENT".
     const asked = input['cwd'];
-    const cwd = typeof asked === 'string' && asked.trim() ? path.resolve(this.workspaceRoot, asked) : this.workspaceRoot;
+    // The same resolution the risk check used to decide whether this may run unasked.
+    const cwd = shellWorkingDir(this.workspaceRoot, asked);
     if (!isDirectory(cwd)) {
       throw new Error(`Working directory ${asked} does not exist. The workspace is ${this.workspaceRoot}: leave cwd out to run there, or give a folder inside it.`);
     }
