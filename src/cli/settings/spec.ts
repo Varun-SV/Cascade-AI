@@ -43,6 +43,8 @@ export interface SettingItem {
   min?: number;
   max?: number;
   integer?: boolean;
+  /** A secret taken exactly as typed, spaces included (a proxy password); not an API key. */
+  verbatim?: boolean;
   get?: (c: CascadeConfig) => unknown;
   set?: (c: CascadeConfig, value: unknown) => void;
   action?: ActionId;
@@ -167,7 +169,7 @@ export const SETTINGS: SettingItem[] = [
       if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
     } },
   { id: 'proxyUser', section: 'tools', label: 'Proxy user name', help: 'If your proxy asks for a login. Needs a proxy address.', kind: 'text', get: (c) => normalizeProxySettings(c.proxy).username, set: (c, v) => put(c, 'proxy.username', v) },
-  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', get: (c) => normalizeProxySettings(c.proxy).password, set: (c, v) => put(c, 'proxy.password', v) },
+  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', verbatim: true, get: (c) => normalizeProxySettings(c.proxy).password, set: (c, v) => put(c, 'proxy.password', v) },
   { id: 'noProxy', section: 'tools', label: 'No-proxy list', help: 'Hosts that skip the proxy, comma-separated: names (example.com also covers its subdomains), IPs, or ranges like 10.0.0.0/8. Added to NO_PROXY when the address is empty.', kind: 'text', ...field('proxy.noProxy') },
   { id: 'mcp', section: 'tools', label: 'MCP servers', help: 'See your MCP servers. Add one with `cascade mcp connect <url>`.', kind: 'action', action: 'mcp' },
 
@@ -257,6 +259,8 @@ export function parseValue(item: SettingItem, raw: string): { ok: true; value: u
       if (text && /address|url/i.test(item.label) && !/^https?:\/\/\S+$/i.test(text)) return { ok: false, error: `${item.label} is a web address, starting http:// or https://.` };
       return { ok: true, value: text || undefined };
     case 'secret':
+      // A password may hold spaces, leading and trailing ones too (Codex on #399).
+      if (item.verbatim) return { ok: true, value: raw === '' ? undefined : raw };
       if (/\s/.test(text)) return { ok: false, error: 'A key has no spaces in it.' };
       return { ok: true, value: text || undefined };
     default:

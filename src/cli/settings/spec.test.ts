@@ -187,3 +187,14 @@ describe('a proxy address with a login written into the config file', () => {
     expect(c.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann', password: 'hunter2' });
   });
 });
+
+describe('a proxy password is taken exactly as typed (Codex on #399)', () => {
+  it('keeps spaces, inside and around it; an API key still refuses them', async () => {
+    const { SETTINGS, parseValue } = await import('./spec.js');
+    const pw = SETTINGS.find((i) => i.id === 'proxyPassword')!;
+    expect(parseValue(pw, ' my pass ')).toEqual({ ok: true, value: ' my pass ' });
+    expect(parseValue(pw, '')).toEqual({ ok: true, value: undefined });
+    const key = SETTINGS.find((i) => i.id === 'braveKey')!;
+    expect(parseValue(key, 'a b')).toMatchObject({ ok: false });
+  });
+});
