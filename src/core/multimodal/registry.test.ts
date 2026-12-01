@@ -8,6 +8,7 @@ import {
   allCapabilities,
   capabilityCost,
   describeGenerationForPlanner,
+  qualityOf,
 } from './registry.js';
 import { classifyModality, isChatModel } from '../../providers/model-filter.js';
 
@@ -74,8 +75,15 @@ describe('capability pricing', () => {
   });
 
   it('labels the unit, not just the number', () => {
-    const dalle = allCapabilities().find((c) => c.modelId === 'dall-e-3')!;
-    expect(capabilityCost(dalle)!.label).toMatch(/per image/);
+    const gemini = allCapabilities().find((c) => c.modelId === 'gemini-2.5-flash-image')!;
+    expect(capabilityCost(gemini)!.label).toMatch(/per image/);
+    // GPT Image is billed per token, so its label says so rather than inventing a
+    // per-image number that depends on size and quality.
+    const gptImage = allCapabilities().find((c) => c.modelId === 'gpt-image-2.6-sunburst')!;
+    const gptCost = capabilityCost(gptImage)!;
+    expect(gptCost.unit).toBe('per token');
+    expect(gptCost.label).toMatch(/per 1M image tokens out/);
+    expect(gptCost.label).toMatch(/per 1M prompt tokens in/);
     const tts = allCapabilities().find((c) => c.modelId === 'tts-1')!;
     expect(capabilityCost(tts)!.label).toMatch(/per character/);
   });
@@ -91,9 +99,11 @@ describe('MultimodalRegistry', () => {
 
   it('only offers capabilities whose provider is configured', () => {
     const openaiOnly = new MultimodalRegistry(['openai']);
-    expect(openaiOnly.select('image')!.capability.provider).toBe('openai');
+    expect(openaiOnly.select('image')!.capability.modelId).toBe('gpt-image-2.6-sunburst');
     // Gemini's image model exists in the catalogue but there is no key for it.
-    expect(openaiOnly.usable('image').map((c) => c.modelId)).toEqual(['dall-e-3']);
+    expect(openaiOnly.usable('image').map((c) => c.modelId)).toEqual([
+      'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare',
+    ]);
 
     const geminiOnly = new MultimodalRegistry(['gemini']);
     expect(geminiOnly.select('image')!.capability.modelId).toBe('gemini-2.5-flash-image');
@@ -149,21 +159,45 @@ describe('MultimodalRegistry', () => {
   });
 
   it('says plainly when a choice was made on price, not quality', () => {
-    // Image models carry no quality prior, so the reason must not imply one.
-    const r = new MultimodalRegistry(['openai', 'gemini']);
-    const pick = r.select('image')!;
-    expect(pick.reason).toContain('cost choice, not a quality one');
-    // Cheapest of the two priced options. gemini-2.5-flash-image ($0.039/image)
-    // undercuts dall-e-3 ($0.040), so the automatic pick moved to Gemini when
-    // the Imagen entry was migrated — a price consequence of the migration, not
-    // a quality judgement.
-    expect(pick.capability.modelId).toBe('gemini-2.5-flash-image');
+    // gemini-2.5-flash-image carries no quality ranking, so on a Gemini-only
+    // account the reason must not imply one.
+    const geminiOnly = new MultimodalRegistry(['gemini']);
+    const unranked = geminiOnly.select('image')!;
+    expect(unranked.capability.modelId).toBe('gemini-2.5-flash-image');
+    expect(unranked.reason).toContain('cost choice, not a quality one');
+
+    // GPT Image IS ranked (Arena text-to-image percentile), so with both keys the
+    // OpenAI model wins on quality, and the reason cites where that came from.
+    const both = new MultimodalRegistry(['openai', 'gemini']);
+    const ranked = both.select('image')!;
+    expect(ranked.capability.modelId).toBe('gpt-image-2.6-sunburst');
+    expect(ranked.reason).toContain('ranked highest');
+    expect(ranked.reason).toContain('98th percentile on the Arena text-to-image leaderboard');
+    expect(ranked.reason).not.toContain('cost choice');
+    // Ranked before unranked: Gemini is still offered, but last.
+    expect(both.rank('image').at(-1)!.capability.modelId).toBe('gemini-2.5-flash-image');
+  });
+
+  it('puts the fast variant first for a draft', () => {
+    const r = new MultimodalRegistry(['openai']);
+    expect(r.select('image')!.capability.modelId).toBe('gpt-image-2.6-sunburst');
+    const draft = r.select('image', { draft: true })!;
+    expect(draft.capability.modelId).toBe('gpt-image-2.6-flare');
+    expect(draft.reason).toContain('for a draft');
+  });
+
+  it('ranks a GPT Image successor by its predecessor\'s Arena score, and says so', () => {
+    const sunburst = allCapabilities().find((c) => c.modelId === 'gpt-image-2.6-sunburst')!;
+    const q = qualityOf(sunburst)!;
+    expect(q.quality).toBe(98);
+    expect(q.basis).toContain('gpt-image-2.5-sunburst');
   });
 
   it('honours an explicit model request over the automatic choice', () => {
     const r = new MultimodalRegistry(['openai', 'gemini']);
-    const pick = r.select('image', { preferModel: 'dall-e-3' })!;
-    expect(pick.capability.modelId).toBe('dall-e-3');
+    // Gemini ranks below GPT Image, so asking for it by name is what moves it up.
+    const pick = r.select('image', { preferModel: 'gemini-2.5-flash-image' })!;
+    expect(pick.capability.modelId).toBe('gemini-2.5-flash-image');
     expect(pick.reason).toContain('Requested explicitly');
   });
 
@@ -171,13 +205,13 @@ describe('MultimodalRegistry', () => {
     // Naming a model there is no key for should fall back, not dead-end.
     const r = new MultimodalRegistry(['openai']);
     const pick = r.select('image', { preferModel: 'gemini-2.5-flash-image' })!;
-    expect(pick.capability.modelId).toBe('dall-e-3');
+    expect(pick.capability.modelId).toBe('gpt-image-2.6-sunburst');
   });
 
   it('tells the planner what it cannot do, not just what it can', () => {
     const r = new MultimodalRegistry(['openai', 'gemini']);
     const described = r.describe();
-    expect(described).toContain('dall-e-3');
+    expect(described).toContain('gpt-image-2.6-sunburst');
     // The two most commonly assumed-present capabilities. A planner that
     // assumes either writes a step that can never run.
     expect(described).toContain('music: no supported provider');
@@ -227,11 +261,13 @@ describe('describeGenerationForPlanner', () => {
   });
 
   it('quotes only the unit when a modality has two models at different prices', () => {
-    // Image has dall-e-3 and gemini-2.5-flash-image at different rates; picking
-    // one, or averaging them, would state a price nobody is charged.
+    // Image has GPT Image (per token) and gemini-2.5-flash-image (per image) at
+    // different rates; picking one, or averaging them, would state a price nobody
+    // is charged. Each image is still a separate charge that grows with size and
+    // quality, which is what the planner needs to hear.
     const out = describeGenerationForPlanner(ALL);
     const imageLine = out.split('\n').find((l) => l.startsWith('- "generate_image"'))!;
-    expect(imageLine).toContain('Billed per image.');
+    expect(imageLine).toContain('Billed per image; the cost grows with size and quality.');
     expect(imageLine).not.toMatch(/\$\d/);
   });
 

@@ -118,8 +118,11 @@ describe('media tools refuse cleanly rather than throwing', () => {
 //  scoped to ONE provider+model, but `generate_image` let it escape untouched to
 //  the T3 worker, which reads `classifyProviderError(err).systemic` as "this
 //  capability is gone" and kills the whole worker with a CriticalToolError. On an
-//  account with BOTH image providers configured, Gemini's endpoint 404ing killed
-//  runs that dall-e-3 could have finished — no second provider was ever tried.
+//  account with BOTH image providers configured, one endpoint 404ing killed runs
+//  the other provider could have finished — no second provider was ever tried.
+//
+//  GPT Image ranks above Gemini's unranked image model, so on an account with both
+//  keys OpenAI (gpt-image-2.6-sunburst) is the primary and Gemini the fallback.
 //
 //  These pin the three decisions that fix is made of: retry a systemic failure on
 //  a different provider, do NOT retry anything else, and only report the
@@ -143,6 +146,11 @@ function asGenerateThrows(raw: unknown, modelId: string): Error {
   return new Error(describeProviderError(classifyProviderError(raw), modelId));
 }
 
+/** OpenAI's top pick 404s: the shape a retired image model (dall-e-3) answered with. */
+const OPENAI_404 = asGenerateThrows(
+  Object.assign(new Error("The model 'gpt-image-2.6-sunburst' does not exist"), { status: 404 }),
+  'gpt-image-2.6-sunburst',
+);
 /** A 404 from Gemini's image endpoint — the exact reported failure. */
 const GEMINI_404 = asGenerateThrows(
   Object.assign(new Error('models/gemini-2.5-flash-image is not found for API version v1beta'), { status: 404 }),
@@ -151,19 +159,19 @@ const GEMINI_404 = asGenerateThrows(
 /** OpenAI's key is dead too. */
 const OPENAI_401 = asGenerateThrows(
   Object.assign(new Error('Incorrect API key provided'), { status: 401 }),
-  'dall-e-3',
+  'gpt-image-2.6-sunburst',
 );
-/** A safety refusal: per-task, and it would very plausibly refuse anywhere. */
-const BLOCKED = asGenerateThrows(
+/** A safety refusal: per-task, and it would very plausibly refuse anywhere. Used
+ *  as the FALLBACK (Gemini) refusing, to prove a non-systemic fallback failure
+ *  isn't mixed into a message that gets reclassified as systemic. */
+const GEMINI_BLOCKED = asGenerateThrows(
   new Error('Image request was blocked by the provider (SAFETY).'),
   'gemini-2.5-flash-image',
 );
-/** The FALLBACK provider refusing on content grounds — used to prove a
- *  non-systemic fallback failure isn't mixed into a message that gets
- *  reclassified as systemic. */
+/** The PRIMARY provider (OpenAI) refusing on content grounds. */
 const OPENAI_BLOCKED = asGenerateThrows(
   new Error('Your request was rejected as a result of our safety system.'),
-  'dall-e-3',
+  'gpt-image-2.6-sunburst',
 );
 
 function asset(modelId: string, provider: string): GeneratedAsset {
@@ -195,11 +203,11 @@ describe('generate_image falls back across providers before declaring the capabi
   beforeEach(() => { generateImageMock.mockReset(); });
 
   it('retries a systemic failure on the other configured provider and reports the model that actually drew', async () => {
-    // Gemini is the automatic pick (cheaper) and it 404s. dall-e-3 is right
+    // GPT Image is the automatic pick (ranked) and it 404s. Gemini is right
     // there with a working key.
     generateImageMock
-      .mockRejectedValueOnce(GEMINI_404)
-      .mockResolvedValueOnce(asset('dall-e-3', 'openai'));
+      .mockRejectedValueOnce(OPENAI_404)
+      .mockResolvedValueOnce(asset('gemini-2.5-flash-image', 'gemini'));
 
     const signal = new AbortController().signal;
     const out = await imageToolWith(['openai', 'gemini']).execute(
@@ -207,37 +215,39 @@ describe('generate_image falls back across providers before declaring the capabi
       { ...RUN_OPTS, signal },
     );
 
-    expect(attemptedProviders()).toEqual(['gemini', 'openai']);
+    expect(attemptedProviders()).toEqual(['openai', 'gemini']);
     // The retry must carry the OTHER provider's config, not the failed one's —
-    // retrying dall-e-3 with the Gemini key would just fail differently.
-    expect(generateImageMock.mock.calls[1]![1]).toBe(OPENAI_CFG);
+    // retrying Gemini with the OpenAI key would just fail differently.
+    expect(generateImageMock.mock.calls[1]![1]).toBe(GEMINI_CFG);
     // Cancellation still has to reach the retry; a run killed mid-fallback
     // must not keep paying for an image nobody will see.
     expect(generateImageMock.mock.calls[1]![3]).toBe(signal);
 
     // Same result shape as an un-fallen-back call…
-    expect(out).toContain('Image generated and saved to /w/dall-e-3.png.');
-    expect(out).toContain('reference it as: ![description](/w/dall-e-3.png)');
+    expect(out).toContain('Image generated and saved to /w/gemini-2.5-flash-image.png.');
+    expect(out).toContain('reference it as: ![description](/w/gemini-2.5-flash-image.png)');
     // …but the reported model is the one that produced the bytes.
-    expect(out).toContain('Model: dall-e-3');
-    expect(out).not.toContain('Model: gemini-2.5-flash-image');
+    expect(out).toContain('Model: gemini-2.5-flash-image');
+    expect(out).not.toContain('Model: gpt-image-2.6-sunburst');
     // And the broken provider is still surfaced — the run succeeded, so nothing
     // else will ever mention that a configured key is dead.
-    expect(out).toContain('gemini failed first');
+    expect(out).toContain('openai failed first');
   });
 
   it('honours an explicit model request and still falls back off it when it fails systemically', async () => {
+    // Gemini is NOT the automatic pick any more, so asking for it by name is
+    // what puts it first; its 404 still falls back to GPT Image.
     generateImageMock
-      .mockRejectedValueOnce(OPENAI_401)
-      .mockResolvedValueOnce(asset('gemini-2.5-flash-image', 'gemini'));
+      .mockRejectedValueOnce(GEMINI_404)
+      .mockResolvedValueOnce(asset('gpt-image-2.6-sunburst', 'openai'));
 
     const out = await imageToolWith(['openai', 'gemini']).execute(
-      { prompt: 'a cat', model: 'dall-e-3' },
+      { prompt: 'a cat', model: 'gemini-2.5-flash-image' },
       RUN_OPTS,
     );
 
-    expect(attemptedProviders()).toEqual(['openai', 'gemini']);
-    expect(out).toContain('Model: gemini-2.5-flash-image');
+    expect(attemptedProviders()).toEqual(['gemini', 'openai']);
+    expect(out).toContain('Model: gpt-image-2.6-sunburst');
   });
 
   it('propagates an error naming every provider tried when they all fail systemically', async () => {
@@ -245,18 +255,18 @@ describe('generate_image falls back across providers before declaring the capabi
     // account can draw. t3-worker's CriticalToolError fast-fail is correct
     // here, so the tool's job is only to make sure it fires with the full story.
     generateImageMock
-      .mockRejectedValueOnce(GEMINI_404)
-      .mockRejectedValueOnce(OPENAI_401);
+      .mockRejectedValueOnce(OPENAI_401)
+      .mockRejectedValueOnce(GEMINI_404);
 
     const err = await imageToolWith(['openai', 'gemini'])
       .execute({ prompt: 'a cat' }, RUN_OPTS)
       .then(() => null, (e: unknown) => e as Error & { systemic?: boolean });
 
     expect(err).toBeInstanceOf(Error);
-    expect(attemptedProviders()).toEqual(['gemini', 'openai']);
+    expect(attemptedProviders()).toEqual(['openai', 'gemini']);
     // Both providers named, with each one's own words kept.
+    expect(err!.message).toContain('gpt-image-2.6-sunburst');
     expect(err!.message).toContain('gemini-2.5-flash-image');
-    expect(err!.message).toContain('dall-e-3');
     expect(err!.message).toContain('every configured provider');
     // Tagged, so the worker escalates deterministically instead of re-deriving
     // "systemic" from prose — and the classifier agrees either way.
@@ -265,24 +275,24 @@ describe('generate_image falls back across providers before declaring the capabi
   });
 
   it('propagates the fallback\'s own non-systemic error, unmixed with the primary\'s systemic wording', async () => {
-    // Gemini 404s (systemic, triggers the retry) and dall-e-3 then refuses on
+    // GPT Image 404s (systemic, triggers the retry) and Gemini then refuses on
     // content grounds (non-systemic). Regression: the combined "every provider
-    // failed" message used to still carry Gemini's "model not found"/"model
+    // failed" message used to still carry the primary's "model not found"/"model
     // unavailable" wording, which t3-worker.ts's own classifyProviderError()
     // re-derives systemic-ness from — matching that leftover text and
     // fast-failing the whole worker even though the deciding failure (the
     // fallback's safety refusal) was never systemic. The propagated error must
     // be the fallback's own, so re-classifying it lands on content_filter.
     generateImageMock
-      .mockRejectedValueOnce(GEMINI_404)
-      .mockRejectedValueOnce(OPENAI_BLOCKED);
+      .mockRejectedValueOnce(OPENAI_404)
+      .mockRejectedValueOnce(GEMINI_BLOCKED);
 
     const err = await imageToolWith(['openai', 'gemini'])
       .execute({ prompt: 'something refused after failing over' }, RUN_OPTS)
       .then(() => null, (e: unknown) => e as Error & { systemic?: boolean });
 
-    expect(attemptedProviders()).toEqual(['gemini', 'openai']);
-    expect(err).toBe(OPENAI_BLOCKED); // the fallback's own error, not a wrapper
+    expect(attemptedProviders()).toEqual(['openai', 'gemini']);
+    expect(err).toBe(GEMINI_BLOCKED); // the fallback's own error, not a wrapper
     expect(err!.message).not.toMatch(/model unavailable|not found/i);
     expect(err!.systemic).not.toBe(true);
     expect(classifyProviderError(err).systemic).toBe(false);
@@ -292,21 +302,21 @@ describe('generate_image falls back across providers before declaring the capabi
   it('does not spend a second provider call on a non-systemic failure', async () => {
     // A safety refusal is about the PROMPT, not the provider. Retrying it
     // elsewhere burns latency and money to get refused again.
-    generateImageMock.mockRejectedValueOnce(BLOCKED);
+    generateImageMock.mockRejectedValueOnce(OPENAI_BLOCKED);
 
     await expect(
       imageToolWith(['openai', 'gemini']).execute({ prompt: 'something refused' }, RUN_OPTS),
     ).rejects.toThrow(/safety filter/);
 
     expect(generateImageMock).toHaveBeenCalledTimes(1);
-    expect(attemptedProviders()).toEqual(['gemini']);
+    expect(attemptedProviders()).toEqual(['openai']);
   });
 
   it('does not retry after the run is cancelled', async () => {
     // An in-flight call rejecting as the user cancels can carry any message at
     // all; "the user said stop" outranks whatever it classifies as.
     const ac = new AbortController();
-    generateImageMock.mockImplementationOnce(async () => { ac.abort(); throw GEMINI_404; });
+    generateImageMock.mockImplementationOnce(async () => { ac.abort(); throw OPENAI_404; });
 
     await expect(
       imageToolWith(['openai', 'gemini']).execute({ prompt: 'a cat' }, { ...RUN_OPTS, signal: ac.signal }),
@@ -334,15 +344,34 @@ describe('generate_image falls back across providers before declaring the capabi
     const tools = buildMediaTools({
       registry: new MultimodalRegistry(['openai', 'gemini']),
       sink: async (a: GeneratedAsset) => `/w/${a.filename}`,
-      lookupProvider: (p) => (p === 'gemini' ? GEMINI_CFG : undefined), // no OpenAI key
+      lookupProvider: (p) => (p === 'openai' ? OPENAI_CFG : undefined), // no Gemini key
     });
-    generateImageMock.mockRejectedValueOnce(GEMINI_404);
+    generateImageMock.mockRejectedValueOnce(OPENAI_404);
 
     await expect(
       tools.find((t) => t.name === 'generate_image')!.execute({ prompt: 'a cat' }, RUN_OPTS),
-    ).rejects.toBe(GEMINI_404);
+    ).rejects.toBe(OPENAI_404);
 
     expect(generateImageMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts on the next configured provider when the top pick has no config', async () => {
+    // The registry lists OpenAI (it ranks first), but its key does not resolve.
+    // That must not block a call Gemini, which is configured, can make.
+    const tools = buildMediaTools({
+      registry: new MultimodalRegistry(['openai', 'gemini']),
+      sink: async (a: GeneratedAsset) => `/w/${a.filename}`,
+      lookupProvider: (p) => (p === 'gemini' ? GEMINI_CFG : undefined), // no OpenAI key
+    });
+    generateImageMock.mockResolvedValueOnce(asset('gemini-2.5-flash-image', 'gemini'));
+
+    const out = await tools.find((t) => t.name === 'generate_image')!.execute({ prompt: 'a cat' }, RUN_OPTS);
+
+    expect(attemptedProviders()).toEqual(['gemini']);
+    expect(generateImageMock.mock.calls[0]![1]).toBe(GEMINI_CFG);
+    expect(out).toContain('Model: gemini-2.5-flash-image');
+    // Not a fallback: nothing failed, OpenAI was simply never callable.
+    expect(out).not.toContain('failed first');
   });
 });
 

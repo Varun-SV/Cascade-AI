@@ -2150,6 +2150,82 @@
       ]
     },
     {
+      "model": "gpt-image-2.6-sunburst",
+      "provider": "openai",
+      "modality": "image",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 5,
+          "outputPer1m": 30,
+          "cachedInputPer1m": 1.25,
+          "imageInputPer1m": 8
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "notes": "Read 2026-12-01 from the model page: text input $5, cached text $1.25, image input $8, cached image $2, image output $30 per 1M tokens; Batch half price. Cost per image depends on size and quality; Cascade prices each call from the response's usage."
+    },
+    {
+      "model": "gpt-image-2.6-flare",
+      "provider": "openai",
+      "modality": "image",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://developers.openai.com/api/docs/models/gpt-image-2.6-flare",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 5,
+          "outputPer1m": 30,
+          "cachedInputPer1m": 1.25,
+          "imageInputPer1m": 8
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "notes": "Read 2026-12-01 from the model page: text input $5, cached text $1.25, image input $8, cached image $2, image output $30 per 1M tokens; Batch half price. Cost per image depends on size and quality; Cascade prices each call from the response's usage."
+    },
+    {
+      "model": "gpt-image-2.5-sunburst",
+      "provider": "openai",
+      "modality": "image",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://developers.openai.com/api/docs/models/gpt-image-2.5-sunburst",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 5,
+          "outputPer1m": 30,
+          "cachedInputPer1m": 1.25,
+          "imageInputPer1m": 8
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "notes": "Read 2026-12-01 from the model page: text input $5, cached text $1.25, image input $8, cached image $2, image output $30 per 1M tokens; Batch half price. Cost per image depends on size and quality; Cascade prices each call from the response's usage."
+    },
+    {
+      "model": "gpt-image-2.5-flare",
+      "provider": "openai",
+      "modality": "image",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://developers.openai.com/api/docs/models/gpt-image-2.5-flare",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 5,
+          "outputPer1m": 30,
+          "cachedInputPer1m": 1.25,
+          "imageInputPer1m": 8
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "notes": "Read 2026-12-01 from the model page: text input $5, cached text $1.25, image input $8, cached image $2, image output $30 per 1M tokens; Batch half price. Cost per image depends on size and quality; Cascade prices each call from the response's usage."
+    },
+    {
       "model": "gemini-3-pro-image",
       "provider": "gemini",
       "modality": "image",

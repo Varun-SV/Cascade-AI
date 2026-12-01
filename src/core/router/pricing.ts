@@ -91,6 +91,11 @@ export interface ContextTier {
    * easiest line item to under-budget.
    */
   reasoningOutputPer1m?: number;
+  /**
+   * Image INPUT tokens, for a model that takes images in at a different rate from text
+   * (GPT Image: $8 per 1M against $5 for the prompt's text). Absent ⇒ `inputPer1m`.
+   */
+  imageInputPer1m?: number;
 }
 
 export interface NonTokenRate {
