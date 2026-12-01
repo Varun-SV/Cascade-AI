@@ -56,6 +56,8 @@ export interface DesktopRelayDeps {
   /** To the app's window: questions, and status. */
   notify(channel: 'relay:ask' | 'relay:ask-closed' | 'relay:status', payload: unknown): void;
   hostname?: () => string;
+  /** The user's proxy for a run window's egress proxy to chain through (see openRunBrowser). */
+  upstream?: (address: string) => unknown;
 }
 
 /** What a takeover needs of the connection: the lease of the run it serves. */
@@ -140,7 +142,7 @@ export function createDesktopRelay(deps: DesktopRelayDeps) {
     });
 
   const startBrowser = async (consent: Consent): Promise<RunBrowser> => {
-    const b = await openRunBrowser(consent, deps.core, deps.electron);
+    const b = await openRunBrowser(consent, deps.core, deps.electron, deps.upstream);
     runs.push(b);
     publish();
     return {

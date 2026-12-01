@@ -528,3 +528,38 @@ describe('remoteBrowser survives the round trip, and its key never comes back', 
     expect(stored?.maxSessions).toBeLessThanOrEqual(16);
   });
 });
+
+describe('the Proxy setting', () => {
+  it('saves the address, keeps a typed login out of it, keeps a blank password, and clears with the address', () => {
+    const config = base();
+    applySettingsPayload(config, { proxy: { url: ' http://ann:pw@proxy.corp:3128 ', noProxy: 'internal.corp' } });
+    expect(config.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann', password: 'pw', noProxy: 'internal.corp' });
+    // The panel sends back the bare address and a blank password: the login stays.
+    applySettingsPayload(config, { proxy: { url: 'http://proxy.corp:3128', username: 'ann', password: '', noProxy: 'internal.corp' } });
+    expect(config.proxy?.password).toBe('pw');
+    applySettingsPayload(config, { proxy: { password: 'new' } });
+    expect(config.proxy?.password).toBe('new');
+    expect(settingsSnapshot(config).proxy).toMatchObject({ url: 'http://proxy.corp:3128', username: 'ann', hasPassword: true, noProxy: 'internal.corp' });
+    expect(JSON.stringify(settingsSnapshot(config))).not.toContain('"new"');
+    applySettingsPayload(config, { proxy: { url: '', username: '', noProxy: '' } });
+    expect(config.proxy).toBeUndefined();
+  });
+
+  it('keeps a login a hand-edited file put inside the address when the panel round-trips it', () => {
+    const config = base();
+    config.proxy = { url: 'http://bob:secret@p.corp:1' };
+    expect(settingsSnapshot(config).proxy).toMatchObject({ url: 'http://p.corp:1', username: 'bob', hasPassword: true });
+    applySettingsPayload(config, { proxy: { url: 'http://p.corp:1', username: 'bob' } });
+    expect(config.proxy).toEqual({ url: 'http://p.corp:1', username: 'bob', password: 'secret' });
+  });
+
+  it('is validated, and a committed save reaches the running process', async () => {
+    const live = CascadeConfigSchema.parse({});
+    const bad = await commitSettings(live as CascadeConfig, { proxy: { url: 'socks5://p:1' } }, () => ({ ok: true }));
+    expect(bad.ok).toBe(false);
+    const { resolveProxy } = await import('../utils/proxy.js');
+    const ok = await commitSettings(live as CascadeConfig, { proxy: { url: 'http://p.corp:3128' } }, () => ({ ok: true }));
+    expect(ok.ok).toBe(true);
+    expect(resolveProxy('https://api.openai.com/')?.url).toBe('http://p.corp:3128');
+  });
+});

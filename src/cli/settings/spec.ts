@@ -11,6 +11,7 @@ import type { CascadeConfig, ProviderType } from '../../types.js';
 import { applyProviderApiKey } from '../../config/index.js';
 import { validateConfig } from '../../config/validate.js';
 import { listThemes } from '../themes/index.js';
+import { normalizeProxySettings } from '../../utils/proxy.js';
 
 export type SectionId = 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
 
@@ -141,6 +142,18 @@ export const SETTINGS: SettingItem[] = [
   { id: 'searxng', section: 'tools', label: 'SearXNG address', help: 'Your own SearXNG for web search. Empty: the free default.', kind: 'text', applies: 'restart', ...field('tools.webSearch.searxngUrl') },
   { id: 'braveKey', section: 'tools', label: 'Brave Search key', help: 'For web search through Brave.', kind: 'secret', applies: 'restart', ...field('tools.webSearch.braveApiKey') },
   { id: 'tavilyKey', section: 'tools', label: 'Tavily key', help: 'For web search through Tavily.', kind: 'secret', applies: 'restart', ...field('tools.webSearch.tavilyApiKey') },
+  // Proxy. Empty: the HTTPS_PROXY / HTTP_PROXY / NO_PROXY environment is used instead.
+  { id: 'proxy', section: 'tools', label: 'Proxy address', help: 'An HTTP(S) proxy for everything Cascade sends, e.g. http://proxy.corp:3128. Empty: HTTPS_PROXY / HTTP_PROXY from the environment. Local models (localhost) never use it.', kind: 'text',
+    get: (c) => c.proxy?.url,
+    set: (c, v) => {
+      // A user:password typed into the address moves to its own fields, so it is never shown.
+      const next = normalizeProxySettings({ ...c.proxy, url: typeof v === 'string' ? v : undefined });
+      if (!next.url) { delete next.username; delete next.password; }
+      if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
+    } },
+  { id: 'proxyUser', section: 'tools', label: 'Proxy user name', help: 'If your proxy asks for a login. Needs a proxy address.', kind: 'text', ...field('proxy.username') },
+  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', ...field('proxy.password') },
+  { id: 'noProxy', section: 'tools', label: 'No-proxy list', help: 'Hosts that skip the proxy, comma-separated: names (example.com also covers its subdomains), IPs, or ranges like 10.0.0.0/8. Added to NO_PROXY when the address is empty.', kind: 'text', ...field('proxy.noProxy') },
   { id: 'mcp', section: 'tools', label: 'MCP servers', help: 'See your MCP servers. Add one with `cascade mcp connect <url>`.', kind: 'action', action: 'mcp' },
 
   // ── Privacy ──

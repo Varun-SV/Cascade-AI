@@ -4,10 +4,11 @@
 
 import { BrowserWindow, app, ipcMain, safeStorage, session } from 'electron';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CloudAuthHandle } from './cloudAuth';
 import { createDesktopRelay, type DesktopRelay, type DesktopRelayCore, type StoredDesktopDevice } from './desktop-relay';
-import type { ElectronDeps, RunWindow } from './relay-device';
+import { removeRunPartition, sweepRunPartitions, type ElectronDeps, type RunStorageFs, type RunWindow } from './relay-device';
 
 const FILE = 'relay-device.json';
 
@@ -19,7 +20,16 @@ export function registerRelayIpc(opts: {
   onForgotten?: () => void;
 }): DesktopRelay {
   const path = join(app.getPath('userData'), FILE);
+  const userData = app.getPath('userData');
+  const storage: RunStorageFs = { rm: (p, o) => rm(p, o), readdir: (p) => readdir(p) };
+  // Run windows left by a run that never tore down (a crash, a kill): the app has just
+  // started, so no run is open and everything named for one is stale.
+  void sweepRunPartitions(userData, storage).then((gone) => {
+    if (gone.length) console.log(`[relay] removed ${gone.length} leftover run window folder(s)`);
+  });
+  const core = opts.loadCore() as DesktopRelayCore & { upstreamProxyFor?: (address: string) => unknown };
   const electron: ElectronDeps = {
+    removePartitionData: async (partition) => { await removeRunPartition(userData, partition, storage); },
     sessionFromPartition: (partition) => session.fromPartition(partition, { cache: false }) as never,
     createWindow: (partition) => {
       const win = new BrowserWindow({
@@ -32,8 +42,10 @@ export function registerRelayIpc(opts: {
     },
   };
   const relay = createDesktopRelay({
-    core: opts.loadCore() as DesktopRelayCore,
+    core,
     electron,
+    // Through the user's proxy when one is set (Settings → Proxy, or HTTPS_PROXY).
+    upstream: core.upstreamProxyFor,
     cloud: () => {
       const auth = opts.cloudAuth();
       const client = auth?.relayClient();

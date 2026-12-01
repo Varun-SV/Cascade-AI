@@ -309,6 +309,57 @@ export function installProxyDispatcher(): void {
   setGlobalDispatcher(new RoutingDispatcher(current ?? new Agent()));
 }
 
+/** A proxy as Chromium (Electron sessions) is told about it. */
+export interface ChromiumProxy {
+  proxyRules: string;
+  proxyBypassRules: string;
+  /** For the app's `login` event: Chromium takes no credentials in the rules. */
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+}
+
+/**
+ * The Proxy setting, or else the environment, as `session.setProxy` wants it;
+ * null when neither names one (the caller then restores the system's own).
+ * One proxy for http and https, which is all the setting can express. The
+ * no-proxy list becomes Chromium bypass rules: `example.com` also covers its
+ * subdomains here, as it does everywhere else in Cascade.
+ */
+export function chromiumProxyConfig(env: NodeJS.ProcessEnv = process.env, config: ProxySettings | undefined = settings): ChromiumProxy | null {
+  const proxy = resolveProxy('https://cascade-probe.invalid/', env, config);
+  if (!proxy) return null;
+  const url = new URL(proxy.url);
+  const noProxy = config?.url
+    ? config.noProxy
+    : [envFirst(env, ['NO_PROXY', 'no_proxy']), config?.noProxy].filter(Boolean).join(',');
+  const bypass: string[] = [];
+  for (const raw of (noProxy ?? '').split(/[\s,]+/)) {
+    const e = raw.trim();
+    if (!e) continue;
+    if (e === '*') { bypass.push('*'); continue; }
+    if (/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?$/.test(e) || e.includes(':') && net.isIPv6(e)) { bypass.push(e); continue; }
+    const bare = e.replace(/^\*?\./, '');
+    bypass.push(bare, `*.${bare}`);
+  }
+  let username: string | undefined;
+  let password: string | undefined;
+  if (proxy.authorization) {
+    const [u, ...rest] = Buffer.from(proxy.authorization.slice('Basic '.length), 'base64').toString().split(':');
+    username = u;
+    password = rest.join(':');
+  }
+  return {
+    proxyRules: `${url.protocol === 'https:' ? 'https' : 'http'}://${url.host}`,
+    // Loopback is bypassed by Chromium itself; named so that stays true when a list is given.
+    proxyBypassRules: ['localhost', '127.0.0.1', '[::1]', ...bypass].join(','),
+    host: url.hostname.replace(/^\[|\]$/g, ''),
+    port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
+    ...(username !== undefined ? { username, password: password ?? '' } : {}),
+  };
+}
+
 /**
  * The user's proxy for dialling a checked ADDRESS (the desktop's egress proxy
  * has only the address by then, not the name). The no-proxy list is matched

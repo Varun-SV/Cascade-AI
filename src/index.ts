@@ -118,7 +118,7 @@ export { startDedicatedBrowser } from './browser/relay/dedicated-browser.js';
 export { serveDevice, relayEndpoints } from './browser/relay/serve.js';
 export type { ServeOptions as RelayServeOptions, PairedDeviceKey as RelayPairedDeviceKey } from './browser/relay/serve.js';
 export { startEgressProxy } from './browser/relay/egress-proxy.js';
-export { applyProxyConfig, upstreamProxyFor, resolveProxy, matchesNoProxy, redactProxyUrl, envProxyForDisplay, normalizeProxySettings } from './utils/proxy.js';
+export { applyProxyConfig, chromiumProxyConfig, upstreamProxyFor, resolveProxy, matchesNoProxy, redactProxyUrl, envProxyForDisplay, normalizeProxySettings } from './utils/proxy.js';
 export type { ProxySettings, ResolvedProxy } from './utils/proxy.js';
 export { ANY_PUBLIC_SITE, makeConsent, onConsentedSite, requestVerdict } from './browser/relay/egress-rules.js';
 export { readRunHint } from './browser/relay/device.js';

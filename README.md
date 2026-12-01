@@ -581,6 +581,7 @@ The file is strict JSON (no comments in the real file). Full reference: [Docs: c
 - **`CASCADE.md`** in the project root gives agents project-specific instructions (`cascade init` makes a template).
 - **`.cascadeignore`**: see [Privacy paths](#privacy-paths-and-the-process-jail).
 - **Reuse other CLIs' credentials:** `cascade link` lists what it found; `cascade link anthropic` adopts a key; `cascade link groq` adopts a compatible service with its endpoint. Claude subscription tokens (and other vendors' OAuth logins) are detected but **not usable**: Anthropic doesn't permit third-party use of them.
+- **Behind a proxy:** set an HTTP(S) proxy in `/settings` (Tools & browser: *Proxy address*, user name, password, *No-proxy list*), in the desktop app's Settings, or as `"proxy": { "url": "http://proxy.example.com:3128", "noProxy": "internal.example.com" }` in the config. Empty, Cascade uses `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` from the environment. It covers the model providers, `web_search` and `web_fetch`; `localhost` (Ollama, LM Studio) never goes through it. With a proxy, `web_fetch` still refuses private addresses by looking the name up first, but trusts the proxy to connect where the name points. Details: [Docs: configuration](https://cascadeai.in/docs/configuration).
 - **Identities** are named personas with their own system prompts: `cascade identity create reviewer -s "Be strict."`, then `cascade -i reviewer`.
 
 **Environment variables (CLI and SDK)**
@@ -593,6 +594,7 @@ The file is strict JSON (no comments in the real file). Full reference: [Docs: c
 | `AZURE_OPENAI_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | Azure OpenAI |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY` | Adopted by `cascade link` with the service's endpoint |
 | `SEARXNG_URL`, `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY` | Web search backends |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Outbound proxy, used when none is set in Cascade (see below) |
 | `CASCADE_DASHBOARD_PASSWORD` (or `_HASH`) | Local dashboard sign-in (no default; sign-in is refused without one) |
 | `CASCADE_NO_CLOUD_SYNC=1` | Don't mirror CLI turns into a cloud chat |
 | `CASCADE_RELAY_CHROMIUM` | Chromium for `cascade relay serve` |

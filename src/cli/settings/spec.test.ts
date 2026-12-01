@@ -95,3 +95,21 @@ describe('redactSecrets (Codex on 9c6b865)', () => {
     expect(redactSecrets('/why')).toBe('/why');
   });
 });
+
+describe('proxy settings', () => {
+  it('sets, validates and clears the proxy, keeping a typed password out of the address', () => {
+    const c = config();
+    expect(parseValue(item('proxy'), 'proxy.corp:3128').ok).toBe(false);
+    expect(parseValue(item('proxy'), 'http://ann:pw@proxy.corp:3128')).toEqual({ ok: true, value: 'http://ann:pw@proxy.corp:3128' });
+    expect(tryChange(c, item('proxy'), 'http://ann:pw@proxy.corp:3128')).toEqual({ ok: true });
+    item('proxy').set!(c, 'http://ann:pw@proxy.corp:3128');
+    expect(c.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann', password: 'pw' });
+    expect(display(item('proxy'), c)).toBe('http://proxy.corp:3128');
+    expect(display(item('proxyPassword'), c)).toBe('set \u2022\u2022\u2022\u2022pw');
+    item('noProxy').set!(c, 'internal.corp');
+    expect(validateConfig(c).proxy?.noProxy).toBe('internal.corp');
+    item('proxy').set!(c, undefined);
+    expect(c.proxy?.url).toBeUndefined();
+    expect(c.proxy?.password).toBeUndefined();
+  });
+});
