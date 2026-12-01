@@ -295,13 +295,21 @@ export class ModelSelector {
       // they are the account's own list, and compete as discovered models.
       if (this.availableProviders.has('chatgpt')) tierProviders.add('chatgpt');
       const have = new Set(candidates.map((c) => c.id));
+      const found: ModelInfo[] = [];
       for (const model of this.availableModels.values()) {
         if (have.has(model.id)) continue;
         if (!this.discovered.has(normalizeModelId(model.id))) continue;
-        // Not a general-purpose pick: a domain variant (Cascade Auto routed a coding section
-        // to gpt-6.1-sol-healthcare) or a dated snapshot of a model whose alias is also here.
-        if (isSpecialistVariant(model.id) || this.isRedundantSnapshot(model.id)) continue;
-        if (tierProviders.has(model.provider) && this.isUsable(model)) candidates.push(model);
+        // Not a general-purpose pick: Cascade Auto routed a coding section to gpt-6.1-sol-healthcare.
+        if (isSpecialistVariant(model.id)) continue;
+        if (tierProviders.has(model.provider) && this.isUsable(model)) found.push(model);
+      }
+      // A dated snapshot steps aside only for its alias in THIS tier's pool: an alias that is
+      // listed elsewhere, or not usable here, replaces nothing (Codex on #408).
+      const inTier = new Set([...candidates, ...found].map((m) => m.id));
+      for (const model of found) {
+        const alias = model.id.replace(DATED_SNAPSHOT, '');
+        if (alias !== model.id && inTier.has(alias)) continue;
+        candidates.push(model);
       }
     }
     // Local-only tier: when the only available provider is Ollama, widen the
@@ -319,18 +327,6 @@ export class ModelSelector {
       }
     }
     return preferActive(candidates);
-  }
-
-  /**
-   * `gpt-5.4-2026-03-05` when `gpt-5.4` itself can be called here: the alias already competes.
-   * Only a USABLE alias counts: the bundled catalog lists models this account may not serve,
-   * and dropping the snapshot of an alias that is not usable would lose the model altogether.
-   */
-  private isRedundantSnapshot(id: string): boolean {
-    const alias = id.replace(DATED_SNAPSHOT, '');
-    if (alias === id) return false;
-    const model = this.availableModels.get(alias);
-    return model !== undefined && this.isUsable(model);
   }
 
   isProviderAvailable(provider: ProviderType): boolean {

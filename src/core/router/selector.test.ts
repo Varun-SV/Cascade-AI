@@ -290,6 +290,18 @@ describe('ModelSelector — Cascade Auto picks general models', () => {
     expect(ids).toContain('gpt-9-other-2026-03-05');
   });
 
+  it('keeps a snapshot whose alias is not in this tier\'s pool (Codex on #408)', async () => {
+    const { MODELS } = await import('../../constants.js');
+    const selector = new ModelSelector(new Set(['openai']));
+    const t3 = new Set(selector.getCandidatesForTier('T3').map((m) => m.id));
+    // A bundled OpenAI model that this tier does not route to.
+    const alias = Object.values(MODELS).find((m) => m.provider === 'openai' && !t3.has(m.id))!.id;
+    selector.addDynamicModel(openai(`${alias}-2026-03-05`));
+    const ids = selector.getCandidatesForTier('T3').map((m) => m.id);
+    expect(ids).not.toContain(alias);
+    expect(ids).toContain(`${alias}-2026-03-05`);
+  });
+
   it('keeps a snapshot whose alias is listed but not usable on this account (Codex on #408)', () => {
     const selector = new ModelSelector(new Set(['openai']));
     // The catalog's gpt-5.4-mini is listed, but discovery confirmed only the dated snapshot.

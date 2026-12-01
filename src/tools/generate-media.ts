@@ -29,7 +29,11 @@ import {
   generateVideo,
   transcribeAudio,
   type GeneratedAsset,
+  type ImageQuality,
 } from '../core/multimodal/generate.js';
+
+/** GPT Image's quality settings; "auto" lets the image model choose. */
+const IMAGE_QUALITIES: readonly ImageQuality[] = ['low', 'medium', 'high', 'xhigh', 'max', 'auto'];
 
 /**
  * Where finished bytes go. Returns a short human-readable locator (a path, a
@@ -55,19 +59,20 @@ function resolve(
   deps: Deps,
   modality: 'image' | 'speech' | 'transcription' | 'video',
   preferModel?: string,
+  draft?: boolean,
 ): Resolved {
-  const selected = deps.registry.select(modality, preferModel ? { preferModel } : {});
-  if (!selected) {
+  const ranked = deps.registry.rank(modality, { ...(preferModel ? { preferModel } : {}), ...(draft ? { draft } : {}) });
+  if (!ranked.length) {
     return { ok: false, error: `No ${modality} model is available on your configured providers.` };
   }
-  const cfg = deps.lookupProvider(selected.capability.provider);
-  if (!cfg) {
-    return {
-      ok: false,
-      error: `${selected.capability.modelId} needs the ${selected.capability.provider} provider, which is not configured.`,
-    };
+  // The best-ranked model whose provider config resolves: a top pick whose config is missing
+  // should not stop a call another configured provider can make.
+  for (const selected of ranked) {
+    const cfg = deps.lookupProvider(selected.capability.provider);
+    if (cfg) return { ok: true, selected, cfg };
   }
-  return { ok: true, selected, cfg };
+  const top = ranked[0]!.capability;
+  return { ok: false, error: `${top.modelId} needs the ${top.provider} provider, which is not configured.` };
 }
 
 function messageOf(err: unknown): string {
@@ -193,7 +198,12 @@ export class GenerateImageTool extends BaseTool {
     type: 'object',
     properties: {
       prompt: { type: 'string', description: 'What the image should show. Be specific about subject, style and composition.' },
-      size: { type: 'string', description: 'Pixel size, e.g. "1024x1024" (default), "1792x1024", "1024x1792".' },
+      size: { type: 'string', description: 'Pixel size: "1024x1024" (square, default), "1536x1024" (landscape) or "1024x1536" (portrait); other WxH sizes are fitted to the model.' },
+      quality: {
+        type: 'string',
+        enum: [...IMAGE_QUALITIES],
+        description: 'How much detail to pay for. Leave it out ("auto") to let the image model decide. Use "low" for a quick draft or thumbnail (also picks the faster model), "medium" for an everyday figure, "high" or above only when the user wants a polished, detailed final image: each step up costs noticeably more.',
+      },
       model: { type: 'string', description: 'Optional: force a specific image model instead of the automatic choice.' },
     },
     required: ['prompt'],
@@ -205,12 +215,15 @@ export class GenerateImageTool extends BaseTool {
     const prompt = String(input['prompt'] ?? '').trim();
     if (!prompt) return 'Provide a "prompt" describing the image.';
 
-    const r = resolve(this.deps, 'image', input['model'] ? String(input['model']) : undefined);
+    const asked = typeof input['quality'] === 'string' ? input['quality'].toLowerCase() : undefined;
+    const quality = IMAGE_QUALITIES.find((q) => q === asked);
+    // A low-quality request is a draft: the faster variant draws it.
+    const r = resolve(this.deps, 'image', input['model'] ? String(input['model']) : undefined, quality === 'low');
     if (!r.ok) return r.error;
 
     const size = input['size'] ? String(input['size']) : undefined;
     // Image is the one modality with two providers in the catalogue today
-    // (dall-e-3 on OpenAI, gemini-2.5-flash-image on Gemini), so it is the one
+    // (GPT Image on OpenAI, gemini-2.5-flash-image on Gemini), so it is the one
     // where a systemic failure is worth a second opinion. Speech is two OpenAI
     // models — one dead key kills both — and video and transcription have a
     // single capability each, so there is nothing to fall back TO. When a
@@ -218,7 +231,7 @@ export class GenerateImageTool extends BaseTool {
     // through runWithProviderFallback the same way.
     const attempt = await runWithProviderFallback(
       this.deps, 'image', r,
-      (cap, cfg) => generateImage(cap, cfg, { prompt, ...(size ? { size } : {}) }, options.signal),
+      (cap, cfg) => generateImage(cap, cfg, { prompt, ...(size ? { size } : {}), ...(quality ? { quality } : {}) }, options.signal),
       options.signal,
     );
     const asset = attempt.value;
@@ -243,7 +256,10 @@ export class GenerateImageTool extends BaseTool {
       // configured provider is broken, and "your Gemini key is dead" is exactly
       // the kind of thing the user wants to hear once rather than never.
       fell ? `Note: ${fell.capability.provider} failed first — ${fell.error}` : '',
-      // DALL·E rewrites the prompt before drawing; the model needs to know what
+      asset.quality || asset.costUsd !== undefined
+        ? `${asset.quality ? `Quality: ${asset.quality}.` : ''}${asset.costUsd !== undefined ? ` Cost: $${asset.costUsd.toFixed(4)}.` : ''}`.trim()
+        : '',
+      // A provider that rewrites the prompt before drawing: the model needs to know what
       // was actually rendered, not what it asked for, or its description of the
       // result will not match the image.
       asset.revisedPrompt ? `The provider rewrote the prompt to: ${asset.revisedPrompt}` : '',
