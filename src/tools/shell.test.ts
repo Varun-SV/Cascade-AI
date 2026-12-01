@@ -133,7 +133,9 @@ describe('stopsCascade: commands that would end Cascade itself', () => {
 describe('the blocklist matches where a command starts (a script that said "format" was refused)', () => {
   it('blocks an entry run as a command, however it is reached', async () => {
     const { blocklistHit } = await import('./shell.js');
-    for (const cmd of ['format C:', 'ls; format C:', 'echo ok && sudo rm -rf build', "trap 'rm -rf \"$d\"' EXIT", 'find . -name x -exec rm -rf {} \;', 'xargs rm -rf < list', 'bash -c "rm -rf out"', 'x=$(rm -rf tmp)']) {
+    for (const cmd of ['format C:', 'ls; format C:', 'echo ok && sudo rm -rf build', "trap 'rm -rf \"$d\"' EXIT", 'find . -name x -exec rm -rf {} \;', 'xargs rm -rf < list', 'bash -c "rm -rf out"', 'x=$(rm -rf tmp)',
+      // Codex on #403: a path, an assignment, a wrapper's options.
+      '/bin/rm -rf build', 'TMPDIR=/tmp rm -rf build', 'env TMPDIR=/tmp rm -rf build', 'sudo -u root rm -rf build', 'timeout 10 rm -rf build', '/usr/bin/env -i rm -rf build']) {
       const entry = /format/.test(cmd) ? 'format' : /sudo rm/.test(cmd) ? 'sudo rm' : 'rm -rf';
       expect(blocklistHit(cmd, entry), cmd).toBe(true);
     }

@@ -118,10 +118,14 @@ const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * Python's str.format and a note about a table's "format".
  */
 export function blocklistHit(command: string, entry: string): boolean {
-  const words = entry.trim().split(/\s+/).filter(Boolean).map(escapeRe).join('\\s+');
-  if (!words) return false;
-  const start = '(?:^|[\\n;&|(`\'"]|\\$\\(|\\s-(?:exec|execdir|ok|okdir)\\s)\\s*(?:(?:sudo|doas|env|exec|xargs|nohup|time|command)\\s+(?:-\\S+\\s+)*)*';
-  return new RegExp(`${start}${words}(?=$|[\\s;&|)\`'"])`, 'im').test(command);
+  const parts = entry.trim().split(/\s+/).filter(Boolean).map(escapeRe);
+  if (!parts.length) return false;
+  // The program may be named by its path (/bin/rm), and follow assignments
+  // (TMPDIR=/tmp rm), wrappers and their options (env -i, sudo -u root, xargs -0).
+  const words = [`(?:[^\\s;&|()'"\`]*/)?${parts[0]}`, ...parts.slice(1)].join('\\s+');
+  const start = '(?:^|[\\n;&|(`\'"]|\\$\\(|\\s-(?:exec|execdir|ok|okdir)\\s)\\s*';
+  const lead = '(?:(?:[A-Za-z_][A-Za-z0-9_]*=\\S*|(?:[^\\s;&|()\'"`]*/)?(?:sudo|doas|env|exec|xargs|nohup|time|command|nice|ionice|stdbuf|timeout)|-\\S+(?:\\s+[^\\s;&|-]\\S*)?|\\d+)\\s+)*';
+  return new RegExp(`${start}${lead}${words}(?=$|[\\s;&|)\`'"])`, 'im').test(command);
 }
 
 export class ShellTool extends BaseTool {
