@@ -169,9 +169,13 @@ export function blocklistHit(command: string, entry: string): boolean {
     // both ways (`env -i rm`: -i takes none; `sudo -u root rm`: -u takes one).
     let wrapped = false;
     let valueNext = false;
+    let redirectTarget = false;
     for (let k = 0; k < words.length; k++) {
+      // A redirection written apart from its target (`> NUL`): the target is no program.
+      if (redirectTarget) { redirectTarget = false; continue; }
       if (matchesAt(words, k)) return true;
       const w = words[k]!;
+      if (/^(?:\d*[<>]{1,2}|&>{1,2}|\d*>&)$/.test(w)) { redirectTarget = true; continue; }
       const optionValue = wrapped && valueNext && !w.startsWith('-');
       valueNext = false;
       // Assignments, keywords and redirections (2>/dev/null, >out) come before a program.

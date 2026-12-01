@@ -203,3 +203,12 @@ describe('format run through a Windows interpreter is still blocked (Codex on #4
     expect(blocklistHit('cmd /c dir', 'format')).toBe(false);
   });
 });
+
+describe('a redirection written apart from its target is skipped (Codex on #403)', () => {
+  it('blocks format after > NUL, 2> err.txt and < in.txt', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['cmd /c > NUL format D:', '2> err.txt format D:', '< in.txt format D:', '>> log format D:']) {
+      expect(blocklistHit(cmd, 'format'), cmd).toBe(true);
+    }
+  });
+});
