@@ -107,6 +107,7 @@ interface RunUsage {
   costByTier: Record<string, number>;
   tokensByTier: Record<string, number>;
   inputTokensByTier: Record<string, number>;
+  cachedInputTokensByTier: Record<string, number>;
   outputTokensByTier: Record<string, number>;
   costByFeature: Map<string, number>;
   untrackedCostCalls: number;
@@ -116,7 +117,7 @@ interface RunUsage {
 
 const emptyRunUsage = (): RunUsage => ({
   totalTokens: 0, totalCostUsd: 0, callsByProvider: {}, callsByTier: {}, costByTier: {}, tokensByTier: {}, inputTokensByTier: {},
-  outputTokensByTier: {}, costByFeature: new Map(), untrackedCostCalls: 0, untrackedCostModels: [], servedBy: new Map(),
+  cachedInputTokensByTier: {}, outputTokensByTier: {}, costByFeature: new Map(), untrackedCostCalls: 0, untrackedCostModels: [], servedBy: new Map(),
 });
 
 /** Runs whose usage is still kept: enough for stragglers to land in their own run. */
@@ -143,6 +144,12 @@ export interface RouterStats {
   tokensByTier: Record<string, number>;
   /** Input and output token counts per tier for granular cost analysis. */
   inputTokensByTier: Record<string, number>;
+  /**
+   * The part of `inputTokensByTier` served from the provider's prompt cache (a
+   * subset, not an addition). Billed at the cached rate, so a counterfactual
+   * that reprices these tokens needs it to stay consistent with `costByTier`.
+   */
+  cachedInputTokensByTier?: Record<string, number>;
   outputTokensByTier: Record<string, number>;
   /** Accumulated cost (USD) broken down by feature tag (e.g. T2 section names). */
   costByFeature: Record<string, number>;
@@ -529,6 +536,7 @@ export class CascadeRouter extends EventEmitter {
     costByTier: {},
     tokensByTier: {},
     inputTokensByTier: {},
+    cachedInputTokensByTier: {},
     outputTokensByTier: {},
     costByFeature: {},
     untrackedCostCalls: 0,
@@ -1588,6 +1596,7 @@ export class CascadeRouter extends EventEmitter {
         result.usage.inputTokens,
         result.usage.outputTokens,
         model,
+        result.usage.cachedInputTokens ?? 0,
       );
 
       result = {
@@ -2130,6 +2139,7 @@ export class CascadeRouter extends EventEmitter {
       costByTier: { ...this.stats.costByTier },
       tokensByTier: { ...this.stats.tokensByTier },
       inputTokensByTier: { ...this.stats.inputTokensByTier },
+      cachedInputTokensByTier: { ...this.stats.cachedInputTokensByTier },
       outputTokensByTier: { ...this.stats.outputTokensByTier },
       costByFeature: { ...this.stats.costByFeature },
       costByTierModel: servedByRecord(this.servedBy, 'costUsd'),
@@ -2165,6 +2175,7 @@ export class CascadeRouter extends EventEmitter {
       costByTier: { ...u.costByTier },
       tokensByTier: { ...u.tokensByTier },
       inputTokensByTier: { ...u.inputTokensByTier },
+      cachedInputTokensByTier: { ...u.cachedInputTokensByTier },
       outputTokensByTier: { ...u.outputTokensByTier },
       costByFeature: Object.fromEntries(u.costByFeature),
       costByTierModel: servedByRecord(u.servedBy, 'costUsd'),
@@ -2241,6 +2252,7 @@ export class CascadeRouter extends EventEmitter {
       costByTier: {},
       tokensByTier: {},
       inputTokensByTier: {},
+      cachedInputTokensByTier: {},
       outputTokensByTier: {},
       costByFeature: {},
       untrackedCostCalls: 0,
@@ -2642,6 +2654,7 @@ export class CascadeRouter extends EventEmitter {
     this.stats.costByTier[tier] = (this.stats.costByTier[tier] ?? 0) + usage.estimatedCostUsd;
     this.stats.tokensByTier[tier] = (this.stats.tokensByTier[tier] ?? 0) + usage.totalTokens;
     this.stats.inputTokensByTier[tier] = (this.stats.inputTokensByTier[tier] ?? 0) + usage.inputTokens;
+    this.stats.cachedInputTokensByTier![tier] = (this.stats.cachedInputTokensByTier![tier] ?? 0) + (usage.cachedInputTokens ?? 0);
     this.stats.outputTokensByTier[tier] = (this.stats.outputTokensByTier[tier] ?? 0) + usage.outputTokens;
     // Keyed as `provider:id`, the way a tier reports the model serving it.
     const served = `${model.provider}:${model.id}`;
@@ -2658,6 +2671,7 @@ export class CascadeRouter extends EventEmitter {
     run.costByTier[tier] = (run.costByTier[tier] ?? 0) + usage.estimatedCostUsd;
     run.tokensByTier[tier] = (run.tokensByTier[tier] ?? 0) + usage.totalTokens;
     run.inputTokensByTier[tier] = (run.inputTokensByTier[tier] ?? 0) + usage.inputTokens;
+    run.cachedInputTokensByTier[tier] = (run.cachedInputTokensByTier[tier] ?? 0) + (usage.cachedInputTokens ?? 0);
     run.outputTokensByTier[tier] = (run.outputTokensByTier[tier] ?? 0) + usage.outputTokens;
     if (featureTag) run.costByFeature.set(featureTag, (run.costByFeature.get(featureTag) ?? 0) + usage.estimatedCostUsd);
     if (usage.costUnknown) {

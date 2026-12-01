@@ -446,7 +446,10 @@ export function withResolvedPricing<T extends ModelInfo>(model: T, opts: { regio
     ...model,
     inputCostPer1kTokens: p.input,
     outputCostPer1kTokens: p.output,
-    ...(p.unknown ? { pricingUnknown: true as const } : { pricingUnknown: false as const }),
+    // A price borrowed from ANOTHER provider's sheet (Azure → OpenAI, Gemini →
+    // Vertex) keeps its numbers for ranking but is not this provider's quote, so
+    // it is flagged unknown and cost accounting reports "not tracked" for it.
+    ...(p.unknown || p.estimatedFromProvider ? { pricingUnknown: true as const } : { pricingUnknown: false as const }),
   };
 }
 

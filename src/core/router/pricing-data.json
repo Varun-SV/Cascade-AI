@@ -374,6 +374,60 @@
       "contextWindow": 200000
     },
     {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 8,
+          "outputPer1m": 40,
+          "cachedInputPer1m": 0.4,
+          "cacheWritePer1m": 10
+        },
+        {
+          "inputPer1m": 16,
+          "outputPer1m": 60,
+          "cachedInputPer1m": 0.8,
+          "cacheWritePer1m": 20
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1050000,
+      "notes": "Standard tier, read 2026-12-01 from the model page (1.05M context, 922K max input, 128K max output) and the pricing page. Prompts over 272K input tokens are billed at 2x input and cache rates and 1.5x output for the whole request."
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "provider": "openai",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2,
+          "outputPer1m": 10,
+          "cachedInputPer1m": 0.1,
+          "cacheWritePer1m": 2.5
+        },
+        {
+          "inputPer1m": 4,
+          "outputPer1m": 15,
+          "cachedInputPer1m": 0.2,
+          "cacheWritePer1m": 5
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1050000,
+      "notes": "Standard tier, read 2026-12-01 from the model page (1.05M context, 922K max input, 128K max output) and the pricing page. Prompts over 272K input tokens are billed at 2x input and cache rates and 1.5x output for the whole request."
+    },
+    {
       "model": "gpt-6-astra",
       "provider": "openai",
       "modality": "text",
@@ -1060,6 +1114,474 @@
       "notes": "Azure charges $0.165/$0.66 per 1M for gpt-4o-mini vs $0.15/$0.60 on OpenAI — same model, different price."
     },
     {
+      "model": "gpt-6-astra",
+      "provider": "azure",
+      "region": "global",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Global deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 10.0,
+          "outputPer1m": 50.0,
+          "cachedInputPer1m": 1.0,
+          "cacheWritePer1m": 12.5
+        },
+        {
+          "inputPer1m": 20.0,
+          "outputPer1m": 75.0,
+          "cachedInputPer1m": 2.0,
+          "cacheWritePer1m": 25.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-astra",
+      "provider": "azure",
+      "region": "us",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 11.0,
+          "outputPer1m": 55.0,
+          "cachedInputPer1m": 1.1,
+          "cacheWritePer1m": 13.75
+        },
+        {
+          "inputPer1m": 22.0,
+          "outputPer1m": 82.5,
+          "cachedInputPer1m": 2.2,
+          "cacheWritePer1m": 27.5
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-astra",
+      "provider": "azure",
+      "region": "eu",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, swedencentral)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 12.0,
+          "outputPer1m": 60.0,
+          "cachedInputPer1m": 1.2,
+          "cacheWritePer1m": 15.0
+        },
+        {
+          "inputPer1m": 24.0,
+          "outputPer1m": 90.0,
+          "cachedInputPer1m": 2.4,
+          "cacheWritePer1m": 30.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-luna",
+      "provider": "azure",
+      "region": "global",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Global deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 0.1,
+          "outputPer1m": 0.5,
+          "cachedInputPer1m": 0.01,
+          "cacheWritePer1m": 0.125
+        },
+        {
+          "inputPer1m": 0.2,
+          "outputPer1m": 0.75,
+          "cachedInputPer1m": 0.02,
+          "cacheWritePer1m": 0.25
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-luna",
+      "provider": "azure",
+      "region": "us",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 0.11,
+          "outputPer1m": 0.55,
+          "cachedInputPer1m": 0.011,
+          "cacheWritePer1m": 0.1375
+        },
+        {
+          "inputPer1m": 0.22,
+          "outputPer1m": 0.825,
+          "cachedInputPer1m": 0.022,
+          "cacheWritePer1m": 0.275
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-luna",
+      "provider": "azure",
+      "region": "eu",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, swedencentral)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 0.12,
+          "outputPer1m": 0.6,
+          "cachedInputPer1m": 0.012,
+          "cacheWritePer1m": 0.15
+        },
+        {
+          "inputPer1m": 0.24,
+          "outputPer1m": 0.9,
+          "cachedInputPer1m": 0.024,
+          "cacheWritePer1m": 0.3
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-sol",
+      "provider": "azure",
+      "region": "global",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Global deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.0,
+          "outputPer1m": 10.0,
+          "cachedInputPer1m": 0.2,
+          "cacheWritePer1m": 2.5
+        },
+        {
+          "inputPer1m": 4.0,
+          "outputPer1m": 15.0,
+          "cachedInputPer1m": 0.4,
+          "cacheWritePer1m": 5.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-sol",
+      "provider": "azure",
+      "region": "us",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.2,
+          "outputPer1m": 11.0,
+          "cachedInputPer1m": 0.22,
+          "cacheWritePer1m": 2.75
+        },
+        {
+          "inputPer1m": 4.4,
+          "outputPer1m": 16.5,
+          "cachedInputPer1m": 0.44,
+          "cacheWritePer1m": 5.5
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6-sol",
+      "provider": "azure",
+      "region": "eu",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, swedencentral)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.4,
+          "outputPer1m": 12.0,
+          "cachedInputPer1m": 0.24,
+          "cacheWritePer1m": 3.0
+        },
+        {
+          "inputPer1m": 4.8,
+          "outputPer1m": 18.0,
+          "cachedInputPer1m": 0.48,
+          "cacheWritePer1m": 6.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "provider": "azure",
+      "region": "global",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Global deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.0,
+          "outputPer1m": 10.0,
+          "cachedInputPer1m": 0.1,
+          "cacheWritePer1m": 2.5
+        },
+        {
+          "inputPer1m": 4.0,
+          "outputPer1m": 15.0,
+          "cachedInputPer1m": 0.2,
+          "cacheWritePer1m": 5.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "provider": "azure",
+      "region": "us",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.2,
+          "outputPer1m": 11.0,
+          "cachedInputPer1m": 0.11,
+          "cacheWritePer1m": 2.75
+        },
+        {
+          "inputPer1m": 4.4,
+          "outputPer1m": 16.5,
+          "cachedInputPer1m": 0.22,
+          "cacheWritePer1m": 5.5
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "provider": "azure",
+      "region": "eu",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, swedencentral)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.4,
+          "outputPer1m": 12.0,
+          "cachedInputPer1m": 0.12,
+          "cacheWritePer1m": 3.0
+        },
+        {
+          "inputPer1m": 4.8,
+          "outputPer1m": 18.0,
+          "cachedInputPer1m": 0.24,
+          "cacheWritePer1m": 6.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "provider": "azure",
+      "region": "global",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Global deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 8.0,
+          "outputPer1m": 40.0,
+          "cachedInputPer1m": 0.4,
+          "cacheWritePer1m": 10.0
+        },
+        {
+          "inputPer1m": 16.0,
+          "outputPer1m": 60.0,
+          "cachedInputPer1m": 0.8,
+          "cacheWritePer1m": 20.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "provider": "azure",
+      "region": "us",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 8.8,
+          "outputPer1m": 44.0,
+          "cachedInputPer1m": 0.44,
+          "cacheWritePer1m": 11.0
+        },
+        {
+          "inputPer1m": 17.6,
+          "outputPer1m": 66.0,
+          "cachedInputPer1m": 0.88,
+          "cacheWritePer1m": 22.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "provider": "azure",
+      "region": "eu",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, swedencentral)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 9.6,
+          "outputPer1m": 48.0,
+          "cachedInputPer1m": 0.48,
+          "cacheWritePer1m": 12.0
+        },
+        {
+          "inputPer1m": 19.2,
+          "outputPer1m": 72.0,
+          "cachedInputPer1m": 0.96,
+          "cacheWritePer1m": 24.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "provider": "azure",
+      "region": "global",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Global deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.0,
+          "outputPer1m": 10.0,
+          "cachedInputPer1m": 0.1,
+          "cacheWritePer1m": 2.5
+        },
+        {
+          "inputPer1m": 4.0,
+          "outputPer1m": 15.0,
+          "cachedInputPer1m": 0.2,
+          "cacheWritePer1m": 5.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "provider": "azure",
+      "region": "us",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, eastus2)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.2,
+          "outputPer1m": 11.0,
+          "cachedInputPer1m": 0.11,
+          "cacheWritePer1m": 2.75
+        },
+        {
+          "inputPer1m": 4.4,
+          "outputPer1m": 16.5,
+          "cachedInputPer1m": 0.22,
+          "cacheWritePer1m": 5.5
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "provider": "azure",
+      "region": "eu",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-01",
+      "source": "https://prices.azure.com/api/retail/prices (serviceName Foundry Models, productName Azure OpenAI GPT6, Standard tier, Data Zone deployment, swedencentral)",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 2.4,
+          "outputPer1m": 12.0,
+          "cachedInputPer1m": 0.12,
+          "cacheWritePer1m": 3.0
+        },
+        {
+          "inputPer1m": 4.8,
+          "outputPer1m": 18.0,
+          "cachedInputPer1m": 0.24,
+          "cacheWritePer1m": 6.0
+        }
+      ],
+      "contextWindow": 1050000
+    },
+    {
       "model": "gemini-3.8-flash",
       "provider": "gemini",
       "modality": "text",
@@ -1717,7 +2239,7 @@
       "rates": [
         {
           "unit": "per_character",
-          "amount": 0.000015
+          "amount": 1.5e-05
         }
       ],
       "notes": "$15 per 1M characters."
@@ -1733,7 +2255,7 @@
       "rates": [
         {
           "unit": "per_character",
-          "amount": 0.00003
+          "amount": 3e-05
         }
       ],
       "notes": "$30 per 1M characters."

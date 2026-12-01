@@ -278,6 +278,7 @@ export class GeminiProvider extends BaseProvider {
     let fullContent = '';
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedInputTokens = 0;
     const toolCalls: ToolCall[] = [];
     let finishReason: GenerateResult['finishReason'] = 'stop';
 
@@ -332,6 +333,8 @@ export class GeminiProvider extends BaseProvider {
       if (usage) {
         inputTokens = usage.promptTokenCount ?? inputTokens;
         outputTokens = usage.candidatesTokenCount ?? outputTokens;
+        // promptTokenCount already includes the cached-content tokens.
+        cachedInputTokens = usage.cachedContentTokenCount ?? cachedInputTokens;
       }
     }
 
@@ -339,7 +342,7 @@ export class GeminiProvider extends BaseProvider {
 
     return {
       content: fullContent,
-      usage: this.makeUsage(inputTokens, outputTokens), // ✅ real tokens now
+      usage: this.makeUsage(inputTokens, outputTokens, cachedInputTokens), // ✅ real tokens now
       toolCalls: toolCalls.length ? toolCalls : undefined, // ✅ tool calls now returned
       finishReason,
     };

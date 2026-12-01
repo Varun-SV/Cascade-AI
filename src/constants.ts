@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import type { ModelInfo, ProviderType, ThemeName } from './types.js';
-import { resolvePricing } from './core/router/pricing.js';
+import { resolvePricing, tokenRatesPer1k } from './core/router/pricing.js';
 
 // Injected at build time from package.json via tsup's `define` (see tsup.config.ts),
 // so the compiled bundle's version can never drift from the published package again.
@@ -216,8 +216,38 @@ export const MODELS: Record<string, ModelInfo> = {
   },
 
   // OpenAI — chat-capable models used by Cascade's Chat Completions path
-  // (developers.openai.com/api/docs/pricing, read 2026-10-28). GPT-6 Sol is
+  // (developers.openai.com/api/docs/pricing, read 2026-12-01; GPT-6.2 context
+  // window and max output from each model's page the same day). GPT-6 Sol is
   // left out: GPT-6.1 Sol replaced it and the pricing page no longer lists it.
+  // Standard tier, short context; `cachedInputCostPer1kTokens` is the page's
+  // "Cached input" column (Terra/Luna: half of the Flex rows, which are exactly
+  // half of Standard). Long-context bands live in core/router/pricing-data.json.
+  'gpt-6.2-astra': {
+    id: 'gpt-6.2-astra',
+    name: 'GPT-6.2 Astra',
+    provider: 'openai',
+    contextWindow: 1_050_000,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.008,
+    outputCostPer1kTokens: 0.04,
+    cachedInputCostPer1kTokens: 0.0004,
+    maxOutputTokens: 128_000,
+    supportsStreaming: true,
+    isLocal: false,
+  },
+  'gpt-6.2-sol': {
+    id: 'gpt-6.2-sol',
+    name: 'GPT-6.2 Sol',
+    provider: 'openai',
+    contextWindow: 1_050_000,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.002,
+    outputCostPer1kTokens: 0.01,
+    cachedInputCostPer1kTokens: 0.0001,
+    maxOutputTokens: 128_000,
+    supportsStreaming: true,
+    isLocal: false,
+  },
   'gpt-6-astra': {
     id: 'gpt-6-astra',
     name: 'GPT-6 Astra',
@@ -226,6 +256,7 @@ export const MODELS: Record<string, ModelInfo> = {
     isVisionCapable: true,
     inputCostPer1kTokens: 0.01,
     outputCostPer1kTokens: 0.05,
+    cachedInputCostPer1kTokens: 0.001,
     maxOutputTokens: 128_000,
     supportsStreaming: true,
     isLocal: false,
@@ -238,6 +269,7 @@ export const MODELS: Record<string, ModelInfo> = {
     isVisionCapable: true,
     inputCostPer1kTokens: 0.002,
     outputCostPer1kTokens: 0.01,
+    cachedInputCostPer1kTokens: 0.0001,
     maxOutputTokens: 128_000,
     supportsStreaming: true,
     isLocal: false,
@@ -250,6 +282,7 @@ export const MODELS: Record<string, ModelInfo> = {
     isVisionCapable: true,
     inputCostPer1kTokens: 0.001,
     outputCostPer1kTokens: 0.005,
+    cachedInputCostPer1kTokens: 0.00005,
     maxOutputTokens: 128_000,
     supportsStreaming: true,
     isLocal: false,
@@ -262,6 +295,7 @@ export const MODELS: Record<string, ModelInfo> = {
     isVisionCapable: true,
     inputCostPer1kTokens: 0.0001,
     outputCostPer1kTokens: 0.0005,
+    cachedInputCostPer1kTokens: 0.00001,
     maxOutputTokens: 128_000,
     supportsStreaming: true,
     isLocal: false,
@@ -675,6 +709,13 @@ for (const _m of Object.values(MODELS)) {
   _m.inputCostPer1kTokens = priced.input;
   _m.outputCostPer1kTokens = priced.output;
   _m.pricingUnknown = false;
+  // The cached-input rate follows the same rule: the dataset's vendor-page rate
+  // (cheapest band) replaces a hand-typed one; a model the dataset has no cached
+  // rate for keeps whatever the literal says, or none (billed at the full rate).
+  const rates = priced.entry?.provenance === 'vendor-pricing-page'
+    ? tokenRatesPer1k(priced.entry, {})
+    : null;
+  if (rates?.cachedInput !== undefined) _m.cachedInputCostPer1kTokens = rates.cachedInput;
 }
 
 // ── Tier Model Priority Chains ─────────────────
@@ -686,7 +727,9 @@ for (const _m of Object.values(MODELS)) {
 
 export const T1_MODEL_PRIORITY: string[] = [
   'claude-opus-5-5',
+  'gpt-6.2-astra',
   'gpt-6-astra',
+  'gpt-6.2-sol',
   'gpt-6.1-sol',
   'claude-fable-5-1',
   'claude-sonnet-5-5',
@@ -706,6 +749,7 @@ export const T2_MODEL_PRIORITY: string[] = [
   'claude-sonnet-5-5',
   'gpt-6.1-terra',
   'gemini-3.8-flash',
+  'gpt-6.2-sol',
   'gpt-6.1-sol',
   'claude-haiku-5-5',
   'gpt-5.6-terra',
@@ -731,6 +775,7 @@ export const T3_MODEL_PRIORITY: string[] = [
 ];
 
 export const VISION_MODEL_PRIORITY: string[] = [
+  'gpt-6.2-sol',
   'gpt-6.1-sol',
   'claude-sonnet-5-5',
   'gemini-3.8-flash',
