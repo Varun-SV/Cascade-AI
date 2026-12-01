@@ -2558,7 +2558,7 @@ Correct the issues and provide an improved version that addresses all failures. 
     // Said up front: workers checked `git status` in folders with no repository,
     // a failed call on nearly every coding run.
     const noRepo = (available.has('git') || available.has('shell')) && !this.filesAreRemote() && !insideGitRepo(this.artifactRoot())
-      ? '\n- The workspace is not a git repository yet, so git commands that need one (status, diff, log) fail there. If the task needs a repository, run `git init` first; after that, git works as usual.'
+      ? `\n- The workspace is not a git repository. Do not run \`git status\`, \`git diff\` or \`git log\` here: they fail, and a command chained after one with && never runs. Check files with ${available.has('file_list') ? 'file_list and file_read' : 'ls and cat'} instead. Only if the task itself needs a repository, run \`git init\` first.`
       : '';
     return `${buildWorkerRules((name) => available.has(name))}${noRepo}
 

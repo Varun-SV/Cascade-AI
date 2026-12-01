@@ -2934,7 +2934,7 @@ describe('reliability round 2: what a worker must deliver, and what it is told',
       expect(insideGitRepo(process.cwd())).toBe(true);
       const tools = [{ name: 'shell', description: 's', inputSchema: {} }];
       const prompt = (root: string) => (new T3Worker(makeRouter(async () => makeResult('ok')), makeToolRegistry({ getToolDefinitions: () => tools, getWorkspaceRoot: () => root } as unknown as Partial<ToolRegistry>), 't2') as unknown as { buildSystemPrompt: (a: T2ToT3Assignment) => string }).buildSystemPrompt(makeAssignment());
-      expect(prompt(bare)).toMatch(/not a git repository yet, so git commands that need one \(status, diff, log\) fail/);
+      expect(prompt(bare)).toMatch(/not a git repository\. Do not run `git status`, `git diff` or `git log` here/);
       // Making one is allowed (Codex on #403).
       expect(prompt(bare)).toMatch(/run `git init` first/);
       expect(prompt(process.cwd())).not.toMatch(/not a git repository/);
@@ -2994,5 +2994,17 @@ describe('reliability round 1: a worker stopped or looping', () => {
     expect(seen.some((c) => /This is write 3 of this file/.test(c))).toBe(true);
     expect(seen.some((c) => /This is write 5 of this file.*a further write of it will not be run/s.test(c))).toBe(true);
     expect(seen.some((c) => /was not run: plan\.md has been written 5 times/.test(c))).toBe(true);
+  });
+});
+
+describe('reliability round 4: git status with no repository', () => {
+  it('a shell-only worker is told to check files with ls and cat', async () => {
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-norepo-'));
+    try {
+      const prompt = (tools: string[]) => (new T3Worker(makeRouter(async () => makeResult('ok')), makeToolRegistry({ getToolDefinitions: () => tools.map((name) => ({ name, description: 's', inputSchema: {} })), getWorkspaceRoot: () => bare } as unknown as Partial<ToolRegistry>), 't2') as unknown as { buildSystemPrompt: (a: T2ToT3Assignment) => string }).buildSystemPrompt(makeAssignment());
+      expect(prompt(['shell'])).toMatch(/Check files with ls and cat instead/);
+      expect(prompt(['shell', 'file_list', 'file_read'])).toMatch(/Check files with file_list and file_read instead/);
+      expect(prompt(['shell'])).toMatch(/chained after one with && never runs/);
+    } finally { fs.rmSync(bare, { recursive: true, force: true }); }
   });
 });
