@@ -1611,6 +1611,16 @@ export class T3Worker extends BaseTier {
           tc.name,
         );
       }
+      // A tool that exists failed for a reason of its own: the network, a jail
+      // refusal, a bad argument, a page that would not load. A sibling or a
+      // synthesized wrapper hits the same wall (a wrapper only calls the same
+      // tool again) and each synthesis is a model call, so the error goes back
+      // to the agent loop as it is. The fallback below is for what it was built
+      // for: a tool NAME that does not exist.
+      if (this.toolRegistry.hasTool?.(tc.name)) {
+        fallbackDone?.();
+        return `Tool error: ${errMsg}`;
+      }
       // Try to recover via a sibling tool or a synthesized one before giving up;
       // returns the original error string if no fallback succeeds.
       try {

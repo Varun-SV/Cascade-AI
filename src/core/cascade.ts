@@ -31,6 +31,13 @@ import { MultimodalRegistry } from './multimodal/registry.js';
 import type { FeedbackSource } from './router/feedback-prior.js';
 import { DeadModelStore, fileDeadModelPersistence } from './router/dead-models.js';
 
+/** A run's tokens across its tiers: the router keeps them per tier. */
+export function sumTiers(byTier: Record<string, number> | undefined): number {
+  let total = 0;
+  for (const v of Object.values(byTier ?? {})) total += Number.isFinite(v) ? v : 0;
+  return total;
+}
+
 /**
  * How long an escalation waits for an answer. Long enough that someone who
  * stepped away for a coffee still gets to decide; short enough that a hosted
@@ -2803,8 +2810,8 @@ ${prompt}`
       sessionId: options.sessionId ?? '',
       taskId,
       usage: {
-        inputTokens: 0,
-        outputTokens: 0,
+        inputTokens: sumTiers(stats.inputTokensByTier),
+        outputTokens: sumTiers(stats.outputTokensByTier),
         totalTokens: stats.totalTokens,
         estimatedCostUsd: stats.totalCostUsd,
         // At least one call ran on a model with no known price, so its spend is
@@ -2939,8 +2946,8 @@ ${prompt}`
           sessionId: options.sessionId ?? '',
           taskId,
           usage: {
-            inputTokens: 0,
-            outputTokens: 0,
+            inputTokens: sumTiers(stats.inputTokensByTier),
+            outputTokens: sumTiers(stats.outputTokensByTier),
             totalTokens: stats.totalTokens,
             estimatedCostUsd: stats.totalCostUsd,
             ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
