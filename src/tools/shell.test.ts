@@ -193,3 +193,13 @@ describe('format named as a Windows executable is still blocked (Codex on #403)'
     expect(blocklistHit('python -c "print(1)" > formatted.txt', 'format')).toBe(false);
   });
 });
+
+describe('format run through a Windows interpreter is still blocked (Codex on #403)', () => {
+  it('blocks cmd /c, cmd /k, powershell -Command and wsl', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['cmd /c format D: /Q', 'cmd.exe /k format D:', 'CMD /S /C format D:', 'powershell -Command format D:', 'pwsh -c format D:']) {
+      expect(blocklistHit(cmd, 'format'), cmd).toBe(true);
+    }
+    expect(blocklistHit('cmd /c dir', 'format')).toBe(false);
+  });
+});

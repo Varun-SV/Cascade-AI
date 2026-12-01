@@ -115,7 +115,11 @@ export function stopsCascade(command: string, pids: number[] = [process.pid, pro
 const BUILTIN_COMMAND_ENTRIES = new Set(['format']);
 
 /** Programs that run the command after them (with their own options first). */
-const WRAPPERS = new Set(['sudo', 'doas', 'env', 'exec', 'xargs', 'nohup', 'time', 'command', 'nice', 'ionice', 'stdbuf', 'timeout', 'builtin']);
+const WRAPPERS = new Set([
+  'sudo', 'doas', 'env', 'exec', 'xargs', 'nohup', 'time', 'command', 'nice', 'ionice', 'stdbuf', 'timeout', 'builtin',
+  // Windows: cmd /c …, powershell -Command …, start, call, and WSL.
+  'cmd', 'powershell', 'pwsh', 'wsl', 'start', 'call',
+]);
 /** Shell words after which a command starts. */
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'fi', 'done']);
 /** Wrapper options that take the next word as their value (sudo -u root, env -u NAME, nice -n 5). */
@@ -173,7 +177,8 @@ export function blocklistHit(command: string, entry: string): boolean {
       // Assignments, keywords and redirections (2>/dev/null, >out) come before a program.
       if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || KEYWORDS.has(w) || /^\d*[<>]/.test(w)) continue;
       if (WRAPPERS.has(base(w))) { wrapped = true; continue; }
-      if (wrapped && w.startsWith('-')) { valueNext = VALUE_OPTIONS.has(w); continue; }
+      // Options: -x / --long, and short Windows switches after a wrapper (cmd /c, /k, /s, /q).
+      if (wrapped && (w.startsWith('-') || /^\/[a-z?]{1,2}$/i.test(w))) { valueNext = VALUE_OPTIONS.has(w); continue; }
       if (wrapped && (/^\d+(?:\.\d+)?[smhd]?$/.test(w) || optionValue)) continue;
       break;
     }
