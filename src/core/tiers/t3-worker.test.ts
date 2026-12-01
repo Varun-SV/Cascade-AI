@@ -2895,6 +2895,53 @@ describe('workers share what they find (run-memory.ts)', () => {
   });
 });
 
+describe('reliability round 2: what a worker must deliver, and what it is told', () => {
+  it('a product name is not a file: "Node.js" in prose asks for nothing', async () => {
+    const { isProductName, shouldRequireArtifact } = await import('./t3-worker.js');
+    expect(isProductName('Node.js')).toBe(true);
+    expect(isProductName('Vue.js')).toBe(true);
+    expect(isProductName('D3.js')).toBe(true);
+    expect(isProductName('App.js')).toBe(false);
+    expect(isProductName('src/node.js')).toBe(false);
+    expect(isProductName('node.js')).toBe(false);
+    const tools = ['file_write', 'web_search'];
+    expect(shouldRequireArtifact({ description: 'What is new in Node.js 26?', expectedOutput: 'A summary' }, tools)).toBe(false);
+    expect(shouldRequireArtifact({ description: 'Write the latest Node.js version to node.md', expectedOutput: 'node.md' }, tools)).toBe(true);
+  });
+
+  it('the plan\'s declared files are the deliverables; prose file names count only when it declares none', () => {
+    const worker = new T3Worker(makeRouter(async () => makeResult('ok')), makeToolRegistry(), 't2');
+    const extract = (a: Partial<T2ToT3Assignment>) => (worker as unknown as { extractArtifactPaths: (x: T2ToT3Assignment) => string[] }).extractArtifactPaths(makeAssignment(a));
+    expect(extract({ description: 'A todo CLI that stores items in todo.json', expectedOutput: 'todo.py and tests', files: ['todo.py', 'test_todo.py'] }))
+      .toEqual(['todo.py', 'test_todo.py']);
+    expect(extract({ description: 'Find the latest Node.js release and write it to node.md', expectedOutput: 'node.md with the version' }))
+      .toEqual(['node.md']);
+  });
+
+  it('a path the prose names still counts for the privacy decision, though only declared files are deliverables (Codex on #403)', () => {
+    const worker = new T3Worker(makeRouter(async () => makeResult('ok')), makeToolRegistry(), 't2');
+    const targets = (worker as unknown as { privacyTargets: (x: T2ToT3Assignment) => string[] }).privacyTargets(
+      makeAssignment({ description: 'Summarise secret/plan.md into the report', expectedOutput: 'report.md', files: ['report.md'] }));
+    expect(targets).toContain('secret/plan.md');
+    expect(targets).toContain('report.md');
+  });
+
+  it('a worker in a folder with no repository is told git needs one first, and may make one', async () => {
+    const { insideGitRepo } = await import('./t3-worker.js');
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-norepo-'));
+    try {
+      expect(insideGitRepo(bare)).toBe(false);
+      expect(insideGitRepo(process.cwd())).toBe(true);
+      const tools = [{ name: 'shell', description: 's', inputSchema: {} }];
+      const prompt = (root: string) => (new T3Worker(makeRouter(async () => makeResult('ok')), makeToolRegistry({ getToolDefinitions: () => tools, getWorkspaceRoot: () => root } as unknown as Partial<ToolRegistry>), 't2') as unknown as { buildSystemPrompt: (a: T2ToT3Assignment) => string }).buildSystemPrompt(makeAssignment());
+      expect(prompt(bare)).toMatch(/not a git repository yet, so git commands that need one \(status, diff, log\) fail/);
+      // Making one is allowed (Codex on #403).
+      expect(prompt(bare)).toMatch(/run `git init` first/);
+      expect(prompt(process.cwd())).not.toMatch(/not a git repository/);
+    } finally { fs.rmSync(bare, { recursive: true, force: true }); }
+  });
+});
+
 describe('reliability round 1: a worker stopped or looping', () => {
   const scripted = (calls: Array<GenerateResult | Error>) => {
     const queue = [...calls];

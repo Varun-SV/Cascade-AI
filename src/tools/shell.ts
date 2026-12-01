@@ -104,6 +104,92 @@ export function stopsCascade(command: string, pids: number[] = [process.pid, pro
   return pidRe.test(c);
 }
 
+/**
+ * Built-in entries whose word is common in ordinary text and code, matched only
+ * where a command starts. `format` (the disk command) as a substring refused a
+ * Python script using str.format and any command mentioning a table's format.
+ * The other built-ins (rm -rf, sudo rm, mkfs) stay substring matches: rarely
+ * innocent in a command, and every form of them (rm -rfv, 2>/dev/null rm -rf,
+ * /bin/rm -rf, …) is caught.
+ */
+const BUILTIN_COMMAND_ENTRIES = new Set(['format']);
+
+/** Programs that run the command after them (with their own options first). */
+const WRAPPERS = new Set([
+  'sudo', 'doas', 'env', 'exec', 'xargs', 'nohup', 'time', 'command', 'nice', 'ionice', 'stdbuf', 'timeout', 'builtin',
+  // Windows: cmd /c …, powershell -Command …, start, call, and WSL.
+  'cmd', 'powershell', 'pwsh', 'wsl', 'start', 'call',
+]);
+/** Shell words after which a command starts. */
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'fi', 'done']);
+/** Wrapper options that take the next word as their value (sudo -u root, env -u NAME, nice -n 5). */
+const VALUE_OPTIONS = new Set(['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '-n', '-S', '-k', '-s', '-I', '-L', '-P', '-d', '-a', '-E', '-i', '-o', '-e']);
+
+/** The commands a command line runs, as word lists: split at separators, quotes, $( ) and find -exec. */
+function commandsIn(command: string, depth = 0): string[][] {
+  const out: string[][] = [];
+  // Quoted text a shell may run later (sh -c '…', trap '…'): checked as a command line of its own.
+  if (depth < 2) {
+    for (const m of command.matchAll(/'([^']*)'|"([^"]*)"/g)) out.push(...commandsIn(m[1] ?? m[2] ?? '', depth + 1));
+  }
+  const flat = command.replace(/'[^']*'|"[^"]*"/g, (q) => q.replace(/[\s;&|()`]/g, '_')).replace(/&&|\|\||\$\(|[;&|()`\n{}]/g, '\n');
+  for (const line of flat.split('\n')) {
+    let words: string[] = [];
+    for (const w of line.trim().split(/\s+/).filter(Boolean)) {
+      if (/^-(?:exec|execdir|ok|okdir)$/.test(w)) { if (words.length) out.push(words); words = []; continue; }
+      words.push(w);
+    }
+    if (words.length) out.push(words);
+  }
+  return out;
+}
+
+/**
+ * Whether a blocklist entry is run by this command: its words where a command
+ * starts. A command starts at the beginning, after ; & | ( or a newline, inside
+ * quotes a shell runs later (sh -c '…', trap '…'), after find's -exec, and
+ * after if/then/do and the like. Before the program may come assignments
+ * (TMPDIR=/tmp), wrappers with their options (sudo -u root, env -i, timeout 10),
+ * and the program may be named by its path (/bin/rm). A plain substring check
+ * refused any script that mentioned the word: `format` (the disk command)
+ * blocked Python's str.format. Linear in the command's length: no regex
+ * backtracking for a crafted command to stall on.
+ */
+export function blocklistHit(command: string, entry: string): boolean {
+  const want = entry.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!want.length) return false;
+  // The program's own name: past any path (/bin/rm, C:\\Windows\\System32\\format.com)
+  // and without a Windows executable's extension (format.com, FORMAT.EXE).
+  const base = (w: string): string => w.slice(Math.max(w.lastIndexOf('/'), w.lastIndexOf('\\')) + 1).toLowerCase().replace(/\.(?:com|exe|bat|cmd)$/, '');
+  const matchesAt = (words: string[], k: number): boolean =>
+    base(words[k]!) === want[0] && want.slice(1).every((x, n) => (words[k + 1 + n] ?? '').toLowerCase() === x);
+  for (const words of commandsIn(command)) {
+    // One pass: check each word that could be the program, while the words
+    // before it could all come before a program. An option's value is taken
+    // both ways (`env -i rm`: -i takes none; `sudo -u root rm`: -u takes one).
+    let wrapped = false;
+    let valueNext = false;
+    let redirectTarget = false;
+    for (let k = 0; k < words.length; k++) {
+      // A redirection written apart from its target (`> NUL`): the target is no program.
+      if (redirectTarget) { redirectTarget = false; continue; }
+      if (matchesAt(words, k)) return true;
+      const w = words[k]!;
+      if (/^(?:\d*[<>]{1,2}|&>{1,2}|\d*>&)$/.test(w)) { redirectTarget = true; continue; }
+      const optionValue = wrapped && valueNext && !w.startsWith('-');
+      valueNext = false;
+      // Assignments, keywords and redirections (2>/dev/null, >out) come before a program.
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || KEYWORDS.has(w) || /^\d*[<>]/.test(w)) continue;
+      if (WRAPPERS.has(base(w))) { wrapped = true; continue; }
+      // Options: -x / --long, and short Windows switches after a wrapper (cmd /c, /k, /s, /q).
+      if (wrapped && (w.startsWith('-') || /^\/[a-z?]{1,2}$/i.test(w))) { valueNext = VALUE_OPTIONS.has(w); continue; }
+      if (wrapped && (/^\d+(?:\.\d+)?[smhd]?$/.test(w) || optionValue)) continue;
+      break;
+    }
+  }
+  return false;
+}
+
 export class ShellTool extends BaseTool {
   readonly name = 'shell';
   readonly description = 'Execute a shell command and return its output. Use for running scripts, compiling code, running tests, etc.';
@@ -199,9 +285,13 @@ export class ShellTool extends BaseTool {
       throw new Error(`Command refused: it would stop Cascade itself, which runs as node (process ${process.pid}). Stop the program you mean by its own process id, or by the port it listens on.`);
     }
 
-    // User blocklist (substring match)
+    // Blocklist: the built-in entries name commands and match where a command
+    // starts; any other entry (one a person added, `SECRET`) matches anywhere.
     for (const blocked of this.blocklist) {
-      if (command.toLowerCase().includes(blocked.toLowerCase())) {
+      const hit = BUILTIN_COMMAND_ENTRIES.has(blocked.trim().toLowerCase())
+        ? blocklistHit(command, blocked)
+        : command.toLowerCase().includes(blocked.toLowerCase());
+      if (hit) {
         throw new Error(`Command blocked by blocklist: "${blocked}"`);
       }
     }
