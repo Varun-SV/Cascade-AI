@@ -260,3 +260,33 @@ describe('ModelSelector — selectVisionModel for a dynamically-discovered model
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
+describe('ModelSelector — Cascade Auto picks general models', () => {
+  const openai = (id: string): ModelInfo => ({ ...geminiModel(id), provider: 'openai' });
+
+  it('leaves domain variants out of the automatic candidates (a coding section went to a healthcare model)', async () => {
+    const { isSpecialistVariant } = await import('./selector.js');
+    expect(isSpecialistVariant('gpt-6.1-sol-healthcare')).toBe(true);
+    expect(isSpecialistVariant('gpt-6.2-astra-healthcare')).toBe(true);
+    expect(isSpecialistVariant('gpt-5-search-api-2025-10-14')).toBe(true);
+    expect(isSpecialistVariant('gpt-6.1-sol')).toBe(false);
+    const selector = new ModelSelector(new Set(['openai']));
+    selector.addDynamicModel(openai('gpt-6.1-sol-healthcare'));
+    selector.addDynamicModel(openai('gpt-9-general'));
+    for (const tier of ['T1', 'T2', 'T3'] as const) {
+      const ids = selector.getCandidatesForTier(tier).map((m) => m.id);
+      expect(ids, tier).not.toContain('gpt-6.1-sol-healthcare');
+      expect(ids, tier).toContain('gpt-9-general');
+    }
+  });
+
+  it('leaves out a dated snapshot when its alias is available, but keeps a lone snapshot', () => {
+    const selector = new ModelSelector(new Set(['openai']));
+    selector.addDynamicModel(openai('gpt-9-general'));
+    selector.addDynamicModel(openai('gpt-9-general-2026-03-05'));
+    selector.addDynamicModel(openai('gpt-9-other-2026-03-05'));
+    const ids = selector.getCandidatesForTier('T3').map((m) => m.id);
+    expect(ids).toContain('gpt-9-general');
+    expect(ids).not.toContain('gpt-9-general-2026-03-05');
+    expect(ids).toContain('gpt-9-other-2026-03-05');
+  });
+});

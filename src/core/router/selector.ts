@@ -298,6 +298,9 @@ export class ModelSelector {
       for (const model of this.availableModels.values()) {
         if (have.has(model.id)) continue;
         if (!this.discovered.has(normalizeModelId(model.id))) continue;
+        // Not a general-purpose pick: a domain variant (Cascade Auto routed a coding section
+        // to gpt-6.1-sol-healthcare) or a dated snapshot of a model whose alias is also here.
+        if (isSpecialistVariant(model.id) || this.isRedundantSnapshot(model.id)) continue;
         if (tierProviders.has(model.provider) && this.isUsable(model)) candidates.push(model);
       }
     }
@@ -316,6 +319,12 @@ export class ModelSelector {
       }
     }
     return preferActive(candidates);
+  }
+
+  /** `gpt-5.4-2026-03-05` when `gpt-5.4` itself is available: the alias already competes. */
+  private isRedundantSnapshot(id: string): boolean {
+    const alias = id.replace(DATED_SNAPSHOT, '');
+    return alias !== id && this.availableModels.has(alias);
   }
 
   isProviderAvailable(provider: ProviderType): boolean {
@@ -405,4 +414,15 @@ export class ModelSelector {
     }
     return undefined;
   }
+}
+
+/** A trailing release date: `-2026-03-05`, or `-20260305`. */
+const DATED_SNAPSHOT = /-(?:\d{4}-\d{2}-\d{2}|\d{8})$/;
+
+/**
+ * A model tuned for one domain or one job rather than general work: right when a user pins
+ * it, wrong as an automatic pick for whatever a subtask happens to be.
+ */
+export function isSpecialistVariant(id: string): boolean {
+  return /-(?:healthcare|medical|clinical|legal|finance|search-api)(?:-|$)/i.test(id);
 }
