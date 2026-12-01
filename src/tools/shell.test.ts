@@ -183,3 +183,13 @@ describe('rm -rf stays a substring match: every form of it is blocked (Codex on 
     await expect(run('echo "{} rows".format')).resolves.toBeDefined();
   });
 });
+
+describe('format named as a Windows executable is still blocked (Codex on #403)', () => {
+  it('blocks format.com, FORMAT.EXE and a backslash path', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['format.com D: /Q', 'FORMAT.EXE D:', 'C:\\Windows\\System32\\format.com D: /Q', '"C:\\Windows\\System32\\format.com" D:']) {
+      expect(blocklistHit(cmd, 'format'), cmd).toBe(true);
+    }
+    expect(blocklistHit('python -c "print(1)" > formatted.txt', 'format')).toBe(false);
+  });
+});

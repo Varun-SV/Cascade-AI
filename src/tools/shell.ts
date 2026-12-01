@@ -154,7 +154,9 @@ function commandsIn(command: string, depth = 0): string[][] {
 export function blocklistHit(command: string, entry: string): boolean {
   const want = entry.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!want.length) return false;
-  const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1).toLowerCase();
+  // The program's own name: past any path (/bin/rm, C:\\Windows\\System32\\format.com)
+  // and without a Windows executable's extension (format.com, FORMAT.EXE).
+  const base = (w: string): string => w.slice(Math.max(w.lastIndexOf('/'), w.lastIndexOf('\\')) + 1).toLowerCase().replace(/\.(?:com|exe|bat|cmd)$/, '');
   const matchesAt = (words: string[], k: number): boolean =>
     base(words[k]!) === want[0] && want.slice(1).every((x, n) => (words[k + 1 + n] ?? '').toLowerCase() === x);
   for (const words of commandsIn(command)) {
