@@ -24,7 +24,7 @@ const NO_SAVINGS: DelegationSavings = { savedUsd: 0, savedPct: 0, counterfactual
 
 export function computeDelegationSavings(
   stats: Pick<RouterStats, 'totalCostUsd' | 'inputTokensByTier' | 'outputTokensByTier'>
-    & Partial<Pick<RouterStats, 'untrackedCostCalls'>>,
+    & Partial<Pick<RouterStats, 'untrackedCostCalls' | 'cachedInputTokensByTier'>>,
   t1Model: ModelInfo | undefined | null,
 ): DelegationSavings {
   if (!t1Model) return NO_SAVINGS;
@@ -39,6 +39,9 @@ export function computeDelegationSavings(
       stats.inputTokensByTier[tier] ?? 0,
       stats.outputTokensByTier[tier] ?? 0,
       t1Model,
+      // The same calls, same cache hits: the counterfactual must be discounted
+      // the way the real spend was, or caching shows up as "savings".
+      stats.cachedInputTokensByTier?.[tier] ?? 0,
     );
   }
 

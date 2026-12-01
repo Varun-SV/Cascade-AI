@@ -5,8 +5,8 @@
 import { AzureOpenAI } from 'openai';
 import { AZURE_BASE_URL_TEMPLATE, MODELS } from '../constants.js';
 import type { ModelInfo, ProviderConfig } from '../types.js';
-import { OpenAIProvider, isReasoningModel, isParamShapeError } from './openai.js';
-import { resolvePricing } from '../core/router/pricing.js';
+import { OpenAIProvider, isReasoningModel, isParamShapeError, requiresResponsesForTools } from './openai.js';
+import { resolvePricing, tokenRatesPer1k } from '../core/router/pricing.js';
 import cloudModelCatalog from './cloud-model-catalog.json' with { type: 'json' };
 
 const DEFAULT_AZURE_API_VERSION = '2024-12-01-preview';
@@ -102,11 +102,21 @@ export function azureModelForDeployment(cfg: ProviderConfig): ModelInfo | null {
       { id, provider: 'azure', isLocal: false, baseModelId },
       { region: cfg.region },
     );
+    // Azure's own price sheet, or nothing. The dataset's `azure` rows are read
+    // from Azure's Retail Prices API (Global deployment, US region by default;
+    // Data Zone runs ~10% higher and varies by region, so a `region` of 'us' /
+    // 'eu' on the provider config selects those rows). A model with no Azure row
+    // falls back to OpenAI's number for ranking only and is flagged
+    // `pricingUnknown`, which makes cost accounting report "not tracked" instead
+    // of presenting OpenAI's price as Azure's.
     const exactAzurePrice = !azurePrice.unknown && !azurePrice.estimatedFromProvider;
+    const azureCached = exactAzurePrice && azurePrice.entry?.provenance === 'vendor-pricing-page'
+      ? tokenRatesPer1k(azurePrice.entry!, {})?.cachedInput
+      : undefined;
 
     // GPT-6.1 Sol/Terra call tools only through the Responses API (OpenAI's
     // model pages), which this transport does not use for Azure.
-    const nativeToolsOnThisTransport = /^gpt-(?:5\.6-(?:sol|terra|luna)|6\.1-(?:sol|terra))$/i.test(baseModelId)
+    const nativeToolsOnThisTransport = (/^gpt-5\.6-(?:sol|terra|luna)$/i.test(baseModelId) || requiresResponsesForTools(baseModelId))
       ? false
       : (base.supportsToolUse ?? true);
 
@@ -117,6 +127,9 @@ export function azureModelForDeployment(cfg: ProviderConfig): ModelInfo | null {
       provider: 'azure',
       baseModelId,
       supportsToolUse: nativeToolsOnThisTransport,
+      // `...base` carries OPENAI's cached rate; Azure's differs for some models
+      // (gpt-6-sol cached is $0.20 on Azure), so it is replaced, never inherited.
+      cachedInputCostPer1kTokens: azureCached,
       ...(!azurePrice.unknown
         ? {
             inputCostPer1kTokens: azurePrice.input,
@@ -134,8 +147,11 @@ export function azureModelForDeployment(cfg: ProviderConfig): ModelInfo | null {
     ...(baseModelId ? { baseModelId } : {}),
     contextWindow: 128_000,
     isVisionCapable: false,
-    inputCostPer1kTokens: 0.0025,
-    outputCostPer1kTokens: 0.01,
+    // A deployment Cascade cannot map to a known model has NO known price. This
+    // stub used to carry a made-up $2.50/$10 per 1M, which cost accounting
+    // happily reported as spend. Unknown is reported as unknown.
+    inputCostPer1kTokens: 0,
+    outputCostPer1kTokens: 0,
     maxOutputTokens: 16_000,
     supportsStreaming: true,
     isLocal: false,

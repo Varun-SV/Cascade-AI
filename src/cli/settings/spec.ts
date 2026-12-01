@@ -11,6 +11,7 @@ import type { CascadeConfig, ProviderType } from '../../types.js';
 import { applyProviderApiKey } from '../../config/index.js';
 import { validateConfig } from '../../config/validate.js';
 import { listThemes } from '../themes/index.js';
+import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
 
 export type SectionId = 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
 
@@ -26,7 +27,7 @@ export const SECTIONS: ReadonlyArray<{ id: SectionId; title: string }> = [
 ];
 
 /** Something a setting does rather than a value it holds; the REPL carries it out. */
-export type ActionId = 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints';
+export type ActionId = 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints' | 'chatgpt-signin' | 'chatgpt-signout' | 'chatgpt-status';
 
 export interface SettingItem {
   /** What /settings <id> <value> names it by. */
@@ -89,6 +90,10 @@ export const SETTINGS: SettingItem[] = [
       else c.providers = c.providers.filter((p) => p.type !== type);
     },
   })),
+  // ChatGPT plan (Sign in with ChatGPT). Distinct from the Cascade Cloud sign-in under Account & sync.
+  { id: 'chatgpt', section: 'models', label: 'ChatGPT plan: Continue with ChatGPT', help: 'Use your ChatGPT plan for eligible requests, with usage included in your plan. Opens your browser. Not the same as signing in to Cascade Cloud.', kind: 'action', action: 'chatgpt-signin' },
+  { id: 'chatgpt-status', section: 'models', label: 'ChatGPT plan: status and usage', help: 'Which ChatGPT account is active, whether plan usage is on, and where to manage usage (https://chatgpt.com/settings/usage).', kind: 'action', action: 'chatgpt-status' },
+  { id: 'chatgpt-signout', section: 'models', label: 'ChatGPT plan: sign out', help: 'Revoke the ChatGPT session and clear its tokens on this machine.', kind: 'action', action: 'chatgpt-signout' },
   { id: 'ollama', section: 'models', label: 'Ollama address', help: 'Where your local Ollama runs, e.g. http://localhost:11434. Empty: not used.', kind: 'text',
     get: (c) => c.providers.find((p) => p.type === 'ollama')?.baseUrl,
     set: (c, v) => {
@@ -133,7 +138,8 @@ export const SETTINGS: SettingItem[] = [
   { id: 'browser', section: 'tools', label: 'Browser', help: 'Let runs open web pages in a browser.', kind: 'toggle', applies: 'restart', ...field('tools.browserEnabled', false) },
   { id: 'agentBrowserControl', section: 'tools', label: 'Browser control', help: 'Let runs click and type on pages (still asked before anything you can\'t take back).', kind: 'toggle', applies: 'restart', ...field('tools.agentBrowserControl', false) },
   { id: 'toolCreation', section: 'tools', label: 'Let Cascade make tools', help: 'Runs may write small tools of their own, run in a sandbox.', kind: 'toggle', applies: 'restart', ...field('enableToolCreation', false) },
-  { id: 'processJail', section: 'tools', label: 'Shell sandbox', help: 'auto: use bwrap or sandbox-exec where installed; off: none.', kind: 'choice', choices: ['auto', 'bwrap', 'sandbox-exec', 'off'], applies: 'restart', ...field('tools.processJail', 'auto') },
+  { id: 'commands', section: 'tools', label: 'Commands', help: 'sandboxed: run commands in a sandbox where one works; where none does, run them with your API keys removed and ask first about risky ones. ask: ask before every command. never: run no commands.', kind: 'choice', choices: COMMANDS_MODES, applies: 'restart', ...field('tools.commands', 'sandboxed') },
+  { id: 'processJail', section: 'tools', label: 'Sandbox program', help: 'auto: use bwrap where it works; bwrap: require it; off: no sandbox, and no key removal either. See Commands.', kind: 'choice', choices: ['auto', 'bwrap', 'sandbox-exec', 'off'], applies: 'restart', ...field('tools.processJail', 'auto') },
   { id: 'searxng', section: 'tools', label: 'SearXNG address', help: 'Your own SearXNG for web search. Empty: the free default.', kind: 'text', applies: 'restart', ...field('tools.webSearch.searxngUrl') },
   { id: 'braveKey', section: 'tools', label: 'Brave Search key', help: 'For web search through Brave.', kind: 'secret', applies: 'restart', ...field('tools.webSearch.braveApiKey') },
   { id: 'tavilyKey', section: 'tools', label: 'Tavily key', help: 'For web search through Tavily.', kind: 'secret', applies: 'restart', ...field('tools.webSearch.tavilyApiKey') },

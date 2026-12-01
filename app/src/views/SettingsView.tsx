@@ -10,6 +10,9 @@ import { setThemePreference } from '../theme/useTheme.js';
 import { RelaySettingsPanel } from './RelaySettingsPanel.js';
 import { WorkspaceSettingsPanel } from './WorkspaceSettingsPanel.js';
 import { UpdatesPanel } from './UpdatesPanel.js';
+import { ChatGptPlanSection } from '../components/ChatGptPlan.js';
+import { refreshOnPlanChange } from '../lib/chatgpt-plan.js';
+import { COMMANDS_HINT, COMMANDS_LABELS, COMMANDS_OPTIONS } from '../lib/commands-setting.js';
 
 type Tab = 'keys' | 'models' | 'budget' | 'connectors' | 'cloudRuns' | 'workspaces' | 'advanced' | 'data' | 'appearance' | 'updates';
 type Bias = 'balanced' | 'quality' | 'cost';
@@ -28,6 +31,7 @@ interface AdvancedSettings {
   forceTier: 'auto' | 'T1' | 'T2' | 'T3';
   benchmarksLive: boolean;
   dynamicToolSandbox: 'isolate' | 'wasm' | 'auto';
+  commands: 'sandboxed' | 'ask' | 'never';
   agentBrowserControl: boolean;
   factsExtraction: boolean;
   rememberSessions: boolean;
@@ -49,6 +53,7 @@ const ADVANCED_DEFAULTS: AdvancedSettings = {
   forceTier: 'auto',
   benchmarksLive: true,
   dynamicToolSandbox: 'auto',
+  commands: 'sandboxed',
   agentBrowserControl: false,
   factsExtraction: true,
   rememberSessions: false,
@@ -375,6 +380,8 @@ export function SettingsView({ socket }: Props) {
     finally { setModelsLoading(false); }
   };
   useEffect(() => { fetchModels(); }, []);
+  // The model lists follow the ChatGPT account: a sign-in, sign-out or switch fetches them again.
+  useEffect(() => refreshOnPlanChange(window.cascade?.chatgpt, () => { void fetchModels(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Also listen to the live backend snapshot when a socket is connected.
   useEffect(() => {
@@ -586,6 +593,7 @@ export function SettingsView({ socket }: Props) {
               <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
                 Keys are stored in your local Cascade config and never sent to any server other than the model provider.
               </p>
+              <ChatGptPlanSection />
               {[
                 { id: 'anthropic', label: 'Anthropic', val: anthropicKey, set: setAnthropicKey, placeholder: 'sk-ant-…', url: anthropicUrl, setUrl: touchEndpoint('anthropic', setAnthropicUrl) },
                 { id: 'openai', label: 'OpenAI', val: openaiKey, set: setOpenaiKey, placeholder: 'sk-…', url: openaiUrl, setUrl: touchEndpoint('openai', setOpenaiUrl) },
@@ -862,6 +870,9 @@ export function SettingsView({ socket }: Props) {
               <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
                 Power knobs, written to the same project config the CLI uses. Hover a label for what it does.
               </p>
+              <AdvGroup title="Commands">
+                <AdvSelect label="Commands" hint={COMMANDS_HINT} value={adv.commands} options={[...COMMANDS_OPTIONS]} labels={COMMANDS_LABELS} onChange={(v) => setAdvField('commands', v as AdvancedSettings['commands'])} />
+              </AdvGroup>
               <AdvGroup title="Autonomy & approvals">
                 <AdvSelect label="Autonomy" hint="auto = hands-off: plan gate and non-dangerous tools auto-approve; dangerous tools still ask" value={adv.autonomy} options={['manual', 'auto']} onChange={(v) => setAdvField('autonomy', v as AdvancedSettings['autonomy'])} />
                 <AdvSelect label="Plan approval" hint="When to pause for the boardroom plan review before workers spawn" value={adv.planApproval} options={['never', 'complex', 'all', 'always']} onChange={(v) => setAdvField('planApproval', v as AdvancedSettings['planApproval'])} />
@@ -1014,12 +1025,12 @@ function AdvRow({ label, hint, children }: { label: string; hint: string; childr
   );
 }
 
-function AdvSelect({ label, hint, value, options, onChange }: { label: string; hint: string; value: string; options: string[]; onChange: (v: string) => void }) {
+function AdvSelect({ label, hint, value, options, labels, onChange }: { label: string; hint: string; value: string; options: string[]; labels?: Record<string, string>; onChange: (v: string) => void }) {
   return (
     <AdvRow label={label} hint={hint}>
       <select value={value} onChange={(e) => onChange(e.target.value)}
         style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 12, outline: 'none', minWidth: 110 }}>
-        {options.map((o) => <option key={o} value={o}>{o}</option>)}
+        {options.map((o) => <option key={o} value={o}>{labels?.[o] ?? o}</option>)}
       </select>
     </AdvRow>
   );

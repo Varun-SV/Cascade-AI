@@ -116,6 +116,21 @@ describe("the run session's rules", () => {
     expect(await s.request('http://localhost:3000/api', 'xhr')).toBe(true);
   });
 
+  it("Electron's own PDF viewer loads, no other extension does, and web requests still go to the verdict", async () => {
+    const s = fakeSession();
+    const verdict = vi.fn(requestVerdict);
+    policeSession(s.session, consent, { requestVerdict: verdict }, () => {});
+    const viewer = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/';
+    expect(await s.request(`${viewer}index.html`, 'subFrame')).toBe(true);
+    expect(await s.request(`${viewer}pdf_embedder.css`, 'stylesheet')).toBe(true);
+    expect(verdict).not.toHaveBeenCalled();
+    expect(await s.request('chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html', 'subFrame')).toBe(false);
+    expect(await s.request('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjaiX/index.html', 'subFrame')).toBe(false);
+    expect(await s.request('http://192.168.1.1/admin', 'xhr')).toBe(false);
+    expect(await s.request('https://allowed.test/a', 'mainFrame')).toBe(true);
+    expect(verdict).toHaveBeenCalledWith('https://allowed.test/a', 'Document', consent);
+  });
+
   it('every download is cancelled, and every permission refused', async () => {
     const s = fakeSession();
     const seen: string[] = [];

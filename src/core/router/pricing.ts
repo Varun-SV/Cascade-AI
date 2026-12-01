@@ -367,6 +367,16 @@ export function isLocalEndpoint(cfg: Pick<ProviderConfig, 'type' | 'baseUrl' | '
   return false;
 }
 
+/**
+ * Models billed to the user's ChatGPT plan, not per token. Their calls cost no
+ * money (tokens are still counted), which is a real $0 rather than a missing
+ * price, so budget guards and cost readouts treat them as free. Deliberately
+ * NOT `isLocal`: that flag also means "runs on this machine" for privacy.
+ */
+export function isPlanBilled(model: Pick<ModelInfo, 'provider'>): boolean {
+  return model.provider === 'chatgpt';
+}
+
 // ── Resolution for a ModelInfo ────────────────
 
 export interface ResolvedModelPricing {
@@ -398,7 +408,7 @@ export function resolvePricing(
   model: Pick<ModelInfo, 'id' | 'provider' | 'isLocal' | 'baseModelId'>,
   opts: { inputTokens?: number; region?: string; batch?: boolean } = {},
 ): ResolvedModelPricing {
-  if (model.isLocal) return FREE;
+  if (model.isLocal || isPlanBilled(model)) return FREE;
 
   const fallbackProviders: PricingProvider[] =
     model.provider === 'azure' ? ['openai'] : model.provider === 'gemini' ? ['vertex'] : [];
@@ -436,7 +446,10 @@ export function withResolvedPricing<T extends ModelInfo>(model: T, opts: { regio
     ...model,
     inputCostPer1kTokens: p.input,
     outputCostPer1kTokens: p.output,
-    ...(p.unknown ? { pricingUnknown: true as const } : { pricingUnknown: false as const }),
+    // A price borrowed from ANOTHER provider's sheet (Azure → OpenAI, Gemini →
+    // Vertex) keeps its numbers for ranking but is not this provider's quote, so
+    // it is flagged unknown and cost accounting reports "not tracked" for it.
+    ...(p.unknown || p.estimatedFromProvider ? { pricingUnknown: true as const } : { pricingUnknown: false as const }),
   };
 }
 

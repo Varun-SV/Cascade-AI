@@ -5,6 +5,7 @@
 import { type ChildProcess, type SpawnOptions, execFile, spawn } from 'node:child_process';
 import type { ToolExecuteOptions } from '../types.js';
 import { BaseTool } from './base.js';
+import { assessRisk } from '../core/permissions/risk.js';
 
 export interface Ran { stdout: string; stderr: string; code: number; timedOut: boolean }
 
@@ -129,6 +130,17 @@ export class ShellTool extends BaseTool {
     return true;
   }
 
+  /**
+   * Asked every time, whatever was allowed for the run before, when the
+   * Commands setting says "Always ask first", or when the command is risky
+   * and no jail stands behind it (jail/unsandboxed.ts).
+   */
+  forApproval(input: Record<string, unknown>): { input: Record<string, unknown>; alwaysAsk: boolean } {
+    let risky = true;
+    try { risky = assessRisk('shell', input, this.workspaceRoot).level === 'risky'; } catch { /* unchecked counts as risky */ }
+    return { input, alwaysAsk: this.jail?.asksFirst(risky) ?? false };
+  }
+
   async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {
     const command = input['command'] as string;
     const cwd = (input['cwd'] as string | undefined) ?? this.workspaceRoot;
@@ -140,7 +152,7 @@ export class ShellTool extends BaseTool {
     // the jail. Windows has no jail, and keeps exec with a scrubbed environment.
     const posix = process.platform !== 'win32';
     const prepared = this.jail
-      ? await this.jail.prepare(posix ? '/bin/sh' : command, posix ? ['-c', command] : [], { cwd, offline: options.isOffline?.() === true })
+      ? await this.jail.prepare(posix ? '/bin/sh' : command, posix ? ['-c', command] : [], { cwd, offline: options.isOffline?.() === true, text: command })
       : undefined;
     if (prepared && !prepared.ok) throw new Error(prepared.reason);
     const launch = prepared?.launch;

@@ -73,16 +73,17 @@ export abstract class BaseProvider {
     return this.model.isVisionCapable;
   }
 
-  estimateCost(inputTokens: number, outputTokens: number): number {
+  estimateCost(inputTokens: number, outputTokens: number, cachedInputTokens = 0): number {
     // Delegate to the shared calculator, which falls back to the bundled
     // catalogue pricing by model id when this.model has none (the cause of the
     // $0.00 cost readout for configured per-tier overrides).
-    return calculateCost(inputTokens, outputTokens, this.model);
+    return calculateCost(inputTokens, outputTokens, this.model, cachedInputTokens);
   }
 
-  protected makeUsage(inputTokens: number, outputTokens: number): TokenUsage {
+  /** `cachedInputTokens`: the part of `inputTokens` the provider served from its prompt cache. */
+  protected makeUsage(inputTokens: number, outputTokens: number, cachedInputTokens = 0): TokenUsage {
     // buildTokenUsage also flags `costUnknown` when we have no price for this
     // model, so a $0 total is never mistaken downstream for a free call.
-    return buildTokenUsage(inputTokens, outputTokens, this.model);
+    return buildTokenUsage(inputTokens, outputTokens, this.model, cachedInputTokens);
   }
 }

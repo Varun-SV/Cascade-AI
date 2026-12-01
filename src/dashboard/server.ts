@@ -21,6 +21,7 @@ import { writeProjectConfig } from '../config/write-config.js';
 import type { RuntimeNode, RuntimeNodeLog, RuntimeSession } from '../types.js';
 import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { globalDir, statePath, STATE } from '../config/project-state.js';
+import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DashboardSocket } from './websocket.js';
 import { authMiddleware, createToken } from './auth.js';
@@ -229,6 +230,8 @@ export class DashboardServer {
   private port: number;
   private host: string;
   private workspacePath: string;
+  /** Per project folder: its checkpoints (beginCheckpoint). */
+  private checkpointsFor = new Map<string, Checkpoints>();
 
   constructor(
     config: CascadeConfig,
@@ -408,11 +411,13 @@ export class DashboardServer {
         if (id) this.recordSessionTask(sessionId, id);
       });
 
+      const checkpoint = await this.beginCheckpoint(cfg, this.workspacePath, prompt);
       try {
         const result = await cascade.run({
           prompt: runPrompt,
           sessionId,
           ...(files.images.length ? { images: files.images } : {}),
+          ...checkpoint.options,
           signal: abortController.signal,
           approvalCallback: this.makeApprovalCallback(sessionId),
         });
@@ -445,6 +450,7 @@ export class DashboardServer {
         void this.emitRunAccounting((e, p) => this.emitToSessionClients(socketId, sessionId, e, p), sessionId, cascade,
           { prompt, output: '', outcome: abortController.signal.aborted ? 'stopped' : 'failed', durationMs: 0, copyTurn: true });
       } finally {
+        checkpoint.end();
         this.activeSessions.delete(sessionId);
         this.activeControllers.delete(sessionId);
         this.denyPendingApprovals(sessionId);
@@ -621,6 +627,32 @@ export class DashboardServer {
    * The next `cascade:run` picks this up immediately since `this.workspacePath`
    * is read live per-run (see onCascadeRun below).
    */
+  /**
+   * In auto mode, record the project before a run, as the CLI does: the run is
+   * then undoable, and auto mode lets a change the checkpoint can put back go
+   * ahead. Without it every file write and command asked, whatever the mode —
+   * the desktop's "auto keeps asking". `end` records the project after.
+   */
+  private async beginCheckpoint(cfg: CascadeConfig, workspacePath: string, label: string): Promise<{
+    options: { undoable?: boolean; checkpointed?: (paths: string[]) => Promise<boolean> };
+    end: () => void;
+  }> {
+    const none = { options: {}, end: () => undefined };
+    if (cfg.autonomy !== 'auto') return none;
+    let cps = this.checkpointsFor.get(workspacePath);
+    if (!cps) {
+      cps = new Checkpoints(workspacePath, statePath(workspacePath, STATE.checkpoints));
+      this.checkpointsFor.set(workspacePath, cps);
+    }
+    const chosen = cps;
+    const cp = await chosen.begin(label).catch(() => null);
+    if (!cp) return none;
+    return {
+      options: { undoable: true, checkpointed: (paths: string[]) => chosen.covers(paths) },
+      end: () => { void chosen.end(cp).catch(() => undefined); },
+    };
+  }
+
   setWorkspacePath(workspacePath: string): void {
     this.workspacePath = workspacePath;
   }
@@ -1834,11 +1866,13 @@ export class DashboardServer {
           if (id) this.recordSessionTask(sessionId, id);
         });
 
+        const checkpoint = await this.beginCheckpoint(this.config, this.workspacePath, prompt);
         try {
           const result = await cascade.run({
             prompt: runPrompt,
             sessionId,
             ...(files.images.length ? { images: files.images } : {}),
+            ...checkpoint.options,
             identityId: body.identityId,
             approvalCallback: this.makeApprovalCallback(sessionId),
           });
@@ -1866,6 +1900,7 @@ export class DashboardServer {
           void this.emitRunAccounting((e, p) => this.socket.broadcast(e, p), sessionId, cascade,
             { prompt, output: '', outcome: 'failed', durationMs: 0, copyTurn: false });
         } finally {
+          checkpoint.end();
           this.activeSessions.delete(sessionId);
           this.denyPendingApprovals(sessionId);
           this.clearSessionEscalations(sessionId);

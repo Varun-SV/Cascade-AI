@@ -10,7 +10,9 @@ export type ProviderType =
   | 'gemini'
   | 'azure'
   | 'openai-compatible'
-  | 'ollama';
+  | 'ollama'
+  /** "ChatGPT plan": the user's own ChatGPT subscription via Sign in with ChatGPT (CLI and desktop only). */
+  | 'chatgpt';
 
 export interface ModelInfo {
   id: string;
@@ -20,6 +22,12 @@ export interface ModelInfo {
   isVisionCapable: boolean;
   inputCostPer1kTokens: number;   // USD
   outputCostPer1kTokens: number;  // USD
+  /**
+   * USD per 1k CACHED input tokens (a prompt-cache hit), where the vendor bills
+   * those at a discount. Absent means "no cached rate known": cached tokens are
+   * then billed at the full input rate — an overstatement, never an invention.
+   */
+  cachedInputCostPer1kTokens?: number;
   maxOutputTokens: number;
   supportsStreaming: boolean;
   isLocal: boolean;
@@ -116,6 +124,11 @@ export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  /**
+   * How many of `inputTokens` were served from the provider's prompt cache. A
+   * SUBSET of `inputTokens`, not an addition to it. Absent means none/unknown.
+   */
+  cachedInputTokens?: number;
   estimatedCostUsd: number;
   /**
    * True when `estimatedCostUsd` is 0 because the model's price is UNKNOWN, not
@@ -971,12 +984,21 @@ export interface ToolsConfig {
    */
   dynamicToolSandbox?: 'isolate' | 'wasm' | 'auto' | 'worker';
   /**
-   * Confinement for `shell`, `run_code` and `git`, on top of approvals: 'auto'
-   * (default) = bubblewrap on Linux; elsewhere shell/code are refused and Git
-   * uses its hermetic fallback. 'bwrap' requires bubblewrap; 'sandbox-exec'
-   * is retained but refuses commands. 'off' explicitly disables confinement.
+   * Which jailer `shell`, `run_code` and `git` use, on top of approvals: 'auto'
+   * (default) = bubblewrap on Linux where it works; elsewhere commands run
+   * unjailed with keys scrubbed (see `commands`) and Git uses its hermetic
+   * fallback. 'bwrap' requires bubblewrap; 'sandbox-exec' is retained but
+   * refuses commands. 'off' explicitly disables confinement and scrubbing.
    */
   processJail?: 'auto' | 'bwrap' | 'sandbox-exec' | 'off';
+  /**
+   * The Commands setting: what `shell` and `run_code` may do. 'sandboxed'
+   * (default) = in the jail where there is one; otherwise as they are, with
+   * every provider key and configured secret out of their environment,
+   * risky calls asked about first and commands naming protected paths
+   * refused. 'ask' = every call asks first. 'never' = no command runs.
+   */
+  commands?: 'sandboxed' | 'ask' | 'never';
   /**
    * When set, ONLY these tool names are registered — every other built-in tool
    * (including shell/file/git, which have no other off-switch) is omitted
@@ -1196,6 +1218,12 @@ export interface Risk {
    * .gitignore leaves out is not (see CascadeRunOptions.checkpointed).
    */
   writes?: string[];
+  /**
+   * For a delete: the files it names as what it removes, absolute, when every
+   * one is a plain path (no glob or variable). Lets a worker tell a file it
+   * created in this run from one another worker or the person wrote.
+   */
+  deletes?: string[];
 }
 
 export interface ApprovalResponse {

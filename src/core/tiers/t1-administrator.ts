@@ -177,6 +177,8 @@ export class T1Administrator extends BaseTier {
   private config: CascadeConfig;
   private t2Managers: Map<string, T2Manager> = new Map();
   private escalations: EscalationPayload[] = [];
+  /** When this run began: files changed after it are this run's, for the final answer. */
+  private runStartedAt = 0;
   private store?: MemoryStore;
   private runBreaker?: RunBreaker;
   private escalationCallback?: (
@@ -280,6 +282,7 @@ export class T1Administrator extends BaseTier {
   }> {
     this.signal = signal;
     this.taskId = taskId;
+    this.runStartedAt = Date.now();
     this.setLabel('Administrator');
     const m = this.router.getModelForTier('T1');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
@@ -482,7 +485,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     });
 
     // Step 5: Compile final output
-    const output = await this.compileFinalOutput(userPrompt, plan, allT2Results);
+    const output = await this.compileFinalOutput(userPrompt, plan, allT2Results, plannedSections);
 
     this.setStatus('COMPLETED', output);
     this.sendStatusUpdate({ progressPct: 100, currentAction: 'Task complete', status: 'IN_PROGRESS', output });
@@ -624,7 +627,7 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
    * with their sizes: names and sizes only, never their contents. The names
    * are the plan's own, already shown to the planner.
    */
-  private async filesOnDisk(sections: readonly T1ToT2Assignment[]): Promise<string> {
+  private async filesOnDisk(sections: readonly T1ToT2Assignment[], writtenSince?: number): Promise<string> {
     const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
     const named = new Set<string>();
     for (const sec of sections) for (const sub of sec.t3Subtasks ?? []) for (const f of sub.files ?? []) named.add(f);
@@ -634,10 +637,15 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
       const rel = path.relative(root, abs);
       if (!rel || leavesBase(rel)) continue;
       const stat = await fs.stat(abs).catch(() => null);
-      if (stat?.isFile()) found.push(`- ${rel.split(path.sep).join('/')} (${sizeLabel(stat.size)})`);
+      // For the final answer, only what this run wrote: a file that was there
+      // before it says nothing about whether the run made it.
+      if (stat?.isFile() && (writtenSince === undefined || stat.mtimeMs >= writtenSince - 1000)) {
+        found.push(`- ${rel.split(path.sep).join('/')} (${sizeLabel(stat.size)})`);
+      }
       if (found.length >= 40) break;
     }
     if (!found.length) return '';
+    if (writtenSince !== undefined) return `FILES THIS RUN WROTE (they are in the workspace now, including ones from sections that did not finish):\n${found.join('\n')}`;
     return `FILES ALREADY IN THE WORKSPACE (written by the earlier pass, including by sections that did not finish):\n${found.join('\n')}`;
   }
 
@@ -1208,8 +1216,12 @@ ${quotedFieldRules(spec)}
     originalPrompt: string,
     plan: TaskPlan,
     t2Results: T2Result[],
+    sections: readonly T1ToT2Assignment[] = plan.sections,
   ): Promise<string> {
     const completedSections = t2Results.filter(producedOutput);
+    // What is on disk now, from this run: a section that failed its checks can
+    // still have written its file, and the answer must not say it was not made.
+    const written = await this.filesOnDisk(sections, this.runStartedAt).catch(() => '');
 
     // Nothing finished because the budget ran down to the answer's reserve:
     // spend that reserve answering the request directly.
@@ -1237,7 +1249,8 @@ ${quotedFieldRules(spec)}
       const stalled = allIssues.find((i) => /^Stalled:/.test(i));
       const topReason = critical ?? stalled ?? allIssues[0] ?? 'no specific reason recorded';
       const sectionWord = t2Results.length === 1 ? 'section' : 'sections';
-      return `Task failed — ${topReason}\n\nAll ${t2Results.length} ${sectionWord} encountered errors. Run \`/logs\` for details.`;
+      const files = written ? `\n\n${written.replace(/^FILES THIS RUN WROTE[^\n]*\n/, 'Files this run did write, which you may want to check:\n')}` : '';
+      return `Task failed — ${topReason}\n\nAll ${t2Results.length} ${sectionWord} encountered errors.${files} Run \`/logs\` for details.`;
     }
 
     const sectionsText = completedSections
@@ -1259,10 +1272,13 @@ ${sectionsText}
 
 ${openIssues.length ? `Open issues:\n${openIssues.map((i) => `- ${i}`).join('\n')}` : ''}
 
+${written}
+
 Instructions:
 - Write the complete final output in natural language
 - Integrate all section outputs coherently
 - Note any partial failures clearly
+- A file listed under FILES THIS RUN WROTE exists: never say it was not created. If its section failed its checks, say the file is there but unverified
 - Do NOT expose JSON or tier internals`;
 
     const messages: ConversationMessage[] = [{ role: 'user', content: compilePrompt }];

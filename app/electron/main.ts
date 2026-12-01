@@ -16,6 +16,9 @@ import { createServer } from 'node:net';
 import { registerCloudAuthIpc, type CloudAuthHandle } from './cloudAuth';
 import { registerRelayIpc } from './relay-ipc';
 import { registerWorkspaceIpc } from './workspace-ipc';
+import { registerChatGptIpc } from './chatgpt-ipc';
+import { desktopNoticeStore } from './commands-notice';
+import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { insideWorkspace, isRunnable } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
@@ -67,6 +70,8 @@ function mapProvider(id: string): { type: string | null; baseUrl?: string } {
     case 'groq': return { type: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1' };
     case 'openai-compatible': return { type: 'openai-compatible' };
     case 'ollama': return { type: 'ollama' };
+    // No key to store: its row follows the sign-in (see syncPlanRow).
+    case 'chatgpt': return { type: 'chatgpt' };
     default: return { type: null };
   }
 }
@@ -82,8 +87,16 @@ function loadCore(): { DashboardServer: any; ConfigManager: any; CascadeRouter: 
   const corePath = isDev
     ? join(__dirname, '../../dist/index.cjs')
     : join(process.resourcesPath, 'cascade-core/desktop-core.cjs');
-  return require(corePath);
+  const core = require(corePath);
+  // The one-time "commands run without a sandbox" notice is remembered in the
+  // app's own settings, not in ~/.cascade-ai (the CLI's).
+  if (!commandsNoticeWired && typeof core.setUnsandboxedNoticeStore === 'function') {
+    commandsNoticeWired = true;
+    core.setUnsandboxedNoticeStore(desktopNoticeStore(loadDesktopMeta, saveDesktopMeta));
+  }
+  return core;
 }
+let commandsNoticeWired = false;
 
 /** The slice of config the browser module's gates are derived from. */
 type BrowserGateConfig = { tools?: { agentBrowserControl?: boolean }; approvalTimeoutMs?: number } | null;
@@ -568,6 +581,9 @@ function registerIPC(): void {
       // immediately with no backend restart.
       const mapped = mapProvider(cfg.provider);
       const type = mapped.type;
+      // Onboarding with the ChatGPT plan: the sign-in already happened, and IS the provider. Take it
+      // into the live config so the usable-provider check below sees it, and so the wizard can finish.
+      if (cfg.provider === 'chatgpt' && cascadeConfig) syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
       // Prefer a user-supplied base URL (Azure / OpenAI-compatible endpoint) over
       // the provider's built-in default — onboarding used to drop it entirely.
       const baseUrl = cfg.baseUrl?.trim() || mapped.baseUrl;
@@ -851,6 +867,17 @@ function registerIPC(): void {
   // This app as one of the user's devices, for their cloud runs: off until turned on in Settings.
   let workspace: ReturnType<typeof registerWorkspaceIpc> | null = null;
   registerRelayIpc({ loadCore, cloudAuth: () => cloudAuth, mainWindow: () => mainWindow, onForgotten: () => workspace?.deviceChanged() });
+  // ChatGPT plan usage: the sign-in runs here, in the main process; the window sees emails and states.
+  registerChatGptIpc({
+    loadCore,
+    mainWindow: () => mainWindow,
+    // A sign-in or sign-out changes whether the plan is a usable provider: the live config follows,
+    // and the next run (each builds its own Cascade over this object) sees it.
+    onChanged: () => {
+      if (!cascadeConfig) return;
+      syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
+    },
+  });
   // A folder on this computer as a cloud run's workspace: serves with the same pairing; off until turned on.
   workspace = registerWorkspaceIpc({ loadCore, cloudAuth: () => cloudAuth, mainWindow: () => mainWindow, ensureWindow: () => { if (!mainWindow && app.isReady()) createWindow(); } });
 }

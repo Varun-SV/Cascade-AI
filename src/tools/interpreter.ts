@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import type { ToolExecuteOptions } from '../types.js';
 import { BaseTool } from './base.js';
 import type { ProcessJail } from './jail/process-jail.js';
+import { assessRisk } from '../core/permissions/risk.js';
 
 /** Detect the first available command from a candidate list. Returns null if none found. */
 function detectCommand(candidates: string[]): string | null {
@@ -45,6 +46,13 @@ export class CodeInterpreterTool extends BaseTool {
   };
 
   isDangerous(): boolean { return true; }
+
+  /** As the shell tool's: asked every time under "Always ask first", or when risky with no jail behind it. */
+  forApproval(input: Record<string, unknown>): { input: Record<string, unknown>; alwaysAsk: boolean } {
+    let risky = true;
+    try { risky = assessRisk('run_code', input, this.workspaceRoot).level === 'risky'; } catch { /* unchecked counts as risky */ }
+    return { input, alwaysAsk: this.jail?.asksFirst(risky) ?? false };
+  }
 
   async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {
     const language = input['language'] as 'python' | 'nodejs';
@@ -102,7 +110,7 @@ export class CodeInterpreterTool extends BaseTool {
       // In the jail, when there is one (jail/process-jail.ts). The script lives
       // under .cascade/tmp, which the jail leaves in view.
       prepared = this.jail
-        ? await this.jail.prepare(cmdPrefix, execArgs, { cwd: this.workspaceRoot, offline: options.isOffline?.() === true })
+        ? await this.jail.prepare(cmdPrefix, execArgs, { cwd: this.workspaceRoot, offline: options.isOffline?.() === true, text: [code, ...args].join('\n') })
         : undefined;
       if (prepared && !prepared.ok) throw new Error(prepared.reason);
       const launch = prepared?.launch ?? { file: cmdPrefix, args: execArgs, cwd: this.workspaceRoot, env: process.env };

@@ -24,6 +24,7 @@ import { AzureOpenAIProvider, azureModelForDeployment } from '../../providers/az
 import { GeminiProvider } from '../../providers/gemini.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
+import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { OpenAIProvider } from '../../providers/openai.js';
 import { ProviderUnreachableError } from '../../providers/base.js';
 import type { BaseProvider } from '../../providers/base.js';
@@ -45,7 +46,7 @@ import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, wo
 import { hasProviderCredential } from '../../config/index.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
 import { withTimeout, withTimeoutAbort, anySignal, CascadeCancelledError } from '../../utils/retry.js';
-import { wireProfile, geminiImageCopies } from './wire-profile.js';
+import { wireProfileFor, geminiImageCopies } from './wire-profile.js';
 import { ModelProfiler } from './model-profiler.js';
 import type { MemoryStore } from '../../memory/store.js';
 import { computeDelegationSavings, type DelegationSavings } from './savings.js';
@@ -106,6 +107,7 @@ interface RunUsage {
   costByTier: Record<string, number>;
   tokensByTier: Record<string, number>;
   inputTokensByTier: Record<string, number>;
+  cachedInputTokensByTier: Record<string, number>;
   outputTokensByTier: Record<string, number>;
   costByFeature: Map<string, number>;
   untrackedCostCalls: number;
@@ -115,7 +117,7 @@ interface RunUsage {
 
 const emptyRunUsage = (): RunUsage => ({
   totalTokens: 0, totalCostUsd: 0, callsByProvider: {}, callsByTier: {}, costByTier: {}, tokensByTier: {}, inputTokensByTier: {},
-  outputTokensByTier: {}, costByFeature: new Map(), untrackedCostCalls: 0, untrackedCostModels: [], servedBy: new Map(),
+  cachedInputTokensByTier: {}, outputTokensByTier: {}, costByFeature: new Map(), untrackedCostCalls: 0, untrackedCostModels: [], servedBy: new Map(),
 });
 
 /** Runs whose usage is still kept: enough for stragglers to land in their own run. */
@@ -142,6 +144,12 @@ export interface RouterStats {
   tokensByTier: Record<string, number>;
   /** Input and output token counts per tier for granular cost analysis. */
   inputTokensByTier: Record<string, number>;
+  /**
+   * The part of `inputTokensByTier` served from the provider's prompt cache (a
+   * subset, not an addition). Billed at the cached rate, so a counterfactual
+   * that reprices these tokens needs it to stay consistent with `costByTier`.
+   */
+  cachedInputTokensByTier?: Record<string, number>;
   outputTokensByTier: Record<string, number>;
   /** Accumulated cost (USD) broken down by feature tag (e.g. T2 section names). */
   costByFeature: Record<string, number>;
@@ -528,6 +536,7 @@ export class CascadeRouter extends EventEmitter {
     costByTier: {},
     tokensByTier: {},
     inputTokensByTier: {},
+    cachedInputTokensByTier: {},
     outputTokensByTier: {},
     costByFeature: {},
     untrackedCostCalls: 0,
@@ -775,7 +784,7 @@ export class CascadeRouter extends EventEmitter {
 
       const model = this.selector.selectForTier(tier, override);
       if (!model) {
-        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama'];
+        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt'];
         const hasProviderPrefix = override.includes(':') &&
           knownProviders.some(p => override.startsWith(p + ':'));
         if (hasProviderPrefix) {
@@ -987,7 +996,7 @@ export class CascadeRouter extends EventEmitter {
    * best-effort + time-boxed, so offline/error simply keeps the bundled catalog.
    */
   private async validateCloudProviderModels(config: CascadeConfig): Promise<void> {
-    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini'];
+    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini', 'chatgpt'];
     await Promise.all(providers.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const cfg = config.providers.find((p) => p.type === type);
@@ -997,9 +1006,12 @@ export class CascadeRouter extends EventEmitter {
       // stayed pinned to the BUNDLED public Anthropic catalogue and could pick
       // a model the gateway does not serve — failing the first real request
       // from a gateway that had advertised its models correctly.
-      if (!cfg || !hasProviderCredential(cfg)) return;
+      // ChatGPT plan has no key in config: its credential is the signed-in
+      // account, and its model list is per account, so it is never served from
+      // the per-process cache (an account switch must show the new list).
+      if (!cfg || (type !== 'chatgpt' && !hasProviderCredential(cfg))) return;
       const cacheKey = discoveryCacheKey(type, cfg);
-      let entry = cloudDiscoveryCache.get(cacheKey);
+      let entry = type === 'chatgpt' ? undefined : cloudDiscoveryCache.get(cacheKey);
       if (!entry || Date.now() - entry.at > DISCOVERY_TTL_MS) {
         const seed = this.getAnyModelForProvider(type);
         if (!seed) return;
@@ -1020,7 +1032,7 @@ export class CascadeRouter extends EventEmitter {
           );
           if (!models.length) return; // empty/unreachable → keep the static catalog
           entry = { models, ids: models.map((m) => m.id), at: Date.now() };
-          cloudDiscoveryCache.set(cacheKey, entry);
+          if (type !== 'chatgpt') cloudDiscoveryCache.set(cacheKey, entry);
         } catch {
           return; // best-effort — offline/error leaves today's behaviour intact
         }
@@ -1036,7 +1048,7 @@ export class CascadeRouter extends EventEmitter {
    * models without a package upgrade. Mirrors discoverOllamaModels.
    */
   private async discoverProviderModels(): Promise<void> {
-    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible'];
+    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'chatgpt'];
     const tasks = cloud.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const seed = this.getAnyModelForProvider(type);
@@ -1584,6 +1596,7 @@ export class CascadeRouter extends EventEmitter {
         result.usage.inputTokens,
         result.usage.outputTokens,
         model,
+        result.usage.cachedInputTokens ?? 0,
       );
 
       result = {
@@ -1653,6 +1666,20 @@ export class CascadeRouter extends EventEmitter {
       // bare "429" with no status field and no other keyword classifies as
       // 'unknown', and would otherwise stop failing over at all.
       const classified = classifyProviderError(err);
+      // The ChatGPT plan's limit (or an account that may not use it) STOPS the
+      // request with its own typed error. Failing over would move the user's
+      // spend to a paid API provider without their say, which the plan's
+      // terms and our own rule forbid, even for a pinned plan model. Nothing is
+      // recorded either: a verdict would pull the plan from Auto for the run.
+      if (classified.kind === 'plan_blocked') throw err;
+      // Nor is any other failure of the plan carried to another provider: a
+      // sign-in the route did not accept or a bare 429 is still the plan's, and
+      // the failover below would move the call (and its bill) elsewhere. It is
+      // raised as it is, for the user to act on.
+      if (model.provider === 'chatgpt'
+        && (classified.kind === 'quota_exhausted' || classified.kind === 'auth' || classified.kind === 'rate_limit' || this.isRateLimitError(errMsg))) {
+        throw err;
+      }
       // A dead key rides along with the spent wallet: same systemic class, same
       // "another provider can serve this" remedy, and the old code failed over
       // on neither — an auth failure fell straight through to `throw`.
@@ -2112,6 +2139,7 @@ export class CascadeRouter extends EventEmitter {
       costByTier: { ...this.stats.costByTier },
       tokensByTier: { ...this.stats.tokensByTier },
       inputTokensByTier: { ...this.stats.inputTokensByTier },
+      cachedInputTokensByTier: { ...this.stats.cachedInputTokensByTier },
       outputTokensByTier: { ...this.stats.outputTokensByTier },
       costByFeature: { ...this.stats.costByFeature },
       costByTierModel: servedByRecord(this.servedBy, 'costUsd'),
@@ -2147,6 +2175,7 @@ export class CascadeRouter extends EventEmitter {
       costByTier: { ...u.costByTier },
       tokensByTier: { ...u.tokensByTier },
       inputTokensByTier: { ...u.inputTokensByTier },
+      cachedInputTokensByTier: { ...u.cachedInputTokensByTier },
       outputTokensByTier: { ...u.outputTokensByTier },
       costByFeature: Object.fromEntries(u.costByFeature),
       costByTierModel: servedByRecord(u.servedBy, 'costUsd'),
@@ -2223,6 +2252,7 @@ export class CascadeRouter extends EventEmitter {
       costByTier: {},
       tokensByTier: {},
       inputTokensByTier: {},
+      cachedInputTokensByTier: {},
       outputTokensByTier: {},
       costByFeature: {},
       untrackedCostCalls: 0,
@@ -2570,6 +2600,7 @@ export class CascadeRouter extends EventEmitter {
       case 'azure': return new AzureOpenAIProvider(cfg, model);
       case 'ollama': return new OllamaProvider(cfg, model);
       case 'openai-compatible': return new OpenAICompatibleProvider(cfg, model);
+      case 'chatgpt': return new ChatGptProvider(cfg, model);
       default:
         throw new Error(`Unsupported provider type: ${String(cfg.type)}`);
     }
@@ -2585,7 +2616,8 @@ export class CascadeRouter extends EventEmitter {
     // marked available and its models could not be selected. Synthesize a minimal
     // seed so the client can be built for the availability check and model
     // listing; the real models are discovered from the endpoint.
-    if (type === 'openai-compatible' || type === 'azure') {
+    // chatgpt too: its models are the signed-in account's own list, fetched live.
+    if (type === 'openai-compatible' || type === 'azure' || type === 'chatgpt') {
       return {
         id: type, name: type, provider: type,
         contextWindow: 32_000, isVisionCapable: false,
@@ -2622,6 +2654,7 @@ export class CascadeRouter extends EventEmitter {
     this.stats.costByTier[tier] = (this.stats.costByTier[tier] ?? 0) + usage.estimatedCostUsd;
     this.stats.tokensByTier[tier] = (this.stats.tokensByTier[tier] ?? 0) + usage.totalTokens;
     this.stats.inputTokensByTier[tier] = (this.stats.inputTokensByTier[tier] ?? 0) + usage.inputTokens;
+    this.stats.cachedInputTokensByTier![tier] = (this.stats.cachedInputTokensByTier![tier] ?? 0) + (usage.cachedInputTokens ?? 0);
     this.stats.outputTokensByTier[tier] = (this.stats.outputTokensByTier[tier] ?? 0) + usage.outputTokens;
     // Keyed as `provider:id`, the way a tier reports the model serving it.
     const served = `${model.provider}:${model.id}`;
@@ -2638,6 +2671,7 @@ export class CascadeRouter extends EventEmitter {
     run.costByTier[tier] = (run.costByTier[tier] ?? 0) + usage.estimatedCostUsd;
     run.tokensByTier[tier] = (run.tokensByTier[tier] ?? 0) + usage.totalTokens;
     run.inputTokensByTier[tier] = (run.inputTokensByTier[tier] ?? 0) + usage.inputTokens;
+    run.cachedInputTokensByTier[tier] = (run.cachedInputTokensByTier[tier] ?? 0) + (usage.cachedInputTokens ?? 0);
     run.outputTokensByTier[tier] = (run.outputTokensByTier[tier] ?? 0) + usage.outputTokens;
     if (featureTag) run.costByFeature.set(featureTag, (run.costByFeature.get(featureTag) ?? 0) + usage.estimatedCostUsd);
     if (usage.costUnknown) {
@@ -2934,7 +2968,7 @@ export class CascadeRouter extends EventEmitter {
     // content that is discarded refuses runs that would have completed, and
     // skipping content that is sent leaves the cap unenforced. The rules live
     // in wire-profile.ts, derived by reading each serializer end to end.
-    const wire = wireProfile(model.provider);
+    const wire = wireProfileFor(model, (options.tools?.length ?? 0) > 0);
     const countsImage = (img: { type?: string } | undefined): boolean =>
       wire.sendsUrlImages || img?.type === 'base64';
 

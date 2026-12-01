@@ -8,6 +8,7 @@ import { formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type {
   ConversationMessage,
@@ -197,7 +198,12 @@ export function buildWorkerRules(has: (toolName: string) => boolean): string {
     has('run_code') &&
       `- Use the "run_code" tool for data processing, archives, and file formats not covered by a dedicated tool. ${
         has('generate_document') ? 'Do NOT use it to build a .docx, .pptx or .xlsx — "generate_document" already produces those correctly. ' : ''
-      }${has('pdf_create') ? 'Do NOT use it to build a PDF — "pdf_create" does that. ' : ''}Always cleanup after code execution.`,
+      }${has('pdf_create') ? 'Do NOT use it to build a PDF — "pdf_create" does that. ' : ''}It removes its own script afterwards.`,
+    // "Always cleanup after code execution" stood here, and workers read it as
+    // "delete files": each removed what a peer had just written, the peer wrote
+    // it again, and every delete asked the person — runs failed on the churn.
+    canWriteFiles &&
+      '- Do not delete files to tidy up. Never delete or overwrite a file another worker wrote in this run: if it is wrong, tell them with "peer_message". Remove only a scratch file you made yourself in this subtask, and only if it would otherwise be mistaken for a deliverable.',
     '- If you are not making meaningful progress, stop and escalate rather than looping or padding the response.',
     // Every capability, not only the ones with a rule of their own — see
     // integrity.ts for the run that had none.
@@ -1365,6 +1371,25 @@ export class T3Worker extends BaseTier {
     // whose device asked them about this run before it opened.
     if (shown?.notNeeded) return null;
 
+    // Read from the call as made, not as shown: what is shown may be cut short.
+    let risk = assessRisk(tc.name, tc.input, this.artifactRoot());
+    // A delete, against what this run's workers wrote: one worker deleting a
+    // file another just wrote, which that one writes again, was the churn that
+    // asked the person over and over and failed runs. A file this worker made
+    // itself in this run is its own scratch: removing it loses nothing that was
+    // there before the run, so auto mode needn't ask.
+    const authors = this.toolRegistry.getTool?.(tc.name)?.remote ? undefined : this.router.getRunMemory?.(this.artifactRoot());
+    if (risk.category === 'delete' && risk.deletes?.length && authors) {
+      const rel = (p: string): string => path.relative(this.artifactRoot(), p).split(path.sep).join('/') || p;
+      const theirs = risk.deletes.filter((p) => authors.otherWriters(this.id, p).length);
+      if (theirs.length) {
+        return `Tool ${tc.name} was not run: ${theirs.map(rel).join(', ')} ${theirs.length === 1 ? 'was' : 'were'} written in this run by another worker, and is theirs to change. Leave it; if it is wrong, tell them with peer_message.`;
+      }
+      if (risk.deletes.every((p) => authors.madeBy(this.id, p))) {
+        risk = { level: 'recoverable', reason: `removes ${risk.deletes.map(rel).join(', ')}, which this subtask made in this run` };
+      }
+    }
+
     // ── Hierarchical permission escalation: T3 → T2 → T1 → User ──
     if (this.permissionEscalator) {
       const req: PermissionRequest = {
@@ -1374,8 +1399,7 @@ export class T3Worker extends BaseTier {
         toolName: tc.name,
         input: shown?.input ?? tc.input,
         isDangerous: this.toolRegistry.isDangerous(tc.name),
-        // Read from the call as made, not as shown: what is shown may be cut short.
-        risk: assessRisk(tc.name, tc.input, this.artifactRoot()),
+        risk,
         subtaskContext: this.assignment?.subtaskTitle ?? 'Unknown subtask',
         sectionContext: this.assignment?.subtaskTitle ?? 'Unknown section',
         localOnly: this.localOnlyMatch,
@@ -1489,6 +1513,11 @@ export class T3Worker extends BaseTier {
       try { editPath = resolveInWorkspace(this.artifactRoot(), tc.input['path']); } catch { /* outside the workspace */ }
     }
     const heldWasCurrent = editPath ? board?.heldCurrent(this.id, editPath) ?? true : true;
+    // What the call writes and removes, and which of those were there before it:
+    // the board then knows who made each file (see authorize's delete check).
+    const touches = board ? assessRisk(tc.name, tc.input, this.artifactRoot()) : undefined;
+    const writes = touches?.writes ?? [];
+    const before = new Map(writes.map((p) => [p, existsSync(p)] as const));
 
     this.emit('tool:call', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), input: this.localOnlyMatch ? {} : tc.input });
     const toolStartMs = Date.now();
@@ -1547,6 +1576,8 @@ export class T3Worker extends BaseTier {
       if (this.isFileOperation(tc.name) && typeof tc.input['path'] === 'string') {
         try { board?.noteWritten(this.id, resolveInWorkspace(this.artifactRoot(), tc.input['path']), heldWasCurrent); } catch { /* outside the workspace: not tracked */ }
       }
+      for (const p of writes) if (existsSync(p)) board?.noteAuthor(this.id, p, !before.get(p));
+      for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
       // Judged now, not before the call: a read during it can make this subtask
       // local-only, and then what it got stays here.
       board?.observe(tc.name, tc.input, text, this.id, boardAt, { failed: /^Exit [1-9]\d*:/.test(text), publish: !this.localOnlyMatch });
@@ -1610,6 +1641,16 @@ export class T3Worker extends BaseTier {
           + `so Cascade stops on the first failure instead of paying for a second. Reason: ${errMsg}`,
           tc.name,
         );
+      }
+      // A tool that exists failed for a reason of its own: the network, a jail
+      // refusal, a bad argument, a page that would not load. A sibling or a
+      // synthesized wrapper hits the same wall (a wrapper only calls the same
+      // tool again) and each synthesis is a model call, so the error goes back
+      // to the agent loop as it is. The fallback below is for what it was built
+      // for: a tool NAME that does not exist.
+      if (this.toolRegistry.hasTool?.(tc.name)) {
+        fallbackDone?.();
+        return `Tool error: ${errMsg}`;
       }
       // Try to recover via a sibling tool or a synthesized one before giving up;
       // returns the original error string if no fallback succeeds.
