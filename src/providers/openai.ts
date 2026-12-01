@@ -20,6 +20,7 @@ import { withResolvedPricing } from '../core/router/pricing.js';
 import { isChatModel } from './model-filter.js';
 import { isNoReasoningRefusal, isOpenAIReasoningModel, noteNoReasoningRefused, openaiReasoningEffort, rejectsNoReasoning } from './thinking.js';
 import { proxyFetch } from '../utils/proxy.js';
+import { toStrictSchema } from './strict-schema.js';
 
 /**
  * Reasoning-family models (o1/o3/o4, gpt-5*) reject the classic `max_tokens`
@@ -83,17 +84,24 @@ export function toResponsesFunctionCalls(toolCalls: readonly ToolCall[]): Array<
   return toolCalls.map((tc) => ({ type: 'function_call' as const, call_id: tc.id, name: tc.name, arguments: JSON.stringify(tc.input) }));
 }
 
-/** Tool definitions in the Responses API's flat function shape. */
+/**
+ * Tool definitions in the Responses API's flat function shape (first-party
+ * OpenAI only), in strict mode whenever the schema can be made strict-
+ * compatible (see strict-schema.ts) and as written, non-strict, when not. In
+ * strict mode the model's arguments follow the schema: GPT-6 Luna sent tool
+ * calls with no arguments at all (`shell {}`) without it.
+ */
 export function toResponsesTools(tools: readonly ToolDefinition[]): OpenAI.Responses.FunctionTool[] {
-  return tools.map((t) => ({
-    type: 'function' as const,
-    name: t.name,
-    description: t.description,
-    parameters: t.inputSchema as Record<string, unknown>,
-    // Cascade's tool schemas are not written for strict mode (optional fields,
-    // open objects), which strict would reject outright.
-    strict: false,
-  }));
+  return tools.map((t) => {
+    const strict = toStrictSchema(t.inputSchema);
+    return {
+      type: 'function' as const,
+      name: t.name,
+      description: t.description,
+      parameters: strict ?? t.inputSchema as Record<string, unknown>,
+      strict: strict !== null,
+    };
+  });
 }
 
 /** True when an API error indicates the wrong token param / temperature was sent. */
@@ -117,15 +125,28 @@ export function isParamShapeError(err: unknown): boolean {
  * request — the alternative, a second copy over in the router, is exactly how
  * it drifted before.
  */
-export function toOpenAITools(tools: readonly ToolDefinition[]): OpenAI.Chat.ChatCompletionTool[] {
-  return tools.map((t) => ({
-    type: 'function' as const,
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.inputSchema,
-    },
-  }));
+export function toOpenAITools(tools: readonly ToolDefinition[], strictMode = false): OpenAI.Chat.ChatCompletionTool[] {
+  return tools.map((t) => {
+    // First-party OpenAI: strict mode whenever the schema can be made
+    // strict-compatible (see toResponsesTools). Azure deployments and
+    // OpenAI-compatible gateways share this path and are sent the schema as
+    // written: not every gateway accepts `strict`.
+    const strict = strictMode ? toStrictSchema(t.inputSchema) : null;
+    return {
+      type: 'function' as const,
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: strict ?? t.inputSchema,
+        ...(strict ? { strict: true } : {}),
+      },
+    };
+  });
+}
+
+/** Chat Completions tools as first-party OpenAI is sent them: strict where the schema allows. */
+export function toOpenAIStrictTools(tools: readonly ToolDefinition[]): OpenAI.Chat.ChatCompletionTool[] {
+  return toOpenAITools(tools, true);
 }
 
 /**
@@ -215,7 +236,9 @@ export class OpenAIProvider extends BaseProvider {
       return this.generateViaResponses(options, onChunk);
     }
     const messages = this.convertMessages(options.messages, options.systemPrompt);
-    const tools = options.tools && toOpenAITools(options.tools);
+    // First-party OpenAI gets strict tools where they convert; Azure and
+    // OpenAI-compatible gateways, which share this path, the schemas as written.
+    const tools = options.tools && (this.model.provider === 'openai' ? toOpenAIStrictTools(options.tools) : toOpenAITools(options.tools));
 
     let fullContent = '';
     let inputTokens = 0;

@@ -1767,6 +1767,17 @@ export class Cascade extends EventEmitter {
         this.recordDecision('failover', `${e.tier} ${e.from} → ${e.to} (${e.reason})`);
       });
 
+      // A model the user pinned could not be used and the run went on with
+      // another: said once per run, where the user sees it — not only in /why.
+      // Hosts that show notices listen for 'run:notice'; without one it goes
+      // out as a warning, as the run's other warnings do.
+      this.router.on('pin:unavailable', (e: { tier: string; pinned: string; using: string; reason: string; message: string }) => {
+        this.recordDecision('failover', e.message);
+        if (this.listenerCount('run:notice') > 0) this.emit('run:notice', { kind: 'pin-unavailable', ...e });
+        else if (this.listenerCount('log') > 0) this.emit('log', { level: 'warn', message: e.message });
+        else console.warn(`[cascade] ${e.message}`);
+      });
+
       // A provider is out for the run — quota gone or key dead. Unlike a
       // failover this is worth surfacing to the user directly and not only in
       // /why: the run continues on someone else's meter, and the account that
@@ -1977,8 +1988,37 @@ export class Cascade extends EventEmitter {
       /^what can you\b/i,
       /\b(?:simple|quick|brief|small|single|one-line|typo|rename)\b/i,
     ];
+    if (this.looksLikeShortQuestion(prompt)) return true;
     const wordCount = prompt.trim().split(/\s+/).length;
     return wordCount <= 12 && LOW_COMPLEXITY.some(re => re.test(prompt.trim()));
+  }
+
+  /**
+   * One short question that a model answers from what it knows: "When did the
+   * Berlin Wall fall?", "What is the capital of Australia?". Conversational,
+   * and answered like small talk — one call to one model, with no classifier,
+   * no worker, no self-test and no summary. Through the worker path the Berlin
+   * Wall question took 4 model calls and 80× the bare model's cost.
+   *
+   * Narrow on purpose: one line, one question mark at the end, at most 15
+   * words, and nothing that needs a tool or this project — no path, file name,
+   * URL or code; no action verb ("create", "fix", "run", "find"…); no project
+   * noun ("file", "repo", "test", "error"…); nothing live or personal
+   * ("today", "latest", "weather", "my"…). In an ongoing conversation, no
+   * pronoun pointing back at it either ("did it work?" is about the work).
+   */
+  private looksLikeShortQuestion(prompt: string, history: ConversationMessage[] = []): boolean {
+    const p = prompt.trim();
+    if (p.length > 200 || /\n/.test(p) || !p.endsWith('?') || p.indexOf('?') !== p.length - 1) return false;
+    if (p.split(/\s+/).length > 15) return false;
+    // Paths, file names, URLs, code.
+    if (/[/\\`<>{}=|$~]|https?:|www\.|\.[a-z][a-z0-9]{0,4}\b/i.test(p)) return false;
+    const ACTION = /\b(?:create|make|build|write|rewrite|generate|draft|fix|edit|change|update|modify|add|remove|delete|rename|move|copy|run|execute|install|deploy|open|read|save|search|find|look ?up|browse|fetch|download|upload|send|email|check|test|debug|refactor|implement|compile|list|show|draw|plot|chart|scan|review|analy[sz]e|summari[sz]e|convert|format|book|schedule|order|buy)\b/i;
+    const PROJECT = /\b(?:files?|folders?|director(?:y|ies)|repo(?:sitory)?|projects?|codebase|code|scripts?|functions?|class(?:es)?|methods?|modules?|packages?|dependenc(?:y|ies)|tests?|builds?|errors?|bugs?|logs?|commits?|branch(?:es)?|pr|pull requests?|issues?|servers?|databases?|config(?:uration)?|readme|workspace|terminal|shell|command)\b/i;
+    const LIVE = /\b(?:today|tonight|tomorrow|yesterday|now|currently|current|latest|recent(?:ly)?|news|weather|forecast|price|stock|score|this (?:week|month|year)|my|mine|our|ours)\b/i;
+    if (ACTION.test(p) || PROJECT.test(p) || LIVE.test(p)) return false;
+    if (history.length > 0 && /\b(?:it|this|that|these|those|them|they|here|there|above|previous|last one)\b/i.test(p)) return false;
+    return true;
   }
 
   /**
@@ -2276,13 +2316,16 @@ ${prompt}`
     // carried the augmentation, which small models echoed as phantom artifacts.
     const routingPrompt = options.routingPrompt ?? options.prompt;
     const pinnedTier = ['T1', 'T2', 'T3'].includes(this.config.routing?.forceTier ?? '');
-    if (
-      this.config.fastAnswer?.autoSimple !== false &&
-      !pinnedTier &&
-      this.looksLikeSmallTalk(routingPrompt, options.conversationHistory)
-    ) {
-      this.recordDecision('complexity', 'Simple — heuristic: small talk → direct answer (no worker, no classifier call)');
-      return this.runFastAnswer(options, startMs, taskId, { auto: true });
+    if (this.config.fastAnswer?.autoSimple !== false && !pinnedTier) {
+      if (this.looksLikeSmallTalk(routingPrompt, options.conversationHistory)) {
+        this.recordDecision('complexity', 'Simple — heuristic: small talk → direct answer (no worker, no classifier call)');
+        return this.runFastAnswer(options, startMs, taskId, { auto: true });
+      }
+      // A short question answered from knowledge: one call, as the bare model would.
+      if (this.looksLikeShortQuestion(routingPrompt, options.conversationHistory)) {
+        this.recordDecision('complexity', 'Simple — heuristic: short question → direct answer (one call: no worker, no classifier, no self-test)');
+        return this.runFastAnswer(options, startMs, taskId, { auto: true });
+      }
     }
 
     // Extended context: compact an over-budget history/input to fit the model

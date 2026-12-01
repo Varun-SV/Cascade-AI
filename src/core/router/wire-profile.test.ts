@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { AnthropicProvider, toAnthropicTools, toAnthropicToolUse } from '../../providers/anthropic.js';
 import { GeminiProvider, toGeminiTools, toGeminiFunctionCalls } from '../../providers/gemini.js';
-import { OpenAIProvider, toOpenAITools, toOpenAIToolCalls } from '../../providers/openai.js';
+import { OpenAIProvider, toOpenAITools, toOpenAIStrictTools, toOpenAIToolCalls } from '../../providers/openai.js';
 import { OllamaProvider, toOllamaTools, toOllamaToolCalls } from '../../providers/ollama.js';
 import { wireProfile, geminiImageCopies } from './wire-profile.js';
 import type { BlockHandling } from './wire-profile.js';
@@ -299,7 +299,8 @@ describe('wire profile — sizeTools is the provider\'s own conversion', () => {
   const SHARED: Array<[ProviderType, unknown, string]> = [
     ['anthropic', toAnthropicTools, 'toAnthropicTools'],
     ['gemini', toGeminiTools, 'toGeminiTools'],
-    ['openai', toOpenAITools, 'toOpenAITools'],
+    // First-party OpenAI is sent strict tools where they convert (strict-schema.ts).
+    ['openai', toOpenAIStrictTools, 'toOpenAIStrictTools'],
     ['azure', toOpenAITools, 'toOpenAITools'],
     ['openai-compatible', toOpenAITools, 'toOpenAITools'],
     ['ollama', toOllamaTools, 'toOllamaTools'],
@@ -328,8 +329,11 @@ describe('wire profile — sizeTools is the provider\'s own conversion', () => {
       expect(sized).toContain('"type":"function"');
       expect(sized).toContain('"parameters":');
       expect(sized).not.toContain('"inputSchema"');
-      expect(sized.length).toBeGreaterThan(JSON.stringify([tool]).length);
+      // First-party OpenAI's strict form drops keywords strict mode refuses
+      // ($schema, x-…), so it can come out shorter than the raw definition.
+      if (provider !== 'openai') expect(sized.length).toBeGreaterThan(JSON.stringify([tool]).length);
     }
+    expect(JSON.stringify(wireProfile('openai').sizeTools([tool]))).toContain('"strict":true');
   });
 
   it('anthropic renames inputSchema to input_schema', () => {
@@ -352,12 +356,13 @@ describe('wire profile — provider coverage', () => {
     // convertMessages, so they share its row by construction.
     const all: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama'];
     for (const provider of all) expect(wireProfile(provider)).toBeDefined();
-    expect(wireProfile('azure')).toBe(wireProfile('openai'));
-    expect(wireProfile('openai-compatible')).toBe(wireProfile('openai'));
+    expect(wireProfile('openai-compatible')).toBe(wireProfile('azure'));
+    // First-party OpenAI differs only in its tools, which are sent strict.
+    expect({ ...wireProfile('openai'), sizeTools: null }).toEqual({ ...wireProfile('azure'), sizeTools: null });
   });
 
   it('falls back to the OpenAI shape for an unknown provider', () => {
-    expect(wireProfile('brand-new' as ProviderType)).toBe(wireProfile('openai'));
+    expect(wireProfile('brand-new' as ProviderType)).toBe(wireProfile('azure'));
   });
 });
 

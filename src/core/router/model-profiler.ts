@@ -120,8 +120,14 @@ export class ModelProfiler {
           specializations = extractSpecializations(orMatch.description);
         }
 
-        // Fall back to direct LLM query if no data found.
-        if (specializations.length === 0 && this.router) {
+        // Fall back to direct LLM query if no data found — for the worker
+        // model only. The query goes to the T3 model whichever model is being
+        // profiled, so for any other model its answer describes the wrong
+        // model, and it cost one start-up call per unprofiled model in every
+        // new project folder (offline, that was every model Cascade knows).
+        const t3 = this.router?.getModelForTier('T3');
+        const isWorker = !!t3 && t3.id === model.id && t3.provider === model.provider;
+        if (specializations.length === 0 && this.router && isWorker) {
           specializations = await queryModelDirectly(this.router, model);
         }
 

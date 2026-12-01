@@ -3008,3 +3008,46 @@ describe('reliability round 4: git status with no repository', () => {
     } finally { fs.rmSync(bare, { recursive: true, force: true }); }
   });
 });
+
+// A model calling in OpenAI's strict mode sends null for an optional field it
+// is not giving (providers/strict-schema.ts). Every tool must see that field
+// as absent: a strict call with `cwd: null` behaves exactly like no `cwd`.
+describe('T3Worker — null for an optional field is absent', () => {
+  it('runs a strict call with cwd: null exactly as the call with no cwd', async () => {
+    let loopCalls = 0;
+    const router = makeRouter(vi.fn(async (_tier, options) => {
+      const latest = options.messages[options.messages.length - 1];
+      const content = typeof latest?.content === 'string' ? latest.content : '';
+      if (content.startsWith('Self-test this output')) {
+        return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+      }
+      loopCalls += 1;
+      if (loopCalls === 1) {
+        return makeResult('', [{ id: 'tool-1', name: 'file_write', input: { path: 'a.md', content: 'x', mode: null, encoding: null } }], 'tool_use');
+      }
+      return makeResult('Done');
+    }));
+    const execute = vi.fn().mockResolvedValue('ok');
+    const registry = makeToolRegistry({
+      execute,
+      getToolDefinitions: () => [{
+        name: 'file_write',
+        description: 'Write a file',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            path: { type: 'string' }, content: { type: 'string' },
+            mode: { type: 'string', enum: ['overwrite', 'append'] }, encoding: { type: 'string' },
+          },
+          required: ['path', 'content'],
+        },
+      }],
+    } as unknown as Partial<ToolRegistry>);
+    const worker = new T3Worker(router, registry, 't2-parent');
+    const result = await worker.execute(makeAssignment(), 'task-null');
+    // Not refused as an out-of-range enum value, and run without the field.
+    expect(result.output).toBe('Done');
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0]![1]).toEqual({ path: 'a.md', content: 'x' });
+  });
+});

@@ -157,7 +157,7 @@ describe('T2 while the budget wraps up', () => {
         if (content.startsWith('Self-test this output')) {
           return reply('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
         }
-        if (content.startsWith('Summarize these T3 worker outputs')) {
+        if (/^(Summarize these T3 worker outputs|Write the final answer to the user's request)/.test(content)) {
           state.summaryOptions = options;
           return reply('Summary');
         }

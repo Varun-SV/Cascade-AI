@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { describe, expect, it } from 'vitest';
-import { sectionNeedsDecision, settledEscalationStatus, composeRootSectionOutput, summaryLeadsRootAnswer } from './escalation-policy.js';
+import { sectionNeedsDecision, settledEscalationStatus, composeRootSectionOutput, summaryLeadsRootAnswer, joinWorkerOutputs, isInternalTaskLabel } from './escalation-policy.js';
 import type { T3Result, T2Result } from '../../types.js';
 
 function result(status: T3Result['status'], output = ''): T3Result {
@@ -93,29 +93,35 @@ describe('composeRootSectionOutput', () => {
     return { sectionSummary: 'Summary of the section', status: 'COMPLETED', issues: [], ...over };
   }
 
-  it('joins the summary with the completed workers\' output, unchanged, on an ordinary success', () => {
-    const out = composeRootSectionOutput(t2({ status: 'COMPLETED' }), ['worker output']);
-    expect(out).toBe('Summary of the section\n\nworker output');
+  it('returns the answer once — the section\'s answer, not the answer followed by the worker\'s copy of it', () => {
+    // The regression: every Moderate answer was the T2 summary followed by
+    // the worker's output, so "When did the Berlin Wall fall?" printed
+    // 'The worker returned "1989" for the Direct Task. ...\n\n1989'.
+    const out = composeRootSectionOutput(t2({ sectionSummary: '1989', status: 'COMPLETED' }), ['1989']);
+    expect(out).toBe('1989');
+  });
+
+  it('falls back to the workers\' own outputs, each once, when the section has no answer text', () => {
+    const out = composeRootSectionOutput(t2({ sectionSummary: '', status: 'COMPLETED' }), ['part A', 'part B', 'part A']);
+    expect(out).toBe('part A\n\npart B');
   });
 
   it('appends the timeout reason when a sibling worker completed but T2 still reports FAILED', () => {
-    // The regression: a Moderate section with one completed worker and one
-    // whose escalation timed out reports T2 status FAILED (T2Manager's
-    // 'timeout' branch), but `completed.length > 0` used to mean only the
-    // COMPLETED output was ever shown — the timeout reason vanished and the
-    // user saw what looked like a finished answer.
+    // A Moderate section with one completed worker and one whose escalation
+    // timed out reports T2 status FAILED (T2Manager's 'timeout' branch): the
+    // reason must reach the user, or the answer reads as finished.
     const out = composeRootSectionOutput(
-      t2({ status: 'FAILED', issues: ['Escalated, but no decision was received in time.'] }),
+      t2({ sectionSummary: 'the other worker\'s finished output', status: 'FAILED', issues: ['Escalated, but no decision was received in time.'] }),
       ['the other worker\'s finished output'],
     );
-    expect(out).toContain('the other worker\'s finished output');
+    expect(out.match(/the other worker's finished output/g)).toHaveLength(1);
     expect(out).toContain('Escalated, but no decision was received in time.');
     expect(out).toContain('(incomplete:');
   });
 
   it('does not append anything when FAILED carries no issues', () => {
     const out = composeRootSectionOutput(t2({ status: 'FAILED', issues: [] }), ['output']);
-    expect(out).toBe('Summary of the section\n\noutput');
+    expect(out).toBe('Summary of the section');
   });
 
   it('does not append the failure note for a PARTIAL or COMPLETED status even with issues present', () => {
@@ -123,5 +129,24 @@ describe('composeRootSectionOutput', () => {
     // carry their own explanation through the normal summary text.
     const out = composeRootSectionOutput(t2({ status: 'PARTIAL', issues: ['a minor note'] }), ['output']);
     expect(out).not.toContain('(incomplete:');
+  });
+});
+
+describe('joinWorkerOutputs', () => {
+  it('keeps each output once, in order, with no labels', () => {
+    expect(joinWorkerOutputs(['Step one.', '  ', 'Step two.', 'step   ONE.'])).toBe('Step one.\n\nStep two.');
+  });
+
+  it('drops an output another one already contains', () => {
+    expect(joinWorkerOutputs(['1989', 'The Berlin Wall fell in 1989.'])).toBe('The Berlin Wall fell in 1989.');
+  });
+});
+
+describe('isInternalTaskLabel', () => {
+  it('recognises the root assignments\' slot names, and nothing a user would write', () => {
+    expect(isInternalTaskLabel('Direct Task')).toBe(true);
+    expect(isInternalTaskLabel('Direct Request')).toBe(true);
+    expect(isInternalTaskLabel('Draft release notes')).toBe(false);
+    expect(isInternalTaskLabel(undefined)).toBe(false);
   });
 });

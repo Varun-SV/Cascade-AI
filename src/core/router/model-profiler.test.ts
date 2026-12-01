@@ -65,3 +65,24 @@ describe('ModelProfiler — never a background call on the ChatGPT plan', () => 
     expect(store.saveModelProfile).toHaveBeenCalledWith('gpt-6-luna', 'chatgpt', []);
   });
 });
+
+describe('ModelProfiler — no start-up call per model', () => {
+  it('asks the worker model about itself only, never once per unprofiled model', async () => {
+    // Offline (no catalog), every model Cascade knows went to the T3 model —
+    // which answered about itself each time — in every new project folder.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
+    const t3Model = makeModel({ id: 'gpt-4o', name: 'GPT-4o', provider: 'openai' });
+    const router = makeRouter(t3Model, { content: '{"specializations":["analysis"]}', usage: {}, finishReason: 'stop' });
+    const store = makeStore();
+
+    await new ModelProfiler(store, router).profileAll([
+      t3Model,
+      makeModel({ id: 'claude-x', name: 'Claude X', provider: 'anthropic' }),
+      makeModel({ id: 'gemini-y', name: 'Gemini Y', provider: 'gemini' }),
+    ]);
+
+    expect(router.generate).toHaveBeenCalledTimes(1);
+    expect(store.saveModelProfile).toHaveBeenCalledWith('claude-x', 'anthropic', []);
+    expect(store.saveModelProfile).toHaveBeenCalledWith('gpt-4o', 'openai', ['analysis']);
+  });
+});

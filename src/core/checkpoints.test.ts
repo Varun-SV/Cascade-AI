@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Checkpoints } from './checkpoints.js';
+import { noteRunStarted } from './checkpoints-authorship.js';
+import { RunMemory } from './knowledge/run-memory.js';
 
 let root: string;
 let state: string;
@@ -266,5 +268,80 @@ describe('Checkpoints', () => {
 
   it('takes no checkpoint of the home folder', async () => {
     expect(await new Checkpoints(os.homedir(), state).begin('x')).toBeNull();
+  });
+});
+
+// Checkpoints diff the whole folder, so anything another program wrote there
+// during the run was credited to it: an interactive run made c.txt while a
+// separate `cascade run` made d.txt, and /undo removed both. The run board
+// records which files THIS run wrote (noteAuthor / noteRemoved), and /undo now
+// takes back only those.
+describe('Checkpoints — only what this run wrote', () => {
+  const board = () => new RunMemory(root, undefined, () => false, () => undefined, {
+    current: () => '', bump: () => undefined, enter: () => () => undefined, busy: () => false,
+  });
+
+  it('a file another program made during the run survives /undo; the run’s own file is removed', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Create c.txt'))!;
+    noteRunStarted(); // the router's beginRun
+    const memory = board();
+    write('c.txt', 'ours');
+    memory.noteAuthor('t3-1', path.join(root, 'c.txt'), true);
+    write('d.txt', 'another cascade process'); // never noted: not this run's
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual(['c.txt']);
+    expect(done.changed).toBe(1);
+
+    const r = await cp.undo();
+    expect(r.removed).toEqual(['c.txt']);
+    expect(exists('c.txt')).toBe(false);
+    expect(read('d.txt')).toBe('another cascade process');
+    expect(r.foreign).toEqual(['d.txt']);
+    expect(r.skipped).toEqual([]);
+    expect(cp.list()[0]!.undone).toBe(true);
+  });
+
+  it('still puts a file this run modified back to its pre-run content, and leaves one another program modified', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Edit a.txt'))!;
+    noteRunStarted();
+    const memory = board();
+    write('a.txt', 'edited by the run');
+    memory.noteAuthor('t3-1', path.join(root, 'a.txt'), false);
+    write('src/b.ts', 'edited by someone else');
+    await cp.end(run);
+
+    const r = await cp.undo(1, true); // not even --force touches another program's file
+    expect(r.restored).toEqual(['a.txt']);
+    expect(read('a.txt')).toBe('one');
+    expect(read('src/b.ts')).toBe('edited by someone else');
+    expect(r.foreign).toEqual(['src/b.ts']);
+  });
+
+  it('puts back a file the run removed', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Remove b'))!;
+    noteRunStarted();
+    const memory = board();
+    fs.rmSync(path.join(root, 'src/b.ts'));
+    memory.noteRemoved(path.join(root, 'src/b.ts'));
+    await cp.end(run);
+    const r = await cp.undo();
+    expect(r.restored).toEqual(['src/b.ts']);
+    expect(read('src/b.ts')).toBe('two');
+  });
+
+  it('with no Cascade run seen in this process, keeps the whole-folder behaviour', async () => {
+    // A checkpoint around writes the board never sees (a run served to
+    // Cascade Cloud): its own writes can't be told apart, so all are its.
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('served run'))!;
+    write('e.txt', 'served write');
+    const done = await cp.end(run);
+    expect(done.wrote).toBeUndefined();
+    const r = await cp.undo();
+    expect(r.removed).toEqual(['e.txt']);
+    expect(r.foreign).toBeUndefined();
   });
 });

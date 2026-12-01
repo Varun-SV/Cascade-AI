@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { insideNestedRepo } from './permissions/risk.js';
+import { openAuthorship, closeAuthorship, type AuthorshipRecorder } from './checkpoints-authorship.js';
 
 export interface Checkpoint {
   /** 1, 2, 3… in the order runs started. */
@@ -44,6 +45,13 @@ export interface Checkpoint {
    * change the .gitignore: these were never recorded, whatever it says later.
    */
   ignored?: string[];
+  /**
+   * The files this run itself wrote, made or removed (project paths, with /),
+   * as the run board recorded them (see checkpoints-authorship.ts). When
+   * present, /undo touches only these: anything else that changed while the
+   * run was going was another program's doing.
+   */
+  wrote?: string[];
 }
 
 export interface UndoResult {
@@ -61,6 +69,12 @@ export interface UndoResult {
   unrecorded?: string[];
   /** Runs whose end was never recorded (Cascade stopped mid-run): not undone unless forced. */
   incomplete?: Checkpoint[];
+  /**
+   * Files that changed while the run was going but that the run did not
+   * write — another program working in the same folder: left as they are,
+   * even with --force. Say "left N files another program changed".
+   */
+  foreign?: string[];
 }
 
 /** Whether a project path (with /) is one of these left-out paths, inside one, or a folder holding one. */
@@ -76,6 +90,8 @@ export class Checkpoints {
   private readonly gitDir: string;
   private readonly indexFile: string;
   private ready?: Promise<boolean>;
+  /** What each open run (by checkpoint n) is writing, kept until its end. */
+  private readonly authorship = new Map<number, AuthorshipRecorder>();
   /** Removing expired checkpoints and reclaiming their space, done in the background. */
   private upkeep: Promise<unknown> = Promise.resolve();
 
@@ -110,8 +126,10 @@ export class Checkpoints {
     // Never while space is being reclaimed: a snapshot's objects are named by
     // no ref until it is done, and must not be taken for expired ones.
     await this.upkeep;
+    // Kept from before the snapshot: nothing the run writes can come before it.
+    const rec = openAuthorship(this.root);
     const before = await this.snapshot('before a run').catch(() => null);
-    if (!before) return null;
+    if (!before) { closeAuthorship(rec); return null; }
     const all = this.list();
     // What the snapshot left out, as the rules are now: folders collapsed.
     const ignored = (await this.git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']).catch(() => ''))
@@ -122,17 +140,27 @@ export class Checkpoints {
     };
     await this.git(['update-ref', `refs/cascade/${cp.n}`, before]);
     this.save([...all, cp]);
+    const stale = this.authorship.get(cp.n);
+    if (stale) closeAuthorship(stale);
+    this.authorship.set(cp.n, rec);
     return cp;
   }
 
   /** Record the project after the run that `begin` returned `cp` for. */
   async end(cp: Checkpoint): Promise<Checkpoint> {
     await this.upkeep;
+    const rec = this.authorship.get(cp.n);
+    this.authorship.delete(cp.n);
+    const authored = rec ? closeAuthorship(rec) : null;
     const after = await this.snapshot('after a run').catch(() => null);
     if (!after) return cp;
-    const changed = (await this.diff(cp.before, after)).length;
+    // With the run's own writes known, it changed only those; the rest of the
+    // difference is another program's.
+    const wrote = authored?.tracked ? authored.wrote : undefined;
+    const own = wrote ? new Set(wrote) : null;
+    const changed = (await this.diff(cp.before, after)).filter(([, p]) => !own || own.has(p)).length;
     await this.git(['update-ref', `refs/cascade/${cp.n}-after`, after]).catch(() => undefined);
-    const done = { ...cp, after, changed };
+    const done: Checkpoint = { ...cp, after, changed, ...(wrote ? { wrote } : {}) };
     this.save(this.list().map((c) => (c.n === cp.n ? done : c)));
     return done;
   }
@@ -214,9 +242,17 @@ export class Checkpoints {
     // changed it, and what the last of them left it as. A file made by hand
     // between two runs and then edited by the later one goes back to the
     // hand-made version, not away with the earlier run's snapshot.
+    //
+    // Only what each run itself wrote, when that is known: a file another
+    // program made or changed in the same folder while the run was going is
+    // in the difference too, and is not the run's to take back.
     const touched = new Map<string, { source: string; leftBy: string }>();
+    const foreign = new Set<string>();
     for (const run of [...runs].reverse()) {
+      const own = run.wrote ? new Set(run.wrote) : null;
       for (const [, p] of await this.diff(run.before, run.after ?? now)) {
+        if (own && !own.has(p)) { if (!touched.has(p)) foreign.add(p); continue; }
+        foreign.delete(p);
         touched.set(p, { source: touched.get(p)?.source ?? run.before, leftBy: run.after ?? now });
       }
     }
@@ -280,7 +316,12 @@ export class Checkpoints {
     // put those back, as the reply says it can.
     const done = new Set(runs.map((r) => r.n));
     this.save(all.map((c) => (!done.has(c.n) ? c : skipped.length ? { ...c, partial: true } : { ...c, undone: true, partial: false })));
-    return { runs, restored, removed, skipped, ...(nested.length ? { nested } : {}), ...(unrecorded.length ? { unrecorded } : {}) };
+    return {
+      runs, restored, removed, skipped,
+      ...(nested.length ? { nested } : {}),
+      ...(unrecorded.length ? { unrecorded } : {}),
+      ...(foreign.size ? { foreign: [...foreign].sort() } : {}),
+    };
   }
 
   // ── git ─────────────────────────────────────

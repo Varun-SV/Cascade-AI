@@ -57,6 +57,8 @@ import { mayTakeScreenshots } from '../router/screenshots.js';
 import { statePath, STATE } from '../../config/project-state.js';
 import { onTrustedPath, ownTsc } from '../../utils/trusted-exec.js';
 import { parseModelJson } from '../../utils/json-extract.js';
+import { isInternalTaskLabel } from './escalation-policy.js';
+import { dropNullOptionals } from '../../providers/strict-schema.js';
 
 /**
  * Thrown by executeTool() when the underlying tool error indicates a condition
@@ -1517,6 +1519,13 @@ export class T3Worker extends BaseTier {
       return msg;
     }
 
+    // A model calling in OpenAI's strict mode (providers/strict-schema.ts) sends
+    // `null` for an optional field it is not giving. Every tool treats that as
+    // the field being absent: removed here, once, before the call is checked,
+    // approved or run — so `cwd: null` behaves exactly like no `cwd`.
+    const schema = this.tools.find((t) => t.name === tc.name)?.inputSchema;
+    if (schema && tc.input) tc.input = dropNullOptionals(tc.input, schema);
+
     // Reject malformed calls early (before any approval prompt) with a clear,
     // self-correcting message — weaker models often omit required parameters or
     // pass an out-of-range enum value, which otherwise fails opaquely at run time.
@@ -2562,8 +2571,8 @@ Correct the issues and provide an improved version that addresses all failures. 
       : '';
     return `${buildWorkerRules((name) => available.has(name))}${noRepo}
 
-Your subtask:
-- Title: ${assignment.subtaskTitle}
+Your subtask:${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
+- Title: ${assignment.subtaskTitle}`}
 - Description: ${assignment.description}
 - Expected output: ${assignment.expectedOutput}
 - Constraints: ${assignment.constraints.join('; ')}${assignment.files?.length ? `
@@ -2576,8 +2585,8 @@ Your subtask:
     // background the planner chose for it — small, self-sufficient, and
     // executable by small models without the rest of the task in context.
     return `Execute the following subtask completely:
-
-**${assignment.subtaskTitle}**
+${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
+**${assignment.subtaskTitle}**`}
 ${assignment.contextBrief ? `
 Context: ${assignment.contextBrief}
 ` : ''}

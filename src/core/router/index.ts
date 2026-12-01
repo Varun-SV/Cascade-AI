@@ -55,6 +55,7 @@ import { setBenchmarkLiveProvider } from './benchmarks.js';
 import type { WorldStateDB } from '../knowledge/world-state.js';
 import type { PrivacyPaths } from '../privacy/paths.js';
 import type { GuidanceQueue } from '../steering/guidance.js';
+import { noteRunStarted } from '../checkpoints-authorship.js';
 
 /**
  * Rough capability score inferred from a model/deployment name, used to order
@@ -525,6 +526,17 @@ function explorationKey(tier: string, modelId: string, taskType?: string): strin
   return `${tier}\u0000${modelId}\u0000${taskType ?? ''}`;
 }
 
+/**
+ * The Ollama entry Cascade adds on its own when a configuration has no
+ * providers (config/index.ts): `{ type: 'ollama' }` and nothing else. One the
+ * user set up through `cascade init` or the settings carries a label or an
+ * address; this one does not.
+ */
+export function isImplicitDefaultProvider(cfg: ProviderConfig): boolean {
+  if (cfg.type !== 'ollama') return false;
+  return Object.entries(cfg).every(([k, v]) => k === 'type' || v === undefined || v === null || v === '');
+}
+
 /** The variable each provider's SDK takes its address from when given none. */
 const BASE_URL_ENV: Partial<Record<ProviderType, string>> = {
   openai: 'OPENAI_BASE_URL',
@@ -568,6 +580,15 @@ export class CascadeRouter extends EventEmitter {
    * auto-picked defaults, so it alone can't distinguish "pinned" from "default".)
    */
   private explicitTierModels: Set<TierRole> = new Set();
+  /**
+   * For each pinned tier: the pin as the user wrote it, and the model it
+   * resolved to. When a call on that model fails over, the user is told once
+   * per run (see notePinFallback); it used to fall back in silence, so a pin
+   * to a model the account can't use (a 404) quietly ran on something else.
+   */
+  private pinnedTiers = new Map<TierRole, { pin: string; model: string }>();
+  /** Tiers whose pin fallback was already announced this run. */
+  private pinFallbackNoticed = new Set<TierRole>();
   private config!: CascadeConfig;
   private sessionCostUsd = 0;
   // Per-run accounting for the hard per-task cap. Reset by beginRun() at the
@@ -709,6 +730,32 @@ export class CascadeRouter extends EventEmitter {
 
   constructor() {
     super();
+    // Every fallback goes out as 'failover', from whichever of the many paths
+    // made it; one listener sees them all.
+    this.on('failover', (e: { tier: TierRole; from: string; to: string; reason: string }) => this.notePinFallback(e));
+  }
+
+  /**
+   * A pinned tier's model could not be used and the call went elsewhere: say
+   * so, once per tier per run, as a 'pin:unavailable' notice with a message
+   * for the user ("T3 is pinned to openai:gpt-9-imaginary, which this account
+   * can't use (404: model not found); using openai:gpt-6-luna instead.").
+   */
+  private notePinFallback(e: { tier: TierRole; from: string; to: string; reason: string }): void {
+    const pinned = this.pinnedTiers.get(e.tier);
+    if (!pinned || e.from !== pinned.model || this.pinFallbackNoticed.has(e.tier)) return;
+    this.pinFallbackNoticed.add(e.tier);
+    const why = /not found/i.test(e.reason) ? '404: model not found' : e.reason;
+    const cannot = /not found|unavailable|auth|quota|permission|denied/i.test(e.reason)
+      ? "which this account can't use"
+      : 'which is unavailable right now';
+    this.emit('pin:unavailable', {
+      tier: e.tier,
+      pinned: pinned.pin,
+      using: e.to,
+      reason: e.reason,
+      message: `${e.tier} is pinned to ${pinned.pin}, ${cannot} (${why}); using ${e.to} instead.`,
+    });
   }
 
   async init(config: CascadeConfig): Promise<void> {
@@ -790,6 +837,7 @@ export class CascadeRouter extends EventEmitter {
     await this.validateCloudProviderModels(config);
 
     // Apply explicit tier overrides first.
+    this.pinnedTiers.clear();
     for (const tier of ['T1', 'T2', 'T3'] as TierRole[]) {
       const override =
         tier === 'T1' ? config.models.t1
@@ -820,6 +868,7 @@ export class CascadeRouter extends EventEmitter {
 
       this.tierModels.set(tier, model);
       this.explicitTierModels.add(tier);
+      this.pinnedTiers.set(tier, { pin: override, model: `${model.provider}:${model.id}` });
       this.ensureProvider(model, config.providers);
     }
 
@@ -2395,9 +2444,19 @@ export class CascadeRouter extends EventEmitter {
     return [...this.probeFailures].map(([provider, reason]) => ({ provider, reason }));
   }
 
-  /** Logs why a configured provider failed its availability probe. */
-  private emitProbeFailure(type: ProviderType, reason: string): void {
+  /**
+   * Logs why a configured provider failed its availability probe — when the
+   * user configured it. The bare `{ type: 'ollama' }` the config loader adds by
+   * itself (to pick up a local Ollama if one happens to be running) is not
+   * something the user set up, and warning "provider "ollama" is not
+   * available" about it on every run was noise. Its reason is still kept for
+   * providerProbeFailures(); it is only not printed. When it is the only
+   * provider there is, it is said, as nothing else can serve.
+   */
+  private emitProbeFailure(cfg: ProviderConfig, all: ProviderConfig[], reason: string): void {
+    const type = cfg.type;
     this.probeFailures.set(type, reason);
+    if (isImplicitDefaultProvider(cfg) && all.some((c) => c !== cfg)) return;
     console.warn(`[router] provider "${type}" is not available: ${reason}`);
   }
 
@@ -2414,7 +2473,7 @@ export class CascadeRouter extends EventEmitter {
         const provider = this.createProvider(cfg, testModel);
         const ok = await provider.isAvailable();
         if (ok) available.add(cfg.type);
-        else this.emitProbeFailure(cfg.type, 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
+        else this.emitProbeFailure(cfg, configs, 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         // A failure that says nothing about the credentials — a rate limit, a
@@ -2432,7 +2491,7 @@ export class CascadeRouter extends EventEmitter {
         // Don't silently drop the provider — a swallowed probe error is exactly
         // why a misconfigured Azure deployment surfaced only as the downstream
         // "No model available for tier T3". Log the concrete reason.
-        this.emitProbeFailure(cfg.type, reason);
+        this.emitProbeFailure(cfg, configs, reason);
       }
     });
 
@@ -2849,6 +2908,11 @@ export class CascadeRouter extends EventEmitter {
   }
 
   beginRun(): void {
+    // A pin that still can't be used is said again in the next run, once.
+    this.pinFallbackNoticed.clear();
+    // An open checkpoint now knows a run's own writes reach it (via the board),
+    // so /undo can leave what another program changed meanwhile.
+    noteRunStarted();
     this.restoreRunTextTools();
     // A new board each run: its stored answers belong to the run that got them.
     // The facts that last carry over through the project's knowledge.

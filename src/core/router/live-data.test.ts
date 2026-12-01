@@ -291,6 +291,73 @@ describe('LiveDataProvider — offline fallback', () => {
   });
 });
 
+describe('LiveDataProvider — variant ids never set the base price', () => {
+  function catalogFetch(entries: Array<{ id: string; prompt: string; completion: string }>) {
+    return vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes(SNAPSHOT_URL_FRAGMENT)) return snapshotResponse() as unknown as Response;
+      return {
+        ok: true,
+        json: async () => ({
+          data: entries.map((e) => ({ id: e.id, pricing: { prompt: e.prompt, completion: e.completion } })),
+        }),
+      } as unknown as Response;
+    });
+  }
+  // gpt-6-luna lists at $0.0001 / $0.0005 per 1K; its :batch variant at half that.
+  const base = { id: 'openai/gpt-6-luna', prompt: '0.0000001', completion: '0.0000005' };
+  const batch = { id: 'openai/gpt-6-luna:batch', prompt: '0.00000005', completion: '0.00000025' };
+
+  for (const [label, order] of [['base first', [base, batch]], ['batch first', [batch, base]]] as const) {
+    it(`gpt-6-luna live price equals the dataset price with a :batch entry present (${label})`, async () => {
+      vi.stubGlobal('fetch', catalogFetch([...order]));
+      const ld = new LiveDataProvider({ cacheFile });
+      await ld.refresh(true);
+      const dataset = MODELS['gpt-6-luna']!;
+      const live = ld.getLivePrice('gpt-6-luna')!;
+      expect(live.input).toBeCloseTo(dataset.inputCostPer1kTokens, 9);
+      expect(live.output).toBeCloseTo(dataset.outputCostPer1kTokens, 9);
+      const [updated] = ld.applyLivePricing([dataset]);
+      expect(updated!.inputCostPer1kTokens).toBeCloseTo(dataset.inputCostPer1kTokens, 9);
+      expect(ld.getPriceDisagreements()).toHaveLength(0);
+    });
+  }
+
+  it('ignores every :suffix variant (flex, free, online, nitro, beta, extended) for pricing', async () => {
+    const suffixes = ['flex', 'free', 'online', 'nitro', 'beta', 'extended', 'whatever'];
+    vi.stubGlobal('fetch', catalogFetch([
+      ...suffixes.map((s) => ({ id: `openai/gpt-6-luna:${s}`, prompt: '0.00000001', completion: '0.00000002' })),
+      base,
+      ...suffixes.map((s) => ({ id: `openai/gpt-6-luna:${s}`, prompt: '0', completion: '0' })),
+    ]));
+    const ld = new LiveDataProvider({ cacheFile });
+    await ld.refresh(true);
+    expect(ld.getLivePrice('gpt-6-luna')!.input).toBeCloseTo(0.0001, 9);
+  });
+
+  it('a model listed only as a variant gets no live price (the dataset price stays)', async () => {
+    vi.stubGlobal('fetch', catalogFetch([batch]));
+    const ld = new LiveDataProvider({ cacheFile });
+    await ld.refresh(true);
+    expect(ld.getLivePrice('gpt-6-luna')).toBeNull();
+  });
+
+  it('drops prices from a cache written before variant skipping, and re-fetches', async () => {
+    await fs.writeFile(cacheFile, JSON.stringify({
+      fetchedAt: Date.now(),
+      prices: { 'gpt-6-luna': { input: 0.00005, output: 0.00025 } },
+    }), 'utf-8');
+    const ld = new LiveDataProvider({ cacheFile });
+    await ld.load();
+    expect(ld.getLivePrice('gpt-6-luna')).toBeNull();
+    const f = catalogFetch([batch, base]);
+    vi.stubGlobal('fetch', f);
+    await ld.refresh();
+    expect(f).toHaveBeenCalled();
+    expect(ld.getLivePrice('gpt-6-luna')!.input).toBeCloseTo(0.0001, 9);
+  });
+});
+
 describe('benchmarkScore01 with a live provider', () => {
   it('prefers live scores over the bundled table, and falls back when unknown', async () => {
     vi.stubGlobal('fetch', routedFetch());
