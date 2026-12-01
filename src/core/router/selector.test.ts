@@ -289,4 +289,14 @@ describe('ModelSelector — Cascade Auto picks general models', () => {
     expect(ids).not.toContain('gpt-9-general-2026-03-05');
     expect(ids).toContain('gpt-9-other-2026-03-05');
   });
+
+  it('keeps a snapshot whose alias is listed but not usable on this account (Codex on #408)', () => {
+    const selector = new ModelSelector(new Set(['openai']));
+    // The catalog's gpt-5.4-mini is listed, but discovery confirmed only the dated snapshot.
+    selector.addDynamicModel(openai('gpt-5.4-mini-2026-03-05'));
+    selector.setValidatedModels('openai', ['gpt-5.4-mini-2026-03-05']);
+    const ids = selector.getCandidatesForTier('T3').map((m) => m.id);
+    expect(ids).not.toContain('gpt-5.4-mini');
+    expect(ids).toContain('gpt-5.4-mini-2026-03-05');
+  });
 });

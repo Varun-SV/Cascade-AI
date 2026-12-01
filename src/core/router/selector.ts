@@ -321,10 +321,16 @@ export class ModelSelector {
     return preferActive(candidates);
   }
 
-  /** `gpt-5.4-2026-03-05` when `gpt-5.4` itself is available: the alias already competes. */
+  /**
+   * `gpt-5.4-2026-03-05` when `gpt-5.4` itself can be called here: the alias already competes.
+   * Only a USABLE alias counts: the bundled catalog lists models this account may not serve,
+   * and dropping the snapshot of an alias that is not usable would lose the model altogether.
+   */
   private isRedundantSnapshot(id: string): boolean {
     const alias = id.replace(DATED_SNAPSHOT, '');
-    return alias !== id && this.availableModels.has(alias);
+    if (alias === id) return false;
+    const model = this.availableModels.get(alias);
+    return model !== undefined && this.isUsable(model);
   }
 
   isProviderAvailable(provider: ProviderType): boolean {
