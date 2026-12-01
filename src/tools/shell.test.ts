@@ -129,3 +129,30 @@ describe('stopsCascade: commands that would end Cascade itself', () => {
       .rejects.toThrow(/would stop Cascade itself.*by its own process id, or by the port/);
   });
 });
+
+describe('the blocklist matches where a command starts (a script that said "format" was refused)', () => {
+  it('blocks an entry run as a command, however it is reached', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    for (const cmd of ['format C:', 'ls; format C:', 'echo ok && sudo rm -rf build', "trap 'rm -rf \"$d\"' EXIT", 'find . -name x -exec rm -rf {} \;', 'xargs rm -rf < list', 'bash -c "rm -rf out"', 'x=$(rm -rf tmp)']) {
+      const entry = /format/.test(cmd) ? 'format' : /sudo rm/.test(cmd) ? 'sudo rm' : 'rm -rf';
+      expect(blocklistHit(cmd, entry), cmd).toBe(true);
+    }
+  });
+  it('does not block a command that only mentions it', async () => {
+    const { blocklistHit } = await import('./shell.js');
+    expect(blocklistHit(`python - <<'PY'\nprint("{} rows".format(n))\nPY`, 'format')).toBe(false);
+    expect(blocklistHit('grep -n "table format" README.md', 'format')).toBe(false);
+    expect(blocklistHit('prettier --check src/formatter.ts', 'format')).toBe(false);
+    expect(blocklistHit('echo "do not rm -rfx this"', 'rm -rf')).toBe(false);
+  });
+});
+
+describe('a blocklist entry a person adds still matches anywhere', () => {
+  it('blocks a mention of it; the built-in "format" only blocks the command', async () => {
+    const { ShellTool } = await import('./shell.js');
+    const tool = new ShellTool([], ['SECRET', 'format']);
+    await expect(tool.execute({ command: 'echo $secret' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).rejects.toThrow(/blocklist/i);
+    await expect(tool.execute({ command: 'format C:' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).rejects.toThrow(/blocklist/i);
+    await expect(tool.execute({ command: 'echo "{}".format' }, { tierId: 't', sessionId: 's', requireApproval: false } as never)).resolves.toBeDefined();
+  });
+});

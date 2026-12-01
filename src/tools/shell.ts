@@ -104,6 +104,26 @@ export function stopsCascade(command: string, pids: number[] = [process.pid, pro
   return pidRe.test(c);
 }
 
+/** The default blocklist's entries (config schema): commands, matched as commands. */
+const BUILTIN_COMMAND_ENTRIES = new Set(['rm -rf', 'sudo rm', 'format', 'mkfs']);
+
+const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether a blocklist entry is run by this command: its words where a command
+ * starts (the start, after ; & | ( or a newline, inside quotes a shell runs
+ * later, as in `trap '…'`, after find's -exec, or after sudo/env/exec/xargs/nohup), followed by the
+ * end of the command or a separator. A plain substring check refused
+ * any script that mentioned the word: `format` (the disk command) blocked
+ * Python's str.format and a note about a table's "format".
+ */
+export function blocklistHit(command: string, entry: string): boolean {
+  const words = entry.trim().split(/\s+/).filter(Boolean).map(escapeRe).join('\\s+');
+  if (!words) return false;
+  const start = '(?:^|[\\n;&|(`\'"]|\\$\\(|\\s-(?:exec|execdir|ok|okdir)\\s)\\s*(?:(?:sudo|doas|env|exec|xargs|nohup|time|command)\\s+(?:-\\S+\\s+)*)*';
+  return new RegExp(`${start}${words}(?=$|[\\s;&|)\`'"])`, 'im').test(command);
+}
+
 export class ShellTool extends BaseTool {
   readonly name = 'shell';
   readonly description = 'Execute a shell command and return its output. Use for running scripts, compiling code, running tests, etc.';
@@ -199,9 +219,13 @@ export class ShellTool extends BaseTool {
       throw new Error(`Command refused: it would stop Cascade itself, which runs as node (process ${process.pid}). Stop the program you mean by its own process id, or by the port it listens on.`);
     }
 
-    // User blocklist (substring match)
+    // Blocklist: the built-in entries name commands and match where a command
+    // starts; any other entry (one a person added, `SECRET`) matches anywhere.
     for (const blocked of this.blocklist) {
-      if (command.toLowerCase().includes(blocked.toLowerCase())) {
+      const hit = BUILTIN_COMMAND_ENTRIES.has(blocked.trim().toLowerCase())
+        ? blocklistHit(command, blocked)
+        : command.toLowerCase().includes(blocked.toLowerCase());
+      if (hit) {
         throw new Error(`Command blocked by blocklist: "${blocked}"`);
       }
     }
