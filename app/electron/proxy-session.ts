@@ -18,10 +18,7 @@ export interface ChromiumProxy {
   direct?: true;
   proxyRules: string;
   proxyBypassRules: string;
-  host: string;
-  port: number;
-  username?: string;
-  password?: string;
+  logins: Array<{ host: string; port: number; username: string; password: string }>;
 }
 
 export interface ProxyableSession {
@@ -44,7 +41,7 @@ export function proxyLoginAnswer(
   authInfo: { isProxy: boolean; host: string; port: number },
 ): { username: string; password: string } | null {
   const proxy = current();
-  if (!proxy || proxy.username === undefined || !authInfo.isProxy) return null;
-  if (authInfo.host.toLowerCase() !== proxy.host.toLowerCase() || authInfo.port !== proxy.port) return null;
-  return { username: proxy.username, password: proxy.password ?? '' };
+  if (!proxy || !authInfo.isProxy) return null;
+  const login = proxy.logins.find((l) => l.host.toLowerCase() === authInfo.host.toLowerCase() && l.port === authInfo.port);
+  return login ? { username: login.username, password: login.password } : null;
 }

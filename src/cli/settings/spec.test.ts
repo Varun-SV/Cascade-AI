@@ -173,3 +173,17 @@ describe('a proxy changed in the running CLI', () => {
     expect(body.indexOf('applyProxyConfig(config)')).toBeLessThan(body.indexOf('reconfigureNow()'));
   });
 });
+
+describe('a proxy address with a login written into the config file', () => {
+  it('is shown and edited without the login, which stays', () => {
+    const c = config();
+    c.proxy = { url: 'http://ann:hunter2@proxy.corp:3128' };
+    expect(display(item('proxy'), c)).toBe('http://proxy.corp:3128');
+    expect(item('proxy').get!(c)).toBe('http://proxy.corp:3128');
+    expect(display(item('proxyPassword'), c)).toBe('set ••••ter2');
+    expect(item('proxyUser').get!(c)).toBe('ann');
+    // Saving the bare address (what the editor was pre-filled with) keeps the login.
+    item('proxy').set!(c, 'http://proxy.corp:3128');
+    expect(c.proxy).toEqual({ url: 'http://proxy.corp:3128', username: 'ann', password: 'hunter2' });
+  });
+});

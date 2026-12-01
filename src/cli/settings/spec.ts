@@ -146,25 +146,28 @@ export const SETTINGS: SettingItem[] = [
   { id: 'tavilyKey', section: 'tools', label: 'Tavily key', help: 'For web search through Tavily.', kind: 'secret', applies: 'restart', ...field('tools.webSearch.tavilyApiKey') },
   // Proxy. Empty: the HTTPS_PROXY / HTTP_PROXY / NO_PROXY environment is used instead.
   { id: 'proxy', section: 'tools', label: 'Proxy address', help: 'An HTTP(S) proxy for everything Cascade sends, e.g. http://proxy.corp:3128. Empty: HTTPS_PROXY / HTTP_PROXY from the environment. Local models (localhost) never use it.', kind: 'text',
-    get: (c) => c.proxy?.url,
+    // Without a login that a hand-edited file may have put in the address: it is shown, and edited, bare.
+    get: (c) => normalizeProxySettings(c.proxy).url,
     set: (c, v) => {
       // A user:password typed into the address moves to its own fields, so it is never shown.
       // The new address is read ON ITS OWN, and only the login it actually carries replaces the stored
       // one: spreading the stored fields in first made them win, so a new address kept the old login.
       const typed = normalizeProxySettings({ url: typeof v === 'string' ? v : undefined });
-      const next = normalizeProxySettings({ ...c.proxy, url: typed.url });
+      // The stored login too is read out of the address first, so editing the bare address keeps it.
+      const stored = normalizeProxySettings(c.proxy);
+      const next = normalizeProxySettings({ ...stored, url: typed.url });
       if (typed.username) next.username = typed.username;
       if (typed.password) next.password = typed.password;
       // A different proxy never inherits the previous one's login unless the new address brought its own.
-      if (typed.url && c.proxy?.url && typed.url !== normalizeProxySettings({ url: c.proxy.url }).url) {
+      if (typed.url && stored.url && typed.url !== stored.url) {
         if (!typed.username) delete next.username;
         if (!typed.password) delete next.password;
       }
       if (!next.url) { delete next.username; delete next.password; }
       if (Object.keys(next).length) c.proxy = next; else delete c.proxy;
     } },
-  { id: 'proxyUser', section: 'tools', label: 'Proxy user name', help: 'If your proxy asks for a login. Needs a proxy address.', kind: 'text', ...field('proxy.username') },
-  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', ...field('proxy.password') },
+  { id: 'proxyUser', section: 'tools', label: 'Proxy user name', help: 'If your proxy asks for a login. Needs a proxy address.', kind: 'text', get: (c) => normalizeProxySettings(c.proxy).username, set: (c, v) => put(c, 'proxy.username', v) },
+  { id: 'proxyPassword', section: 'tools', label: 'Proxy password', help: 'The proxy login\'s password. Saved in your Cascade config on this machine.', kind: 'secret', get: (c) => normalizeProxySettings(c.proxy).password, set: (c, v) => put(c, 'proxy.password', v) },
   { id: 'noProxy', section: 'tools', label: 'No-proxy list', help: 'Hosts that skip the proxy, comma-separated: names (example.com also covers its subdomains), IPs, or ranges like 10.0.0.0/8. Added to NO_PROXY when the address is empty.', kind: 'text', ...field('proxy.noProxy') },
   { id: 'mcp', section: 'tools', label: 'MCP servers', help: 'See your MCP servers. Add one with `cascade mcp connect <url>`.', kind: 'action', action: 'mcp' },
 

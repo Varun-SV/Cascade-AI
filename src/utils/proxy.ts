@@ -328,25 +328,27 @@ export function installProxyDispatcher(): void {
   setGlobalDispatcher(new RoutingDispatcher(current ?? new Agent()));
 }
 
+/** A proxy's login, for the app's `login` event: Chromium takes no credentials in its rules. */
+export interface ChromiumLogin { host: string; port: number; username: string; password: string }
+
 /** A proxy as Chromium (Electron sessions) is told about it. */
 export interface ChromiumProxy {
   /** Everything is excluded: go direct, not through the system's proxy. */
   direct?: true;
   proxyRules: string;
   proxyBypassRules: string;
-  /** For the app's `login` event: Chromium takes no credentials in the rules. */
-  host: string;
-  port: number;
-  username?: string;
-  password?: string;
+  /** One per proxy that has a login (the environment can name a different proxy per scheme). */
+  logins: ChromiumLogin[];
 }
 
 /**
  * The Proxy setting, or else the environment, as `session.setProxy` wants it;
  * null when neither names one (the caller then restores the system's own).
- * One proxy for http and https, which is all the setting can express. The
- * no-proxy list becomes Chromium bypass rules: `example.com` also covers its
- * subdomains here, as it does everywhere else in Cascade.
+ * A setting is one proxy for http and https. The environment can name a proxy per
+ * scheme (HTTP_PROXY, HTTPS_PROXY), so the rules are per scheme too (`http=…;https=…`),
+ * each with its own login, and a scheme with no proxy of its own goes direct, as
+ * `resolveProxy` has it. The no-proxy list becomes Chromium bypass rules: `example.com`
+ * also covers its subdomains here, as it does everywhere else in Cascade.
  */
 export function chromiumProxyConfig(env: NodeJS.ProcessEnv = process.env, config: ProxySettings | undefined = settings): ChromiumProxy | null {
   const noProxy = config?.url
@@ -355,36 +357,41 @@ export function chromiumProxyConfig(env: NodeJS.ProcessEnv = process.env, config
   // "No proxy for anything" means DIRECT, said outright: leaving it to the system would
   // bring back an OS-level proxy the person has just excluded everything from.
   if (noProxy?.split(/[\s,]+/).includes('*')) {
-    return { direct: true, proxyRules: '', proxyBypassRules: '*', host: '', port: 0 };
+    return { direct: true, proxyRules: '', proxyBypassRules: '*', logins: [] };
   }
-  // A probe name no exclusion names (a lone `*` was handled above); Chromium applies the
+  // Probe names no exclusion names (a lone `*` was handled above); Chromium applies the
   // list itself, through the bypass rules below.
-  const proxy = resolveProxy('https://cascade-probe.invalid/', env, config);
-  if (!proxy) return null;
-  const url = new URL(proxy.url);
+  const forHttp = resolveProxy('http://cascade-probe.invalid/', env, config);
+  const forHttps = resolveProxy('https://cascade-probe.invalid/', env, config);
+  if (!forHttp && !forHttps) return null;
   const bypass: string[] = [];
   for (const raw of (noProxy ?? '').split(/[\s,]+/)) {
     const e = raw.trim();
     if (!e) continue;
     if (e === '*') { bypass.push('*'); continue; }
-    if (/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?$/.test(e) || e.includes(':') && net.isIPv6(e)) { bypass.push(e); continue; }
+    if (/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?$/.test(e) || (e.includes(':') && net.isIPv6(e))) { bypass.push(e); continue; }
     const bare = e.replace(/^\*?\./, '');
     bypass.push(bare, `*.${bare}`);
   }
-  let username: string | undefined;
-  let password: string | undefined;
-  if (proxy.authorization) {
-    const [u, ...rest] = Buffer.from(proxy.authorization.slice('Basic '.length), 'base64').toString().split(':');
-    username = u;
-    password = rest.join(':');
-  }
+  const logins: ChromiumLogin[] = [];
+  const rule = (proxy: ResolvedProxy): string => {
+    const url = new URL(proxy.url);
+    if (proxy.authorization) {
+      const [u, ...rest] = Buffer.from(proxy.authorization.slice('Basic '.length), 'base64').toString().split(':');
+      const login = { host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)), username: u ?? '', password: rest.join(':') };
+      if (!logins.some((l) => l.host === login.host && l.port === login.port)) logins.push(login);
+    }
+    return `${url.protocol === 'https:' ? 'https' : 'http'}://${url.host}`;
+  };
+  const sameProxy = forHttp && forHttps && forHttp.url === forHttps.url && forHttp.authorization === forHttps.authorization;
+  const proxyRules = sameProxy
+    ? rule(forHttp!)
+    : [forHttp ? `http=${rule(forHttp)}` : '', forHttps ? `https=${rule(forHttps)}` : ''].filter(Boolean).join(';');
   return {
-    proxyRules: `${url.protocol === 'https:' ? 'https' : 'http'}://${url.host}`,
+    proxyRules,
     // Loopback is bypassed by Chromium itself; named so that stays true when a list is given.
     proxyBypassRules: ['localhost', '127.0.0.1', '[::1]', ...bypass].join(','),
-    host: url.hostname.replace(/^\[|\]$/g, ''),
-    port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
-    ...(username !== undefined ? { username, password: password ?? '' } : {}),
+    logins,
   };
 }
 

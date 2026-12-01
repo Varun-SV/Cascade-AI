@@ -287,3 +287,24 @@ describe('the egress proxy picks HTTP_PROXY for plain http and HTTPS_PROXY for t
     expect(upstreamProxyFor('a.example.invalid', 443)?.url).toBe('http://tls-proxy.corp:3128');
   });
 });
+
+describe('Chromium rules per scheme from the environment', () => {
+  it('uses a different proxy for http and https, each with its own login', () => {
+    const c = chromiumProxyConfig({ HTTP_PROXY: 'http://ann:a@plain.corp:3128', HTTPS_PROXY: 'http://bob:b@tls.corp:8080' }, undefined);
+    expect(c?.proxyRules).toBe('http=http://plain.corp:3128;https=http://tls.corp:8080');
+    expect(c?.logins).toEqual([
+      { host: 'plain.corp', port: 3128, username: 'ann', password: 'a' },
+      { host: 'tls.corp', port: 8080, username: 'bob', password: 'b' },
+    ]);
+  });
+
+  it('only HTTPS_PROXY: http stays direct (no http rule), as resolveProxy has it', () => {
+    expect(chromiumProxyConfig({ HTTPS_PROXY: 'http://tls.corp:8080' }, undefined)?.proxyRules).toBe('https=http://tls.corp:8080');
+    expect(resolveProxy('http://x.example/', { HTTPS_PROXY: 'http://tls.corp:8080' }, undefined)).toBeUndefined();
+  });
+
+  it('one proxy for both, or a setting, stays a single rule', () => {
+    expect(chromiumProxyConfig({ HTTP_PROXY: 'http://one.corp:1' }, undefined)?.proxyRules).toBe('http://one.corp:1');
+    expect(chromiumProxyConfig({ HTTP_PROXY: 'http://env.corp:1', HTTPS_PROXY: 'http://env2.corp:1' }, { url: 'http://set.corp:2' })?.proxyRules).toBe('http://set.corp:2');
+  });
+});
