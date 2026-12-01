@@ -70,3 +70,5 @@ of service via sheer volume against the hosted service.
 - Cascade is **bring-your-own-key**: your provider keys are used to call
   providers directly. Rotate a key immediately if you believe it was exposed.
 - Never paste real API keys into issues, discussions, or PRs.
+- A problem that could affect people's **ChatGPT sign-ins** (Sign in with ChatGPT) is also reported to OpenAI promptly, with the details, as the Sign in with ChatGPT Terms require.
+- What Cascade keeps, and where: [PRIVACY.md](PRIVACY.md).

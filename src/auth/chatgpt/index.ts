@@ -8,7 +8,7 @@
 export * from './constants.js';
 export { ChatGptAuthError, ChatGptRequestError, requestErrorFrom } from './errors.js';
 export type { ChatGptAuthErrorKind, ChatGptRequestErrorKind } from './errors.js';
-export { ChatGptAuth, chatGptAuth, needsRefresh, EXPORT_FORMAT } from './manager.js';
+export { ChatGptAuth, chatGptAuth, needsRefresh } from './manager.js';
 export type {
   AccessToken, AuthUrlInfo, ChatGptAuthDeps, ChatGptStatus, SignInOptions, SignInResult, SignOutResult,
 } from './manager.js';

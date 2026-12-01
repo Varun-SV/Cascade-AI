@@ -90,7 +90,6 @@ export interface ChatGptStatus {
   manageUsageUrl: string;
 }
 
-export const EXPORT_FORMAT = 'cascade-chatgpt-account';
 
 const BACKOFF_MS = [0, 500, 1_500, 4_000];
 
@@ -471,73 +470,6 @@ export class ChatGptAuth {
     return { account, revocation, message };
   }
 
-  // ── Moving a registration to another host ──
-
-  /**
-   * One registration's protected record, for a machine with no browser. The
-   * file holds credentials: whoever has it can use the account until it is
-   * revoked. The machine that imports it keeps its own host ID and owns the
-   * refreshes from then on; the refresh token rotates, so the source machine
-   * should stop using that account.
-   */
-  exportAccount(accountId?: string): { format: string; version: 1; exported_at: string; account: ChatGptAccount } {
-    const store = readStore(this.dir);
-    const a = accountId ? findAccount(store, accountId) : activeAccount(store);
-    if (!a) throw new ChatGptAuthError('No ChatGPT account to export.', 'no_account');
-    if (!a.refresh_token || a.needs_sign_in) throw new ChatGptAuthError('That account is not signed in, so there is nothing to export.', 'sign_in_required');
-    return { format: EXPORT_FORMAT, version: 1, exported_at: new Date(this.now()).toISOString(), account: { ...a } };
-  }
-
-  /** Import an exported record under THIS host's own host ID, and make it active. */
-  importAccount(payload: unknown): PublicAccount {
-    const bad = (why: string): never => { throw new ChatGptAuthError(`That is not a Cascade ChatGPT account export (${why}).`, 'invalid_response'); };
-    const p = payload as { format?: unknown; account?: Record<string, unknown> } | null;
-    if (!p || p.format !== EXPORT_FORMAT || !p.account || typeof p.account !== 'object') return bad('wrong format');
-    const a = p.account;
-    const str = (k: string): string => (typeof a[k] === 'string' ? (a[k] as string) : '');
-    const clientId = str('client_id');
-    const subject = str('subject');
-    if (!clientId || clientId === DYNAMIC_CLIENT_ID) return bad('no issued client ID');
-    if (!subject) return bad('no subject');
-    if (str('issuer') !== CHATGPT_ISSUER) return bad('unexpected issuer');
-    if (!str('refresh_token')) return bad('no refresh token');
-    if (!Array.isArray(a['scopes']) || !a['scopes'].every((x) => typeof x === 'string')) return bad('no scopes');
-    // The ID token, when present, must be this registration's: a record whose parts disagree is refused.
-    if (str('id_token')) {
-      const claims = unverifiedClaims(str('id_token'));
-      const aud = claims['aud'];
-      const audOk = Array.isArray(aud) ? aud.includes(clientId) : aud === clientId;
-      if (claims['sub'] !== subject || !audOk) return bad('its tokens do not belong to one registration');
-    }
-    const expiresIn = typeof a['expires_in'] === 'number' ? (a['expires_in'] as number) : 3600;
-    const hostId = this.hostId();
-    return updateStore(this.dir, (s) => {
-      const existing = findAccount(s, clientId);
-      if (existing && existing.subject !== subject) {
-        throw new ChatGptAuthError('A different account is already saved under that client ID, so nothing was imported.', 'invalid_response');
-      }
-      const record: ChatGptAccount = {
-        email: str('email'),
-        issuer: CHATGPT_ISSUER,
-        subject,
-        client_id: clientId,
-        // This host's own, never the exporter's.
-        ext_agent_host_id: hostId,
-        ...(str('id_token') ? { id_token: str('id_token') } : {}),
-        ...(str('access_token') ? { access_token: str('access_token') } : {}),
-        refresh_token: str('refresh_token'),
-        token_type: 'Bearer',
-        expires_in: expiresIn,
-        scopes: a['scopes'] as string[],
-        saved_at: str('saved_at') || new Date(this.now()).toISOString(),
-        ...(str('earliest_refresh_at') ? { earliest_refresh_at: str('earliest_refresh_at') } : {}),
-      };
-      const i = s.accounts.findIndex((x) => x.client_id === clientId);
-      if (i >= 0) s.accounts[i] = record; else s.accounts.push(record);
-      s.active = clientId;
-      return toPublic(s, record);
-    });
-  }
 }
 
 let shared: ChatGptAuth | undefined;

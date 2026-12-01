@@ -51,3 +51,17 @@ describe('ModelProfiler — direct-inference fallback', () => {
     expect(store.saveModelProfile).toHaveBeenCalledWith('gpt-4o', 'openai', ['analysis']);
   });
 });
+
+describe('ModelProfiler — never a background call on the ChatGPT plan', () => {
+  it('skips the direct query when the worker tier is the ChatGPT plan, and still records the model', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
+    const plan = makeModel({ id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'chatgpt' });
+    const router = makeRouter(plan, { content: '{"specializations":["analysis"]}', usage: {}, finishReason: 'stop' });
+    const store = makeStore();
+
+    await new ModelProfiler(store, router).profileAll([plan]);
+
+    expect(router.generate).not.toHaveBeenCalled();
+    expect(store.saveModelProfile).toHaveBeenCalledWith('gpt-6-luna', 'chatgpt', []);
+  });
+});

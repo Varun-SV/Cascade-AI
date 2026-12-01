@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, ChevronRight, FolderOpen } from 'lucide-react';
 import { useAppDispatch, setOnboardingDone, setWorkspacePath } from '../store/index.js';
+import { ChatGptPrivacyNote } from '../components/ChatGptPlan.js';
 
 type Step = 'welcome' | 'provider' | 'apikey' | 'workspace' | 'done';
 
@@ -380,6 +381,7 @@ export function OnboardingView({ notice, initialWorkspace }: { notice?: string; 
             <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
               Complete eligible AI requests with usage included in your ChatGPT plan. Your browser opens to approve it; no API key is needed.
             </p>
+            {!signedInWithChatGpt && <ChatGptPrivacyNote />}
             {signedInWithChatGpt && <div style={{ fontSize: 12.5, color: 'var(--success)' }}>Signed in as {chatgptDone}.</div>}
             {chatgptNote && <div role="alert" style={{ fontSize: 12, color: 'var(--danger, #e5484d)' }}>{chatgptNote}</div>}
             <div style={{ display: 'flex', gap: 8 }}>

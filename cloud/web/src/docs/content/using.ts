@@ -44,7 +44,7 @@ export const USING: DocPage[] = [
       ),
       warn('Lose the passphrase and the synced blob cannot be recovered. There is no reset. Push again from a device that still has your keys, with a new passphrase.', 'No recovery'),
       h2('ChatGPT plan'),
-      p('If you have a paid ChatGPT plan, the CLI and the desktop app can use it for eligible requests instead of an API key, through OpenAI\'s official **Sign in with ChatGPT**. Usage comes out of your plan, so Cascade shows these calls as $0 (tokens are still counted). It does not give Cascade access to your ChatGPT conversations.'),
+      p('If you have a paid ChatGPT plan, the CLI and the desktop app can use it for eligible requests instead of an API key, through OpenAI\'s **Sign in with ChatGPT**. Usage comes out of your plan, so Cascade shows these calls as $0 (tokens are still counted). It does not give Cascade access to your ChatGPT conversations.'),
       ul(
         '**Who can use it:** paid ChatGPT plans. On Plus, the five-hour usage limit is shared with every other app you use your plan in; Pro has no five-hour limit. Free plans, and workspaces whose policy forbids it, are not eligible.',
         '**CLI:** `cascade chatgpt signin` (**Continue with ChatGPT**), or the same action in `/settings` and the setup wizard. Then pick a `chatgpt:<model>` for a tier, or leave tiers on Auto. See [CLI commands](/docs/cli-commands).',

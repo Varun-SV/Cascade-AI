@@ -53,7 +53,7 @@ cascade -p "<prompt>"        # the same, as an option`),
         ['`cascade chatgpt signout`', 'Revokes the ChatGPT session and clears its tokens on this machine. Says so if ChatGPT could not confirm the revocation. `--account` picks one.'],
         ['`cascade chatgpt status`', 'The active account, whether plan usage is enabled, when the access token expires, and the Manage usage link.'],
         ['`cascade chatgpt accounts [use <account>]`', 'List your ChatGPT accounts, or switch the active one.'],
-        ['`cascade chatgpt export` / `import <file>`', 'For a machine with no browser (a remote VM): sign in where there is one, then move the protected record, for example `cascade chatgpt export --stdout | ssh host \'cascade chatgpt import -\'`. The file holds credentials: use a secure channel. The importing machine keeps its own host ID and renews the sign-in from then on.'],
+        ['A machine with no browser', 'Sign in on that machine: connect with `ssh -L 1455:127.0.0.1:1455 <host>`, run `cascade chatgpt signin` there, and open the printed link in your own browser. A sign-in is never copied between machines (the Sign in with ChatGPT terms do not allow it).'],
       ),
       h2('Cascade Cloud account'),
       table(

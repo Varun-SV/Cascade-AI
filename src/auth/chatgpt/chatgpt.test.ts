@@ -628,30 +628,12 @@ describe('sign-out', () => {
   });
 });
 
-// ── Export / import ──
+// ── No moving tokens between machines (Sign in with ChatGPT Terms, 3.1) ──
 
-describe('moving an account to a machine with no browser', () => {
-  it('imports under the importing host\'s own host ID', async () => {
-    updateStore(dir, (s) => {
-      s.accounts.push({
-        email: 'ana@example.com', issuer: ISSUER, subject: 'sub-1', client_id: CLIENT, ext_agent_host_id: 'urn:uuid:laptop',
-        access_token: 'at', refresh_token: 'rt', token_type: 'Bearer', expires_in: 3600, scopes: ALL_SCOPES.split(' '), saved_at: new Date().toISOString(),
-      });
-      s.active = CLIENT;
-    });
-    const exported = auth(fake()).exportAccount();
-    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-chatgpt-vm-'));
-    try {
-      const vm = new ChatGptAuth({ dir: dir2, fetch: fake().fetch });
-      const vmHost = vm.hostId();
-      const pub = vm.importAccount(JSON.parse(JSON.stringify(exported)));
-      expect(pub).toMatchObject({ id: CLIENT, active: true, signedIn: true });
-      const rec = readStore(dir2).accounts[0]!;
-      expect(rec.ext_agent_host_id).toBe(vmHost);
-      expect(rec.ext_agent_host_id).not.toBe('urn:uuid:laptop');
-      expect(rec.refresh_token).toBe('rt');
-      expect(() => vm.importAccount({ format: 'nope' })).toThrow(/not a Cascade ChatGPT account export/);
-      expect(() => vm.importAccount({ ...exported, account: { ...exported.account, client_id: 'dynamic_agent_client' } })).toThrow(/client ID/);
-    } finally { fs.rmSync(dir2, { recursive: true, force: true }); }
+describe('a sign-in stays on the machine that made it', () => {
+  it('offers no way to export or import its tokens', () => {
+    const a = auth(fake()) as unknown as Record<string, unknown>;
+    expect(a['exportAccount']).toBeUndefined();
+    expect(a['importAccount']).toBeUndefined();
   });
 });

@@ -9,11 +9,10 @@
 import fs from 'node:fs';
 import chalk from 'chalk';
 import {
-  ChatGptAuth, chatGptAuth, openSystemBrowser, MANAGE_USAGE_URL, WELCOME_CLI, PLAN_USAGE_SCOPE,
+  ChatGptAuth, chatGptAuth, openSystemBrowser, MANAGE_USAGE_URL, WELCOME_CLI, PRIVACY_NOTICE,
   type ChatGptStatus, type PublicAccount, type SignInResult,
 } from '../../auth/chatgpt/index.js';
 import { ChatGptAuthError } from '../../auth/chatgpt/errors.js';
-import { writeAtomic } from '../../auth/chatgpt/store.js';
 
 /** What a person typed to pick an account: its number, client ID (or tail), email or label. */
 export function resolveAccount(accounts: PublicAccount[], ref: string): PublicAccount | undefined {
@@ -75,9 +74,10 @@ export async function signInChatGpt(
       ...(opts.forceConsent ? { forceConsent: true } : {}),
       openUrl: (url) => openSystemBrowser(url),
       onAuthUrl: (info) => {
+        show(PRIVACY_NOTICE);
         show('Opening your browser to continue with ChatGPT. Cascade waits here until you finish there.');
         // A URL that carries an ID-token hint is never printed; one that does not may be, for a machine with no browser.
-        if (info.printable) show(`If it does not open, visit:\n  ${info.url}\nThat address reaches this computer only (${info.redirectUri}); on a remote machine use: cascade chatgpt import`);
+        if (info.printable) show(`If it does not open, visit:\n  ${info.url}\n${remoteSignInTip(info.redirectUri)}`);
       },
     });
     if (!result.planUsageEnabled) {
@@ -167,48 +167,25 @@ export function chatgptAccountsCommand(action?: string, ref?: string): void {
   console.log(chalk.dim('\n  Switch: cascade chatgpt accounts use <number|email>   Add: cascade chatgpt signin --new\n'));
 }
 
-const EXPORT_WARNING = [
-  'This file holds your ChatGPT sign-in credentials (including a refresh token).',
-  'Anyone with it can use your ChatGPT plan until you sign out or disconnect Cascade in ChatGPT settings.',
-  'Move it only over a secure channel such as SSH, then delete it. The machine that imports it',
-  'keeps its own host ID and owns later refreshes; stop using this account here once it is moved.',
-].join('\n');
-
-/** For a machine with no browser: sign in where there is one, then move the protected record. */
-export function chatgptExportCommand(opts: { account?: string; out?: string; stdout?: boolean }): void {
-  const auth = chatGptAuth();
-  try {
-    let id: string | undefined;
-    if (opts.account) {
-      id = resolveAccount(auth.status().accounts, opts.account)?.id;
-      if (!id) throw new Error(`No ChatGPT account matches "${opts.account}".`);
-    }
-    const body = JSON.stringify(auth.exportAccount(id), null, 2);
-    console.error(chalk.yellow(`\n  Warning\n${EXPORT_WARNING.split('\n').map((l) => `  ${l}`).join('\n')}\n`));
-    if (opts.stdout) { process.stdout.write(`${body}\n`); return; }
-    const file = opts.out ?? 'cascade-chatgpt-account.json';
-    if (fs.existsSync(file)) throw new Error(`${file} already exists. Choose another with --out.`);
-    // Owner-only from the first byte.
-    writeAtomic(file, body);
-    console.log(chalk.green(`  ✓ Wrote ${file} (owner-only).`));
-    console.log(chalk.dim(`  On the other machine: scp ${file} host:  then  cascade chatgpt import ${file}\n  Or in one step:        cascade chatgpt export --stdout | ssh host 'cascade chatgpt import -'\n`));
-  } catch (err) {
-    console.log(chalk.red(`\n  ${err instanceof Error ? err.message : String(err)}\n`));
-    process.exitCode = 1;
-  }
+/**
+ * A machine with no browser (a server over SSH) signs in itself: its sign-in link opens in the
+ * user's own browser, and the browser's redirect to this machine's loopback port reaches it
+ * through an SSH tunnel. The tokens are created where they are used; none is ever copied
+ * from another machine, which the Sign in with ChatGPT Terms forbid ("transferring …
+ * Authentication Tokens").
+ */
+export function remoteSignInTip(redirectUri: string): string {
+  let port = '1455';
+  try { port = new URL(redirectUri).port || port; } catch { /* keep the default */ }
+  return `That address reaches this computer only (${redirectUri}). On a remote machine, connect with `
+    + `ssh -L ${port}:127.0.0.1:${port} <host>, run cascade chatgpt signin there, and open the link above in your own browser.`;
 }
 
-export function chatgptImportCommand(file: string): void {
-  try {
-    const raw = file === '-' ? fs.readFileSync(0, 'utf-8') : fs.readFileSync(file, 'utf-8');
-    const a = chatGptAuth().importAccount(JSON.parse(raw));
-    console.error(chalk.yellow(`\n  ${EXPORT_WARNING.split('\n')[0]} Delete ${file === '-' ? 'any copy you made' : file} now.`));
-    console.log(chalk.green(`\n  ✓ Imported ${a.label} under this machine's own host ID. This machine now renews the sign-in.`));
-    console.log(chalk.dim(`  Plan usage: ${a.planUsageEnabled ? 'enabled' : `not enabled (the sign-in lacks ${PLAN_USAGE_SCOPE})`}\n`));
-  } catch (err) {
-    console.log(chalk.red(`\n  Could not import: ${err instanceof Error ? err.message : String(err)}\n`));
-    process.exitCode = 1;
-  }
+/** `export` and `import` are gone: say what to do instead, rather than "unknown command". */
+export function chatgptMovedCommand(): void {
+  console.log(chalk.yellow('\n  Moving a ChatGPT sign-in between machines is no longer supported: the Sign in with ChatGPT terms do not allow copying its tokens.'));
+  console.log(chalk.dim('  Sign in on the other machine instead: cascade chatgpt signin. With no browser there, connect with\n  ssh -L 1455:127.0.0.1:1455 <host> and open the printed link in your own browser.\n'));
+  process.exitCode = 1;
 }
 
 /**
