@@ -104,8 +104,15 @@ export function stopsCascade(command: string, pids: number[] = [process.pid, pro
   return pidRe.test(c);
 }
 
-/** The default blocklist's entries (config schema): commands, matched as commands. */
-const BUILTIN_COMMAND_ENTRIES = new Set(['rm -rf', 'sudo rm', 'format', 'mkfs']);
+/**
+ * Built-in entries whose word is common in ordinary text and code, matched only
+ * where a command starts. `format` (the disk command) as a substring refused a
+ * Python script using str.format and any command mentioning a table's format.
+ * The other built-ins (rm -rf, sudo rm, mkfs) stay substring matches: rarely
+ * innocent in a command, and every form of them (rm -rfv, 2>/dev/null rm -rf,
+ * /bin/rm -rf, …) is caught.
+ */
+const BUILTIN_COMMAND_ENTRIES = new Set(['format']);
 
 /** Programs that run the command after them (with their own options first). */
 const WRAPPERS = new Set(['sudo', 'doas', 'env', 'exec', 'xargs', 'nohup', 'time', 'command', 'nice', 'ionice', 'stdbuf', 'timeout', 'builtin']);
@@ -161,7 +168,8 @@ export function blocklistHit(command: string, entry: string): boolean {
       const w = words[k]!;
       const optionValue = wrapped && valueNext && !w.startsWith('-');
       valueNext = false;
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || KEYWORDS.has(w)) continue;
+      // Assignments, keywords and redirections (2>/dev/null, >out) come before a program.
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || KEYWORDS.has(w) || /^\d*[<>]/.test(w)) continue;
       if (WRAPPERS.has(base(w))) { wrapped = true; continue; }
       if (wrapped && w.startsWith('-')) { valueNext = VALUE_OPTIONS.has(w); continue; }
       if (wrapped && (/^\d+(?:\.\d+)?[smhd]?$/.test(w) || optionValue)) continue;

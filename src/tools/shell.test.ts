@@ -171,3 +171,15 @@ describe('the blocklist check takes linear time (Codex on #403: a crafted comman
     expect(Date.now() - t0).toBeLessThan(500);
   });
 });
+
+describe('rm -rf stays a substring match: every form of it is blocked (Codex on #403)', () => {
+  it('blocks combined flags and a leading redirection; format is blocked after one too', async () => {
+    const { ShellTool } = await import('./shell.js');
+    const tool = new ShellTool([], ['rm -rf', 'sudo rm', 'format', 'mkfs']);
+    const run = (command: string) => tool.execute({ command }, { tierId: 't', sessionId: 's', requireApproval: false } as never);
+    await expect(run('rm -rfv build')).rejects.toThrow(/blocklist/i);
+    await expect(run('2>/dev/null rm -rf build')).rejects.toThrow(/blocklist/i);
+    await expect(run('2>/dev/null format C:')).rejects.toThrow(/blocklist/i);
+    await expect(run('echo "{} rows".format')).resolves.toBeDefined();
+  });
+});
