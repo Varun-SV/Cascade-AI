@@ -311,6 +311,25 @@ const ARTIFACT_FILE_RE =
   /\b[\w./-]+\.(pdf|md|html|txt|json|csv|py|js|ts|tsx|jsx|docx?|pptx?|xlsx?|png|jpg|jpeg|svg|gif)\b/i;
 
 /**
+ * Products whose names read as file names ("Node.js", "Vue.js"). In prose they
+ * are never a file to create: a task asking for the latest Node.js release
+ * made the check demand a file named "Node.js", and the worker rewrote its
+ * note four times chasing it, then failed the run.
+ */
+const PRODUCT_JS_NAMES = new Set([
+  'node', 'vue', 'next', 'nuxt', 'three', 'd3', 'chart', 'express', 'react', 'angular', 'ember',
+  'backbone', 'socket', 'solid', 'svelte', 'alpine', 'p5', 'moment', 'lodash', 'nest', 'koa',
+  'fastify', 'electron', 'pixi', 'babylon', 'leaflet', 'paper', 'fabric', 'konva', 'matter',
+  'tone', 'video', 'hls', 'pdf', 'marked', 'handlebars', 'mustache', 'gatsby', 'preact', 'mithril',
+]);
+
+/** Whether a prose match is a product's name, not a file: "Node.js", not "src/node.js" or "App.js". */
+export function isProductName(match: string): boolean {
+  const m = /^([A-Za-z0-9]+)\.js$/.exec(match.trim());
+  return !!m && PRODUCT_JS_NAMES.has(m[1]!.toLowerCase()) && (/^[A-Z]/.test(match.trim()) || /^d3\./i.test(match.trim()));
+}
+
+/**
  * Whether a worker should be *required* to produce a verified file artifact.
  *
  * The task text may describe a file deliverable, but requiring one is only sane
@@ -329,7 +348,9 @@ export function shouldRequireArtifact(
   // An explicit spec slice is authoritative — no regex guessing needed.
   if (assignment?.files?.length) return true;
   const haystack = `${assignment?.description ?? ''}\n${assignment?.expectedOutput ?? ''}`;
-  return ARTIFACT_FILE_RE.test(haystack)
+  // A product's name ("What's new in Node.js?") asks for no file.
+  const named = (haystack.match(new RegExp(ARTIFACT_FILE_RE.source, 'gi')) ?? []).filter((m) => !isProductName(m));
+  return named.length > 0
     || /save (?:a|the)? file|create (?:a|the)? file|write (?:a|the)? file/i.test(haystack);
 }
 
@@ -418,6 +439,17 @@ const READS_SEEN = new Set([
   'image_analyze', 'pdf_create', 'generate_document', 'transcribe_audio',
   'web_search', 'web_fetch', 'peer_message',
 ]);
+
+/** Whether `dir` or a folder above it holds a git repository (`.git`, a folder or a worktree's file). */
+export function insideGitRepo(dir: string): boolean {
+  let at = path.resolve(dir);
+  for (;;) {
+    if (existsSync(path.join(at, '.git'))) return true;
+    const up = path.dirname(at);
+    if (up === at) return false;
+    at = up;
+  }
+}
 
 export class T3Worker extends BaseTier {
   /** The tool calls of the last correction round, so a check after it can see what it did. */
@@ -1977,12 +2009,16 @@ export class T3Worker extends BaseTier {
 
   private extractArtifactPaths(assignment: T2ToT3Assignment): string[] {
     // Spec-declared files verify deterministically; regex over the prose is
-    // the fallback for plans that didn't declare them.
+    // the fallback for plans that didn't declare them — only then. Merged
+    // with them, it made deliverables of every file name the prose mentions:
+    // "stores items in todo.json" (made when the app runs, not by the worker)
+    // stalled a finished subtask, and "Node.js" was demanded as a file.
     const declared = (assignment.files ?? []).map((f) => f.trim()).filter((f) => f.includes('.'));
+    if (declared.length) return [...new Set(declared)];
     const haystack = `${assignment.description}
 ${assignment.expectedOutput}`;
     const matches = haystack.match(new RegExp(ARTIFACT_FILE_RE.source, 'gi')) ?? [];
-    return [...new Set([...declared, ...matches.map((m) => m.trim())])];
+    return [...new Set(matches.map((m) => m.trim()).filter((m) => !isProductName(m)))];
   }
 
   /**
@@ -2458,7 +2494,12 @@ Correct the issues and provide an improved version that addresses all failures. 
 
   private buildSystemPrompt(assignment: T2ToT3Assignment): string {
     const available = new Set(this.toolRegistry.getToolDefinitions().map((t) => t.name));
-    return `${buildWorkerRules((name) => available.has(name))}
+    // Said up front: workers checked `git status` in folders with no repository,
+    // a failed call on nearly every coding run.
+    const noRepo = (available.has('git') || available.has('shell')) && !this.filesAreRemote() && !insideGitRepo(this.artifactRoot())
+      ? '\n- The workspace is not a git repository: do not run git commands there (status, diff, log); there is no history to read.'
+      : '';
+    return `${buildWorkerRules((name) => available.has(name))}${noRepo}
 
 Your subtask:
 - Title: ${assignment.subtaskTitle}
