@@ -12,7 +12,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { PassThrough } from 'node:stream';
 import type { AddressInfo } from 'node:net';
-import { chromiumProxyConfig, proxyFetch, resolveProxy, setProxySettings } from './proxy.js';
+import { chromiumProxyConfig, getProxySettings, normalizeProxySettings, proxyFetch, resolveProxy, setProxySettings, upstreamProxyFor } from './proxy.js';
 import { startEgressProxy } from '../browser/relay/egress-proxy.js';
 
 const open: Array<{ close(): Promise<void> }> = [];
@@ -143,5 +143,50 @@ describe('runCascade applies the merged config\'s proxy', () => {
     vi.doUnmock('../config/index.js');
     vi.doUnmock('../core/cascade.js');
     vi.resetModules();
+  });
+});
+
+describe('the egress proxy decides the user\'s proxy on the name and port the browser asked for', () => {
+  it('honours a hostname exclusion and a port-qualified one, and still dials the checked address', async () => {
+    // A user proxy nobody listens on: a connection attempted through it fails.
+    setProxySettings({ url: 'http://127.0.0.1:9', noProxy: 'internal.example.invalid, odd.example.invalid:8443' });
+    const dialled: string[] = [];
+    const egress = await startEgressProxy({
+      consent: { origins: new Set(), privateOrigins: new Set() } as never,
+      network: {
+        resolve: async () => ['93.184.216.34'],
+        dial: async (address, port, host) => { dialled.push(`${host}->${address}:${port}`); return new PassThrough() as unknown as net.Socket; },
+      },
+      upstream: upstreamProxyFor,
+    });
+    open.push(egress);
+    egress.open();
+    const connect = (target: string): Promise<string> => new Promise((resolve) => {
+      const s = net.connect(egress.port, '127.0.0.1', () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
+      let buf = '';
+      s.on('data', (d) => { buf += d.toString(); if (buf.includes('\r\n\r\n')) { s.destroy(); resolve(buf); } });
+      s.on('close', () => resolve(buf));
+      s.on('error', () => resolve(buf));
+    });
+    expect(await connect('internal.example.invalid:443')).toContain('200');
+    expect(await connect('odd.example.invalid:8443')).toContain('200');
+    expect(dialled).toEqual(['internal.example.invalid->93.184.216.34:443', 'odd.example.invalid->93.184.216.34:8443']);
+    // Another port of the same name, and an unlisted name, are sent through the user's proxy (which is down here).
+    expect(await connect('odd.example.invalid:443')).not.toContain('200');
+    expect(await connect('other.example.invalid:443')).not.toContain('200');
+    expect(dialled).toHaveLength(2);
+  });
+});
+
+describe('a proxy password is kept exactly as entered', () => {
+  it('does not trim the Basic auth, the stored setting or a settings round trip', () => {
+    const basic = (u: string, p: string) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`;
+    expect(resolveProxy('https://x.example/', {}, { url: 'http://p:1', username: 'ann', password: ' pw ' })?.authorization).toBe(basic('ann', ' pw '));
+    setProxySettings({ url: 'http://p:1', username: ' ann ', password: ' pw ' });
+    expect(getProxySettings()).toEqual({ url: 'http://p:1', username: 'ann', password: ' pw ' });
+    expect(normalizeProxySettings({ url: 'http://p:1', username: 'ann', password: ' pw ' }).password).toBe(' pw ');
+    // Spaces alone are still a password; an empty string is none.
+    expect(normalizeProxySettings({ url: 'http://p:1', password: '   ' }).password).toBe('   ');
+    expect(normalizeProxySettings({ url: 'http://p:1', password: '' }).password).toBeUndefined();
   });
 });

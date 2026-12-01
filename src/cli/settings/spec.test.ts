@@ -128,3 +128,15 @@ describe('proxy settings', () => {
     expect(c.proxy?.password).toBeUndefined();
   });
 });
+
+describe('proxy settings typed on the command line', () => {
+  it('keeps the password of a pasted address out of the echoed line', () => {
+    const line = redactSecrets('/settings proxy http://ann:pw@proxy.corp:3128');
+    expect(line).not.toContain('pw@');
+    expect(line).toBe('/settings proxy http://ann:••••@proxy.corp:3128');
+    expect(redactSecrets('/settings proxy http://ann:p@ss:w@proxy.corp:3128')).toBe('/settings proxy http://ann:••••@proxy.corp:3128');
+    // An address with no login is left as typed.
+    expect(redactSecrets('/settings proxy http://proxy.corp:3128')).toBe('/settings proxy http://proxy.corp:3128');
+    expect(redactSecrets('/settings noProxy internal.corp')).toBe('/settings noProxy internal.corp');
+  });
+});

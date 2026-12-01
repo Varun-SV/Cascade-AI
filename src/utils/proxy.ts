@@ -63,7 +63,8 @@ let settings: ProxySettings | undefined;
 export function setProxySettings(next: ProxySettings | undefined): void {
   const clean: ProxySettings = {};
   for (const key of ['url', 'username', 'password', 'noProxy'] as const) {
-    const v = next?.[key]?.trim();
+    // A password is kept exactly as entered: leading or trailing spaces can be part of it.
+    const v = key === 'password' ? next?.[key] : next?.[key]?.trim();
     if (v) clean[key] = v;
   }
   settings = Object.keys(clean).length ? clean : undefined;
@@ -377,12 +378,14 @@ export function chromiumProxyConfig(env: NodeJS.ProcessEnv = process.env, config
 }
 
 /**
- * The user's proxy for dialling a checked ADDRESS (the desktop's egress proxy
- * has only the address by then, not the name). The no-proxy list is matched
- * against it, so IP and CIDR entries work and name entries cannot.
+ * The user's proxy for a connection the desktop's egress proxy is about to open to
+ * `host:port`: the ORIGINAL name and port the browser asked for, so a no-proxy entry
+ * for a name (or for a name with a port) is honoured, though the connection itself
+ * is made to the address that was checked.
  */
-export function upstreamProxyFor(address: string): ResolvedProxy | undefined {
-  return resolveProxy(`https://${net.isIPv6(address) ? `[${address}]` : address}`);
+export function upstreamProxyFor(host: string, port: number): ResolvedProxy | undefined {
+  const bare = host.replace(/^\[|\]$/g, '');
+  return resolveProxy(`https://${net.isIPv6(bare) ? `[${bare}]` : bare}:${port}`);
 }
 
 /**
@@ -451,7 +454,7 @@ export function connectViaProxy(proxy: ResolvedProxy, host: string, port: number
 export function normalizeProxySettings(p: ProxySettings | undefined): ProxySettings {
   const out: ProxySettings = {};
   for (const key of ['url', 'username', 'password', 'noProxy'] as const) {
-    const v = p?.[key]?.trim();
+    const v = key === 'password' ? p?.[key] : p?.[key]?.trim();
     if (v) out[key] = v;
   }
   const parsed = out.url ? parseProxyUrl(out.url) : null;

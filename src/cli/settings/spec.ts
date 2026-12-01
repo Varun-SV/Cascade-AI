@@ -193,7 +193,10 @@ export function redactSecrets(line: string): string {
   const m = /^(\/settings\s+)(\S+)(\s+[\s\S]*)?$/i.exec(line.trim());
   if (!m) return line;
   const [, head, name, rest] = m;
-  const masked = (words: string) => words.replace(/\S+/g, (w) => (LOOKS_LIKE_KEY.test(w) ? '••••' : w));
+  // Also the password in an address's `user:password@`: `/settings proxy http://ann:pw@host` is a
+  // secret on a setting that is not one, and the line goes to the transcript, the model and /export.
+  const userinfo = (w: string) => w.replace(/^([a-z][a-z0-9+.-]*:\/\/[^\s/@:]*):[^\s/]*@/i, '$1:••••@');
+  const masked = (words: string) => words.replace(/\S+/g, (w) => (LOOKS_LIKE_KEY.test(w) ? '••••' : userinfo(w)));
   if (LOOKS_LIKE_KEY.test(name!)) return `${head}•••• ${rest ? masked(rest).trim() : ''}`.trim();
   if (!rest?.trim()) return line.trim();
   return findSetting(name!)?.kind === 'secret' ? `${head}${name} ••••` : `${head}${name} ${masked(rest).trim()}`;
