@@ -13,6 +13,17 @@
 import type { ProviderConfig } from '../../types.js';
 import { classifyProviderError, describeProviderError } from '../router/provider-errors.js';
 import type { GenerationCapability } from './registry.js';
+import { findPricing } from '../router/pricing.js';
+
+/**
+ * Per-1M token rates for a GPT Image model, from its price row: prompt text, input images
+ * (the price row's notes; edits, not used here yet) and image output.
+ */
+function imageTokenRates(cap: GenerationCapability): { textIn: number; imageIn: number; out: number } | null {
+  const tier = findPricing(cap.modelId, cap.provider)?.entry.tiers?.[0];
+  if (!tier) return null;
+  return { textIn: tier.inputPer1m, imageIn: tier.imageInputPer1m ?? tier.inputPer1m, out: tier.outputPer1m };
+}
 
 export interface GeneratedAsset {
   /** Raw bytes of the asset. */
@@ -22,14 +33,56 @@ export interface GeneratedAsset {
   filename: string;
   modelId: string;
   provider: string;
-  /** Provider-side revision of the prompt, when it reports one (DALL·E does). */
+  /** Provider-side revision of the prompt, when it reports one. */
   revisedPrompt?: string;
+  /** What the call cost, when the provider reports usage it can be priced from. */
+  costUsd?: number;
+  /** The quality the image was asked for, when the provider takes one. */
+  quality?: string;
 }
 
 export interface ImageRequest {
   prompt: string;
-  /** e.g. "1024x1024". Passed through; the provider validates it. */
+  /** e.g. "1024x1024". GPT Image takes its own sizes; see `gptImageSize`. */
   size?: string;
+  /** GPT Image quality: low, medium, high, xhigh, max, or auto (the default). */
+  quality?: ImageQuality;
+}
+
+export type ImageQuality = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
+
+/**
+ * A size GPT Image accepts. The tool's sizes were dall-e-3's (1792x1024, 1024x1792), which
+ * GPT Image refuses ("Supported sizes are 1024x1024, 1024x1536, 1536x1024, and auto"). The
+ * 2.5 and 2.6 models also take custom WxH: multiples of 16, sides at most 3840, ratio up to
+ * 3:1, 655,360 to 8,294,400 pixels. Anything else goes to the standard size nearest its shape.
+ * https://developers.openai.com/api/docs/guides/image-generation
+ */
+export function gptImageSize(size: string | undefined): string {
+  if (!size || size === 'auto') return size ?? 'auto';
+  const m = size.match(/^(\d+)\s*[x×]\s*(\d+)$/i);
+  if (!m) return 'auto';
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  if (!w || !h) return 'auto';
+  const px = w * h;
+  const ratio = Math.max(w, h) / Math.min(w, h);
+  if (w % 16 === 0 && h % 16 === 0 && w <= 3840 && h <= 3840 && ratio <= 3 && px >= 655_360 && px <= 8_294_400) return `${w}x${h}`;
+  if (w > h * 1.15) return '1536x1024';
+  if (h > w * 1.15) return '1024x1536';
+  return '1024x1024';
+}
+
+/** What one GPT Image call cost, from the usage it reports and the model's token rates. */
+export function gptImageCostUsd(
+  usage: { input_tokens_details?: { text_tokens?: number; image_tokens?: number }; input_tokens?: number; output_tokens?: number } | undefined,
+  rates: { textIn: number; imageIn: number; out: number } | null,
+): number | undefined {
+  if (!usage || !rates) return undefined;
+  const text = usage.input_tokens_details?.text_tokens ?? usage.input_tokens ?? 0;
+  const image = usage.input_tokens_details?.image_tokens ?? 0;
+  const out = usage.output_tokens ?? 0;
+  return (text * rates.textIn + image * rates.imageIn + out * rates.out) / 1_000_000;
 }
 
 export interface SpeechRequest {
@@ -165,27 +218,38 @@ export async function generateImage(
   return callProvider(async () => {
     if (cap.api === 'openai-images') {
       const url = `${baseUrlFor(cfg, 'https://api.openai.com/v1')}/images/generations`;
+      // GPT Image always answers with base64 (b64_json), and refuses `response_format`
+      // ("Unknown parameter"), which is what broke every OpenAI image call. Quality is sent
+      // explicitly: left out, it is "auto", which the caller may well want, but then it is
+      // the caller's choice and not an accident.
+      const quality = req.quality ?? 'auto';
       const res = await postJson(url, {
         model: cap.modelId,
         prompt: req.prompt,
-        size: req.size ?? '1024x1024',
+        size: gptImageSize(req.size),
+        quality,
         n: 1,
-        // b64 rather than a URL: see the file header — provider URLs expire.
-        response_format: 'b64_json',
       }, { Authorization: `Bearer ${cfg.apiKey ?? ''}` }, signal);
 
       const body = await res.json() as {
         data?: Array<{ b64_json?: string; revised_prompt?: string }>;
+        output_format?: string;
+        quality?: string;
+        usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { text_tokens?: number; image_tokens?: number } };
       };
       const first = body.data?.[0];
       if (!first?.b64_json) throw new Error('Image response contained no image data.');
+      const format = body.output_format === 'jpeg' || body.output_format === 'webp' ? body.output_format : 'png';
+      const costUsd = gptImageCostUsd(body.usage, imageTokenRates(cap));
       return {
         data: Buffer.from(first.b64_json, 'base64'),
-        mimeType: 'image/png',
-        filename: stamp('png'),
+        mimeType: `image/${format}`,
+        filename: stamp(format === 'jpeg' ? 'jpg' : format),
         modelId: cap.modelId,
         provider: cap.provider,
+        quality: body.quality ?? quality,
         ...(first.revised_prompt ? { revisedPrompt: first.revised_prompt } : {}),
+        ...(costUsd !== undefined ? { costUsd } : {}),
       };
     }
 

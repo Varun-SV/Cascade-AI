@@ -24,6 +24,23 @@
 
 import type { ProviderType } from '../../types.js';
 import { findPricing, tokenRatesPer1k } from '../router/pricing.js';
+import benchmarkData from '../router/benchmark-data.json' with { type: 'json' };
+
+/** The image leaderboard behind `arenaId` scores (see scripts/benchmarks/sources). */
+const IMAGE_BOARD = 'Arena text-to-image leaderboard';
+const IMAGE_SCORES = ((benchmarkData as { modalities?: Record<string, Record<string, number>> }).modalities?.['image-generation']) ?? {};
+
+/**
+ * A capability's quality and why: its own prior, or its leaderboard score (a percentile
+ * within that board's models, so it says nothing about any other modality).
+ */
+export function qualityOf(c: GenerationCapability): { quality: number; basis: string } | null {
+  if (c.quality !== undefined) return { quality: c.quality, basis: c.qualityBasis ?? 'curated prior' };
+  const score = c.arenaId ? IMAGE_SCORES[c.arenaId] : undefined;
+  if (score === undefined) return null;
+  const where = `${score}th percentile on the ${IMAGE_BOARD}`;
+  return { quality: score, basis: c.arenaBasis ? `${where} (${c.arenaBasis})` : where };
+}
 
 /** Modalities a capability can produce. Chat lives in the tier router, not here. */
 export type GenerationModality = 'image' | 'video' | 'speech' | 'transcription';
@@ -54,6 +71,16 @@ export interface GenerationCapability {
   qualityBasis?: string;
   /** Set when Cascade knows the model exists but cannot yet call it. */
   unsupported?: string;
+  /**
+   * The model's id on the image leaderboard (benchmark-data.json `modalities`), when it has
+   * one there. Its quality is then read from that score, so it moves with each refresh
+   * instead of being a number typed in here.
+   */
+  arenaId?: string;
+  /** Why `arenaId` names another model's score (a successor not on the board yet). */
+  arenaBasis?: string;
+  /** The vendor's faster variant: preferred for a draft. */
+  fast?: boolean;
 }
 
 /**
@@ -67,8 +94,29 @@ export interface GenerationCapability {
  */
 const CAPABILITIES: readonly GenerationCapability[] = [
   // ── Image ──
+  // GPT Image. dall-e-3 was retired on 2026-05-12 ("The model 'dall-e-3' does not exist"),
+  // gpt-image-1.5 and -1-mini on 2026-12-01, and gpt-image-2 shuts down on 2027-02-10, so
+  // these four are the OpenAI image models that can be called today. All four share one
+  // price (per token: see pricing-data.json). Sunburst is OpenAI's pick where precision
+  // matters most; Flare for fast everyday images, so a draft goes to Flare.
+  // https://developers.openai.com/api/docs/deprecations
+  // https://developers.openai.com/api/docs/guides/image-generation
+  //
+  // Listed newest first: on equal quality and price the earlier entry wins (the sort is
+  // stable), and 2.6 is the version OpenAI names as every older model's replacement.
   {
-    modality: 'image', provider: 'openai', modelId: 'dall-e-3', api: 'openai-images',
+    modality: 'image', provider: 'openai', modelId: 'gpt-image-2.6-sunburst', api: 'openai-images',
+    arenaId: 'gpt-image-2.5-sunburst', arenaBasis: 'not on the Arena yet; ranked as its predecessor gpt-image-2.5-sunburst, which it replaces at the same price',
+  },
+  {
+    modality: 'image', provider: 'openai', modelId: 'gpt-image-2.6-flare', api: 'openai-images', fast: true,
+    arenaId: 'gpt-image-2.5-flare', arenaBasis: 'not on the Arena yet; ranked as its predecessor gpt-image-2.5-flare, which it replaces at the same price',
+  },
+  {
+    modality: 'image', provider: 'openai', modelId: 'gpt-image-2.5-sunburst', api: 'openai-images', arenaId: 'gpt-image-2.5-sunburst',
+  },
+  {
+    modality: 'image', provider: 'openai', modelId: 'gpt-image-2.5-flare', api: 'openai-images', fast: true, arenaId: 'gpt-image-2.5-flare',
   },
   {
     // Was `imagen-4.0-generate-001` on `:predict`, which now 404s for new keys
@@ -128,7 +176,14 @@ export function capabilityCost(cap: GenerationCapability): CapabilityCost | null
     fallbackProviders: cap.provider === 'gemini' ? ['vertex'] : [],
   });
   const rate = match?.entry.rates?.[0];
-  if (!rate) return null;
+  if (!rate) {
+    // Token-priced (GPT Image): the cost of one image depends on its size and quality, so
+    // the rate is shown and the real cost is worked out from the response's usage.
+    const tokens = match ? tokenRatesPer1k(match.entry) : null;
+    if (!tokens) return null;
+    const per1m = (x: number) => `$${Number((x * 1000).toFixed(2))}`;
+    return { label: `${per1m(tokens.output)} per 1M image tokens out, ${per1m(tokens.input)} per 1M prompt tokens in`, amount: Number.POSITIVE_INFINITY, unit: 'per token' };
+  }
   const unitLabel: Record<string, string> = {
     per_image: 'per image',
     per_second: 'per second of video',
@@ -163,10 +218,11 @@ function explainChoice(
   isBest: boolean,
 ): string {
   const priced = cost ? ` ${cost.label}.` : '';
-  if (c.quality !== undefined) {
+  const q = qualityOf(c);
+  if (q) {
     return isBest
-      ? `${c.modelId} (${c.provider}) — ranked highest for ${modality}: ${c.qualityBasis}.${priced}`
-      : `${c.modelId} (${c.provider}) — ranked alternative for ${modality}: ${c.qualityBasis}.${priced}`;
+      ? `${c.modelId} (${c.provider}) — ranked highest for ${modality}: ${q.basis}.${priced}`
+      : `${c.modelId} (${c.provider}) — ranked alternative for ${modality}: ${q.basis}.${priced}`;
   }
   const noRanking =
     '. No published quality ranking is applied for this modality, so this is a cost choice, not a quality one.';
@@ -210,12 +266,12 @@ export class MultimodalRegistry {
    * account cannot draw". A caller holding the ordered alternatives can try the
    * next provider instead of aborting the whole run — see generate-media.ts.
    */
-  rank(modality: GenerationModality, opts: { preferModel?: string } = {}): SelectionResult[] {
+  rank(modality: GenerationModality, opts: { preferModel?: string; draft?: boolean } = {}): SelectionResult[] {
     const scored = this.usable(modality)
       .map((c) => ({ c, cost: capabilityCost(c) }))
       .sort((a, b) => {
-        const qa = a.c.quality ?? -1;
-        const qb = b.c.quality ?? -1;
+        const qa = qualityOf(a.c)?.quality ?? -1;
+        const qb = qualityOf(b.c)?.quality ?? -1;
         if (qa !== qb) return qb - qa;
         // Unpriced sorts last: same principle as the chat tiers — a missing
         // price is not a cheap one.
@@ -230,6 +286,20 @@ export class MultimodalRegistry {
       reason: explainChoice(c, cost, modality, i === 0),
     }));
 
+    // A draft wants speed over the last bit of quality: the best-ranked fast variant goes
+    // first, from the same provider as the top pick (so a fallback still crosses providers).
+    if (opts.draft && results[0]) {
+      const top = results[0].capability.provider;
+      const i = results.findIndex((r) => r.capability.fast === true && r.capability.provider === top);
+      if (i > 0) {
+        const fast = results[i]!;
+        const rest = results.filter((_, k) => k !== i);
+        const why = qualityOf(fast.capability)?.basis ?? 'unranked';
+        results.length = 0;
+        results.push({ ...fast, reason: `${fast.capability.modelId} (${fast.capability.provider}) — the faster variant, for a draft: ${why}.${fast.cost ? ` ${fast.cost.label}.` : ''}` }, ...rest);
+      }
+    }
+
     if (opts.preferModel) {
       const i = results.findIndex((r) => r.capability.modelId === opts.preferModel);
       if (i > -1) {
@@ -243,7 +313,7 @@ export class MultimodalRegistry {
   /**
    * Pick a model for a modality — the best usable one, or null if there is none.
    */
-  select(modality: GenerationModality, opts: { preferModel?: string } = {}): SelectionResult | null {
+  select(modality: GenerationModality, opts: { preferModel?: string; draft?: boolean } = {}): SelectionResult | null {
     return this.rank(modality, opts)[0] ?? null;
   }
 
@@ -345,8 +415,11 @@ function plannerPriceNote(modality: GenerationModality): string {
     .filter((c): c is CapabilityCost => c !== null);
   if (!costs.length) return '';
   const labels = new Set(costs.map((c) => c.label));
-  if (labels.size === 1) return ` Billed ${costs[0]!.label}.`;
+  if (labels.size === 1 && costs[0]!.unit !== 'per token') return ` Billed ${costs[0]!.label}.`;
   const units = new Set(costs.map((c) => c.unit));
+  // GPT Image is priced per token, so one image costs more at a bigger size or a higher
+  // quality; the planner still needs to hear that each image is a separate charge.
+  if (modality === 'image' && units.has('per token')) return ' Billed per image; the cost grows with size and quality.';
   return units.size === 1 ? ` Billed ${[...units][0]}.` : '';
 }
 
