@@ -410,6 +410,23 @@ describe('web_search with no keys', () => {
     expect((err as Error).message).toContain('web_fetch');
   });
 
+  it('still says search is working when a configured backend answered with nothing', async () => {
+    noKeys();
+    const { fetcher } = sources({
+      'html.duckduckgo.com': () => reply('', { status: 429 }),
+      'api.marginalia.nu': () => reply('', { status: 429 }),
+      'en.wikipedia.org': () => reply({ pages: [] }),
+    });
+    // SearXNG goes through the global fetch: it answers, with no results.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ results: [] }) }));
+    try {
+      const tool = new WebSearchTool({ searxngUrl: 'https://searx.example' }, { fetcher, state: new OpenWebState() });
+      const err = await tool.execute({ query: 'qqzz xxyy' }, {} as never).catch((e: Error) => e);
+      expect((err as Error).message).toContain('SearXNG: returned 0 results');
+      expect((err as Error).message).toContain('Web search is working');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('lists the merged results and the sources asked', async () => {
     noKeys();
     const { fetcher } = sources();

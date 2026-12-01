@@ -260,6 +260,8 @@ export class WebSearchTool extends BaseTool {
     // tag. Conflating the two used to escalate the whole worker on a
     // perfectly ordinary "no results for this narrow/misspelled query".
     let anyBackendReachable = false;
+    // A whole-web search that answered (with nothing): a configured backend, or a free general engine.
+    let generalAnswered = false;
 
     const done = async (found: WebSearchResult[], footer?: string): Promise<string> =>
       this.formatResults(query, found, footer, read ? await readTopResults(found, query, {
@@ -273,6 +275,7 @@ export class WebSearchTool extends BaseTool {
       try {
         results = await searchSearXNG(query, this.config.searxngUrl, maxResults, this.config.guardSearxngUrl);
         anyBackendReachable = true;
+        generalAnswered = true;
         if (results.length > 0) return done(results);
         errors.push('SearXNG: returned 0 results');
       } catch (err) {
@@ -285,6 +288,7 @@ export class WebSearchTool extends BaseTool {
       try {
         results = await searchBrave(query, this.config.braveApiKey, maxResults);
         anyBackendReachable = true;
+        generalAnswered = true;
         if (results.length > 0) return done(results);
         errors.push('Brave: returned 0 results');
       } catch (err) {
@@ -297,6 +301,7 @@ export class WebSearchTool extends BaseTool {
       try {
         results = await searchTavily(query, this.config.tavilyApiKey, maxResults);
         anyBackendReachable = true;
+        generalAnswered = true;
         if (results.length > 0) return done(results);
         errors.push('Tavily: returned 0 results');
       } catch (err) {
@@ -353,10 +358,10 @@ export class WebSearchTool extends BaseTool {
     // Search worked and found nothing: said so, with what to do next. A small
     // model told only "found nothing" took it for the tool being broken and
     // answered without doing the research.
-    // But only when a general web engine answered. When those refused or were limited and only a
+    // But only when a whole-web search answered (a configured backend, or a free general engine). When those refused or were limited and only a
     // narrow source (Wikipedia, Stack Overflow) said "nothing", "search is working" was untrue, and
     // the model kept searching the same way, every call failing.
-    const generalAnswered = open.sources.some((o) => GENERAL_ENGINES.has(o.engine) && (o.outcome === 'answered' || o.outcome === 'empty'));
+    if (open.sources.some((o) => GENERAL_ENGINES.has(o.engine) && (o.outcome === 'answered' || o.outcome === 'empty'))) generalAnswered = true;
     const advice = !anyBackendReachable ? ''
       : generalAnswered
         ? 'Web search is working: the sources answered but none had a match. Do not conclude that search is unavailable. '
