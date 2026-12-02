@@ -6,10 +6,10 @@ import { CascadeRouter } from './router/index.js';
 import { isNoReasoningRefusal, noteNoReasoningRefused, openaiReasoningEffort } from '../providers/thinking.js';
 import type { CascadeConfig, ModelInfo } from '../types.js';
 
-function routerWith(provider: Record<string, unknown>, idleMs: number): Promise<CascadeRouter> {
+function routerWith(provider: Record<string, unknown>, idleMs: number, callMs = 120_000): Promise<CascadeRouter> {
   const router = new CascadeRouter();
   (router as unknown as Record<string, unknown>)['detectAvailableProviders'] = vi.fn().mockResolvedValue(new Set());
-  return router.init({ providers: [], models: {}, tools: { allowedTools: [] }, cloudInferenceTimeoutMs: idleMs } as unknown as CascadeConfig).then(() => {
+  return router.init({ providers: [], models: {}, tools: { allowedTools: [] }, cloudStallTimeoutMs: idleMs, cloudInferenceTimeoutMs: callMs } as unknown as CascadeConfig).then(() => {
     const model = { id: 'fake-1', name: 'Fake', provider: 'anthropic', contextWindow: 128_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 1000, supportsStreaming: true, isLocal: false } as ModelInfo;
     const internals = router as unknown as { tierModels: Map<string, ModelInfo>; providers: Map<string, unknown> };
     internals.tierModels.set('T3', model);
@@ -31,11 +31,31 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
   });
 
-  it('a stream that goes quiet times out, and is not asked again without streaming', async () => {
+  it('a stream that goes quiet mid-answer times out, and is not asked again without streaming', async () => {
     const plain = vi.fn(async () => done);
-    const router = await routerWith({ generateStream: () => new Promise(() => {}), generate: plain }, 60);
+    const router = await routerWith({
+      generateStream: (_o: unknown, onChunk: (c: { text: string }) => void) => { onChunk({ text: 'par' }); return new Promise(() => {}); },
+      generate: plain,
+    }, 60);
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).rejects.toThrow(/timed out: nothing for/);
     expect(plain).not.toHaveBeenCalled();
+  });
+
+  it('a stream that never sends a byte (a proxy holding back SSE) still gets one plain request', async () => {
+    const plain = vi.fn(async () => done);
+    const router = await routerWith({ generateStream: () => new Promise(() => {}), generate: plain }, 60);
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
+    expect(plain).toHaveBeenCalledTimes(1);
+  });
+
+  it('the plain fallback keeps the plain-call timeout, not what is left of the stream cap', async () => {
+    const router = await routerWith({
+      generateStream: async () => { throw new Error('malformed event'); },
+      generate: () => new Promise(() => {}),
+    }, 1_000, 80); // stream cap 3 s; the plain timeout is 80 ms
+    const t0 = Date.now();
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).rejects.toThrow(/timed out after/);
+    expect(Date.now() - t0).toBeLessThan(1_000);
   });
 });
 
@@ -89,21 +109,26 @@ describe('every provider shows life while it streams (tool-call deltas carry no 
 });
 
 describe('a call with no stream to watch gets the stall window, not three of them', () => {
-  it('a hung non-streaming call ends at the configured window', async () => {
-    const router = await routerWith({ generate: () => new Promise(() => {}) }, 100);
+  it('a hung non-streaming call ends at the plain-call timeout', async () => {
+    const router = await routerWith({ generate: () => new Promise(() => {}) }, 1_000, 80);
     const t0 = Date.now();
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never)).rejects.toThrow(/timed out/);
-    expect(Date.now() - t0).toBeLessThan(280); // the streaming cap would be 300 ms
+    expect(Date.now() - t0).toBeLessThan(1_000); // the stall window is 1 s, the stream cap 3 s
   });
 });
 
-describe('the old two-minute default does not stick', () => {
-  it('a saved 120000 reads as the new 300000; other values are kept', async () => {
+describe('two settings: a plain call\'s timeout, and a stream\'s stall window', () => {
+  it('defaults to 2 minutes and 5 minutes, and keeps any value set, 120000 included', async () => {
     const { CascadeConfigSchema } = await import('../config/schema.js');
-    const field = CascadeConfigSchema.shape.cloudInferenceTimeoutMs;
-    expect(field.parse(120_000)).toBe(300_000);
-    expect(field.parse(90_000)).toBe(90_000);
-    expect(field.parse(undefined)).toBe(300_000);
+    expect(CascadeConfigSchema.shape.cloudInferenceTimeoutMs.parse(undefined)).toBe(120_000);
+    expect(CascadeConfigSchema.shape.cloudStallTimeoutMs.parse(undefined)).toBe(300_000);
+    expect(CascadeConfigSchema.shape.cloudStallTimeoutMs.parse(120_000)).toBe(120_000);
+  });
+  it('the desktop settings payload carries the stall window both ways', async () => {
+    const { applySettingsPayload } = await import('../config/settings-payload.js');
+    const config = {} as CascadeConfig;
+    applySettingsPayload(config, { advanced: { cloudStallTimeoutMs: 240_000 } } as never);
+    expect(config.cloudStallTimeoutMs).toBe(240_000);
   });
 });
 
@@ -130,5 +155,26 @@ describe('the ChatGPT plan path retries a refused "none" at low', () => {
     expect(r.content).toBe('ok');
     expect(efforts).toEqual(['none', 'low']);
     expect(openaiReasoningEffort('gpt-6.1-plan', 'off')).toBe('low');
+  });
+
+  it('a call already in flight when another records the refusal still retries', async () => {
+    const { ChatGptProvider } = await import('../providers/chatgpt.js');
+    const model = { id: 'chatgpt:gpt-6.1-wave', baseModelId: 'gpt-6.1-wave', name: 'p', provider: 'chatgpt', contextWindow: 100_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 1000, supportsStreaming: true, isLocal: false } as ModelInfo;
+    const efforts: unknown[] = [];
+    let calls = 0;
+    const p = new ChatGptProvider({ type: 'chatgpt' }, model, {
+      auth: { getAccessToken: async () => ({ accessToken: 't', account: {} }), planReady: () => true } as never,
+      sleep: async () => {},
+      fetch: async (_u, init) => {
+        efforts.push((JSON.parse(String(init?.body)) as { reasoning?: { effort?: string } }).reasoning?.effort);
+        if (calls++ === 0) {
+          noteNoReasoningRefused('gpt-6.1-wave'); // a concurrent worker's refusal lands first
+          return new Response(JSON.stringify({ error: { message: "Unsupported value: 'reasoning_effort' does not support 'none' with this model." } }), { status: 400, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: 1, output_tokens: 1 } } })}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      },
+    });
+    await expect(p.generateStream({ messages: [{ role: 'user', content: 'hi' }], thinking: 'off' }, () => {})).resolves.toBeDefined();
+    expect(efforts).toEqual(['none', 'low']);
   });
 });

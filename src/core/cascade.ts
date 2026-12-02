@@ -1997,31 +1997,31 @@ export class Cascade extends EventEmitter {
   }
 
   /**
-   * Strong, explicit signals that a task needs the full hierarchy (planning +
-   * multiple sections/workers). Deliberately conservative: requires a
-   * build/implementation verb AND either an app/system-scale noun or an
-   * explicit multi-part structure, so ordinary single-file asks (handled as
-   * Simple/Moderate) don't get over-escalated.
+   * Build signals for the complexity floor: a build verb, and how many DISTINCT system-level
+   * components the prompt names. Synonyms count once ("app" and "application"), and a
+   * component named with its kind ("authentication service", "backend api") counts once.
    */
-  /** Shared build/scale signals for the complexity floors below. */
-  private buildSignals(prompt: string): { buildVerb: boolean; scaleCount: number; multiPart: boolean } {
+  private buildSignals(prompt: string): { buildVerb: boolean; scaleCount: number } {
     const p = prompt.trim();
-    if (p.length < 24) return { buildVerb: false, scaleCount: 0, multiPart: false };
+    if (p.length < 24) return { buildVerb: false, scaleCount: 0 };
     const buildVerb = /\b(?:build|implement|create|develop|design|scaffold|refactor|migrate|architect|set up|integrate)\b/i.test(p);
     // System-scale nouns only. "test suite", "project", "codebase" and "multiple files" were
     // here too, so "implement the parser so the test suite passes" floored a one-agent task
     // to Complex over the classifier's Simple (the bare model solved those in one go).
-    const scaleCount = new Set((p.match(/\b(?:app(?:lication)?|platform|service|backend|frontend|full[- ]?stack|website|dashboard|pipeline|microservices?|database schema|authentication)\b/gi) ?? []).map((w) => w.toLowerCase())).size;
-    const multiPart = hasTwoConjunctions(p) || p.split('\n').some((line) => /^\s*(?:[-*]|\d+[.)])\s+/.test(line)); // 2+ conjunctions or a list
-    return { buildVerb, scaleCount, multiPart };
+    const named = p.toLowerCase()
+      // "<kind> service/app/api/platform" is one component, named by its kind.
+      .replace(/\b(backend|frontend|authentication|auth|web|mobile)[- ](?:service|app(?:lication)?|api|platform|server)s?\b/g, '$1');
+    const canonical: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack', 'full stack': 'full-stack', auth: 'authentication' };
+    const scaleCount = new Set((named.match(/\b(?:app(?:lication)?|platform|service|backend|frontend|full[- ]?stack|website|dashboard|pipeline|microservices?|database schema|authentication|auth)\b/g) ?? [])
+      .map((w) => canonical[w] ?? w)).size;
+    return { buildVerb, scaleCount };
   }
 
   /**
-   * A build prompt with REAL scale: multiple system-level deliverables, or a
-   * deliverable plus explicitly multi-part phrasing. Only these floor to the
-   * full T1→T2→T3 hierarchy — "create a todo app" is a build prompt too, but
-   * flooring every small build to Complex was the #1 token bomb (3-5 managers
-   * × workers for a task one worker handles).
+   * A build prompt with REAL scale: two or more distinct system-level components. Only
+   * these floor to the full T1→T2→T3 hierarchy — "create a todo app" is a build prompt
+   * too, but flooring every small build was the #1 token bomb (3-5 managers × workers
+   * for a task one worker handles).
    */
   private looksClearlyComplex(prompt: string): boolean {
     const s = this.buildSignals(prompt);
@@ -2029,7 +2029,6 @@ export class Cascade extends EventEmitter {
     // a dashboard). A bulleted spec for one module is not that.
     return s.buildVerb && s.scaleCount >= 2;
   }
-
 
   // Cache glob scan results per workspace path to avoid repeated I/O.
   private static globCache = new Map<string, { count: number; expiresAt: number }>();
@@ -2055,9 +2054,8 @@ export class Cascade extends EventEmitter {
    * Raises a raw complexity verdict (from the classifier LLM or a caller hint)
    * to the tier the prompt's signals demand. A small model that under-rates
    * clearly multi-step build work can't strand it below where it belongs:
-   * explicit build+scale signals floor it to Complex (full T1→T2→T3), and a
-   * single-deliverable build floors a "Simple" up to Moderate (one manager).
-   * Conservative on purpose — the source is free to go higher, and a manual
+   * a build naming two or more distinct system components floors it to Complex
+   * (full T1→T2→T3). Nothing raises Simple to Moderate. Conservative on purpose — the source is free to go higher, and a manual
    * tier override is the escape hatch. Records the decision it makes.
    */
   private floorComplexity(
@@ -3122,10 +3120,3 @@ function trimTrailing(text: string, chars: string): string {
  * followed later on that line by "and", "then" or "also": a multi-part ask. Found
  * by the words' positions, not by a `.*` between two patterns.
  */
-function hasTwoConjunctions(text: string): boolean {
-  return text.split('\n').some((line) => {
-    const first = /\b(?:and|then|also|plus|as well as)\b/i.exec(line);
-    if (!first) return false;
-    return /\b(?:and|then|also)\b/i.test(line.slice(first.index + first[0].length));
-  });
-}

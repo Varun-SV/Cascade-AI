@@ -19,7 +19,7 @@
 //  another billing path; a failure is reported as it is.
 
 import OpenAI from 'openai';
-import { isNoReasoningRefusal, noteNoReasoningRefused, rejectsNoReasoning } from './thinking.js';
+import { isNoReasoningRefusal, noteNoReasoningRefused, openaiReasoningEffort } from './thinking.js';
 import type {
   ConversationMessage, GenerateOptions, ModelInfo, ProviderConfig, ToolDefinition,
 } from '../types.js';
@@ -122,12 +122,15 @@ export class ChatGptProvider extends OpenAIProvider {
     options: GenerateOptions,
     onChunk: Parameters<OpenAIProvider['generateStream']>[1],
   ) {
+    // Decided before the call: if a concurrent call records the refusal while this one is in
+    // flight, this one still sent 'none' and still needs its retry.
+    const modelId = this.model.baseModelId ?? this.model.id;
+    const sentNone = openaiReasoningEffort(modelId, options.thinking) === 'none';
     try {
       return await this.generateViaResponses(options, onChunk);
     } catch (err) {
       // As OpenAIProvider does: a model that refuses reasoning_effort 'none' takes 'low'.
-      const modelId = this.model.baseModelId ?? this.model.id;
-      if (options.thinking === 'off' && isNoReasoningRefusal(err) && !rejectsNoReasoning(modelId)) {
+      if (sentNone && isNoReasoningRefusal(err)) {
         noteNoReasoningRefused(modelId);
         return this.generateViaResponses(options, onChunk);
       }

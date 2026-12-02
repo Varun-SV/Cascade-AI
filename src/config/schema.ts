@@ -458,14 +458,18 @@ export const CascadeConfigSchema = z.object({
    */
   localInferenceTimeoutMs: z.number().int().min(1000).default(300_000),
   /**
+   * Timeout (ms) for one cloud call made without streaming (the task classifier, small
+   * structured calls, a model that does not stream). Streamed calls use
+   * `cloudStallTimeoutMs` instead. Default: 2 minutes.
+   */
+  cloudInferenceTimeoutMs: z.number().int().min(1000).default(120_000),
+  /**
    * How long (ms) a cloud model's stream may go without sending anything before the
    * call is treated as stalled. The clock restarts on every chunk, so a long answer
-   * is never cut off; a whole call is also capped at 3x this (15 minutes by default).
+   * is never cut off; a whole streamed call is capped at 3x this (15 minutes by default).
    * Default: 5 minutes.
    */
-  // 120000 was the old default, written into every config the desktop app saved: read as
-  // the new default, or those users keep the two-minute window that lost long answers.
-  cloudInferenceTimeoutMs: z.preprocess((v) => (v === 120_000 ? 300_000 : v), z.number().int().min(1000).default(300_000)),
+  cloudStallTimeoutMs: z.number().int().min(1000).default(300_000),
   /**
    * Timeout (ms) for a tool-approval decision. If no decision arrives in time the
    * request is DENIED (never auto-approved) so the run continues rather than

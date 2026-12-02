@@ -26,6 +26,7 @@ interface AdvancedSettings {
   localConcurrency: number;
   localInferenceTimeoutMs: number;
   cloudInferenceTimeoutMs: number;
+  cloudStallTimeoutMs: number;
   reflectionEnabled: boolean;
   cascadeAuto: boolean;
   forceTier: 'auto' | 'T1' | 'T2' | 'T3';
@@ -47,7 +48,8 @@ const ADVANCED_DEFAULTS: AdvancedSettings = {
   t3Execution: 'auto',
   localConcurrency: 1,
   localInferenceTimeoutMs: 300_000,
-  cloudInferenceTimeoutMs: 300_000,
+  cloudInferenceTimeoutMs: 120_000,
+  cloudStallTimeoutMs: 300_000,
   reflectionEnabled: false,
   cascadeAuto: true,
   forceTier: 'auto',
@@ -930,7 +932,8 @@ export function SettingsView({ socket }: Props) {
                 <AdvSelect label="T3 execution" hint="Run workers within a wave in parallel or sequentially (auto = sequential on local models)" value={adv.t3Execution} options={['auto', 'parallel', 'sequential']} onChange={(v) => setAdvField('t3Execution', v as AdvancedSettings['t3Execution'])} />
                 <AdvNumber label="Local concurrency" hint="Max concurrent local-model inferences (1 for a single GPU)" value={adv.localConcurrency} onChange={(n) => setAdvField('localConcurrency', Math.max(1, Math.round(n)))} />
                 <AdvNumber label="Local timeout (s)" hint="Timeout for one local-model call" value={adv.localInferenceTimeoutMs / 1000} onChange={(n) => setAdvField('localInferenceTimeoutMs', Math.round(n * 1000))} />
-                <AdvNumber label="Cloud stall timeout (s)" hint="How long a cloud model may send nothing before the call counts as stalled" value={adv.cloudInferenceTimeoutMs / 1000} onChange={(n) => setAdvField('cloudInferenceTimeoutMs', Math.round(n * 1000))} />
+                <AdvNumber label="Cloud timeout (s)" hint="Timeout for one cloud-model call made without streaming" value={adv.cloudInferenceTimeoutMs / 1000} onChange={(n) => setAdvField('cloudInferenceTimeoutMs', Math.round(n * 1000))} />
+                <AdvNumber label="Cloud stall timeout (s)" hint="How long a streaming cloud model may send nothing before the call counts as stalled" value={adv.cloudStallTimeoutMs / 1000} onChange={(n) => setAdvField('cloudStallTimeoutMs', Math.round(n * 1000))} />
                 <AdvToggle label="Reflection" hint="Self-critique pass revising a worker's output against the goal (extra calls)" value={adv.reflectionEnabled} onChange={(v) => setAdvField('reflectionEnabled', v)} />
               </AdvGroup>
               <AdvGroup title="Routing">

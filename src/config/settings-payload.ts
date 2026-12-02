@@ -279,6 +279,7 @@ export function applySettingsPayload(
     // panel reported the save as successful.
     { const n = num(a['localInferenceTimeoutMs'], 1000, 3_600_000); if (n !== undefined) config.localInferenceTimeoutMs = Math.floor(n); }
     { const n = num(a['cloudInferenceTimeoutMs'], 1000, 3_600_000); if (n !== undefined) config.cloudInferenceTimeoutMs = Math.floor(n); }
+    { const n = num(a['cloudStallTimeoutMs'], 1000, 3_600_000); if (n !== undefined) config.cloudStallTimeoutMs = Math.floor(n); }
     if (typeof a['reflectionEnabled'] === 'boolean') config.reflection = { ...(config.reflection ?? {}), enabled: a['reflectionEnabled'] };
     if (typeof a['cascadeAuto'] === 'boolean') config.cascadeAuto = a['cascadeAuto'];
     if (['auto', 'T1', 'T2', 'T3'].includes(a['forceTier'] as string)) config.routing = { ...(config.routing ?? {}), forceTier: a['forceTier'] as NonNullable<CascadeConfig['routing']>['forceTier'] };
@@ -406,6 +407,7 @@ export function settingsSnapshot(config: CascadeConfig): SettingsSnapshot {
       localConcurrency: config.localConcurrency,
       localInferenceTimeoutMs: config.localInferenceTimeoutMs,
       cloudInferenceTimeoutMs: config.cloudInferenceTimeoutMs,
+      cloudStallTimeoutMs: config.cloudStallTimeoutMs,
       reflectionEnabled: config.reflection?.enabled,
       cascadeAuto: config.cascadeAuto,
       forceTier: config.routing?.forceTier,

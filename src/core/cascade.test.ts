@@ -526,6 +526,21 @@ describe('Cascade routing complexity', () => {
   });
 
   it.each([
+    'Implement rate limiting in the authentication service so bursts get a 429 and a retry header',
+    'Build a todo app; the application should persist its items to localStorage between reloads',
+    'Create a backend service that exposes the inventory over a small REST api with tests',
+  ])('counts one component once (synonyms, "<kind> service"): %s', async (prompt) => {
+    const cascade = new Cascade(baseConfig, process.cwd());
+    const generate = vi.fn().mockResolvedValue({
+      content: 'Simple',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
+      finishReason: 'stop',
+    });
+    (cascade as any).router = { generate };
+    expect(await (cascade as any).determineComplexity(prompt, '/dummy')).toBe('Simple');
+  });
+
+  it.each([
     // Polyglot-style: one module, its tests, several files and a test suite mentioned.
     'Implement the bank account module in bank_account.py so the whole test suite passes. Run pytest across the project and fix every failure in the multiple files you touch.',
     // SWE-bench-style: one bug fix in an existing codebase, verified by its tests.
@@ -1177,7 +1192,7 @@ describe('prompt checks that run on the user\'s text', () => {
     isCasualGreeting(p: string): boolean;
     looksLikeSmallTalk(p: string, h?: unknown[]): boolean;
     looksLikeSimpleArtifactTask(p: string): boolean;
-    buildSignals(p: string): { multiPart: boolean };
+    buildSignals(p: string): { scaleCount: number };
   };
   const checks = () => new Cascade(baseConfig, '/tmp') as unknown as Checks;
 
@@ -1191,10 +1206,11 @@ describe('prompt checks that run on the user\'s text', () => {
     expect(c.looksLikeSimpleArtifactTask('please create a notes.md file')).toBe(true);
     expect(c.looksLikeSimpleArtifactTask('create a report.md comparing vendors')).toBe(false);
     expect(c.looksLikeSimpleArtifactTask('create a file\ncalled notes.md')).toBe(false);
-    expect(c.buildSignals('build the backend and then also wire up the frontend').multiPart).toBe(true);
-    expect(c.buildSignals('build a dashboard:\n- charts\n- filters for the team').multiPart).toBe(true);
-    expect(c.buildSignals('build a dashboard for the sales team please').multiPart).toBe(false);
-    expect(c.buildSignals('build the api and wire\nthe frontend then').multiPart).toBe(false);
+    expect(c.buildSignals('build the backend and then also wire up the frontend').scaleCount).toBe(2);
+    expect(c.buildSignals('build a dashboard:\n- charts\n- filters for the team').scaleCount).toBe(1);
+    expect(c.buildSignals('build an app; the application stores notes locally').scaleCount).toBe(1);
+    expect(c.buildSignals('add rate limits to the authentication service today').scaleCount).toBe(1);
+    expect(c.buildSignals('build a backend service and an admin dashboard').scaleCount).toBe(2);
   });
 
   it('stay linear on input made to make a regex backtrack', () => {
