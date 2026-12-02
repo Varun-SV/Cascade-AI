@@ -213,17 +213,17 @@ export async function withTimeoutAbort<T>(
   }
 }
 
+/** The idle or total clock of withIdleTimeoutAbort ran out (not an error from the operation). */
+export class CallTimeoutError extends Error {
+  constructor(message: string) { super(message); this.name = 'CallTimeoutError'; }
+}
+
 /**
  * Like withTimeoutAbort, but the clock is the time since the operation last showed life:
  * `run` gets a `touch` to call whenever data arrives, and the call fails only after
  * `idleMs` with nothing, or at `maxMs` in all. A model still streaming a long answer
  * is not cut off; a stalled connection still is.
  */
-/** The idle or total clock of withIdleTimeoutAbort ran out (not an error from the operation). */
-export class CallTimeoutError extends Error {
-  constructor(message: string) { super(message); this.name = 'CallTimeoutError'; }
-}
-
 export async function withIdleTimeoutAbort<T>(
   run: (signal: AbortSignal, touch: () => void) => Promise<T>,
   idleMs: number,
@@ -234,10 +234,13 @@ export async function withIdleTimeoutAbort<T>(
 ): Promise<T> {
   let fail: ((err: Error) => void) | undefined;
   let idle: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
   const watchdog = new AbortController();
   const failed = new Promise<never>((_, reject) => { fail = reject; });
   failed.catch(() => undefined);
   const arm = (): void => {
+    // A provider that ignores the abort and keeps calling back must not start a new timer.
+    if (settled) return;
     if (idle !== undefined) clearTimeout(idle);
     idle = setTimeout(() => { const e = new CallTimeoutError(idleMessage); fail?.(e); watchdog.abort(e); }, idleMs);
   };
@@ -260,6 +263,7 @@ export async function withIdleTimeoutAbort<T>(
     if (err instanceof Error && !(err instanceof CallTimeoutError) && err.message === maxMessage) throw new CallTimeoutError(maxMessage);
     throw err;
   } finally {
+    settled = true;
     if (idle !== undefined) clearTimeout(idle);
   }
 }

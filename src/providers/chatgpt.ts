@@ -19,6 +19,7 @@
 //  another billing path; a failure is reported as it is.
 
 import OpenAI from 'openai';
+import { isNoReasoningRefusal, noteNoReasoningRefused, rejectsNoReasoning } from './thinking.js';
 import type {
   ConversationMessage, GenerateOptions, ModelInfo, ProviderConfig, ToolDefinition,
 } from '../types.js';
@@ -121,7 +122,17 @@ export class ChatGptProvider extends OpenAIProvider {
     options: GenerateOptions,
     onChunk: Parameters<OpenAIProvider['generateStream']>[1],
   ) {
-    return this.generateViaResponses(options, onChunk);
+    try {
+      return await this.generateViaResponses(options, onChunk);
+    } catch (err) {
+      // As OpenAIProvider does: a model that refuses reasoning_effort 'none' takes 'low'.
+      const modelId = this.model.baseModelId ?? this.model.id;
+      if (options.thinking === 'off' && isNoReasoningRefusal(err) && !rejectsNoReasoning(modelId)) {
+        noteNoReasoningRefused(modelId);
+        return this.generateViaResponses(options, onChunk);
+      }
+      throw err;
+    }
   }
 
   protected override responsesParams(options: GenerateOptions): Record<string, unknown> {

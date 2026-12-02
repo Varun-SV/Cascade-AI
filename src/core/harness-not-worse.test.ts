@@ -23,11 +23,11 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
   it('a stream that keeps sending runs past the idle window', async () => {
     const router = await routerWith({
       generateStream: async (_o: unknown, onChunk: (c: { text: string }) => void) => {
-        for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 30)); onChunk({ text: '' }); }
+        for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 50)); onChunk({ text: '' }); }
         return done;
       },
       generate: async () => { throw new Error('should not fall back'); },
-    }, 100); // 240 ms of streaming: past one 100 ms idle window, under the 300 ms total cap
+    }, 200); // 400 ms of streaming: past one 200 ms idle window, well under the 600 ms total cap
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
   });
 
@@ -51,5 +51,84 @@ describe('"thinking off" uses an effort the model accepts (every small call fail
     expect(openaiReasoningEffort('gpt-6.1-terra', 'off')).toBe('none');
     noteNoReasoningRefused('gpt-6.1-terra');
     expect(openaiReasoningEffort('gpt-6.1-terra', 'off')).toBe('low');
+  });
+});
+
+describe('every provider shows life while it streams (tool-call deltas carry no text)', () => {
+  it('Anthropic sends a life chunk for each stream event', async () => {
+    const { AnthropicProvider } = await import('../providers/anthropic.js');
+    const p = new AnthropicProvider({ type: 'anthropic', apiKey: 'k' }, { id: 'claude-test', maxOutputTokens: 1000 } as ModelInfo);
+    const events = [
+      { type: 'message_start', message: { usage: { input_tokens: 1 } } },
+      { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{"a":' } },
+      { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '1}' } },
+    ];
+    (p as unknown as { client: unknown }).client = { messages: { stream: () => ({
+      async *[Symbol.asyncIterator]() { for (const e of events) yield e; },
+      finalMessage: async () => ({ content: [], stop_reason: 'end_turn' }),
+    }) } };
+    const seen: unknown[] = [];
+    await p.generateStream({ messages: [{ role: 'user', content: 'hi' }] }, (c) => seen.push(c));
+    expect(seen.length).toBeGreaterThanOrEqual(events.length);
+  });
+
+  it('Gemini sends a life chunk for each stream chunk', async () => {
+    const { GeminiProvider } = await import('../providers/gemini.js');
+    const p = new GeminiProvider({ type: 'gemini', apiKey: 'k' }, { id: 'gemini-test', name: 'g', provider: 'gemini', contextWindow: 1000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 100, supportsStreaming: true, isLocal: false } as ModelInfo);
+    const chunks = [
+      { candidates: [{ content: { parts: [{ functionCall: { name: 'f', args: {} } }] } }] },
+      { candidates: [{ content: { parts: [] }, finishReason: 'STOP' }] },
+    ];
+    (p as unknown as { client: unknown }).client = { models: { generateContentStream: async () => ({
+      async *[Symbol.asyncIterator]() { for (const c of chunks) yield c; },
+    }) } };
+    const seen: unknown[] = [];
+    await p.generateStream({ messages: [{ role: 'user', content: 'hi' }] }, (c) => seen.push(c));
+    expect(seen.length).toBeGreaterThanOrEqual(chunks.length);
+  });
+});
+
+describe('a call with no stream to watch gets the stall window, not three of them', () => {
+  it('a hung non-streaming call ends at the configured window', async () => {
+    const router = await routerWith({ generate: () => new Promise(() => {}) }, 100);
+    const t0 = Date.now();
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never)).rejects.toThrow(/timed out/);
+    expect(Date.now() - t0).toBeLessThan(280); // the streaming cap would be 300 ms
+  });
+});
+
+describe('the old two-minute default does not stick', () => {
+  it('a saved 120000 reads as the new 300000; other values are kept', async () => {
+    const { CascadeConfigSchema } = await import('../config/schema.js');
+    const field = CascadeConfigSchema.shape.cloudInferenceTimeoutMs;
+    expect(field.parse(120_000)).toBe(300_000);
+    expect(field.parse(90_000)).toBe(90_000);
+    expect(field.parse(undefined)).toBe(300_000);
+  });
+});
+
+describe('the ChatGPT plan path retries a refused "none" at low', () => {
+  it('retries once at low and remembers the model', async () => {
+    const { ChatGptProvider } = await import('../providers/chatgpt.js');
+    const model = { id: 'chatgpt:gpt-6.1-plan', baseModelId: 'gpt-6.1-plan', name: 'p', provider: 'chatgpt', contextWindow: 100_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 1000, supportsStreaming: true, isLocal: false } as ModelInfo;
+    const efforts: unknown[] = [];
+    const responses = [
+      () => new Response(JSON.stringify({ error: { message: "Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high'." } }), { status: 400, headers: { 'content-type': 'application/json' } }),
+      () => new Response(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', delta: 'ok', item_id: 'm', output_index: 0, content_index: 0 })}\n\nevent: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: 1, output_tokens: 1 } } })}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    ];
+    const p = new ChatGptProvider({ type: 'chatgpt' }, model, {
+      auth: { getAccessToken: async () => ({ accessToken: 't', account: {} }), planReady: () => true } as never,
+      sleep: async () => {},
+      fetch: async (_u, init) => {
+        efforts.push((JSON.parse(String(init?.body)) as { reasoning?: { effort?: string } }).reasoning?.effort);
+        const next = responses.shift();
+        if (!next) throw new Error('unexpected request');
+        return next();
+      },
+    });
+    const r = await p.generateStream({ messages: [{ role: 'user', content: 'hi' }], thinking: 'off' }, () => {});
+    expect(r.content).toBe('ok');
+    expect(efforts).toEqual(['none', 'low']);
+    expect(openaiReasoningEffort('gpt-6.1-plan', 'off')).toBe('low');
   });
 });

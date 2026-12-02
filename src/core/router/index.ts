@@ -1568,6 +1568,7 @@ export class CascadeRouter extends EventEmitter {
         // in ten seconds. The clock now restarts on every chunk; a stalled stream still ends.
         const idleMs = this.config.cloudInferenceTimeoutMs ?? CLOUD_IDLE_TIMEOUT_MS;
         const maxMs = cloudCallCapMs(idleMs);
+        const startedAt = Date.now();
         let timedOut = false;
         try {
           result = await withIdleTimeoutAbort(
@@ -1606,16 +1607,20 @@ export class CascadeRouter extends EventEmitter {
           // The stalled attempt has been aborted by now, so this is the only
           // request in flight and the reservation taken above still covers it.
           noteShots();
+          // What is left of the call's cap, not a fresh one: stream and fallback together
+          // stay within the stated limit.
+          const leftMs = Math.max(1_000, maxMs - (Date.now() - startedAt));
           result = await withTimeoutAbort(
             (signal) => provider.generate({ ...options, signal }),
-            maxMs,
+            leftMs,
             `Model ${model.id} inference timed out after ${Math.round(maxMs / 1000)}s`,
             [options.signal, runAbort.signal],
           );
         }
       } else {
-        // No chunks to watch: the whole answer arrives at once, so only a total cap applies.
-        const maxMs = cloudCallCapMs(this.config.cloudInferenceTimeoutMs ?? CLOUD_IDLE_TIMEOUT_MS);
+        // No chunks to watch, so the stall window is also the whole budget: a hung small call
+        // (the task classifier) must not hold the run for the streaming cap.
+        const maxMs = this.config.cloudInferenceTimeoutMs ?? CLOUD_IDLE_TIMEOUT_MS;
         result = await withTimeoutAbort(
           (signal) => provider.generate({ ...options, signal }),
           maxMs,

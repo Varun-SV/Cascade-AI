@@ -422,7 +422,7 @@ describe('Cascade routing complexity', () => {
     expect(cascade.getDecisionLog()[0]!.detail).toContain('heuristic floor over on-device hint');
   });
 
-  it('floors a "Simple" hint on a single-deliverable build up to Moderate', async () => {
+  it('keeps a "Simple" hint on a single-deliverable build: one agent\'s work stays with one worker', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
     (cascade as any).router = { generate };
@@ -431,7 +431,7 @@ describe('Cascade routing complexity', () => {
       'Build a todo list application for me', '/dummy', [], 'Simple',
     );
 
-    expect(complexity).toBe('Moderate');
+    expect(complexity).toBe('Simple');
     expect(generate).not.toHaveBeenCalled();
   });
 
@@ -481,10 +481,10 @@ describe('Cascade routing complexity', () => {
     });
     (cascade as any).router = { generate };
 
-    // Explicit build+scale signals: a small classifier's garbled reply must not
+    // Two distinct system-level components: a small classifier's garbled reply must not
     // strand genuinely complex build work at T2 — it reaches the full hierarchy.
     const complexity = await (cascade as any).determineComplexity(
-      'refactor and migrate the build pipeline to a new system with full validation', '/dummy');
+      'build a new backend service and an admin dashboard for the deploy pipeline with full validation', '/dummy');
     expect(complexity).toBe('Complex');
     expect(generate).toHaveBeenCalled();
   });
@@ -508,7 +508,7 @@ describe('Cascade routing complexity', () => {
     expect(log[0]!.detail).toContain('heuristic floor');
   });
 
-  it('right-sizes a small single-deliverable build to Moderate, never the full hierarchy (token-bomb fix)', async () => {
+  it('keeps a classifier "Simple" on a small single-deliverable build (no floor to more tiers)', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn().mockResolvedValue({
       content: 'Simple — quick single-file build',
@@ -517,14 +517,33 @@ describe('Cascade routing complexity', () => {
     });
     (cascade as any).router = { generate };
 
-    // "create ... app" used to floor straight to Complex (3-5 managers ×
-    // workers for a one-worker task). One scale noun without multi-part
-    // phrasing is a single manager's worth: Simple floors to Moderate only.
+    // "create ... app" used to floor to Complex, then to Moderate. One agent can build it,
+    // and the side-by-side runs showed the extra manager only cost time and money.
     const complexity = await (cascade as any).determineComplexity(
       'create a small todo app for my browser homepage with a clean look', '/dummy');
-    expect(complexity).toBe('Moderate');
-    const log = cascade.getDecisionLog();
-    expect(log[0]!.detail).toContain('single manager');
+    expect(complexity).toBe('Simple');
+    expect(cascade.getDecisionLog()[0]!.detail).not.toContain('heuristic floor');
+  });
+
+  it.each([
+    // Polyglot-style: one module, its tests, several files and a test suite mentioned.
+    'Implement the bank account module in bank_account.py so the whole test suite passes. Run pytest across the project and fix every failure in the multiple files you touch.',
+    // SWE-bench-style: one bug fix in an existing codebase, verified by its tests.
+    'In this codebase, fix the bug where Rational(\'0.5\', \'100\') returns 1/100100 instead of 1/200. Add a regression test and run the existing test suite end-to-end.',
+  ])('keeps a one-agent coding task Simple when the classifier says so: %s', async (prompt) => {
+    const cascade = new Cascade(baseConfig, process.cwd());
+    const generate = vi.fn().mockResolvedValue({
+      content: 'Simple',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
+      finishReason: 'stop',
+    });
+    (cascade as any).router = { generate };
+
+    // "test suite", "project", "codebase", "multiple files" and "end-to-end" no longer count
+    // as system scale: they floored these to Complex, where the bare model solved each alone.
+    const complexity = await (cascade as any).determineComplexity(prompt, '/dummy');
+    expect(complexity).toBe('Simple');
+    expect(cascade.getDecisionLog()[0]!.detail).not.toContain('heuristic floor');
   });
 
   it('leaves a Moderate verdict on a single-deliverable build alone (no Complex floor)', async () => {

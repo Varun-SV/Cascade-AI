@@ -287,6 +287,7 @@ export class GeminiProvider extends BaseProvider {
     let finishReason: GenerateResult['finishReason'] = 'stop';
 
     for await (const chunk of stream) {
+      onChunk({ text: '', finishReason: null }); // life, for the router's idle clock (function-call parts send no text)
       // Walk candidate parts directly instead of the `chunk.text` convenience
       // getter. On a response that also carries functionCall/thinking parts,
       // `chunk.text` logs "non-text parts … returning concatenation of all text

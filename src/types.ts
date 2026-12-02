@@ -862,7 +862,11 @@ export interface CascadeConfig {
   plugins?: string[];
   localConcurrency?: number;
   localInferenceTimeoutMs?: number;
-  /** Timeout (ms) for a single cloud LLM call (streaming or not). Default: 120000. */
+  /**
+   * How long (ms) a cloud model's stream may go with no data before the call counts as stalled
+   * (the clock restarts on every chunk). A streamed call is capped at 3x this in all; a
+   * non-streamed call at this. Default: 300000.
+   */
   cloudInferenceTimeoutMs?: number;
   /** Timeout (ms) for a tool-approval decision; denies (never auto-approves) on timeout. Default: 600000. */
   approvalTimeoutMs?: number;

@@ -2008,7 +2008,10 @@ export class Cascade extends EventEmitter {
     const p = prompt.trim();
     if (p.length < 24) return { buildVerb: false, scaleCount: 0, multiPart: false };
     const buildVerb = /\b(?:build|implement|create|develop|design|scaffold|refactor|migrate|architect|set up|integrate)\b/i.test(p);
-    const scaleCount = (p.match(/\b(?:app(?:lication)?|system|platform|service|api|backend|frontend|full[- ]?stack|website|dashboard|pipeline|microservices?|database schema|authentication|end[- ]to[- ]end|codebase|project|multiple files|several (?:files|modules|components)|test suite)\b/gi) ?? []).length;
+    // System-scale nouns only. "test suite", "project", "codebase" and "multiple files" were
+    // here too, so "implement the parser so the test suite passes" floored a one-agent task
+    // to Complex over the classifier's Simple (the bare model solved those in one go).
+    const scaleCount = new Set((p.match(/\b(?:app(?:lication)?|platform|service|backend|frontend|full[- ]?stack|website|dashboard|pipeline|microservices?|database schema|authentication)\b/gi) ?? []).map((w) => w.toLowerCase())).size;
     const multiPart = hasTwoConjunctions(p) || p.split('\n').some((line) => /^\s*(?:[-*]|\d+[.)])\s+/.test(line)); // 2+ conjunctions or a list
     return { buildVerb, scaleCount, multiPart };
   }
@@ -2022,14 +2025,11 @@ export class Cascade extends EventEmitter {
    */
   private looksClearlyComplex(prompt: string): boolean {
     const s = this.buildSignals(prompt);
-    return s.buildVerb && (s.scaleCount >= 2 || (s.scaleCount >= 1 && s.multiPart));
+    // Two or more distinct system-level components (a frontend and a backend, a service and
+    // a dashboard). A bulleted spec for one module is not that.
+    return s.buildVerb && s.scaleCount >= 2;
   }
 
-  /** A small single-deliverable build — real work, but one manager's worth. */
-  private looksLikeModerateBuild(prompt: string): boolean {
-    const s = this.buildSignals(prompt);
-    return s.buildVerb && (s.scaleCount >= 1 || s.multiPart);
-  }
 
   // Cache glob scan results per workspace path to avoid repeated I/O.
   private static globCache = new Map<string, { count: number; expiresAt: number }>();
@@ -2070,10 +2070,8 @@ export class Cascade extends EventEmitter {
       this.recordDecision('complexity', `Complex — heuristic floor over ${source} "${verdict}": explicit multi-step build/implementation signals (T1 engaged)`);
       return 'Complex';
     }
-    if (verdict === 'Simple' && this.looksLikeModerateBuild(prompt)) {
-      this.recordDecision('complexity', `Moderate — heuristic floor over ${source} "Simple": build signals without multi-system scale (single manager)`);
-      return 'Moderate';
-    }
+    // No Simple -> Moderate floor: one agent's work stays with one worker, as the classifier
+    // is now told, and a side-by-side run showed the extra manager only cost time and money.
     this.recordDecision('complexity', `${verdict} — ${source}${reason ? `: ${reason}` : ''}`);
     return verdict;
   }
@@ -2206,7 +2204,7 @@ ${prompt}`
         // work at T2 and T1 never runs. Short prompts stay cheap (Simple).
         const words = prompt.trim().split(/\s+/).length;
         verdict = words <= 12 ? 'Simple'
-          : (words >= 40 || this.looksClearlyComplex(prompt)) ? 'Complex'
+          : this.looksClearlyComplex(prompt) ? 'Complex'
           : 'Moderate';
         this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by length/signals`);
       }
