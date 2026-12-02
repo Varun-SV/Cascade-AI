@@ -1567,16 +1567,13 @@ export class CascadeRouter extends EventEmitter {
         // without streaming under the same cap, and failed a task the bare model finished
         // in ten seconds. The clock now restarts on every chunk; a stalled stream still ends.
         const { idleMs, maxMs } = cloudStreamLimits(this.config);
-        const plainMs = this.config.cloudInferenceTimeoutMs ?? CLOUD_CALL_TIMEOUT_MS;
-        const startedAt = Date.now();
         let timedOut = false;
-        let sawChunk = false;
         try {
           result = await withIdleTimeoutAbort(
             (signal, touch) => provider.generateStream({ ...options, signal }, (chunk) => {
               touch(); // every event is life, text or not
               const text = typeof chunk?.text === 'string' ? chunk.text : '';
-              if (text) { sawChunk = true; onChunk({ ...chunk, text }); }
+              if (text) onChunk({ ...chunk, text });
             }),
             idleMs,
             maxMs,
@@ -1592,11 +1589,10 @@ export class CascadeRouter extends EventEmitter {
           if ((streamErr instanceof Error && streamErr.name === 'AbortError') || runSignal?.aborted || options.signal?.aborted) {
             throw streamErr;
           }
-          // Our own clock ran out on a stream that was answering: asking again without
-          // streaming would wait the same again for the same answer. The worker hears of it
-          // now. A stream that never sent a byte (a proxy holding back SSE) still gets one
-          // plain request below.
-          if (timedOut && sawChunk) throw streamErr;
+          // Our own clock ran out: asking again without streaming would wait the same again
+          // for the same answer (generate() streams internally on the built-in providers).
+          // The worker hears of it now, and the outer catch can move to another model.
+          if (timedOut) throw streamErr;
           // A SYSTEMIC failure is not a stalled stream, and retrying it
           // non-streaming just asks the same dead account the same question.
           // The built-in OpenAI and Anthropic providers implement generate()
@@ -1610,16 +1606,12 @@ export class CascadeRouter extends EventEmitter {
           // The stalled attempt has been aborted by now, so this is the only
           // request in flight and the reservation taken above still covers it.
           noteShots();
-          // Never past what is left of the call's cap. A stream that had been answering may
-          // use all of it, since generate() writes the whole answer again; one that had not
-          // gets a plain call's timeout. With too little left to answer, it is not sent.
-          const remainingMs = maxMs - (Date.now() - startedAt);
-          const leftMs = sawChunk ? remainingMs : Math.min(plainMs, remainingMs);
-          if (leftMs < Math.min(plainMs, idleMs)) throw streamErr;
+          // A plain call, with a plain call's own timeout (as before the stall window).
+          const plainMs = this.config.cloudInferenceTimeoutMs ?? CLOUD_CALL_TIMEOUT_MS;
           result = await withTimeoutAbort(
             (signal) => provider.generate({ ...options, signal }),
-            leftMs,
-            `Model ${model.id} inference timed out after ${Math.round(leftMs / 1000)}s`,
+            plainMs,
+            `Model ${model.id} inference timed out after ${Math.round(plainMs / 1000)}s`,
             [options.signal, runAbort.signal],
           );
         }

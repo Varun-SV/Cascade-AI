@@ -453,6 +453,18 @@ describe('Cascade routing complexity', () => {
     expect(generate).toHaveBeenCalled();
   });
 
+  it('sends a long research ask to Complex when the classifier reply is unparseable', async () => {
+    const cascade = new Cascade(baseConfig, process.cwd());
+    const generate = vi.fn().mockResolvedValue({
+      content: 'I think we should consider several factors here before deciding.',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
+      finishReason: 'stop',
+    });
+    (cascade as any).router = { generate };
+    const prompt = 'Research and compare the ten leading vector databases across licensing, hosting options, query latency, filtering support, ecosystem maturity and pricing, using vendor docs, independent benchmarks and community reports as sources, then write a report with a recommendation for a small team building a search feature.';
+    expect(await (cascade as any).determineComplexity(prompt, '/dummy')).toBe('Complex');
+  });
+
   it('defaults an unparseable classifier reply for a mid-size task to Moderate (no strong signals → not Complex)', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn().mockResolvedValue({
@@ -1209,7 +1221,7 @@ describe('prompt checks that run on the user\'s text', () => {
     expect(c.buildSignals('build the backend and then also wire up the frontend').scaleCount).toBe(2);
     expect(c.buildSignals('build a dashboard:\n- charts\n- filters for the team').scaleCount).toBe(1);
     expect(c.buildSignals('build an app; the application stores notes locally').scaleCount).toBe(1);
-    expect(c.buildSignals('add rate limits to the authentication service today').scaleCount).toBe(1);
+    expect(c.buildSignals('add rate limits to an authentication service today').scaleCount).toBe(1);
     expect(c.buildSignals('build a backend service and an admin dashboard').scaleCount).toBe(2);
   });
 
@@ -1219,11 +1231,13 @@ describe('prompt checks that run on the user\'s text', () => {
     ['build a web app and a mobile app', 2],
     ['build an admin dashboard and a customer dashboard', 2],
     ['Build a todo app; the application should persist its items', 1],
-    ['Implement rate limiting in the authentication service', 1],
+    ['Implement rate limiting in the authentication service', 0], // one already there
     ['Create a backend service that exposes the inventory over a small REST api with tests', 1],
-    ['Build a full-stack web application with an authentication system and a REST api', 3],
-    ['build a new backend service and an admin dashboard for the deploy pipeline', 3],
+    ['Build a full-stack web application with an authentication system and a REST api', 2],
+    ['build a new backend service and an admin dashboard for the deploy pipeline', 2], // the pipeline exists
     ['Implement the bank account module so the whole test suite passes across the project', 0],
+    ['Implement auth for my todo app', 0],
+    ['Implement caching in the orders service so it stops hammering the inventory service', 0],
   ] as const)('counts the system components a prompt names: %s -> %d', (prompt, n) => {
     expect(checks().buildSignals(prompt).scaleCount).toBe(n);
   });

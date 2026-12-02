@@ -31,7 +31,7 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
   });
 
-  it('a stream that goes quiet mid-answer times out, and is not asked again without streaming', async () => {
+  it('a stream that goes quiet times out, and is not asked again without streaming', async () => {
     const plain = vi.fn(async () => done);
     const router = await routerWith({
       generateStream: (_o: unknown, onChunk: (c: { text: string }) => void) => { onChunk({ text: 'par' }); return new Promise(() => {}); },
@@ -41,37 +41,7 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     expect(plain).not.toHaveBeenCalled();
   });
 
-  it('a stream that never sends a byte (a proxy holding back SSE) still gets one plain request', async () => {
-    const plain = vi.fn(async () => done);
-    const router = await routerWith({ generateStream: () => new Promise(() => {}), generate: plain }, 60);
-    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
-    expect(plain).toHaveBeenCalledTimes(1);
-  });
-
-  it('a stream that only connected (life chunks, no text) and stalled still gets one plain request', async () => {
-    const plain = vi.fn(async () => done);
-    const router = await routerWith({
-      generateStream: (_o: unknown, onChunk: (c: { text: string }) => void) => { onChunk({ text: '' }); return new Promise(() => {}); },
-      generate: plain,
-    }, 60);
-    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
-    expect(plain).toHaveBeenCalledTimes(1);
-  });
-
-  it('a stream that errors with too little of its cap left is not asked again', async () => {
-    const plain = vi.fn(async () => done);
-    const router = await routerWith({
-      generateStream: async (_o: unknown, onChunk: (c: { text: string }) => void) => {
-        for (let i = 0; i < 8; i++) { onChunk({ text: 'part' }); await new Promise((r) => setTimeout(r, 20)); } // most of the 180 ms cap
-        throw new Error('ECONNRESET');
-      },
-      generate: plain,
-    }, 60);
-    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).rejects.toThrow(/ECONNRESET/);
-    expect(plain).not.toHaveBeenCalled();
-  });
-
-  it('the plain fallback keeps the plain-call timeout, not what is left of the stream cap', async () => {
+  it('the plain fallback after a stream error has the plain-call timeout', async () => {
     const router = await routerWith({
       generateStream: async () => { throw new Error('malformed event'); },
       generate: () => new Promise(() => {}),

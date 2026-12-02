@@ -26,7 +26,8 @@ interface AdvancedSettings {
   localConcurrency: number;
   localInferenceTimeoutMs: number;
   cloudInferenceTimeoutMs: number;
-  cloudStallTimeoutMs: number;
+  /** Unset unless the user sets it: unset, a changed Cloud timeout still caps streams as before. */
+  cloudStallTimeoutMs: number | undefined;
   reflectionEnabled: boolean;
   cascadeAuto: boolean;
   forceTier: 'auto' | 'T1' | 'T2' | 'T3';
@@ -49,7 +50,7 @@ const ADVANCED_DEFAULTS: AdvancedSettings = {
   localConcurrency: 1,
   localInferenceTimeoutMs: 300_000,
   cloudInferenceTimeoutMs: 120_000,
-  cloudStallTimeoutMs: 300_000,
+  cloudStallTimeoutMs: undefined,
   reflectionEnabled: false,
   cascadeAuto: true,
   forceTier: 'auto',
@@ -933,7 +934,7 @@ export function SettingsView({ socket }: Props) {
                 <AdvNumber label="Local concurrency" hint="Max concurrent local-model inferences (1 for a single GPU)" value={adv.localConcurrency} onChange={(n) => setAdvField('localConcurrency', Math.max(1, Math.round(n)))} />
                 <AdvNumber label="Local timeout (s)" hint="Timeout for one local-model call" value={adv.localInferenceTimeoutMs / 1000} onChange={(n) => setAdvField('localInferenceTimeoutMs', Math.round(n * 1000))} />
                 <AdvNumber label="Cloud timeout (s)" hint="Timeout for one cloud-model call made without streaming" value={adv.cloudInferenceTimeoutMs / 1000} onChange={(n) => setAdvField('cloudInferenceTimeoutMs', Math.round(n * 1000))} />
-                <AdvNumber label="Cloud stall timeout (s)" hint="How long a streaming cloud model may send nothing before the call counts as stalled" value={adv.cloudStallTimeoutMs / 1000} onChange={(n) => setAdvField('cloudStallTimeoutMs', Math.round(n * 1000))} />
+                <AdvNumber label="Cloud stall timeout (s)" hint="How long a streaming cloud model may send nothing before the call counts as stalled" value={(adv.cloudStallTimeoutMs ?? 300_000) / 1000} onChange={(n) => setAdvField('cloudStallTimeoutMs', Math.round(n * 1000))} />
                 <AdvToggle label="Reflection" hint="Self-critique pass revising a worker's output against the goal (extra calls)" value={adv.reflectionEnabled} onChange={(v) => setAdvField('reflectionEnabled', v)} />
               </AdvGroup>
               <AdvGroup title="Routing">

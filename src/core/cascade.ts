@@ -2193,15 +2193,17 @@ ${prompt}`
         verdict = this.floorComplexity(prompt, raw, 'classifier', reason || 'no reason given');
       } else {
         // Unparseable verdict (common with chatty local models). Short prompts stay
-        // Simple; a build naming two or more system components gets the full hierarchy,
-        // so a garbled reply does not strand it at T2; anything else is Moderate. Length
-        // alone no longer means Complex: a long, detailed spec for one module is one
-        // agent's work.
+        // Simple; a build naming two or more system components, or a long research ask,
+        // gets the full hierarchy, so a garbled reply does not strand it at T2; anything
+        // else is Moderate. Length alone no longer means Complex: a long, detailed spec
+        // for one module is one agent's work.
         const words = prompt.trim().split(/\s+/).length;
+        // A long research or comparison ask is the classifier prompt's own "Complex" case.
+        const broadResearch = words >= 40 && /\b(?:research|investigate|compare|comparison|survey|sources)\b/i.test(prompt);
         verdict = words <= 12 ? 'Simple'
-          : this.looksClearlyComplex(prompt) ? 'Complex'
+          : (this.looksClearlyComplex(prompt) || broadResearch) ? 'Complex'
           : 'Moderate';
-        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by ${verdict === 'Complex' ? 'system-component signals' : 'prompt length'}`);
+        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by ${verdict !== 'Complex' ? 'prompt length' : broadResearch ? 'research signals' : 'system-component signals'}`);
       }
       return verdict;
     } catch (err) {
@@ -3115,10 +3117,13 @@ function trimTrailing(text: string, chars: string): string {
 /** Nouns a component is called by ("payments service"), and so may follow its name. */
 const COMPONENT_HEADS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'server']);
 /** Nouns that are a system-level component on their own ("the backend", "auth"). */
-const COMPONENT_WORDS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'full-stack', 'fullstack', 'microservice', 'microservices', 'database-schema', 'authentication', 'auth']);
+// Not "auth": "add auth to my todo app" is one change to one app.
+const COMPONENT_WORDS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'full-stack', 'fullstack', 'microservice', 'microservices', 'database-schema']);
+/** Words before a named component that make it one already there ("in the orders service"). */
+const EXISTING = new Set(['the', 'this', 'that', 'our', 'my', 'its', 'their', 'existing', 'current']);
 /** Words before a component noun that do not name it ("the app", "a new service"). */
 const NOT_A_NAME = new Set(['a', 'an', 'the', 'this', 'that', 'my', 'our', 'your', 'its', 'their', 'one', 'single', 'small', 'simple', 'new', 'same', 'whole', 'entire', 'existing', 'basic', 'tiny', 'own', 'little', 'quick', 'full', 'and', 'or', 'of', 'to', 'for', 'with', 'in', 'on']);
-const COMPONENT_KIND: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack', auth: 'authentication' };
+const COMPONENT_KIND: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack' };
 /** A component noun's kind: plural and synonym folded ("applications" -> "app"). */
 function componentKind(word: string): string {
   const w = word === 'microservices' ? word : word.replace(/s$/, '');
@@ -3128,9 +3133,10 @@ const isHead = (w: string | undefined): boolean => !!w && (COMPONENT_HEADS.has(w
 const isComponentWord = (w: string): boolean => COMPONENT_WORDS.has(w) || (w.endsWith('s') && COMPONENT_WORDS.has(w.slice(0, -1)));
 
 /**
- * How many distinct system-level components a prompt names. "payments service" and
- * "notifications service" are two; "backend service" is the backend; "a todo app; the
- * application" is one app. One pass over the words. Deliberately conservative: an
+ * How many distinct system-level components a prompt names to build. "payments service"
+ * and "notifications service" are two; "backend service" is the backend; "a todo app; the
+ * application" is one app; "the orders service" is one already there, so it is context,
+ * not a deliverable. One pass over the words. Deliberately conservative: an
  * under-count leaves the decision to the classifier, an over-count forces the full
  * hierarchy on one agent's work.
  */
@@ -3147,8 +3153,8 @@ function countSystemComponents(prompt: string): number {
     if (next && isHead(next[0]) && !NOT_A_NAME.has(w) && text.slice(words[i]!.index! + w.length, next.index) === ' ') {
       const kind = componentKind(next[0]);
       kindsNamed.add(kind);
-      if (isComponentWord(w)) { named.add(componentKind(w)); kindsNamed.add(componentKind(w)); }
-      else named.add(`${w} ${kind}`);
+      if (isComponentWord(w)) kindsNamed.add(componentKind(w));
+      if (!EXISTING.has(words[i - 1]?.[0] ?? '')) named.add(isComponentWord(w) ? componentKind(w) : `${w} ${kind}`);
       i += 1;
       continue;
     }
