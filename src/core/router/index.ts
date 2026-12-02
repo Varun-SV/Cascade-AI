@@ -1567,7 +1567,7 @@ export class CascadeRouter extends EventEmitter {
         // without streaming under the same cap, and failed a task the bare model finished
         // in ten seconds. The clock now restarts on every chunk; a stalled stream still ends.
         const { idleMs, maxMs } = cloudStreamLimits(this.config);
-        let timedOut = false;
+        let capHit = false;
         try {
           result = await withIdleTimeoutAbort(
             (signal, touch) => provider.generateStream({ ...options, signal }, (chunk) => {
@@ -1577,11 +1577,11 @@ export class CascadeRouter extends EventEmitter {
             }),
             idleMs,
             maxMs,
-            `Model ${model.id} stream timed out: nothing for ${Math.round(idleMs / 1000)}s`,
-            `Model ${model.id} stream timed out after ${Math.round(maxMs / 1000)}s`,
+            `Model ${model.id} stream timed out: nothing for ${formatTimeout(idleMs)}`,
+            `Model ${model.id} stream timed out after ${formatTimeout(maxMs)}`,
             [options.signal, runAbort.signal],
           ).catch((e: unknown) => {
-            if (e instanceof CallTimeoutError) timedOut = true;
+            if (e instanceof CallTimeoutError && e.kind === 'total') capHit = true;
             throw e;
           });
         } catch (streamErr) {
@@ -1589,10 +1589,10 @@ export class CascadeRouter extends EventEmitter {
           if ((streamErr instanceof Error && streamErr.name === 'AbortError') || runSignal?.aborted || options.signal?.aborted) {
             throw streamErr;
           }
-          // Our own clock ran out: asking again without streaming would wait the same again
-          // for the same answer (generate() streams internally on the built-in providers).
-          // The worker hears of it now, and the outer catch can move to another model.
-          if (timedOut) throw streamErr;
+          // Still answering at the whole-call cap: asking again without streaming would write
+          // the same answer again under a shorter limit. The worker hears of it now. A stall
+          // (a dropped connection, a proxy holding back SSE) gets the one plain request below.
+          if (capHit) throw streamErr;
           // A SYSTEMIC failure is not a stalled stream, and retrying it
           // non-streaming just asks the same dead account the same question.
           // The built-in OpenAI and Anthropic providers implement generate()
@@ -1611,7 +1611,7 @@ export class CascadeRouter extends EventEmitter {
           result = await withTimeoutAbort(
             (signal) => provider.generate({ ...options, signal }),
             plainMs,
-            `Model ${model.id} inference timed out after ${Math.round(plainMs / 1000)}s`,
+            `Model ${model.id} inference timed out after ${formatTimeout(plainMs)}`,
             [options.signal, runAbort.signal],
           );
         }
@@ -1622,7 +1622,7 @@ export class CascadeRouter extends EventEmitter {
         result = await withTimeoutAbort(
           (signal) => provider.generate({ ...options, signal }),
           maxMs,
-          `Model ${model.id} inference timed out after ${Math.round(maxMs / 1000)}s`,
+          `Model ${model.id} inference timed out after ${formatTimeout(maxMs)}`,
           [options.signal, runAbort.signal],
         );
       }
@@ -3381,11 +3381,17 @@ export const CLOUD_IDLE_TIMEOUT_MS = 300_000;
 /** The total timeout of one cloud call made without streaming. */
 export const CLOUD_CALL_TIMEOUT_MS = 120_000;
 
+/** A timeout for a message: whole seconds, or milliseconds under one second. */
+function formatTimeout(ms: number): string {
+  return ms < 1000 ? `${ms}ms` : `${Math.round(ms / 1000)}s`;
+}
+
 /**
  * A streamed cloud call's stall window and total cap. With no `cloudStallTimeoutMs`, a
  * `cloudInferenceTimeoutMs` changed from its default keeps what it meant before the split
  * (the total for any one call), so a config raised for long writes, or lowered to fail fast,
- * behaves as it did.
+ * behaves as it did. A value of exactly 120000, the old default, cannot be told apart from
+ * unset and gets the new limits; set `cloudStallTimeoutMs` to choose them.
  */
 export function cloudStreamLimits(config: Pick<CascadeConfig, 'cloudStallTimeoutMs' | 'cloudInferenceTimeoutMs'>): { idleMs: number; maxMs: number } {
   if (config.cloudStallTimeoutMs !== undefined) return { idleMs: config.cloudStallTimeoutMs, maxMs: cloudCallCapMs(config.cloudStallTimeoutMs) };

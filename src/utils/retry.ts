@@ -215,7 +215,9 @@ export async function withTimeoutAbort<T>(
 
 /** The idle or total clock of withIdleTimeoutAbort ran out (not an error from the operation). */
 export class CallTimeoutError extends Error {
-  constructor(message: string) { super(message); this.name = 'CallTimeoutError'; }
+  /** 'idle': nothing arrived for the idle window (a stall); 'total': the whole-call cap. */
+  readonly kind: 'idle' | 'total';
+  constructor(message: string, kind: 'idle' | 'total' = 'total') { super(message); this.name = 'CallTimeoutError'; this.kind = kind; }
 }
 
 /**
@@ -242,7 +244,7 @@ export async function withIdleTimeoutAbort<T>(
     // A provider that ignores the abort and keeps calling back must not start a new timer.
     if (settled) return;
     if (idle !== undefined) clearTimeout(idle);
-    idle = setTimeout(() => { const e = new CallTimeoutError(idleMessage); fail?.(e); watchdog.abort(e); }, idleMs);
+    idle = setTimeout(() => { const e = new CallTimeoutError(idleMessage, 'idle'); fail?.(e); watchdog.abort(e); }, idleMs);
   };
   arm();
   try {

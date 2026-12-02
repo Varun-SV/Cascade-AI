@@ -468,7 +468,8 @@ export const CascadeConfigSchema = z.object({
    * call is treated as stalled. The clock restarts on every chunk, so a long answer
    * is never cut off; a whole streamed call is capped at 3x this (15 minutes by default).
    * Default: 5 minutes. Left unset, a `cloudInferenceTimeoutMs` changed from its default
-   * still caps streamed calls in total, as it did before this setting existed.
+   * (any value but 120000) still caps streamed calls in total, as it did before this
+   * setting existed.
    */
   cloudStallTimeoutMs: z.number().int().min(1000).optional(),
   /**

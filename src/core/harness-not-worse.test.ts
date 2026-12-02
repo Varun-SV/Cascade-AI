@@ -31,13 +31,25 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
   });
 
-  it('a stream that goes quiet times out, and is not asked again without streaming', async () => {
+  it('a stream that stalls gets one plain request', async () => {
     const plain = vi.fn(async () => done);
     const router = await routerWith({
       generateStream: (_o: unknown, onChunk: (c: { text: string }) => void) => { onChunk({ text: 'par' }); return new Promise(() => {}); },
       generate: plain,
     }, 60);
-    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).rejects.toThrow(/timed out: nothing for/);
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
+    expect(plain).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stream still answering at the whole-call cap is not asked again without streaming', async () => {
+    const plain = vi.fn(async () => done);
+    const router = await routerWith({
+      generateStream: async (_o: unknown, onChunk: (c: { text: string }) => void) => {
+        for (;;) { onChunk({ text: 'more' }); await new Promise((r) => setTimeout(r, 20)); }
+      },
+      generate: plain,
+    }, 60); // cap 180 ms; a chunk every 20 ms never stalls
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).rejects.toThrow(/stream timed out after 180ms/);
     expect(plain).not.toHaveBeenCalled();
   });
 
@@ -129,6 +141,8 @@ describe('two settings: a plain call\'s timeout, and a stream\'s stall window', 
     const config = {} as CascadeConfig;
     applySettingsPayload(config, { advanced: { cloudStallTimeoutMs: 240_000 } } as never);
     expect(config.cloudStallTimeoutMs).toBe(240_000);
+    applySettingsPayload(config, { advanced: { cloudStallTimeoutMs: null } } as never);
+    expect('cloudStallTimeoutMs' in config).toBe(false);
   });
 });
 
