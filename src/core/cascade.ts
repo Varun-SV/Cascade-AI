@@ -1998,8 +1998,10 @@ export class Cascade extends EventEmitter {
 
   /**
    * Build signals for the complexity floor: a build verb, and how many DISTINCT system-level
-   * components the prompt names. Synonyms count once ("app" and "application"), and a
-   * component named with its kind ("authentication service", "backend api") counts once.
+   * components the prompt names. A named component ("payments service", "mobile app") is
+   * one per name, so two services count two; a bare noun ("the application", "a backend")
+   * counts once per kind, and not at all when a named component of that kind is there
+   * already ("a todo app; the application ..." is one app).
    */
   private buildSignals(prompt: string): { buildVerb: boolean; scaleCount: number } {
     const p = prompt.trim();
@@ -2008,13 +2010,7 @@ export class Cascade extends EventEmitter {
     // System-scale nouns only. "test suite", "project", "codebase" and "multiple files" were
     // here too, so "implement the parser so the test suite passes" floored a one-agent task
     // to Complex over the classifier's Simple (the bare model solved those in one go).
-    const named = p.toLowerCase()
-      // "<kind> service/app/api/platform" is one component, named by its kind.
-      .replace(/\b(backend|frontend|authentication|auth|web|mobile)[- ](?:service|app(?:lication)?|api|platform|server)s?\b/g, '$1');
-    const canonical: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack', 'full stack': 'full-stack', auth: 'authentication' };
-    const scaleCount = new Set((named.match(/\b(?:app(?:lication)?|platform|service|backend|frontend|full[- ]?stack|website|dashboard|pipeline|microservices?|database schema|authentication|auth)\b/g) ?? [])
-      .map((w) => canonical[w] ?? w)).size;
-    return { buildVerb, scaleCount };
+    return { buildVerb, scaleCount: countSystemComponents(p) };
   }
 
   /**
@@ -2196,15 +2192,16 @@ ${prompt}`
         const raw = match[1] === 'simple' ? 'Simple' : match[1] === 'moderate' ? 'Moderate' : 'Complex';
         verdict = this.floorComplexity(prompt, raw, 'classifier', reason || 'no reason given');
       } else {
-        // Unparseable verdict (common with chatty local models). Default by
-        // length, but do NOT cap a clearly-complex-looking long prompt at
-        // Moderate — otherwise a small model's garbled reply strands real build
-        // work at T2 and T1 never runs. Short prompts stay cheap (Simple).
+        // Unparseable verdict (common with chatty local models). Short prompts stay
+        // Simple; a build naming two or more system components gets the full hierarchy,
+        // so a garbled reply does not strand it at T2; anything else is Moderate. Length
+        // alone no longer means Complex: a long, detailed spec for one module is one
+        // agent's work.
         const words = prompt.trim().split(/\s+/).length;
         verdict = words <= 12 ? 'Simple'
           : this.looksClearlyComplex(prompt) ? 'Complex'
           : 'Moderate';
-        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by length/signals`);
+        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by ${verdict === 'Complex' ? 'system-component signals' : 'prompt length'}`);
       }
       return verdict;
     } catch (err) {
@@ -3115,8 +3112,47 @@ function trimTrailing(text: string, chars: string): string {
   return text.slice(0, end);
 }
 
+/** Nouns a component is called by ("payments service"), and so may follow its name. */
+const COMPONENT_HEADS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'server']);
+/** Nouns that are a system-level component on their own ("the backend", "auth"). */
+const COMPONENT_WORDS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'full-stack', 'fullstack', 'microservice', 'microservices', 'database-schema', 'authentication', 'auth']);
+/** Words before a component noun that do not name it ("the app", "a new service"). */
+const NOT_A_NAME = new Set(['a', 'an', 'the', 'this', 'that', 'my', 'our', 'your', 'its', 'their', 'one', 'single', 'small', 'simple', 'new', 'same', 'whole', 'entire', 'existing', 'basic', 'tiny', 'own', 'little', 'quick', 'full', 'and', 'or', 'of', 'to', 'for', 'with', 'in', 'on']);
+const COMPONENT_KIND: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack', auth: 'authentication' };
+/** A component noun's kind: plural and synonym folded ("applications" -> "app"). */
+function componentKind(word: string): string {
+  const w = word === 'microservices' ? word : word.replace(/s$/, '');
+  return COMPONENT_KIND[w] ?? w;
+}
+const isHead = (w: string | undefined): boolean => !!w && (COMPONENT_HEADS.has(w) || (w.endsWith('s') && COMPONENT_HEADS.has(w.slice(0, -1))));
+const isComponentWord = (w: string): boolean => COMPONENT_WORDS.has(w) || (w.endsWith('s') && COMPONENT_WORDS.has(w.slice(0, -1)));
+
 /**
- * Whether a line has a joining word ("and", "then", "also", "plus", "as well as")
- * followed later on that line by "and", "then" or "also": a multi-part ask. Found
- * by the words' positions, not by a `.*` between two patterns.
+ * How many distinct system-level components a prompt names. "payments service" and
+ * "notifications service" are two; "backend service" is the backend; "a todo app; the
+ * application" is one app. One pass over the words. Deliberately conservative: an
+ * under-count leaves the decision to the classifier, an over-count forces the full
+ * hierarchy on one agent's work.
  */
+function countSystemComponents(prompt: string): number {
+  const text = prompt.toLowerCase().replace(/\bdatabase schema\b/g, 'database-schema').replace(/\bfull stack\b/g, 'full-stack');
+  const words = [...text.matchAll(/[a-z0-9][a-z0-9-]*/g)];
+  const named = new Set<string>();
+  const kindsNamed = new Set<string>();
+  const bare: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]![0];
+    const next = words[i + 1];
+    // A name and a head with only a space between them: "payments service", "backend service".
+    if (next && isHead(next[0]) && !NOT_A_NAME.has(w) && text.slice(words[i]!.index! + w.length, next.index) === ' ') {
+      const kind = componentKind(next[0]);
+      kindsNamed.add(kind);
+      if (isComponentWord(w)) { named.add(componentKind(w)); kindsNamed.add(componentKind(w)); }
+      else named.add(`${w} ${kind}`);
+      i += 1;
+      continue;
+    }
+    if (isComponentWord(w)) bare.push(componentKind(w));
+  }
+  return named.size + new Set(bare.filter((k) => !kindsNamed.has(k))).size;
+}

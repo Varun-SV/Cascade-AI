@@ -2,7 +2,7 @@
 // (Polyglot exercises and a SWE-bench issue) had the bare model pass 26/26 and Cascade
 // 23/26: these are the causes it found, each pinned by a test.
 import { describe, expect, it, vi } from 'vitest';
-import { CascadeRouter } from './router/index.js';
+import { CascadeRouter, cloudStreamLimits } from './router/index.js';
 import { isNoReasoningRefusal, noteNoReasoningRefused, openaiReasoningEffort } from '../providers/thinking.js';
 import type { CascadeConfig, ModelInfo } from '../types.js';
 
@@ -46,6 +46,29 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     const router = await routerWith({ generateStream: () => new Promise(() => {}), generate: plain }, 60);
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
     expect(plain).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stream that only connected (life chunks, no text) and stalled still gets one plain request', async () => {
+    const plain = vi.fn(async () => done);
+    const router = await routerWith({
+      generateStream: (_o: unknown, onChunk: (c: { text: string }) => void) => { onChunk({ text: '' }); return new Promise(() => {}); },
+      generate: plain,
+    }, 60);
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
+    expect(plain).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stream that errors with too little of its cap left is not asked again', async () => {
+    const plain = vi.fn(async () => done);
+    const router = await routerWith({
+      generateStream: async (_o: unknown, onChunk: (c: { text: string }) => void) => {
+        for (let i = 0; i < 8; i++) { onChunk({ text: 'part' }); await new Promise((r) => setTimeout(r, 20)); } // most of the 180 ms cap
+        throw new Error('ECONNRESET');
+      },
+      generate: plain,
+    }, 60);
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).rejects.toThrow(/ECONNRESET/);
+    expect(plain).not.toHaveBeenCalled();
   });
 
   it('the plain fallback keeps the plain-call timeout, not what is left of the stream cap', async () => {
@@ -121,8 +144,15 @@ describe('two settings: a plain call\'s timeout, and a stream\'s stall window', 
   it('defaults to 2 minutes and 5 minutes, and keeps any value set, 120000 included', async () => {
     const { CascadeConfigSchema } = await import('../config/schema.js');
     expect(CascadeConfigSchema.shape.cloudInferenceTimeoutMs.parse(undefined)).toBe(120_000);
-    expect(CascadeConfigSchema.shape.cloudStallTimeoutMs.parse(undefined)).toBe(300_000);
     expect(CascadeConfigSchema.shape.cloudStallTimeoutMs.parse(120_000)).toBe(120_000);
+    expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 120_000 })).toEqual({ idleMs: 300_000, maxMs: 900_000 });
+    expect(cloudStreamLimits({ cloudStallTimeoutMs: 120_000, cloudInferenceTimeoutMs: 120_000 })).toEqual({ idleMs: 120_000, maxMs: 360_000 });
+  });
+
+  it('a cloudInferenceTimeoutMs changed before the split still caps a streamed call in total', () => {
+    expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 1_800_000 })).toEqual({ idleMs: 300_000, maxMs: 1_800_000 });
+    expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 30_000 })).toEqual({ idleMs: 30_000, maxMs: 30_000 });
+    expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 30_000, cloudStallTimeoutMs: 300_000 })).toEqual({ idleMs: 300_000, maxMs: 900_000 });
   });
   it('the desktop settings payload carries the stall window both ways', async () => {
     const { applySettingsPayload } = await import('../config/settings-payload.js');

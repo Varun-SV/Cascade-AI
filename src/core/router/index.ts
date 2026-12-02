@@ -1566,18 +1566,17 @@ export class CascadeRouter extends EventEmitter {
         // suite) was cut off at two minutes while still answering, then asked again
         // without streaming under the same cap, and failed a task the bare model finished
         // in ten seconds. The clock now restarts on every chunk; a stalled stream still ends.
-        const idleMs = this.config.cloudStallTimeoutMs ?? CLOUD_IDLE_TIMEOUT_MS;
-        const maxMs = cloudCallCapMs(idleMs);
+        const { idleMs, maxMs } = cloudStreamLimits(this.config);
+        const plainMs = this.config.cloudInferenceTimeoutMs ?? CLOUD_CALL_TIMEOUT_MS;
         const startedAt = Date.now();
         let timedOut = false;
         let sawChunk = false;
         try {
           result = await withIdleTimeoutAbort(
             (signal, touch) => provider.generateStream({ ...options, signal }, (chunk) => {
-              touch();
-              sawChunk = true;
+              touch(); // every event is life, text or not
               const text = typeof chunk?.text === 'string' ? chunk.text : '';
-              if (text) onChunk({ ...chunk, text });
+              if (text) { sawChunk = true; onChunk({ ...chunk, text }); }
             }),
             idleMs,
             maxMs,
@@ -1611,9 +1610,12 @@ export class CascadeRouter extends EventEmitter {
           // The stalled attempt has been aborted by now, so this is the only
           // request in flight and the reservation taken above still covers it.
           noteShots();
-          // A plain call's own timeout, and never past what is left of the call's cap.
-          const plainMs = this.config.cloudInferenceTimeoutMs ?? CLOUD_CALL_TIMEOUT_MS;
-          const leftMs = Math.min(plainMs, Math.max(1_000, maxMs - (Date.now() - startedAt)));
+          // Never past what is left of the call's cap. A stream that had been answering may
+          // use all of it, since generate() writes the whole answer again; one that had not
+          // gets a plain call's timeout. With too little left to answer, it is not sent.
+          const remainingMs = maxMs - (Date.now() - startedAt);
+          const leftMs = sawChunk ? remainingMs : Math.min(plainMs, remainingMs);
+          if (leftMs < Math.min(plainMs, idleMs)) throw streamErr;
           result = await withTimeoutAbort(
             (signal) => provider.generate({ ...options, signal }),
             leftMs,
@@ -3386,6 +3388,19 @@ export const CLOUD_IDLE_TIMEOUT_MS = 300_000;
 
 /** The total timeout of one cloud call made without streaming. */
 export const CLOUD_CALL_TIMEOUT_MS = 120_000;
+
+/**
+ * A streamed cloud call's stall window and total cap. With no `cloudStallTimeoutMs`, a
+ * `cloudInferenceTimeoutMs` changed from its default keeps what it meant before the split
+ * (the total for any one call), so a config raised for long writes, or lowered to fail fast,
+ * behaves as it did.
+ */
+export function cloudStreamLimits(config: Pick<CascadeConfig, 'cloudStallTimeoutMs' | 'cloudInferenceTimeoutMs'>): { idleMs: number; maxMs: number } {
+  if (config.cloudStallTimeoutMs !== undefined) return { idleMs: config.cloudStallTimeoutMs, maxMs: cloudCallCapMs(config.cloudStallTimeoutMs) };
+  const legacy = config.cloudInferenceTimeoutMs;
+  if (legacy !== undefined && legacy !== CLOUD_CALL_TIMEOUT_MS) return { idleMs: Math.min(CLOUD_IDLE_TIMEOUT_MS, legacy), maxMs: legacy };
+  return { idleMs: CLOUD_IDLE_TIMEOUT_MS, maxMs: cloudCallCapMs(CLOUD_IDLE_TIMEOUT_MS) };
+}
 
 /** The most one cloud call may take in all: three idle windows (15 minutes by default). */
 export function cloudCallCapMs(idleMs: number): number {

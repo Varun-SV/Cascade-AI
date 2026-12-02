@@ -1213,6 +1213,21 @@ describe('prompt checks that run on the user\'s text', () => {
     expect(c.buildSignals('build a backend service and an admin dashboard').scaleCount).toBe(2);
   });
 
+  it.each([
+    ['build a payments service and a notifications service', 2],
+    ['build a mobile app with a backend for orders', 2],
+    ['build a web app and a mobile app', 2],
+    ['build an admin dashboard and a customer dashboard', 2],
+    ['Build a todo app; the application should persist its items', 1],
+    ['Implement rate limiting in the authentication service', 1],
+    ['Create a backend service that exposes the inventory over a small REST api with tests', 1],
+    ['Build a full-stack web application with an authentication system and a REST api', 3],
+    ['build a new backend service and an admin dashboard for the deploy pipeline', 3],
+    ['Implement the bank account module so the whole test suite passes across the project', 0],
+  ] as const)('counts the system components a prompt names: %s -> %d', (prompt, n) => {
+    expect(checks().buildSignals(prompt).scaleCount).toBe(n);
+  });
+
   it('stay linear on input made to make a regex backtrack', () => {
     const c = checks();
     const started = Date.now();
@@ -1221,6 +1236,7 @@ describe('prompt checks that run on the user\'s text', () => {
     c.looksLikeSimpleArtifactTask(`create ${'create '.repeat(20_000)}`);
     c.buildSignals(`build an app ${'and '.repeat(20_000)}x`);
     c.buildSignals(`build an app${'\n'.repeat(50_000)}x`);
+    c.buildSignals(`build ${'a-'.repeat(50_000)}x app`);
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
