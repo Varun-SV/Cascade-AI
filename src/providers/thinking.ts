@@ -144,6 +144,25 @@ export function isOpenAIReasoningModel(id: string): boolean {
   return /(^o[1345]\b)|(^o[1345]-)|gpt-?[56]/.test(m);
 }
 
+const learnedNoReasoningRefused = new Set<string>();
+
+/** Models that refuse reasoning_effort 'none': GPT-6.2 and later, or one seen to refuse it. */
+export function rejectsNoReasoning(modelId: string): boolean {
+  const id = (modelId || '').toLowerCase();
+  return /gpt-?6\.(?:[2-9]|\d{2,})/.test(id) || learnedNoReasoningRefused.has(id);
+}
+
+/** The refusal of reasoning_effort 'none', so the call can be retried at 'low' and remembered. */
+export function isNoReasoningRefusal(err: unknown): boolean {
+  const e = err as { status?: number; message?: string; error?: { message?: string } } | undefined;
+  const msg = `${e?.message ?? ''} ${e?.error?.message ?? ''}`;
+  return /reasoning[._ ]?effort/i.test(msg) && /'none'/.test(msg) && /(not support|unsupported)/i.test(msg);
+}
+
+export function noteNoReasoningRefused(modelId: string): void {
+  learnedNoReasoningRefused.add((modelId || '').toLowerCase());
+}
+
 /**
  * The reasoning effort for an OpenAI model at this level, or undefined to send
  * none. 'off' is the least each family takes: `none` where it exists (GPT-5.1
@@ -152,6 +171,10 @@ export function isOpenAIReasoningModel(id: string): boolean {
 export function openaiReasoningEffort(modelId: string, level: ThinkingLevel | undefined): 'none' | 'minimal' | Effort | undefined {
   if (!level || level === 'auto' || !isOpenAIReasoningModel(modelId)) return undefined;
   if (level !== 'off') return LEVEL_EFFORT[level];
+  // GPT-6.2 refuses 'none' ("Supported values are: 'low', 'medium', 'high', and 'xhigh'"),
+  // which failed every small structured call on Sol, the task classifier included, so every
+  // task took the heavier route. A model seen to refuse it is remembered the same way.
+  if (rejectsNoReasoning(modelId)) return 'low';
   if (/gpt-?6|gpt-?5\.[1-9]/i.test(modelId)) return 'none';
   if (/gpt-?5/i.test(modelId)) return 'minimal';
   return 'low';
