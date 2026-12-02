@@ -1237,7 +1237,12 @@ describe('prompt checks that run on the user\'s text', () => {
     ['build a new backend service and an admin dashboard for the deploy pipeline', 2], // the pipeline exists
     ['Implement the bank account module so the whole test suite passes across the project', 0],
     ['Implement auth for my todo app', 0],
-    ['Implement caching in the orders service so it stops hammering the inventory service', 0],
+    ['Implement caching in the orders service so it stops hammering the inventory service', 1], // under 2: no floor
+    ['Implement a login screen in my app and connect it to our backend', 0],
+    ['Implement CSV export on the app\'s dashboard', 0],
+    ['Build an app that calls a weather service', 2], // an app plus an integration: needs a design
+    ['Build three microservices for orders, payments and shipping', 3],
+    ['build a backend and a front-end', 2],
   ] as const)('counts the system components a prompt names: %s -> %d', (prompt, n) => {
     expect(checks().buildSignals(prompt).scaleCount).toBe(n);
   });

@@ -2199,11 +2199,13 @@ ${prompt}`
         // for one module is one agent's work.
         const words = prompt.trim().split(/\s+/).length;
         // A long research or comparison ask is the classifier prompt's own "Complex" case.
-        const broadResearch = words >= 40 && /\b(?:research|investigate|compare|comparison|survey|sources)\b/i.test(prompt);
+        const broadResearch = words >= 40 && /\b(?:research|investigate|compare|comparison|survey)\b/i.test(prompt)
+          && /\b(?:report|summary|write-?up|recommendation|brief)\b/i.test(prompt);
+        const components = words > 12 && this.looksClearlyComplex(prompt);
         verdict = words <= 12 ? 'Simple'
-          : (this.looksClearlyComplex(prompt) || broadResearch) ? 'Complex'
+          : (components || broadResearch) ? 'Complex'
           : 'Moderate';
-        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by ${verdict !== 'Complex' ? 'prompt length' : broadResearch ? 'research signals' : 'system-component signals'}`);
+        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by ${verdict !== 'Complex' ? 'prompt length' : components ? 'system-component signals' : 'research signals'}`);
       }
       return verdict;
     } catch (err) {
@@ -3119,10 +3121,15 @@ const COMPONENT_HEADS = new Set(['app', 'application', 'service', 'platform', 'd
 /** Nouns that are a system-level component on their own ("the backend", "auth"). */
 // Not "auth": "add auth to my todo app" is one change to one app.
 const COMPONENT_WORDS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'full-stack', 'fullstack', 'microservice', 'microservices', 'database-schema']);
-/** Words before a named component that make it one already there ("in the orders service"). */
-const EXISTING = new Set(['the', 'this', 'that', 'our', 'my', 'its', 'their', 'existing', 'current']);
+/** Words before a component that make it one already there ("my app", "our backend", "the app's"). */
+const POSSESSIVE = new Set(['our', 'my', 'its', 'their', 'your', 'existing', 'current', 's']);
+/** "the" after one of these points at one already there ("in the orders service"); "build the backend" does not. */
+const PLACE = new Set(['in', 'into', 'to', 'on', 'from', 'of', 'inside', 'within', 'for', 'at', 'across']);
+const DEFINITE = new Set(['the', 'this', 'that']);
+/** Counts before a plural component ("three microservices", "two services"). */
+const HOW_MANY: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, several: 2, multiple: 2 };
 /** Words before a component noun that do not name it ("the app", "a new service"). */
-const NOT_A_NAME = new Set(['a', 'an', 'the', 'this', 'that', 'my', 'our', 'your', 'its', 'their', 'one', 'single', 'small', 'simple', 'new', 'same', 'whole', 'entire', 'existing', 'basic', 'tiny', 'own', 'little', 'quick', 'full', 'and', 'or', 'of', 'to', 'for', 'with', 'in', 'on']);
+const NOT_A_NAME = new Set(['s', 'a', 'an', 'the', 'this', 'that', 'my', 'our', 'your', 'its', 'their', 'one', 'single', 'small', 'simple', 'new', 'same', 'whole', 'entire', 'existing', 'basic', 'tiny', 'own', 'little', 'quick', 'full', 'and', 'or', 'of', 'to', 'for', 'with', 'in', 'on']);
 const COMPONENT_KIND: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack' };
 /** A component noun's kind: plural and synonym folded ("applications" -> "app"). */
 function componentKind(word: string): string {
@@ -3135,13 +3142,15 @@ const isComponentWord = (w: string): boolean => COMPONENT_WORDS.has(w) || (w.end
 /**
  * How many distinct system-level components a prompt names to build. "payments service"
  * and "notifications service" are two; "backend service" is the backend; "a todo app; the
- * application" is one app; "the orders service" is one already there, so it is context,
- * not a deliverable. One pass over the words. Deliberately conservative: an
+ * application" is one app; "in the orders service" and "my app" are ones already there,
+ * so they are context, not deliverables. One pass over the words. Deliberately conservative: an
  * under-count leaves the decision to the classifier, an over-count forces the full
  * hierarchy on one agent's work.
  */
 function countSystemComponents(prompt: string): number {
-  const text = prompt.toLowerCase().replace(/\bdatabase schema\b/g, 'database-schema').replace(/\bfull stack\b/g, 'full-stack');
+  const text = prompt.toLowerCase()
+    .replace(/\bdatabase schema\b/g, 'database-schema').replace(/\bfull stack\b/g, 'full-stack')
+    .replace(/\bfront-end\b/g, 'frontend').replace(/\bback-end\b/g, 'backend');
   const words = [...text.matchAll(/[a-z0-9][a-z0-9-]*/g)];
   const named = new Set<string>();
   const kindsNamed = new Set<string>();
@@ -3149,16 +3158,27 @@ function countSystemComponents(prompt: string): number {
   for (let i = 0; i < words.length; i++) {
     const w = words[i]![0];
     const next = words[i + 1];
+    const prev = words[i - 1]?.[0] ?? '';
+    const existing = POSSESSIVE.has(prev) || (DEFINITE.has(prev) && PLACE.has(words[i - 2]?.[0] ?? ''));
+    // "three microservices", "two services": that many components.
+    if (next && HOW_MANY[w] && /s$/.test(next[0]) && (isHead(next[0]) || isComponentWord(next[0]))) {
+      const kind = componentKind(next[0]);
+      kindsNamed.add(kind);
+      for (let k = 1; k <= HOW_MANY[w]!; k++) named.add(`${kind} #${k}`);
+      i += 1;
+      continue;
+    }
     // A name and a head with only a space between them: "payments service", "backend service".
     if (next && isHead(next[0]) && !NOT_A_NAME.has(w) && text.slice(words[i]!.index! + w.length, next.index) === ' ') {
       const kind = componentKind(next[0]);
       kindsNamed.add(kind);
       if (isComponentWord(w)) kindsNamed.add(componentKind(w));
-      if (!EXISTING.has(words[i - 1]?.[0] ?? '')) named.add(isComponentWord(w) ? componentKind(w) : `${w} ${kind}`);
+      if (!existing) named.add(isComponentWord(w) ? componentKind(w) : `${w} ${kind}`);
       i += 1;
       continue;
     }
-    if (isComponentWord(w)) bare.push(componentKind(w));
+    // A bare noun names a new component unless it is one already there ("my app", "our backend").
+    if (isComponentWord(w) && !existing) bare.push(componentKind(w));
   }
   return named.size + new Set(bare.filter((k) => !kindsNamed.has(k))).size;
 }
