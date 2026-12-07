@@ -2,7 +2,7 @@
 
 > **One prompt becomes an organization of AI agents that plan, delegate and work in parallel,** with a model chosen for each step. Every run shows what it cost, tier by tier.
 
-[![npm](https://img.shields.io/npm/v/cascade-ai?color=aaff00&label=npm)](https://www.npmjs.com/package/cascade-ai)
+[![npm](https://img.shields.io/badge/npm-cascade--ai-aaff00.svg?logo=npm&logoColor=white)](https://www.npmjs.com/package/cascade-ai)
 [![DOI](https://zenodo.org/badge/1199633168.svg)](https://doi.org/10.5281/zenodo.23427428)
 [![license](https://img.shields.io/badge/license-MIT-aaff00.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.22.2-5AB4E8.svg)](#install-and-quick-start)

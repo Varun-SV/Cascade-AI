@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.99.15 - 2026-12-07
+
 ### Fixed
+- **Linux installers and updates are published again.** Since GitHub's `ubuntu-latest` runner moved to Ubuntu 26.04 (rpm 6), the `.rpm` build that electron-builder's bundled fpm drives failed, which stopped the Linux job before `latest-linux.yml` was published: Linux users got no updates from 0.99.10 to 0.99.14. The Linux build now runs on Ubuntu 24.04, where the AppImage, `.deb`, `.rpm` and Arch packages all build.
 - **GPT-6 Luna and Sol think while they use tools.** Through Chat Completions these models call tools only with `reasoning_effort: none`, and that is where Cascade sent them, so every Luna worker using tools reasoned not at all. On a SymPy bug (SWE-bench) Luna in Cascade failed 4 runs out of 4 while the same model on its own fixed it every time. First-party OpenAI tool calls for these models now go through the Responses API, at the run's thinking level: the same task passed 3 runs out of 3. Azure and OpenAI-compatible gateways keep their routes.
 - **A tool call cut off mid-arguments is said as that.** When a model's reply ended inside a tool call's JSON (an edit too long for one reply), the worker was told "missing required parameter(s): path, old_string, new_string", and GPT-6 Luna sent the same oversized call again. It is now told the arguments were cut off after N characters and to make the call smaller.
 - **Cascade no longer does worse than the model on its own.** Run side by side on 13 benchmark tasks (12 Polyglot exercises and a SWE-bench issue), the bare model passed 26/26 and Cascade 23/26, at about twice the cost and 6-8x the time. Three causes, fixed:
