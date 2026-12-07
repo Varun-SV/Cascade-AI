@@ -289,7 +289,7 @@ export default function SettingsModal({
           <>
             <Row
               title="Default routing"
-              subtitle="How new chats start: Auto balances cost & quality, Quality favors stronger models, Fast favors cheaper/quicker ones. Change it per chat anytime."
+              subtitle="How new chats start: Auto balances cost & quality, Quality favors stronger models, Economy favors cheaper/quicker ones. Change it per chat anytime."
               right={
                 <Segmented
                   label="Default response bias"
@@ -298,7 +298,7 @@ export default function SettingsModal({
                   options={[
                     { value: 'auto', label: 'Auto' },
                     { value: 'quality', label: 'Quality' },
-                    { value: 'fast', label: 'Fast' },
+                    { value: 'fast', label: 'Economy' },
                   ]}
                 />
               }

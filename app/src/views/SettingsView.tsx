@@ -13,6 +13,7 @@ import { UpdatesPanel } from './UpdatesPanel.js';
 import { ChatGptPlanSection } from '../components/ChatGptPlan.js';
 import { refreshOnPlanChange } from '../lib/chatgpt-plan.js';
 import { COMMANDS_HINT, COMMANDS_LABELS, COMMANDS_OPTIONS } from '../lib/commands-setting.js';
+import { DEPTHS, DEPTH_HINT, DEPTH_LABELS } from '../lib/depth.js';
 
 type Tab = 'keys' | 'models' | 'budget' | 'connectors' | 'cloudRuns' | 'workspaces' | 'advanced' | 'data' | 'appearance' | 'updates';
 type Bias = 'balanced' | 'quality' | 'cost';
@@ -939,7 +940,7 @@ export function SettingsView({ socket }: Props) {
               </AdvGroup>
               <AdvGroup title="Routing">
                 <AdvToggle label="Cascade Auto" hint="Pick the best-value model per task from live benchmarks + pricing" value={adv.cascadeAuto} onChange={(v) => setAdvField('cascadeAuto', v)} />
-                <AdvSelect label="Force tier" hint="Pin every run's root tier, bypassing the complexity classifier" value={adv.forceTier} options={['auto', 'T1', 'T2', 'T3']} onChange={(v) => setAdvField('forceTier', v as AdvancedSettings['forceTier'])} />
+                <AdvSelect label="Depth" hint={`How much of the organization each run uses. ${DEPTH_HINT}`} value={adv.forceTier} options={DEPTHS.map((d) => d.value)} labels={DEPTH_LABELS} onChange={(v) => setAdvField('forceTier', v as AdvancedSettings['forceTier'])} />
                 <AdvToggle label="Live benchmarks" hint="Refresh public benchmark scores + prices from the network" value={adv.benchmarksLive} onChange={(v) => setAdvField('benchmarksLive', v)} />
               </AdvGroup>
               <AdvGroup title="Sandbox & knowledge">
