@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { insideNestedRepo } from './permissions/risk.js';
-import { openAuthorship, closeAuthorship, changedDuringCommands, type AuthorshipRecorder } from './checkpoints-authorship.js';
+import { openAuthorship, closeAuthorship, changedDuringCommands, stillAsLeft, type AuthorshipRecorder } from './checkpoints-authorship.js';
 
 export interface Checkpoint {
   /** 1, 2, 3… in the order runs started. */
@@ -156,12 +156,20 @@ export class Checkpoints {
     if (!after) return cp;
     // With the run's own writes known, it changed only those; the rest of the
     // difference is another program's — unless one of the run's own commands
-    // (a script, a test) was running when it changed.
+    // (a script, a test) was running when it changed. A file the run wrote
+    // that is no longer as the run left it (an editor saved over it before the
+    // run ended) is another program's too: /undo would put the pre-run file
+    // over that person's change.
     const all = await this.diff(cp.before, after);
     let wrote: string[] | undefined;
     if (authored?.tracked) {
-      const own = new Set(authored.wrote);
-      for (const [, p] of all) if (!own.has(p) && changedDuringCommands(this.root, p, authored.commands)) own.add(p);
+      const own = new Set<string>();
+      for (const [, p] of all) {
+        const ours = p in authored.states
+          ? stillAsLeft(this.root, p, authored.states[p])
+          : false;
+        if (ours || changedDuringCommands(this.root, p, authored.commands)) own.add(p);
+      }
       wrote = [...own].sort();
     }
     const own = wrote ? new Set(wrote) : null;

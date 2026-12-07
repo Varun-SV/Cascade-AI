@@ -25,13 +25,19 @@
 //  served to Cascade Cloud, whose calls the board never sees) keeps the
 //  whole-folder behaviour.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 export interface AuthorshipRecorder {
   readonly root: string;
   readonly realRoot: string;
-  readonly wrote: Set<string>;
+  /**
+   * Each file the run wrote or removed, with what it left there (a content
+   * hash, or 'gone'): a path the run touched and someone else changed after
+   * is not the run's to take back.
+   */
+  readonly wrote: Map<string, string>;
   /** [start, end] (ms) of each command the run ran while this was open; end is Infinity while it runs. */
   readonly commands: Array<[number, number]>;
   tracked: boolean;
@@ -55,16 +61,48 @@ function inside(root: string, abs: string): string | null {
 /** Start keeping what runs in this process write under `root`. */
 export function openAuthorship(root: string): AuthorshipRecorder {
   const abs = path.resolve(root);
-  const rec: AuthorshipRecorder = { root: abs, realRoot: real(abs), wrote: new Set(), commands: [], tracked: false };
+  const rec: AuthorshipRecorder = { root: abs, realRoot: real(abs), wrote: new Map(), commands: [], tracked: false };
   open.add(rec);
   return rec;
 }
 
-/** Stop keeping, and say what was kept: the paths (relative, with /), the command windows, and whether a run was seen at all. */
-export function closeAuthorship(rec: AuthorshipRecorder): { tracked: boolean; wrote: string[]; commands: Array<[number, number]> } {
+/** What closeAuthorship hands back: the paths, what the run left at each, its command windows, and whether a run was seen at all. */
+export interface Authored {
+  tracked: boolean;
+  /** Project paths (with /), sorted. */
+  wrote: string[];
+  /** For each of `wrote`: the state the run left it in (fileState). */
+  states: Record<string, string>;
+  commands: Array<[number, number]>;
+}
+
+/** Stop keeping, and say what was kept. */
+export function closeAuthorship(rec: AuthorshipRecorder): Authored {
   open.delete(rec);
   const now = Date.now();
-  return { tracked: rec.tracked, wrote: [...rec.wrote].sort(), commands: rec.commands.map(([s, e]) => [s, Math.min(e, now)]) };
+  return {
+    tracked: rec.tracked,
+    wrote: [...rec.wrote.keys()].sort(),
+    states: Object.fromEntries(rec.wrote),
+    commands: rec.commands.map(([s, e]) => [s, Math.min(e, now)]),
+  };
+}
+
+/** Past this a file is not read to fingerprint it: its size and time stand in. */
+const HASH_LIMIT = 64 * 1024 * 1024;
+
+/** A file's state, to tell whether it is still as someone left it: a content hash, 'gone', or 'dir'. */
+export function fileState(abs: string): string {
+  let st: fs.Stats;
+  try { st = fs.statSync(abs); } catch { return 'gone'; }
+  if (st.isDirectory()) return 'dir';
+  if (st.size > HASH_LIMIT) return `size:${st.size}:${Math.floor(st.mtimeMs)}`;
+  try { return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex'); } catch { return 'unreadable'; }
+}
+
+/** Whether `rel` is still as the run left it (`state`, from fileState). */
+export function stillAsLeft(root: string, rel: string, state: string | undefined): boolean {
+  return state !== undefined && fileState(path.join(root, rel)) === state;
 }
 
 /**
@@ -102,13 +140,14 @@ export function noteRunStarted(): void {
   for (const rec of open) rec.tracked = true;
 }
 
-/** A run in this process wrote, made or removed this file. */
+/** A run in this process wrote, made or removed this file: kept with what it left there. */
 export function noteRunWrote(abs: string): void {
   if (!open.size) return;
   const resolved = path.resolve(abs);
   let realAbs: string | undefined;
+  let state: string | undefined;
   for (const rec of open) {
     const rel = inside(rec.root, resolved) ?? inside(rec.realRoot, (realAbs ??= real(resolved)));
-    if (rel) rec.wrote.add(rel);
+    if (rel) rec.wrote.set(rel, (state ??= fileState(resolved)));
   }
 }

@@ -363,4 +363,20 @@ describe('Checkpoints — only what this run wrote', () => {
     expect(read('later.txt')).toBe('another program, after the command');
     expect(r.foreign).toEqual(['later.txt']);
   }, 10_000);
+
+  it('a file the run wrote and an editor then changed is left as the editor saved it', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Edit a.txt'))!;
+    noteRunStarted();
+    const memory = board();
+    write('a.txt', 'edited by the run');
+    memory.noteAuthor('t3-1', path.join(root, 'a.txt'), false);
+    write('a.txt', 'then saved by the editor'); // before the run ended
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual([]);
+    const r = await cp.undo();
+    expect(read('a.txt')).toBe('then saved by the editor');
+    expect(r.foreign).toEqual(['a.txt']);
+    expect(r.restored).toEqual([]);
+  });
 });
