@@ -81,3 +81,18 @@ describe('pdf_create markdown', () => {
     expect(fitted.pages).toBe(1);
   });
 });
+
+describe('markdown that is not formatting stays as written', () => {
+  it('asterisks in globs and arithmetic are printed, not taken for italics', () => {
+    const text = (s: string) => parseInline(s).map((x) => x.text).join('');
+    expect(text('match src/*/index.ts or *.md')).toBe('match src/*/index.ts or *.md');
+    expect(text('2*3*4 = 24')).toBe('2*3*4 = 24');
+    expect(parseInline('an *important* word')).toEqual([{ text: 'an ' }, { text: 'important', italic: true }, { text: ' word' }]);
+  });
+
+  it('a number opening a line inside a paragraph is not a list item', () => {
+    const blocks = parseMarkdown('The count reached\n100. That was the most.\n\n1. first\n2. second');
+    expect(blocks[0]).toEqual({ kind: 'paragraph', text: 'The count reached 100. That was the most.' });
+    expect(blocks.filter((b) => b.kind === 'item')).toHaveLength(2);
+  });
+});

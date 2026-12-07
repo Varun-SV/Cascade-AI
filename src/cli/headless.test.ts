@@ -129,3 +129,11 @@ describe('runFailed / costLine', () => {
     expect(costLine(result({ usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0, costUnknown: true } }), 2)).toBe('cost not tracked · 2 calls');
   });
 });
+
+describe('runHeadless — the answer is printed as written', () => {
+  it('does not rewrite the model\'s text', async () => {
+    const { d, out } = deps(fakeCascade(async () => result({ output: 'Open Settings > Providers in that app.' })));
+    expect(await runHeadless('how?', { workspace: '/w' }, d)).toBe(EXIT.ok);
+    expect(out.join('')).toBe('Open Settings > Providers in that app.\n');
+  });
+});

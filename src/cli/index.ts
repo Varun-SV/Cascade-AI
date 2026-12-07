@@ -197,8 +197,8 @@ program
   .action(async (options) => {
     // `-p ""` is a prompt too, an empty one: refused, not taken for "no prompt" and the TUI.
     if (options.prompt !== undefined) {
-      if (isEmptyPrompt(options.prompt)) process.exit(await runHeadless(options.prompt, { workspace: process.cwd() }));
-      process.exit(await runHeadless(options.prompt, { workspace: workspaceOrExit(), identity: options.identity }));
+      if (isEmptyPrompt(options.prompt)) return exitWhenFlushed(await runHeadless(options.prompt, { workspace: process.cwd() }));
+      return exitWhenFlushed(await runHeadless(options.prompt, { workspace: workspaceOrExit(), identity: options.identity }));
     } else {
       await startRepl({ ...options, workspace: workspaceOrExit() });
     }
@@ -217,6 +217,16 @@ function workspaceOrExit(raw: string | undefined = program.opts<{ workspace?: st
     console.error(chalk.red(err.message));
     process.exit(EXIT.usage);
   }
+}
+
+/**
+ * Ends the process once stdout and stderr have written what they hold:
+ * process.exit doesn't wait for a pipe, so a long answer piped from
+ * `cascade run` could end mid-sentence.
+ */
+function exitWhenFlushed(code: number): void {
+  process.exitCode = code;
+  process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
 }
 
 // Every command checks `-w` before it runs, so none of them gets as far as a
@@ -484,8 +494,8 @@ program
   .option('-i, --identity <name>', 'Identity name or ID')
   .action(async (prompt: string, opts) => {
     // Checked before the workspace: an empty prompt is a mistake wherever it is run.
-    if (isEmptyPrompt(prompt)) process.exit(await runHeadless(prompt, { workspace: process.cwd() }));
-    process.exit(await runHeadless(prompt, { workspace: workspaceOrExit(), identity: opts.identity ?? program.opts<{ identity?: string }>().identity }));
+    if (isEmptyPrompt(prompt)) return exitWhenFlushed(await runHeadless(prompt, { workspace: process.cwd() }));
+    return exitWhenFlushed(await runHeadless(prompt, { workspace: workspaceOrExit(), identity: opts.identity ?? program.opts<{ identity?: string }>().identity }));
   });
 
 program

@@ -128,7 +128,8 @@ export function parseMarkdown(content: string): Block[] {
     if (heading) { flush(); blocks.push({ kind: 'heading', level: Math.min(3, heading[1]!.length) as 1 | 2 | 3, text: heading[2]! }); continue; }
     if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); blocks.push({ kind: 'rule' }); continue; }
     const item = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/.exec(line);
-    if (item) {
+    // "…the count reached\n100. That was…": a number opening a line mid-paragraph is text.
+    if (item && !(para.length && /^\d/.test(item[2]!))) {
       flush();
       const depth = Math.min(4, Math.floor(item[1]!.replace(/\t/g, '    ').length / 2));
       const marker = /^\d/.test(item[2]!) ? `${item[2]!.replace(')', '.')}` : '•';
@@ -150,7 +151,10 @@ export function parseMarkdown(content: string): Block[] {
 /** **bold**, *italic* / _italic_ and `code` spans; the markers themselves are not printed. */
 export function parseInline(text: string): Span[] {
   const spans: Span[] = [];
-  const re = /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])/g;
+  // *italic* only where the asterisks flank text: not after a letter or digit and
+  // before a non-space, closed after a non-space and not before a letter or digit.
+  // "src/*/index.ts or *.md" and "2*3*4" stay as written.
+  const re = /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|(?<![\w*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\w*])|(?<![\w])_([^_\s][^_]*?)_(?![\w])/g;
   let at = 0;
   for (let m = re.exec(text); m; m = re.exec(text)) {
     if (m.index > at) spans.push({ text: text.slice(at, m.index) });

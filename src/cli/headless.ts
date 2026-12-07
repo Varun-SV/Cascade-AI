@@ -211,7 +211,7 @@ export async function runHeadless(
     if (stoppedBy) return signalExitCode(stoppedBy);
 
     const output = (result.output ?? '').trimEnd();
-    if (output) deps.out(cliProviderText(output) + '\n');
+    if (output) deps.out(output + '\n');
     err(chalk.gray(`  ${costLine(result, callCount(cascade))}\n`));
     if (runFailed(result)) {
       if (!output) err(chalk.red('The run ended without an answer.\n'));

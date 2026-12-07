@@ -39,18 +39,19 @@ export function resolveWorkspace(raw: string | undefined, cwd = process.cwd()): 
 }
 
 /**
- * Whether Cascade can write files in `dir`: a temporary file is made and
- * removed again. False for a read-only folder or file system.
+ * Whether Cascade can write files in `dir`. False for a read-only folder or
+ * file system, or one that is not there.
  */
 export function isWritableFolder(dir: string): boolean {
-  const probe = path.join(dir, `.cascade-write-check-${process.pid}-${Date.now()}`);
+  // access(2) answers for permissions and a read-only file system (EROFS) alike,
+  // without making a file a watcher in the project would see.
   try {
-    fs.writeFileSync(probe, '', { flag: 'wx' });
+    if (!fs.statSync(dir).isDirectory()) return false;
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
   } catch {
     return false;
   }
-  try { fs.rmSync(probe, { force: true }); } catch { /* made, so writable; leftover is harmless */ }
-  return true;
 }
 
 /** The one line said about a read-only workspace before a run. */
