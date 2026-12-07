@@ -512,9 +512,10 @@ export interface T1ToT2Assignment {
    */
   budgetUsd?: number;
   /**
-   * The user's request this run is doing, bounded (see
-   * core/tiers/original-request.ts). Shown to the manager or worker as
-   * context next to its own slice, so details the plan left out still reach it.
+   * The user's request this run is doing, whole. Shown to the manager or
+   * worker as context next to its own slice (cut to a bounded length when the
+   * prompt is built, see core/tiers/original-request.ts), so details the plan
+   * left out still reach it.
    */
   originalRequest?: string;
 }
@@ -553,9 +554,10 @@ export interface T2ToT3Assignment {
   acceptance?: string[];
   contextBrief?: string;
   /**
-   * The user's request this run is doing, bounded (see
-   * core/tiers/original-request.ts). Shown to the manager or worker as
-   * context next to its own slice, so details the plan left out still reach it.
+   * The user's request this run is doing, whole. Shown to the manager or
+   * worker as context next to its own slice (cut to a bounded length when the
+   * prompt is built, see core/tiers/original-request.ts), so details the plan
+   * left out still reach it.
    */
   originalRequest?: string;
 }

@@ -59,6 +59,24 @@ describe('originalRequestBlock', () => {
   });
 });
 
+describe('a request over the length limit', () => {
+  const LONG = `Build the reporting service. ${'Every report row needs its own audited line. '.repeat(400)}Totals use two decimals.`;
+
+  it('adds nothing when the description is that whole request', () => {
+    expect(LONG.length).toBeGreaterThan(ORIGINAL_REQUEST_MAX_CHARS);
+    expect(originalRequestBlock(LONG, LONG, 'manager')).toBe('');
+  });
+
+  it('is cut once, with one note giving the right count', () => {
+    const block = originalRequestBlock(LONG, 'Write the totals module', 'worker');
+    const notes = block.match(/\[… (\d+) characters of the request left out here …\]/g) ?? [];
+    expect(notes).toHaveLength(1);
+    const kept = boundOriginalRequest(LONG);
+    expect(block).toContain(kept);
+    expect(Number(/(\d+) characters/.exec(notes[0]!)![1])).toBe(LONG.length - (kept.length - notes[0]!.length - 2));
+  });
+});
+
 describe('the original request reaches every worker', () => {
   it('is in each worker\'s first prompt and in the manager\'s planning prompt', async () => {
     const workerPrompts: string[] = [];
@@ -105,6 +123,42 @@ describe('the original request reaches every worker', () => {
       expect(prompt).toContain('<original_request>');
       expect(prompt).toContain('quantities are integers named qty');
     }
+  });
+
+  it('on the Moderate route, gives a long request to the workers once and not again to the manager', async () => {
+    const LONG = `Build the reporting service. ${'Every report row needs its own audited line. '.repeat(400)}Totals use two decimals.`;
+    const workerPrompts: string[] = [];
+    const managerPrompts: string[] = [];
+    const router = {
+      generate: vi.fn(async (tier: string, options: { messages: Array<{ content: unknown }> }) => {
+        const latest = options.messages[options.messages.length - 1];
+        const content = typeof latest?.content === 'string' ? latest.content : '';
+        if (content.startsWith('Execute the following subtask completely:')) { workerPrompts.push(content); return makeResult('done'); }
+        if (content.startsWith('Self-test this output')) {
+          return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        }
+        if (content.startsWith('Decompose this section')) {
+          managerPrompts.push(content);
+          return makeResult(JSON.stringify([
+            { subtaskId: 'a', subtaskTitle: 'Rows', description: 'Write the row writer', expectedOutput: 'rows', constraints: [], peerT3Ids: [] },
+          ]));
+        }
+        return makeResult(tier === 'T2' ? 'summary' : 'ok');
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+    // As cascade.ts builds the root manager's assignment: the request is its description.
+    const assignment: T1ToT2Assignment = {
+      sectionId: 'task', sectionTitle: 'Direct Task', description: LONG,
+      expectedOutput: 'A complete resolution of the task.', constraints: [], t3Subtasks: [],
+      originalRequest: LONG,
+    };
+    await new T2Manager(router, makeToolRegistry(), 'root').execute(assignment, 'task-1');
+
+    expect(managerPrompts[0]).not.toContain('<original_request>');
+    expect(workerPrompts).toHaveLength(1);
+    expect(workerPrompts[0]!.match(/characters of the request left out here/g)).toHaveLength(1);
+    expect(workerPrompts[0]).toContain('Totals use two decimals.');
   });
 
   it('leaves the prompts as they were when the run has no request to pass', async () => {

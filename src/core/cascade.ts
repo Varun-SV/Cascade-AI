@@ -60,7 +60,6 @@ import { ImageAssets } from '../media/report-images.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
 import { RunBreaker } from './run-breaker.js';
 import { T3Worker } from './tiers/t3-worker.js';
-import { boundOriginalRequest } from './tiers/original-request.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { McpClient } from '../mcp/client.js';
 import { fileOAuthProvider, withOAuthStoreLock } from '../mcp/oauth.js';
@@ -2618,8 +2617,9 @@ ${prompt}`
         expectedOutput: 'A complete resolution of the task.',
         constraints: [],
         t3Subtasks: [],
-        // The manager's workers see the request next to their subtask.
-        originalRequest: boundOriginalRequest(rootPrompt),
+        // The manager's workers see the request next to their subtask. Whole:
+        // the manager's own prompt leaves it out, since its description is it.
+        originalRequest: rootPrompt,
       };
       const t2Result = await t2.execute(assignment, taskId, options.signal);
       this.emit('tier:status', { tierId: 't2-root', status: 'COMPLETED', role: 'T2' });

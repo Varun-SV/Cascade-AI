@@ -38,7 +38,6 @@ import { canProduceFiles, canProduceNonDiskDeliverables, hasFileWritingTool } fr
 import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
-import { boundOriginalRequest } from './original-request.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, sectionsWithin, workersWithin } from '../router/run-budget.js';
@@ -192,7 +191,7 @@ export class T1Administrator extends BaseTier {
   private toolCreator?: ToolCreator;
   /** Stored overall task goal — used when evaluating escalated permissions */
   private taskGoal = '';
-  /** The request every manager and worker sees as context (original-request.ts). */
+  /** The request every manager and worker sees as context, whole (original-request.ts cuts it). */
   private originalRequest = '';
   private peerMessageCallback?: (event: PeerMessageEvent) => void;
   private peerMessageSessionId = '';
@@ -311,7 +310,8 @@ export class T1Administrator extends BaseTier {
       enrichedPrompt = await this.analyzeImages(userPrompt, images);
     }
 
-    this.originalRequest = boundOriginalRequest(enrichedPrompt);
+    // Whole: the prompt builders cut it once, after checking for repeats.
+    this.originalRequest = enrichedPrompt;
 
     // ── Cancellation checkpoint: after image analysis, before planning ──
     this.throwIfCancelled();

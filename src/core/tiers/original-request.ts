@@ -36,12 +36,19 @@ function squash(text: string): string {
 /**
  * The block a manager's or worker's prompt gets, or '' when there is nothing
  * to add: no request, or a description that already contains it (a run with
- * one worker hands it the request as its description).
+ * one worker, or the Moderate route's manager, is handed the request as its
+ * description).
+ *
+ * `request` is the whole request, never an already cut copy: the check that
+ * the description contains it is made on the whole text, and the request is
+ * cut here, once, for the prompt. Comparing a cut copy failed for any request
+ * over the limit (the description cannot contain the omission note), and
+ * cutting a cut copy added a second note with a wrong count.
  */
 export function originalRequestBlock(request: string | undefined, description: string, audience: 'worker' | 'manager'): string {
   if (!request?.trim()) return '';
+  if (squash(description).includes(squash(request))) return '';
   const bounded = boundOriginalRequest(request);
-  if (squash(description).includes(squash(bounded))) return '';
   const scope = audience === 'worker'
     ? 'Do only your subtask below. Use the request to keep names, formats, status codes and behaviour exactly as the user specified them; where your subtask and the request disagree on such a detail, follow the request.'
     : 'Plan only your section below. Use the request to copy names, formats, status codes and behaviour into the subtasks exactly as the user specified them.';
