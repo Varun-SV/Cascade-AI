@@ -10,7 +10,7 @@
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-f5a623.svg)](CONTRIBUTING.md)
 
 > [!NOTE]
-> **Status: early access.** Cascade is a hobby open-source project and is changing quickly. The orchestration controller (how T1, T2 and T3 plan and delegate) is being reworked; benchmarks will be published after that, so this README makes no performance or cost claims yet.
+> **Status: early access.** Cascade is a hobby open-source project and is changing quickly. The orchestration controller (how T1, T2 and T3 plan and delegate) is still being worked on. What it does today, measured against the same model working alone, is in [How Cascade compares with a model on its own](#how-cascade-compares-with-a-model-on-its-own), including where it is slower or costs more.
 
 <p align="center">
   <img src="assets/readme/cascade-reel.webp" width="100%" alt="Cascade AI in 36 seconds: one prompt becomes an organization of AI agents. T1 plans, T2 managers delegate, T3 workers execute in parallel, with web, browser, media, document and code tools, from the CLI, desktop app, cloud, self-host or API.">
@@ -43,6 +43,7 @@ cascade "Refactor the auth module to use JWT, add tests, and open a PR"
 
 - [Surfaces: where you can use it](#surfaces-where-you-can-use-it)
 - [How it works](#how-it-works)
+- [How Cascade compares with a model on its own](#how-cascade-compares-with-a-model-on-its-own)
 - [Install and quick start](#install-and-quick-start)
 - [Features in depth](#features-in-depth)
   - [Providers and your own keys](#providers-and-your-own-keys)
@@ -166,6 +167,41 @@ Workers on one run share a board so they don't each pay to find out the same thi
 - **Cancellation**: stop any run mid-flight; every tier halts at the next safe checkpoint and the partial output is kept.
 
 ---
+
+## How Cascade compares with a model on its own
+
+A harness is only worth using if it never does worse than the model it wraps. Cascade was run side by side with the **bare model**: the same model with three tools (shell, read a file, write a file) in a plain loop on the OpenAI Responses API, with no planner and no retries. Every task ran in a fresh folder. Pass or fail is decided by tests the model never saw. Runs were made on 7 December 2026, on `main` after 0.99.14 (the fixes ship in 0.99.15).
+
+### Benchmark tasks: 12 Exercism Polyglot exercises and one SWE-bench issue
+
+All 13 tasks with one model pinned to every tier:
+
+| Model | Passed | Time | Tokens | Cost |
+|---|---|---|---|---|
+| GPT-6 Luna, alone | 13 of 13 | 204 s | 239k | $0.015 |
+| Cascade on GPT-6 Luna | 13 of 13 | 382 s | 948k | $0.048 |
+| GPT-6.2 Sol, alone | 13 of 13 | 162 s | 91k | $0.15 |
+| Cascade on GPT-6.2 Sol | 13 of 13 | 293 s | 585k | $0.57 |
+
+Before the 0.99.15 fixes, Cascade on Luna failed the SWE-bench task (`sympy-24562`) in 4 runs out of 4, a task Luna alone fixed every time. The cause was that Luna's tool calls went through Chat Completions, where they run with no reasoning at all.
+
+### Two business tasks
+
+Each was judged by hidden tests, and the code was read for quality.
+
+| Task | Model alone (GPT-6.2 Sol) | Cascade |
+|---|---|---|
+| **Simple:** clean a messy sales CSV into a Markdown revenue report | Passed, 12 s, $0.011 | Passed, 35 s, $0.044 (pinned to Sol) |
+| **Complex:** an inventory service with a SQLite store, a JSON WSGI API, a CLI, tests and a README, to a fixed interface | Passed, 48 s, $0.047 | Pinned to Sol, default budget: **failed** 1 of 4 hidden tests, 506 s, $0.45<br>Cascade Auto, budget raised: **passed**, 634 s, $0.44 |
+
+On the complex task, the default per-task budget of 200,000 tokens was too small, and the run stopped starting new work partway through. In that run a duplicate item sent without a quantity returned 400 instead of the 409 the spec asked for. The work had been split across workers, and the one building the API never saw that quantity defaults to 0. With `budget.maxTokensPerRun` at 2,000,000 and `budget.maxCostPerRunUsd` at $2, and no models pinned, Cascade Auto planned on GPT-6.1 Sol, did most of the building on GPT-5.6 Luna, and passed every hidden test.
+
+### What this shows
+
+- **Correctness.** On every task here, Cascade now passes what the model passes on its own.
+- **Quality.** Every passing solution changed only what the task needed. No tests were edited, nothing was hard-coded to the tests, and no scratch files were left behind. The code read as idiomatic, with clear names and error handling. On the sales report, Cascade's code was cleaner than the bare model's.
+- **Speed and cost.** Cascade is slower and uses more tokens. On single-agent tasks it takes about 1.8 to 1.9 times as long and uses 4 to 6 times the tokens, because each worker turn carries a larger prompt and tool list. On the complex build, where the work is split across a planner, managers and workers, it took 10 to 13 times as long. Reducing this is the next piece of work.
+- **Known gap.** Workers see their own part of the plan, not the whole request, so details stated once in the request can be missed. Until that is fixed, give multi-component builds a larger budget (`budget.maxTokensPerRun`).
 
 ## Install and quick start
 
