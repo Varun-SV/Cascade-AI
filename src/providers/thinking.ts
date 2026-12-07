@@ -144,11 +144,6 @@ export function isOpenAIReasoningModel(id: string): boolean {
   return /(^o[1345]\b)|(^o[1345]-)|gpt-?[56]/.test(m);
 }
 
-/**
- * The reasoning effort for an OpenAI model at this level, or undefined to send
- * none. 'off' is the least each family takes: `none` where it exists (GPT-5.1
- * and later, GPT-6), `minimal` on GPT-5, `low` on the o-series.
- */
 const learnedNoReasoningRefused = new Set<string>();
 
 /** Models that refuse reasoning_effort 'none': GPT-6.2 and later, or one seen to refuse it. */
@@ -168,6 +163,11 @@ export function noteNoReasoningRefused(modelId: string): void {
   learnedNoReasoningRefused.add((modelId || '').toLowerCase());
 }
 
+/**
+ * The reasoning effort for an OpenAI model at this level, or undefined to send
+ * none. 'off' is the least each family takes: `none` where it exists (GPT-5.1
+ * and later, GPT-6), `minimal` on GPT-5, `low` on the o-series.
+ */
 export function openaiReasoningEffort(modelId: string, level: ThinkingLevel | undefined): 'none' | 'minimal' | Effort | undefined {
   if (!level || level === 'auto' || !isOpenAIReasoningModel(modelId)) return undefined;
   if (level !== 'off') return LEVEL_EFFORT[level];

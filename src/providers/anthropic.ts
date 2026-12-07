@@ -238,6 +238,7 @@ export class AnthropicProvider extends BaseProvider {
     let isThinking = false;
 
     for await (const event of stream) {
+      onChunk({ text: '', finishReason: null }); // life, for the router's idle clock (tool-call deltas send no text)
       if (event.type === 'content_block_delta') {
         if ((event.delta as any).type === 'thinking_delta') {
           if (!isThinking) {

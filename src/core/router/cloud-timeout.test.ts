@@ -4,7 +4,7 @@
 //
 //  Guards the regression where a stalled cloud stream (TCP open, no terminal
 //  chunk) hung the whole run with no output. generate() must reject within
-//  cloudInferenceTimeoutMs instead of awaiting forever.
+//  cloudStallTimeoutMs (streamed) or cloudInferenceTimeoutMs (plain) instead of awaiting forever.
 
 import { describe, expect, it, vi } from 'vitest';
 import { CascadeRouter } from './index.js';
@@ -27,7 +27,7 @@ async function makeHangingRouter(timeoutMs: number): Promise<CascadeRouter> {
   const router = new CascadeRouter();
   (router as unknown as Record<string, unknown>)['detectAvailableProviders'] =
     vi.fn().mockResolvedValue(new Set());
-  await router.init(makeConfig({ cloudInferenceTimeoutMs: timeoutMs } as Partial<CascadeConfig>));
+  await router.init(makeConfig({ cloudInferenceTimeoutMs: timeoutMs, cloudStallTimeoutMs: timeoutMs } as Partial<CascadeConfig>));
 
   const model = fakeModel();
   const internals = router as unknown as {

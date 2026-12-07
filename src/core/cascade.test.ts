@@ -422,7 +422,7 @@ describe('Cascade routing complexity', () => {
     expect(cascade.getDecisionLog()[0]!.detail).toContain('heuristic floor over on-device hint');
   });
 
-  it('floors a "Simple" hint on a single-deliverable build up to Moderate', async () => {
+  it('keeps a "Simple" hint on a single-deliverable build: one agent\'s work stays with one worker', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
     (cascade as any).router = { generate };
@@ -431,7 +431,7 @@ describe('Cascade routing complexity', () => {
       'Build a todo list application for me', '/dummy', [], 'Simple',
     );
 
-    expect(complexity).toBe('Moderate');
+    expect(complexity).toBe('Simple');
     expect(generate).not.toHaveBeenCalled();
   });
 
@@ -451,6 +451,18 @@ describe('Cascade routing complexity', () => {
       'implement the new caching layer for the parser module with thorough coverage', '/dummy');
     expect(complexity).toBe('Simple');
     expect(generate).toHaveBeenCalled();
+  });
+
+  it('sends a long research ask to Complex when the classifier reply is unparseable', async () => {
+    const cascade = new Cascade(baseConfig, process.cwd());
+    const generate = vi.fn().mockResolvedValue({
+      content: 'I think we should consider several factors here before deciding.',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
+      finishReason: 'stop',
+    });
+    (cascade as any).router = { generate };
+    const prompt = 'Research and compare the ten leading vector databases across licensing, hosting options, query latency, filtering support, ecosystem maturity and pricing, using vendor docs, independent benchmarks and community reports as sources, then write a report with a recommendation for a small team building a search feature.';
+    expect(await (cascade as any).determineComplexity(prompt, '/dummy')).toBe('Complex');
   });
 
   it('defaults an unparseable classifier reply for a mid-size task to Moderate (no strong signals → not Complex)', async () => {
@@ -481,10 +493,10 @@ describe('Cascade routing complexity', () => {
     });
     (cascade as any).router = { generate };
 
-    // Explicit build+scale signals: a small classifier's garbled reply must not
+    // Two distinct system-level components: a small classifier's garbled reply must not
     // strand genuinely complex build work at T2 — it reaches the full hierarchy.
     const complexity = await (cascade as any).determineComplexity(
-      'refactor and migrate the build pipeline to a new system with full validation', '/dummy');
+      'build a new backend service and an admin dashboard for the deploy pipeline with full validation', '/dummy');
     expect(complexity).toBe('Complex');
     expect(generate).toHaveBeenCalled();
   });
@@ -508,7 +520,7 @@ describe('Cascade routing complexity', () => {
     expect(log[0]!.detail).toContain('heuristic floor');
   });
 
-  it('right-sizes a small single-deliverable build to Moderate, never the full hierarchy (token-bomb fix)', async () => {
+  it('keeps a classifier "Simple" on a small single-deliverable build (no floor to more tiers)', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn().mockResolvedValue({
       content: 'Simple — quick single-file build',
@@ -517,14 +529,48 @@ describe('Cascade routing complexity', () => {
     });
     (cascade as any).router = { generate };
 
-    // "create ... app" used to floor straight to Complex (3-5 managers ×
-    // workers for a one-worker task). One scale noun without multi-part
-    // phrasing is a single manager's worth: Simple floors to Moderate only.
+    // "create ... app" used to floor to Complex, then to Moderate. One agent can build it,
+    // and the side-by-side runs showed the extra manager only cost time and money.
     const complexity = await (cascade as any).determineComplexity(
       'create a small todo app for my browser homepage with a clean look', '/dummy');
-    expect(complexity).toBe('Moderate');
-    const log = cascade.getDecisionLog();
-    expect(log[0]!.detail).toContain('single manager');
+    expect(complexity).toBe('Simple');
+    expect(cascade.getDecisionLog()[0]!.detail).not.toContain('heuristic floor');
+  });
+
+  it.each([
+    'Implement rate limiting in the authentication service so bursts get a 429 and a retry header',
+    'Build a todo app; the application should persist its items to localStorage between reloads',
+    'Create a backend service that exposes the inventory over a small REST api with tests',
+  ])('counts one component once (synonyms, "<kind> service"): %s', async (prompt) => {
+    const cascade = new Cascade(baseConfig, process.cwd());
+    const generate = vi.fn().mockResolvedValue({
+      content: 'Simple',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
+      finishReason: 'stop',
+    });
+    (cascade as any).router = { generate };
+    expect(await (cascade as any).determineComplexity(prompt, '/dummy')).toBe('Simple');
+  });
+
+  it.each([
+    // Polyglot-style: one module, its tests, several files and a test suite mentioned.
+    'Implement the bank account module in bank_account.py so the whole test suite passes. Run pytest across the project and fix every failure in the multiple files you touch.',
+    // SWE-bench-style: one bug fix in an existing codebase, verified by its tests.
+    'In this codebase, fix the bug where Rational(\'0.5\', \'100\') returns 1/100100 instead of 1/200. Add a regression test and run the existing test suite end-to-end.',
+  ])('keeps a one-agent coding task Simple when the classifier says so: %s', async (prompt) => {
+    const cascade = new Cascade(baseConfig, process.cwd());
+    const generate = vi.fn().mockResolvedValue({
+      content: 'Simple',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
+      finishReason: 'stop',
+    });
+    (cascade as any).router = { generate };
+
+    // "test suite", "project", "codebase", "multiple files" and "end-to-end" no longer count
+    // as system scale: they floored these to Complex, where the bare model solved each alone.
+    const complexity = await (cascade as any).determineComplexity(prompt, '/dummy');
+    expect(complexity).toBe('Simple');
+    expect(cascade.getDecisionLog()[0]!.detail).not.toContain('heuristic floor');
   });
 
   it('leaves a Moderate verdict on a single-deliverable build alone (no Complex floor)', async () => {
@@ -1158,7 +1204,7 @@ describe('prompt checks that run on the user\'s text', () => {
     isCasualGreeting(p: string): boolean;
     looksLikeSmallTalk(p: string, h?: unknown[]): boolean;
     looksLikeSimpleArtifactTask(p: string): boolean;
-    buildSignals(p: string): { multiPart: boolean };
+    buildSignals(p: string): { scaleCount: number };
   };
   const checks = () => new Cascade(baseConfig, '/tmp') as unknown as Checks;
 
@@ -1172,10 +1218,41 @@ describe('prompt checks that run on the user\'s text', () => {
     expect(c.looksLikeSimpleArtifactTask('please create a notes.md file')).toBe(true);
     expect(c.looksLikeSimpleArtifactTask('create a report.md comparing vendors')).toBe(false);
     expect(c.looksLikeSimpleArtifactTask('create a file\ncalled notes.md')).toBe(false);
-    expect(c.buildSignals('build the backend and then also wire up the frontend').multiPart).toBe(true);
-    expect(c.buildSignals('build a dashboard:\n- charts\n- filters for the team').multiPart).toBe(true);
-    expect(c.buildSignals('build a dashboard for the sales team please').multiPart).toBe(false);
-    expect(c.buildSignals('build the api and wire\nthe frontend then').multiPart).toBe(false);
+    expect(c.buildSignals('build the backend and then also wire up the frontend').scaleCount).toBe(2);
+    expect(c.buildSignals('build a dashboard:\n- charts\n- filters for the team').scaleCount).toBe(1);
+    expect(c.buildSignals('build an app; the application stores notes locally').scaleCount).toBe(1);
+    expect(c.buildSignals('add rate limits to an authentication service today').scaleCount).toBe(1);
+    expect(c.buildSignals('build a backend service and an admin dashboard').scaleCount).toBe(2);
+  });
+
+  it.each([
+    ['build a payments service and a notifications service', 2],
+    ['build a mobile app with a backend for orders', 2],
+    ['build a web app and a mobile app', 2],
+    ['build an admin dashboard and a customer dashboard', 2],
+    ['Build a todo app; the application should persist its items', 1],
+    ['Implement rate limiting in the authentication service', 0], // one already there
+    ['Create a backend service that exposes the inventory over a small REST api with tests', 1],
+    ['Build a full-stack web application with an authentication system and a REST api', 2],
+    ['build a new backend service and an admin dashboard for the deploy pipeline', 2], // the pipeline exists
+    ['Implement the bank account module so the whole test suite passes across the project', 0],
+    ['Implement auth for my todo app', 0],
+    ['Implement caching in the orders service so it stops hammering the inventory service', 1], // under 2: no floor
+    ['Implement a login screen in my app and connect it to our backend', 0],
+    ['Implement CSV export on the app\'s dashboard', 0],
+    ['Build an app that calls a weather service', 2], // an app plus an integration: needs a design
+    ['Build three microservices for orders, payments and shipping', 3],
+    ['build a backend and a front-end', 2],
+    ['Create a React frontend app with a todo list', 1],
+    ['Refactor the retry logic in the two services', 0],
+    ['Build a dashboard that reads from backend service data', 2], // the backend, not "from backend"
+    ['Build a Node.js backend service', 1],
+    ['Implement request tracing in our two services', 0],
+    ['Refactor the logging helper shared by multiple services', 0],
+    ['Implement a retry between the billing service and the orders service', 0],
+    ['Integrate the billing service with the orders service', 1], // under 2: no floor
+  ] as const)('counts the system components a prompt names: %s -> %d', (prompt, n) => {
+    expect(checks().buildSignals(prompt).scaleCount).toBe(n);
   });
 
   it('stay linear on input made to make a regex backtrack', () => {
@@ -1186,6 +1263,7 @@ describe('prompt checks that run on the user\'s text', () => {
     c.looksLikeSimpleArtifactTask(`create ${'create '.repeat(20_000)}`);
     c.buildSignals(`build an app ${'and '.repeat(20_000)}x`);
     c.buildSignals(`build an app${'\n'.repeat(50_000)}x`);
+    c.buildSignals(`build ${'a-'.repeat(50_000)}x app`);
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
