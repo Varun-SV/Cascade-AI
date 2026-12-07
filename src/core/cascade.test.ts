@@ -1244,6 +1244,8 @@ describe('prompt checks that run on the user\'s text', () => {
     ['Build three microservices for orders, payments and shipping', 3],
     ['build a backend and a front-end', 2],
     ['Create a React frontend app with a todo list', 1],
+    ['Refactor the retry logic in the two services', 0],
+    ['Build a dashboard that reads from backend service data', 2], // the backend, not "from backend"
     ['Build a Node.js backend service', 1],
     ['Implement request tracing in our two services', 0],
     ['Refactor the logging helper shared by multiple services', 0],

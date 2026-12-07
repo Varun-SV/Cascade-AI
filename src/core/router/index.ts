@@ -1581,7 +1581,9 @@ export class CascadeRouter extends EventEmitter {
             `Model ${model.id} stream timed out after ${formatTimeout(maxMs)}`,
             [options.signal, runAbort.signal],
           ).catch((e: unknown) => {
-            if (e instanceof CallTimeoutError && e.kind === 'total') capHit = true;
+            // With the two clocks equal (a legacy total of 5 minutes or less), the total one
+            // can fire first on a stall; it only means "still answering" when it is the longer.
+            if (e instanceof CallTimeoutError && e.kind === 'total' && maxMs > idleMs) capHit = true;
             throw e;
           });
         } catch (streamErr) {

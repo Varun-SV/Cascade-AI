@@ -53,6 +53,21 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     expect(plain).not.toHaveBeenCalled();
   });
 
+  it('with equal clocks (a short legacy total), a stall after some text still gets its plain request', async () => {
+    const plain = vi.fn(async () => done);
+    const router = new CascadeRouter();
+    (router as unknown as Record<string, unknown>)['detectAvailableProviders'] = vi.fn().mockResolvedValue(new Set());
+    await router.init({ providers: [], models: {}, tools: { allowedTools: [] }, cloudInferenceTimeoutMs: 80 } as unknown as CascadeConfig);
+    const internals = router as unknown as { tierModels: Map<string, ModelInfo>; providers: Map<string, unknown> };
+    internals.tierModels.set('T3', { id: 'fake-1', name: 'Fake', provider: 'anthropic', contextWindow: 128_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 1000, supportsStreaming: true, isLocal: false } as ModelInfo);
+    internals.providers.set('anthropic:fake-1', {
+      generateStream: async (_o: unknown, onChunk: (c: { text: string }) => void) => { await new Promise((r) => setTimeout(r, 5)); onChunk({ text: 'par' }); return new Promise(() => {}); },
+      generate: plain,
+    });
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
+    expect(plain).toHaveBeenCalledTimes(1);
+  });
+
   it('the plain fallback after a stream error has the plain-call timeout', async () => {
     const router = await routerWith({
       generateStream: async () => { throw new Error('malformed event'); },

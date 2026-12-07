@@ -2200,7 +2200,7 @@ ${prompt}`
         const words = prompt.trim().split(/\s+/).length;
         // A long research or comparison ask is the classifier prompt's own "Complex" case.
         const broadResearch = words >= 40 && /\b(?:research|investigate|compare|comparison|survey)\b/i.test(prompt)
-          && /\b(?:report|summary|write-?up|recommendation|brief)\b/i.test(prompt);
+          && /\b(?:report|write-?up|recommendation)\b/i.test(prompt);
         const components = words > 12 && this.looksClearlyComplex(prompt);
         verdict = words <= 12 ? 'Simple'
           : (components || broadResearch) ? 'Complex'
@@ -3129,7 +3129,7 @@ const DEFINITE = new Set(['the', 'this', 'that']);
 /** Counts before a plural component ("three microservices", "two services"). */
 const HOW_MANY: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, several: 2, multiple: 2 };
 /** Words before a component noun that do not name it ("the app", "a new service"). */
-const NOT_A_NAME = new Set(['s', 'a', 'an', 'the', 'this', 'that', 'my', 'our', 'your', 'its', 'their', 'one', 'single', 'small', 'simple', 'new', 'same', 'whole', 'entire', 'existing', 'basic', 'tiny', 'own', 'little', 'quick', 'full', 'and', 'or', 'of', 'to', 'for', 'with', 'in', 'on']);
+const NOT_A_NAME = new Set(['s', 'a', 'an', 'the', 'this', 'that', 'my', 'our', 'your', 'its', 'their', 'one', 'single', 'small', 'simple', 'new', 'same', 'whole', 'entire', 'existing', 'basic', 'tiny', 'own', 'little', 'quick', 'full', 'and', 'or', ...PLACE]);
 const COMPONENT_KIND: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack' };
 /** A component noun's kind: plural and synonym folded ("applications" -> "app"). */
 function componentKind(word: string): string {
@@ -3167,7 +3167,7 @@ function countSystemComponents(prompt: string): number {
     if (next && HOW_MANY[w] && /s$/.test(next[0]) && (isHead(next[0]) || isComponentWord(next[0]))) {
       const kind = componentKind(next[0]);
       kindsNamed.add(kind);
-      const there = POSSESSIVE.has(prev) || PLACE.has(prev);
+      const there: boolean = existing || PLACE.has(prev);
       if (!there) for (let k = 1; k <= HOW_MANY[w]!; k++) named.add(`${kind} #${k}`);
       lastExisting = there;
       i += 1;
