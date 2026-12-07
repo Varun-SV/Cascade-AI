@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- **Every manager and worker sees your request.** A worker used to get only its slice of the plan and a one-to-three-sentence brief from the planner, so a detail the brief left out (a status code, a field's exact name) never reached the worker writing that code, and parts built separately could each pass their own checks and still not match what you asked for. The request now goes with every section and every worker assignment, marked as context: do only your part, but follow the request on names, formats and behaviour. It is cut to 8,000 characters (start and end kept), and left out where a worker's description already is the request.
+
 ## 0.99.15 - 2026-12-07
 
 ### Fixed
