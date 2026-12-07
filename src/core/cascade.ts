@@ -60,6 +60,7 @@ import { ImageAssets } from '../media/report-images.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
 import { RunBreaker } from './run-breaker.js';
 import { T3Worker } from './tiers/t3-worker.js';
+import { depthForTier, depthLabel } from './depth.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { McpClient } from '../mcp/client.js';
 import { fileOAuthProvider, withOAuthStoreLock } from '../mcp/oauth.js';
@@ -2371,7 +2372,7 @@ ${prompt}`
     let complexity: TaskComplexity;
     if (forced) {
       complexity = forced;
-      this.recordDecision('complexity', `${forced} — manually forced via routing.forceTier=${forceTier}`);
+      this.recordDecision('complexity', `${forced} — depth set to ${depthLabel(depthForTier(forceTier))} (routing.forceTier=${forceTier})`);
     } else {
       complexity = await this.determineComplexity(
         routingPrompt,

@@ -14,6 +14,7 @@ import chalk from 'chalk';
 import type { CascadeConfig, CascadeRunResult, CascadeRunOptions } from '../types.js';
 import { ConfigManager, hasUsableProvider } from '../config/index.js';
 import { Cascade } from '../core/cascade.js';
+import { RUN_DEPTHS, parseDepth, tierForDepth } from '../core/depth.js';
 import { claimStopSignals, signalExitCode } from './exit-guard.js';
 import { explainStartupError, cliProviderText } from './net-error.js';
 import { READ_ONLY_GUIDANCE, isWritableFolder, readOnlyWorkspaceNotice } from './workspace-arg.js';
@@ -135,12 +136,18 @@ async function shutDown(cascade: HeadlessCascade, limitMs: number): Promise<void
 
 export async function runHeadless(
   prompt: string | undefined,
-  options: { workspace: string; identity?: string },
+  options: { workspace: string; identity?: string; depth?: string },
   deps: HeadlessDeps = defaultHeadlessDeps(),
 ): Promise<number> {
   const { err } = deps;
   if (isEmptyPrompt(prompt)) {
     err(chalk.red('Give a prompt.') + chalk.gray(' e.g. cascade run "summarize README.md"\n'));
+    return EXIT.usage;
+  }
+  // --depth is checked before anything loads: a typo is said, not run at the saved depth.
+  const depth = options.depth === undefined ? undefined : parseDepth(options.depth);
+  if (options.depth !== undefined && !depth) {
+    err(chalk.red(`Unknown depth "${options.depth}".`) + chalk.gray(` Use one of: ${RUN_DEPTHS.map((d) => d.depth).join(', ')}.\n`));
     return EXIT.usage;
   }
   const workspacePath = options.workspace;
@@ -154,6 +161,9 @@ export async function runHeadless(
     err(chalk.gray('Run `cascade init` to set up this directory.\n'));
     return EXIT.failed;
   }
+
+  // For this run only: the saved setting is left as it is.
+  if (depth) config = { ...config, routing: { ...(config.routing ?? {}), forceTier: tierForDepth(depth) } };
 
   if (!hasUsableProvider(config.providers)) {
     err(chalk.red('No providers configured. Run `cascade init` first, or set ANTHROPIC_API_KEY, OPENAI_API_KEY or GOOGLE_API_KEY.\n'));

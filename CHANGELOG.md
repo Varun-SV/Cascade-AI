@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- **Depth: Auto, Quick, Standard, Thorough.** The control that pinned a run's root tier (Auto / T1 / T2 / T3) is now named for what each choice does: Quick is one agent working alone (fastest and cheapest), Standard is a manager splitting the work across workers, Thorough is a planner, managers and workers with review and a fix pass, and Auto lets Cascade decide for each request. The same names are used in the web app's composer, the desktop app (Cockpit and Settings), and the CLI: `/depth`, `/settings depth`, and `--depth` on `cascade run` and `cascade -p` (for that run only). Underneath it is still `routing.forceTier`, so saved settings carry over. The routing choice that picks cheaper models is now called Economy, not Fast, so it isn't mixed up with Quick.
+
 ## 0.99.15 - 2026-12-07
 
 ### Fixed

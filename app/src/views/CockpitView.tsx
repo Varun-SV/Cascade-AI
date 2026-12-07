@@ -6,6 +6,7 @@ import { NodeDetailPanel } from '../components/NodeDetailPanel.js';
 import { HelpButton } from '../help/HelpButton.js';
 import { useAppDispatch, useAppSelector, appendMessage, setForceTier, setSessionId, runStarted, dismissCompletedNodes } from '../store/index.js';
 import { loadThinkingLevel, thinkingField } from '../lib/thinking.js';
+import { DEPTHS, DEPTH_HINT, type ForceTier } from '../lib/depth.js';
 
 const TIERS: { id: string; label: string; color: string }[] = [
   { id: 'T1', label: 'Planner', color: 'var(--t1)' },
@@ -186,17 +187,15 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
       }}>
         <select
           value={forceTier}
-          onChange={(e) => dispatch(setForceTier(e.target.value as 'auto' | 'T1' | 'T2' | 'T3'))}
-          title="Routing: Auto lets Cascade pick the tier; force T1 (full hierarchy), T2 (manager+workers), or T3 (single worker)."
+          onChange={(e) => dispatch(setForceTier(e.target.value as ForceTier))}
+          aria-label="Depth"
+          title={`Depth. ${DEPTH_HINT}`}
           style={{
             flexShrink: 0, background: 'var(--bg-overlay)', border: '1px solid var(--border)',
             borderRadius: 'var(--radius-sm)', color: 'var(--text)', padding: '5px 6px', fontSize: 11.5, outline: 'none',
           }}
         >
-          <option value="auto">Auto</option>
-          <option value="T1">T1 · full</option>
-          <option value="T2">T2 · manager</option>
-          <option value="T3">T3 · single</option>
+          {DEPTHS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
         </select>
         <textarea
           value={prompt}

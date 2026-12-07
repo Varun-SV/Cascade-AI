@@ -137,3 +137,23 @@ describe('runHeadless — the answer is printed as written', () => {
     expect(out.join('')).toBe('Open Settings > Providers in that app.\n');
   });
 });
+
+describe('runHeadless --depth', () => {
+  it('runs at the depth asked for, without changing the saved setting', async () => {
+    const cascade = fakeCascade(async () => result());
+    const { d } = deps(cascade);
+    expect(await runHeadless('hi', { workspace: '/w', depth: 'thorough' }, d)).toBe(EXIT.ok);
+    const used = vi.mocked(d.createCascade).mock.calls[0]![0] as CascadeConfig;
+    expect(used.routing?.forceTier).toBe('T1');
+    expect(config.routing?.forceTier).toBeUndefined();
+  });
+
+  it('refuses a depth it does not know with exit 2, before anything starts', async () => {
+    const cascade = fakeCascade(async () => result());
+    const { d, err } = deps(cascade);
+    expect(await runHeadless('hi', { workspace: '/w', depth: 'deep' }, d)).toBe(EXIT.usage);
+    expect(strip(err)).toMatch(/Unknown depth "deep"\. Use one of: auto, quick, standard, thorough\./);
+    expect(d.createCascade).not.toHaveBeenCalled();
+  });
+});
+

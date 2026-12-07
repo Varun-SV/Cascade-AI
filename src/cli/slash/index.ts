@@ -427,6 +427,14 @@ export class SlashCommandRegistry {
     });
 
     this.register({
+      command: '/depth',
+      description: 'How much of the organization runs: /depth auto | quick | standard | thorough',
+      args: ['auto', 'quick', 'standard', 'thorough'],
+      // The same setting /settings shows, so the two never disagree.
+      handler: async (args, ctx) => ({ output: await ctx.onSettings(['depth', ...args]), handled: true }),
+    });
+
+    this.register({
       command: '/auto',
       description: 'Toggle autonomous (hands-off) mode  /auto [on | off | status]',
       args: ['on', 'off', 'status'],

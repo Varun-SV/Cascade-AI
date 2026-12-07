@@ -150,18 +150,34 @@ describe('the composer menus', () => {
   it('closes an open menu when a run starts', () => {
     const { rerender, ...props } = renderComposer();
     fireEvent.click(screen.getByRole('button', { name: /^Auto/ }));
-    expect(screen.getByRole('menu', { name: 'Routing and tier' })).toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: 'Routing and depth' })).toBeInTheDocument();
     rerender(<Composer {...props} busy />);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
-  it('sets routing and tier from the mode menu', () => {
+  it('sets routing and depth from the mode menu', () => {
     const { onRoutingModeChange, onForceTierChange } = renderComposer();
     fireEvent.click(screen.getByRole('button', { name: /^Auto/ }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^Quality/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'T2 only' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Standard/ }));
     expect(onRoutingModeChange).toHaveBeenCalledWith('quality');
+    // Depth is stored as the run's root tier: Standard is a manager and workers.
     expect(onForceTierChange).toHaveBeenCalledWith('T2');
+  });
+
+  it('names depths for what they do, and calls cheaper models Economy, not Fast', () => {
+    const { onForceTierChange } = renderComposer();
+    fireEvent.click(screen.getByRole('button', { name: /^Auto/ }));
+    expect(screen.getByRole('menuitemradio', { name: /^Economy/ })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitemradio', { name: /^Fast\b/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitemradio', { name: /T\d only/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Thorough/ }));
+    expect(onForceTierChange).toHaveBeenCalledWith('T1');
+  });
+
+  it('shows the chosen depth by name beside the routing', () => {
+    renderComposer({ forceTier: 'T3' });
+    expect(screen.getByRole('button', { name: /^Auto · Quick/ })).toBeInTheDocument();
   });
 });
 
