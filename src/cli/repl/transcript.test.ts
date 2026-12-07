@@ -79,6 +79,12 @@ describe('TUI wording', () => {
     expect(formatRunReceipt(r, 0.0004, { savedUsd: 0, savedPct: 0 }, true)).toBe('⊘ Stopped after 12s · $0.0004');
     expect(withoutCancelNote('Half an answer\n\n_(incomplete: Execution error: Run cancelled)_')).toBe('Half an answer');
     expect(withoutCancelNote('_(incomplete: Execution error: Run cancelled)_')).toBe('');
+    expect(withoutCancelNote('Done.\n\n_(incomplete: one section failed)_')).toBe('Done.\n\n_(incomplete: one section failed)_');
+    // Linear on input made to make a regex backtrack.
+    const t0 = Date.now();
+    withoutCancelNote(`${'\n'.repeat(100_000)}x`);
+    withoutCancelNote(`${'_(incomplete: '.repeat(20_000)}x`);
+    expect(Date.now() - t0).toBeLessThan(500);
     expect(withoutCancelNote('An answer\n\n_(incomplete: a test failed)_')).toBe('An answer\n\n_(incomplete: a test failed)_');
   });
 

@@ -62,7 +62,16 @@ export function rollbackCount(all: Checkpoint[], ours: ReadonlySet<number>): { c
  * stopped in its own words.
  */
 export function withoutCancelNote(text: string): string {
-  return text.replace(/\n*_\(incomplete: [^)]*\b(?:cancel(?:l)?ed|aborted)\b[^)]*\)_\s*$/i, '').trimEnd();
+  // Found by position, not by one regex over the whole answer: an answer full
+  // of "\n" or "_(incomplete: " made that one backtrack (CodeQL).
+  const t = text.trimEnd();
+  const OPEN = '_(incomplete: ';
+  if (!t.endsWith(')_')) return t;
+  const at = t.lastIndexOf(OPEN);
+  if (at < 0) return t;
+  const note = t.slice(at + OPEN.length, -2);
+  if (note.includes(')') || !/\b(?:cancel(?:l)?ed|aborted)\b/i.test(note)) return t;
+  return t.slice(0, at).trimEnd();
 }
 
 /** "$0.0004", "$0.012", "$1.25": enough places that a small spend doesn't read as zero. */

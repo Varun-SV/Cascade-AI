@@ -64,6 +64,17 @@ export function defaultHeadlessDeps(): HeadlessDeps {
   };
 }
 
+/**
+ * Ends the process once stdout and stderr have written what they hold.
+ * process.exit doesn't wait for a pipe, so a long answer piped from
+ * `cascade run` could end mid-sentence with exit status 0. The empty writes
+ * call back after everything queued before them has gone out.
+ */
+export function exitWhenFlushed(code: number, exit: (code: number) => void = (c) => process.exit(c)): void {
+  process.exitCode = code;
+  process.stdout.write('', () => process.stderr.write('', () => exit(code)));
+}
+
 /** Whether a prompt has anything in it. */
 export function isEmptyPrompt(prompt: string | undefined): boolean {
   return !prompt || !prompt.trim();

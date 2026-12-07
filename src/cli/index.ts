@@ -45,7 +45,7 @@ import {
 import { onCrashNote } from '../utils/crash-note.js';
 import { armFatalReport, takeFatalReport } from './fatal-report.js';
 import { STATE, statePath } from '../config/project-state.js';
-import { EXIT, isEmptyPrompt, runHeadless } from './headless.js';
+import { EXIT, exitWhenFlushed, isEmptyPrompt, runHeadless } from './headless.js';
 import { WorkspaceArgError, resolveWorkspace } from './workspace-arg.js';
 import { hasTerminal } from './commands/init.js';
 
@@ -217,16 +217,6 @@ function workspaceOrExit(raw: string | undefined = program.opts<{ workspace?: st
     console.error(chalk.red(err.message));
     process.exit(EXIT.usage);
   }
-}
-
-/**
- * Ends the process once stdout and stderr have written what they hold:
- * process.exit doesn't wait for a pipe, so a long answer piped from
- * `cascade run` could end mid-sentence.
- */
-function exitWhenFlushed(code: number): void {
-  process.exitCode = code;
-  process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
 }
 
 // Every command checks `-w` before it runs, so none of them gets as far as a
