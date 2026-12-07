@@ -511,6 +511,12 @@ export interface T1ToT2Assignment {
    * one is set. Its manager plans no more workers than that pays for.
    */
   budgetUsd?: number;
+  /**
+   * The user's request this run is doing, bounded (see
+   * core/tiers/original-request.ts). Shown to the manager or worker as
+   * context next to its own slice, so details the plan left out still reach it.
+   */
+  originalRequest?: string;
 }
 
 export interface T3SubtaskSpec {
@@ -546,6 +552,12 @@ export interface T2ToT3Assignment {
   files?: string[];
   acceptance?: string[];
   contextBrief?: string;
+  /**
+   * The user's request this run is doing, bounded (see
+   * core/tiers/original-request.ts). Shown to the manager or worker as
+   * context next to its own slice, so details the plan left out still reach it.
+   */
+  originalRequest?: string;
 }
 
 export interface StatusUpdate {
