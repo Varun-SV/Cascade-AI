@@ -34,7 +34,7 @@ function defaultName(url: string): string {
   try { return new URL(url).hostname; } catch { return 'mcp-server'; }
 }
 
-export async function mcpConnectCommand(url: string, opts: { name?: string } = {}): Promise<void> {
+export async function mcpConnectCommand(url: string, opts: { name?: string } = {}, workspace = process.cwd()): Promise<void> {
   const desiredName = (opts.name?.trim() || defaultName(url));
   console.log(chalk.magenta('\n  ◈ Connect an MCP server via OAuth'));
   console.log(chalk.dim(`  ${url}\n`));
@@ -48,7 +48,7 @@ export async function mcpConnectCommand(url: string, opts: { name?: string } = {
     // had no uniqueness check at all, so two servers named that way would
     // register identical `mcp__foo_bar__…` tool names and one would silently
     // overwrite the other's wrapper in the registry.
-    const cm = new ConfigManager(process.cwd());
+    const cm = new ConfigManager(workspace);
     await cm.load();
     const config = cm.getConfig();
     config.tools = config.tools ?? ({} as typeof config.tools);
@@ -75,8 +75,8 @@ export async function mcpConnectCommand(url: string, opts: { name?: string } = {
   }
 }
 
-export async function mcpListCommand(): Promise<void> {
-  const cm = new ConfigManager(process.cwd());
+export async function mcpListCommand(workspace = process.cwd()): Promise<void> {
+  const cm = new ConfigManager(workspace);
   await cm.load();
   const servers = cm.getConfig().tools?.mcpServers ?? [];
   if (!servers.length) { console.log(chalk.dim('\n  No MCP servers configured.\n')); return; }
@@ -88,8 +88,8 @@ export async function mcpListCommand(): Promise<void> {
   console.log();
 }
 
-export async function mcpRemoveCommand(name: string): Promise<void> {
-  const cm = new ConfigManager(process.cwd());
+export async function mcpRemoveCommand(name: string, workspace = process.cwd()): Promise<void> {
+  const cm = new ConfigManager(workspace);
   await cm.load();
   const config = cm.getConfig();
   const servers = config.tools?.mcpServers ?? [];

@@ -9,11 +9,14 @@ import { benchmarkScore01 } from '../../core/router/benchmarks.js';
 import { describeLifecycle, lifecycleOf } from '../../core/router/lifecycle.js';
 import { isPricingUnknown, pricingDatasetMeta } from '../../core/router/pricing.js';
 import { withTimeout } from '../../utils/retry.js';
+import { MODELS } from '../../constants.js';
+import { explainStartupError } from '../net-error.js';
+import type { ProviderType } from '../../types.js';
 
-export async function modelsCommand(options: { verbose?: boolean } = {}): Promise<void> {
+export async function modelsCommand(options: { verbose?: boolean } = {}, workspace = process.cwd()): Promise<void> {
   console.log(chalk.magenta('\n  ◈ Cascade Models\n'));
 
-  const cm = new ConfigManager(process.cwd());
+  const cm = new ConfigManager(workspace);
   await cm.load();
   const config = cm.getConfig();
 
@@ -21,7 +24,8 @@ export async function modelsCommand(options: { verbose?: boolean } = {}): Promis
   try {
     await router.init(config);
   } catch (err) {
-    console.error(chalk.red(`  Failed to initialize router: ${err instanceof Error ? err.message : String(err)}`));
+    const why = await explainStartupError(err instanceof Error ? err.message : String(err), config.providers);
+    console.error(chalk.red(`  Failed to initialize router: ${why}`));
     process.exit(1);
   }
 
@@ -155,6 +159,7 @@ export async function setModelCommand(
   action: 'set' | 'unset',
   tierArg?: string,
   value?: string,
+  workspace = process.cwd(),
 ): Promise<void> {
   const tier = (tierArg ?? '').toLowerCase();
   if (!['t1', 't2', 't3'].includes(tier)) {
@@ -168,7 +173,17 @@ export async function setModelCommand(
     process.exit(1);
   }
 
-  const cm = new ConfigManager(process.cwd());
+  let warnings: string[] = [];
+  if (override !== 'auto') {
+    const checked = checkModelSpec(override);
+    if (!checked.ok) {
+      console.error(chalk.red(`  ${checked.error}`));
+      process.exit(1);
+    }
+    warnings = checked.warnings;
+  }
+
+  const cm = new ConfigManager(workspace);
   await cm.load();
   const config = cm.getConfig();
   const models = { ...config.models } as Record<string, string | undefined>;
@@ -179,7 +194,45 @@ export async function setModelCommand(
   await cm.updateConfig({ models });
 
   const label = override === 'auto' ? chalk.gray('auto (routing decides)') : chalk.white(override);
-  console.log(chalk.green(`\n  ✓ ${tier.toUpperCase()} model set to ${label}\n`));
+  console.log(chalk.green(`\n  ✓ ${tier.toUpperCase()} model set to ${label}`));
+  const provider = override.includes(':') ? override.slice(0, override.indexOf(':')).toLowerCase() : null;
+  if (provider && !config.providers.some((p) => p.type === provider)) {
+    warnings.push(`No ${provider} key is configured here yet: add one in /settings → Models & keys.`);
+  }
+  for (const w of warnings) console.log(chalk.yellow(`  ⚠ ${w}`));
+  console.log();
+}
+
+/** The providers a tier can be pinned to: `models set` refuses any other. */
+export const SUPPORTED_PROVIDERS: readonly ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt'];
+/** Providers whose models are whatever the endpoint serves: there's no catalogue to check an id against. */
+const OPEN_ENDED: ReadonlySet<string> = new Set(['azure', 'openai-compatible', 'ollama']);
+
+/**
+ * Checks a `provider:model` (or bare model id) for `models set`. An unknown
+ * provider is refused, with the list; a model id Cascade's catalogue doesn't
+ * list is accepted with a warning, as the provider may serve ids newer than it.
+ */
+export function checkModelSpec(spec: string): { ok: true; warnings: string[] } | { ok: false; error: string } {
+  const value = spec.trim();
+  const colon = value.indexOf(':');
+  const later = 'it will be checked when a run starts.';
+  if (colon < 0) {
+    if (Object.hasOwn(MODELS, value)) return { ok: true, warnings: [] };
+    return { ok: true, warnings: [`"${value}" is not in Cascade's catalogue; ${later} Write it as provider:model to say which provider serves it.`] };
+  }
+  const provider = value.slice(0, colon).toLowerCase();
+  const modelId = value.slice(colon + 1).trim();
+  if (!(SUPPORTED_PROVIDERS as readonly string[]).includes(provider)) {
+    return { ok: false, error: `Unknown provider "${value.slice(0, colon)}". Supported providers: ${SUPPORTED_PROVIDERS.join(', ')}.` };
+  }
+  if (!modelId) return { ok: false, error: `Missing the model after "${provider}:". e.g. cascade models set t3 ${provider}:<model id>` };
+  if (OPEN_ENDED.has(provider)) return { ok: true, warnings: [] };
+  const known = Object.values(MODELS).some((m) => m.id === modelId
+    && (m.provider === provider || (provider === 'chatgpt' && m.provider === 'openai')));
+  return known
+    ? { ok: true, warnings: [] }
+    : { ok: true, warnings: [`${modelId} is not in Cascade's catalogue for ${provider}; ${later}`] };
 }
 
 /** Pad a column to `width`, but always leave a 2-space gap if the value is too long. */

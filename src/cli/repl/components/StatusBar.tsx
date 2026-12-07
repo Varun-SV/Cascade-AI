@@ -13,6 +13,7 @@ import { Text, useStdout } from 'ink';
 import chalk from 'chalk';
 import type { Theme } from '../../../types.js';
 import { USING_PLAN_LABEL } from '../../../auth/chatgpt/constants.js';
+import { formatUsd } from '../transcript.js';
 
 interface StatusBarProps {
   theme: Theme;
@@ -55,11 +56,12 @@ function StatusBarInternal({
   const left = ` ◆ CASCADE · ${mode}${checkpoint ? ` · ↺ #${checkpoint}` : ''}${usingChatGptPlan ? ` · ${USING_PLAN_LABEL}` : ''} `;
   const models = ` T1 ${shortModel(tierModels.t1)} · T2 ${shortModel(tierModels.t2)} · T3 ${shortModel(tierModels.t3)} `;
   const time = elapsedMs !== undefined && elapsedMs > 0 ? ` · ${formatClock(elapsedMs)}` : '';
-  const saved = savedUsd > 0 && width >= 100 ? ` · saved $${savedUsd.toFixed(2)}` : '';
+  // The same places as the run's receipt: $0.0004 read "$0.000" here, and a saving under a cent "saved $0.00".
+  const saved = savedUsd >= 0.00005 && width >= 100 ? ` · saved ${formatUsd(savedUsd)}` : '';
   // A "+" when some calls couldn't be priced: the total is a floor, not the spend.
   const partial = unpricedCalls > 0 ? '+' : '';
   const unpriced = unpricedCalls > 0 && width >= 110 ? ` · ${unpricedCalls} call${unpricedCalls === 1 ? '' : 's'} not priced` : '';
-  const right = ` $${costUsd.toFixed(costUsd < 1 ? 3 : 2)}${partial}${unpriced} · ${formatTokens(tokens)}${saved}${time} ${isExecuting ? '⚡' : ' '} `;
+  const right = ` ${formatUsd(costUsd)}${partial}${unpriced} · ${formatTokens(tokens)}${saved}${time} ${isExecuting ? '⚡' : ' '} `;
 
   // The models go first when the line is too narrow for all three parts.
   const showModels = width - left.length - right.length - models.length >= 4;
