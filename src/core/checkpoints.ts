@@ -52,6 +52,13 @@ export interface Checkpoint {
    * run was going was another program's doing.
    */
   wrote?: string[];
+  /**
+   * Files that changed while one of the run's commands was running, but that
+   * no tool of the run named: the run may have written them (a script's
+   * output) or someone else may have (an editor's save meanwhile). Only time
+   * says either, so /undo leaves them unless forced, and says which.
+   */
+  ambiguous?: string[];
 }
 
 export interface UndoResult {
@@ -75,6 +82,12 @@ export interface UndoResult {
    * even with --force. Say "left N files another program changed".
    */
   foreign?: string[];
+  /**
+   * Files that changed while the run's own commands were running but that no
+   * tool of the run named, so it can't be told who wrote them: left as they
+   * are unless forced.
+   */
+  ambiguous?: string[];
 }
 
 /** Whether a project path (with /) is one of these left-out paths, inside one, or a folder holding one. */
@@ -162,25 +175,27 @@ export class Checkpoints {
     // over that person's change.
     const all = await this.diff(cp.before, after);
     let wrote: string[] | undefined;
+    let ambiguous: string[] | undefined;
     if (authored?.tracked) {
-      const own = new Set<string>();
+      // A file the run wrote is the run's while it is still as the run left
+      // it, and only then: a command running at the same moment does not make
+      // someone else's save the run's (a command that names the file it writes
+      // updates the record itself, through the board). A file no tool of the
+      // run named but that changed during one of its commands has only time
+      // for evidence: kept apart, out of a plain /undo.
+      const own: string[] = [];
+      const unsure: string[] = [];
       for (const [, p] of all) {
-        // A file the run wrote is the run's while it is still as the run left
-        // it, and only then: a command running at the same moment does not
-        // make someone else's save the run's (a command that names the file it
-        // writes updates the record itself, through the board). Only a file no
-        // tool of the run wrote goes by the command windows.
-        const ours = p in authored.states
-          ? stillAsLeft(this.root, p, authored.states[p])
-          : changedDuringCommands(this.root, p, authored.commands);
-        if (ours) own.add(p);
+        if (p in authored.states) { if (stillAsLeft(this.root, p, authored.states[p])) own.push(p); }
+        else if (changedDuringCommands(this.root, p, authored.commands)) unsure.push(p);
       }
-      wrote = [...own].sort();
+      wrote = own.sort();
+      ambiguous = unsure.sort();
     }
-    const own = wrote ? new Set(wrote) : null;
-    const changed = all.filter(([, p]) => !own || own.has(p)).length;
+    const counted = wrote ? new Set([...wrote, ...(ambiguous ?? [])]) : null;
+    const changed = all.filter(([, p]) => !counted || counted.has(p)).length;
     await this.git(['update-ref', `refs/cascade/${cp.n}-after`, after]).catch(() => undefined);
-    const done: Checkpoint = { ...cp, after, changed, ...(wrote ? { wrote } : {}) };
+    const done: Checkpoint = { ...cp, after, changed, ...(wrote ? { wrote } : {}), ...(ambiguous?.length ? { ambiguous } : {}) };
     this.save(this.list().map((c) => (c.n === cp.n ? done : c)));
     return done;
   }
@@ -268,11 +283,18 @@ export class Checkpoints {
     // in the difference too, and is not the run's to take back.
     const touched = new Map<string, { source: string; leftBy: string }>();
     const foreign = new Set<string>();
+    const ambiguous = new Set<string>();
     for (const run of [...runs].reverse()) {
       const own = run.wrote ? new Set(run.wrote) : null;
+      // Only time says who wrote these: taken back when forced, else left and listed.
+      const unsure = new Set(run.ambiguous ?? []);
       for (const [, p] of await this.diff(run.before, run.after ?? now)) {
-        if (own && !own.has(p)) { if (!touched.has(p)) foreign.add(p); continue; }
+        if (own && !own.has(p) && !(force && unsure.has(p))) {
+          if (!touched.has(p)) (unsure.has(p) ? ambiguous : foreign).add(p);
+          continue;
+        }
         foreign.delete(p);
+        ambiguous.delete(p);
         touched.set(p, { source: touched.get(p)?.source ?? run.before, leftBy: run.after ?? now });
       }
     }
@@ -335,12 +357,16 @@ export class Checkpoints {
     // With files left alone, the runs stay open: /undo --force can still
     // put those back, as the reply says it can.
     const done = new Set(runs.map((r) => r.n));
-    this.save(all.map((c) => (!done.has(c.n) ? c : skipped.length ? { ...c, partial: true } : { ...c, undone: true, partial: false })));
+    // Partly undone while something it may have changed was left (a conflict, or
+    // a file only time ties to it): /undo --force can still take that back.
+    const leftSome = skipped.length > 0 || ambiguous.size > 0;
+    this.save(all.map((c) => (!done.has(c.n) ? c : leftSome ? { ...c, partial: true } : { ...c, undone: true, partial: false })));
     return {
       runs, restored, removed, skipped,
       ...(nested.length ? { nested } : {}),
       ...(unrecorded.length ? { unrecorded } : {}),
       ...(foreign.size ? { foreign: [...foreign].sort() } : {}),
+      ...(ambiguous.size ? { ambiguous: [...ambiguous].sort() } : {}),
     };
   }
 

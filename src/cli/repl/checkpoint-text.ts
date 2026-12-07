@@ -31,6 +31,11 @@ export function describeUndo(r: UndoResult): string {
     parts.push(`Left alone, because they changed again after the run (${r.skipped.length}):\n${list(r.skipped)}\n`
       + `/undo --force puts these back too, losing the later changes.`);
   }
+  if (r.ambiguous?.length) {
+    parts.push(`Left alone, as they changed while one of the run's commands was running but no tool of the run named them, so they may be someone else's (${r.ambiguous.length}):\n${list(r.ambiguous)}\n`
+      + `/undo --force takes these back too.`);
+  }
+  if (r.foreign?.length) parts.push(`Left alone, as another program changed them while the run was going (${r.foreign.length}):\n${list(r.foreign)}`);
   if (r.unrecorded?.length) parts.push(`Kept, as they were there before the run but your .gitignore left them out of its checkpoint (${r.unrecorded.length}):\n${list(r.unrecorded)}`);
   if (r.nested?.length) parts.push(`Not touched, as they are git repositories of their own inside the project, which a checkpoint can't record (${r.nested.length}):\n${list(r.nested)}`);
   parts.push('Files your .gitignore leaves out (node_modules, build output) aren\'t kept, and anything that left this computer (a push, a deploy, a message) can\'t be taken back.');

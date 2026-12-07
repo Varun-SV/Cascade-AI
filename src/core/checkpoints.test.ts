@@ -345,7 +345,7 @@ describe('Checkpoints — only what this run wrote', () => {
     expect(r.foreign).toBeUndefined();
   });
 
-  it('what the run’s own command wrote (no tool named the file) is the run’s, and goes on /undo', async () => {
+  it('a file only a command window can account for is ambiguous: kept out of a plain /undo, taken back with --force', async () => {
     const { noteRunCommand } = await import('./checkpoints-authorship.js');
     const cp = new Checkpoints(root, state);
     const run = (await cp.begin('Run a script'))!;
@@ -357,12 +357,33 @@ describe('Checkpoints — only what this run wrote', () => {
     await new Promise((r) => setTimeout(r, 2_100)); // past the mtime slack
     write('later.txt', 'another program, after the command');
     const done = await cp.end(run);
-    expect(done.wrote).toEqual(['data/report.csv']);
+    expect(done.wrote).toEqual([]);
+    expect(done.ambiguous).toEqual(['data/report.csv']);
     const r = await cp.undo();
-    expect(r.removed).toEqual(['data/report.csv']);
-    expect(read('later.txt')).toBe('another program, after the command');
+    expect(read('data/report.csv')).toBe('made by the script');
+    expect(r.ambiguous).toEqual(['data/report.csv']);
     expect(r.foreign).toEqual(['later.txt']);
+    const forced = await cp.undo(1, true);
+    expect(forced.removed).toEqual(['data/report.csv']);
+    expect(read('later.txt')).toBe('another program, after the command');
   }, 10_000);
+
+  it('an editor save to an unrelated file during a write-capable command is not taken back', async () => {
+    const { noteRunCommand } = await import('./checkpoints-authorship.js');
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Build'))!;
+    noteRunStarted();
+    board();
+    const ended = noteRunCommand(); // the run's build, still going
+    write('notes.md', 'saved in the editor during the build');
+    ended();
+    await cp.end(run);
+    const r = await cp.undo();
+    expect(read('notes.md')).toBe('saved in the editor during the build');
+    expect(r.restored).toEqual([]);
+    expect(r.removed).toEqual([]);
+    expect(r.ambiguous).toEqual(['notes.md']);
+  });
 
   it('a file the run wrote and an editor then changed is left as the editor saved it', async () => {
     const cp = new Checkpoints(root, state);
