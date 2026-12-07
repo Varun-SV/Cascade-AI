@@ -137,7 +137,11 @@ jobs:
             platform_flag: "--mac"
           - os: windows-2022
             platform_flag: "--win"
-          - os: ubuntu-latest
+          # Pinned: on ubuntu-latest (Ubuntu 26.04, rpm 6) the rpmbuild that
+          # electron-builder's bundled fpm 1.9.3 drives fails, so the Linux job
+          # stopped before latest-linux.yml was published and Linux users got no
+          # updates (0.99.10 to 0.99.14). Ubuntu 24.04's rpm 4.19 builds it.
+          - os: ubuntu-24.04
             platform_flag: "--linux"
     runs-on: ${{ matrix.os }}
     steps:
@@ -163,7 +167,7 @@ jobs:
       # rpmbuild for .rpm and bsdtar (libarchive-tools) + zstd for the Arch
       # .pkg.tar.zst. AppImage needs no extra tooling.
       - name: Install Linux packaging tools
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd
 
       # One macOS runner builds both arches, but npm installs sharp's libvips for
