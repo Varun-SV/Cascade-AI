@@ -53,6 +53,19 @@ export function requiresResponsesForTools(id: string): boolean {
  */
 const learnedResponsesForTools = new Set<string>();
 
+/**
+ * First-party OpenAI models whose tool calls go through Responses: those that
+ * call tools only there, and GPT-6 Luna and Sol, which call tools through Chat
+ * Completions only with no reasoning at all (chatToolsNeedNoReasoning). Sent
+ * there, Luna worked a SymPy bug with no reasoning and failed it 4 times out of
+ * 4; the same model through Responses fixed it every time in six turns. Azure
+ * and OpenAI-compatible gateways keep their own routes: not every one serves
+ * Responses.
+ */
+export function firstPartyToolsViaResponses(id: string): boolean {
+  return requiresResponsesForTools(id) || chatToolsNeedNoReasoning(id);
+}
+
 /** The Chat Completions refusal that names /v1/responses as the way to call tools. */
 export function isUseResponsesForToolsError(err: unknown): boolean {
   const e = err as { status?: number; message?: string; error?: { message?: string } } | undefined;
@@ -235,7 +248,7 @@ export class OpenAIProvider extends BaseProvider {
     // First-party OpenAI only: Azure and OpenAI-compatible gateways extend this
     // class but publish their own Responses support, so they stay on Chat
     // Completions (Azure marks these deployments tool-less instead).
-    if (options.tools?.length && this.model.provider === 'openai' && requiresResponsesForTools(modelId)) {
+    if (options.tools?.length && this.model.provider === 'openai' && firstPartyToolsViaResponses(modelId)) {
       return this.generateViaResponses(options, onChunk);
     }
     const messages = this.convertMessages(options.messages, options.systemPrompt);
