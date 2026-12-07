@@ -1100,7 +1100,7 @@ function AdvNumber({ label, hint, value, onChange }: { label: string; hint: stri
 
 /** The stall window in effect while `cloudStallTimeoutMs` is unset (see cloudStreamLimits). */
 function effectiveStallSeconds(cloudInferenceTimeoutMs: number): number {
-  return (cloudInferenceTimeoutMs === 120_000 ? 300_000 : Math.min(300_000, cloudInferenceTimeoutMs)) / 1000;
+  return (cloudInferenceTimeoutMs === 120_000 ? 300_000 : Math.min(300_000, Math.floor(cloudInferenceTimeoutMs / 2))) / 1000;
 }
 
 /** A number that may be left empty: empty means unset, and the placeholder shows what applies. */

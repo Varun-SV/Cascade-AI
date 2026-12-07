@@ -1581,9 +1581,10 @@ export class CascadeRouter extends EventEmitter {
             `Model ${model.id} stream timed out after ${formatTimeout(maxMs)}`,
             [options.signal, runAbort.signal],
           ).catch((e: unknown) => {
-            // With the two clocks equal (a legacy total of 5 minutes or less), the total one
-            // can fire first on a stall; it only means "still answering" when it is the longer.
-            if (e instanceof CallTimeoutError && e.kind === 'total' && maxMs > idleMs) capHit = true;
+            // The stall window is always shorter than the total (cloudStreamLimits), so a stall
+            // trips the idle clock first: reaching the total means a chunk came within the
+            // last idle window, i.e. the stream was still answering.
+            if (e instanceof CallTimeoutError && e.kind === 'total') capHit = true;
             throw e;
           });
         } catch (streamErr) {
@@ -3398,7 +3399,9 @@ function formatTimeout(ms: number): string {
 export function cloudStreamLimits(config: Pick<CascadeConfig, 'cloudStallTimeoutMs' | 'cloudInferenceTimeoutMs'>): { idleMs: number; maxMs: number } {
   if (config.cloudStallTimeoutMs !== undefined) return { idleMs: config.cloudStallTimeoutMs, maxMs: cloudCallCapMs(config.cloudStallTimeoutMs) };
   const legacy = config.cloudInferenceTimeoutMs;
-  if (legacy !== undefined && legacy !== CLOUD_CALL_TIMEOUT_MS) return { idleMs: Math.min(CLOUD_IDLE_TIMEOUT_MS, legacy), maxMs: legacy };
+  // The stall window stays strictly under the total (half of it, at most 5 minutes), so a
+  // stall and a stream still answering at the cap can be told apart.
+  if (legacy !== undefined && legacy !== CLOUD_CALL_TIMEOUT_MS) return { idleMs: Math.min(CLOUD_IDLE_TIMEOUT_MS, Math.floor(legacy / 2)), maxMs: legacy };
   return { idleMs: CLOUD_IDLE_TIMEOUT_MS, maxMs: cloudCallCapMs(CLOUD_IDLE_TIMEOUT_MS) };
 }
 

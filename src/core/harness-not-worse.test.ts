@@ -53,7 +53,7 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     expect(plain).not.toHaveBeenCalled();
   });
 
-  it('with equal clocks (a short legacy total), a stall after some text still gets its plain request', async () => {
+  it('a short legacy total: a stall after some text still gets its plain request', async () => {
     const plain = vi.fn(async () => done);
     const router = new CascadeRouter();
     (router as unknown as Record<string, unknown>)['detectAvailableProviders'] = vi.fn().mockResolvedValue(new Set());
@@ -66,6 +66,22 @@ describe('a long answer is not cut off; a stalled one still is (Sol timed out wr
     });
     await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).resolves.toMatchObject({ content: 'ok' });
     expect(plain).toHaveBeenCalledTimes(1);
+  });
+
+  it('a short legacy total: a stream still sending near the cap is not asked again', async () => {
+    const plain = vi.fn(async () => done);
+    const router = new CascadeRouter();
+    (router as unknown as Record<string, unknown>)['detectAvailableProviders'] = vi.fn().mockResolvedValue(new Set());
+    await router.init({ providers: [], models: {}, tools: { allowedTools: [] }, cloudInferenceTimeoutMs: 120 } as unknown as CascadeConfig);
+    const internals = router as unknown as { tierModels: Map<string, ModelInfo>; providers: Map<string, unknown> };
+    internals.tierModels.set('T3', { id: 'fake-1', name: 'Fake', provider: 'anthropic', contextWindow: 128_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 1000, supportsStreaming: true, isLocal: false } as ModelInfo);
+    internals.providers.set('anthropic:fake-1', {
+      // A chunk every 15 ms, the last just before the 120 ms cap: never 60 ms of silence.
+      generateStream: async (_o: unknown, onChunk: (c: { text: string }) => void) => { for (;;) { onChunk({ text: 'more' }); await new Promise((r) => setTimeout(r, 15)); } },
+      generate: plain,
+    });
+    await expect(router.generate('T3', { messages: [{ role: 'user', content: 'hi' }] } as never, () => {})).rejects.toThrow(/stream timed out after 120ms/);
+    expect(plain).not.toHaveBeenCalled();
   });
 
   it('the plain fallback after a stream error has the plain-call timeout', async () => {
@@ -148,7 +164,8 @@ describe('two settings: a plain call\'s timeout, and a stream\'s stall window', 
 
   it('a cloudInferenceTimeoutMs changed before the split still caps a streamed call in total', () => {
     expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 1_800_000 })).toEqual({ idleMs: 300_000, maxMs: 1_800_000 });
-    expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 30_000 })).toEqual({ idleMs: 30_000, maxMs: 30_000 });
+    expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 30_000 })).toEqual({ idleMs: 15_000, maxMs: 30_000 });
+    expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 400_000 })).toEqual({ idleMs: 200_000, maxMs: 400_000 });
     expect(cloudStreamLimits({ cloudInferenceTimeoutMs: 30_000, cloudStallTimeoutMs: 300_000 })).toEqual({ idleMs: 300_000, maxMs: 900_000 });
   });
   it('the desktop settings payload carries the stall window both ways', async () => {
