@@ -383,7 +383,7 @@ Every CLI and desktop run is **checkpointed** before and after, in a git reposit
 - A file you changed by hand since is left alone unless you add `--force`.
 - `/checkpoints` lists runs. The last 50 are kept.
 - Files your `.gitignore` leaves out aren't recorded.
-- `/rollback` undoes every file the file tools changed in this session.
+- `/rollback` undoes every run of this session (from the same checkpoints as `/undo`).
 
 ### Auto mode and approvals
 
@@ -521,7 +521,7 @@ Options: `-p, --prompt`, `-t, --theme`, `-w, --workspace <path>`, `-i, --identit
 | `/sessions` · `/resume <id>` · `/search` | List, resume and search past sessions |
 | `/branch` · `/compact` · `/retry` | Fork the session; compress context now; retry the last prompt |
 | `/export [markdown\|json]` · `/copy [n]` | Export the session; copy a response |
-| `/undo [n] [--force]` · `/checkpoints` · `/rollback` | Take back runs; list checkpoints; undo this session's file changes |
+| `/undo [n] [--force]` · `/checkpoints` · `/rollback` | Take back runs; list checkpoints; take back every run of this session |
 | **Running work** | |
 | `/plan <prompt>` · `/replan [guidance]` | Preview a plan; one corrective re-plan |
 | `/steer <correction>` | Correct running workers |

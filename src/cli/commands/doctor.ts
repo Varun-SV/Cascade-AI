@@ -45,7 +45,7 @@ export function linkableCredentialsDetail(
     : `${discovered.length} found, none usable — run \`cascade link\` to see why`;
 }
 
-export async function doctorCommand(): Promise<void> {
+export async function doctorCommand(workspace = process.cwd()): Promise<void> {
   console.log(chalk.magenta('\n  ◈ Cascade Doctor — System Diagnostics\n'));
 
   const checks: CheckResult[] = [];
@@ -59,14 +59,14 @@ export async function doctorCommand(): Promise<void> {
     detail: (major ?? 0) < 18 ? 'Requires Node.js ≥ 18' : undefined,
   });
 
-  const cm = new ConfigManager(process.cwd());
+  const cm = new ConfigManager(workspace);
   await cm.load();
   const config = cm.getConfig();
 
   checks.push({
     label: 'Cascade config',
     ok: true,
-    detail: `Loaded ${statePath(process.cwd(), STATE.config)}`,
+    detail: `Loaded ${statePath(workspace, STATE.config)}`,
   });
 
   // API keys from config/env/keystore

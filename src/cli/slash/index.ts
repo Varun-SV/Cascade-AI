@@ -2,7 +2,7 @@
 //  Cascade AI — Slash Command Registry
 // ─────────────────────────────────────────────
 
-import { isThemeName, listThemes } from '../themes/index.js';
+import { THEME_ALIASES, isThemeName, listThemes } from '../themes/index.js';
 
 export interface SlashCommand {
   command: string;
@@ -19,7 +19,8 @@ export interface SlashCommandContext {
   onExit: () => void;
   onThemeChange: (theme: string) => void;
   onExport: (format: 'markdown' | 'json') => Promise<void>;
-  onRollback: () => Promise<string | void>;
+  /** Undoes every run this session made: /rollback [--force]. */
+  onRollback: (args: string[]) => Promise<string | void>;
   /** Puts back what the last run (or the last n) changed: /undo [n] [--force]. */
   onUndo: (args: string[]) => Promise<string> | string;
   /** /settings: the panel; /settings <section>; /settings <name> <value> sets one directly. */
@@ -90,12 +91,34 @@ export class SlashCommandRegistry {
   async handle(input: string, ctx: SlashCommandContext): Promise<SlashCommandResult> {
     const [command, ...args] = input.trim().split(/\s+/);
     const cmd = this.commands.get(command ?? '');
-    if (!cmd) return { handled: false };
+    // Said, not silently ignored: a typo, or a prompt that happens to start with "/".
+    if (!cmd) return { handled: false, output: this.unknownCommandText(command ?? '') };
     const result = await cmd.handler(args, ctx);
     if (result.output instanceof Promise) {
       result.output = await result.output;
     }
     return result as { output?: string; handled: boolean };
+  }
+
+  /** "Unknown command /foo. Type /help for the list.", with the nearest command when one is close. */
+  unknownCommandText(command: string): string {
+    const near = this.closest(command);
+    return `Unknown command ${command}.${near ? ` Did you mean ${near}?` : ''} Type /help for the list.`;
+  }
+
+  /** The registered command nearest to `command` (edit distance ≤ 2, or the only one it starts), if any. */
+  closest(command: string): string | null {
+    const typed = command.toLowerCase();
+    const names = Array.from(this.commands.keys());
+    const prefixed = names.filter((n) => n.startsWith(typed) || (typed.length > 3 && typed.startsWith(n)));
+    if (prefixed.length === 1) return prefixed[0]!;
+    let best: string | null = null;
+    let bestD = 3;
+    for (const n of names) {
+      const d = editDistance(typed, n);
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    return best;
   }
 
   isSlashCommand(input: string): boolean {
@@ -156,22 +179,30 @@ export class SlashCommandRegistry {
         // The themes as they are named now; the former names still resolve.
         const themes: string[] = listThemes().map((theme) => theme.name);
         if (!name) {
-          ctx.onOutput(`Available themes: ${themes.join(', ')}`);
+          // "cascade", the default in older configs, is midnight under its former name.
+          const aliases = Object.entries(THEME_ALIASES).map(([from, to]) => `${from} = ${to}`).join(', ');
+          ctx.onOutput(`Available themes: ${themes.join(', ')} (midnight is the default). Former names still work: ${aliases}.`);
           return { handled: true };
         }
         if (!isThemeName(name)) {
           return { output: `Unknown theme: ${name}. Available: ${themes.join(', ')}`, handled: true };
         }
         ctx.onThemeChange(name);
-        return { output: `Theme switched to: ${name}`, handled: true };
+        const canonical = THEME_ALIASES[name];
+        return { output: `Theme switched to: ${name}${canonical && Object.hasOwn(THEME_ALIASES, name) ? ` (the same as ${canonical})` : ''}`, handled: true };
       },
     });
 
     this.register({
       command: '/export',
       description: 'Export session (markdown|json)',
+      args: ['markdown|json'],
       handler: async (args, ctx) => {
-        const format = (args[0] as 'markdown' | 'json' | undefined) ?? 'markdown';
+        const raw = (args[0] ?? 'markdown').toLowerCase();
+        const format = raw === 'md' ? 'markdown' : raw;
+        if (format !== 'markdown' && format !== 'json') {
+          return { output: `Unknown format "${args[0]}". Valid formats: markdown, json.`, handled: true };
+        }
         await ctx.onExport(format);
         return { output: `Session exported as ${format}`, handled: true };
       },
@@ -218,10 +249,11 @@ export class SlashCommandRegistry {
 
     this.register({
       command: '/rollback',
-      description: 'Undo every file the file tools changed in this session (/undo also covers commands, run by run)',
-      handler: async (_args, ctx) => {
-        const out = await ctx.onRollback();
-        return { output: out || 'File changes rolled back.', handled: true };
+      description: 'Undo every run of this session, from its checkpoints (/undo for the last run only; --force: also files you changed since)',
+      args: ['[--force]'],
+      handler: async (args, ctx) => {
+        const out = await ctx.onRollback(args);
+        return { output: out || 'Nothing to roll back.', handled: true };
       },
     });
 
@@ -431,4 +463,19 @@ export class SlashCommandRegistry {
       },
     });
   }
+}
+
+/** Levenshtein distance, for the "did you mean" of an unknown command. */
+function editDistance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0]!;
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j]!;
+      prev[j] = Math.min(prev[j]! + 1, prev[j - 1]! + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length]!;
 }

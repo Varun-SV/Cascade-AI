@@ -182,9 +182,20 @@ function sameFolder(a: Omit<ProjectIdentity, 'path'>, b: Omit<ProjectIdentity, '
   return a.dev === b.dev && a.ino === b.ino && (a.born === '0' || b.born === '0' || a.born === b.born);
 }
 
+/** Why a workspace folder can't be used, in a person's words; null when it is a folder that exists. */
+export function missingWorkspaceReason(root: string): string | null {
+  try {
+    return fs.statSync(root).isDirectory() ? null : `Workspace folder ${root} does not exist: that path is a file, not a folder.`;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? `Workspace folder ${root} does not exist.` : null;
+  }
+}
+
 function recordIdentity(root: string, dir: string, keysFrom?: string): void {
   const now = identityOf(root);
-  if (!now) throw new StateIdentityError(`Could not establish the project identity of ${root}, so its state was not opened.`);
+  // A folder that isn't there is said in those words, not as a failure to identify it.
+  if (!now) throw new StateIdentityError(missingWorkspaceReason(root) ?? `Could not establish the project identity of ${root}, so its state was not opened.`);
   const was = readIdentity(dir);
   const pending = keysFrom ?? was?.keysFrom;
   if (was && was.path === root && sameFolder(was, now) && was.keysFrom === pending) {
@@ -558,6 +569,9 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
     entries = fs.readdirSync(legacy);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    // The workspace itself is a file, or gone: not a problem with an earlier version's state.
+    const missing = missingWorkspaceReason(workspacePath);
+    if (missing) throw new LegacyStateNotMovedError(missing);
     throw new LegacyStateNotMovedError(`Could not read ${legacy} (${(err as Error).message}), where an earlier version kept this project's sessions and settings, so Cascade did not start: it would start afresh without them. Make the folder readable and start again.`);
   }
   fs.mkdirSync(target, { recursive: true, mode: 0o700 });
