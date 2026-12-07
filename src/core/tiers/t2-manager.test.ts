@@ -5,6 +5,7 @@ import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { T2Manager } from './t2-manager.js';
 import { T3Worker } from './t3-worker.js';
+import { composeRootSectionOutput } from './escalation-policy.js';
 
 function makeResult(content: string, finishReason: GenerateResult['finishReason'] = 'stop'): GenerateResult {
   return {
@@ -105,7 +106,7 @@ describe('T2Manager', () => {
         if (content.startsWith('Self-test this output')) {
           return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
         }
-        if (content.startsWith('Summarize these T3 worker outputs')) {
+        if (/^(Summarize these T3 worker outputs|Write the final answer to the user's request)/.test(content)) {
           return makeResult('Cyclic section merged');
         }
         return makeResult('completed');
@@ -438,7 +439,7 @@ describe('T2Manager', () => {
             return makeResult('{"completeness":"fail","correctness":"fail","compliance":"fail","notes":"needs more"}');
           }
           // Aggregations are marked so they can be told apart from worker output.
-          const text = content.startsWith('Summarize these T3 worker outputs') ? 'SECTION-SUMMARY' : 'draft output';
+          const text = /^(Summarize these T3 worker outputs|Write the final answer to the user's request)/.test(content) ? 'SECTION-SUMMARY' : 'draft output';
           onChunk?.({ text });
           return makeResult(text);
         }),
@@ -463,7 +464,7 @@ describe('T2Manager', () => {
               ? '{"completeness":"fail","correctness":"fail","compliance":"fail","notes":"needs more"}'
               : '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
           }
-          if (content.startsWith('Summarize these T3 worker outputs')) {
+          if (/^(Summarize these T3 worker outputs|Write the final answer to the user's request)/.test(content)) {
             onChunk?.({ text: 'SECTION-SUMMARY' });
             return makeResult('SECTION-SUMMARY');
           }
@@ -836,5 +837,141 @@ describe('T2Manager — what a retried local-only worker hands up', () => {
     });
     expect(boundary.issues[0]).toContain('dynamic tool generation');
     expect(JSON.stringify(boundary)).not.toContain(SECRET);
+  });
+});
+
+// A Moderate run's root T2 is the presenter: its section text IS the answer.
+// It used to be a manager's 2-3 sentence commentary about its workers,
+// followed (in cascade.ts) by the worker's own answer — every answer twice,
+// with internal labels: 'The worker returned "1989" for the Direct Task.'
+describe('T2Manager — the presenter’s answer is the deliverable, once', () => {
+  const COMMENTARY = 'The worker returned "1989" for the Direct Task. No supporting context or explanation was provided.';
+
+  function rootAssignment(workers: Array<{ id: string; text: string }>): T1ToT2Assignment {
+    return {
+      sectionId: 'task-1',
+      sectionTitle: 'Direct Task',
+      description: 'When did the Berlin Wall fall?',
+      expectedOutput: 'A complete resolution of the task.',
+      constraints: [],
+      executionMode: 'parallel',
+      t3Subtasks: workers.map((w) => ({
+        subtaskId: w.id, subtaskTitle: `Work ${w.id}`, description: `WORKER:${w.id}`, expectedOutput: 'answer',
+        constraints: [], peerT3Ids: [], dependsOn: [],
+      })),
+    };
+  }
+
+  function presenterRouter(workerText: Record<string, string>, combine: (prompt: string) => string | Error) {
+    const prompts: string[] = [];
+    const router = {
+      generate: vi.fn(async (_tier: unknown, options: { messages: Array<{ content: unknown }>; systemPrompt?: string }, onChunk?: (c: { text: string }) => void) => {
+        const all = [options.systemPrompt ?? '', ...options.messages.map((m) => (typeof m.content === 'string' ? m.content : ''))].join('\n');
+        const content = String(options.messages[options.messages.length - 1]?.content ?? '');
+        if (content.startsWith('Self-test this output')) {
+          return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        }
+        if (content.startsWith('Execute the following subtask completely:')) {
+          const id = /WORKER:(\w+)/.exec(all)?.[1] ?? '?';
+          return makeResult(workerText[id] ?? '?');
+        }
+        // Anything else a T2 asks is the answer-writing pass (or, before the
+        // fix, the commentary summary).
+        prompts.push(all);
+        const out = /^Write the final answer/.test(content) ? combine(content) : COMMENTARY;
+        if (out instanceof Error) throw out;
+        onChunk?.({ text: out });
+        return makeResult(out);
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+    return { router, prompts };
+  }
+
+  async function run(router: CascadeRouter, assignment: T1ToT2Assignment) {
+    const manager = new T2Manager(router, makeToolRegistry(), 'root');
+    manager.setPresenter(true);
+    const streamed: string[] = [];
+    manager.on('stream:token', (e: { text: string; primary?: boolean }) => { if (e.primary) streamed.push(e.text); });
+    const result = await manager.execute(assignment, 'task-1');
+    const completed = result.t3Results.filter((r) => r.status === 'COMPLETED').map((r) => String(r.output));
+    return { result, streamed, answer: composeRootSectionOutput(result, completed) };
+  }
+
+  it('a single-worker section returns exactly the worker’s answer, with no model call to restate it', async () => {
+    const { router, prompts } = presenterRouter({ a: '1989' }, () => COMMENTARY);
+    const { answer, streamed } = await run(router, rootAssignment([{ id: 'a', text: '1989' }]));
+    expect(answer).toBe('1989');
+    expect(answer).not.toContain('The worker returned');
+    expect(streamed.join('')).toBe('1989');
+    expect(prompts, 'no summary call at all').toHaveLength(0);
+  });
+
+  it('a multi-worker section is one answer: no duplicated content, no internal labels', async () => {
+    const { router, prompts } = presenterRouter(
+      { a: 'The Wall opened on 9 November 1989.', b: 'Demolition ran until 1992.' },
+      () => 'The Berlin Wall opened on 9 November 1989; demolition ran until 1992.',
+    );
+    const { answer, streamed } = await run(router, rootAssignment([
+      { id: 'a', text: '' }, { id: 'b', text: '' },
+    ]));
+    expect(answer).toBe('The Berlin Wall opened on 9 November 1989; demolition ran until 1992.');
+    expect(streamed.join('')).toBe(answer);
+    // The pass that wrote it was never shown the hierarchy's labels.
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toMatch(/Direct Task|Direct Request|\[T3-\d|T3 worker/);
+    expect(prompts[0]).toContain('When did the Berlin Wall fall?');
+  });
+
+  it('when the combining pass fails, the workers’ outputs are joined once each, without labels', async () => {
+    const { router } = presenterRouter(
+      { a: 'The Wall opened on 9 November 1989.', b: 'The Wall opened on 9 November 1989.' },
+      () => new Error('provider down'),
+    );
+    const { answer } = await run(router, rootAssignment([{ id: 'a', text: '' }, { id: 'b', text: '' }]));
+    expect(answer).toBe('The Wall opened on 9 November 1989.');
+    expect(answer).not.toMatch(/\[T3-|Direct Task/);
+  });
+
+  it('when the combining pass is cut off mid-stream, the transcript and the answer are the same text', async () => {
+    const router = {
+      generate: vi.fn(async (_tier: unknown, options: { messages: Array<{ content: unknown }>; systemPrompt?: string }, onChunk?: (c: { text: string }) => void) => {
+        const all = [options.systemPrompt ?? '', ...options.messages.map((m) => (typeof m.content === 'string' ? m.content : ''))].join('\n');
+        const content = String(options.messages[options.messages.length - 1]?.content ?? '');
+        if (content.startsWith('Self-test this output')) return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        if (content.startsWith('Execute the following subtask completely:')) return makeResult(/WORKER:a/.test(all) ? 'Part A.' : 'Part B.');
+        onChunk?.({ text: 'The Berlin Wall ' });
+        throw new Error('connection reset');
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+    const { answer, streamed } = await run(router, rootAssignment([{ id: 'a', text: '' }, { id: 'b', text: '' }]));
+    expect(streamed.join('')).toBe(answer);
+    expect(answer.startsWith('The Berlin Wall ')).toBe(true);
+    expect(answer).toContain('cut off');
+    expect(answer).toContain('Part A.');
+    expect(answer).toContain('Part B.');
+  });
+
+  it('a worker never sees the root’s internal label as its task title', async () => {
+    const seen: string[] = [];
+    const router = {
+      generate: vi.fn(async (_tier: unknown, options: { messages: Array<{ content: unknown }>; systemPrompt?: string }) => {
+        const content = String(options.messages[options.messages.length - 1]?.content ?? '');
+        if (content.startsWith('Self-test this output')) {
+          return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        }
+        if (content.startsWith('Execute the following subtask completely:')) seen.push(`${options.systemPrompt ?? ''}\n${content}`);
+        return makeResult('ok');
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+    const worker = new T3Worker(router, makeToolRegistry(), 'root');
+    await worker.execute({
+      subtaskId: 't', subtaskTitle: 'Direct Request', description: '', expectedOutput: 'A complete and direct answer.',
+      constraints: [], peerT3Ids: [], parentT2: 'root',
+    }, 'task-1');
+    expect(seen.length).toBeGreaterThan(0);
+    for (const p of seen) expect(p).not.toContain('Direct Request');
   });
 });

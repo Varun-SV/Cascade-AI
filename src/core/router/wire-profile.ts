@@ -8,7 +8,7 @@ import type {
 import { toAnthropicTools, toAnthropicToolUse } from '../../providers/anthropic.js';
 import { toGeminiTools, toGeminiFunctionCalls } from '../../providers/gemini.js';
 import { toOllamaTools, toOllamaToolCalls } from '../../providers/ollama.js';
-import { toOpenAITools, toOpenAIToolCalls, toResponsesFunctionCalls, toResponsesTools, requiresResponsesForTools } from '../../providers/openai.js';
+import { toOpenAITools, toOpenAIStrictTools, toOpenAIToolCalls, toResponsesFunctionCalls, toResponsesTools, requiresResponsesForTools } from '../../providers/openai.js';
 import { toNamespacedTools, TOOL_NAMESPACE } from '../../providers/chatgpt.js';
 
 /**
@@ -187,6 +187,9 @@ const OPENAI: WireProfile = {
   sizeTools: toOpenAITools,
 };
 
+/** First-party OpenAI: the Chat Completions serializer, with tools in strict form where they convert. */
+const OPENAI_FIRST_PARTY: WireProfile = { ...OPENAI, sizeTools: toOpenAIStrictTools };
+
 const OLLAMA: WireProfile = {
   dropsMessage: () => false,
   blockHandling: (m) => {
@@ -244,7 +247,7 @@ const CHATGPT: WireProfile = {
 const PROFILES: Record<ProviderType, WireProfile> = {
   anthropic: ANTHROPIC,
   gemini: GEMINI,
-  openai: OPENAI,
+  openai: OPENAI_FIRST_PARTY,
   // AzureOpenAIProvider and OpenAICompatibleProvider both extend OpenAIProvider
   // and neither overrides convertMessages.
   azure: OPENAI,

@@ -57,6 +57,9 @@ import { mayTakeScreenshots } from '../router/screenshots.js';
 import { statePath, STATE } from '../../config/project-state.js';
 import { onTrustedPath, ownTsc } from '../../utils/trusted-exec.js';
 import { parseModelJson } from '../../utils/json-extract.js';
+import { isInternalTaskLabel } from './escalation-policy.js';
+import { dropNullOptionals } from '../../providers/strict-schema.js';
+import { noteRunCommand } from '../checkpoints-authorship.js';
 
 /**
  * Thrown by executeTool() when the underlying tool error indicates a condition
@@ -1517,6 +1520,13 @@ export class T3Worker extends BaseTier {
       return msg;
     }
 
+    // A model calling in OpenAI's strict mode (providers/strict-schema.ts) sends
+    // `null` for an optional field it is not giving. Every tool treats that as
+    // the field being absent: removed here, once, before the call is checked,
+    // approved or run — so `cwd: null` behaves exactly like no `cwd`.
+    const schema = this.tools.find((t) => t.name === tc.name)?.inputSchema;
+    if (schema && tc.input) tc.input = dropNullOptionals(tc.input, schema);
+
     // Reject malformed calls early (before any approval prompt) with a clear,
     // self-correcting message — weaker models often omit required parameters or
     // pass an out-of-range enum value, which otherwise fails opaquely at run time.
@@ -1604,6 +1614,15 @@ export class T3Worker extends BaseTier {
     // last picture not yet shown is then still the page.
     if (tc.name === 'browser_control' && tc.input['action'] !== 'extract_text') this.pendingScreenshot = undefined;
 
+    // A command's writes are not named in advance: its time window goes to an
+    // open checkpoint, so /undo still takes back what it wrote (a script's
+    // output, a test's fixtures) as this run's.
+    // A read-only command (git status, ls, cat) writes nothing: no window, so a
+    // change made meanwhile by someone else is never taken for the run's.
+    const runsCommand = tc.name === 'shell' || tc.name === 'run_code';
+    const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
+      ? noteRunCommand()
+      : undefined;
     try {
       this.noteRan(tc.name);
       const result = await this.toolRegistry.execute(tc.name, tc.input, {
@@ -1639,6 +1658,7 @@ export class T3Worker extends BaseTier {
           keepImage: () => { this.pendingScreenshot ??= this.undeliveredScreenshot; },
         } : {}),
       });
+      commandEnded?.();
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -1674,6 +1694,7 @@ export class T3Worker extends BaseTier {
       this.emit('tool:result', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), output: this.shareable(text, 'tool result'), durationMs });
       return rewriteNote ? `${text}${rewriteNote}` : text;
     } catch (err) {
+      commandEnded?.();
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });
@@ -2562,8 +2583,8 @@ Correct the issues and provide an improved version that addresses all failures. 
       : '';
     return `${buildWorkerRules((name) => available.has(name))}${noRepo}
 
-Your subtask:
-- Title: ${assignment.subtaskTitle}
+Your subtask:${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
+- Title: ${assignment.subtaskTitle}`}
 - Description: ${assignment.description}
 - Expected output: ${assignment.expectedOutput}
 - Constraints: ${assignment.constraints.join('; ')}${assignment.files?.length ? `
@@ -2576,8 +2597,8 @@ Your subtask:
     // background the planner chose for it — small, self-sufficient, and
     // executable by small models without the rest of the task in context.
     return `Execute the following subtask completely:
-
-**${assignment.subtaskTitle}**
+${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
+**${assignment.subtaskTitle}**`}
 ${assignment.contextBrief ? `
 Context: ${assignment.contextBrief}
 ` : ''}

@@ -45,6 +45,13 @@ export interface CapabilityEntry {
 
 interface DiskCache {
   fetchedAt: number;
+  /**
+   * Version of the price-keying rules the cached `prices` were built with.
+   * Caches without it (or with an older one) were written while a `:batch` /
+   * `:free` variant could overwrite the base model's price, so their prices
+   * are dropped on load and re-fetched.
+   */
+  pricesVersion?: number;
   snapshot?: BenchmarkSnapshot;
   prices?: Record<string, PriceEntry>;
   capabilities?: Record<string, CapabilityEntry>;
@@ -71,6 +78,20 @@ const DEFAULT_SNAPSHOT_URL =
 const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
 const FETCH_TIMEOUT_MS = 8_000;
 const DEFAULT_CACHE_FILE = path.join(os.homedir(), GLOBAL_CONFIG_DIR, 'benchmarks-cache.json');
+/** Bump when the way catalog prices are keyed changes; see DiskCache.pricesVersion. */
+const PRICES_VERSION = 2;
+
+/**
+ * True when an OpenRouter id carries a variant suffix (`openai/gpt-6-luna:batch`,
+ * `…:flex`, `…:free`, `…:online`, `…:nitro`, `…:beta`, `…:extended`, or any
+ * other `:suffix`). A variant is a different SKU of the same model, often at a
+ * different price (batch is half, free is zero), so it must never stand in for
+ * the base model's price.
+ */
+export function hasVariantSuffix(id: string): boolean {
+  const slash = id.lastIndexOf('/');
+  return id.slice(slash + 1).includes(':');
+}
 
 /**
  * Normalises a model id for cross-source matching: drops a `vendor/` prefix
@@ -122,13 +143,16 @@ export class LiveDataProvider {
         this.snapshot = cache.snapshot;
         this.source = 'cache';
       }
-      if (cache.prices) {
+      // Prices cached under the old keying may hold a variant's (e.g. :batch,
+      // half-price) quote under the base id: drop them and force a re-fetch.
+      const pricesCurrent = cache.pricesVersion === PRICES_VERSION;
+      if (cache.prices && pricesCurrent) {
         for (const [id, p] of Object.entries(cache.prices)) this.prices.set(id, p);
       }
       if (cache.capabilities) {
         for (const [id, c] of Object.entries(cache.capabilities)) this.capabilities.set(id, c);
       }
-      this.fetchedAt = cache.fetchedAt ?? 0;
+      this.fetchedAt = pricesCurrent || !cache.prices ? (cache.fetchedAt ?? 0) : 0;
     } catch {
       // No cache yet — bundled fallbacks remain in effect.
     }
@@ -202,10 +226,18 @@ export class LiveDataProvider {
       if (!Array.isArray(data?.data)) return null;
       const prices = new Map<string, PriceEntry>();
       const capabilities = new Map<string, CapabilityEntry>();
+      // Keys whose capability entry came from an unsuffixed (base) id, so a
+      // later variant never overwrites it.
+      const baseCapabilityKeys = new Set<string>();
       for (const m of data.data) {
         if (!m?.id) continue;
         const key = normalizeModelId(m.id);
-        if (m.pricing) {
+        // normalizeModelId strips `:batch` / `:free` / …, so a variant and its
+        // base share a key. A variant is priced differently (batch is half,
+        // free is zero) and must never set the base model's price — whatever
+        // order the catalog lists them in. Variants are skipped for pricing.
+        const variant = hasVariantSuffix(m.id);
+        if (m.pricing && !variant) {
           // OpenRouter prices are per-token USD strings; convert to per-1k.
           const input = Number(m.pricing.prompt) * 1000;
           const output = Number(m.pricing.completion) * 1000;
@@ -223,7 +255,15 @@ export class LiveDataProvider {
         if (Array.isArray(m.architecture?.input_modalities)) {
           cap.inputModalities = m.architecture.input_modalities;
         }
-        if (Object.keys(cap).length > 0) capabilities.set(key, cap);
+        if (Object.keys(cap).length > 0) {
+          // A variant's facts only fill a gap; the base entry always wins.
+          if (!variant) {
+            capabilities.set(key, cap);
+            baseCapabilityKeys.add(key);
+          } else if (!baseCapabilityKeys.has(key) && !capabilities.has(key)) {
+            capabilities.set(key, cap);
+          }
+        }
       }
       return { prices, capabilities };
     } catch {
@@ -236,6 +276,7 @@ export class LiveDataProvider {
       await fs.mkdir(path.dirname(this.opts.cacheFile), { recursive: true });
       const cache: DiskCache = {
         fetchedAt: this.fetchedAt,
+        pricesVersion: PRICES_VERSION,
         snapshot: this.snapshot ?? undefined,
         prices: Object.fromEntries(this.prices),
         capabilities: Object.fromEntries(this.capabilities),

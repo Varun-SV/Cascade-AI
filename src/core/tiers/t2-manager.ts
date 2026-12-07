@@ -28,7 +28,7 @@ import type { ToolCreator } from '../../tools/tool-creator.js';
 import { RunBreaker } from '../run-breaker.js';
 import type { EscalationDecision, TaskType } from '../../types.js';
 import { RedactionLayer } from '../audit/redaction.js';
-import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer } from './escalation-policy.js';
+import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs } from './escalation-policy.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
 import { describeGenerationForPlanner } from '../multimodal/registry.js';
@@ -552,8 +552,7 @@ export class T2Manager extends BaseTier {
     const found = this.router.getRunMemory?.(this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd())?.known() ?? [];
     const prompt = `Decompose this section into ${most === 1 ? '1 concrete subtask' : `1-${most} concrete subtasks`} for T3 workers — the FEWEST that fully cover it (one subtask is the correct answer for a small section).${most < 4 ? ' The task\'s budget pays for no more than that.' : ''}${spec.preamble ? `\n\n${spec.preamble}` : ''}
 
-Section: ${assignment.sectionTitle}
-Description: ${assignment.description}
+${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
 ${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
@@ -1140,6 +1139,10 @@ Return ONLY the JSON array.`;
     );
     if (!completed.length) return `Section ${assignment.sectionTitle} failed — no T3 workers completed.`;
 
+    // A presenter T2 (a Moderate root run) writes the user's answer, not a
+    // manager's report on its workers.
+    if (this.isPresenter) return this.composeAnswer(assignment, results, completed, opts.stream !== false);
+
     // The workers that did not finish, and why. Filtered out above, a section
     // where one of two workers failed was summarised from the other alone — a
     // summary that on a Moderate run IS the answer, and read as complete. The
@@ -1214,6 +1217,88 @@ Return ONLY the JSON array.`;
 
     return currentSummary;
   }
+
+  /**
+   * The answer the user reads, on a presenter T2 (a Moderate root run, where
+   * this section's text IS the run's answer — see composeRootSectionOutput).
+   *
+   * The user sees the deliverable once, in words written for them. It used to
+   * be a 2-3 sentence "summary of the T3 worker outputs for section
+   * "Direct Task"" — which a model wrote as commentary ("The worker returned
+   * "1989" for the Direct Task. No supporting context or explanation was
+   * provided.") — followed by the worker's own answer, so every Moderate
+   * answer appeared twice.
+   *
+   * - One worker did all the work: its output IS the answer, verbatim, with no
+   *   model call.
+   * - Several did, or one did and a sibling did not finish: one model pass
+   *   writes a single answer for the user from their outputs, says once what
+   *   is missing, and never mentions workers, subtasks or internal labels.
+   *   If that pass fails, the outputs are joined, each said once.
+   */
+  private async composeAnswer(
+    assignment: T1ToT2Assignment,
+    results: T3Result[],
+    included: T3Result[],
+    stream: boolean,
+  ): Promise<string> {
+    const text = (r: T3Result) => (typeof r.output === 'string' ? r.output : JSON.stringify(r.output));
+    const emit = (t: string) => {
+      if (stream && t) this.emit('stream:token', { tierId: this.id, text: t, primary: true });
+    };
+    const unfinished = results.filter((r) => !included.includes(r));
+
+    if (included.length === 1 && unfinished.length === 0) {
+      const answer = text(included[0]!);
+      emit(answer);
+      return answer;
+    }
+
+    const missing = unfinished.map((r) => {
+      const why = (r.issues ?? []).join('; ').replace(/\s+/g, ' ').trim() || 'no reason given';
+      return `- ${why.length > 300 ? `${why.slice(0, 300)}…` : why}`;
+    });
+    const request = assignment.description?.trim();
+    const parts = included.map((r) => `---\n${text(r)}`).join('\n\n');
+    const prompt = `Write the final answer to the user's request from the work below.${request ? `\n\nTHE USER'S REQUEST:\n${request}` : ''}
+
+WORK DONE:
+${parts}
+---${missing.length ? `\n\nNOT FINISHED — say plainly, once, what is missing from the answer as a result:\n${missing.join('\n')}` : ''}
+
+Write it for the user, as the answer itself:
+- Keep every substantive detail the user needs — facts, figures, code, file names, steps. Do not shorten code or data.
+- Say each thing once. Where two parts overlap, merge them.
+- Never describe how the work was divided or done: no mention of workers, subtasks, sections, managers, "outputs" or "results", and no internal labels.`;
+
+    // What has streamed: clients append tokens and never take them back, so a
+    // pass cut off midway is followed by the fallback, said as such, and the
+    // returned answer is that same text.
+    let streamed = '';
+    try {
+      const result = await this.generateTracked('T2', {
+        messages: [{ role: 'user', content: prompt }],
+        systemPrompt: this.systemPromptOverride
+          + 'You write the answer the user reads, from work already done on their request.\n'
+          + REPORTING_INTEGRITY_RULE,
+        maxTokens: 4000,
+        // This pass is the answer, which may use the budget kept back for it.
+        budgetClass: 'final',
+        ...(this.sectionModel
+          ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType }
+          : {}),
+      }, stream ? (chunk: { text: string }) => { streamed += chunk.text; emit(chunk.text); } : undefined);
+      if (result.content.trim()) return result.content;
+    } catch (err) {
+      this.log(`composeAnswer: the combining pass failed — returning the outputs joined. Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const joined = joinWorkerOutputs(included.map(text));
+    const fallback = missing.length ? `${joined}\n\n_(not finished: ${missing.map((m) => m.slice(2)).join('; ')})_` : joined;
+    const tail = streamed ? `\n\n_(The combined answer was cut off; here is the work it was written from.)_\n\n${fallback}` : fallback;
+    emit(tail);
+    return `${streamed}${tail}`;
+  }
+
   private determineStatus(results: T3Result[]): T2Result['status'] {
     if (results.every((r) => r.status === 'COMPLETED')) return 'COMPLETED';
     if (results.some((r) => r.status === 'COMPLETED')) return 'PARTIAL';

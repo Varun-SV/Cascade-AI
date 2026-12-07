@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Checkpoints } from './checkpoints.js';
+import { noteRunStarted } from './checkpoints-authorship.js';
+import { RunMemory } from './knowledge/run-memory.js';
 
 let root: string;
 let state: string;
@@ -266,5 +268,154 @@ describe('Checkpoints', () => {
 
   it('takes no checkpoint of the home folder', async () => {
     expect(await new Checkpoints(os.homedir(), state).begin('x')).toBeNull();
+  });
+});
+
+// Checkpoints diff the whole folder, so anything another program wrote there
+// during the run was credited to it: an interactive run made c.txt while a
+// separate `cascade run` made d.txt, and /undo removed both. The run board
+// records which files THIS run wrote (noteAuthor / noteRemoved), and /undo now
+// takes back only those.
+describe('Checkpoints — only what this run wrote', () => {
+  const board = () => new RunMemory(root, undefined, () => false, () => undefined, {
+    current: () => '', bump: () => undefined, enter: () => () => undefined, busy: () => false,
+  });
+
+  it('a file another program made during the run survives /undo; the run’s own file is removed', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Create c.txt'))!;
+    noteRunStarted(); // the router's beginRun
+    const memory = board();
+    write('c.txt', 'ours');
+    memory.noteAuthor('t3-1', path.join(root, 'c.txt'), true);
+    write('d.txt', 'another cascade process'); // never noted: not this run's
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual(['c.txt']);
+    expect(done.changed).toBe(1);
+
+    const r = await cp.undo();
+    expect(r.removed).toEqual(['c.txt']);
+    expect(exists('c.txt')).toBe(false);
+    expect(read('d.txt')).toBe('another cascade process');
+    expect(r.foreign).toEqual(['d.txt']);
+    expect(r.skipped).toEqual([]);
+    expect(cp.list()[0]!.undone).toBe(true);
+  });
+
+  it('still puts a file this run modified back to its pre-run content, and leaves one another program modified', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Edit a.txt'))!;
+    noteRunStarted();
+    const memory = board();
+    write('a.txt', 'edited by the run');
+    memory.noteAuthor('t3-1', path.join(root, 'a.txt'), false);
+    write('src/b.ts', 'edited by someone else');
+    await cp.end(run);
+
+    const r = await cp.undo(1, true); // not even --force touches another program's file
+    expect(r.restored).toEqual(['a.txt']);
+    expect(read('a.txt')).toBe('one');
+    expect(read('src/b.ts')).toBe('edited by someone else');
+    expect(r.foreign).toEqual(['src/b.ts']);
+  });
+
+  it('puts back a file the run removed', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Remove b'))!;
+    noteRunStarted();
+    const memory = board();
+    fs.rmSync(path.join(root, 'src/b.ts'));
+    memory.noteRemoved(path.join(root, 'src/b.ts'));
+    await cp.end(run);
+    const r = await cp.undo();
+    expect(r.restored).toEqual(['src/b.ts']);
+    expect(read('src/b.ts')).toBe('two');
+  });
+
+  it('with no Cascade run seen in this process, keeps the whole-folder behaviour', async () => {
+    // A checkpoint around writes the board never sees (a run served to
+    // Cascade Cloud): its own writes can't be told apart, so all are its.
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('served run'))!;
+    write('e.txt', 'served write');
+    const done = await cp.end(run);
+    expect(done.wrote).toBeUndefined();
+    const r = await cp.undo();
+    expect(r.removed).toEqual(['e.txt']);
+    expect(r.foreign).toBeUndefined();
+  });
+
+  it('a file only a command window can account for is ambiguous: kept out of a plain /undo, taken back with --force', async () => {
+    const { noteRunCommand } = await import('./checkpoints-authorship.js');
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Run a script'))!;
+    noteRunStarted();
+    board();
+    const ended = noteRunCommand();
+    write('data/report.csv', 'made by the script'); // a script's output: no tool named it
+    ended();
+    await new Promise((r) => setTimeout(r, 2_100)); // past the mtime slack
+    write('later.txt', 'another program, after the command');
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual([]);
+    expect(done.ambiguous).toEqual(['data/report.csv']);
+    const r = await cp.undo();
+    expect(read('data/report.csv')).toBe('made by the script');
+    expect(r.ambiguous).toEqual(['data/report.csv']);
+    expect(r.foreign).toEqual(['later.txt']);
+    const forced = await cp.undo(1, true);
+    expect(forced.removed).toEqual(['data/report.csv']);
+    expect(read('later.txt')).toBe('another program, after the command');
+  }, 10_000);
+
+  it('an editor save to an unrelated file during a write-capable command is not taken back', async () => {
+    const { noteRunCommand } = await import('./checkpoints-authorship.js');
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Build'))!;
+    noteRunStarted();
+    board();
+    const ended = noteRunCommand(); // the run's build, still going
+    write('notes.md', 'saved in the editor during the build');
+    ended();
+    await cp.end(run);
+    const r = await cp.undo();
+    expect(read('notes.md')).toBe('saved in the editor during the build');
+    expect(r.restored).toEqual([]);
+    expect(r.removed).toEqual([]);
+    expect(r.ambiguous).toEqual(['notes.md']);
+  });
+
+  it('a file the run wrote and an editor then changed is left as the editor saved it', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Edit a.txt'))!;
+    noteRunStarted();
+    const memory = board();
+    write('a.txt', 'edited by the run');
+    memory.noteAuthor('t3-1', path.join(root, 'a.txt'), false);
+    write('a.txt', 'then saved by the editor'); // before the run ended
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual([]);
+    const r = await cp.undo();
+    expect(read('a.txt')).toBe('then saved by the editor');
+    expect(r.foreign).toEqual(['a.txt']);
+    expect(r.restored).toEqual([]);
+  });
+
+  it('an editor save to a file the run wrote stays the editor\'s even while one of the run\'s commands is running', async () => {
+    const { noteRunCommand } = await import('./checkpoints-authorship.js');
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Edit a.txt, then check'))!;
+    noteRunStarted();
+    const memory = board();
+    write('a.txt', 'edited by the run');
+    memory.noteAuthor('t3-1', path.join(root, 'a.txt'), false);
+    const ended = noteRunCommand(); // e.g. the run's `npm test`, still going
+    write('a.txt', 'saved by the editor meanwhile');
+    ended();
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual([]);
+    const r = await cp.undo();
+    expect(read('a.txt')).toBe('saved by the editor meanwhile');
+    expect(r.foreign).toEqual(['a.txt']);
   });
 });

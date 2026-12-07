@@ -37,6 +37,7 @@ import path from 'node:path';
 import { statePath, STATE } from '../../config/project-state.js';
 import { ownerState, ownerToken, STALE_LOCK_MS } from '../../utils/file-lock.js';
 import { factMayLeave, type FactPrivacy, type WorldStateDB } from './world-state.js';
+import { noteRunWrote } from '../checkpoints-authorship.js';
 
 /** A fact for the board: `key` identifies it (one per thing it is about). */
 export interface RunFact {
@@ -871,6 +872,8 @@ export class RunMemory {
    * it from deleting one another worker wrote (the write/delete churn).
    */
   noteAuthor(worker: string, abs: string, created: boolean): void {
+    // An open checkpoint keeps it too, so /undo takes back only this run's files.
+    noteRunWrote(abs);
     let a = this.authors.get(abs);
     if (!a) { a = { writers: new Set() }; this.authors.set(abs, a); }
     if (created && !a.writers.size) a.createdBy = worker;
@@ -931,6 +934,7 @@ export class RunMemory {
 
   /** A file removed: whoever writes it next makes it anew. */
   noteRemoved(abs: string): void {
+    noteRunWrote(abs);
     this.authors.delete(abs);
   }
 

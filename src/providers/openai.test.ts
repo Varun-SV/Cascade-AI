@@ -161,7 +161,11 @@ describe('OpenAIProvider — tool transport per model', () => {
     const params = (responses.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
     expect(params).toMatchObject({
       model: 'gpt-6.1-sol', instructions: 'You plan.', store: false, stream: true, max_output_tokens: 1000,
-      tools: [{ type: 'function', name: 'read_file', description: 'Read a file', parameters: tool.inputSchema, strict: false }],
+      // Strict mode (strict-schema.ts): the optional `path` is nullable and listed, the object closed.
+      tools: [{
+        type: 'function', name: 'read_file', description: 'Read a file', strict: true,
+        parameters: { type: 'object', properties: { path: { type: ['string', 'null'] } }, required: ['path'], additionalProperties: false },
+      }],
     });
     // The round trip is items joined by call_id, not message fields.
     expect(params['input']).toEqual([

@@ -57,22 +57,73 @@ export function summaryLeadsRootAnswer(results: T3Result[]): boolean {
 }
 
 /**
+ * The titles `cascade.ts` gives the one assignment of a run that has no
+ * planner above it: the root T3 of a Simple run and the root T2 of a Moderate
+ * one. They name a slot in the hierarchy, not anything the user asked for, so
+ * no prompt a model answers from should show them: a model shown
+ * "**Direct Request**" with an empty request wrote "There is no specific
+ * question beyond "Direct Request."", and a manager shown section
+ * "Direct Task" wrote "The worker returned "1989" for the Direct Task".
+ */
+const INTERNAL_TASK_LABELS = new Set(['direct request', 'direct task']);
+
+export function isInternalTaskLabel(title: string | undefined): boolean {
+  return INTERNAL_TASK_LABELS.has((title ?? '').trim().toLowerCase());
+}
+
+/**
+ * Several workers' outputs as one text, each said once: an output that is
+ * empty, or already contained in another kept output (a worker that repeated
+ * its sibling's answer), is dropped. No labels, no commentary — the workers'
+ * own words, in order. The fallback when no model writes the combined answer.
+ */
+export function joinWorkerOutputs(outputs: string[]): string {
+  const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+  // Contained as whole words: "1989" is in "…fell in 1989.", but "42" is not in "1420 rows".
+  const within = (inner: string, outer: string): boolean => {
+    if (!outer.includes(inner)) return false;
+    const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${inner.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^\\p{L}\\p{N}])`, 'u');
+    return re.test(outer);
+  };
+  const kept: string[] = [];
+  for (const raw of outputs) {
+    const text = raw.trim();
+    if (!text) continue;
+    const n = norm(text);
+    if (kept.some((k) => within(n, norm(k)))) continue;
+    // A later output that contains an earlier one supersedes it.
+    for (let i = kept.length - 1; i >= 0; i--) {
+      if (within(norm(kept[i]!), n)) kept.splice(i, 1);
+    }
+    kept.push(text);
+  }
+  return kept.join('\n\n');
+}
+
+/**
  * The user-facing text for a root-T2 (Moderate complexity — no T1, one
  * section) run.
+ *
+ * The deliverable, once. The presenter T2's `sectionSummary` IS the answer
+ * written for the user — the worker's own output when one worker did the
+ * work, or one combined answer when several did (see T2Manager's
+ * aggregateResults) — and it is the text that streamed. This used to return
+ * the summary followed by every completed worker's output, so every Moderate
+ * answer appeared twice, the first time as a manager's commentary about its
+ * worker ("The worker returned "1989" for the Direct Task."). The completed
+ * outputs are only the fallback for an empty summary.
  *
  * A MIXED section is possible here too: one worker completes while a
  * sibling's escalation times out, and T2 reports the section FAILED (see
  * T2Manager.execute's 'timeout' branch) even though there is completed
- * output to show. Looking only at the completed workers' text — which is all
- * `cascade.ts` used to do — silently drops the one thing that explains why
- * the answer isn't the whole task: the recorded timeout reason lives in
- * `t2Result.issues`, and nothing rendered it.
+ * output to show. The recorded timeout reason lives in `t2Result.issues`,
+ * and is appended so the answer does not read as the whole task.
  */
 export function composeRootSectionOutput(
   t2Result: Pick<T2Result, 'sectionSummary' | 'status' | 'issues'>,
   completedOutputs: string[],
 ): string {
-  let output = `${t2Result.sectionSummary}\n\n${completedOutputs.join('\n\n')}`;
+  let output = (t2Result.sectionSummary ?? '').trim() || joinWorkerOutputs(completedOutputs);
   if (t2Result.status === 'FAILED' && t2Result.issues?.length) {
     output += `\n\n_(incomplete: ${t2Result.issues.join('; ')})_`;
   }
