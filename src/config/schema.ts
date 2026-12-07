@@ -458,11 +458,20 @@ export const CascadeConfigSchema = z.object({
    */
   localInferenceTimeoutMs: z.number().int().min(1000).default(300_000),
   /**
-   * Timeout (ms) for a single cloud LLM call (streaming or not). Guards against
-   * a stalled provider stream hanging the whole run with no output. On timeout
-   * the call errors and the worker escalates. Default: 2 minutes.
+   * Timeout (ms) for one cloud call made without streaming (the task classifier, small
+   * structured calls, a model that does not stream). Streamed calls use
+   * `cloudStallTimeoutMs` instead. Default: 2 minutes.
    */
   cloudInferenceTimeoutMs: z.number().int().min(1000).default(120_000),
+  /**
+   * How long (ms) a cloud model's stream may go without sending anything before the
+   * call is treated as stalled. The clock restarts on every chunk, so a long answer
+   * is never cut off; a whole streamed call is capped at 3x this (15 minutes by default).
+   * Default: 5 minutes. Left unset, a `cloudInferenceTimeoutMs` changed from its default
+   * (any value but 120000) still caps streamed calls in total, as it did before this
+   * setting existed.
+   */
+  cloudStallTimeoutMs: z.number().int().min(1000).optional(),
   /**
    * Timeout (ms) for a tool-approval decision. If no decision arrives in time the
    * request is DENIED (never auto-approved) so the run continues rather than
