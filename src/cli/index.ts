@@ -194,11 +194,12 @@ program
   .option('-i, --identity <name>', 'Identity name or ID')
   .option('--alt-screen', 'Render in the alternate screen buffer (vim-style; flicker-proof, no native scrollback)')
   .option('--no-color', 'Disable colors')
+  .option('--depth <depth>', 'With -p: how much of the organization runs (auto, quick, standard, thorough); this run only')
   .action(async (options) => {
     // `-p ""` is a prompt too, an empty one: refused, not taken for "no prompt" and the TUI.
     if (options.prompt !== undefined) {
       if (isEmptyPrompt(options.prompt)) return exitWhenFlushed(await runHeadless(options.prompt, { workspace: process.cwd() }));
-      return exitWhenFlushed(await runHeadless(options.prompt, { workspace: workspaceOrExit(), identity: options.identity }));
+      return exitWhenFlushed(await runHeadless(options.prompt, { workspace: workspaceOrExit(), identity: options.identity, depth: options.depth }));
     } else {
       await startRepl({ ...options, workspace: workspaceOrExit() });
     }
@@ -482,10 +483,11 @@ program
   .description('Run a single prompt and exit')
   .option('-t, --theme <name>', 'Color theme', DEFAULT_THEME)
   .option('-i, --identity <name>', 'Identity name or ID')
+  .option('--depth <depth>', 'How much of the organization runs: auto, quick, standard or thorough (this run only)')
   .action(async (prompt: string, opts) => {
     // Checked before the workspace: an empty prompt is a mistake wherever it is run.
     if (isEmptyPrompt(prompt)) return exitWhenFlushed(await runHeadless(prompt, { workspace: process.cwd() }));
-    return exitWhenFlushed(await runHeadless(prompt, { workspace: workspaceOrExit(), identity: opts.identity ?? program.opts<{ identity?: string }>().identity }));
+    return exitWhenFlushed(await runHeadless(prompt, { workspace: workspaceOrExit(), identity: opts.identity ?? program.opts<{ identity?: string }>().identity, depth: opts.depth ?? program.opts<{ depth?: string }>().depth }));
   });
 
 program

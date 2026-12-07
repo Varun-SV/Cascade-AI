@@ -80,7 +80,7 @@ describe('the environment picker', () => {
 
   it('turns Fast answer off and keeps it off while a computer is chosen', () => {
     const { rerender } = render(<Composer {...base} workspace={picker()} />);
-    fireEvent.click(screen.getByTitle('Routing and tier'));
+    fireEvent.click(screen.getByTitle('Routing and depth'));
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Fast answer/ }));
     expect(screen.getByRole('button', { name: 'Remove Fast answer' })).toBeInTheDocument();
     rerender(<Composer {...base} workspace={picker({ selected: 'd1' })} />);

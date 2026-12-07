@@ -13,6 +13,7 @@ import { validateConfig } from '../../config/validate.js';
 import { listThemes, resolveThemeName } from '../themes/index.js';
 import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
 import { normalizeProxySettings } from '../../utils/proxy.js';
+import { RUN_DEPTHS, depthForTier, parseDepth, tierForDepth } from '../../core/depth.js';
 
 export type SectionId = 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
 
@@ -116,6 +117,9 @@ export const SETTINGS: SettingItem[] = [
     } },
   { id: 'cascadeAuto', section: 'models', label: 'Cascade Auto routing', help: 'Let Cascade choose models per task from benchmarks and price.', kind: 'toggle', ...field('cascadeAuto', true) },
   { id: 'autoBias', section: 'models', label: 'Auto picks for', help: 'What Auto weighs most when it picks a model.', kind: 'choice', choices: ['balanced', 'quality', 'cost'], ...field('autoBias', 'balanced') },
+  { id: 'depth', section: 'models', label: 'Depth', help: RUN_DEPTHS.map((d) => `${d.depth}: ${d.help.toLowerCase()}`).join('. ') + '.', kind: 'choice', choices: RUN_DEPTHS.map((d) => d.depth),
+    get: (c) => depthForTier(c.routing?.forceTier),
+    set: (c, v) => { c.routing = { ...(c.routing ?? {}), forceTier: tierForDepth(parseDepth(String(v)) ?? 'auto') }; } },
 
   // ── Account & sync ──
   { id: 'login', section: 'account', label: 'Sign in to Cascade Cloud', help: 'Continue your web chats here and sync settings between machines.', kind: 'action', action: 'login' },

@@ -527,6 +527,7 @@ Run `cascade --help` for everything. Full reference: [Docs: CLI](https://cascade
 ```
 cascade [options]                    Start the interactive REPL
 cascade run <prompt>                 Run a single prompt and exit
+cascade run <prompt> --depth <d>     ...at a depth: quick, standard or thorough (auto by default)
 cascade init [path]                  Initialize Cascade in a directory
 cascade doctor                       Diagnose API keys, Ollama, config
 cascade link [provider]              Reuse credentials from other AI CLIs
@@ -561,6 +562,7 @@ Options: `-p, --prompt`, `-t, --theme`, `-w, --workspace <path>`, `-i, --identit
 | **Running work** | |
 | `/plan <prompt>` · `/replan [guidance]` | Preview a plan; one corrective re-plan |
 | `/steer <correction>` | Correct running workers |
+| `/depth [auto\|quick\|standard\|thorough]` | How much of the organization runs: Quick is one agent, Thorough adds a planner, review and a fix pass |
 | `/auto [on\|off\|status]` | Auto mode |
 | `/continue [tokens]` | Resume the last task that hit its token budget |
 | `/budget [set <$> \| clear]` | Session budget cap |

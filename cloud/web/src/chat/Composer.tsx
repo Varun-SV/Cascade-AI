@@ -51,10 +51,22 @@ function fileToBase64(file: File): Promise<string> {
 const ROUTING_MODES: Array<{ value: RoutingMode; label: string; sub: string }> = [
   { value: 'auto', label: 'Auto', sub: 'Best value per step' },
   { value: 'quality', label: 'Quality', sub: 'Stronger models' },
-  { value: 'fast', label: 'Fast', sub: 'Cheaper, quicker models' },
+  // 'Economy', not 'Fast': it picks cheaper models, while Depth's Quick
+  // decides how much of the organization runs. Two controls, two words.
+  { value: 'fast', label: 'Economy', sub: 'Cheaper, quicker models' },
 ];
 
-const FORCE_TIERS: ForceTier[] = ['auto', 'T1', 'T2', 'T3'];
+/**
+ * Depth: how much of the organization a run uses. Stored as the run's root
+ * tier (forceTier), named here for what each one does. Same names as the
+ * CLI's /depth and the desktop app (core/depth.ts).
+ */
+const DEPTHS: Array<{ value: ForceTier; label: string; sub: string }> = [
+  { value: 'auto', label: 'Auto', sub: 'Cascade decides for each request' },
+  { value: 'T3', label: 'Quick', sub: 'One agent works alone: fastest' },
+  { value: 'T2', label: 'Standard', sub: 'A manager splits the work across workers' },
+  { value: 'T1', label: 'Thorough', sub: 'Planner, managers, workers, review and a fix pass' },
+];
 
 /** How many browser sessions are left, for the Browser switch's second line. */
 function browserSub(allowance: BrowserAllowanceView, ownOnly: boolean): string {
@@ -358,8 +370,8 @@ export default function Composer({
       { kind: 'label', label: 'Routing' },
       ...ROUTING_MODES.map<MenuItem>((m) => ({ kind: 'radio', label: m.label, sub: m.sub, checked: routingMode === m.value, onSelect: () => onRoutingModeChange(m.value) })),
       { kind: 'separator' },
-      { kind: 'label', label: 'Tier' },
-      ...FORCE_TIERS.map<MenuItem>((t) => ({ kind: 'radio', label: t === 'auto' ? 'Let Cascade decide' : `${t} only`, checked: forceTier === t, onSelect: () => onForceTierChange(t) })),
+      { kind: 'label', label: 'Depth' },
+      ...DEPTHS.map<MenuItem>((d) => ({ kind: 'radio', label: d.label, sub: d.sub, checked: forceTier === d.value, onSelect: () => onForceTierChange(d.value) })),
       { kind: 'separator' },
       {
         kind: 'toggle', label: 'Fast answer', icon: <Zap size={15} />, checked: fastNext, onToggle: () => setFastNext((f) => !f),
@@ -508,13 +520,13 @@ export default function Composer({
           type="button"
           aria-haspopup="menu"
           aria-expanded={menu?.key === 'mode'}
-          title="Routing and tier"
+          title="Routing and depth"
           onClick={openMenu('mode')}
           disabled={busy}
           className="inline-flex items-center gap-1 rounded-lg px-2 py-[5px] text-[13px] text-ink-300 hover:bg-elev/[0.05] hover:text-ink-50 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
         >
           <b className="font-medium text-ink-50">{routeLabel}</b>
-          {forceTier !== 'auto' && <span>· {forceTier}</span>}
+          {forceTier !== 'auto' && <span>· {DEPTHS.find((d) => d.value === forceTier)?.label ?? forceTier}</span>}
           <ChevronDown size={14} />
         </button>
         {busy ? (
@@ -539,7 +551,7 @@ export default function Composer({
       </div>
       {menu && (
         <Menu
-          label={menu.key === 'plus' ? 'Attach and skills' : menu.key === 'tools' ? 'Tools' : menu.key === 'env' ? 'Environment' : menu.key === 'thinking' ? 'Thinking' : 'Routing and tier'}
+          label={menu.key === 'plus' ? 'Attach and skills' : menu.key === 'tools' ? 'Tools' : menu.key === 'env' ? 'Environment' : menu.key === 'thinking' ? 'Thinking' : 'Routing and depth'}
           anchor={menu.anchor}
           items={itemsFor(menu.key)}
           onClose={() => setMenu(null)}

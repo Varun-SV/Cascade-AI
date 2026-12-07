@@ -198,3 +198,23 @@ describe('a proxy password is taken exactly as typed (Codex on #399)', () => {
     expect(parseValue(key, 'a b')).toMatchObject({ ok: false });
   });
 });
+
+describe('depth', () => {
+  it('is set by name and stored as the run\'s root tier', () => {
+    const c = { providers: [], models: {} } as unknown as CascadeConfig;
+    expect(item('depth').get!(c)).toBe('auto');
+    expect(parseValue(item('depth'), 'Thorough')).toEqual({ ok: true, value: 'thorough' });
+    expect(parseValue(item('depth'), 'deep')).toMatchObject({ ok: false, error: expect.stringMatching(/auto, quick, standard, thorough/) });
+    item('depth').set!(c, 'quick');
+    expect(c.routing?.forceTier).toBe('T3');
+    expect(item('depth').get!(c)).toBe('quick');
+    item('depth').set!(c, 'auto');
+    expect(c.routing?.forceTier).toBe('auto');
+  });
+
+  it('reads a tier saved before depth had names', () => {
+    const c = { providers: [], models: {}, routing: { forceTier: 'T2' } } as unknown as CascadeConfig;
+    expect(item('depth').get!(c)).toBe('standard');
+  });
+});
+
