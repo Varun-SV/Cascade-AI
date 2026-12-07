@@ -50,6 +50,7 @@ import {
   evaluateAcceptance, failures, undecided, type AcceptanceResult,
 } from '../verification/acceptance.js';
 import { ACTING_INTEGRITY_RULE, appendToolRecord, describeHandedWork, describeToolRecord, recordToolCall, type HandedWork, type ToolRecordEntry } from './integrity.js';
+import { originalRequestBlock } from './original-request.js';
 import { RedactionLayer } from '../audit/redaction.js';
 import { BROWSER_TOOL, BROWSER_WORKER_RULE, foldOldPageViews, withScreenshot } from './browser-planning.js';
 import { IMAGE_TOKENS_EACH } from '../router/index.js';
@@ -2604,13 +2605,15 @@ Your subtask:${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
   }
 
   private buildInitialPrompt(assignment: T2ToT3Assignment): string {
-    // Spec-slice prompt: with a contextBrief, the worker gets exactly the
-    // background the planner chose for it — small, self-sufficient, and
-    // executable by small models without the rest of the task in context.
+    // Spec-slice prompt: the subtask's own fields and the planner's brief,
+    // with the user's request (bounded) ahead of them as context. A brief
+    // leaves details out, and a worker that never saw the request built its
+    // part to the brief instead (original-request.ts).
+    const request = originalRequestBlock(assignment.originalRequest, assignment.description, 'worker');
     return `Execute the following subtask completely:
 ${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
 **${assignment.subtaskTitle}**`}
-${assignment.contextBrief ? `
+${request ? `\n${request}` : ''}${assignment.contextBrief ? `
 Context: ${assignment.contextBrief}
 ` : ''}
 ${assignment.description}

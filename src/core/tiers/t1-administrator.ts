@@ -191,6 +191,8 @@ export class T1Administrator extends BaseTier {
   private toolCreator?: ToolCreator;
   /** Stored overall task goal — used when evaluating escalated permissions */
   private taskGoal = '';
+  /** The request every manager and worker sees as context, whole (original-request.ts cuts it). */
+  private originalRequest = '';
   private peerMessageCallback?: (event: PeerMessageEvent) => void;
   private peerMessageSessionId = '';
   private planApprovalCallback?: (plan: TaskPlan, meta?: PlanApprovalMeta) => Promise<PlanApprovalDecision>;
@@ -307,6 +309,9 @@ export class T1Administrator extends BaseTier {
     if (images?.length) {
       enrichedPrompt = await this.analyzeImages(userPrompt, images);
     }
+
+    // Whole: the prompt builders cut it once, after checking for repeats.
+    this.originalRequest = enrichedPrompt;
 
     // ── Cancellation checkpoint: after image analysis, before planning ──
     this.throwIfCancelled();
@@ -1129,7 +1134,11 @@ ${quotedFieldRules(spec)}
           if (this.router.isWrappingUp?.()) return this.notStartedForBudget(section);
 
           try {
-            const result = await manager.execute(section, taskId, this.signal);
+            const result = await manager.execute(
+              this.originalRequest ? { ...section, originalRequest: section.originalRequest ?? this.originalRequest } : section,
+              taskId,
+              this.signal,
+            );
             manager.shareCompletedOutput(section.sectionId, result.sectionSummary);
             if (result.status === 'ESCALATED') {
               this.escalations.push({

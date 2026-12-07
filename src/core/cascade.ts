@@ -2617,7 +2617,10 @@ ${prompt}`
         description: rootPrompt,
         expectedOutput: 'A complete resolution of the task.',
         constraints: [],
-        t3Subtasks: []
+        t3Subtasks: [],
+        // The manager's workers see the request next to their subtask. Whole:
+        // the manager's own prompt leaves it out, since its description is it.
+        originalRequest: rootPrompt,
       };
       const t2Result = await t2.execute(assignment, taskId, options.signal);
       this.emit('tier:status', { tierId: 't2-root', status: 'COMPLETED', role: 'T2' });
