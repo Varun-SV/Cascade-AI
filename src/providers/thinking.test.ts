@@ -158,12 +158,14 @@ describe('what each provider sends', () => {
     expect((responses.mock.calls[0] as unknown[])[0]).toMatchObject({ reasoning: { effort: 'high' } });
   });
 
-  it('OpenAI: GPT-6 Luna still gets "none" with tools, whatever the level', async () => {
+  it('OpenAI: GPT-6 Luna with tools goes through Responses at the run\'s level, not Chat Completions at "none"', async () => {
     const chat = vi.fn(async () => empty());
+    const responses = vi.fn(async () => empty());
     const prov = new OpenAIProvider({ type: 'openai', apiKey: 'k' }, model('gpt-6-luna', 'openai'));
-    (prov as unknown as { client: unknown }).client = { chat: { completions: { create: chat } } };
+    (prov as unknown as { client: unknown }).client = { chat: { completions: { create: chat } }, responses: { create: responses } };
     await prov.generateStream({ messages: [{ role: 'user', content: 'go' }], tools: [tool], thinking: 'high' }, () => {});
-    expect((chat.mock.calls[0] as unknown[])[0]).toMatchObject({ reasoning_effort: 'none' });
+    expect(chat).not.toHaveBeenCalled();
+    expect((responses.mock.calls[0] as unknown[])[0]).toMatchObject({ reasoning: { effort: 'high' } });
   });
 
   it('Azure: never a reasoning effort, not even the "none" GPT-6 Luna needs on OpenAI', async () => {

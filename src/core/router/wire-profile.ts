@@ -8,7 +8,7 @@ import type {
 import { toAnthropicTools, toAnthropicToolUse } from '../../providers/anthropic.js';
 import { toGeminiTools, toGeminiFunctionCalls } from '../../providers/gemini.js';
 import { toOllamaTools, toOllamaToolCalls } from '../../providers/ollama.js';
-import { toOpenAITools, toOpenAIStrictTools, toOpenAIToolCalls, toResponsesFunctionCalls, toResponsesTools, requiresResponsesForTools } from '../../providers/openai.js';
+import { toOpenAITools, toOpenAIStrictTools, toOpenAIToolCalls, toResponsesFunctionCalls, toResponsesTools, firstPartyToolsViaResponses } from '../../providers/openai.js';
 import { toNamespacedTools, TOOL_NAMESPACE } from '../../providers/chatgpt.js';
 
 /**
@@ -268,14 +268,14 @@ export function wireProfile(provider: ProviderType): WireProfile {
 
 /**
  * The profile for one REQUEST. First-party OpenAI calls go through the
- * Responses API when they carry tools on a model that only calls tools there
- * (openai.ts `requiresResponsesForTools`), and then the Responses rules apply.
+ * Responses API when they carry tools on a model routed there (openai.ts
+ * `firstPartyToolsViaResponses`), and then the Responses rules apply.
  */
 export function wireProfileFor(
   model: { provider: ProviderType; id: string; baseModelId?: string },
   hasTools: boolean,
 ): WireProfile {
-  if (model.provider === 'openai' && hasTools && requiresResponsesForTools(model.baseModelId ?? model.id)) return RESPONSES;
+  if (model.provider === 'openai' && hasTools && firstPartyToolsViaResponses(model.baseModelId ?? model.id)) return RESPONSES;
   return wireProfile(model.provider);
 }
 

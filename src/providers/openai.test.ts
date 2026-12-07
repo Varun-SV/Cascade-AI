@@ -233,19 +233,25 @@ describe('OpenAIProvider — tool transport per model', () => {
     expect(chat).toHaveBeenCalledTimes(1);
   });
 
-  it('asks GPT-6 Luna for reasoning_effort none whenever it is sent tools', async () => {
-    const { p, chat } = provider('gpt-6-luna');
+  // Through Chat Completions, GPT-6 Luna and Sol call tools only at reasoning
+  // "none": a coding worker there reasoned not at all, and Luna failed a SymPy
+  // bug 4 times out of 4 that the same model fixed every time through Responses.
+  it('sends GPT-6 Luna\'s tool calls through Responses, where it keeps its reasoning', async () => {
+    const { p, chat, responses } = provider('gpt-6-luna');
     await p.generateStream({ messages: [{ role: 'user', content: 'go' }], tools: [tool] }, () => {});
-    expect(chat.mock.calls[0]![0]).toMatchObject({ reasoning_effort: 'none', tools: [expect.objectContaining({ type: 'function' })] });
-    // Tool-less calls keep the model's default effort.
+    expect(chat).not.toHaveBeenCalled();
+    expect(responses).toHaveBeenCalledTimes(1);
+    expect(responses.mock.calls[0]![0]).not.toMatchObject({ reasoning: { effort: 'none' } });
+    // Tool-less calls stay on Chat Completions, at the model's default effort.
     await p.generateStream({ messages: [{ role: 'user', content: 'hi' }] }, () => {});
-    expect(chat.mock.calls[1]![0]).not.toHaveProperty('reasoning_effort');
+    expect(chat.mock.calls[0]![0]).not.toHaveProperty('reasoning_effort');
   });
 
-  it('asks GPT-6 Sol (not GPT-6.1 Sol) for reasoning_effort none with tools too', async () => {
-    const { p, chat } = provider('gpt-6-sol');
+  it('sends GPT-6 Sol (not GPT-6.1 Sol) tool calls through Responses too', async () => {
+    const { p, chat, responses } = provider('gpt-6-sol');
     await p.generateStream({ messages: [{ role: 'user', content: 'go' }], tools: [tool] }, () => {});
-    expect(chat.mock.calls[0]![0]).toMatchObject({ reasoning_effort: 'none' });
+    expect(chat).not.toHaveBeenCalled();
+    expect(responses).toHaveBeenCalledTimes(1);
   });
 
   it('does not change reasoning effort for models without that restriction', async () => {
