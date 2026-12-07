@@ -2037,38 +2037,33 @@ export class Cascade extends EventEmitter {
   }
 
   /**
-   * Strong, explicit signals that a task needs the full hierarchy (planning +
-   * multiple sections/workers). Deliberately conservative: requires a
-   * build/implementation verb AND either an app/system-scale noun or an
-   * explicit multi-part structure, so ordinary single-file asks (handled as
-   * Simple/Moderate) don't get over-escalated.
+   * Build signals for the complexity floor: a build verb, and how many DISTINCT system-level
+   * components the prompt names. A named component ("payments service", "mobile app") is
+   * one per name, so two services count two; a bare noun ("the application", "a backend")
+   * counts once per kind, and not at all when a named component of that kind is there
+   * already ("a todo app; the application ..." is one app).
    */
-  /** Shared build/scale signals for the complexity floors below. */
-  private buildSignals(prompt: string): { buildVerb: boolean; scaleCount: number; multiPart: boolean } {
+  private buildSignals(prompt: string): { buildVerb: boolean; scaleCount: number } {
     const p = prompt.trim();
-    if (p.length < 24) return { buildVerb: false, scaleCount: 0, multiPart: false };
+    if (p.length < 24) return { buildVerb: false, scaleCount: 0 };
     const buildVerb = /\b(?:build|implement|create|develop|design|scaffold|refactor|migrate|architect|set up|integrate)\b/i.test(p);
-    const scaleCount = (p.match(/\b(?:app(?:lication)?|system|platform|service|api|backend|frontend|full[- ]?stack|website|dashboard|pipeline|microservices?|database schema|authentication|end[- ]to[- ]end|codebase|project|multiple files|several (?:files|modules|components)|test suite)\b/gi) ?? []).length;
-    const multiPart = hasTwoConjunctions(p) || p.split('\n').some((line) => /^\s*(?:[-*]|\d+[.)])\s+/.test(line)); // 2+ conjunctions or a list
-    return { buildVerb, scaleCount, multiPart };
+    // System-scale nouns only. "test suite", "project", "codebase" and "multiple files" were
+    // here too, so "implement the parser so the test suite passes" floored a one-agent task
+    // to Complex over the classifier's Simple (the bare model solved those in one go).
+    return { buildVerb, scaleCount: countSystemComponents(p) };
   }
 
   /**
-   * A build prompt with REAL scale: multiple system-level deliverables, or a
-   * deliverable plus explicitly multi-part phrasing. Only these floor to the
-   * full T1→T2→T3 hierarchy — "create a todo app" is a build prompt too, but
-   * flooring every small build to Complex was the #1 token bomb (3-5 managers
-   * × workers for a task one worker handles).
+   * A build prompt with REAL scale: two or more distinct system-level components. Only
+   * these floor to the full T1→T2→T3 hierarchy — "create a todo app" is a build prompt
+   * too, but flooring every small build was the #1 token bomb (3-5 managers × workers
+   * for a task one worker handles).
    */
   private looksClearlyComplex(prompt: string): boolean {
     const s = this.buildSignals(prompt);
-    return s.buildVerb && (s.scaleCount >= 2 || (s.scaleCount >= 1 && s.multiPart));
-  }
-
-  /** A small single-deliverable build — real work, but one manager's worth. */
-  private looksLikeModerateBuild(prompt: string): boolean {
-    const s = this.buildSignals(prompt);
-    return s.buildVerb && (s.scaleCount >= 1 || s.multiPart);
+    // Two or more distinct system-level components (a frontend and a backend, a service and
+    // a dashboard). A bulleted spec for one module is not that.
+    return s.buildVerb && s.scaleCount >= 2;
   }
 
   // Cache glob scan results per workspace path to avoid repeated I/O.
@@ -2095,9 +2090,8 @@ export class Cascade extends EventEmitter {
    * Raises a raw complexity verdict (from the classifier LLM or a caller hint)
    * to the tier the prompt's signals demand. A small model that under-rates
    * clearly multi-step build work can't strand it below where it belongs:
-   * explicit build+scale signals floor it to Complex (full T1→T2→T3), and a
-   * single-deliverable build floors a "Simple" up to Moderate (one manager).
-   * Conservative on purpose — the source is free to go higher, and a manual
+   * a build naming two or more distinct system components floors it to Complex
+   * (full T1→T2→T3). Nothing raises Simple to Moderate. Conservative on purpose — the source is free to go higher, and a manual
    * tier override is the escape hatch. Records the decision it makes.
    */
   private floorComplexity(
@@ -2110,10 +2104,8 @@ export class Cascade extends EventEmitter {
       this.recordDecision('complexity', `Complex — heuristic floor over ${source} "${verdict}": explicit multi-step build/implementation signals (T1 engaged)`);
       return 'Complex';
     }
-    if (verdict === 'Simple' && this.looksLikeModerateBuild(prompt)) {
-      this.recordDecision('complexity', `Moderate — heuristic floor over ${source} "Simple": build signals without multi-system scale (single manager)`);
-      return 'Moderate';
-    }
+    // No Simple -> Moderate floor: one agent's work stays with one worker, as the classifier
+    // is now told, and a side-by-side run showed the extra manager only cost time and money.
     this.recordDecision('complexity', `${verdict} — ${source}${reason ? `: ${reason}` : ''}`);
     return verdict;
   }
@@ -2240,15 +2232,20 @@ ${prompt}`
         const raw = match[1] === 'simple' ? 'Simple' : match[1] === 'moderate' ? 'Moderate' : 'Complex';
         verdict = this.floorComplexity(prompt, raw, 'classifier', reason || 'no reason given');
       } else {
-        // Unparseable verdict (common with chatty local models). Default by
-        // length, but do NOT cap a clearly-complex-looking long prompt at
-        // Moderate — otherwise a small model's garbled reply strands real build
-        // work at T2 and T1 never runs. Short prompts stay cheap (Simple).
+        // Unparseable verdict (common with chatty local models). Short prompts stay
+        // Simple; a build naming two or more system components, or a long research ask,
+        // gets the full hierarchy, so a garbled reply does not strand it at T2; anything
+        // else is Moderate. Length alone no longer means Complex: a long, detailed spec
+        // for one module is one agent's work.
         const words = prompt.trim().split(/\s+/).length;
+        // A long research or comparison ask is the classifier prompt's own "Complex" case.
+        const broadResearch = words >= 40 && /\b(?:research|investigate|compare|comparison|survey)\b/i.test(prompt)
+          && /\b(?:report|write-?up|recommendation)\b/i.test(prompt);
+        const components = words > 12 && this.looksClearlyComplex(prompt);
         verdict = words <= 12 ? 'Simple'
-          : (words >= 40 || this.looksClearlyComplex(prompt)) ? 'Complex'
+          : (components || broadResearch) ? 'Complex'
           : 'Moderate';
-        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by length/signals`);
+        this.recordDecision('complexity', `${verdict} — classifier output unparseable; defaulted by ${verdict !== 'Complex' ? 'prompt length' : components ? 'system-component signals' : 'research signals'}`);
       }
       return verdict;
     } catch (err) {
@@ -3162,15 +3159,83 @@ function trimTrailing(text: string, chars: string): string {
   return text.slice(0, end);
 }
 
+/** Nouns a component is called by ("payments service"), and so may follow its name. */
+const COMPONENT_HEADS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'server']);
+/** Nouns that are a system-level component on their own ("the backend", "auth"). */
+// Not "auth": "add auth to my todo app" is one change to one app.
+const COMPONENT_WORDS = new Set(['app', 'application', 'service', 'platform', 'dashboard', 'website', 'pipeline', 'backend', 'frontend', 'full-stack', 'fullstack', 'microservice', 'microservices', 'database-schema']);
+/** Words before a component that make it one already there ("my app", "our backend", "the app's"). */
+const POSSESSIVE = new Set(['our', 'my', 'its', 'their', 'your', 'existing', 'current', 's']);
+/** "the" after one of these points at one already there ("in the orders service"); "build the backend" does not. */
+const PLACE = new Set(['in', 'into', 'to', 'on', 'from', 'of', 'inside', 'within', 'for', 'at', 'across', 'with', 'between', 'by']);
+const DEFINITE = new Set(['the', 'this', 'that']);
+/** Counts before a plural component ("three microservices", "two services"). */
+const HOW_MANY: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, several: 2, multiple: 2 };
+/** Words before a component noun that do not name it ("the app", "a new service"). */
+const NOT_A_NAME = new Set(['s', 'a', 'an', 'the', 'this', 'that', 'my', 'our', 'your', 'its', 'their', 'one', 'single', 'small', 'simple', 'new', 'same', 'whole', 'entire', 'existing', 'basic', 'tiny', 'own', 'little', 'quick', 'full', 'and', 'or', ...PLACE]);
+const COMPONENT_KIND: Record<string, string> = { application: 'app', microservice: 'microservices', fullstack: 'full-stack' };
+/** A component noun's kind: plural and synonym folded ("applications" -> "app"). */
+function componentKind(word: string): string {
+  const w = word === 'microservices' ? word : word.replace(/s$/, '');
+  return COMPONENT_KIND[w] ?? w;
+}
+const isHead = (w: string | undefined): boolean => !!w && (COMPONENT_HEADS.has(w) || (w.endsWith('s') && COMPONENT_HEADS.has(w.slice(0, -1))));
+const isComponentWord = (w: string): boolean => COMPONENT_WORDS.has(w) || (w.endsWith('s') && COMPONENT_WORDS.has(w.slice(0, -1)));
+
 /**
- * Whether a line has a joining word ("and", "then", "also", "plus", "as well as")
- * followed later on that line by "and", "then" or "also": a multi-part ask. Found
- * by the words' positions, not by a `.*` between two patterns.
+ * How many distinct system-level components a prompt names to build. "payments service"
+ * and "notifications service" are two; "backend service" is the backend; "a todo app; the
+ * application" is one app; "in the orders service" and "my app" are ones already there,
+ * so they are context, not deliverables. One pass over the words. Deliberately conservative: an
+ * under-count leaves the decision to the classifier, an over-count forces the full
+ * hierarchy on one agent's work.
  */
-function hasTwoConjunctions(text: string): boolean {
-  return text.split('\n').some((line) => {
-    const first = /\b(?:and|then|also|plus|as well as)\b/i.exec(line);
-    if (!first) return false;
-    return /\b(?:and|then|also)\b/i.test(line.slice(first.index + first[0].length));
-  });
+function countSystemComponents(prompt: string): number {
+  const text = prompt.toLowerCase()
+    .replace(/\bdatabase schema\b/g, 'database-schema').replace(/\bfull stack\b/g, 'full-stack')
+    .replace(/\bfront-end\b/g, 'frontend').replace(/\bback-end\b/g, 'backend');
+  const words = [...text.matchAll(/[a-z0-9][a-z0-9-]*/g)];
+  const named = new Set<string>();
+  const kindsNamed = new Set<string>();
+  const bare: string[] = [];
+  let lastExisting: boolean = false; // "in the orders service and the inventory service": both already there
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]![0];
+    const next = words[i + 1];
+    const prev = words[i - 1]?.[0] ?? '';
+    const prev2 = words[i - 2]?.[0] ?? '';
+    const existing: boolean = POSSESSIVE.has(prev) || (DEFINITE.has(prev) && (PLACE.has(prev2) || (prev2 === 'and' && lastExisting)));
+    // "build three microservices", "two services": that many components, unless they are
+    // ones already there ("in our two services", "shared by multiple services").
+    if (next && HOW_MANY[w] && /s$/.test(next[0]) && (isHead(next[0]) || isComponentWord(next[0]))) {
+      const kind = componentKind(next[0]);
+      kindsNamed.add(kind);
+      const there: boolean = existing || PLACE.has(prev);
+      if (!there) for (let k = 1; k <= HOW_MANY[w]!; k++) named.add(`${kind} #${k}`);
+      lastExisting = there;
+      i += 1;
+      continue;
+    }
+    // A name and a head with only a space between them: "payments service", "backend service".
+    if (next && isHead(next[0]) && !NOT_A_NAME.has(w) && text.slice(words[i]!.index! + w.length, next.index) === ' ') {
+      const kind = componentKind(next[0]);
+      kindsNamed.add(kind);
+      if (isComponentWord(w)) kindsNamed.add(componentKind(w));
+      if (!existing) named.add(isComponentWord(w) ? componentKind(w) : `${w} ${kind}`);
+      lastExisting = existing;
+      i += 1;
+      // Stacked nouns are still one component: "React frontend app", "Node.js backend service".
+      while (words[i + 1] && isHead(words[i + 1]![0]) && text.slice(words[i]!.index! + words[i]![0].length, words[i + 1]!.index) === ' ') {
+        kindsNamed.add(componentKind(words[i + 1]![0]));
+        i += 1;
+      }
+      continue;
+    }
+    // A bare noun names a new component unless it is one already there ("my app", "our backend").
+    if (isComponentWord(w)) {
+      if (!existing) bare.push(componentKind(w));
+      lastExisting = existing;
+    }
+  }
+  return named.size + new Set(bare.filter((k) => !kindsNamed.has(k))).size;
 }

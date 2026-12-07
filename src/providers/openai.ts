@@ -18,7 +18,7 @@ import { MODELS } from '../constants.js';
 import { BaseProvider } from './base.js';
 import { withResolvedPricing } from '../core/router/pricing.js';
 import { isChatModel } from './model-filter.js';
-import { isNoReasoningRefusal, isOpenAIReasoningModel, noteNoReasoningRefused, openaiReasoningEffort, rejectsNoReasoning } from './thinking.js';
+import { isNoReasoningRefusal, isOpenAIReasoningModel, noteNoReasoningRefused, openaiReasoningEffort } from './thinking.js';
 import { proxyFetch } from '../utils/proxy.js';
 import { toStrictSchema } from './strict-schema.js';
 
@@ -210,13 +210,16 @@ export class OpenAIProvider extends BaseProvider {
     options: GenerateOptions,
     onChunk: (chunk: StreamChunk) => void,
   ): Promise<GenerateResult> {
+    // Decided before the call: if a concurrent call records the refusal while this one is in
+    // flight, this one still sent 'none' and still needs its retry.
+    const modelId = this.model.baseModelId ?? this.model.id;
+    const sentNone = openaiReasoningEffort(modelId, options.thinking) === 'none';
     try {
       return await this.generateStreamOnce(options, onChunk);
     } catch (err) {
       // A model that refuses reasoning_effort 'none' takes 'low' instead, from now on: once
       // per model, so a small call is not lost to a parameter the model does not take.
-      const modelId = this.model.baseModelId ?? this.model.id;
-      if (options.thinking === 'off' && isNoReasoningRefusal(err) && !rejectsNoReasoning(modelId)) {
+      if (sentNone && isNoReasoningRefusal(err)) {
         noteNoReasoningRefused(modelId);
         return this.generateStreamOnce(options, onChunk);
       }
