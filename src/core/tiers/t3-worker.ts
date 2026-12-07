@@ -1383,6 +1383,17 @@ export class T3Worker extends BaseTier {
       properties?: Record<string, { enum?: unknown[] }>;
       required?: string[];
     } | undefined;
+    // The provider could not parse the call's arguments (providers/openai.ts):
+    // almost always a call cut off mid-JSON, too long for one reply. Said as
+    // that, not as "missing path, old_string, new_string", which sent GPT-6
+    // Luna back to send the same oversized call again.
+    const parse = tc.input as { __parseError?: unknown; __rawArguments?: unknown };
+    if (parse?.__parseError) {
+      const raw = typeof parse.__rawArguments === 'string' ? parse.__rawArguments : '';
+      return `Tool error: the arguments for "${tc.name}" were not complete JSON: ${raw.length} characters arrived and then stopped, `
+        + 'most likely because the call was too long for one reply. Make it smaller and call the tool again: '
+        + 'edit one section at a time with file_edit (a short, unique old_string), or write a long file in parts.';
+    }
     if (!schema) return null;
 
     const required = Array.isArray(schema.required) ? schema.required : [];

@@ -1083,6 +1083,42 @@ describe('a requested picture that could not be made never costs the answer', ()
   });
 });
 
+describe('a tool call whose arguments were cut off', () => {
+  it('is told the call was cut off and to make it smaller, not that parameters are missing', async () => {
+    const replies: string[] = [];
+    let sent = false;
+    const router = makeRouter(vi.fn(async (_tier, options) => {
+      const latest = options.messages[options.messages.length - 1];
+      const content = typeof latest?.content === 'string' ? latest.content : '';
+      if (content.startsWith('Self-test this output')) {
+        return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+      }
+      for (const m of options.messages) {
+        const blocks = Array.isArray(m.content) ? m.content as Array<{ type?: string; content?: unknown }> : [];
+        for (const b of blocks) if (b.type === 'tool_result' && typeof b.content === 'string') replies.push(b.content);
+        if (m.role === 'tool' && typeof m.content === 'string') replies.push(m.content);
+      }
+      if (!sent) {
+        sent = true;
+        return makeResult('', [{ id: 'tc-1', name: 'file_edit', input: { __rawArguments: '{"path":"a.py","old_string":"def f(', __parseError: true } }], 'tool_use');
+      }
+      return makeResult('Done.');
+    }));
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'file_edit', description: 'Edit', inputSchema: { type: 'object', properties: { path: { type: 'string' }, old_string: { type: 'string' }, new_string: { type: 'string' } }, required: ['path', 'old_string', 'new_string'] } }],
+      hasTool: (name: string) => name === 'file_edit',
+      execute: vi.fn().mockResolvedValue('should not run'),
+    } as unknown as Partial<ToolRegistry>);
+
+    await new T3Worker(router, registry, 't2-parent').execute(makeAssignment(), 'task-cut-off');
+
+    const said = replies.join('\n');
+    expect(said).toContain('were not complete JSON');
+    expect(said).toContain('35 characters arrived');
+    expect(said).not.toContain('missing required parameter');
+  });
+});
+
 describe('tool status display', () => {
   it('does not announce a tool the registry does not have', async () => {
     // The screenshot that started this investigation showed "Using tool:
