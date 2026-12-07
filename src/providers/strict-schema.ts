@@ -27,10 +27,17 @@ type Schema = Record<string, unknown>;
 
 /** Kept as they are: what strict mode supports, besides the structure handled below. */
 const KEPT = new Set([
-  'type', 'description', 'title', 'enum', 'const',
+  'type', 'description', 'title', 'enum', 'const', 'pattern',
   'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
   'minItems', 'maxItems',
 ]);
+/** Constraints strict mode does not take: still told to the model, in the description. */
+const DESCRIBED: Array<[string, (v: unknown) => string]> = [
+  ['format', (v) => `format: ${String(v)}`],
+  ['minLength', (v) => `at least ${String(v)} character${v === 1 ? '' : 's'}`],
+  ['maxLength', (v) => `at most ${String(v)} character${v === 1 ? '' : 's'}`],
+  ['default', (v) => `default: ${JSON.stringify(v)}`],
+];
 /** Cannot be expressed in strict mode without changing what the schema accepts. */
 const UNCONVERTIBLE = new Set([
   'oneOf', 'allOf', 'not', 'if', 'then', 'else', '$ref', '$defs', 'definitions',
@@ -64,6 +71,11 @@ function convert(s: Schema, depth: number, count: { properties: number }): Schem
   for (const k of Object.keys(s)) if (UNCONVERTIBLE.has(k)) throw new Unconvertible();
   const out: Schema = {};
   for (const [k, v] of Object.entries(s)) if (KEPT.has(k)) out[k] = v;
+  const notes = DESCRIBED.filter(([k]) => s[k] !== undefined).map(([k, say]) => say(s[k]));
+  if (notes.length) {
+    const d = typeof out['description'] === 'string' ? out['description'] : '';
+    out['description'] = `${d}${d ? ' ' : ''}(${notes.join('; ')})`;
+  }
 
   if (Array.isArray(s['anyOf'])) {
     out['anyOf'] = (s['anyOf'] as unknown[]).map((b) => {

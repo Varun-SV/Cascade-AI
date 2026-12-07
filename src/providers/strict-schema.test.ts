@@ -23,10 +23,10 @@ describe('toStrictSchema', () => {
     expect(toStrictSchema(SHELL)).toEqual({
       type: 'object',
       properties: {
-        command: { type: 'string', description: 'The command' },
+        command: { type: 'string', description: 'The command (at least 1 character)' },
         cwd: { type: ['string', 'null'], description: 'Working directory' },
         timeout: { type: ['number', 'null'], minimum: 1 },
-        mode: { type: ['string', 'null'], enum: ['fg', 'bg', null] },
+        mode: { type: ['string', 'null'], enum: ['fg', 'bg', null], description: '(default: "fg")' },
       },
       required: ['command', 'cwd', 'timeout', 'mode'],
       additionalProperties: false,
@@ -152,5 +152,19 @@ describe('dropNullOptionals — null for an optional field is absent', () => {
       .toEqual({ edits: [{ find: 'a' }, { find: 'b', all: true }] });
     const unchanged = { edits: [{ find: 'a' }] };
     expect(dropNullOptionals(unchanged, schema)).toBe(unchanged);
+  });
+});
+
+describe('toStrictSchema — constraints the model is still told', () => {
+  it('keeps pattern, and says format and length limits in the description', () => {
+    const out = toStrictSchema({
+      type: 'object',
+      properties: { branch: { type: 'string', description: 'Branch name', pattern: '^[a-z0-9-]+$', maxLength: 40, format: 'hostname' } },
+      required: ['branch'],
+    })!;
+    const branch = (out['properties'] as Record<string, Record<string, unknown>>)['branch']!;
+    expect(branch['pattern']).toBe('^[a-z0-9-]+$');
+    expect(branch['description']).toBe('Branch name (format: hostname; at most 40 characters)');
+    expect(branch).not.toHaveProperty('maxLength');
   });
 });

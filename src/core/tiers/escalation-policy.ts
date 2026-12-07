@@ -79,15 +79,21 @@ export function isInternalTaskLabel(title: string | undefined): boolean {
  */
 export function joinWorkerOutputs(outputs: string[]): string {
   const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+  // Contained as whole words: "1989" is in "…fell in 1989.", but "42" is not in "1420 rows".
+  const within = (inner: string, outer: string): boolean => {
+    if (!outer.includes(inner)) return false;
+    const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${inner.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^\\p{L}\\p{N}])`, 'u');
+    return re.test(outer);
+  };
   const kept: string[] = [];
   for (const raw of outputs) {
     const text = raw.trim();
     if (!text) continue;
     const n = norm(text);
-    if (kept.some((k) => norm(k).includes(n))) continue;
+    if (kept.some((k) => within(n, norm(k)))) continue;
     // A later output that contains an earlier one supersedes it.
     for (let i = kept.length - 1; i >= 0; i--) {
-      if (n.includes(norm(kept[i]!))) kept.splice(i, 1);
+      if (within(norm(kept[i]!), n)) kept.splice(i, 1);
     }
     kept.push(text);
   }

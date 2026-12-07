@@ -75,7 +75,7 @@ describe('a short question is answered in one model call', () => {
 });
 
 describe('what counts as a short question', () => {
-  const c = new Cascade(config, process.cwd()) as unknown as { looksLikeShortQuestion(p: string, h?: unknown[]): boolean; looksLikeConversational(p: string): boolean };
+  const c = new Cascade(config, process.cwd()) as unknown as { looksLikeShortQuestion(p: string, h?: unknown[]): boolean; looksLikeConversational(p: string, h?: unknown[]): boolean };
 
   it('one short knowledge question, conversational (no classifier call)', () => {
     for (const p of ['When did the Berlin Wall fall?', 'Why is the sky blue?', 'Who wrote Middlemarch?']) {
@@ -97,5 +97,14 @@ describe('what counts as a short question', () => {
     const history = [{ role: 'assistant', content: 'I updated the config.' }];
     expect(c.looksLikeShortQuestion('Did it work?', history)).toBe(false);
     expect(c.looksLikeShortQuestion('When did the Berlin Wall fall?', history)).toBe(true);
+    // The classifier path sees the history too.
+    expect(c.looksLikeConversational('Is it thread-safe?', history)).toBe(false);
+  });
+
+  it('not a fact that changes: the worker can look it up', () => {
+    for (const p of [
+      'Who is the CEO of OpenAI?', 'What is the population of India?', 'How much is an iPhone 17?',
+      'Who won the 2026 World Cup?', 'Who is the president of France?', 'What is the newest Python release?',
+    ]) expect(c.looksLikeShortQuestion(p), p).toBe(false);
   });
 });

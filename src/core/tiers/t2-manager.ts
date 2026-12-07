@@ -1271,6 +1271,10 @@ Write it for the user, as the answer itself:
 - Say each thing once. Where two parts overlap, merge them.
 - Never describe how the work was divided or done: no mention of workers, subtasks, sections, managers, "outputs" or "results", and no internal labels.`;
 
+    // What has streamed: clients append tokens and never take them back, so a
+    // pass cut off midway is followed by the fallback, said as such, and the
+    // returned answer is that same text.
+    let streamed = '';
     try {
       const result = await this.generateTracked('T2', {
         messages: [{ role: 'user', content: prompt }],
@@ -1283,15 +1287,16 @@ Write it for the user, as the answer itself:
         ...(this.sectionModel
           ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType }
           : {}),
-      }, stream ? (chunk: { text: string }) => emit(chunk.text) : undefined);
+      }, stream ? (chunk: { text: string }) => { streamed += chunk.text; emit(chunk.text); } : undefined);
       if (result.content.trim()) return result.content;
     } catch (err) {
       this.log(`composeAnswer: the combining pass failed — returning the outputs joined. Error: ${err instanceof Error ? err.message : String(err)}`);
     }
     const joined = joinWorkerOutputs(included.map(text));
     const fallback = missing.length ? `${joined}\n\n_(not finished: ${missing.map((m) => m.slice(2)).join('; ')})_` : joined;
-    emit(fallback);
-    return fallback;
+    const tail = streamed ? `\n\n_(The combined answer was cut off; here is the work it was written from.)_\n\n${fallback}` : fallback;
+    emit(tail);
+    return `${streamed}${tail}`;
   }
 
   private determineStatus(results: T3Result[]): T2Result['status'] {

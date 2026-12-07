@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { insideNestedRepo } from './permissions/risk.js';
-import { openAuthorship, closeAuthorship, type AuthorshipRecorder } from './checkpoints-authorship.js';
+import { openAuthorship, closeAuthorship, changedDuringCommands, type AuthorshipRecorder } from './checkpoints-authorship.js';
 
 export interface Checkpoint {
   /** 1, 2, 3… in the order runs started. */
@@ -155,10 +155,17 @@ export class Checkpoints {
     const after = await this.snapshot('after a run').catch(() => null);
     if (!after) return cp;
     // With the run's own writes known, it changed only those; the rest of the
-    // difference is another program's.
-    const wrote = authored?.tracked ? authored.wrote : undefined;
+    // difference is another program's — unless one of the run's own commands
+    // (a script, a test) was running when it changed.
+    const all = await this.diff(cp.before, after);
+    let wrote: string[] | undefined;
+    if (authored?.tracked) {
+      const own = new Set(authored.wrote);
+      for (const [, p] of all) if (!own.has(p) && changedDuringCommands(this.root, p, authored.commands)) own.add(p);
+      wrote = [...own].sort();
+    }
     const own = wrote ? new Set(wrote) : null;
-    const changed = (await this.diff(cp.before, after)).filter(([, p]) => !own || own.has(p)).length;
+    const changed = all.filter(([, p]) => !own || own.has(p)).length;
     await this.git(['update-ref', `refs/cascade/${cp.n}-after`, after]).catch(() => undefined);
     const done: Checkpoint = { ...cp, after, changed, ...(wrote ? { wrote } : {}) };
     this.save(this.list().map((c) => (c.n === cp.n ? done : c)));

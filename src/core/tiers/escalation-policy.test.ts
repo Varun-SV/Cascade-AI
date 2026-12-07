@@ -140,6 +140,10 @@ describe('joinWorkerOutputs', () => {
   it('drops an output another one already contains', () => {
     expect(joinWorkerOutputs(['1989', 'The Berlin Wall fell in 1989.'])).toBe('The Berlin Wall fell in 1989.');
   });
+
+  it('keeps a short output that only appears inside another word or number', () => {
+    expect(joinWorkerOutputs(['42', 'Processed 1420 rows'])).toBe('42\n\nProcessed 1420 rows');
+  });
 });
 
 describe('isInternalTaskLabel', () => {

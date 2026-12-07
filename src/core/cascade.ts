@@ -1978,7 +1978,7 @@ export class Cascade extends EventEmitter {
       && !/(research|compare|thorough|pdf|report|analy[sz]e|architecture|multi-agent)/i.test(prompt);
   }
 
-  private looksLikeConversational(prompt: string): boolean {
+  private looksLikeConversational(prompt: string, history: ConversationMessage[] = []): boolean {
     const LOW_COMPLEXITY = [
       /^(?:hi|hello|hey|thanks|thank you|ok|okay|yes|no|sure|got it|sounds good)\b/i,
       /^(?:what is|what are|what'?s|list|show me|tell me|who is|who are|who'?re|where is|when is|how do i)\b/i,
@@ -1988,7 +1988,7 @@ export class Cascade extends EventEmitter {
       /^what can you\b/i,
       /\b(?:simple|quick|brief|small|single|one-line|typo|rename)\b/i,
     ];
-    if (this.looksLikeShortQuestion(prompt)) return true;
+    if (this.looksLikeShortQuestion(prompt, history)) return true;
     const wordCount = prompt.trim().split(/\s+/).length;
     return wordCount <= 12 && LOW_COMPLEXITY.some(re => re.test(prompt.trim()));
   }
@@ -2015,7 +2015,9 @@ export class Cascade extends EventEmitter {
     if (/[/\\`<>{}=|$~]|https?:|www\.|\.[a-z][a-z0-9]{0,4}\b/i.test(p)) return false;
     const ACTION = /\b(?:create|make|build|write|rewrite|generate|draft|fix|edit|change|update|modify|add|remove|delete|rename|move|copy|run|execute|install|deploy|open|read|save|search|find|look ?up|browse|fetch|download|upload|send|email|check|test|debug|refactor|implement|compile|list|show|draw|plot|chart|scan|review|analy[sz]e|summari[sz]e|convert|format|book|schedule|order|buy)\b/i;
     const PROJECT = /\b(?:files?|folders?|director(?:y|ies)|repo(?:sitory)?|projects?|codebase|code|scripts?|functions?|class(?:es)?|methods?|modules?|packages?|dependenc(?:y|ies)|tests?|builds?|errors?|bugs?|logs?|commits?|branch(?:es)?|pr|pull requests?|issues?|servers?|databases?|config(?:uration)?|readme|workspace|terminal|shell|command)\b/i;
-    const LIVE = /\b(?:today|tonight|tomorrow|yesterday|now|currently|current|latest|recent(?:ly)?|news|weather|forecast|price|stock|score|this (?:week|month|year)|my|mine|our|ours)\b/i;
+    // Facts that change (who holds a post, how many, how much, what's newest) are
+    // not answered from a model's memory: the worker path can look them up.
+    const LIVE = /\b(?:today|tonight|tomorrow|yesterday|now|currently|current|latest|recent(?:ly)?|newest|news|weather|forecast|prices?|costs?|how much|stock|score|standings|who won|winners?|elections?|ceo|president|prime minister|chancellor|pope|leader|head of|population|rate|ranking|release[ds]?|version|this (?:week|month|year)|20[2-9]\d|my|mine|our|ours)\b/i;
     if (ACTION.test(p) || PROJECT.test(p) || LIVE.test(p)) return false;
     if (history.length > 0 && /\b(?:it|this|that|these|those|them|they|here|there|above|previous|last one)\b/i.test(p)) return false;
     return true;
@@ -2124,7 +2126,7 @@ export class Cascade extends EventEmitter {
       this.recordDecision('complexity', 'Simple — heuristic: single-file artifact task (no classifier call)');
       return 'Simple';
     }
-    if (this.looksLikeConversational(prompt)) {
+    if (this.looksLikeConversational(prompt, conversationHistory)) {
       this.recordDecision('complexity', 'Simple — heuristic: short conversational message (no classifier call)');
       return 'Simple';
     }

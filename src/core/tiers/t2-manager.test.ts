@@ -933,6 +933,26 @@ describe('T2Manager — the presenter’s answer is the deliverable, once', () =
     expect(answer).not.toMatch(/\[T3-|Direct Task/);
   });
 
+  it('when the combining pass is cut off mid-stream, the transcript and the answer are the same text', async () => {
+    const router = {
+      generate: vi.fn(async (_tier: unknown, options: { messages: Array<{ content: unknown }>; systemPrompt?: string }, onChunk?: (c: { text: string }) => void) => {
+        const all = [options.systemPrompt ?? '', ...options.messages.map((m) => (typeof m.content === 'string' ? m.content : ''))].join('\n');
+        const content = String(options.messages[options.messages.length - 1]?.content ?? '');
+        if (content.startsWith('Self-test this output')) return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        if (content.startsWith('Execute the following subtask completely:')) return makeResult(/WORKER:a/.test(all) ? 'Part A.' : 'Part B.');
+        onChunk?.({ text: 'The Berlin Wall ' });
+        throw new Error('connection reset');
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+    const { answer, streamed } = await run(router, rootAssignment([{ id: 'a', text: '' }, { id: 'b', text: '' }]));
+    expect(streamed.join('')).toBe(answer);
+    expect(answer.startsWith('The Berlin Wall ')).toBe(true);
+    expect(answer).toContain('cut off');
+    expect(answer).toContain('Part A.');
+    expect(answer).toContain('Part B.');
+  });
+
   it('a worker never sees the root’s internal label as its task title', async () => {
     const seen: string[] = [];
     const router = {

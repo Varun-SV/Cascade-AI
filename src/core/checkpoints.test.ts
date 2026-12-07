@@ -344,4 +344,23 @@ describe('Checkpoints — only what this run wrote', () => {
     expect(r.removed).toEqual(['e.txt']);
     expect(r.foreign).toBeUndefined();
   });
+
+  it('what the run’s own command wrote (no tool named the file) is the run’s, and goes on /undo', async () => {
+    const { noteRunCommand } = await import('./checkpoints-authorship.js');
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Run a script'))!;
+    noteRunStarted();
+    board();
+    const ended = noteRunCommand();
+    write('data/report.csv', 'made by the script'); // a script's output: no tool named it
+    ended();
+    await new Promise((r) => setTimeout(r, 2_100)); // past the mtime slack
+    write('later.txt', 'another program, after the command');
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual(['data/report.csv']);
+    const r = await cp.undo();
+    expect(r.removed).toEqual(['data/report.csv']);
+    expect(read('later.txt')).toBe('another program, after the command');
+    expect(r.foreign).toEqual(['later.txt']);
+  }, 10_000);
 });
