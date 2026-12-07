@@ -1617,7 +1617,12 @@ export class T3Worker extends BaseTier {
     // A command's writes are not named in advance: its time window goes to an
     // open checkpoint, so /undo still takes back what it wrote (a script's
     // output, a test's fixtures) as this run's.
-    const commandEnded = tc.name === 'shell' || tc.name === 'run_code' ? noteRunCommand() : undefined;
+    // A read-only command (git status, ls, cat) writes nothing: no window, so a
+    // change made meanwhile by someone else is never taken for the run's.
+    const runsCommand = tc.name === 'shell' || tc.name === 'run_code';
+    const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
+      ? noteRunCommand()
+      : undefined;
     try {
       this.noteRan(tc.name);
       const result = await this.toolRegistry.execute(tc.name, tc.input, {

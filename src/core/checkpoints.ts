@@ -165,10 +165,15 @@ export class Checkpoints {
     if (authored?.tracked) {
       const own = new Set<string>();
       for (const [, p] of all) {
+        // A file the run wrote is the run's while it is still as the run left
+        // it, and only then: a command running at the same moment does not
+        // make someone else's save the run's (a command that names the file it
+        // writes updates the record itself, through the board). Only a file no
+        // tool of the run wrote goes by the command windows.
         const ours = p in authored.states
           ? stillAsLeft(this.root, p, authored.states[p])
-          : false;
-        if (ours || changedDuringCommands(this.root, p, authored.commands)) own.add(p);
+          : changedDuringCommands(this.root, p, authored.commands);
+        if (ours) own.add(p);
       }
       wrote = [...own].sort();
     }

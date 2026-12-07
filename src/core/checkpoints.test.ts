@@ -379,4 +379,22 @@ describe('Checkpoints — only what this run wrote', () => {
     expect(r.foreign).toEqual(['a.txt']);
     expect(r.restored).toEqual([]);
   });
+
+  it('an editor save to a file the run wrote stays the editor\'s even while one of the run\'s commands is running', async () => {
+    const { noteRunCommand } = await import('./checkpoints-authorship.js');
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('Edit a.txt, then check'))!;
+    noteRunStarted();
+    const memory = board();
+    write('a.txt', 'edited by the run');
+    memory.noteAuthor('t3-1', path.join(root, 'a.txt'), false);
+    const ended = noteRunCommand(); // e.g. the run's `npm test`, still going
+    write('a.txt', 'saved by the editor meanwhile');
+    ended();
+    const done = await cp.end(run);
+    expect(done.wrote).toEqual([]);
+    const r = await cp.undo();
+    expect(read('a.txt')).toBe('saved by the editor meanwhile');
+    expect(r.foreign).toEqual(['a.txt']);
+  });
 });
