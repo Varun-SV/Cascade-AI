@@ -1243,6 +1243,12 @@ describe('prompt checks that run on the user\'s text', () => {
     ['Build an app that calls a weather service', 2], // an app plus an integration: needs a design
     ['Build three microservices for orders, payments and shipping', 3],
     ['build a backend and a front-end', 2],
+    ['Create a React frontend app with a todo list', 1],
+    ['Build a Node.js backend service', 1],
+    ['Implement request tracing in our two services', 0],
+    ['Refactor the logging helper shared by multiple services', 0],
+    ['Implement a retry between the billing service and the orders service', 0],
+    ['Integrate the billing service with the orders service', 1], // under 2: no floor
   ] as const)('counts the system components a prompt names: %s -> %d', (prompt, n) => {
     expect(checks().buildSignals(prompt).scaleCount).toBe(n);
   });

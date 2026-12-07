@@ -171,6 +171,24 @@ describe('the ChatGPT plan path retries a refused "none" at low', () => {
     expect(openaiReasoningEffort('gpt-6.1-plan', 'off')).toBe('low');
   });
 
+  it('a call made without streaming (the task classifier) gets the same retry', async () => {
+    const { ChatGptProvider } = await import('../providers/chatgpt.js');
+    const model = { id: 'chatgpt:gpt-6.1-plain', baseModelId: 'gpt-6.1-plain', name: 'p', provider: 'chatgpt', contextWindow: 100_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 1000, supportsStreaming: true, isLocal: false } as ModelInfo;
+    const efforts: unknown[] = [];
+    let calls = 0;
+    const p = new ChatGptProvider({ type: 'chatgpt' }, model, {
+      auth: { getAccessToken: async () => ({ accessToken: 't', account: {} }), planReady: () => true } as never,
+      sleep: async () => {},
+      fetch: async (_u, init) => {
+        efforts.push((JSON.parse(String(init?.body)) as { reasoning?: { effort?: string } }).reasoning?.effort);
+        if (calls++ === 0) return new Response(JSON.stringify({ error: { message: "Unsupported value: 'reasoning_effort' does not support 'none' with this model." } }), { status: 400, headers: { 'content-type': 'application/json' } });
+        return new Response(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: 1, output_tokens: 1 } } })}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      },
+    });
+    await expect(p.generate({ messages: [{ role: 'user', content: 'hi' }], thinking: 'off' })).resolves.toBeDefined();
+    expect(efforts).toEqual(['none', 'low']);
+  });
+
   it('a call already in flight when another records the refusal still retries', async () => {
     const { ChatGptProvider } = await import('../providers/chatgpt.js');
     const model = { id: 'chatgpt:gpt-6.1-wave', baseModelId: 'gpt-6.1-wave', name: 'p', provider: 'chatgpt', contextWindow: 100_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 1000, supportsStreaming: true, isLocal: false } as ModelInfo;

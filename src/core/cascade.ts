@@ -3124,7 +3124,7 @@ const COMPONENT_WORDS = new Set(['app', 'application', 'service', 'platform', 'd
 /** Words before a component that make it one already there ("my app", "our backend", "the app's"). */
 const POSSESSIVE = new Set(['our', 'my', 'its', 'their', 'your', 'existing', 'current', 's']);
 /** "the" after one of these points at one already there ("in the orders service"); "build the backend" does not. */
-const PLACE = new Set(['in', 'into', 'to', 'on', 'from', 'of', 'inside', 'within', 'for', 'at', 'across']);
+const PLACE = new Set(['in', 'into', 'to', 'on', 'from', 'of', 'inside', 'within', 'for', 'at', 'across', 'with', 'between', 'by']);
 const DEFINITE = new Set(['the', 'this', 'that']);
 /** Counts before a plural component ("three microservices", "two services"). */
 const HOW_MANY: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, several: 2, multiple: 2 };
@@ -3155,16 +3155,21 @@ function countSystemComponents(prompt: string): number {
   const named = new Set<string>();
   const kindsNamed = new Set<string>();
   const bare: string[] = [];
+  let lastExisting: boolean = false; // "in the orders service and the inventory service": both already there
   for (let i = 0; i < words.length; i++) {
     const w = words[i]![0];
     const next = words[i + 1];
     const prev = words[i - 1]?.[0] ?? '';
-    const existing = POSSESSIVE.has(prev) || (DEFINITE.has(prev) && PLACE.has(words[i - 2]?.[0] ?? ''));
-    // "three microservices", "two services": that many components.
+    const prev2 = words[i - 2]?.[0] ?? '';
+    const existing: boolean = POSSESSIVE.has(prev) || (DEFINITE.has(prev) && (PLACE.has(prev2) || (prev2 === 'and' && lastExisting)));
+    // "build three microservices", "two services": that many components, unless they are
+    // ones already there ("in our two services", "shared by multiple services").
     if (next && HOW_MANY[w] && /s$/.test(next[0]) && (isHead(next[0]) || isComponentWord(next[0]))) {
       const kind = componentKind(next[0]);
       kindsNamed.add(kind);
-      for (let k = 1; k <= HOW_MANY[w]!; k++) named.add(`${kind} #${k}`);
+      const there = POSSESSIVE.has(prev) || PLACE.has(prev);
+      if (!there) for (let k = 1; k <= HOW_MANY[w]!; k++) named.add(`${kind} #${k}`);
+      lastExisting = there;
       i += 1;
       continue;
     }
@@ -3174,11 +3179,20 @@ function countSystemComponents(prompt: string): number {
       kindsNamed.add(kind);
       if (isComponentWord(w)) kindsNamed.add(componentKind(w));
       if (!existing) named.add(isComponentWord(w) ? componentKind(w) : `${w} ${kind}`);
+      lastExisting = existing;
       i += 1;
+      // Stacked nouns are still one component: "React frontend app", "Node.js backend service".
+      while (words[i + 1] && isHead(words[i + 1]![0]) && text.slice(words[i]!.index! + words[i]![0].length, words[i + 1]!.index) === ' ') {
+        kindsNamed.add(componentKind(words[i + 1]![0]));
+        i += 1;
+      }
       continue;
     }
     // A bare noun names a new component unless it is one already there ("my app", "our backend").
-    if (isComponentWord(w) && !existing) bare.push(componentKind(w));
+    if (isComponentWord(w)) {
+      if (!existing) bare.push(componentKind(w));
+      lastExisting = existing;
+    }
   }
   return named.size + new Set(bare.filter((k) => !kindsNamed.has(k))).size;
 }
