@@ -383,6 +383,27 @@ describe('T2Manager', () => {
       expect(finals[0]!.partial).toBeUndefined();
     });
 
+    it('does not ask, or wait, when the provider has no credit left: a retry would fail the same way', async () => {
+      // A hosted image run: the account ran out of credit mid-run. The section
+      // escalated, the person was asked, and the run sat "working" for five
+      // minutes until the question timed out, then failed with the same error.
+      const quota = 'Quota or billing limit reached on gpt-test. This will not recover on its own — check the provider\'s billing page, or switch this tier to a different provider. Provider said: 429 You have no credits remaining.';
+      const router = {
+        generate: vi.fn(async () => { throw new Error(quota); }),
+        getModelForTier: () => undefined,
+      } as unknown as CascadeRouter;
+      const assignment = makeAssignment();
+      assignment.t3Subtasks = [assignment.t3Subtasks[0]!];
+      assignment.t3Subtasks[0]!.dependsOn = [];
+      const manager = new T2Manager(router, makeToolRegistry(), 't1-root');
+      const ask = vi.fn(async () => ({ action: 'retry' as const }));
+      manager.setEscalationCallback(ask);
+      const result = await manager.execute(assignment, 'task-quota');
+      expect(ask).not.toHaveBeenCalled();
+      expect(result.issues.join('\n')).toMatch(/no credits remaining/);
+      expect(result.issues.join('\n')).toMatch(/will not clear on its own/);
+    });
+
     it('tells the asker what the section was FOR, not just what went wrong', async () => {
       // The prompt this reaches opened with a section title and the failure.
       // "Main Task" names the work no better than its id does, so the person

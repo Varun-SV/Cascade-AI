@@ -8,6 +8,7 @@
 //  test while it sat inside a method that needs a live router to call.
 
 import type { T3Result, T2Result } from '../../types.js';
+import { classifyProviderError } from '../router/provider-errors.js';
 
 /**
  * Should the user be asked?
@@ -128,4 +129,19 @@ export function composeRootSectionOutput(
     output += `\n\n_(incomplete: ${t2Result.issues.join('; ')})_`;
   }
   return output;
+}
+
+/**
+ * The first of a section's issues that no answer from the person can fix: the
+ * provider has no credit left, or the key was refused. Asking "retry, skip or
+ * stop?" then only parks the run: in a hosted run that was five minutes of
+ * "working" before the same error, while the person saw nothing to answer.
+ * Only these two: a rate limit eases with time and a missing model can fail
+ * over, so a retry can still succeed for those.
+ */
+export function unrecoverableIssue(issues: readonly string[]): string | undefined {
+  return issues.find((issue) => {
+    const kind = classifyProviderError(new Error(issue)).kind;
+    return kind === 'quota_exhausted' || (kind === 'auth' && /authentication failed|invalid[_ ]api[_ ]key|incorrect api key/i.test(issue));
+  });
 }

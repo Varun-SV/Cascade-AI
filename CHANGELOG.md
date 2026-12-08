@@ -5,6 +5,11 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- **No five-minute wait on an error that will not clear.** When the provider ran out of credit partway through a run, the section escalated and the run asked whether to retry, skip or stop, then sat "working" for five minutes until the question timed out, and failed with the same error. A retry cannot fix no credit left or a refused key, so the run no longer asks: it keeps the work done so far, says the error will not clear on its own, and ends at once. Rate limits and missing models are still asked about, since a retry can get past those.
+
 ## 1.0.0 - 2026-12-08
 
 Cascade 1.0. Thorough runs now check their own work: they write down the rules a request leaves unstated, plan with a cheap draft and a strong review, give every worker the whole request, and run acceptance tests written before the work. On a vague business brief, these were the only runs, Cascade's or the model's alone, to meet every unstated rule. No high or critical advisories remain in production dependencies. Measured results are in the README, under "How Cascade compares with a model on its own".
