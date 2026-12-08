@@ -274,6 +274,7 @@ export class OpenAIProvider extends BaseProvider {
       ...(useCompletionTokens ? {} : { temperature: options.temperature ?? 0.7 }),
       tools: tools?.length ? tools : undefined,
       ...(effort ? { reasoning_effort: effort } : {}),
+      ...this.cacheKeyParam(options),
       stream: true,
       stream_options: { include_usage: true },
     });
@@ -408,8 +409,27 @@ export class OpenAIProvider extends BaseProvider {
       // Without storage, the encrypted reasoning is the only way the next
       // turn can carry this turn's reasoning forward.
       include: ['reasoning.encrypted_content'],
+      ...this.cacheKeyParam(options),
       stream: true,
     };
+  }
+
+  /**
+   * OpenAI's own API routes its prompt cache by `prompt_cache_key`: calls
+   * that share a long prefix (a worker's turns: the same instructions, tools
+   * and history so far) and the same key land where that prefix is cached, and
+   * cached input is billed at a fraction of the price. Only first-party OpenAI
+   * gets it: Azure, OpenAI-compatible gateways and the ChatGPT plan route are
+   * other servers, which may refuse a field they don't know.
+   */
+  protected sendsPromptCacheKey(): boolean {
+    if (this.model.provider !== 'openai') return false;
+    const base = this.config.baseUrl;
+    return !base || /^https:\/\/api\.openai\.com(\/|$)/.test(base);
+  }
+
+  private cacheKeyParam(options: GenerateOptions): Record<string, unknown> {
+    return options.cacheKey && this.sendsPromptCacheKey() ? { prompt_cache_key: options.cacheKey.slice(0, 64) } : {};
   }
 
   /** Opens the event stream. Overridden where the client or its credential changes per request. */

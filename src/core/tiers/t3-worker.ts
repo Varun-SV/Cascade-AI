@@ -51,6 +51,7 @@ import {
 } from '../verification/acceptance.js';
 import { ACTING_INTEGRITY_RULE, appendToolRecord, describeHandedWork, describeToolRecord, recordToolCall, type HandedWork, type ToolRecordEntry } from './integrity.js';
 import { originalRequestBlock } from './original-request.js';
+import { fitToolsToSubtask } from './worker-tools.js';
 import { RedactionLayer } from '../audit/redaction.js';
 import { BROWSER_TOOL, BROWSER_WORKER_RULE, foldOldPageViews, withScreenshot } from './browser-planning.js';
 import { IMAGE_TOKENS_EACH } from '../router/index.js';
@@ -560,7 +561,11 @@ export class T3Worker extends BaseTier {
       const payload = msg?.payload as { type?: string; spec?: GeneratedToolSpec } | undefined;
       if (payload?.type === 'TOOL_CREATED' && payload.spec && this.toolCreator) {
         this.toolCreator.registerSpec(payload.spec);
-        this.tools = this.toolRegistry.getToolDefinitions();
+        // Added to what this worker was offered (fitted to its subtask, plus
+        // request_workers), not a reset to every registered tool.
+        const offered = new Set(this.tools.map((t) => t.name));
+        const fresh = this.assignment ? this.offeredTools(this.assignment) : this.toolRegistry.getToolDefinitions();
+        this.tools = [...this.tools, ...fresh.filter((t) => !offered.has(t.name))];
         this.log(`Registered peer tool "${payload.spec.name}" from broadcast.`);
       }
     });
@@ -616,7 +621,7 @@ export class T3Worker extends BaseTier {
       this.log('Privacy: subtask touches a local-only path — forcing a private model; raw output will be withheld upstream.');
     }
 
-    this.tools = this.toolRegistry.getToolDefinitions();
+    this.tools = this.offeredTools(assignment);
     // T3→T2 reinforcement: surface request_workers to top-level workers only, when enabled.
     if (this.reinforcementDepth === 0 && this.router.getReinforcementsConfig?.()?.enabled) {
       this.tools = [...this.tools, {
@@ -1223,6 +1228,9 @@ export class T3Worker extends BaseTier {
         maxTokens: 4096,
         ...(subtaskModel ? { model: subtaskModel, selectionTaskType: subtaskTaskType } : {}),
         featureTag: this.assignment?.sectionTitle,
+        // One key per worker: its turns share everything up to the newest
+        // message, so they belong in the same prompt cache.
+        cacheKey: `cascade-${this.taskId}-${this.id}`,
         // The wave signal, so cancel-and-respawn reaches the request that is
         // RUNNING rather than only stopping the worker at its next checkpoint.
         // It is a superset of the run signal the router injects when this is
@@ -1530,6 +1538,17 @@ export class T3Worker extends BaseTier {
       const msg = this.recordReinforcements(tc.input);
       this.emit('tool:result', { id: tc.id, tierId: this.id, toolName: tc.name, output: msg, durationMs: 0 });
       return msg;
+    }
+
+    // A registered tool this worker was not offered (worker-tools.ts left it
+    // out as not needed): offered now, from this call on. A group the fitting
+    // missed costs this one turn, never the subtask.
+    if (!this.tools.some((t) => t.name === tc.name)) {
+      const def = this.toolRegistry.getToolDefinitions().find((t) => t.name === tc.name);
+      if (def) {
+        this.tools = [...this.tools, def];
+        this.log(`Offered ${tc.name} on request: it had been left out as not needed for this subtask.`);
+      }
     }
 
     // A model calling in OpenAI's strict mode (providers/strict-schema.ts) sends
@@ -2586,22 +2605,32 @@ Correct the issues and provide an improved version that addresses all failures. 
     return result.output;
   }
 
+  /**
+   * The tools this worker is offered: fitted to its subtask (worker-tools.ts),
+   * unless `tools.fitToSubtask` is off. Every definition is resent on every
+   * call, so a tool the subtask cannot use is paid for on each turn.
+   */
+  private offeredTools(assignment: T2ToT3Assignment): ToolDefinition[] {
+    const all = this.toolRegistry.getToolDefinitions();
+    return this.router.getWorkerToolsConfig?.().fitToSubtask === false ? all : fitToolsToSubtask(all, assignment);
+  }
+
   private buildSystemPrompt(assignment: T2ToT3Assignment): string {
-    const available = new Set(this.toolRegistry.getToolDefinitions().map((t) => t.name));
+    // The rules name the tools this worker was offered, not every registered one.
+    const available = new Set((this.tools.length ? this.tools : this.toolRegistry.getToolDefinitions()).map((t) => t.name));
     // Said up front: workers checked `git status` in folders with no repository,
     // a failed call on nearly every coding run.
     const noRepo = (available.has('git') || available.has('shell')) && !this.filesAreRemote() && !insideGitRepo(this.artifactRoot())
       ? `\n- The workspace is not a git repository. Do not run \`git status\`, \`git diff\` or \`git log\` here: they fail, and a command chained after one with && never runs. Check files with ${available.has('file_list') ? 'file_list and file_read' : 'ls and cat'} instead. Only if the task itself needs a repository, run \`git init\` first.`
       : '';
+    // The subtask itself is in the first message (buildInitialPrompt), which
+    // stays in the history for the whole loop. It used to be here as well:
+    // sent twice on every turn, and it made each worker's instructions
+    // different, so the instructions and tools could not be served from a
+    // provider's prompt cache across workers.
     return `${buildWorkerRules((name) => available.has(name))}${noRepo}
 
-Your subtask:${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
-- Title: ${assignment.subtaskTitle}`}
-- Description: ${assignment.description}
-- Expected output: ${assignment.expectedOutput}
-- Constraints: ${assignment.constraints.join('; ')}${assignment.files?.length ? `
-- Files you own (create/edit ONLY these): ${assignment.files.join(', ')}` : ''}${assignment.acceptance?.length ? `
-- Definition of done: ${assignment.acceptance.join('; ')}` : ''}`;
+Your subtask, the files you own and its definition of done are in the first message. Work only on that subtask.`;
   }
 
   private buildInitialPrompt(assignment: T2ToT3Assignment): string {

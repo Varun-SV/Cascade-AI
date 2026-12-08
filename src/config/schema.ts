@@ -108,6 +108,15 @@ export const ToolsConfigSchema = z.object({
   requireApprovalFor: z.array(z.string()).default([]),
   browserEnabled: z.boolean().default(false),
   /**
+   * Offer each worker only the tools its subtask calls for: the file, search,
+   * shell, code and git tools always, and the image, video, document, audio,
+   * web and GitHub tools when the subtask, its files or the request mention
+   * them. Connector (MCP) and runtime-made tools are always offered, and a
+   * worker that calls a tool it was not offered gets it. Every definition is
+   * resent on every model call, so this saves tokens on each worker turn.
+   */
+  fitToSubtask: z.boolean().default(true),
+  /**
    * Let a run ACT on the page open in the desktop's built-in browser — click,
    * type, submit — not just read it.
    *
