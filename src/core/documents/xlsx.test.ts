@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { MAX_CELL_CHARS, MAX_COLS, MAX_ROWS, XlsxLimitError, columnName, writeXlsx } from './xlsx.js';
 import { renderXlsx } from './render.js';
+import { parseDelimitedRows } from './blocks.js';
 import { readXlsx } from './xlsx-read.test-support.js';
 
 describe('writeXlsx', () => {
@@ -57,6 +58,19 @@ describe('writeXlsx', () => {
     const wb = await readXlsx(await renderXlsx(csv));
     expect(wb.Sheets['Sheet1']!['A6001']!.v).toBe('5999');
   });
+
+  it('counts only the rows it keeps toward the parser cap, and says when one was left out', () => {
+    // Blank lines no longer use up the cap: the later record is kept.
+    expect(parseDelimitedRows('a\n\n\n\n\nb', '', 2)).toEqual({ rows: [['a'], ['b']], truncated: false });
+    // A record past the cap is reported, not silently dropped.
+    expect(parseDelimitedRows('a\n\n\n\nb\nc', '', 2)).toEqual({ rows: [['a'], ['b']], truncated: true });
+    expect(parseDelimitedRows('a\nb\n\n\n', '', 2)).toEqual({ rows: [['a'], ['b']], truncated: false });
+  });
+
+  it('refuses a CSV with more rows than a sheet holds instead of exporting part of it', async () => {
+    const csv = '1\n\n'.repeat(MAX_ROWS) + 'last';
+    await expect(renderXlsx(csv)).rejects.toThrow(/^The data has more than 1,048,576 rows; an Excel sheet holds at most that many\./);
+  }, 60_000);
 
   it('leaves empty cells out, keeps a number that is not finite as text, and writes one sheet for none', async () => {
     const wb = await readXlsx(await writeXlsx([{ name: 'S', rows: [['', 'b', ''], [Number.NaN]] }]));

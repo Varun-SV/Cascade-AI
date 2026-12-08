@@ -19,7 +19,7 @@
 //  Output is always a `Uint8Array`, so a caller can wrap it in a Blob or hand it
 //  to `fs.writeFile` without this module knowing which world it is in.
 
-import { MAX_ROWS as XLSX_MAX_ROWS, type XlsxSheet, writeXlsx } from './xlsx.js';
+import { MAX_ROWS as XLSX_MAX_ROWS, XlsxLimitError, type XlsxSheet, writeXlsx } from './xlsx.js';
 import {
   type Block,
   type ChartSpec,
@@ -32,7 +32,7 @@ import {
   inlineRuns,
   matchImageLine,
   parseBlocks,
-  parseDelimited,
+  parseDelimitedRows,
   sniffImage,
   splitSlides,
   stripInline,
@@ -101,9 +101,12 @@ async function loadImage(ref: ImageRef, load?: ImageByteLoader): Promise<LoadedI
 export async function renderXlsx(source: string, opts: RenderOptions = {}): Promise<Uint8Array> {
   const { charts, rest } = extractCharts(source);
   const name = opts.name ?? '';
-  // Every row, up to one past Excel's limit: the writer refuses more, where
-  // the parser's preview guard dropped rows past 5,000 unseen.
-  const rows = parseDelimited(rest, name.toLowerCase().endsWith('.tsv') ? 'x.tsv' : 'x.csv', XLSX_MAX_ROWS + 1);
+  // Every row up to Excel's limit, and a refusal past it: the parser's preview
+  // guard used to drop rows past 5,000 unseen, and the export reported success.
+  const { rows, truncated } = parseDelimitedRows(rest, name.toLowerCase().endsWith('.tsv') ? 'x.tsv' : 'x.csv', XLSX_MAX_ROWS);
+  if (truncated) {
+    throw new XlsxLimitError(`The data has more than ${XLSX_MAX_ROWS.toLocaleString('en-US')} rows; an Excel sheet holds at most that many. Split the data, or export it as CSV.`);
+  }
   const sheets: XlsxSheet[] = [{ name: 'Sheet1', rows }];
 
   const used = new Set(['sheet1']);
