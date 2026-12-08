@@ -615,6 +615,13 @@ function registerIPC(): void {
       // user with no keys can make. This mirrors the SDK's own
       // KEY_OPTIONAL_PROVIDER_TYPES.
       const keyOptional = type === 'ollama' || type === 'openai-compatible';
+      // Nowhere to save: Cascade's settings did not load (backendError says
+      // why, e.g. a native module that would not load). Saying so beats the
+      // wizard's "that choice did not leave a usable provider", which blamed
+      // the provider for a key that had nowhere to go.
+      if (type && (cfg.apiKey || keyOptional) && (!cascadeConfig || !configManager)) {
+        return { ok: false, onboardingDone: false, error: `Cascade's settings could not be loaded, so the key was not saved${backendError ? `: ${backendError}` : '.'} Restart the app; if it happens again, reinstall it.` };
+      }
       if (type && (cfg.apiKey || keyOptional) && cascadeConfig && configManager) {
         if (!Array.isArray(cascadeConfig.providers)) cascadeConfig.providers = [];
         const existing = cascadeConfig.providers.find((p: { type: string }) => p.type === type);
@@ -835,6 +842,10 @@ function registerIPC(): void {
   });
 
   // Directory picker dialog
+  // The onboarding "Use home directory" button: the renderer has no Node, so
+  // it cannot read the home folder itself.
+  ipcMain.handle('cascade:homeDir', () => require('node:os').homedir() as string);
+
   ipcMain.handle('dialog:selectDirectory', async () => {
     const { dialog } = require('electron');
     const result = await dialog.showOpenDialog(mainWindow!, {
