@@ -16,7 +16,8 @@ const MIME: Record<string, string> = {
   csv: 'text/csv', txt: 'text/plain', md: 'text/markdown', json: 'application/json', html: 'text/html', pdf: 'application/pdf',
 };
 
-function saveBytes(name: string, bytes: Uint8Array): void {
+/** Saves bytes as a download named after the file. */
+export function saveBytes(name: string, bytes: Uint8Array): void {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[ext] ?? 'application/octet-stream' }));
   const a = document.createElement('a');

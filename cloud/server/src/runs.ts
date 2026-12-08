@@ -1129,6 +1129,19 @@ export function buildRunPrompt(
  * and is only injected when the request actually looks file-shaped
  * (see wantsFileDelivery).
  */
+/**
+ * How a file made in the browser sandbox reaches the user: the web lists every file there
+ * under the reply, with a download button. A markdown link to one (`[stories](stories.pdf)`)
+ * resolved against the site and opened its home page, so the run is told to name files.
+ */
+export const SANDBOX_FILE_DELIVERY =
+  'Every file in the sandbox is listed under your reply with a download button, so to give the user a file, '
+  + 'save it in the sandbox and name it in your reply by its path (for example `stories.pdf`). Do not write a '
+  + 'markdown link to it: a sandbox path is not a web address. For a PDF, Word, Excel or PowerPoint document '
+  + 'the user asked for, you can instead write its source in your reply in a fenced block whose info string is '
+  + 'file:<name>.pdf (or .docx or .pptx, with Markdown inside; .xlsx with CSV inside): Cascade renders the real '
+  + 'document for download.';
+
 export const FILE_DELIVERY_GUIDANCE =
   'File delivery: you cannot write files to disk in this environment. ONLY when the user explicitly '
   + 'asks for a file, document or export (a report, a code file, a CSV, etc.), output its FULL contents '
@@ -2052,11 +2065,12 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const fileGuidance = !workspace && wantsFileDelivery(payload.prompt, skillSystemPrompt, conversationHistory)
     ? FILE_DELIVERY_GUIDANCE
     : undefined;
-  const sandboxPrefix = 'Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs.';
+  const sandboxPrefix = 'Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs. '
+    + SANDBOX_FILE_DELIVERY;
   const workspaceGuidance = !workspace ? undefined : payload.sandbox === 'linux'
     ? `You have a Linux virtual machine in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files under /home/sandbox in that VM. It is a small Alpine Linux with bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3 (standard library only: no numpy or Pillow). It cannot reach the user's computer and has no network, so nothing can be installed. Use it whenever running a command, a script, or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
     : payload.sandbox
-    ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, Pillow, matplotlib and scipy load when imported. It cannot reach the user's computer, and has no internet beyond installing Python packages. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs.`
+    ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, Pillow, matplotlib and scipy load when imported. It cannot reach the user's computer, and has no internet beyond installing Python packages. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
     : `You are working in a folder on the user's own computer ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no. Change or create only the files the request calls for.`;
   const systemGuidance = [fileGuidance, workspaceGuidance, skillSystemPrompt].filter(Boolean).join('\n\n');
   const runPrompt = buildRunPrompt(payload.prompt, systemGuidance, memories, documents);

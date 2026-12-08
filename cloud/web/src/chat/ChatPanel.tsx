@@ -7,6 +7,7 @@ import { flyDrop } from './motion.js';
 import Message from './Message.js';
 import Composer, { type WorkspacePicker } from './Composer.js';
 import WorkspaceRunCard from './WorkspaceRunCard.js';
+import { LocalFileContext, type OpenLocalFile } from '../components/localFileLinks.js';
 import type { WorkspaceRunView } from '../lib/workspaceRun.js';
 import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import type { ThinkingLevel } from '../lib/prefs.js';
@@ -29,6 +30,8 @@ interface Props {
   workspace?: WorkspacePicker;
   /** The run working in a folder on the user's computer, if this conversation has one. */
   workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null };
+  /** Saves a file a reply links to from this chat's sandbox; absent when there is none. */
+  openLocalFile?: OpenLocalFile;
   messages: ChatMessage[];
   busy: boolean;
   error: string | null;
@@ -124,7 +127,7 @@ interface Props {
 }
 
 export default function ChatPanel({
-  workspace, workspaceRun,
+  workspace, workspaceRun, openLocalFile,
   messages, busy, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
   onEditMessage, onDeleteMessage, onSelectSibling,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
@@ -239,202 +242,204 @@ export default function ChatPanel({
   const note = 'flex items-center gap-2 text-[12.5px] text-ink-300';
 
   return (
-    <div className="flex h-full min-h-0">
-      <div className={`relative flex min-w-0 flex-1 flex-col ${empty ? 'justify-center' : ''}`}>
-        {/* `relative`: the thread is the containing block for anything
-            absolutely placed in it (the receipts' screen-reader labels), so
-            its scrolling clips them rather than letting them stretch the page. */}
-        <div ref={threadRef} className={empty ? 'flex-none px-5 pb-[18px] pt-2.5' : 'relative min-h-0 flex-1 overflow-y-auto px-5 pb-7 pt-3'}>
-          {empty ? (
-            <motion.div
-              className="flex flex-col items-center gap-3.5 text-center"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4 }}
-            >
-              <CascadeMark size={40} animate={false} className="cz-draw-mark" />
-              <h1 className="m-0 font-serif text-[clamp(28px,4.2vw,38px)] font-normal tracking-[-0.015em] text-ink-50">
-                {greeting()}{userName ? `, ${userName}` : ''}
-              </h1>
-            </motion.div>
-          ) : (
-            <div className="mx-auto flex max-w-[720px] flex-col gap-[26px]">
-              <AnimatePresence initial={false}>
-                {messages.map((m) => (
-                  <motion.div
-                    key={m.id}
-                    layout="position"
-                    initial={m.role === 'user' ? { opacity: 0, y: 28, scale: 0.97 } : { opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={m.role === 'user' ? { type: 'spring', stiffness: 380, damping: 26 } : { duration: 0.25, ease: 'easeOut' }}
-                  >
-                    <Message
-                      message={m}
-                      busy={busy}
-                      whyRequest={whyRequest?.messageId === m.id ? whyRequest.seq : undefined}
-                      onRegenerate={m.role === 'assistant' && !m.streaming ? () => onRegenerate(m.id) : undefined}
-                      onEdit={m.role === 'user' ? (text) => onEditMessage(m.id, text) : undefined}
-                      onDelete={!m.streaming ? () => onDeleteMessage(m.id) : undefined}
-                      onSelectSibling={onSelectSibling}
-                      onOpenSpend={onOpenSpend}
-                    />
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-              {compactionNotice && (
-                <div className={note}><Layers size={14} className="shrink-0 text-ink-500" /><span>{compactionNotice}</span></div>
-              )}
-              {providerNotice && (
-                <div className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{providerNotice}</span></div>
-              )}
-              {browserRefusedNotice && (
-                <div role="status" className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{browserRefusedNotice}</span></div>
-              )}
-              {workspaceRun && (
-                <WorkspaceRunCard view={workspaceRun.view} awaitingConsent={workspaceRun.awaitingConsent} awaitingDeviceName={workspaceRun.awaitingDeviceName} {...(workspaceRun.sandboxFor ? { sandboxFor: workspaceRun.sandboxFor } : {})} />
-              )}
-              {knowledgeNotice && (
-                <div className={note}><Search size={14} className="shrink-0 text-ink-500" /><span>{knowledgeNotice}</span></div>
-              )}
-              {busy && (status || detailShown || latestReview) && (
-                <motion.div className="grid grid-cols-[3px_1fr] gap-4" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
-                  {/* The spine: the brand ramp flowing down beside live work. */}
-                  <div className="cascade-spine rounded-full" aria-hidden="true" />
-                  <div className="flex min-w-0 flex-col gap-2.5">
-                    {status && (
-                    <button
-                      type="button"
-                      onClick={() => !runDetail && activity.length > 0 && setActivityOpen((o) => !o)}
-                      disabled={runDetail || activity.length === 0}
-                      className={`group flex items-center gap-[9px] self-start text-[14px] text-ink-300 ${!runDetail && activity.length > 0 ? 'cursor-pointer hover:text-ink-50' : 'cursor-default'}`}
-                      aria-expanded={runDetail ? undefined : activityOpen}
+    <LocalFileContext.Provider value={openLocalFile ?? null}>
+      <div className="flex h-full min-h-0">
+        <div className={`relative flex min-w-0 flex-1 flex-col ${empty ? 'justify-center' : ''}`}>
+          {/* `relative`: the thread is the containing block for anything
+              absolutely placed in it (the receipts' screen-reader labels), so
+              its scrolling clips them rather than letting them stretch the page. */}
+          <div ref={threadRef} className={empty ? 'flex-none px-5 pb-[18px] pt-2.5' : 'relative min-h-0 flex-1 overflow-y-auto px-5 pb-7 pt-3'}>
+            {empty ? (
+              <motion.div
+                className="flex flex-col items-center gap-3.5 text-center"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4 }}
+              >
+                <CascadeMark size={40} animate={false} className="cz-draw-mark" />
+                <h1 className="m-0 font-serif text-[clamp(28px,4.2vw,38px)] font-normal tracking-[-0.015em] text-ink-50">
+                  {greeting()}{userName ? `, ${userName}` : ''}
+                </h1>
+              </motion.div>
+            ) : (
+              <div className="mx-auto flex max-w-[720px] flex-col gap-[26px]">
+                <AnimatePresence initial={false}>
+                  {messages.map((m) => (
+                    <motion.div
+                      key={m.id}
+                      layout="position"
+                      initial={m.role === 'user' ? { opacity: 0, y: 28, scale: 0.97 } : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={m.role === 'user' ? { type: 'spring', stiffness: 380, damping: 26 } : { duration: 0.25, ease: 'easeOut' }}
                     >
-                      <span ref={statusMarkRef} className="inline-flex"><CascadeMark size={18} lit={litTiers} /></span>
-                      <AnimatePresence mode="wait" initial={false}>
-                        <motion.span
-                          key={status}
-                          className="shimmer-text"
-                          initial={{ opacity: 0, y: 4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          transition={{ duration: 0.18 }}
-                        >
-                          {status}
-                        </motion.span>
-                      </AnimatePresence>
-                      {!runDetail && activity.length > 0 && (
-                        <ChevronDown size={13} className={`text-ink-500 transition-transform group-hover:text-ink-300 ${activityOpen ? 'rotate-180' : ''}`} />
+                      <Message
+                        message={m}
+                        busy={busy}
+                        whyRequest={whyRequest?.messageId === m.id ? whyRequest.seq : undefined}
+                        onRegenerate={m.role === 'assistant' && !m.streaming ? () => onRegenerate(m.id) : undefined}
+                        onEdit={m.role === 'user' ? (text) => onEditMessage(m.id, text) : undefined}
+                        onDelete={!m.streaming ? () => onDeleteMessage(m.id) : undefined}
+                        onSelectSibling={onSelectSibling}
+                        onOpenSpend={onOpenSpend}
+                      />
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+                {compactionNotice && (
+                  <div className={note}><Layers size={14} className="shrink-0 text-ink-500" /><span>{compactionNotice}</span></div>
+                )}
+                {providerNotice && (
+                  <div className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{providerNotice}</span></div>
+                )}
+                {browserRefusedNotice && (
+                  <div role="status" className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{browserRefusedNotice}</span></div>
+                )}
+                {workspaceRun && (
+                  <WorkspaceRunCard view={workspaceRun.view} awaitingConsent={workspaceRun.awaitingConsent} awaitingDeviceName={workspaceRun.awaitingDeviceName} {...(workspaceRun.sandboxFor ? { sandboxFor: workspaceRun.sandboxFor } : {})} />
+                )}
+                {knowledgeNotice && (
+                  <div className={note}><Search size={14} className="shrink-0 text-ink-500" /><span>{knowledgeNotice}</span></div>
+                )}
+                {busy && (status || detailShown || latestReview) && (
+                  <motion.div className="grid grid-cols-[3px_1fr] gap-4" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
+                    {/* The spine: the brand ramp flowing down beside live work. */}
+                    <div className="cascade-spine rounded-full" aria-hidden="true" />
+                    <div className="flex min-w-0 flex-col gap-2.5">
+                      {status && (
+                      <button
+                        type="button"
+                        onClick={() => !runDetail && activity.length > 0 && setActivityOpen((o) => !o)}
+                        disabled={runDetail || activity.length === 0}
+                        className={`group flex items-center gap-[9px] self-start text-[14px] text-ink-300 ${!runDetail && activity.length > 0 ? 'cursor-pointer hover:text-ink-50' : 'cursor-default'}`}
+                        aria-expanded={runDetail ? undefined : activityOpen}
+                      >
+                        <span ref={statusMarkRef} className="inline-flex"><CascadeMark size={18} lit={litTiers} /></span>
+                        <AnimatePresence mode="wait" initial={false}>
+                          <motion.span
+                            key={status}
+                            className="shimmer-text"
+                            initial={{ opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.18 }}
+                          >
+                            {status}
+                          </motion.span>
+                        </AnimatePresence>
+                        {!runDetail && activity.length > 0 && (
+                          <ChevronDown size={13} className={`text-ink-500 transition-transform group-hover:text-ink-300 ${activityOpen ? 'rotate-180' : ''}`} />
+                        )}
+                      </button>
                       )}
-                    </button>
-                    )}
-                    {runDetail && approval && <PlanNotice approval={approval} />}
-                    <AnimatePresence initial={false}>
-                      {(runDetail || activityOpen) && activity.length > 0 && <ActivityDrawer activity={activity} />}
-                    </AnimatePresence>
-                    {/* A rejected review is shown WITHOUT waiting for the tree to be
-                        opened: it explains why the run is repeating itself, which is
-                        the one thing a user watching a replan actually needs. */}
-                    <AnimatePresence initial={false}>
-                      {latestReview && <ReviewCard review={latestReview} />}
-                    </AnimatePresence>
-                  </div>
-                </motion.div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 flex-col gap-2.5 px-5 pb-4 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[720px]" style={empty ? { paddingBottom: '12vh' } : undefined}>
-          {error && (
-            <div className="flex items-center gap-2 rounded-xl bg-danger-500/[0.08] px-3 py-2 text-[13px] text-danger-300">
-              <AlertTriangle size={14} className="shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-          {/* The run is BLOCKED on these, so they sit right above the composer. */}
-          <div className="flex max-h-[48vh] flex-col gap-2 overflow-y-auto empty:hidden">
-            <ClarificationPrompt clarifications={clarifications} onAnswer={onAnswerClarification} />
-            <ToolApprovalPrompt
-              approvals={toolApprovals ?? []}
-              onDecide={(id, ok, always) => onDecideToolApproval?.(id, ok, always)}
-            />
+                      {runDetail && approval && <PlanNotice approval={approval} />}
+                      <AnimatePresence initial={false}>
+                        {(runDetail || activityOpen) && activity.length > 0 && <ActivityDrawer activity={activity} />}
+                      </AnimatePresence>
+                      {/* A rejected review is shown WITHOUT waiting for the tree to be
+                          opened: it explains why the run is repeating itself, which is
+                          the one thing a user watching a replan actually needs. */}
+                      <AnimatePresence initial={false}>
+                        {latestReview && <ReviewCard review={latestReview} />}
+                      </AnimatePresence>
+                    </div>
+                  </motion.div>
+                )}
+              </div>
+            )}
           </div>
-          {!paneOpen && browserActive && <div>{browserView}</div>}
-          {!hasProviders && (
-            <div className={note}>
-              <KeyRound size={14} className="shrink-0 text-ink-500" />
-              <span className="flex-1">Add a provider key before starting a chat.</span>
-              {onAddKey && <button type="button" onClick={onAddKey} className="cz-btn cz-btn-ghost cz-btn-sm">Add a key</button>}
-            </div>
-          )}
-          {localModel.stage === 'loading' && (
-            <div className={note} role="status">
-              <Layers size={14} className="shrink-0 text-ink-500" />
-              <span>
-                Loading on-device assist{typeof localModel.progress === 'number' && localModel.progress > 0 ? ` · ${Math.round(localModel.progress * 100)}%` : '…'} Your messages don't wait for it.
-              </span>
-            </div>
-          )}
-          {ctxFull && (
-            <div className={note}>
-              <AlertTriangle size={14} className="shrink-0 text-warning-500" />
-              <span>This chat is filling the model's window — start a new chat to keep replies sharp.</span>
-            </div>
-          )}
-          <Composer
-            skills={skills}
-            skillId={skillId}
-            onSkillChange={onSkillChange}
-            hasProviders={hasProviders}
-            thinkingUnavailable={thinkingUnavailable}
-            thinking={thinking}
-            onThinkingChange={onThinkingChange}
-            busy={busy}
-            onSend={onSend}
-            onStop={onStop}
-            routingMode={routingMode}
-            onRoutingModeChange={onRoutingModeChange}
-            forceTier={forceTier}
-            onForceTierChange={onForceTierChange}
-            webSearch={webSearch}
-            browserMode={browserMode}
-            onBrowserModeChange={onBrowserModeChange}
-            browserAvailable={browserAvailable}
-            browserOwnOnly={browserOwnOnly}
-            browserAllowance={browserAllowance ?? null}
-            onWebSearchChange={onWebSearchChange}
-            onManageSkills={onManageSkills}
-            onManageConnectors={onManageConnectors}
-            draftRequest={draftRequest}
-            workspace={workspace}
-          />
-          {empty && (
-            <div className="flex flex-wrap justify-center gap-2">
-              {suggestions.map((sg) => (
-                <button
-                  key={sg.label}
-                  type="button"
-                  className="cz-chip"
-                  onClick={() => {
-                    if (sg.browser) onBrowserModeChange(true);
-                    setDraftRequest({ text: sg.prompt, seq: Date.now() });
-                  }}
-                >
-                  {sg.icon} {sg.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
 
-      {paneOpen && (
-        <aside aria-label="Browser" className="z-[18] flex w-[min(480px,44%)] shrink-0 flex-col border-l border-elev/10 bg-side">
-          <div className="min-h-0 flex-1 overflow-y-auto p-[18px]">{browserView}</div>
-        </aside>
-      )}
-    </div>
+          <div className="flex shrink-0 flex-col gap-2.5 px-5 pb-4 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[720px]" style={empty ? { paddingBottom: '12vh' } : undefined}>
+            {error && (
+              <div className="flex items-center gap-2 rounded-xl bg-danger-500/[0.08] px-3 py-2 text-[13px] text-danger-300">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+            {/* The run is BLOCKED on these, so they sit right above the composer. */}
+            <div className="flex max-h-[48vh] flex-col gap-2 overflow-y-auto empty:hidden">
+              <ClarificationPrompt clarifications={clarifications} onAnswer={onAnswerClarification} />
+              <ToolApprovalPrompt
+                approvals={toolApprovals ?? []}
+                onDecide={(id, ok, always) => onDecideToolApproval?.(id, ok, always)}
+              />
+            </div>
+            {!paneOpen && browserActive && <div>{browserView}</div>}
+            {!hasProviders && (
+              <div className={note}>
+                <KeyRound size={14} className="shrink-0 text-ink-500" />
+                <span className="flex-1">Add a provider key before starting a chat.</span>
+                {onAddKey && <button type="button" onClick={onAddKey} className="cz-btn cz-btn-ghost cz-btn-sm">Add a key</button>}
+              </div>
+            )}
+            {localModel.stage === 'loading' && (
+              <div className={note} role="status">
+                <Layers size={14} className="shrink-0 text-ink-500" />
+                <span>
+                  Loading on-device assist{typeof localModel.progress === 'number' && localModel.progress > 0 ? ` · ${Math.round(localModel.progress * 100)}%` : '…'} Your messages don't wait for it.
+                </span>
+              </div>
+            )}
+            {ctxFull && (
+              <div className={note}>
+                <AlertTriangle size={14} className="shrink-0 text-warning-500" />
+                <span>This chat is filling the model's window — start a new chat to keep replies sharp.</span>
+              </div>
+            )}
+            <Composer
+              skills={skills}
+              skillId={skillId}
+              onSkillChange={onSkillChange}
+              hasProviders={hasProviders}
+              thinkingUnavailable={thinkingUnavailable}
+              thinking={thinking}
+              onThinkingChange={onThinkingChange}
+              busy={busy}
+              onSend={onSend}
+              onStop={onStop}
+              routingMode={routingMode}
+              onRoutingModeChange={onRoutingModeChange}
+              forceTier={forceTier}
+              onForceTierChange={onForceTierChange}
+              webSearch={webSearch}
+              browserMode={browserMode}
+              onBrowserModeChange={onBrowserModeChange}
+              browserAvailable={browserAvailable}
+              browserOwnOnly={browserOwnOnly}
+              browserAllowance={browserAllowance ?? null}
+              onWebSearchChange={onWebSearchChange}
+              onManageSkills={onManageSkills}
+              onManageConnectors={onManageConnectors}
+              draftRequest={draftRequest}
+              workspace={workspace}
+            />
+            {empty && (
+              <div className="flex flex-wrap justify-center gap-2">
+                {suggestions.map((sg) => (
+                  <button
+                    key={sg.label}
+                    type="button"
+                    className="cz-chip"
+                    onClick={() => {
+                      if (sg.browser) onBrowserModeChange(true);
+                      setDraftRequest({ text: sg.prompt, seq: Date.now() });
+                    }}
+                  >
+                    {sg.icon} {sg.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {paneOpen && (
+          <aside aria-label="Browser" className="z-[18] flex w-[min(480px,44%)] shrink-0 flex-col border-l border-elev/10 bg-side">
+            <div className="min-h-0 flex-1 overflow-y-auto p-[18px]">{browserView}</div>
+          </aside>
+        )}
+      </div>
+    </LocalFileContext.Provider>
   );
 }
 

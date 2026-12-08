@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import Markdown from './Markdown.js';
+import { LocalFileContext } from './localFileLinks.js';
 
 // The real normaliser, recording each text a render normalises — how often
 // the component re-parses a streamed answer.
@@ -159,5 +160,39 @@ describe('Markdown', () => {
     const { container } = render(<Markdown>{'<img src=x onerror="alert(1)"> hello'}</Markdown>);
     // The <img> must not become a real element — it stays inert text.
     expect(container.querySelector('img')).not.toBeInTheDocument();
+  });
+
+  describe('a link to a file in the run\'s workspace', () => {
+    // A sandbox run wrote [Download the stories PDF](stories.pdf): as a link it opened the
+    // site's home page. It must fetch the file from the chat's sandbox, never navigate.
+    it('is a button that saves the file from the chat\'s sandbox', async () => {
+      const open = vi.fn(async () => true);
+      const { getByRole, container } = render(
+        <LocalFileContext.Provider value={open}><Markdown>{'[Download the stories PDF](stories.pdf)'}</Markdown></LocalFileContext.Provider>,
+      );
+      expect(container.querySelector('a')).toBeNull();
+      fireEvent.click(getByRole('button', { name: /Download the stories PDF/ }));
+      await waitFor(() => expect(open).toHaveBeenCalledWith('stories.pdf'));
+    });
+
+    it('says so when the sandbox no longer has it', async () => {
+      const open = vi.fn(async () => false);
+      const { getByRole, findByRole } = render(
+        <LocalFileContext.Provider value={open}><Markdown>{'[View agents.md](agents.md)'}</Markdown></LocalFileContext.Provider>,
+      );
+      fireEvent.click(getByRole('button', { name: /View agents.md/ }));
+      expect((await findByRole('status')).textContent).toMatch(/agents\.md is not in this chat's sandbox/);
+    });
+
+    it('is plain text where no sandbox can answer, not a link to the site', () => {
+      const { container, getByText } = render(<Markdown>{'[the stories](stories.pdf)'}</Markdown>);
+      expect(container.querySelector('a')).toBeNull();
+      expect(getByText('the stories').tagName).toBe('SPAN');
+    });
+
+    it('leaves web links and site paths as links', () => {
+      const { container } = render(<Markdown>{'[site](https://example.com) and [file](/api/files/abc)'}</Markdown>);
+      expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://example.com', '/api/files/abc']);
+    });
   });
 });
