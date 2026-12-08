@@ -7,7 +7,7 @@ import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeConfig, GenerateResult, T1ToT2Assignment, T2Result } from '../../types.js';
 import { ACCEPTANCE_DIR, acceptanceChecksPrompt, acceptanceDirFor, acceptanceStatus, parseAcceptanceChecks, withAcceptanceChecks } from './acceptance-checks.js';
-import { T3Worker } from './t3-worker.js';
+import { T3Worker, shouldRequireArtifact } from './t3-worker.js';
 
 const CHECKS = { path: `${ACCEPTANCE_DIR}/test_acceptance.py`, command: `python3 -m pytest -q ${ACCEPTANCE_DIR}/test_acceptance.py`, content: 'def test_future_date_refused():\n    assert True\n' };
 const section = (id: string, deps: string[] = []): T1ToT2Assignment => ({
@@ -216,6 +216,25 @@ describe('a worker\'s command runs', () => {
     expect(w.buildResult('COMPLETED', 'out', { checksRun: [], passed: [], failed: [] }, [], 0).commandRuns).toEqual([
       { command: 'pytest -q', ok: true }, { command: 'pytest -q', ok: false }, { command: 'pytest -q', ok: false },
     ]);
+  });
+});
+
+describe('the run step is not a file to make', () => {
+  it('requires no file of the worker that runs the tests, though its text names the test file', () => {
+    const run = withAcceptanceChecks({ sections: [section('a')] }, CHECKS).sections[1]!.t3Subtasks[0]!;
+    expect(run.producesFiles).toBe(false);
+    expect(shouldRequireArtifact(run, ['file_write', 'shell'])).toBe(false);
+    // Without the flag, the same text would demand the file.
+    expect(shouldRequireArtifact({ ...run, producesFiles: undefined }, ['file_write', 'shell'])).toBe(true);
+  });
+
+  it('reads a dot-folder path whole, dot included', () => {
+    const w = new T3Worker({ getModelForTier: () => undefined } as unknown as CascadeRouter, {} as ToolRegistry, 't2') as unknown as {
+      extractArtifactPaths: (a: { description: string; expectedOutput: string; files?: string[] }) => string[];
+    };
+    expect(w.extractArtifactPaths({ description: 'Write .github/settings.json and .cascade/acceptance/r/test_a.py', expectedOutput: 'done' }))
+      .toEqual(['.github/settings.json', '.cascade/acceptance/r/test_a.py']);
+    expect(w.extractArtifactPaths({ description: 'Create src/app.py', expectedOutput: 'report.md' })).toEqual(['src/app.py', 'report.md']);
   });
 });
 

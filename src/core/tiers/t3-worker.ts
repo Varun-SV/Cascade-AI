@@ -316,8 +316,12 @@ export function canProduceNonDiskDeliverables(toolNames: readonly string[]): boo
  * generate_document, a subtask naming `deck.pptx` could only ever have been
  * satisfied by writing text into a file Office refuses to open.
  */
+// Starts where the path starts, not at the first word character: \b could not
+// begin a match at a dot, so ".cascade/acceptance/test.py" was read as
+// "cascade/acceptance/test.py" and a worker created that copy (a dot-folder
+// path, like .github/... or .eslintrc.json, always lost its dot).
 const ARTIFACT_FILE_RE =
-  /\b[\w./-]+\.(pdf|md|html|txt|json|csv|py|js|ts|tsx|jsx|docx?|pptx?|xlsx?|png|jpg|jpeg|svg|gif)\b/i;
+  /(?<![\w./-])[\w./-]+\.(pdf|md|html|txt|json|csv|py|js|ts|tsx|jsx|docx?|pptx?|xlsx?|png|jpg|jpeg|svg|gif)\b/i;
 
 /**
  * Products whose names read as file names ("Node.js", "Vue.js"). In prose they
@@ -350,10 +354,13 @@ export function isProductName(match: string): boolean {
  * deliverable, so we don't demand a file it has no way to write.
  */
 export function shouldRequireArtifact(
-  assignment: { files?: string[]; description?: string; expectedOutput?: string } | undefined,
+  assignment: { files?: string[]; description?: string; expectedOutput?: string; producesFiles?: boolean } | undefined,
   toolNames: string[],
 ): boolean {
   if (!toolNames.some((n) => ARTIFACT_TOOLS.has(n))) return false;
+  // Said outright: a subtask that only runs or checks something makes no file,
+  // whatever paths its instructions name (acceptance-checks.ts).
+  if (assignment?.producesFiles === false) return false;
   // An explicit spec slice is authoritative — no regex guessing needed.
   if (assignment?.files?.length) return true;
   const haystack = `${assignment?.description ?? ''}\n${assignment?.expectedOutput ?? ''}`;
@@ -2111,6 +2118,7 @@ export class T3Worker extends BaseTier {
     // with them, it made deliverables of every file name the prose mentions:
     // "stores items in todo.json" (made when the app runs, not by the worker)
     // stalled a finished subtask, and "Node.js" was demanded as a file.
+    if (assignment.producesFiles === false) return [];
     const declared = (assignment.files ?? []).map((f) => f.trim()).filter((f) => f.includes('.'));
     if (declared.length) return [...new Set(declared)];
     const haystack = `${assignment.description}

@@ -533,6 +533,8 @@ export interface T3SubtaskSpec {
   files?: string[];
   /** Objectively verifiable acceptance checks for the subtask's output. */
   acceptance?: string[];
+  /** False for a subtask that makes no file (it runs or checks something): no file is required of it, whatever paths its text names. */
+  producesFiles?: boolean;
   /** The ONLY background the worker needs — workers see nothing else, so the
    * planner must make it self-sufficient (keeps worker context minimal). */
   contextBrief?: string;
@@ -552,6 +554,7 @@ export interface T2ToT3Assignment {
   /** Spec slice fields — see T3SubtaskSpec. */
   files?: string[];
   acceptance?: string[];
+  producesFiles?: boolean;
   contextBrief?: string;
   /**
    * The user's request this run is doing, whole. Shown to the manager or

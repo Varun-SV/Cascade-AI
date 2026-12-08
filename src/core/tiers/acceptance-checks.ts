@@ -126,6 +126,9 @@ If a test fails, fix the code it tests (never the test) and run them again, unti
       expectedOutput: 'The last test run\'s summary (for example "25 passed"), and for any test still failing, its name and why',
       constraints: ['Never edit, skip or delete the acceptance tests.'],
       acceptance: [`${checks.command} passes`],
+      // It runs the tests; the file it names is there already. A worker that
+      // read it as a deliverable made a copy of the tests instead.
+      producesFiles: false,
       peerT3Ids: [],
       dependsOn: [],
     }],
