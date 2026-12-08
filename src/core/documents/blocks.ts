@@ -32,14 +32,37 @@ export function fileExt(name: string): string {
 /**
  * Parse CSV/TSV into rows of cells. Handles quoted fields, escaped quotes (""),
  * and embedded newlines/commas inside quotes. Delimiter is auto-detected from the
- * extension (tsv → tab) or inferred from the first line. Bounded for safety.
+ * extension (tsv → tab) or inferred from the first line. Bounded for safety:
+ * at most `maxRows` rows are kept (a preview's guard against a pathological
+ * file). Blank lines are dropped and do not count toward it.
  */
-export function parseDelimited(text: string, name = ''): string[][] {
+export function parseDelimited(text: string, name = '', maxRows = 5000): string[][] {
+  return parseDelimitedRows(text, name, maxRows).rows;
+}
+
+/**
+ * parseDelimited, saying whether rows past `maxRows` were left out. An export
+ * that must keep every row refuses when `truncated` is set rather than
+ * succeed with part of the file.
+ *
+ * The cap counts the rows kept, after the blank-row rule: counting raw lines
+ * let a run of blank lines use it up, and the filtered result then came in
+ * under the limit with a later record silently gone.
+ */
+export function parseDelimitedRows(text: string, name = '', maxRows = 5000): { rows: string[][]; truncated: boolean } {
   const delim = fileExt(name) === 'tsv' || (text.indexOf('\t') !== -1 && text.indexOf(',') === -1) ? '\t' : ',';
   const rows: string[][] = [];
+  let truncated = false;
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  /** Keeps a non-blank row; false once a row past the cap had to be left out. */
+  const keep = (r: string[]): boolean => {
+    if (r.length <= 1 && (r[0] ?? '') === '') return true;
+    if (rows.length >= maxRows) { truncated = true; return false; }
+    rows.push(r);
+    return true;
+  };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quoted) {
@@ -51,16 +74,18 @@ export function parseDelimited(text: string, name = ''): string[][] {
     } else if (ch === delim) {
       row.push(cell); cell = '';
     } else if (ch === '\n') {
-      row.push(cell); rows.push(row); row = []; cell = '';
+      row.push(cell);
+      const more = keep(row);
+      row = []; cell = '';
+      if (!more) return { rows, truncated };
     } else if (ch === '\r') {
       // swallow — handled by the \n
     } else {
       cell += ch;
     }
-    if (rows.length > 5000) break; // guard against a pathological file
   }
-  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter((r) => r.length > 1 || (r[0] ?? '') !== '');
+  if (cell !== '' || row.length) { row.push(cell); keep(row); }
+  return { rows, truncated };
 }
 
 // ── Charts ───────────────────────────────────────────────────────

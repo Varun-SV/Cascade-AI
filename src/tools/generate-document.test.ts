@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import * as XLSX from 'xlsx';
+import { readXlsx } from '../core/documents/xlsx-read.test-support.js';
 import { GenerateDocumentTool, buildDocumentTools } from './generate-document.js';
 
 const OPTS = {} as never;
@@ -51,7 +51,7 @@ describe('generate_document — writes REAL Office binaries', () => {
     await tool().execute({ path: 'out/data.xlsx', content: 'name,score\nAda,99\n' }, OPTS);
     expect(await zipSignature('out/data.xlsx')).toBe('PK\x03\x04');
 
-    const wb = XLSX.read(await fs.readFile(path.join(workspace, 'out/data.xlsx')));
+    const wb = await readXlsx(await fs.readFile(path.join(workspace, 'out/data.xlsx')));
     expect(wb.Sheets[wb.SheetNames[0]!]!['A2']?.v).toBe('Ada');
   }, 30_000);
 
@@ -236,7 +236,7 @@ describe('generate_document — charts', () => {
 
   it('puts chart data on its own Excel worksheet as numbers', async () => {
     await tool().execute({ path: 'book.xlsx', content: `region,total\nEMEA,5\n${CHART.slice(CHART.indexOf('```'))}` }, OPTS);
-    const wb = XLSX.read(await fs.readFile(path.join(workspace, 'book.xlsx')));
+    const wb = await readXlsx(await fs.readFile(path.join(workspace, 'book.xlsx')));
     expect(wb.SheetNames).toContain('Quarterly revenue');
     expect(wb.Sheets['Quarterly revenue']!['B2']?.v).toBe(120);
   }, 30_000);

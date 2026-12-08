@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import * as XLSX from 'xlsx';
+import { readXlsx } from './xlsx-read.test-support.js';
 import {
   chartKind,
   chartToTableRows,
@@ -162,7 +162,7 @@ describe('documents — real Office binaries', () => {
     const bytes = await renderXlsx('name,score\nAda,99\nGrace,97');
     expect(isZip(bytes)).toBe(true);
 
-    const wb = XLSX.read(bytes, { type: 'array' });
+    const wb = await readXlsx(bytes);
     const ws = wb.Sheets[wb.SheetNames[0]!]!;
     expect(ws['A1']?.v).toBe('name');
     // The CSV body is written VERBATIM — deliberately not type-coerced. Guessing
@@ -218,7 +218,7 @@ describe('documents — charts in the rendered binaries', () => {
 
   it('lands chart data in Excel as real numeric rows on its own sheet', async () => {
     const bytes = await renderXlsx('region,total\nEMEA,5\n' + CHART_MD.slice(CHART_MD.indexOf('```')));
-    const wb = XLSX.read(bytes, { type: 'array' });
+    const wb = await readXlsx(bytes);
     expect(wb.SheetNames).toContain('Quarterly revenue');
     const ws = wb.Sheets['Quarterly revenue']!;
     expect(ws['A1']?.v).toBe('Quarter');

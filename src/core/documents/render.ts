@@ -19,6 +19,7 @@
 //  Output is always a `Uint8Array`, so a caller can wrap it in a Blob or hand it
 //  to `fs.writeFile` without this module knowing which world it is in.
 
+import { MAX_ROWS as XLSX_MAX_ROWS, XlsxLimitError, type XlsxSheet, writeXlsx } from './xlsx.js';
 import {
   type Block,
   type ChartSpec,
@@ -31,7 +32,7 @@ import {
   inlineRuns,
   matchImageLine,
   parseBlocks,
-  parseDelimited,
+  parseDelimitedRows,
   sniffImage,
   splitSlides,
   stripInline,
@@ -86,44 +87,48 @@ async function loadImage(ref: ImageRef, load?: ImageByteLoader): Promise<LoadedI
   }
 }
 
-// ── Excel (SheetJS) ──────────────────────────────────────────────
+// ── Excel ────────────────────────────────────────────────────────
 
 /**
- * CSV → a real `.xlsx` workbook.
+ * CSV → a real `.xlsx` workbook (xlsx.ts writes it).
  *
- * SheetJS's community build can WRITE cells but not chart objects — charts are
- * not part of the open-source writer's feature set at any version we can
- * depend on. So a `chart:` block in a spreadsheet source does not become an
- * Excel chart; its data lands on its own worksheet as ordinary rows, which the
- * user can select and chart in one click. Dropping it would be the one
- * genuinely bad option.
+ * The CSV body is written verbatim, as text: guessing types over a person's
+ * CSV corrupts "007", "1-2" and phone numbers with a leading plus. A `chart:`
+ * block in a spreadsheet source does not become an Excel chart; its data lands
+ * on its own worksheet as rows, with real numbers, which the user can select
+ * and chart in one click. Dropping it would be the one genuinely bad option.
  */
 export async function renderXlsx(source: string, opts: RenderOptions = {}): Promise<Uint8Array> {
-  const XLSX = await import('xlsx');
   const { charts, rest } = extractCharts(source);
   const name = opts.name ?? '';
-  const rows = parseDelimited(rest, name.toLowerCase().endsWith('.tsv') ? 'x.tsv' : 'x.csv');
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows.length ? rows : [['']]), 'Sheet1');
+  // Every row up to Excel's limit, and a refusal past it: the parser's preview
+  // guard used to drop rows past 5,000 unseen, and the export reported success.
+  const { rows, truncated } = parseDelimitedRows(rest, name.toLowerCase().endsWith('.tsv') ? 'x.tsv' : 'x.csv', XLSX_MAX_ROWS);
+  if (truncated) {
+    throw new XlsxLimitError(`The data has more than ${XLSX_MAX_ROWS.toLocaleString('en-US')} rows; an Excel sheet holds at most that many. Split the data, or export it as CSV.`);
+  }
+  const sheets: XlsxSheet[] = [{ name: 'Sheet1', rows }];
 
-  const used = new Set(['Sheet1']);
+  const used = new Set(['sheet1']);
   charts.forEach((spec, i) => {
     // Excel sheet names cap at 31 chars and reject : \ / ? * [ ].
     const base = (spec.title || `Chart ${i + 1}`).replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 28) || `Chart ${i + 1}`;
     let sheetName = base;
     let n = 2;
-    while (used.has(sheetName)) sheetName = `${base} ${n++}`.slice(0, 31);
-    used.add(sheetName);
-    // Numbers as numbers, not strings — the point of the fallback is that the
+    while (used.has(sheetName.toLowerCase())) sheetName = `${base} ${n++}`.slice(0, 31);
+    used.add(sheetName.toLowerCase());
+    // Numbers as numbers, not strings: the point of the fallback is that the
     // user can chart these rows themselves.
-    const aoa: Array<Array<string | number>> = [
-      [spec.categoryName, ...spec.series.map((s) => s.name)],
-      ...spec.categories.map((cat, r) => [cat, ...spec.series.map((s) => s.values[r] ?? 0)]),
-    ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), sheetName);
+    sheets.push({
+      name: sheetName,
+      rows: [
+        [spec.categoryName, ...spec.series.map((s) => s.name)],
+        ...spec.categories.map((cat, r) => [cat, ...spec.series.map((s) => s.values[r] ?? 0)]),
+      ],
+    });
   });
 
-  return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer);
+  return writeXlsx(sheets);
 }
 
 // ── Word (docx) ──────────────────────────────────────────────────
