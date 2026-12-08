@@ -14,6 +14,11 @@ describe('imageUrlsIn', () => {
       .toEqual(['https://x.example/a/photo.webp']);
     expect(imageUrlsIn('see (https://cdn.example/i.JPG?w=2)')).toEqual(['https://cdn.example/i.JPG?w=2']);
     expect(imageUrlsIn('no images here: https://example.com/')).toEqual([]);
+    expect(imageUrlsIn('look: https://x.example/a.png?!?!.')).toEqual(['https://x.example/a.png']);
+    // A long run of punctuation inside a link takes no time.
+    const t0 = Date.now();
+    imageUrlsIn(`https://x.example/${'!'.repeat(50_000)}a.png`);
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 });
 

@@ -60,7 +60,7 @@ export function imageUrlsIn(message: string, max = MAX_ATTACHED_IMAGES): string[
   const found = message.match(/https?:\/\/[^\s<>"'`)\]]+/gi) ?? [];
   const out: string[] = [];
   for (const raw of found) {
-    const url = raw.replace(/[.,;:!?]+$/, '');
+    const url = trimTrailingPunctuation(raw);
     let parsed: URL;
     try { parsed = new URL(url); } catch { continue; }
     if (!/\.(png|jpe?g|gif|webp|avif)$/i.test(parsed.pathname)) continue;
@@ -68,6 +68,17 @@ export function imageUrlsIn(message: string, max = MAX_ATTACHED_IMAGES): string[
     if (out.length >= max) break;
   }
   return out;
+}
+
+/**
+ * A link with the sentence's closing punctuation taken off. A loop, not
+ * /[.,;:!?]+$/: that pattern backtracks over every run of those characters
+ * not at the end, slow on a long message of "!!!!…".
+ */
+function trimTrailingPunctuation(text: string): string {
+  let end = text.length;
+  while (end > 0 && '.,;:!?'.includes(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
 }
 
 /** This run's folder for its images: its id, kept to safe characters. */
