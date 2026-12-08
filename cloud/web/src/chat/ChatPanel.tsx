@@ -8,6 +8,7 @@ import Message from './Message.js';
 import Composer, { type WorkspacePicker } from './Composer.js';
 import WorkspaceRunCard from './WorkspaceRunCard.js';
 import type { WorkspaceRunView } from '../lib/workspaceRun.js';
+import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import type { ThinkingLevel } from '../lib/prefs.js';
 import PlanNotice from './PlanNotice.js';
 import ActivityDrawer from './ActivityDrawer.js';
@@ -27,7 +28,7 @@ interface Props {
   /** The environment picker in the composer; absent when the server has no workspace relay. */
   workspace?: WorkspacePicker;
   /** The run working in a folder on the user's computer, if this conversation has one. */
-  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string };
+  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string) => Pick<BrowserSandbox, 'files' | 'read'> | null };
   messages: ChatMessage[];
   busy: boolean;
   error: string | null;
@@ -291,7 +292,7 @@ export default function ChatPanel({
                 <div role="status" className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{browserRefusedNotice}</span></div>
               )}
               {workspaceRun && (
-                <WorkspaceRunCard view={workspaceRun.view} awaitingConsent={workspaceRun.awaitingConsent} awaitingDeviceName={workspaceRun.awaitingDeviceName} />
+                <WorkspaceRunCard view={workspaceRun.view} awaitingConsent={workspaceRun.awaitingConsent} awaitingDeviceName={workspaceRun.awaitingDeviceName} {...(workspaceRun.sandboxFor ? { sandboxFor: workspaceRun.sandboxFor } : {})} />
               )}
               {knowledgeNotice && (
                 <div className={note}><Search size={14} className="shrink-0 text-ink-500" /><span>{knowledgeNotice}</span></div>

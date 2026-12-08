@@ -20,14 +20,17 @@ vi.mock('../lib/api.js', () => ({
 import { useChatSession } from './useChatSession.js';
 
 function fakeSocket() {
-  const sent: Array<{ event: string; payload: Record<string, unknown> }> = [];
+  const sent: Array<{ event: string; payload: Record<string, unknown>; ack?: (r: unknown) => void }> = [];
   return {
     sent,
     socket: {
       connected: true,
       on() { return this; },
       off() { return this; },
-      emit(event: string, payload?: unknown) { sent.push({ event, payload: (payload ?? {}) as Record<string, unknown> }); return this; },
+      emit(event: string, payload?: unknown, ack?: (r: unknown) => void) {
+        sent.push({ event, payload: (payload ?? {}) as Record<string, unknown>, ...(ack ? { ack } : {}) });
+        return this;
+      },
     } as unknown as Socket,
   };
 }
@@ -45,5 +48,21 @@ describe('the desktop a run works on', () => {
     await act(async () => { answer('Complex'); });
     await waitFor(() => expect(fake.sent.some((e) => e.event === 'chat:run')).toBe(true));
     expect(fake.sent.find((e) => e.event === 'chat:run')?.payload['workspaceDeviceId']).toBe('desk-a');
+  });
+});
+
+describe('a first turn, once it is named', () => {
+  it('reports the run that started it, so what it opened (a sandbox) follows that run, not the chat on screen', async () => {
+    const fake = fakeSocket();
+    const named = vi.fn();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, undefined, true, () => undefined, named));
+    act(() => { view.result.current.send({ prompt: 'hi' }); });
+    await act(async () => { answer(null); });
+    await waitFor(() => expect(fake.sent.some((e) => e.event === 'chat:run')).toBe(true));
+    const run = fake.sent.find((e) => e.event === 'chat:run')!;
+    const runId = run.payload['runId'];
+    expect(typeof runId).toBe('string');
+    await act(async () => { run.ack?.({ conversationId: 'conv-new', output: 'hello' }); });
+    expect(named).toHaveBeenCalledWith('conv-new', undefined, runId);
   });
 });

@@ -470,7 +470,7 @@ export function useChatSession(
    * desktop that run was sent to work on (captured when it was sent). Called once per such
    * run, from this pane's own adoption of the id, never from navigation.
    */
-  onFirstTurnConversation?: (conversationId: string, workspaceDeviceId: string | undefined) => void,
+  onFirstTurnConversation?: (conversationId: string, workspaceDeviceId: string | undefined, runId: string) => void,
 ) {
   const workspaceDeviceGetterRef = useRef(getWorkspaceDeviceId);
   workspaceDeviceGetterRef.current = getWorkspaceDeviceId;
@@ -482,7 +482,7 @@ export function useChatSession(
     const run = firstTurnRunRef.current;
     if (!run || (typeof runId === 'string' && runId && runId !== run.runId)) return;
     firstTurnRunRef.current = null;
-    firstTurnCallbackRef.current?.(convo, run.workspaceDeviceId);
+    firstTurnCallbackRef.current?.(convo, run.workspaceDeviceId, run.runId);
   };
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
   const [messages, setMessages] = useState<ChatMessage[]>([]);

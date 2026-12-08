@@ -14,25 +14,39 @@ export interface SandboxSocket {
   emit(event: string, msg: unknown): unknown;
 }
 
-interface OpenMsg { key: string; runtime: SandboxRuntime }
+interface OpenMsg { key: string; runtime: SandboxRuntime; chat?: unknown; runId?: unknown }
 interface FrameMsg { key: string; frame: string }
 
 const KEY = /^[A-Za-z0-9_:-]{1,80}$/;
 
 export function attachSandboxBridge(
   socket: SandboxSocket,
-  sandboxFor: (runtime: SandboxRuntime) => BrowserSandbox | null,
-  hooks: { onError?: (key: string, message: string) => void } = {},
+  /**
+   * The sandbox for a run: of the chat the server names, else of the run itself (a new chat
+   * has no id yet; the server stamps the client's run id on every event). Never the chat on screen.
+   */
+  sandboxFor: (runtime: SandboxRuntime, owner: { chat?: string; run?: string }) => BrowserSandbox | null,
+  hooks: {
+    onError?: (key: string, message: string) => void;
+    /** Keep a sandbox from being closed while a run uses it (tab.ts holdSandbox); returns its release. */
+    hold?: (sandbox: BrowserSandbox) => () => void;
+  } = {},
 ): () => void {
   const open = new Map<string, BrowserSandbox>();
+  const releases = new Map<string, () => void>();
+  const release = (key: string) => { releases.get(key)?.(); releases.delete(key); };
   const send = (key: string, frame: Record<string, unknown>) => socket.emit('sandbox:frame', { key, frame: JSON.stringify({ v: 1, ...frame }) });
 
   const onOpen = (raw: unknown) => {
     const msg = raw as OpenMsg;
     if (!msg || typeof msg.key !== 'string' || !KEY.test(msg.key)) return;
-    const sandbox = sandboxFor(msg.runtime);
+    const name = (v: unknown) => (typeof v === 'string' && v.length > 0 && v.length <= 200 ? v : undefined);
+    const chat = name(msg.chat);
+    const run = name(msg.runId);
+    const sandbox = sandboxFor(msg.runtime, { ...(chat ? { chat } : {}), ...(run ? { run } : {}) });
     if (!sandbox) { hooks.onError?.(msg.key, `This browser cannot run a ${msg.runtime} sandbox.`); return; }
     open.set(msg.key, sandbox);
+    if (hooks.hold) { release(msg.key); releases.set(msg.key, hooks.hold(sandbox)); }
     void sandbox.boot().then(
       () => { if (open.has(msg.key)) send(msg.key, { t: 'ready', tools: sandbox.tools, label: sandbox.label }); },
       // No ready frame: the server's wait for one ends the run's start with its reason.
@@ -61,16 +75,22 @@ export function attachSandboxBridge(
 
   const onClose = (raw: unknown) => {
     const key = (raw as { key?: string })?.key;
-    if (typeof key === 'string') open.delete(key);
+    if (typeof key === 'string') { open.delete(key); release(key); }
   };
+
+  // The server ends every run's sandbox when this connection drops (browser-sandbox.ts),
+  // so no run is using them any more.
+  const onDisconnect = () => { open.clear(); for (const key of [...releases.keys()]) release(key); };
 
   socket.on('sandbox:open', onOpen);
   socket.on('sandbox:frame', onFrame);
   socket.on('sandbox:close', onClose);
+  socket.on('disconnect', onDisconnect);
   return () => {
     socket.off('sandbox:open', onOpen);
     socket.off('sandbox:frame', onFrame);
     socket.off('sandbox:close', onClose);
-    open.clear();
+    socket.off('disconnect', onDisconnect);
+    onDisconnect();
   };
 }

@@ -58,6 +58,13 @@ describe('a run\'s sandbox in the browser tab', () => {
     expect(t.emitted.at(-1)).toMatchObject({ event: 'sandbox:close' });
   });
 
+  it('names the chat in the open, when the run has one, so the tab keeps a sandbox per chat', async () => {
+    const t = tab();
+    const ws = await openSandboxForRun(t.transport, 'python', { chat: 'conv-a' });
+    expect(t.emitted[0]).toEqual({ event: 'sandbox:open', payload: { key: expect.stringMatching(/^sb:/), runtime: 'python', chat: 'conv-a' } });
+    ws.release('done');
+  });
+
   it('reads only its own run\'s frames: another key is ignored', async () => {
     const t = tab();
     const ws = await openSandboxForRun(t.transport, 'python');
