@@ -43,10 +43,10 @@ def _path(p):
     return p if os.path.isabs(p) else os.path.normpath(os.path.join(HOME, p))
 
 
-def _run(argv, stdin=""):
+def _run(argv, stdin="", cwd=None):
     started = time.monotonic()
     try:
-        r = subprocess.run(argv, cwd=HOME, env=ENV, input=stdin, capture_output=True, text=True,
+        r = subprocess.run(argv, cwd=cwd or HOME, env=ENV, input=stdin, capture_output=True, text=True,
                            errors="replace", timeout=CALL_LIMIT_S)
         return r.stdout, r.stderr, r.returncode, time.monotonic() - started
     except subprocess.TimeoutExpired as e:
@@ -56,7 +56,8 @@ def _run(argv, stdin=""):
 
 
 def tool_shell(inp):
-    out, err, code, _ = _run(["bash", "-c", str(inp.get("command", ""))])
+    cwd = _path(inp["cwd"]) if inp.get("cwd") else None
+    out, err, code, _ = _run(["bash", "-c", str(inp.get("command", ""))], cwd=cwd)
     text = out + err
     return _clip(text if code == 0 else f"Exit {code}:\n{text}")
 
