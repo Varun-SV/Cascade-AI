@@ -48,6 +48,7 @@ describe('impliedRequirementsPrompt', () => {
     expect(p).toContain('<request>\nWrite a poem about autumn\n</request>');
     expect(p).toMatch(/return an empty list/);
     expect(p).toMatch(/Add no features/);
+    expect(p).toMatch(/nothing that narrows what it asks for/);
   });
 });
 

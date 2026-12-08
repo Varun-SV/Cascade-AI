@@ -32,7 +32,7 @@ List the requirements a careful senior professional would follow for this reques
 Rules:
 - Each one is a single concrete, checkable sentence (for example "An expense dated in the future is refused").
 - Only what this request implies. Add no features, change none of its stated names or formats, and leave out anything the request already says.
-- Nothing that contradicts the request.
+- Nothing that contradicts the request, and nothing that narrows what it asks for: if the person needs to see, get or do something (a report over everyone, an export of all records), no rule may limit who can or how much. Say where each rule applies rather than stating it for everything.
 - At most ${MAX_IMPLIED_REQUIREMENTS}, most important first.
 - If the request is a question, a piece of writing, research, or anything where no such rules apply, return an empty list.
 ${seedRules(request)}

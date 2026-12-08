@@ -27,7 +27,7 @@ const CHECKLISTS: ReadonlyArray<{ kind: string; words: RegExp; rules: readonly s
       'Nobody approves or signs off their own item',
       'Someone without the right role or relationship is refused, and nothing changes',
       'An item that is already decided cannot be decided again',
-      'People see only what they are allowed to see: their own items, and those of the people they manage',
+      'People browsing items see only their own and those of the people they manage; a report or view the request asks for keeps the scope the request gives it',
     ],
   },
   {
