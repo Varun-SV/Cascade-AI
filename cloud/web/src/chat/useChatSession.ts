@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { environmentForRun } from '../lib/workspaceRun.js';
 import type { Socket } from 'socket.io-client';
 import type { ProviderConfig, WhyReport } from '../lib/types.js';
 import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback } from '../lib/api.js';
@@ -2794,8 +2795,10 @@ export function useChatSession(
       const thisRunId = crypto.randomUUID();
       // Read now, with the prompt: the classifier below can answer a turn later, after
       // the user has switched to a chat that works somewhere else.
-      const workspaceDeviceId = workspaceDeviceGetterRef.current?.() || undefined;
-      firstTurnRunRef.current = awaitingFirstTurnRef.current ? { runId: thisRunId, workspaceDeviceId } : null;
+      // The conversation's environment as chosen: a computer's id, or a sandbox in this tab.
+      const environment = workspaceDeviceGetterRef.current?.() || undefined;
+      const { workspaceDeviceId, sandbox } = environmentForRun(environment);
+      firstTurnRunRef.current = awaitingFirstTurnRef.current ? { runId: thisRunId, workspaceDeviceId: environment } : null;
       // `transcriptBeforeSend` is captured above, before any optimistic change,
       // and is exactly what the frame-size refusal already restores.
       pendingSendRef.current = {
@@ -2876,6 +2879,8 @@ export function useChatSession(
             // the server refuses with a message that says why, rather than quietly dropping
             // the choice the composer shows.
             workspaceDeviceId,
+            // Work in a sandbox in this browser tab: the tab answers the run's tool calls.
+            sandbox,
             fastAnswerModel: fast ? (fastAnswerModel() || undefined) : undefined,
             // Advanced per-tier generation params (omitted when none are set,
             // and moot for a fast answer, which is a single direct call).

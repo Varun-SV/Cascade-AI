@@ -279,6 +279,9 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       browserRelay: Boolean(options.browserRelay),
       // Whether a user's own desktop can serve their runs a coding workspace here.
       workspaceRelay: Boolean(options.workspaceRelay),
+      // Whether a run can work in a sandbox in the user's own browser tab (Python, for now).
+      // Nothing to host: the sandbox is the tab's. Off with BROWSER_SANDBOX=off.
+      browserSandbox: env.BROWSER_SANDBOX !== false,
       // Whether a user may give their runs their own CDP endpoint here.
       browserEndpoints: env.BROWSER_ENDPOINTS === true,
       // Whether this deployment can actually produce a hosted browser. The

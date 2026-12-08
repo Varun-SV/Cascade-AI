@@ -11,6 +11,10 @@ describe('workspaceCallEvent', () => {
       .toEqual({ kind: 'write', path: 'b.md', content: 'hi' });
     expect(workspaceCallEvent({ id: 'c3', toolName: 'file_delete', input: { path: 'c' } }, served)?.change).toEqual({ kind: 'delete', path: 'c' });
   });
+  it('shows a write of base64 bytes (an image put in the sandbox) as written, without the base64 text', () => {
+    expect(workspaceCallEvent({ id: 'c4', toolName: 'file_write', input: { path: 'in/image-1.png', content: 'iVBORw0KGgo=', encoding: 'base64' } }, served)?.change)
+      .toEqual({ kind: 'write', path: 'in/image-1.png' });
+  });
   it('says nothing about reads, other tools, tools the workspace does not serve, or a call with no path', () => {
     expect(workspaceCallEvent({ id: 'c', toolName: 'file_read', input: { path: 'a' } }, served)).toBeNull();
     expect(workspaceCallEvent({ id: 'c', toolName: 'shell', input: { command: 'rm -rf x' } }, served)).toBeNull();

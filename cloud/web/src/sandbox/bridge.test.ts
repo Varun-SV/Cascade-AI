@@ -1,0 +1,91 @@
+import { describe, expect, it, vi } from 'vitest';
+import { attachSandboxBridge, type SandboxSocket } from './bridge';
+import type { BrowserSandbox } from './sandbox';
+import { PYTHON_SANDBOX_TOOLS } from './tools';
+
+function fakeSocket() {
+  const handlers = new Map<string, Set<(m: unknown) => void>>();
+  const sent: Array<{ event: string; msg: { key: string; frame: string } }> = [];
+  const socket: SandboxSocket = {
+    on: (e, fn) => { if (!handlers.has(e)) handlers.set(e, new Set()); handlers.get(e)!.add(fn); },
+    off: (e, fn) => { handlers.get(e)?.delete(fn); },
+    emit: (event, msg) => { sent.push({ event, msg: msg as { key: string; frame: string } }); },
+  };
+  const fire = (e: string, m: unknown) => { for (const fn of handlers.get(e) ?? []) fn(m); };
+  const frames = () => sent.filter((s) => s.event === 'sandbox:frame').map((s) => ({ key: s.msg.key, ...JSON.parse(s.msg.frame) }));
+  return { socket, fire, frames, handlers };
+}
+
+function fakeSandbox(over: Partial<BrowserSandbox> = {}): BrowserSandbox {
+  return {
+    runtime: 'python', label: 'Python sandbox in this browser', tools: PYTHON_SANDBOX_TOOLS, status: 'ready',
+    boot: vi.fn(async () => {}),
+    call: vi.fn(async (tool: string) => (tool === 'shell' ? { ok: true as const, output: 'hi\n' } : { ok: false as const, error: 'nope' })),
+    files: async () => [], read: async () => new Uint8Array(), onStatus: () => () => {}, dispose: () => {},
+    ...over,
+  };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('attachSandboxBridge', () => {
+  it('answers a run\'s open with the protocol\'s ready frame, after booting the sandbox', async () => {
+    const { socket, fire, frames } = fakeSocket();
+    const sandbox = fakeSandbox();
+    attachSandboxBridge(socket, () => sandbox);
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python' });
+    await tick();
+    expect(sandbox.boot).toHaveBeenCalled();
+    expect(frames()).toEqual([{ key: 'sb:1', v: 1, t: 'ready', tools: PYTHON_SANDBOX_TOOLS, label: 'Python sandbox in this browser' }]);
+  });
+
+  it('runs a call and sends its result under the same key and id, failures as errors', async () => {
+    const { socket, fire, frames } = fakeSocket();
+    const sandbox = fakeSandbox();
+    attachSandboxBridge(socket, () => sandbox);
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python' });
+    await tick();
+    fire('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'c1', tool: 'shell', input: { command: 'echo hi' } }) });
+    fire('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'c2', tool: 'file_read', input: { path: 'x' } }) });
+    await tick();
+    expect(sandbox.call).toHaveBeenCalledWith('shell', { command: 'echo hi' });
+    expect(frames().slice(1)).toEqual([
+      { key: 'sb:1', v: 1, t: 'result', id: 'c1', ok: true, output: 'hi\n' },
+      { key: 'sb:1', v: 1, t: 'result', id: 'c2', ok: false, error: 'nope' },
+    ]);
+  });
+
+  it('refuses a tool the sandbox does not have, and ignores frames for a key it never opened or has closed', async () => {
+    const { socket, fire, frames } = fakeSocket();
+    const sandbox = fakeSandbox();
+    attachSandboxBridge(socket, () => sandbox);
+    fire('sandbox:frame', { key: 'sb:other', frame: JSON.stringify({ v: 1, t: 'call', id: 'c0', tool: 'shell', input: {} }) });
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python' });
+    await tick();
+    fire('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'c1', tool: 'git', input: {} }) });
+    await tick();
+    expect(frames().at(-1)).toEqual({ key: 'sb:1', v: 1, t: 'result', id: 'c1', ok: false, error: 'This sandbox has no git tool.' });
+    fire('sandbox:close', { key: 'sb:1' });
+    fire('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'c2', tool: 'shell', input: {} }) });
+    await tick();
+    expect(sandbox.call).not.toHaveBeenCalled();
+  });
+
+  it('sends no ready frame when the sandbox cannot start or this browser has none, and says why', async () => {
+    const { socket, fire, frames } = fakeSocket();
+    const errors: string[] = [];
+    attachSandboxBridge(socket, (rt) => (rt === 'python' ? fakeSandbox({ boot: async () => { throw new Error('no wasm'); } }) : null), { onError: (_k, m) => errors.push(m) });
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python' });
+    fire('sandbox:open', { key: 'sb:2', runtime: 'vm' });
+    fire('sandbox:open', { key: 'bad key!', runtime: 'python' });
+    await tick();
+    expect(frames()).toEqual([]);
+    expect(errors).toEqual(['This browser cannot run a vm sandbox.', 'no wasm']);
+  });
+
+  it('stops listening when detached', () => {
+    const { socket, handlers } = fakeSocket();
+    const detach = attachSandboxBridge(socket, () => fakeSandbox());
+    detach();
+    expect([...handlers.values()].every((s) => s.size === 0)).toBe(true);
+  });
+});

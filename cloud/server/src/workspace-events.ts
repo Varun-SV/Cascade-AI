@@ -48,7 +48,8 @@ export function workspaceCallEvent(e: { id?: unknown; toolName?: unknown; input?
     change[key] = c.text;
     truncated ||= c.cut;
   };
-  if (kind === 'write') put('content', input['content']);
+  // Bytes sent as base64 (an image put in the sandbox) are not text to show: just "written".
+  if (kind === 'write' && input['encoding'] !== 'base64') put('content', input['content']);
   if (kind === 'edit') { put('oldString', input['old_string']); put('newString', input['new_string']); }
   if (truncated) change.truncated = true;
   return { id: e.id, tool, change };

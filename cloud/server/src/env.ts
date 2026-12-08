@@ -144,6 +144,12 @@ const EnvSchema = z.object({
   // and the daily browser-session allowance, which rationed hosted sessions, goes
   // with them. On by default, so a deployment's hosted browser keeps working until
   // its operator turns it off.
+  // A run can work in a sandbox in the user's own browser tab (Python in WebAssembly,
+  // cloud/web/src/sandbox). On unless this says off: the server hosts nothing for it.
+  BROWSER_SANDBOX: z
+    .string()
+    .optional()
+    .transform((v) => !['0', 'false', 'off', 'no'].includes((v ?? '').trim().toLowerCase())),
   HOSTED_BROWSER: z
     .string()
     .optional()

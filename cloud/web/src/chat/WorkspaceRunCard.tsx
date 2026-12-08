@@ -4,13 +4,21 @@ import {
   changedSinceReadFiles, collectChangedFiles, editDiff,
   type ChangeOp, type ChangedFile, type WorkspaceRunView,
 } from '../lib/workspaceRun.js';
+import { tabSandbox } from '../sandbox/tab.js';
+import type { BrowserSandbox } from '../sandbox/sandbox.js';
+import SandboxFiles from './SandboxFiles.js';
 
 interface Props {
   view: WorkspaceRunView | undefined;
   /** The computer has been asked to allow this run and has not answered yet. */
   awaitingConsent: boolean;
   awaitingDeviceName: string;
+  /** This tab's sandbox, for a run that works in it; tests pass their own. */
+  sandboxFor?: () => Pick<BrowserSandbox, 'files' | 'read'> | null;
 }
+
+/** The device id the server gives a run that works in the sandbox in this tab (cloud/server/src/browser-sandbox.ts). */
+const SANDBOX_DEVICE = 'sandbox';
 
 const note = 'flex items-center gap-2 text-[12.5px] text-ink-300';
 
@@ -19,9 +27,10 @@ const note = 'flex items-center gap-2 text-[12.5px] text-ink-300';
  * for, and which files it changed. Shows the label the user gave the folder and the computer's
  * name, never a path.
  */
-export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDeviceName }: Props) {
+export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDeviceName, sandboxFor = () => tabSandbox('python') }: Props) {
   const changed = collectChangedFiles(view);
   if (!view && !awaitingConsent) return null;
+  const inSandbox = view?.device.id === SANDBOX_DEVICE;
   return (
     <div className="flex flex-col gap-2" data-testid="workspace-run">
       {awaitingConsent && (
@@ -36,7 +45,8 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
             <span className="cz-chip min-w-0 max-w-full" aria-pressed={view.status === 'attached'} title={view.status === 'ended' ? (view.endedReason ?? 'Ended') : undefined}>
               <FolderOpen size={14} className="shrink-0" />
               <span className="min-w-0 truncate">
-                {view.status === 'attached' ? 'Working in' : 'Worked in'} <b className="font-medium">{view.label}</b> on {view.device.name}
+                {view.status === 'attached' ? 'Working in' : 'Worked in'}{' '}
+                {inSandbox ? <>the <b className="font-medium">Python sandbox</b> in this browser</> : <><b className="font-medium">{view.label}</b> on {view.device.name}</>}
               </span>
               {view.status === 'ended' && <span className="shrink-0 text-ink-500">· ended</span>}
             </span>
@@ -62,15 +72,16 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
           )}
         </>
       )}
-      {changed.length > 0 && <ChangedFiles files={changed} />}
+      {changed.length > 0 && <ChangedFiles files={changed} title={inSandbox ? 'Files changed in the sandbox' : 'Files changed in your workspace'} />}
+      {view && inSandbox && <SandboxFiles sandbox={sandboxFor()} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} />}
     </div>
   );
 }
 
-function ChangedFiles({ files }: { files: ChangedFile[] }) {
+function ChangedFiles({ files, title }: { files: ChangedFile[]; title: string }) {
   return (
-    <section aria-label="Files changed in your workspace" className="rounded-xl bg-sunk/60 p-2.5" style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.1)' }}>
-      <h3 className="m-0 mb-1.5 text-[12.5px] font-medium text-ink-300">Files changed in your workspace</h3>
+    <section aria-label={title} className="rounded-xl bg-sunk/60 p-2.5" style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.1)' }}>
+      <h3 className="m-0 mb-1.5 text-[12.5px] font-medium text-ink-300">{title}</h3>
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {files.map((f) => <FileRow key={f.path} file={f} />)}
       </ul>

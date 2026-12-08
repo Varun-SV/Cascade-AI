@@ -18,6 +18,7 @@ import type { Cascade, CascadeConfig, ConversationMessage, ImageAttachment, Appr
 import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from './remote-browser.js';
 import type { BrowserRelay } from './browser-relay.js';
 import { observeWorkspaceTools } from './workspace-events.js';
+import { SandboxRunError, openSandboxForRun } from './browser-sandbox.js';
 import { WorkspaceRunError, openWorkspaceForRun, type RunWorkspace, type WorkspaceRelay } from './workspace-relay.js';
 import { decryptAtRest } from './secrets.js';
 import { checkEndpointUrl } from './user-endpoint.js';
@@ -270,6 +271,8 @@ const ChatRunPayloadSchema = z.object({
   // devices, served by the desktop app or `cascade workspace serve` (docs/design/workspace-env.md). There is
   // no fallback: a device that is offline or says no ends the run's start with a reason.
   workspaceDeviceId: z.string().min(1).max(64).optional(),
+  // Work in a sandbox in the user's own browser tab (browser-sandbox.ts). Not with a computer.
+  sandbox: z.enum(['python']).optional(),
   // Optional web-search backend the user configured (browser-held, like keys).
   // Whichever field is set is used — SearXNG → Brave → Tavily priority in the
   // tool. Absent → the tool's keyless Open Web fallback.
@@ -1918,6 +1921,22 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     holds.push(() => opened.release('the run is over'));
   }
 
+  // A sandbox in the tab that started this run: its tools answer from there. Asked for
+  // here like a computer's folder, and a refusal ends the start the same way.
+  if (payload.sandbox) {
+    if (payload.workspaceDeviceId) throw new Error('Choose either a computer or the sandbox in this browser for a run, not both.');
+    if (!interactive) throw new Error('The sandbox runs in your browser tab, so it can only be used in a run you start there.');
+    if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in the sandbox. Turn one of them off.');
+    if (env.BROWSER_SANDBOX === false) throw new Error('The sandbox in the browser is turned off on this server, so this run was not started.');
+    try {
+      workspace = await openSandboxForRun(socket, payload.sandbox, { ...(signal ? { signal } : {}) });
+    } catch (e) {
+      throw e instanceof SandboxRunError ? e : new Error('The sandbox in this browser could not be opened, so this run was not started.');
+    }
+    const opened = workspace;
+    holds.push(() => opened.release('the run is over'));
+  }
+
   // Reached only AFTER runChatTurn's admission guards, so nothing below is
   // persisted for a request the entitlements refused.
   const conversation = payload.conversationId
@@ -2026,9 +2045,9 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const fileGuidance = !workspace && wantsFileDelivery(payload.prompt, skillSystemPrompt, conversationHistory)
     ? FILE_DELIVERY_GUIDANCE
     : undefined;
-  const workspaceGuidance = workspace
-    ? `You are working in a folder on the user's own computer ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no.`
-    : undefined;
+  const workspaceGuidance = !workspace ? undefined : payload.sandbox
+    ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, Pillow, matplotlib and scipy load when imported. It cannot reach the user's computer, and has no internet beyond installing Python packages. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. Files the user attached are in it at the paths the request names.`
+    : `You are working in a folder on the user's own computer ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no.`;
   const systemGuidance = [fileGuidance, workspaceGuidance, skillSystemPrompt].filter(Boolean).join('\n\n');
   const runPrompt = buildRunPrompt(payload.prompt, systemGuidance, memories, documents);
 

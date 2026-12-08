@@ -32,6 +32,8 @@ export interface CloudConfig {
    * desktop app (the workspace relay). Absent means no.
    */
   workspaceRelay?: boolean;
+  /** Whether a run can work in a sandbox in this browser tab. Absent means no. */
+  browserSandbox?: boolean;
 }
 
 async function json<T>(fetchPromise: Promise<Response>): Promise<T> {

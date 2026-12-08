@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { attachSandboxBridge } from './sandbox/bridge.js';
+import { browserCanSandbox, tabSandbox } from './sandbox/tab.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import LandingPage from './components/LandingPage.js';
@@ -161,8 +163,10 @@ export default function App() {
     () => workspaceDeviceRef.current,
     (conversationId, deviceId) => adoptFirstTurnRef.current?.(conversationId, deviceId),
   );
-  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy);
-  workspaceDeviceRef.current = workspace.workspaceDeviceId;
+  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox());
+  workspaceDeviceRef.current = workspace.environment;
+  // The sandbox answers runs that ask for it, on this tab's socket (sandbox/bridge.ts).
+  useEffect(() => (socket && config?.browserSandbox === true ? attachSandboxBridge(socket, tabSandbox) : undefined), [socket, config?.browserSandbox]);
   adoptFirstTurnRef.current = workspace.adoptFirstTurn;
   // Re-read as each run starts and ends, which is when a session can be spent.
   // Two ways a run can have a browser: the deployment's hosted one, and the
@@ -434,6 +438,7 @@ export default function App() {
             workspace={workspace.enabled ? {
               devices: workspace.devices, known: workspace.devicesKnown, loading: workspace.loading, failed: workspace.failed,
               selected: workspace.selected, onSelect: workspace.select, onOpen: workspace.refresh,
+              sandbox: workspace.sandbox, relay: config?.workspaceRelay === true,
             } : config ? {
               devices: [], known: true, loading: false, selected: undefined, onSelect: () => {}, onOpen: () => {}, unavailable: true,
             } : undefined}

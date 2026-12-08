@@ -5,6 +5,16 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.0 - 2026-12-08
+
+### Added
+- **A Python sandbox in your browser, for web runs.** Choose **Python sandbox (this browser)** under **Environment** in the message box, and the run gets a terminal of its own: real Python 3 and a small shell (`ls`, `cat`, `grep`, pipes, redirects, `pip install`), running in WebAssembly inside your browser tab. The AI can compute, transform files and check its answers instead of guessing; numpy, pandas, Pillow, matplotlib and scipy load when a script imports them. Nothing runs on the server, and the sandbox reaches nothing of yours: its files live in the tab and go when you close it.
+  - Images you attach are put in the sandbox too, so Python can open them.
+  - **Files in the sandbox** under the reply lists every file, with a download button, so what the run made (a chart, a cleaned CSV) is yours to keep.
+  - Commands run without asking first, since there is nothing of yours they can touch. A command that runs past five minutes is stopped, and the sandbox restarts empty.
+  - If a package cannot be downloaded (a network that blocks the package server), the run is told so and uses the standard library instead of retrying.
+  - The first use downloads Python into the tab (about 13 MB, then cached). Self-hosters: on by default, `BROWSER_SANDBOX=off` turns it off.
+
 ## 1.0.1 - 2026-12-08
 
 ### Fixed

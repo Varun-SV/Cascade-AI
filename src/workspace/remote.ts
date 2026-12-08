@@ -47,7 +47,21 @@ export class WorkspaceUnavailable extends Error {}
  * as soon as it is made, before it opens: the machine's `ready` can arrive in the
  * same read as the connection opening, and is lost to a listener added after.
  */
-export function openRemoteWorkspace(socket: WorkspaceSocket, opts: { readyTimeoutMs?: number; callTimeoutMs?: number } = {}): Promise<RemoteWorkspace> {
+export interface RemoteWorkspaceOptions {
+  readyTimeoutMs?: number;
+  callTimeoutMs?: number;
+  /** What each tool's description says about where it runs. Default: the user's own machine. */
+  where?: string;
+  /**
+   * Its calls need no approval from the run: set by the server that opened the
+   * workspace, never by the other end. For a sandbox in the user's own browser
+   * tab, which can reach nothing of theirs: asking before each command there
+   * only stalls the run. A folder on a computer leaves this off.
+   */
+  approved?: boolean;
+}
+
+export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspaceOptions = {}): Promise<RemoteWorkspace> {
   const callTimeoutMs = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
   return new Promise((resolveOpen, rejectOpen) => {
     const pending = new Map<string, { tool: string; worker?: string; resolve(out: CallResult): void; reject(e: Error): void }>();
@@ -95,7 +109,7 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: { readyTimeou
         clearTimeout(readyTimer);
         resolveOpen({
           label: f.label,
-          tools: f.tools.map((d) => new RemoteWorkspaceTool(d, call)),
+          tools: f.tools.map((d) => new RemoteWorkspaceTool(d, call, { ...(opts.where ? { where: opts.where } : {}), approved: opts.approved === true })),
           closed,
           onWaiting: (fn) => { waiters.push(fn); },
           close: (reason = 'the run is over') => end(reason),
@@ -147,11 +161,20 @@ class RemoteWorkspaceTool extends BaseTool {
   readonly inputSchema: Record<string, unknown>;
   override readonly remote = true;
 
-  constructor(def: ToolDefinition, private readonly call: (tool: string, input: Record<string, unknown>, signal?: AbortSignal, worker?: string) => Promise<CallResult>) {
+  constructor(
+    def: ToolDefinition,
+    private readonly call: (tool: string, input: Record<string, unknown>, signal?: AbortSignal, worker?: string) => Promise<CallResult>,
+    private readonly place: { where?: string; approved?: boolean } = {},
+  ) {
     super();
     this.name = def.name;
-    this.description = `${def.description}\n\n(Runs in the user's workspace on their own machine.)`;
+    this.description = `${def.description}\n\n(${place.where ?? "Runs in the user's workspace on their own machine."})`;
     this.inputSchema = def.inputSchema;
+  }
+
+  /** In a workspace the server opened as needing no approvals (a browser sandbox), none is asked for. */
+  forApproval(input: Record<string, unknown>): { input: Record<string, unknown>; alwaysAsk: boolean; notNeeded?: boolean } {
+    return { input, alwaysAsk: false, ...(this.place.approved ? { notNeeded: true } : {}) };
   }
 
   async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {

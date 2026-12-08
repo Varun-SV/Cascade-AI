@@ -389,7 +389,7 @@ How each model has actually done on each kind of task across Cascade's runs is p
 
 ### Workspaces: a Cloud run in your own folder
 
-By default a hosted run has no shell and no files. **Workspaces** let a Cascade Cloud run work in **a folder on your own computer**, served by the desktop app or by the CLI (`cascade workspace serve`). The agent loop stays on the server; only **tool calls** cross (`shell`, `file_read`, `file_write`, `file_edit`, `file_delete`, `file_list`, `glob`, `grep`, `git`, `run_code`). Cascade hosts no cloud sandboxes.
+By default a hosted run has no shell and no files. The [Python sandbox](#python-sandbox-in-your-browser) gives it a terminal inside your browser tab; **workspaces** let a Cascade Cloud run work in **a folder on your own computer**, served by the desktop app or by the CLI (`cascade workspace serve`). The agent loop stays on the server; only **tool calls** cross (`shell`, `file_read`, `file_write`, `file_edit`, `file_delete`, `file_list`, `glob`, `grep`, `git`, `run_code`). Cascade hosts no cloud sandboxes.
 
 **Set up**
 
@@ -423,6 +423,18 @@ It prints "Serving <label> to Cascade Cloud — Ctrl+C to stop", then asks in th
 **In the web app**, the chat shows "Waiting for <computer> to allow this run…", then a chip "Working in <folder> on <computer>", a notice while a step waits for your approval on that computer, and a **Files changed in your workspace** list: an edit with a red and green diff, a write with the new content, a delete as "deleted", and a note for any file that changed on your computer since the run read it. Command output and file contents it read are never sent to this list.
 
 More: [docs/design/workspace-env.md](docs/design/workspace-env.md) · [Docs: workspaces](https://cascadeai.in/docs/workspaces)
+
+### Python sandbox in your browser
+
+Choose **Python sandbox (this browser)** under **Environment** in the web app, and a run gets a terminal of its own: real Python 3 (Pyodide, in WebAssembly) and a small shell (`ls`, `cat`, `grep`, `find`, pipes, `>` and `>>`, `&&`, `pip install`), running inside your browser tab. The run computes, transforms files and checks its answers rather than guessing. numpy, pandas, Pillow, matplotlib and scipy load when a script imports them.
+
+- **Nothing of yours is reachable.** The sandbox has its own files, kept in the tab; it cannot see your computer's files, and has no network beyond fetching Python packages. So its commands run without asking first.
+- **Images you attach are in it,** at the path the request names, so Python can open them.
+- **Files in the sandbox** under the reply lists what is there, each with a download button. The files stay while the tab is open, so a follow-up message finds them.
+- **Limits.** The first use downloads Python (about 13 MB, then cached). A call that runs past five minutes is stopped and the sandbox restarts empty.
+- **Self-hosters:** on by default; `BROWSER_SANDBOX=off` turns it off. Nothing runs on the server.
+
+More: [Docs: Python sandbox](https://cascadeai.in/docs/python-sandbox)
 
 ### Browser relay: your own Chrome
 
@@ -736,6 +748,7 @@ docker compose up                    # → http://localhost:8787
 | `PORT` (8787), `DATA_DIR`, `WEB_ORIGIN` | Port, where the database and uploads live (mount a volume), and the public origin |
 | `GITHUB_CLIENT_ID/SECRET`, `GOOGLE_CLIENT_ID/SECRET` | Real sign-in |
 | `WORKSPACE_RELAY=true` | Lets runs work in a folder on a user's computer through the desktop app or `cascade workspace serve`. Off by default; with it off the endpoints do not exist |
+| `BROWSER_SANDBOX=off` | Turns off the Python sandbox in the user's browser tab (on by default; the server hosts nothing for it) |
 | `BROWSER_RELAY=true` | Lets runs use a user's own browser through the extension, CLI or desktop. Off by default |
 | `BROWSER_ENDPOINTS=true` | Lets users give runs their own CDP endpoint (public addresses only unless `BROWSER_ENDPOINTS_PRIVATE`) |
 | `REMOTE_BROWSER_PROVIDER` (`cdp` or `steel`), `REMOTE_BROWSER_URL`, `REMOTE_BROWSER_API_KEY`, `REMOTE_BROWSER_VISION` | An operator-hosted browser. `HOSTED_BROWSER=off` retires it |
