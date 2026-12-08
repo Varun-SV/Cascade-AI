@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { attachSandboxBridge } from './sandbox/bridge.js';
-import { browserCanSandbox, tabSandbox } from './sandbox/tab.js';
+import { adoptNewChatSandbox, browserCanSandbox, chatSandbox, dropNewChatSandbox } from './sandbox/tab.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import LandingPage from './components/LandingPage.js';
@@ -161,12 +161,27 @@ export default function App() {
   const chat = useChatSession(
     socket, providers, skillId, webSearchPayload(webSearch), undefined, true,
     () => workspaceDeviceRef.current,
-    (conversationId, deviceId) => adoptFirstTurnRef.current?.(conversationId, deviceId),
+    (conversationId, deviceId) => {
+      adoptFirstTurnRef.current?.(conversationId, deviceId);
+      // A new chat's sandbox becomes that chat's, now that it has an id (sandbox/tab.ts).
+      adoptNewChatSandbox(conversationId);
+    },
   );
   const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox());
   workspaceDeviceRef.current = workspace.environment;
   // The sandbox answers runs that ask for it, on this tab's socket (sandbox/bridge.ts).
-  useEffect(() => (socket && config?.browserSandbox === true ? attachSandboxBridge(socket, tabSandbox) : undefined), [socket, config?.browserSandbox]);
+  // One sandbox per chat: a run opens the one of the chat it was sent from.
+  const sandboxChatRef = useRef<string | undefined>(undefined);
+  sandboxChatRef.current = chat.activeConversation;
+  useEffect(() => (socket && config?.browserSandbox === true
+    ? attachSandboxBridge(socket, (runtime, named) => chatSandbox(runtime, named ?? sandboxChatRef.current))
+    : undefined), [socket, config?.browserSandbox]);
+  // A new chat starts empty: a sandbox left by one that never got an id is not its.
+  const hadChat = useRef(chat.activeConversation);
+  useEffect(() => {
+    if (hadChat.current !== undefined && chat.activeConversation === undefined) dropNewChatSandbox();
+    hadChat.current = chat.activeConversation;
+  }, [chat.activeConversation]);
   adoptFirstTurnRef.current = workspace.adoptFirstTurn;
   // Re-read as each run starts and ends, which is when a session can be spent.
   // Two ways a run can have a browser: the deployment's hosted one, and the
@@ -442,7 +457,7 @@ export default function App() {
             } : config ? {
               devices: [], known: true, loading: false, selected: undefined, onSelect: () => {}, onOpen: () => {}, unavailable: true,
             } : undefined}
-            workspaceRun={workspace.enabled ? { view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName } : undefined}
+            workspaceRun={workspace.enabled ? { view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName, sandboxFor: () => chatSandbox('python', chat.activeConversation, false) } : undefined}
             skills={skills}
             skillId={skillId}
             onSkillChange={setSkillId}

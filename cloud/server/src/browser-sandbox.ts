@@ -90,7 +90,7 @@ export function sandboxSocket(transport: SandboxTransport, key: string): Workspa
 export async function openSandboxForRun(
   transport: SandboxTransport,
   runtime: SandboxRuntime,
-  opts: { readyTimeoutMs?: number; callTimeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { readyTimeoutMs?: number; callTimeoutMs?: number; signal?: AbortSignal; chat?: string } = {},
 ): Promise<RunWorkspace> {
   const key = `sb:${randomUUID()}`;
   const socket = sandboxSocket(transport, key);
@@ -103,7 +103,8 @@ export async function openSandboxForRun(
   });
   const onAbort = () => socket.close();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
-  transport.emit('sandbox:open', { key, runtime });
+  // The chat the run belongs to, when it has one yet: the tab keeps a sandbox per chat.
+  transport.emit('sandbox:open', { key, runtime, ...(opts.chat ? { chat: opts.chat } : {}) });
   try {
     const remote = await opening;
     return {

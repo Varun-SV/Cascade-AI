@@ -4,7 +4,6 @@ import {
   changedSinceReadFiles, collectChangedFiles, editDiff,
   type ChangeOp, type ChangedFile, type WorkspaceRunView,
 } from '../lib/workspaceRun.js';
-import { tabSandbox } from '../sandbox/tab.js';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import SandboxFiles from './SandboxFiles.js';
 
@@ -13,7 +12,7 @@ interface Props {
   /** The computer has been asked to allow this run and has not answered yet. */
   awaitingConsent: boolean;
   awaitingDeviceName: string;
-  /** This tab's sandbox, for a run that works in it; tests pass their own. */
+  /** The chat's sandbox in this tab, for a run that works in it (App passes it; null: none). */
   sandboxFor?: () => Pick<BrowserSandbox, 'files' | 'read'> | null;
 }
 
@@ -27,7 +26,7 @@ const note = 'flex items-center gap-2 text-[12.5px] text-ink-300';
  * for, and which files it changed. Shows the label the user gave the folder and the computer's
  * name, never a path.
  */
-export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDeviceName, sandboxFor = () => tabSandbox('python') }: Props) {
+export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDeviceName, sandboxFor = () => null }: Props) {
   const changed = collectChangedFiles(view);
   if (!view && !awaitingConsent) return null;
   const inSandbox = view?.device.id === SANDBOX_DEVICE;

@@ -89,3 +89,16 @@ describe('attachSandboxBridge', () => {
     expect([...handlers.values()].every((s) => s.size === 0)).toBe(true);
   });
 });
+
+describe('which sandbox a run gets', () => {
+  it('passes the chat the server names, and nothing for a new chat or a malformed name', async () => {
+    const { socket, fire } = fakeSocket();
+    const asked: Array<string | undefined> = [];
+    attachSandboxBridge(socket, (_runtime, chat) => { asked.push(chat); return fakeSandbox(); });
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python', chat: 'conv-a' });
+    fire('sandbox:open', { key: 'sb:2', runtime: 'python' });
+    fire('sandbox:open', { key: 'sb:3', runtime: 'python', chat: { not: 'a string' } });
+    await tick();
+    expect(asked).toEqual(['conv-a', undefined, undefined]);
+  });
+});
