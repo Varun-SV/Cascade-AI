@@ -63,6 +63,9 @@ import { noteRunStarted } from '../checkpoints-authorship.js';
  * Purely heuristic (deployment names are opaque) — size/cost keywords dominate,
  * with the version number as a mild secondary signal.
  */
+
+/** Cache affinity's default margin: keep a model already in use when within 3% of the best (routing.cacheAffinity). */
+const DEFAULT_CACHE_AFFINITY = 0.03;
 export function inferModelCapability(id: string): number {
   const s = (id || '').toLowerCase();
   let score = 0;
@@ -2196,6 +2199,7 @@ export class CascadeRouter extends EventEmitter {
       const { model: chosen, note, taskType } = await this.taskAnalyzer.select(text, tier, this.selector, {
         ...opts,
         ...this.affordableCall(tier),
+        affinityMargin: this.config?.routing?.cacheAffinity ?? DEFAULT_CACHE_AFFINITY,
       });
       // HELD, not emitted. A selection is not a call: T3Worker selects before
       // its cancellation checkpoint and T2Manager before its approval gate, so

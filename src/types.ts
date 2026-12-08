@@ -925,6 +925,12 @@ export interface CascadeConfig {
    */
   routing?: {
     forceTier?: 'auto' | 'T1' | 'T2' | 'T3';
+    /**
+     * Cache affinity: Cascade Auto keeps a model this run already chose for a
+     * tier when its score is within this fraction of the best (default 0.03,
+     * 3%), so calls reuse its prompt cache. 0 turns it off.
+     */
+    cacheAffinity?: number;
     /** Override the model-performance stats file (cloud → persistent volume). */
     perfStatsPath?: string;
     /** Read shared scores but don't record this run's outcomes when false. Default true. */

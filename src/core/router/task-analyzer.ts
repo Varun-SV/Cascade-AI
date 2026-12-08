@@ -29,6 +29,14 @@ export interface SelectOptions {
    * one within it; with none within it, the cheapest runs.
    */
   maxCallUsd?: number;
+  /**
+   * Cache affinity: a model this run already chose for the tier is kept when
+   * its score is within this fraction of the best candidate's (0.03 = 3%).
+   * Providers serve a repeated prompt prefix from cache only on the same
+   * model, so staying on it bills much of each call at the cached rate. 0 or
+   * unset: the best candidate, always.
+   */
+  affinityMargin?: number;
 }
 
 /**
@@ -445,13 +453,28 @@ export class TaskAnalyzer {
     }));
     scored.sort((a, b) => b.score - a.score);
 
-    const chosen = scored[0];
+    let chosen = scored[0];
+    // Cache affinity (opts.affinityMargin): a model this run has already
+    // chosen for this tier stays the choice when it scores within the margin
+    // of the best one. Its prompt cache only helps on that same model.
+    let affinityNote: string | null = null;
+    const margin = opts?.affinityMargin ?? 0;
+    if (chosen && margin > 0) {
+      const inUse = new Set((this.currentRunSelections.get(tier) ?? []).map((sel) => sel.model.id));
+      if (!inUse.has(chosen.model.id)) {
+        const kept = scored.find((s) => inUse.has(s.model.id) && s.score >= chosen!.score * (1 - margin));
+        if (kept) {
+          affinityNote = `kept ${kept.model.id}, already in use this run and within ${Math.round(margin * 100)}% of ${chosen.model.id}, so its prompt cache is reused`;
+          chosen = kept;
+        }
+      }
+    }
     // An exploratory pick is one the evidence alone would not have made. It
     // has to be explainable, or it reads as the router malfunctioning.
     const byBelief = [...scored].sort((a, b) => b.belief - a.belief)[0];
-    let note = chosen && byBelief && chosen.model.id !== byBelief.model.id
+    let note = affinityNote ?? (chosen && byBelief && chosen.model.id !== byBelief.model.id
       ? this.describeExploration(chosen.model, byBelief.model, profile)
-      : null;
+      : null);
     if (chosen && candidates !== unbudgeted) {
       const preferred = [...unbudgeted].sort((a, b) => this.scoreModel(b, profile, 'mean', agentic) - this.scoreModel(a, profile, 'mean', agentic))[0];
       if (preferred && preferred.id !== chosen.model.id) {

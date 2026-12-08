@@ -136,6 +136,8 @@ describe('the router hands Auto what a call can afford', () => {
   it('sets no limit without a cost cap', async () => {
     const { router, select } = await routerWith();
     await router.selectModelForSubtask('T3', 'write the report', { requiresToolUse: true });
-    expect((select.mock.calls[0] as unknown[])[3]).toEqual({ requiresToolUse: true });
+    const opts = (select.mock.calls[0] as unknown[])[3] as Record<string, unknown>;
+    expect(opts).toMatchObject({ requiresToolUse: true });
+    expect(opts).not.toHaveProperty('maxCallUsd');
   });
 });
