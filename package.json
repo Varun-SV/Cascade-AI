@@ -72,7 +72,7 @@
     "jsonwebtoken": "^9.0.2",
     "node-cron": "^3.0.3",
     "node-notifier": "^10.0.1",
-    "openai": "^4.67.0",
+    "openai": "^6.49.0",
     "ora": "^9.4.1",
     "pdfkit": "^0.20.2",
     "posthog-node": "^5.37.1",
@@ -92,7 +92,7 @@
     "wrap-ansi": "^10.0.0",
     "ws": "^8.21.0",
     "xlsx": "^0.18.5",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
     "isolated-vm": "^6.1.2",

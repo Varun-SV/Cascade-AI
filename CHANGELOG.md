@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **Dependencies with known advisories upgraded.** simple-git 3 → 4 (a critical argument-injection advisory; the git tool now names the environment variables and settings it passes on, which simple-git 4 requires, so git behaves as before), sharp 0.34 → 0.35 (libvips, libheif and librsvg advisories), DOMPurify 3.4 → 3.5 everywhere (a sanitizer bypass, through Mermaid, Monaco and jsPDF), and image-size 1 → 2 under pptxgenjs (denial-of-service parsers; pptxgenjs does not call it in Node). Production advisories went from 21 (2 critical, 7 high) to 14 (0 critical, 3 high: zod, openai and xlsx, which follow).
+- **zod 3 → 4 and the OpenAI SDK 4 → 6.** Clears a zod advisory (memory exhaustion validating oversized constrained collections), and the OpenAI SDK's, which came only from its zod range. Config defaults behave as before: nested settings are still filled in when a section is left out (`prefault` in zod 4). Checked live against gpt-6-luna: streamed answers, tool calls, a file written by a worker, and embeddings.
 
 ### Changed
 - **Workers send fewer tokens on every turn.** Input was 97% of a run's tokens, resent on each of a worker's turns. Three changes cut it:
