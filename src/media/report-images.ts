@@ -101,7 +101,7 @@ export class ImageAssets {
 
 // ── sharp, lazily ──────────────────────────────
 
-type Sharp = typeof import('sharp');
+type Sharp = typeof import('sharp').default;
 let sharpModule: Promise<Sharp | null> | undefined;
 
 /** sharp, or null where it isn't installed or won't load on this platform. */

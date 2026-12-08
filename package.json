@@ -80,8 +80,8 @@
     "quickjs-emscripten-core": "^0.32.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "sharp": "^0.34.5",
-    "simple-git": "^3.27.0",
+    "sharp": "^0.35.6",
+    "simple-git": "^4.2.1",
     "socket.io": "^4.8.0",
     "socket.io-msgpack-parser": "^3.0.2",
     "string-width": "^8.1.1",
@@ -158,6 +158,8 @@
   },
   "overrides": {
     "node-domexception": "npm:domexception@^4.0.0",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "dompurify": "^3.5.1",
+    "image-size": "^2.3.0"
   }
 }

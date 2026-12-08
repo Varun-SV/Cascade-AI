@@ -255,7 +255,7 @@ export class GitTool extends BaseTool {
     // No hooks, ever: a command could have written one — into .git/hooks, or
     // a husky folder in the workspace — for the next commit here to run with
     // the credentials this tool keeps in view.
-    const plain = { git: simpleGit({ baseDir: cwd, config: [NO_HOOKS], unsafe: { allowUnsafeHooksPath: true } }), done: async () => {} };
+    const plain = { git: simpleGit({ baseDir: cwd, config: [NO_HOOKS], allowConfig: configKeys([NO_HOOKS]), allowEnvironment: ambientEnvironment(), unsafe: { allowUnsafeHooksPath: true } }), done: async () => {} };
     if (!this.jail) return plain;
     const hermetic = process.platform !== 'win32' && await this.jail.gitStoreHidden(offline)
       ? await hermeticSettings(cwd)
@@ -290,7 +290,9 @@ export class GitTool extends BaseTool {
       `exec ${[launch.file, ...launch.args].map(quote).join(' ')} "$@"`,
       '',
     ].join('\n'), { mode: 0o700 });
-    const git = simpleGit({ baseDir: cwd, binary: script, unsafe: { allowUnsafeCustomBinary: true } });
+    // The script sets git's environment itself; simple-git passes on what it
+    // is handed, as git outside Cascade would see it.
+    const git = simpleGit({ baseDir: cwd, binary: script, allowEnvironment: ambientEnvironment(), unsafe: { allowUnsafeCustomBinary: true } });
     return {
       git,
       done: async () => {
@@ -398,7 +400,7 @@ function gitConfigValue(cwd: string, args: string[]): Promise<string> {
 }
 
 /**
- * The variables simple-git (3.36) refuses in an environment handed to it,
+ * The variables simple-git refuses in an environment handed to it,
  * each with the `unsafe` option that lets it through.
  */
 const GUARDED_ENV: Record<string, string> = {
@@ -447,7 +449,38 @@ export function gitWithEnv(cwd: string, env: NodeJS.ProcessEnv, config: string[]
   const envConfig = checkedEnvConfig
     ? { allowUnsafeConfigEnvCount: true, allowUnsafeHooksPath: true, allowUnsafeFsMonitor: true, allowUnsafeProtocolOverride: true }
     : {};
-  return simpleGit({ baseDir: cwd, unsafe: { ...unsafe, ...envConfig, ...(config.length ? { allowUnsafeHooksPath: true } : {}) }, config }).env(kept);
+  return simpleGit({
+    baseDir: cwd,
+    // simple-git 4 refuses any GIT_ variable, EDITOR, PAGER and the like
+    // handed to it unless named: these are the ones chosen above.
+    allowEnvironment: Object.keys(kept),
+    allowConfig: [...configKeys(config), ...(checkedEnvConfig ? envConfigKeys(kept) : [])],
+    unsafe: { ...unsafe, ...envConfig, ...(config.length ? { allowUnsafeHooksPath: true } : {}) },
+    config,
+  }).env(kept);
+}
+
+/**
+ * The names in this process's environment. simple-git 4 strips the git-related
+ * ones (every GIT_ variable, EDITOR, PAGER, ...) from what git inherits unless
+ * named; naming them keeps git's environment what it is outside Cascade, as
+ * with simple-git 3. The jail's own scrubbing happens before (gitFor's script).
+ */
+function ambientEnvironment(): string[] {
+  return Object.keys(process.env).filter((name) => process.env[name] !== undefined);
+}
+
+/** The keys of `key=value` settings passed with -c. */
+function configKeys(config: readonly string[]): string[] {
+  return config.map((c) => c.slice(0, c.indexOf('=') >= 0 ? c.indexOf('=') : undefined).trim()).filter(Boolean);
+}
+
+/** The keys git-hermetic.ts set through GIT_CONFIG_KEY_<n>, checked there. */
+function envConfigKeys(env: Record<string, string>): string[] {
+  return Object.entries(env)
+    .filter(([name]) => /^GIT_CONFIG_KEY_\d+$/i.test(name))
+    .map(([, value]) => value.trim())
+    .filter(Boolean);
 }
 
 // ── Git Context Helper (injected into T1 system prompt) ──
