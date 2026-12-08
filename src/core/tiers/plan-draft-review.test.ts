@@ -5,6 +5,7 @@ import { T1Administrator, type TaskPlan } from './t1-administrator.js';
 import { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeConfig, GenerateResult, ModelInfo } from '../../types.js';
+import { CascadeCancelledError } from '../../utils/retry.js';
 
 const model = (id: string, inPer1k: number, outPer1k: number): ModelInfo => ({
   id, name: id, provider: 'openai', contextWindow: 128_000, maxOutputTokens: 4096,
@@ -21,7 +22,7 @@ const plan = (title: string): TaskPlan => ({
 });
 const reply = (content: string): GenerateResult => ({ content, finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 } });
 
-function admin(pair: { drafter: ModelInfo; reviewer: ModelInfo } | null, answer: (model: string | undefined, prompt: string) => string) {
+function admin(pair: { drafter: ModelInfo; reviewer: ModelInfo } | null, answer: (model: string | undefined, prompt: string) => string | Error) {
   const calls: Array<{ model?: string; prompt: string }> = [];
   const router = {
     isWrappingUp: () => false, getModelForTier: () => undefined,
@@ -29,7 +30,9 @@ function admin(pair: { drafter: ModelInfo; reviewer: ModelInfo } | null, answer:
     generate: vi.fn(async (_tier: string, opts: { model?: ModelInfo; messages: Array<{ content: unknown }> }) => {
       const prompt = String(opts.messages[0]?.content ?? '');
       calls.push({ model: opts.model?.id, prompt });
-      return reply(answer(opts.model?.id, prompt));
+      const a = answer(opts.model?.id, prompt);
+      if (a instanceof Error) throw a;
+      return reply(a);
     }),
   } as unknown as CascadeRouter;
   const registry = { getToolDefinitions: () => [], getWorkspaceRoot: () => process.cwd() } as unknown as ToolRegistry;
@@ -62,6 +65,30 @@ describe('planWithReview', () => {
     expect((await t1.planWithReview('Build an expense tool')).sections[0]!.sectionTitle).toBe('Planned by big');
     expect(calls.map((c) => c.model)).toEqual(['small', 'big']);
     expect(calls[1]!.prompt).not.toContain('DRAFT PLAN:');
+  });
+
+  it('keeps the validated draft when the review call itself fails', async () => {
+    const { t1 } = admin({ drafter: SMALL, reviewer: BIG }, (m) => (m === 'small' ? JSON.stringify(plan('Drafted')) : new Error('reviewer provider unavailable after retries')));
+    expect((await t1.planWithReview('Build an expense tool')).sections[0]!.sectionTitle).toBe('Drafted');
+  });
+
+  it('plans in one call when the draft call itself fails', async () => {
+    const { t1, calls } = admin({ drafter: SMALL, reviewer: BIG }, (m) => (m === 'small' ? new Error('drafter down') : JSON.stringify(plan('Single'))));
+    expect((await t1.planWithReview('Build an expense tool')).sections[0]!.sectionTitle).toBe('Single');
+    expect(calls.map((c) => c.model)).toEqual(['small', undefined]);
+  });
+
+  it('still stops on cancellation, from either call', async () => {
+    const cancelReview = admin({ drafter: SMALL, reviewer: BIG }, (m) => (m === 'small' ? JSON.stringify(plan('Drafted')) : new CascadeCancelledError('stopped')));
+    await expect(cancelReview.t1.planWithReview('Build an expense tool')).rejects.toBeInstanceOf(CascadeCancelledError);
+    const cancelDraft = admin({ drafter: SMALL, reviewer: BIG }, () => new CascadeCancelledError('stopped'));
+    await expect(cancelDraft.t1.planWithReview('Build an expense tool')).rejects.toBeInstanceOf(CascadeCancelledError);
+  });
+
+  it('still stops on a budget stop from the review', async () => {
+    const stop = Object.assign(new Error('budget reached'), { name: 'BudgetExceededError' });
+    const { t1 } = admin({ drafter: SMALL, reviewer: BIG }, (m) => (m === 'small' ? JSON.stringify(plan('Drafted')) : stop));
+    await expect(t1.planWithReview('Build an expense tool')).rejects.toThrow('budget reached');
   });
 
   it('plans with one call, as before, when the router names no pair', async () => {

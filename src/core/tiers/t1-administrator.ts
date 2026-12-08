@@ -20,6 +20,7 @@ import type {
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { BaseTier } from './base.js';
+import { CascadeCancelledError } from '../../utils/retry.js';
 import { T2Manager } from './t2-manager.js';
 import { RunBreaker } from '../run-breaker.js';
 import type { EscalationDecision } from '../../types.js';
@@ -601,12 +602,30 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
   private async planWithReview(prompt: string, systemContext?: string): Promise<TaskPlan> {
     const pair = await this.router.planningPair?.(prompt).catch(() => null);
     if (!pair) return this.decomposeTask(prompt, systemContext);
+    // Cancellation and a budget stop end the run; any other failure of one of
+    // the two calls (a provider down after its retries) falls back to what
+    // there is: the planner's usual single call, or the validated draft.
+    const mustStop = (err: unknown) => err instanceof CascadeCancelledError || isBudgetStop(err);
     this.sendStatusUpdate({ progressPct: 7, currentAction: `Drafting the plan (${pair.drafter.id})`, status: 'IN_PROGRESS' });
-    const draft = await this.decomposeTask(prompt, systemContext, { model: pair.drafter });
+    let draft: TaskPlan;
+    try {
+      draft = await this.decomposeTask(prompt, systemContext, { model: pair.drafter });
+    } catch (err) {
+      if (mustStop(err)) throw err;
+      this.log(`Plan draft by ${pair.drafter.id} failed (${err instanceof Error ? err.message : String(err)}); planning in one call.`);
+      return this.decomposeTask(prompt, systemContext);
+    }
     // A draft that fell back to one section is no draft: the reviewer plans.
     if (draft.reasoning === FALLBACK_PLAN_REASONING) return this.decomposeTask(prompt, systemContext, { model: pair.reviewer });
     this.sendStatusUpdate({ progressPct: 9, currentAction: `Checking the plan (${pair.reviewer.id})`, status: 'IN_PROGRESS' });
-    const reviewed = await this.decomposeTask(prompt, systemContext, { model: pair.reviewer, draft });
+    let reviewed: TaskPlan;
+    try {
+      reviewed = await this.decomposeTask(prompt, systemContext, { model: pair.reviewer, draft });
+    } catch (err) {
+      if (mustStop(err)) throw err;
+      this.log(`Plan review by ${pair.reviewer.id} failed (${err instanceof Error ? err.message : String(err)}); going ahead with the draft.`);
+      return draft;
+    }
     this.log(reviewed === draft
       ? `Plan drafted by ${pair.drafter.id}, approved by ${pair.reviewer.id}.`
       : `Plan drafted by ${pair.drafter.id}, corrected by ${pair.reviewer.id}.`);
