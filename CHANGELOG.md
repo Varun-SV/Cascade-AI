@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Changed
+- **Workers send fewer tokens on every turn.** Input was 97% of a run's tokens, resent on each of a worker's turns. Three changes cut it:
+  - **Each worker gets only the tools its subtask needs.** Every tool definition goes with every call; on a business-style build they came to about 4,300 tokens a call (22 tools). A worker now gets the file, search, shell, code and git tools, plus the image, video, document, audio, web or GitHub tools only when its subtask, its files or your request mention them. Connector (MCP) and runtime-made tools are always offered, and a worker that calls a tool it wasn't given gets it. Off with `tools.fitToSubtask: false`.
+  - **The subtask is no longer sent twice.** It was in a worker's instructions and again in its first message, on every turn. It is now in the first message only, which also makes every worker's instructions the same, so they can be served from a provider's prompt cache.
+  - **OpenAI's prompt cache gets a key per worker.** Calls to OpenAI's own API carry a `prompt_cache_key`, so one worker's turns, which share everything up to the newest message, land where that part is already cached and are billed at the cached rate. Azure, OpenAI-compatible gateways and the ChatGPT plan route don't get the field.
 - **Cascade Auto stays on a model already in use when it is nearly as good.** A provider serves a repeated prompt prefix from its cache only on the same model, at a fraction of the price. When the best candidate for a subtask is new to the run but a model the run already chose for that tier scores within 3% of it, Auto keeps the one in use and says so in `/why` ("kept X, already in use this run and within 3% of Y, so its prompt cache is reused"). The margin is `routing.cacheAffinity` (default `0.03`; `0` turns it off).
 
 ### Changed

@@ -178,6 +178,13 @@ export interface GenerateOptions {
   /** Name/tag of the current sub-feature (e.g. T2 section title) for cost accounting. */
   featureTag?: string;
   /**
+   * Groups calls that share a long prompt prefix (one worker's turns), so a
+   * provider that routes its prompt cache by key serves the repeated part from
+   * cache. Sent only where the provider documents it (OpenAI's own API, as
+   * prompt_cache_key); ignored everywhere else.
+   */
+  cacheKey?: string;
+  /**
    * The task type the per-call `model` was selected under, when Cascade Auto
    * chose it. Carried so routing evidence lands on the exact selection that
    * ran: a tier can select the same model for two kinds of work in one run,
@@ -978,6 +985,8 @@ export interface ToolsConfig {
   shellBlocklist: string[];
   requireApprovalFor: string[];
   browserEnabled: boolean;
+  /** Offer each worker only the tools its subtask calls for (core/tiers/worker-tools.ts). Default: true. */
+  fitToSubtask?: boolean;
   /**
    * Let a run act on the desktop's built-in browser, not just read it. Separate
    * from `browserEnabled` (headless Playwright) because it drives the user's
