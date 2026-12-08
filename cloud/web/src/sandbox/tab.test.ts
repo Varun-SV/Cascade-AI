@@ -103,3 +103,24 @@ describe('the sandbox a run just asked for', () => {
     expect(ownedSandbox('python', { chat: 'new-chat' }, false)).toBe(fresh);
   });
 });
+
+describe('a chat with both runtimes', () => {
+  it('keeps a Python sandbox and a Linux VM apart, each handed over from the first turn', () => {
+    const py = ownedSandbox('python', { run: 'r1' });
+    const vm = ownedSandbox('linux', { run: 'r1' });
+    expect(py).not.toBe(vm);
+    adoptRunSandbox('r1', 'conv-a');
+    expect(ownedSandbox('python', { chat: 'conv-a' }, false)).toBe(py);
+    expect(ownedSandbox('linux', { chat: 'conv-a' }, false)).toBe(vm);
+  });
+
+  it('keeps at most one idle Linux VM, without touching the Python sandboxes', () => {
+    const vmA = ownedSandbox('linux', { chat: 'a' });
+    ownedSandbox('python', { chat: 'a' });
+    const vmB = ownedSandbox('linux', { chat: 'b' });
+    expect(ownedSandbox('linux', { chat: 'a' }, false)).toBeNull();
+    expect(ownedSandbox('linux', { chat: 'b' }, false)).toBe(vmB);
+    expect(ownedSandbox('python', { chat: 'a' }, false)).not.toBeNull();
+    expect(vmA).not.toBe(vmB);
+  });
+});

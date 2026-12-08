@@ -6,9 +6,9 @@
 // One sandbox per tab and runtime, booted on first use and kept for later runs in the
 // tab, so a follow-up message finds the files the last run left.
 
-import { PYTHON_SANDBOX_TOOLS, type SandboxToolDefinition } from './tools.js';
+import { LINUX_SANDBOX_TOOLS, PYTHON_SANDBOX_TOOLS, type SandboxToolDefinition } from './tools.js';
 
-export type SandboxRuntime = 'python';
+export type SandboxRuntime = 'python' | 'linux';
 export type SandboxStatus = 'idle' | 'booting' | 'ready' | 'failed';
 export type SandboxCallResult = { ok: true; output: string } | { ok: false; error: string };
 export interface SandboxFile { path: string; size: number }
@@ -44,6 +44,7 @@ export interface BrowserSandbox {
 }
 
 const defaultWorker = (): WorkerLike => new Worker(new URL('./pythonWorker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike;
+const linuxWorker = (): WorkerLike => new Worker(new URL('./linuxWorker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike;
 
 export function createPythonSandbox(opts: {
   makeWorker?: () => WorkerLike;
@@ -51,10 +52,51 @@ export function createPythonSandbox(opts: {
   callLimitMs?: number;
   bootLimitMs?: number;
 } = {}): BrowserSandbox {
-  const makeWorker = opts.makeWorker ?? defaultWorker;
   const indexURL = opts.indexURL ?? new URL(`/pyodide/v${PYODIDE_VERSION}/`, globalThis.location?.href ?? 'http://localhost/').href;
-  const callLimit = opts.callLimitMs ?? CALL_LIMIT_MS;
-  const bootLimit = opts.bootLimitMs ?? BOOT_LIMIT_MS;
+  return createWorkerSandbox({
+    runtime: 'python',
+    label: 'Python sandbox in this browser',
+    tools: PYTHON_SANDBOX_TOOLS,
+    makeWorker: opts.makeWorker ?? defaultWorker,
+    bootMessage: { type: 'boot', indexURL, packageBaseUrl: PYODIDE_PACKAGES_URL },
+    callLimitMs: opts.callLimitMs ?? CALL_LIMIT_MS,
+    bootLimitMs: opts.bootLimitMs ?? BOOT_LIMIT_MS,
+  });
+}
+
+/** Where the Linux VM's files are served (vite.config.ts downloads them into the build). */
+export interface LinuxVmImage { wasm: string; bios: string; vgaBios: string; bzimage: string; initrd: string }
+/** The VM's memory. Enough for Python and a few files; the tab needs about this much more. */
+export const LINUX_VM_MEMORY_MB = 512;
+/** The first start downloads ~24 MB and boots the kernel (about 25 s on a laptop): allowed longer. */
+export const LINUX_BOOT_LIMIT_MS = 300_000;
+
+/** A Linux VM in the tab: v86 running a small Alpine with bash, coreutils and Python 3 (linuxWorker.ts). */
+export function createLinuxSandbox(opts: { image: LinuxVmImage; makeWorker?: () => WorkerLike; callLimitMs?: number; bootLimitMs?: number }): BrowserSandbox {
+  return createWorkerSandbox({
+    runtime: 'linux',
+    label: 'Linux VM in this browser',
+    tools: LINUX_SANDBOX_TOOLS,
+    makeWorker: opts.makeWorker ?? linuxWorker,
+    bootMessage: { type: 'boot', image: opts.image, memoryMB: LINUX_VM_MEMORY_MB },
+    callLimitMs: opts.callLimitMs ?? CALL_LIMIT_MS,
+    bootLimitMs: opts.bootLimitMs ?? LINUX_BOOT_LIMIT_MS,
+  });
+}
+
+/** A sandbox run by a worker that speaks boot / call / files / read (pythonWorker.ts, linuxWorker.ts). */
+function createWorkerSandbox(spec: {
+  runtime: SandboxRuntime;
+  label: string;
+  tools: SandboxToolDefinition[];
+  makeWorker: () => WorkerLike;
+  bootMessage: Record<string, unknown>;
+  callLimitMs: number;
+  bootLimitMs: number;
+}): BrowserSandbox {
+  const makeWorker = spec.makeWorker;
+  const callLimit = spec.callLimitMs;
+  const bootLimit = spec.bootLimitMs;
   let worker: WorkerLike | null = null;
   let status: SandboxStatus = 'idle';
   let booting: Promise<void> | null = null;
@@ -92,7 +134,7 @@ export function createPythonSandbox(opts: {
         else p.resolve(m.type === 'read' ? m.bytes : m.json);
       };
       w.onerror = () => { clearTimeout(timer); stop('The sandbox stopped unexpectedly.'); setStatus('failed', 'stopped unexpectedly'); reject(new Error('The sandbox stopped unexpectedly.')); };
-      w.postMessage({ type: 'boot', indexURL, packageBaseUrl: PYODIDE_PACKAGES_URL });
+      w.postMessage(spec.bootMessage);
     });
     booting.catch(() => { booting = null; });
     return booting;
@@ -122,9 +164,9 @@ export function createPythonSandbox(opts: {
   };
 
   return {
-    runtime: 'python',
-    label: 'Python sandbox in this browser',
-    tools: PYTHON_SANDBOX_TOOLS,
+    runtime: spec.runtime,
+    label: spec.label,
+    tools: spec.tools,
     get status() { return status; },
     boot,
     call: (tool, input) => serial(async () => {

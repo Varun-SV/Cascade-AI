@@ -84,3 +84,31 @@ export const PYTHON_SANDBOX_TOOLS: SandboxToolDefinition[] = [
     inputSchema: { type: 'object', properties: { path: str('Path to delete') }, required: ['path'] },
   },
 ];
+
+/**
+ * The Linux VM's tools (linuxWorker.ts, vm/agent.py): the same names and inputs, run for
+ * real in a small Alpine Linux, with bash, coreutils and Python 3. What differs is said.
+ */
+export const LINUX_SANDBOX_TOOLS: SandboxToolDefinition[] = PYTHON_SANDBOX_TOOLS.map((t) => {
+  if (t.name === 'shell') {
+    return {
+      ...t,
+      description: 'Run a bash command in a Linux VM in the user\'s browser (Alpine Linux, 32-bit): bash, coreutils, grep, sed, awk, find, tar, gzip, xz, jq, bc, diff, file and Python 3. Each call starts in /home/sandbox (or cwd). No network, and no package installs.',
+    };
+  }
+  if (t.name === 'run_code') {
+    return {
+      ...t,
+      description: 'Run a Python 3 or bash script in the Linux VM. Python has its standard library only (no numpy or Pillow here); files are the VM\'s, under /home/sandbox.',
+      inputSchema: {
+        ...t.inputSchema,
+        properties: {
+          ...(t.inputSchema['properties'] as Record<string, unknown>),
+          language: { type: 'string', enum: ['python', 'bash'], description: 'python or bash' },
+          stdin: { type: 'string', description: 'Text passed to the script on standard input (optional)' },
+        },
+      },
+    };
+  }
+  return { ...t, description: t.description.replace(/the sandbox/gi, 'the Linux VM').replace(/a sandbox/gi, 'a Linux VM') };
+});

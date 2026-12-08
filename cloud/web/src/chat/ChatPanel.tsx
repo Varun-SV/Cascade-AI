@@ -8,7 +8,7 @@ import Message from './Message.js';
 import Composer, { type WorkspacePicker } from './Composer.js';
 import WorkspaceRunCard from './WorkspaceRunCard.js';
 import type { WorkspaceRunView } from '../lib/workspaceRun.js';
-import type { BrowserSandbox } from '../sandbox/sandbox.js';
+import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import type { ThinkingLevel } from '../lib/prefs.js';
 import PlanNotice from './PlanNotice.js';
 import ActivityDrawer from './ActivityDrawer.js';
@@ -28,7 +28,7 @@ interface Props {
   /** The environment picker in the composer; absent when the server has no workspace relay. */
   workspace?: WorkspacePicker;
   /** The run working in a folder on the user's computer, if this conversation has one. */
-  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string) => Pick<BrowserSandbox, 'files' | 'read'> | null };
+  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null };
   messages: ChatMessage[];
   busy: boolean;
   error: string | null;

@@ -8,7 +8,8 @@
 // whichever chat is on screen, which the user may have changed by then. When the run
 // is named, the sandbox becomes that chat's (adoptRunSandbox).
 
-import { createPythonSandbox, type BrowserSandbox, type SandboxRuntime } from './sandbox.js';
+import v86Wasm from 'v86/build/v86.wasm?url';
+import { createLinuxSandbox, createPythonSandbox, type BrowserSandbox, type LinuxVmImage, type SandboxRuntime } from './sandbox.js';
 
 /**
  * At most this many keep a sandbox: each is a Python of its own (tens of MB). The least
@@ -16,19 +17,38 @@ import { createPythonSandbox, type BrowserSandbox, type SandboxRuntime } from '.
  * with every sandbox in use the tab keeps more for a while, until a run lets go.
  */
 export const MAX_SANDBOXES = 3;
+/** A Linux VM takes about 512 MB: at most one idle in a tab (one in use is never closed). */
+export const MAX_LINUX_VMS = 1;
+const CAP: Record<SandboxRuntime, number> = { python: MAX_SANDBOXES, linux: MAX_LINUX_VMS };
+
+/** Where this build serves the Linux VM's files (vite.config.ts), or null when it has none. */
+export function linuxVmImage(): LinuxVmImage | null {
+  // Defined by vite.config.ts; absent under a runner that skips the plugin (tests).
+  const base = typeof __LINUX_VM_BASE__ === 'string' ? __LINUX_VM_BASE__ : null;
+  if (!base) return null;
+  return { wasm: v86Wasm, bios: `${base}seabios.bin`, vgaBios: `${base}vgabios.bin`, bzimage: `${base}bzImage`, initrd: `${base}initramfs.cpio.gz` };
+}
+
+function defaultMake(runtime: SandboxRuntime): BrowserSandbox | null {
+  if (runtime === 'python') return createPythonSandbox();
+  const image = linuxVmImage();
+  return image ? createLinuxSandbox({ image }) : null;
+}
 
 /** Who a sandbox is for: its chat, or, before the chat has an id, the run that will create it. */
 export interface SandboxOwner { chat?: string | undefined; run?: string | undefined }
 
-let make: () => BrowserSandbox = () => createPythonSandbox();
+let make: (runtime: SandboxRuntime) => BrowserSandbox | null = defaultMake;
 const sandboxes = new Map<string, BrowserSandbox>();
 /** How many open runs use each sandbox (bridge.ts holds one from sandbox:open to close or disconnect). */
 const holds = new Map<BrowserSandbox, number>();
 
-const runKey = (run: string): string => `run:${run}`;
-const chatKey = (chat: string): string => `chat:${chat}`;
+// A chat can have one of each: a Python sandbox and a Linux VM.
+const runKey = (runtime: SandboxRuntime, run: string): string => `${runtime}|run:${run}`;
+const chatKey = (runtime: SandboxRuntime, chat: string): string => `${runtime}|chat:${chat}`;
+const runtimeOf = (key: string): SandboxRuntime => key.slice(0, key.indexOf('|')) as SandboxRuntime;
 /** The key a new sandbox for this owner is made under: the chat's, else the run's. Null: no owner known. */
-const keyFor = (o: SandboxOwner): string | null => (o.chat ? chatKey(o.chat) : o.run ? runKey(o.run) : null);
+const keyFor = (runtime: SandboxRuntime, o: SandboxOwner): string | null => (o.chat ? chatKey(runtime, o.chat) : o.run ? runKey(runtime, o.run) : null);
 
 function touch(key: string, sandbox: BrowserSandbox): void {
   sandboxes.delete(key);
@@ -41,8 +61,10 @@ function touch(key: string, sandbox: BrowserSandbox): void {
  * one just asked for, which a run is about to hold (bridge.ts holds it right after).
  */
 function trim(keep?: BrowserSandbox): void {
+  const count = (runtime: SandboxRuntime) => [...sandboxes.keys()].filter((k) => runtimeOf(k) === runtime).length;
   for (const [key, sandbox] of sandboxes) {
-    if (sandboxes.size <= MAX_SANDBOXES) return;
+    const runtime = runtimeOf(key);
+    if (count(runtime) <= CAP[runtime]) continue;
     if (holds.has(sandbox) || sandbox === keep) continue;
     sandboxes.delete(key);
     sandbox.dispose();
@@ -75,27 +97,31 @@ export function holdSandbox(sandbox: BrowserSandbox): () => void {
  * for a runtime this tab cannot run, or with no owner to keep it under.
  */
 export function ownedSandbox(runtime: SandboxRuntime, owner: SandboxOwner, create = true): BrowserSandbox | null {
-  if (runtime !== 'python' || !browserCanSandbox()) return null;
-  for (const key of [owner.chat ? chatKey(owner.chat) : null, owner.run ? runKey(owner.run) : null]) {
+  if (!browserCanSandbox()) return null;
+  for (const key of [owner.chat ? chatKey(runtime, owner.chat) : null, owner.run ? runKey(runtime, owner.run) : null]) {
     const have = key ? sandboxes.get(key) : undefined;
     if (key && have) { touch(key, have); return have; }
   }
-  const key = keyFor(owner);
+  const key = keyFor(runtime, owner);
   if (!create || !key) return null;
-  const made = make();
+  const made = make(runtime);
+  if (!made) return null;
   touch(key, made);
   return made;
 }
 
 /** A first-turn run was named: its provisional sandbox is that chat's from now on. */
 export function adoptRunSandbox(runId: string, conversationId: string): void {
-  const provisional = sandboxes.get(runKey(runId));
-  if (!provisional || !conversationId) return;
-  sandboxes.delete(runKey(runId));
-  const had = sandboxes.get(chatKey(conversationId));
-  // One a run is still using is closed when that run lets go (holdSandbox), not under it.
-  if (had && had !== provisional && !holds.has(had)) had.dispose();
-  touch(chatKey(conversationId), provisional);
+  if (!conversationId) return;
+  for (const runtime of Object.keys(CAP) as SandboxRuntime[]) {
+    const provisional = sandboxes.get(runKey(runtime, runId));
+    if (!provisional) continue;
+    sandboxes.delete(runKey(runtime, runId));
+    const had = sandboxes.get(chatKey(runtime, conversationId));
+    // One a run is still using is closed when that run lets go (holdSandbox), not under it.
+    if (had && had !== provisional && !holds.has(had)) had.dispose();
+    touch(chatKey(runtime, conversationId), provisional);
+  }
 }
 
 /** Module workers and WebAssembly: every current browser, not some old or locked-down ones. */
@@ -104,7 +130,7 @@ export function browserCanSandbox(): boolean {
 }
 
 /** Tests: make fakes instead of Pythons, and start empty. */
-export function resetSandboxesForTest(factory: () => BrowserSandbox): void {
+export function resetSandboxesForTest(factory: (runtime: SandboxRuntime) => BrowserSandbox | null): void {
   for (const s of sandboxes.values()) s.dispose();
   sandboxes.clear();
   holds.clear();

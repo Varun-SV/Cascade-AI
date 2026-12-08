@@ -39,7 +39,8 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "socket.io-client": "^4.8.4",
-    "three": "^0.160.0"
+    "three": "^0.160.0",
+    "v86": "0.5.494"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",

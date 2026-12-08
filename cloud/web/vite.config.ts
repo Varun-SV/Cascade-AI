@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -55,8 +56,73 @@ function pyodideCore(): Plugin {
   };
 }
 
+// The Linux VM sandbox's image (vm/ in the repository: a small Alpine Linux for v86),
+// built by CI and published as a release; vm-image.json pins the release and each
+// file's SHA-256. Downloaded at build time into the bundle, at /vm/<tag>/, so the site
+// serves it like Pyodide. Without it (no network, a file that does not match) the build
+// still succeeds and the Linux VM is not offered: __LINUX_VM__ is null.
+// CASCADE_VM_IMAGE_DIR: a folder that already holds the files (an offline build).
+const vmManifest = JSON.parse(fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'vm-image.json'), 'utf8')) as {
+  tag: string; url: string; files: Record<string, string>;
+};
+const vmCache = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'node_modules/.cache/cascade-linux-vm', vmManifest.tag);
+const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
+
+async function vmImageFiles(): Promise<string | null> {
+  if (process.env.VITEST || process.env.CASCADE_VM_IMAGE === 'off') return null;
+  const from = process.env.CASCADE_VM_IMAGE_DIR;
+  fs.mkdirSync(vmCache, { recursive: true });
+  for (const [name, want] of Object.entries(vmManifest.files)) {
+    const dest = path.join(vmCache, name);
+    if (fs.existsSync(dest) && sha256(fs.readFileSync(dest)) === want) continue;
+    let bytes: Buffer;
+    try {
+      if (from) bytes = fs.readFileSync(path.join(from, name));
+      else {
+        const res = await fetch(vmManifest.url + name);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        bytes = Buffer.from(await res.arrayBuffer());
+      }
+    } catch (e) {
+      console.warn(`[linux-vm] ${name} could not be fetched (${e instanceof Error ? e.message : String(e)}): the Linux VM sandbox is left out of this build.`);
+      return null;
+    }
+    if (sha256(bytes) !== want) {
+      console.warn(`[linux-vm] ${name} does not match vm-image.json: the Linux VM sandbox is left out of this build.`);
+      return null;
+    }
+    fs.writeFileSync(dest, bytes);
+  }
+  return `/vm/${vmManifest.tag}/`;
+}
+
+function linuxVm(): Plugin {
+  let base: string | null = null;
+  return {
+    name: 'cascade-linux-vm',
+    async config() {
+      base = await vmImageFiles();
+      return { define: { __LINUX_VM_BASE__: JSON.stringify(base) } };
+    },
+    configureServer(server) {
+      server.middlewares.use(`/vm/${vmManifest.tag}/`, (req, res, next) => {
+        const name = (req.url ?? '').split('?')[0]!.replace(/^\//, '');
+        if (!base || !(name in vmManifest.files)) return next();
+        res.setHeader('Content-Type', 'application/octet-stream');
+        fs.createReadStream(path.join(vmCache, name)).pipe(res);
+      });
+    },
+    generateBundle() {
+      if (!base) return;
+      for (const name of Object.keys(vmManifest.files)) {
+        this.emitFile({ type: 'asset', fileName: `vm/${vmManifest.tag}/${name}`, source: fs.readFileSync(path.join(vmCache, name)) });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), pyodideCore()],
+  plugins: [react(), pyodideCore(), linuxVm()],
   worker: { format: 'es' },
   resolve: {
     alias: { '@cascade/documents': documents, '@cascade/markdown': markdown },

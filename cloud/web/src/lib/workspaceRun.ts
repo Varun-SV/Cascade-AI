@@ -14,6 +14,10 @@ export const SANDBOX_PREFIX = 'sandbox:';
 export const SANDBOX_PYTHON = 'sandbox:python';
 export const isSandboxChoice = (value: string | undefined): boolean => !!value && value.startsWith(SANDBOX_PREFIX);
 export const SANDBOX_LABEL = 'Python sandbox (this browser)';
+export const SANDBOX_LINUX = 'sandbox:linux';
+export const LINUX_LABEL = 'Linux VM (this browser)';
+/** Below this much device memory (navigator.deviceMemory, GB) the Linux VM is offered but not choosable. */
+export const LINUX_MIN_MEMORY_GB = 4;
 
 export const OFFLINE_HINT = 'Open the Cascade desktop app on it and turn workspace serving on';
 export const CLI_OFFLINE_HINT = 'Run `cascade workspace serve` in the folder on it';
@@ -29,13 +33,26 @@ export interface PickerOption {
 }
 
 /** The environment picker's rows: Cloud first, then one per desktop, offline ones disabled. */
-export function pickerOptions(devices: readonly WorkspaceDevice[], selected: string | undefined, opts: { sandbox?: boolean } = {}): PickerOption[] {
+export function pickerOptions(
+  devices: readonly WorkspaceDevice[],
+  selected: string | undefined,
+  opts: { sandbox?: boolean; linux?: boolean; deviceMemoryGB?: number } = {},
+): PickerOption[] {
+  // navigator.deviceMemory: rounded, capped at 8, and absent in some browsers. Unknown is allowed.
+  const tooLittle = opts.deviceMemoryGB !== undefined && opts.deviceMemoryGB < LINUX_MIN_MEMORY_GB;
   return [
     { value: CLOUD_ENV, label: 'Cloud (no files)', sub: 'Runs here with no access to your files', disabled: false },
     ...(opts.sandbox ? [{
       value: SANDBOX_PYTHON, label: SANDBOX_LABEL,
       sub: 'A terminal for the AI inside this tab: Python and a small shell. It never touches your files; its own go when you close the tab.',
       disabled: false,
+    }] : []),
+    ...(opts.sandbox && opts.linux ? [{
+      value: SANDBOX_LINUX, label: LINUX_LABEL,
+      sub: tooLittle && selected !== SANDBOX_LINUX
+        ? `Needs a device with at least ${LINUX_MIN_MEMORY_GB} GB of memory. The Python sandbox works here.`
+        : 'A full Linux (bash, coreutils, Python 3) in a virtual machine in this tab. It uses about 600 MB of memory; the first start downloads about 24 MB and takes around half a minute.',
+      disabled: tooLittle && selected !== SANDBOX_LINUX,
     }] : []),
     ...devices.map<PickerOption>((d) => ({
       value: d.id, label: d.name, online: d.online,
@@ -49,6 +66,7 @@ export function pickerOptions(devices: readonly WorkspaceDevice[], selected: str
 /** The chosen device's name for a chip, or null for Cloud. An unknown id reads as a device that is gone. */
 export function chosenDeviceName(devices: readonly WorkspaceDevice[], selected: string | undefined): string | null {
   if (!selected) return null;
+  if (selected === SANDBOX_LINUX) return 'Linux VM';
   if (isSandboxChoice(selected)) return 'Python sandbox';
   return devices.find((d) => d.id === selected)?.name ?? 'Unknown computer';
 }
@@ -59,8 +77,9 @@ export function workspaceDeviceForRun(selected: string | undefined): string | un
 }
 
 /** A conversation's choice, as a run's payload carries it: a computer, or a sandbox in this tab. */
-export function environmentForRun(selected: string | undefined): { workspaceDeviceId?: string; sandbox?: 'python' } {
+export function environmentForRun(selected: string | undefined): { workspaceDeviceId?: string; sandbox?: 'python' | 'linux' } {
   if (selected === SANDBOX_PYTHON) return { sandbox: 'python' };
+  if (selected === SANDBOX_LINUX) return { sandbox: 'linux' };
   const workspaceDeviceId = workspaceDeviceForRun(selected);
   return workspaceDeviceId ? { workspaceDeviceId } : {};
 }

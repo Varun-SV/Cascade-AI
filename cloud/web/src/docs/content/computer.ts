@@ -163,6 +163,13 @@ cascade relay forget         # remove this machine, on the server and here`),
         '**So it does not ask.** On a computer, risky commands ask you first. In the sandbox there is nothing of yours to harm, so commands run straight away.',
         '**Nothing runs on the server,** and the server logs none of the commands or their output.',
       ),
+      h2('Linux VM'),
+      p('Next to the Python sandbox, **Environment** offers **Linux VM (this browser)**: a small Alpine Linux in a virtual machine (v86, in WebAssembly) inside the tab. The run gets real bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3 (standard library only), on files under `/home/sandbox` in the VM. It has no network, so nothing can be installed, and it reaches nothing of yours.'),
+      ul(
+        '**It needs more memory,** about 600 MB. A device that reports under 4 GB of memory shows the option but cannot choose it; the Python sandbox works there.',
+        '**The first start downloads about 24 MB** and boots the VM, which takes around half a minute. Later runs in the chat reuse it.',
+        '**Files work the same way:** attached images are put in it, **Files in the sandbox** lists them with downloads, and each chat has its own VM. A tab keeps at most one idle VM.',
+      ),
       h2('Limits'),
       ul(
         'A call that runs for more than five minutes is stopped, and the sandbox restarts empty. The run is told its files are gone.',

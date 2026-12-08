@@ -58,6 +58,14 @@ describe('a run\'s sandbox in the browser tab', () => {
     expect(t.emitted.at(-1)).toMatchObject({ event: 'sandbox:close' });
   });
 
+  it('opens a Linux VM when the run asks for one, saying so in its tools', async () => {
+    const t = tab();
+    const ws = await openSandboxForRun(t.transport, 'linux');
+    expect(t.emitted[0]).toMatchObject({ event: 'sandbox:open', payload: { runtime: 'linux' } });
+    expect(ws.remote.tools[0]!.description).toContain('Linux virtual machine');
+    ws.release('done');
+  });
+
   it('names the chat in the open, when the run has one, so the tab keeps a sandbox per chat', async () => {
     const t = tab();
     const ws = await openSandboxForRun(t.transport, 'python', { chat: 'conv-a' });
