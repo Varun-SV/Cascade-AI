@@ -76,6 +76,42 @@ const CHECKLISTS: ReadonlyArray<{ kind: string; words: RegExp; rules: readonly s
   },
 ];
 
+/**
+ * Notes on the craft of making some kinds of thing, for every worker on a request that
+ * asks for one, whatever the tier: unlike the checklists above they are not requirements
+ * for the planner to keep or drop. They come from deliverables that met the request and
+ * were still poor: a picture book whose cover hid the hero's face under a star, every page
+ * the same scene, stories that ended "He learned that…", and the same "Pip" and magic seed
+ * in two separate requests.
+ */
+const CRAFT_NOTES: ReadonlyArray<{ kind: string; words: RegExp; notes: readonly string[] }> = [
+  {
+    kind: 'stories',
+    words: /(?<!\buser )\b(stor(y|ies)|tales?|fables?|fairy ?tales?|bedtime|picture ?books?|poems?|rhymes?|fiction|novels?)\b/,
+    notes: [
+      'Make the characters, names and premise fresh, not the first that come to mind (no stock names such as Pip, Luna or Milo, no magic seed that grows into a glowing flower), and different from one story to the next in a collection',
+      'Let what happens show the lesson; do not end by stating the moral ("He learned that…")',
+      'Write for the reader the request names; for young children, short sentences, concrete things, and sounds or repetition they can join in with',
+    ],
+  },
+  {
+    kind: 'visual documents',
+    words: /\b(pdfs?|picture ?books?|illustrat\w*|posters?|flyers?|brochures?|leaflets?|booklets?|slides?|slide ?decks?|presentations?|infographics?|comics?)\b/,
+    notes: [
+      'Before you deliver, look at every page or picture you made (view_image, with page for a page of a PDF, or render the page to an image and look at that), and fix what is wrong: nothing covering a face or text, nothing cut off or overlapping, no page mostly empty, text large enough to read',
+      'Each picture shows what its own page says happens; do not repeat one scene with small changes',
+      'Where it needs pictures (a picture book, a story for children, a poster or flyer), make them with generate_image where you have it (one per page, medium quality is enough, the characters described the same way in every prompt), not with shapes drawn in code; a report or a form needs none',
+      'Save the deliverable once, under one name: no copies under other names',
+    ],
+  },
+];
+
+/** The craft notes for the kinds of thing this request asks for (CRAFT_NOTES), as one list. */
+export function craftNotes(request: string): string[] {
+  const text = latestMessage(request).toLowerCase();
+  return CRAFT_NOTES.filter((c) => c.words.test(text)).flatMap((c) => [...c.notes]);
+}
+
 /** The kinds of work this request mentions, each with its rules, in list order. */
 export function checklistsFor(request: string): Array<{ kind: string; rules: readonly string[] }> {
   const text = request.toLowerCase();

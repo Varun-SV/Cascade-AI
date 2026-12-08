@@ -590,6 +590,12 @@ export interface T2ToT3Assignment {
    */
   originalRequest?: string;
   /**
+   * The person's own words, when the description carries more around them (a host's
+   * guidance, memories). Checks of what was asked for read these: the guidance a host
+   * adds can mention pictures without anyone asking for one.
+   */
+  askedFor?: string;
+  /**
    * The planner's unstated requirements (core/tiers/implied-requirements.ts),
    * shown after the request in a block of their own, below it.
    */

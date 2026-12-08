@@ -324,6 +324,35 @@ describe('view_image', () => {
     expect(channels[1]!.mean - channels[0]!.mean).toBeGreaterThan(3);
   });
 
+  it('shows a file from a workspace this machine cannot read (a browser sandbox), a PDF page by its number', async () => {
+    // A picture book's cover had a star over the hero's face: nobody could look at the
+    // PDF in the sandbox before it was delivered.
+    const assets = new ImageAssets();
+    const asked: Array<{ path: string; page?: number }> = [];
+    assets.setReader(async (p, { page }) => {
+      asked.push({ path: p, ...(page ? { page } : {}) });
+      return p === 'book.pdf' ? { bytes: await picture(600, 800), mime: 'image/jpeg', width: 600, height: 800 } : null;
+    });
+    const { views, showImage } = shown();
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+
+    const out = await tool.execute({ image: 'book.pdf', page: 3 }, { showImage } as never);
+    expect(out).toMatch(/^Showing the whole image \(600×800 pixels\)/);
+    expect(asked).toEqual([{ path: 'book.pdf', page: 3 }]);
+    expect(views[0]!.caption).toMatch(/^view_image: book\.pdf page 3,/);
+    // Another page is a picture of its own, with looks of its own.
+    expect(await tool.execute({ image: 'book.pdf', page: 4 }, { showImage } as never)).toMatch(/Looked so far \(1\)/);
+  });
+
+  it('says what went wrong when the workspace cannot show the file, and asks for a rendered page for a PDF it has no reader for', async () => {
+    const assets = new ImageAssets();
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+    const { showImage } = shown();
+    expect(await tool.execute({ image: 'out/book.pdf' }, { showImage } as never)).toMatch(/a PDF cannot be shown here\. Render the page/);
+    assets.setReader(async () => { throw new Error('This PDF has 2 pages; there is no page 9.'); });
+    expect(await tool.execute({ image: 'out/book.pdf', page: 9 }, { showImage } as never)).toBe('Error: could not show out/book.pdf: This PDF has 2 pages; there is no page 9.');
+  });
+
   it('lists the looks so far, and after the last one asks for the answer instead of another picture', async () => {
     const assets = new ImageAssets();
     assets.set('a.jpg', { bytes: await picture(800, 600), mime: 'image/jpeg', width: 800, height: 600 });

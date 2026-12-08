@@ -356,7 +356,7 @@ export function isProductName(match: string): boolean {
  * deliverable, so we don't demand a file it has no way to write.
  */
 export function shouldRequireArtifact(
-  assignment: { files?: string[]; description?: string; expectedOutput?: string; producesFiles?: boolean } | undefined,
+  assignment: { files?: string[]; description?: string; expectedOutput?: string; producesFiles?: boolean; askedFor?: string } | undefined,
   toolNames: string[],
 ): boolean {
   if (!toolNames.some((n) => ARTIFACT_TOOLS.has(n))) return false;
@@ -365,7 +365,10 @@ export function shouldRequireArtifact(
   if (assignment?.producesFiles === false) return false;
   // An explicit spec slice is authoritative — no regex guessing needed.
   if (assignment?.files?.length) return true;
-  const haystack = `${assignment?.description ?? ''}\n${assignment?.expectedOutput ?? ''}`;
+  // The person's own words where the host kept them apart: a sandbox's guidance around them
+  // named an example file (`stories.pdf`), and a request for photos of a phone was made to
+  // deliver one, with an agents.md beside it.
+  const haystack = assignment?.askedFor ?? `${assignment?.description ?? ''}\n${assignment?.expectedOutput ?? ''}`;
   // A product's name ("What's new in Node.js?") asks for no file.
   const named = (haystack.match(new RegExp(ARTIFACT_FILE_RE.source, 'gi')) ?? []).filter((m) => !isProductName(m));
   return named.length > 0
@@ -412,7 +415,7 @@ const CHART_BLOCK_RE = /^\s*```+\s*chart\s*:/im;
  * Returns the issue to correct, or null when the deliverable is fine.
  */
 export function missingVisualEvidence(
-  assignment: { description?: string; expectedOutput?: string; originalRequest?: string; images?: unknown[] } | undefined,
+  assignment: { description?: string; expectedOutput?: string; originalRequest?: string; askedFor?: string; images?: unknown[] } | undefined,
   output: string,
   calledTools: string[],
   toolNames: string[],
@@ -424,7 +427,9 @@ export function missingVisualEvidence(
   const canCapture = toolNames.includes('browser_control');
   const canVisualize = canCapture || toolNames.includes('generate_image') || toolNames.includes('generate_document') || toolNames.includes('find_image');
   if (!canVisualize) return null;
-  const haystack = `${assignment?.description ?? ''}\n${assignment?.expectedOutput ?? ''}`;
+  // The person's own words where the host kept them apart: its guidance around them may
+  // mention pictures (a sandbox's "view_image shows a picture"), which asked for none.
+  const haystack = assignment?.askedFor ?? `${assignment?.description ?? ''}\n${assignment?.expectedOutput ?? ''}`;
   if (!VISUAL_REQUEST_RE.test(haystack)) return null;
   if (calledTools.some((t) => VISUAL_TOOLS.has(t))) return null;
   if (IMAGE_REF_RE.test(output) || CHART_BLOCK_RE.test(output)) return null;

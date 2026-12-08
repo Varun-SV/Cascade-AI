@@ -37,6 +37,12 @@ export interface RemoteWorkspace {
   readonly closed: Promise<string>;
   /** Told when a call waits for the person's answer on the machine. */
   onWaiting(fn: (call: { id: string; tool: string; worker?: string }) => void): void;
+  /**
+   * A call the server makes itself, never one of the run's tools: a file write it does for
+   * the run, or a service only some workspaces answer (a browser sandbox's `_snapshot`,
+   * INTERNAL_CALLS). Rejects with the workspace's error.
+   */
+  request(tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
   close(reason?: string): void;
 }
 
@@ -112,6 +118,7 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
           tools: f.tools.map((d) => new RemoteWorkspaceTool(d, call, { ...(opts.where ? { where: opts.where } : {}), approved: opts.approved === true })),
           closed,
           onWaiting: (fn) => { waiters.push(fn); },
+          request: (tool, input, signal) => call(tool, input, signal).then((r) => r.output),
           close: (reason = 'the run is over') => end(reason),
         });
         return;

@@ -54,10 +54,11 @@ const ESCALATION_DECISION_TIMEOUT_MS = 5 * 60_000;
  * who is going to answer has.
  */
 const CLARIFICATION_TIMEOUT_MS = 2 * 60_000;
-import { buildMediaTools, type AssetSink } from '../tools/generate-media.js';
+import { buildMediaTools, type AssetSink, type MediaMirror } from '../tools/generate-media.js';
 import { buildReportImageTools, type ImageSink } from '../tools/report-images.js';
-import { ImageAssets } from '../media/report-images.js';
+import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.js';
 import { attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
+import { craftNotes, looksLikeBuildRequest } from './tiers/domain-checklists.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
 import { RunBreaker } from './run-breaker.js';
@@ -1139,6 +1140,22 @@ export class Cascade extends EventEmitter {
   }
 
   /**
+   * The run's files are in a workspace this machine cannot read (a browser sandbox):
+   * `mirror` copies each picture the run generates or finds into it, so code there can use
+   * it, and `reader` shows view_image a file there (a picture, or a page of a PDF), so the
+   * run can look at what it made before delivering it. Either may be left out.
+   */
+  setRemoteWorkspaceMedia(media: { mirror?: MediaMirror; reader?: WorkspaceImageReader }): void {
+    this.mediaMirror = media.mirror;
+    this.imageAssets.setReader(media.reader);
+    this.registerMediaTools(this.workspacePath);
+  }
+
+  private mediaMirror?: MediaMirror;
+  /** Late-bound: the tools are made before a host sets the mirror. */
+  private readonly mirror: MediaMirror = (asset) => (this.mediaMirror ? this.mediaMirror(asset) : Promise.resolve(null));
+
+  /**
    * Give the run tools that run on another machine: a workspace the user serves
    * from their own computer (src/workspace/remote.ts). Registered outside the
    * `enabledTools` allowlist, like the browser: that list limits what THIS machine
@@ -1289,7 +1306,7 @@ export class Cascade extends EventEmitter {
     // person's own "not this tool", still applies.
     const disabled = this.config.tools?.disabledTools ?? [];
     const allowed = (name: string) => !this.toolRegistry.hasTool(name) && !disabled.includes(name);
-    for (const tool of buildReportImageTools({ assets: this.imageAssets, sink: this.imageSink(this.workspacePath) }, { web: true, imageSource: true })) {
+    for (const tool of buildReportImageTools({ assets: this.imageAssets, sink: this.imageSink(this.workspacePath), mirror: this.mirror }, { web: true, imageSource: true })) {
       if (!allowed(tool.name)) continue;
       tool.setWorkspaceRoot(this.workspacePath);
       this.toolRegistry.register(tool);
@@ -1348,6 +1365,7 @@ export class Cascade extends EventEmitter {
         lookupProvider: (provider) => (this.config.providers ?? []).find((p) => p.type === provider),
         // Kept as they are saved, so a generated picture can be marked up too.
         sink: this.imageAssets.recording(this.baseMediaSink(workspacePath), { kind: 'generated' }),
+        mirror: this.mirror,
       },
       async (p) => {
         const fsp = await import('node:fs/promises');
@@ -1359,8 +1377,9 @@ export class Cascade extends EventEmitter {
     // may reach the web at all, annotate_image wherever images can be saved.
     const web = this.toolRegistry.hasTool('web_fetch') || this.toolRegistry.hasTool('web_search');
     const imageTools = buildReportImageTools(
-      { assets: this.imageAssets, sink: this.imageSink(workspacePath) },
-      { web, imageSource: tools.some((t) => t.name === 'generate_image') || this.toolRegistry.hasTool('browser_control') },
+      { assets: this.imageAssets, sink: this.imageSink(workspacePath), mirror: this.mirror },
+      // A workspace that shows its own files is something to look at, too.
+      { web, imageSource: tools.some((t) => t.name === 'generate_image') || this.toolRegistry.hasTool('browser_control') || !!this.imageAssets.reader },
     );
     this.imageToolsWorkspace = workspacePath;
 
@@ -2496,6 +2515,12 @@ ${prompt}`
     // like "1" ran as a standalone task. No-op when there's no history.
     let rootPrompt = buildContextualPrompt(options.prompt, options.conversationHistory);
 
+    // Notes on the craft of what the person asked for (a story, an illustrated PDF): read
+    // from their own message, never from what a host put around it, and seen by every tier.
+    const asked = options.routingPrompt ?? options.prompt;
+    const craft = looksLikeBuildRequest(asked) ? craftNotes(asked) : [];
+    if (craft.length) rootPrompt = `${rootPrompt}\n\nNotes on making this kind of thing:\n${craft.map((n) => `- ${n}`).join('\n')}`;
+
     // Images the person gave: pasted or uploaded, or addresses of images in
     // their message (fetched only where the run may reach the web). Kept where
     // every worker's tools can reach them, and named in the request, so no
@@ -2617,6 +2642,8 @@ ${prompt}`
         subtaskId: taskId,
         subtaskTitle: 'Direct Request',
         description: rootPrompt,
+        // What the person typed, apart from what the host put around it.
+        ...(options.routingPrompt ? { askedFor: options.routingPrompt } : {}),
         expectedOutput: 'A complete and direct answer.',
         constraints: [],
         peerT3Ids: [],

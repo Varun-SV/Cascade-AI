@@ -152,6 +152,18 @@ describe('a run started with sandbox: python', () => {
     await vi.waitFor(() => expect(t.emitted.some((e) => e.event === 'sandbox:close')).toBe(true));
   }, 30_000);
 
+  it('lets the run look at files in the sandbox and copies its pictures there', async () => {
+    const media: unknown[] = [];
+    const spy = vi.spyOn(Cascade.prototype, 'setRemoteWorkspaceMedia').mockImplementation((m) => { media.push(m); });
+    cleanup.push(() => spy.mockRestore());
+    const { t, result } = await start();
+    await result;
+    expect(media).toHaveLength(1);
+    expect(media[0]).toMatchObject({ mirror: expect.any(Function), reader: expect.any(Function) });
+    expect(SANDBOX_FILE_DELIVERY).toMatch(/view_image shows a picture in the sandbox/);
+    await vi.waitFor(() => expect(t.emitted.some((e) => e.event === 'sandbox:close')).toBe(true));
+  }, 30_000);
+
   it('is refused, saying why, when the server has it off or the run asks for a computer too', async () => {
     const off = await start({ off: true });
     await expect(off.result).rejects.toThrow(/turned off on this server/);

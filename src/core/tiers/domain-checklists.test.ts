@@ -51,3 +51,27 @@ describe('latestMessage', () => {
   });
 });
 
+
+describe('craftNotes', () => {
+  it('gives notes for stories and for illustrated documents, from what the request asks for', async () => {
+    const { craftNotes } = await import('./domain-checklists.js');
+    const stories = craftNotes('Hi, can you create me a pdf file, consisting of short stories for children');
+    expect(stories.join('\n')).toMatch(/fresh/);
+    expect(stories.join('\n')).toMatch(/do not end by stating the moral/);
+    expect(stories.join('\n')).toMatch(/look at every page or picture you made/);
+    const book = craftNotes('can you create a picture book for me');
+    expect(book.join('\n')).toMatch(/generate_image/);
+    expect(book.join('\n')).toMatch(/Save the deliverable once/);
+  });
+
+  it('gives none for other work, or for user stories in software', async () => {
+    const { craftNotes } = await import('./domain-checklists.js');
+    expect(craftNotes('Build a REST API for invoices')).toEqual([]);
+    expect(craftNotes('Write user stories for the login page')).toEqual([]);
+  });
+
+  it('reads only the latest message of a request that carries earlier conversation', async () => {
+    const { craftNotes } = await import('./domain-checklists.js');
+    expect(craftNotes('Earlier: tell me a bedtime story\n\nLatest user message:\nfix the failing test')).toEqual([]);
+  });
+});

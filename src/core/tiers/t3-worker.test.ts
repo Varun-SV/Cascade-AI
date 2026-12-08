@@ -3172,3 +3172,26 @@ describe('an image the person gave', () => {
     expect(String(plain.sent[0]!.messages.find((m) => m.role === 'user')!.content)).not.toMatch(/Working with the image/);
   });
 });
+
+describe('checks of what was asked for read the person\'s own words', () => {
+  // A sandbox run's prompt carries the host's guidance around the request. It named an
+  // example file (`stories.pdf`) and mentioned pictures: a request for photos of a phone
+  // was made to deliver a stories.pdf and an agents.md, and "make leak-check.txt" got an
+  // AI illustration of its own text.
+  const guidance = 'Every file in the sandbox is listed under your reply (for example `stories.pdf`). view_image shows a picture in the sandbox.\n\n---\n\n';
+  const tools = ['shell', 'file_write', 'generate_image', 'find_image'];
+
+  it('demands no file the person did not ask for', () => {
+    const asked = 'fetch the images of redmi turbo 5 and annotate where the hardware is lacking';
+    expect(shouldRequireArtifact({ description: guidance + asked, expectedOutput: 'A complete and direct answer.' }, tools)).toBe(true);
+    expect(shouldRequireArtifact({ description: guidance + asked, expectedOutput: 'A complete and direct answer.', askedFor: asked }, tools)).toBe(false);
+    expect(shouldRequireArtifact({ description: guidance + 'write notes.md', askedFor: 'write notes.md' }, tools)).toBe(true);
+  });
+
+  it('demands no picture the person did not ask for', () => {
+    const asked = 'Using the shell, create leak-check.txt containing "from chat one".';
+    expect(missingVisualEvidence({ description: guidance + asked, expectedOutput: 'A complete and direct answer.' }, 'done', [], tools)).not.toBeNull();
+    expect(missingVisualEvidence({ description: guidance + asked, expectedOutput: 'A complete and direct answer.', askedFor: asked }, 'done', [], tools)).toBeNull();
+    expect(missingVisualEvidence({ description: guidance + 'draw me a picture of a fox', askedFor: 'draw me a picture of a fox' }, 'here it is', [], tools)).not.toBeNull();
+  });
+});
