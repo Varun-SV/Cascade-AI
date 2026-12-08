@@ -36,3 +36,11 @@ describe('looksLikeBuildRequest', () => {
   });
 });
 
+describe('looksLikeBuildRequest on hostile input', () => {
+  it('stays fast on a long run of newlines', () => {
+    const started = Date.now();
+    expect(looksLikeBuildRequest(`\n${'\n'.repeat(200_000)}x`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+});
+

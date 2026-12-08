@@ -100,7 +100,10 @@ const READ_ONLY_LEAD = /^\s*(?:please\s+)?(?:explain|describe|summari[sz]e|revie
  */
 export function looksLikeBuildRequest(request: string): boolean {
   // The latest message, where a request carries earlier conversation before it.
-  const latest = request.split(/\n\s*Latest user message:\s*\n/i).at(-1) ?? request;
+  // A plain search, not a regex: \s* around newlines backtracks without bound on a run of them (CodeQL).
+  const marker = 'Latest user message:';
+  const at = request.lastIndexOf(marker);
+  const latest = at >= 0 ? request.slice(at + marker.length) : request;
   return BUILD_VERB.test(latest) && !READ_ONLY_LEAD.test(latest);
 }
 
