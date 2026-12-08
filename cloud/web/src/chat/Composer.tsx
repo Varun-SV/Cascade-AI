@@ -97,6 +97,10 @@ export interface WorkspacePicker {
    * missing, but its menu says why and offers Cloud only.
    */
   unavailable?: boolean;
+  /** The Python sandbox in this tab is offered. */
+  sandbox?: boolean;
+  /** Computers can serve runs here (the workspace relay); without it only Cloud and the sandbox show. */
+  relay?: boolean;
 }
 
 interface Props {
@@ -297,7 +301,7 @@ export default function Composer({
       ];
     }
     if (key === 'env' && workspace) {
-      const opts = pickerOptions(workspace.devices, workspace.selected);
+      const opts = pickerOptions(workspace.devices, workspace.selected, { sandbox: workspace.sandbox === true });
       const items: MenuItem[] = [{ kind: 'label', label: 'Where this chat works' }];
       for (const o of opts) {
         const isCloud = o.value === CLOUD_ENV;
@@ -312,8 +316,8 @@ export default function Composer({
       }
       if (workspace.loading && !workspace.known) items.push({ kind: 'custom', key: 'env-loading', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">Looking for your computers…</p> });
       else if (workspace.failed && !workspace.known) items.push({ kind: 'custom', key: 'env-failed', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">Could not load your computers. Try again.</p> });
-      else if (workspace.known && workspace.devices.length === 0) items.push({ kind: 'custom', key: 'env-none', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">{NO_DEVICES_HINT}</p> });
-      if (workspace.selected !== undefined) items.push({ kind: 'custom', key: 'env-fast', render: <p className="m-0 px-[9px] py-1 text-[12px] text-ink-500">Fast answer is off while a computer is chosen: it uses no tools, so it cannot work in your files.</p> });
+      else if (workspace.relay !== false && workspace.known && workspace.devices.length === 0) items.push({ kind: 'custom', key: 'env-none', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">{NO_DEVICES_HINT}</p> });
+      if (workspace.selected !== undefined) items.push({ kind: 'custom', key: 'env-fast', render: <p className="m-0 px-[9px] py-1 text-[12px] text-ink-500">Fast answer is off while a computer or the sandbox is chosen: it uses no tools, so it cannot work there.</p> });
       return items;
     }
     if (key === 'thinking') {

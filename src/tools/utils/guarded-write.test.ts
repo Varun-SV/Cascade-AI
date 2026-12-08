@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeGuardedWorkspaceFile } from './guarded-write.js';
+import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from './guarded-write.js';
 
 function workspace() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-guarded-'));
@@ -43,5 +43,33 @@ describe('writeGuardedWorkspaceFile', () => {
     expect(await writeGuardedWorkspaceFile({ ...host, getTool: () => ({ remote: true }) }, 'a.png', 'x')).toBe(false);
     expect(await writeGuardedWorkspaceFile({ getWorkspaceRoot: () => root }, 'b.png', 'x')).toBe(false);
     expect(fs.readdirSync(root)).toEqual([]);
+  });
+});
+
+describe('writeRemoteWorkspaceFile', () => {
+  const base64Schema = { type: 'object', properties: { path: {}, content: {}, encoding: { type: 'string', enum: ['utf8', 'base64'] } } };
+
+  it('hands the bytes, as base64, to a remote file_write that takes them', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const host = { getTool: () => ({ remote: true, inputSchema: base64Schema, execute: async (input: Record<string, unknown>) => { calls.push(input); return 'ok'; } }) };
+    expect(await writeRemoteWorkspaceFile(host, '.cascade/inputs/r/image-1.png', new Uint8Array([1, 2, 3]))).toBe(true);
+    expect(calls).toEqual([{ path: '.cascade/inputs/r/image-1.png', content: 'AQID', encoding: 'base64' }]);
+  });
+
+  it('writes nothing to a folder on the user\'s computer, whose file_write takes text only', async () => {
+    let called = false;
+    const host = { getTool: () => ({ remote: true, inputSchema: { type: 'object', properties: { path: {}, content: {} } }, execute: async () => { called = true; return 'ok'; } }) };
+    expect(await writeRemoteWorkspaceFile(host, 'x.png', new Uint8Array([1]))).toBe(false);
+    expect(called).toBe(false);
+  });
+
+  it('writes nothing through a local file_write, and says false when the remote one fails', async () => {
+    let called = false;
+    const local = { getTool: () => ({ inputSchema: base64Schema, execute: async () => { called = true; return 'ok'; } }) };
+    expect(await writeRemoteWorkspaceFile(local, 'x.png', new Uint8Array([1]))).toBe(false);
+    expect(called).toBe(false);
+    const failing = { getTool: () => ({ remote: true, inputSchema: base64Schema, execute: async () => { throw new Error('too large'); } }) };
+    expect(await writeRemoteWorkspaceFile(failing, 'x.png', new Uint8Array([1]))).toBe(false);
+    expect(await writeRemoteWorkspaceFile({}, 'x.png', new Uint8Array([1]))).toBe(false);
   });
 });

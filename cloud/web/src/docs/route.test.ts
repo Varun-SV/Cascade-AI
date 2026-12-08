@@ -45,7 +45,7 @@ describe('docs content', () => {
       'overview', 'quick-start', 'desktop-app', 'cli', 'sdk', 'openai-api',
       'providers-and-keys', 'how-tiers-route', 'thinking-levels', 'web-search', 'attachments', 'file-generation', 'images',
       'memories', 'skills', 'connectors-and-mcp', 'spend-and-budget', 'conversations-and-branches',
-      'workspaces', 'browser-relay', 'checkpoints-and-undo', 'privacy-paths', 'process-jail',
+      'workspaces', 'python-sandbox', 'browser-relay', 'checkpoints-and-undo', 'privacy-paths', 'process-jail',
       'cli-commands', 'slash-commands', 'settings-panel', 'keyboard-shortcuts', 'auto-mode',
       'config-file', 'cascadeignore', 'environment-variables', 'self-hosting', 'server-environment',
       'faq', 'troubleshooting', 'privacy', 'changelog',

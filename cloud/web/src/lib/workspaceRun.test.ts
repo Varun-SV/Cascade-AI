@@ -1,8 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  CLOUD_ENV, OFFLINE_HINT, CLI_OFFLINE_HINT, applyWorkspaceEvent, changedSinceReadFiles, chosenDeviceName, clearWaiting, collectChangedFiles,
-  editDiff, parseWorkspaceEvent, pickerOptions, workspaceDeviceForRun, type WorkspaceEvent, type WorkspaceRunView,
-} from './workspaceRun.js';
+import { CLI_OFFLINE_HINT, CLOUD_ENV, OFFLINE_HINT, SANDBOX_PYTHON, applyWorkspaceEvent, changedSinceReadFiles, chosenDeviceName, clearWaiting, collectChangedFiles, editDiff, environmentForRun, parseWorkspaceEvent, pickerOptions, type WorkspaceEvent, type WorkspaceRunView, workspaceDeviceForRun } from './workspaceRun.js';
 
 const devices = [{ id: 'd1', name: 'Work PC', online: true }, { id: 'd2', name: 'Home PC', online: false }];
 
@@ -148,5 +145,21 @@ describe('editDiff', () => {
   it('handles a one-line replacement and an insertion', () => {
     expect(editDiff('x', 'y').map((l) => l.kind)).toEqual(['del', 'add']);
     expect(editDiff('', 'new').map((l) => l.kind)).toEqual(['del', 'add']);
+  });
+});
+
+describe('the sandbox in this browser, as an environment', () => {
+  it('is offered after Cloud when the server allows it, and not otherwise', () => {
+    expect(pickerOptions([], undefined, { sandbox: true }).map((o) => o.value)).toEqual([CLOUD_ENV, SANDBOX_PYTHON]);
+    expect(pickerOptions([], undefined).map((o) => o.value)).toEqual([CLOUD_ENV]);
+    expect(pickerOptions([], undefined, { sandbox: true })[1]).toMatchObject({ label: 'Python sandbox (this browser)', disabled: false });
+  });
+
+  it('goes in the payload as `sandbox`, never as a computer', () => {
+    expect(environmentForRun(SANDBOX_PYTHON)).toEqual({ sandbox: 'python' });
+    expect(environmentForRun('dev-1')).toEqual({ workspaceDeviceId: 'dev-1' });
+    expect(environmentForRun(undefined)).toEqual({});
+    expect(workspaceDeviceForRun(SANDBOX_PYTHON)).toBeUndefined();
+    expect(chosenDeviceName([], SANDBOX_PYTHON)).toBe('Python sandbox');
   });
 });

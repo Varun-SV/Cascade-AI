@@ -1,0 +1,132 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Socket } from 'socket.io';
+import { Cascade } from '#cascade-ai';
+import { SandboxRunError, openSandboxForRun, type SandboxTransport } from './browser-sandbox.js';
+import { CloudStore } from './db.js';
+import { loadEnv } from './env.js';
+import { parseChatRunPayload, runChatTurn } from './runs.js';
+import { RebindableTransport } from './socket.js';
+import { startStubOpenAIServer } from './test-support/stub-openai-server.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+/** The run's socket, with a tab on the other end that answers like the web app's bridge. */
+function tab(opts: { ready?: boolean; answer?: (tool: string, input: Record<string, unknown>) => { ok: boolean; output?: string; error?: string } } = {}) {
+  const handlers = new Map<string, Set<(...a: unknown[]) => void>>();
+  const emitted: Array<{ event: string; payload: unknown }> = [];
+  const fire = (event: string, ...args: unknown[]) => { for (const fn of [...(handlers.get(event) ?? [])]) fn(...args); };
+  const transport: SandboxTransport = {
+    on: (e, fn) => { if (!handlers.has(e)) handlers.set(e, new Set()); handlers.get(e)!.add(fn); },
+    off: (e, fn) => { handlers.get(e)?.delete(fn); },
+    emit: (event, payload) => {
+      emitted.push({ event, payload });
+      const p = payload as { key: string; frame?: string; runtime?: string };
+      // The tab: ready on open, a result for each call.
+      queueMicrotask(() => {
+        if (event === 'sandbox:open' && opts.ready !== false) {
+          fire('sandbox:frame', { key: p.key, frame: JSON.stringify({ v: 1, t: 'ready', label: 'Python sandbox in this browser', tools: [
+            { name: 'shell', description: 'run', inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } },
+          ] }) });
+        }
+        if (event === 'sandbox:frame' && p.frame) {
+          const f = JSON.parse(p.frame) as { t: string; id: string; tool: string; input: Record<string, unknown> };
+          if (f.t === 'call') {
+            const r = opts.answer?.(f.tool, f.input) ?? { ok: true, output: 'ran' };
+            fire('sandbox:frame', { key: p.key, frame: JSON.stringify({ v: 1, t: 'result', id: f.id, ...r }) });
+          }
+        }
+      });
+    },
+  };
+  return { transport, emitted, fire, handlers };
+}
+
+describe('a run\'s sandbox in the browser tab', () => {
+  it('opens in the tab and gives the run the tab\'s tools, whose calls run there', async () => {
+    const t = tab({ answer: (tool, input) => ({ ok: true, output: `${tool}: ${String(input['command'])}` }) });
+    const ws = await openSandboxForRun(t.transport, 'python');
+    expect(t.emitted[0]).toEqual({ event: 'sandbox:open', payload: { key: expect.stringMatching(/^sb:/), runtime: 'python' } });
+    expect(ws.remote.label).toBe('Python sandbox in this browser');
+    expect(ws.remote.tools.map((x) => x.name)).toEqual(['shell']);
+    const out = await ws.remote.tools[0]!.execute({ command: 'ls' }, { tierId: 't3', sessionId: 's' } as never);
+    expect(String(out)).toContain('shell: ls');
+    ws.release('done');
+    expect(t.emitted.at(-1)).toMatchObject({ event: 'sandbox:close' });
+  });
+
+  it('reads only its own run\'s frames: another key is ignored', async () => {
+    const t = tab();
+    const ws = await openSandboxForRun(t.transport, 'python');
+    // A frame for another run in the same tab changes nothing here.
+    t.fire('sandbox:frame', { key: 'sb:someone-else', frame: JSON.stringify({ v: 1, t: 'result', id: 'x', ok: true, output: 'not yours' }) });
+    expect(String(await ws.remote.tools[0]!.execute({ command: 'pwd' }, { tierId: 't3', sessionId: 's' } as never))).toContain('ran');
+    ws.release();
+  });
+
+  it('refuses the start, saying so, when the tab never gets its sandbox ready', async () => {
+    const t = tab({ ready: false });
+    await expect(openSandboxForRun(t.transport, 'python', { readyTimeoutMs: 30 })).rejects.toBeInstanceOf(SandboxRunError);
+    expect(t.emitted.at(-1)).toMatchObject({ event: 'sandbox:close' });
+  });
+
+  it('fails the calls in flight when the tab goes away', async () => {
+    const t = tab({ answer: () => { setTimeout(() => t.fire('disconnect'), 0); return { ok: true, output: 'late' }; } });
+    const ws = await openSandboxForRun(t.transport, 'python');
+    const [first] = await Promise.allSettled([ws.remote.tools[0]!.execute({ command: 'x' }, { tierId: 't3', sessionId: 's' } as never)]);
+    expect(first.status).toBe('fulfilled');
+    await new Promise((r) => setTimeout(r, 5));
+    await expect(ws.remote.tools[0]!.execute({ command: 'y' }, { tierId: 't3', sessionId: 's' } as never)).rejects.toThrow();
+  });
+});
+
+describe('a run started with sandbox: python', () => {
+  async function start(opts: { off?: boolean; payload?: Record<string, unknown> } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sbx-run-'));
+    const store = new CloudStore(path.join(dir, 'cloud.db'));
+    cleanup.push(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const user = store.upsertUser({ provider: 'github', providerId: 'alice', email: 'a@example.com', name: 'Alice', avatar: null });
+    const stub = await startStubOpenAIServer();
+    cleanup.push(() => stub.close());
+    const env = loadEnv({
+      PORT: '8787', SESSION_SECRET: 'x'.repeat(20), DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
+      OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', MAX_COST_PER_RUN_USD: '1', ...(opts.off ? { BROWSER_SANDBOX: 'off' } : {}),
+    });
+    const t = tab();
+    // What socket.ts hands a run: the connection behind a transport that can be re-pointed. It has no id.
+    const transport = new RebindableTransport(t.transport as unknown as Socket, () => {}, () => 'client-run-1');
+    const payload = parseChatRunPayload({
+      prompt: 'hello', runId: 'client-run-1', sandbox: 'python', ...opts.payload,
+      providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
+    });
+    return { t, result: runChatTurn(payload, { env, store, userId: user.id, socket: transport }) };
+  }
+
+  it('opens the sandbox in the tab that started it, gives the run its tools, and closes it when the run is over', async () => {
+    const registered: string[][] = [];
+    const original = Cascade.prototype.addRemoteTools;
+    const spy = vi.spyOn(Cascade.prototype, 'addRemoteTools').mockImplementation(function (this: InstanceType<typeof Cascade>, tools) {
+      registered.push(tools.map((x) => x.name));
+      return original.call(this, tools);
+    });
+    cleanup.push(() => spy.mockRestore());
+    const { t, result } = await start();
+    expect((await result).output).toContain('Hello from the stub model.');
+    expect(registered).toEqual([['shell']]);
+    expect(t.emitted.find((e) => e.event === 'sandbox:open')?.payload).toMatchObject({ runtime: 'python' });
+    expect(t.emitted.find((e) => e.event === 'workspace:attached')?.payload).toMatchObject({ device: { id: 'sandbox' } });
+    await vi.waitFor(() => expect(t.emitted.some((e) => e.event === 'sandbox:close')).toBe(true));
+  }, 30_000);
+
+  it('is refused, saying why, when the server has it off or the run asks for a computer too', async () => {
+    const off = await start({ off: true });
+    await expect(off.result).rejects.toThrow(/turned off on this server/);
+    expect(off.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);
+    const both = await start({ payload: { workspaceDeviceId: 'some-device' } });
+    await expect(both.result).rejects.toThrow();
+    expect(both.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);
+  }, 30_000);
+});

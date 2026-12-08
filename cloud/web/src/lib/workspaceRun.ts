@@ -9,6 +9,11 @@ export interface WorkspaceDevice { id: string; name: string; online: boolean; ki
 
 /** The picker's one default: today's behaviour, no files. */
 export const CLOUD_ENV = 'cloud';
+/** The picker's sandbox choices: a terminal for the run in this browser tab. */
+export const SANDBOX_PREFIX = 'sandbox:';
+export const SANDBOX_PYTHON = 'sandbox:python';
+export const isSandboxChoice = (value: string | undefined): boolean => !!value && value.startsWith(SANDBOX_PREFIX);
+export const SANDBOX_LABEL = 'Python sandbox (this browser)';
 
 export const OFFLINE_HINT = 'Open the Cascade desktop app on it and turn workspace serving on';
 export const CLI_OFFLINE_HINT = 'Run `cascade workspace serve` in the folder on it';
@@ -24,9 +29,14 @@ export interface PickerOption {
 }
 
 /** The environment picker's rows: Cloud first, then one per desktop, offline ones disabled. */
-export function pickerOptions(devices: readonly WorkspaceDevice[], selected: string | undefined): PickerOption[] {
+export function pickerOptions(devices: readonly WorkspaceDevice[], selected: string | undefined, opts: { sandbox?: boolean } = {}): PickerOption[] {
   return [
     { value: CLOUD_ENV, label: 'Cloud (no files)', sub: 'Runs here with no access to your files', disabled: false },
+    ...(opts.sandbox ? [{
+      value: SANDBOX_PYTHON, label: SANDBOX_LABEL,
+      sub: 'A terminal for the AI inside this tab: Python and a small shell. It never touches your files; its own go when you close the tab.',
+      disabled: false,
+    }] : []),
     ...devices.map<PickerOption>((d) => ({
       value: d.id, label: d.name, online: d.online,
       sub: d.online ? (d.kind === 'cli' ? 'Work in a folder, served by the Cascade CLI' : 'Work in a folder on this computer') : (d.kind === 'cli' ? CLI_OFFLINE_HINT : OFFLINE_HINT),
@@ -39,12 +49,20 @@ export function pickerOptions(devices: readonly WorkspaceDevice[], selected: str
 /** The chosen device's name for a chip, or null for Cloud. An unknown id reads as a device that is gone. */
 export function chosenDeviceName(devices: readonly WorkspaceDevice[], selected: string | undefined): string | null {
   if (!selected) return null;
+  if (isSandboxChoice(selected)) return 'Python sandbox';
   return devices.find((d) => d.id === selected)?.name ?? 'Unknown computer';
 }
 
 /** `workspaceDeviceId` for a run's payload: only a real choice is sent. */
 export function workspaceDeviceForRun(selected: string | undefined): string | undefined {
-  return selected && selected !== CLOUD_ENV ? selected : undefined;
+  return selected && selected !== CLOUD_ENV && !isSandboxChoice(selected) ? selected : undefined;
+}
+
+/** A conversation's choice, as a run's payload carries it: a computer, or a sandbox in this tab. */
+export function environmentForRun(selected: string | undefined): { workspaceDeviceId?: string; sandbox?: 'python' } {
+  if (selected === SANDBOX_PYTHON) return { sandbox: 'python' };
+  const workspaceDeviceId = workspaceDeviceForRun(selected);
+  return workspaceDeviceId ? { workspaceDeviceId } : {};
 }
 
 // ── a run's view ────────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
-import { afterEach, describe, it, expect } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import WorkspaceRunCard from './WorkspaceRunCard.js';
+import SandboxFiles from './SandboxFiles.js';
 import { applyWorkspaceEvent, type WorkspaceEvent, type WorkspaceRunView } from '../lib/workspaceRun.js';
 
 afterEach(cleanup);
@@ -56,5 +57,41 @@ describe('WorkspaceRunCard', () => {
     const note = '[Files in the workspace changed since you read them: a.txt — read them again before relying on them.]';
     render(<WorkspaceRunCard view={viewOf(attached, { type: 'result', runId: 'r1', id: '1', tool: 'file_read', ok: true, note })} awaitingConsent={false} awaitingDeviceName="x" />);
     expect(screen.getByText(/changed on your computer since the run read them: a\.txt/)).toBeInTheDocument();
+  });
+
+  it('a run in the sandbox reads as the sandbox in this browser, and lists its files to download', async () => {
+    const sandbox = {
+      files: vi.fn(async () => [{ path: 'out/chart.png', size: 2048 }, { path: 'data.csv', size: 12 }]),
+      read: vi.fn(async () => new Uint8Array([1, 2, 3])),
+    };
+    const inSandbox: WorkspaceEvent = { type: 'attached', runId: 'r2', label: 'Python sandbox in this browser', device: { id: 'sandbox', name: 'this browser' } };
+    render(<WorkspaceRunCard view={viewOf(inSandbox)} awaitingConsent={false} awaitingDeviceName="x" sandboxFor={() => sandbox} />);
+    expect(screen.getByText(/Working in/)).toHaveTextContent('Working in the Python sandbox in this browser');
+    expect(screen.getByText(/Working in/)).not.toHaveTextContent('on this browser');
+    const list = await screen.findByRole('region', { name: 'Files in the sandbox' });
+    await waitFor(() => expect(list).toHaveTextContent('out/chart.png'));
+    expect(list).toHaveTextContent('2.0 KB');
+  });
+});
+
+describe('SandboxFiles', () => {
+  it('downloads a file from the sandbox, says when there are none, and reads again when the run moves on', async () => {
+    let files = [{ path: 'report.csv', size: 5 }];
+    const sandbox = { files: vi.fn(async () => files), read: vi.fn(async () => new Uint8Array([104, 105])) };
+    const save = vi.fn();
+    const { rerender } = render(<SandboxFiles sandbox={sandbox} version="a" save={save} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download report.csv' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('report.csv', new Uint8Array([104, 105])));
+    expect(sandbox.read).toHaveBeenCalledWith('report.csv');
+    files = [];
+    rerender(<SandboxFiles sandbox={sandbox} version="b" save={save} />);
+    expect(await screen.findByText(/None yet/)).toBeInTheDocument();
+    expect(sandbox.files).toHaveBeenCalledTimes(2);
+  });
+  it('shows nothing without a sandbox, and says so when the files cannot be listed', async () => {
+    const { container, rerender } = render(<SandboxFiles sandbox={null} version="a" />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<SandboxFiles sandbox={{ files: async () => { throw new Error('The sandbox was closed.'); }, read: async () => new Uint8Array() }} version="a" />);
+    expect(await screen.findByText('The sandbox was closed.')).toBeInTheDocument();
   });
 });

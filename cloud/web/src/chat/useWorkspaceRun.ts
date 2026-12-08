@@ -3,8 +3,7 @@ import type { Socket } from 'socket.io-client';
 import { fetchWorkspaceDevices } from '../lib/api.js';
 import {
   applyWorkspaceEvent, clearWaiting, parseWorkspaceEvent, workspaceDeviceForRun,
-  type WorkspaceDevice, type WorkspaceEvent, type WorkspaceRunView,
-} from '../lib/workspaceRun.js';
+  type WorkspaceDevice, type WorkspaceEvent, type WorkspaceRunView, isSandboxChoice } from '../lib/workspaceRun.js';
 
 /**
  * Where a run works, and what it did there.
@@ -16,7 +15,9 @@ import {
  *
  * `enabled` is `/api/config`'s `workspaceRelay`: with it off, this does nothing at all.
  */
-export function useWorkspaceRun(socket: Socket | null, enabled: boolean, conversationId: string | undefined, busy: boolean) {
+export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversationId: string | undefined, busy: boolean, sandbox = false) {
+  // The picker is there for either: a computer to work in (the relay), or a sandbox in this tab.
+  const enabled = relay || sandbox;
   const key = conversationId ?? '';
   const [devices, setDevices] = useState<WorkspaceDevice[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -37,13 +38,13 @@ export function useWorkspaceRun(socket: Socket | null, enabled: boolean, convers
 
   /** Re-read the list. Called when the picker opens, so an app opened a moment ago shows as online. */
   const refresh = useCallback(() => {
-    if (!enabled) return;
+    if (!relay) { setDevices([]); return; }
     setLoading(true);
     fetchWorkspaceDevices().then(
       (r) => { setDevices(Array.isArray(r.devices) ? r.devices : []); setFailed(false); setLoading(false); },
       () => { setFailed(true); setLoading(false); },
     );
-  }, [enabled]);
+  }, [relay]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -132,10 +133,15 @@ export function useWorkspaceRun(socket: Socket | null, enabled: boolean, convers
     select,
     /** What goes in the run payload. */
     workspaceDeviceId: workspaceDeviceForRun(selected),
+    /** The conversation's choice as it stands: a device id, a sandbox choice, or undefined for Cloud. */
+    environment: selected,
+    /** Whether the sandbox is offered here. */
+    sandbox,
     /** For useChatSession's onFirstTurnConversation. */
     adoptFirstTurn,
     /** This run asked for a workspace and its computer has not answered yet. */
-    awaitingConsent: enabled && busy && !!run && run.deviceId !== undefined && !run.attached && run.key === key,
+    // A sandbox asks no one: it is this tab.
+    awaitingConsent: enabled && busy && !!run && run.deviceId !== undefined && !isSandboxChoice(run.deviceId) && !run.attached && run.key === key,
     awaitingDeviceName: deviceName ?? 'your computer',
     view: enabled ? (views[key] ?? (key === '' && run?.key === '' && run.named ? views[run.named] : undefined)) : undefined,
   };

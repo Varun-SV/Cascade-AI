@@ -1,0 +1,78 @@
+// @vitest-environment node
+// sandbox.py in real Pyodide (the npm package, in Node): the shell and the tools as a run uses them.
+import { beforeAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+type Call = (tool: string, input: Record<string, unknown>) => Promise<{ ok: boolean; output?: string; error?: string }>;
+let call: Call;
+
+beforeAll(async () => {
+  const { loadPyodide } = await import('pyodide');
+  const py = await loadPyodide();
+  py.runPython(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sandbox.py'), 'utf8'));
+  const fn = py.globals.get('call') as (tool: string, input: string) => Promise<string>;
+  call = async (tool, input) => JSON.parse(await fn(tool, JSON.stringify(input)));
+}, 60_000);
+
+const sh = async (command: string) => (await call('shell', { command })).output;
+
+describe('the sandbox shell', () => {
+  it('runs commands with redirects, pipes, && || and ;', async () => {
+    expect(await sh('echo hello > a.txt && cat a.txt')).toBe('hello\n');
+    expect(await sh('printf "b\\na\\nb\\n" > l.txt; sort l.txt | uniq')).toBe('a\nb\n');
+    expect(await sh('cat missing.txt || echo fallback')).toBe('cat: missing.txt: No such file or directory\nfallback\n');
+    expect(await sh('false && echo no; echo yes')).toBe('yes\n');
+    expect(await sh('grep -n hel a.txt')).toBe('1:hello\n');
+    expect(await sh('mkdir -p d/e && touch d/e/f.py && find . -name "*.py"')).toBe('./d/e/f.py\n');
+  });
+
+  it('runs Python: -c, scripts with arguments and exit codes, and stdin', async () => {
+    expect(await sh('python -c "print(6*7)"')).toBe('42\n');
+    await call('file_write', { path: 's.py', content: 'import sys\nprint(sys.argv[1:])\nsys.exit(3)\n' });
+    expect(await sh('python s.py x y')).toBe("Exit 3:\n['x', 'y']\n");
+    expect(await sh('echo 5 | python -c "import sys; print(int(sys.stdin.read())*2)"')).toBe('10\n');
+  });
+
+  it('says plainly what it lacks, and points to Python', async () => {
+    expect(await sh('curl https://example.com')).toMatch(/^Exit 127:\ncurl: command not found\. .*Python/);
+  });
+});
+
+describe('the sandbox tools', () => {
+  it('writes text and base64 files, reads them numbered, edits, lists and deletes', async () => {
+    expect(await call('file_write', { path: 'w/t.txt', content: 'one\ntwo' })).toEqual({ ok: true, output: 'Written 7 characters to w/t.txt' });
+    expect(await call('file_write', { path: 'w/b.bin', content: Buffer.from([0, 255]).toString('base64'), encoding: 'base64' })).toEqual({ ok: true, output: 'Written 2 bytes to w/b.bin' });
+    expect(await call('file_read', { path: 'w/t.txt', offset: 2 })).toEqual({ ok: true, output: '2\ttwo' });
+    expect(await call('file_edit', { path: 'w/t.txt', old_string: 'two', new_string: 'three' })).toEqual({ ok: true, output: 'Edited w/t.txt' });
+    expect(await call('file_list', { path: 'w' })).toEqual({ ok: true, output: 'b.bin\nt.txt' });
+    expect(await call('file_delete', { path: 'w/b.bin' })).toEqual({ ok: true, output: 'Deleted w/b.bin' });
+    expect(await call('file_read', { path: 'w/b.bin' })).toEqual({ ok: false, error: 'No such file or directory: w/b.bin' });
+    expect(await call('file_edit', { path: 'w/t.txt', old_string: 'absent', new_string: 'x' })).toEqual({ ok: false, error: 'old_string not found in w/t.txt' });
+  });
+
+  it('runs code in Python only, reporting failures with their trace', async () => {
+    expect(await call('run_code', { language: 'python', code: 'print(2**10)' })).toEqual({ ok: true, output: expect.stringMatching(/^Execution successful \(\d+ms\):\nStdout: 1024\n$/) });
+    const failed = await call('run_code', { language: 'python', code: '1/0' });
+    expect(failed.output).toMatch(/^Execution failed .*ZeroDivisionError/s);
+    expect(failed.output).not.toMatch(/run_python/);
+    expect(await call('run_code', { language: 'nodejs', code: '1' })).toEqual({ ok: false, error: 'Only Python runs in this sandbox. Write the script in Python.' });
+  });
+});
+
+describe('a package that cannot be downloaded', () => {
+  it('says so, and points to the standard library, instead of a bare "No module named"', async () => {
+    const { loadPyodide } = await import('pyodide');
+    // Nothing listens there: the download fails on any machine, as it does in a browser that cannot reach the CDN.
+    const py = await loadPyodide({ packageBaseUrl: 'http://127.0.0.1:9/' } as never);
+    py.runPython(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sandbox.py'), 'utf8'));
+    const fn = py.globals.get('call') as (tool: string, input: string) => Promise<string>;
+    const r = JSON.parse(await fn('run_code', JSON.stringify({ language: 'python', code: 'import PIL' }))) as { output: string };
+    expect(r.output).toMatch(/No module named 'PIL'/);
+    expect(r.output).toMatch(/could not download the packages this script imports .*Use the standard library/s);
+    // A script that needs no package says nothing of the kind.
+    const ok = JSON.parse(await fn('run_code', JSON.stringify({ language: 'python', code: 'import json; print(json.dumps(1))' }))) as { output: string };
+    expect(ok.output).not.toMatch(/could not download/);
+  }, 120_000);
+});
