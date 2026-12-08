@@ -91,7 +91,6 @@
     "winston": "^3.15.0",
     "wrap-ansi": "^10.0.0",
     "ws": "^8.21.0",
-    "xlsx": "^0.18.5",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
