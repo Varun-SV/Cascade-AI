@@ -67,6 +67,15 @@ describe('snapshotFile', () => {
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 8 });
   });
 
+  it('shows exactly the file named, with a file of the same name at the top level too, and nothing for a missing nested one', async () => {
+    const top = bytes(PNG, 50);
+    const nested = bytes(PNG, 80);
+    const box = sandbox({ 'chart.png': top, 'images/chart.png': nested, 'gone.png': top });
+    expect(atob((await snapshotFile(box, { path: 'images/chart.png' }, deps())).data).length).toBe(80);
+    expect(atob((await snapshotFile(box, { path: './chart.png' }, deps())).data).length).toBe(50);
+    await expect(snapshotFile(box, { path: 'images/gone.png' }, deps())).rejects.toThrow('No such file in the sandbox: images/gone.png');
+  });
+
   it('refuses a file that is not there, or not a picture or a PDF', async () => {
     await expect(snapshotFile(sandbox({}), { path: 'nope.png' }, deps())).rejects.toThrow('No such file in the sandbox: nope.png');
     await expect(snapshotFile(sandbox({ 'a.txt': bytes('hello') }), { path: 'a.txt' }, deps())).rejects.toThrow(/not a picture or a PDF/);

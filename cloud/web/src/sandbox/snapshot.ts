@@ -6,6 +6,7 @@
 // had a star over the main character's face.
 
 import type { BrowserSandbox } from './sandbox.js';
+import { resolveSandboxFile } from './paths.js';
 
 /** The most bytes a picture sent back may be: as base64 it stays under the protocol's 256K-character result. */
 export const MAX_SNAPSHOT_BYTES = 170 * 1024;
@@ -80,9 +81,8 @@ export async function snapshotFile(
 ): Promise<Snapshot> {
   const asked = typeof input['path'] === 'string' ? input['path'].trim() : '';
   if (!asked) throw new Error('path is required.');
-  const files = await sandbox.files();
-  // As listed (relative to the sandbox's home folder), or an absolute path ending with it.
-  const hit = files.find((f) => f.path === asked.replace(/^\.\//, '') || asked.endsWith(`/${f.path}`));
+  // Exactly the listed file the path names: never another one whose path it ends with.
+  const hit = resolveSandboxFile(await sandbox.files(), asked);
   if (!hit) throw new Error(`No such file in the sandbox: ${asked}`);
   const bytes = await sandbox.read(hit.path);
 
