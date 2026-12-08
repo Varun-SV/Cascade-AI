@@ -545,6 +545,8 @@ export interface T3SubtaskSpec {
   files?: string[];
   /** Objectively verifiable acceptance checks for the subtask's output. */
   acceptance?: string[];
+  /** False for a subtask that makes no file (it runs or checks something): no file is required of it, whatever paths its text names. */
+  producesFiles?: boolean;
   /** The ONLY background the worker needs — workers see nothing else, so the
    * planner must make it self-sufficient (keeps worker context minimal). */
   contextBrief?: string;
@@ -564,6 +566,7 @@ export interface T2ToT3Assignment {
   /** Spec slice fields — see T3SubtaskSpec. */
   files?: string[];
   acceptance?: string[];
+  producesFiles?: boolean;
   contextBrief?: string;
   /**
    * The user's request this run is doing, whole. Shown to the manager or
@@ -644,6 +647,12 @@ export interface T3ResultPayload {
   localOnly?: boolean;
   /** Sibling workers this T3 asked its T2 to spawn (T3→T2 reinforcement request). */
   reinforcements?: T2ToT3Assignment[];
+  /**
+   * Every shell command this worker ran, in order, and whether it succeeded
+   * by its exit status (not by anything a model said). Read by T1 to tell
+   * whether the acceptance tests passed (acceptance-checks.ts).
+   */
+  commandRuns?: Array<{ command: string; ok: boolean }>;
 }
 
 export interface T3Result extends T3ResultPayload { }
@@ -920,6 +929,8 @@ export interface CascadeConfig {
   autonomy?: 'manual' | 'auto';
   /** Max corrective re-plan passes before T1 returns the best partial. Default: 2. */
   maxReplanPasses?: number;
+  /** Thorough runs that build files: the planner writes acceptance tests, workers pass them, a last section runs them. Default: true. */
+  acceptanceChecks?: boolean;
   /** Thorough (T1) runs list unstated requirements before planning and hold the work to them. Default: true. */
   impliedRequirements?: boolean;
   /** Reflection / self-critique: goal-alignment critique + revise after self-test. Off by default. */
