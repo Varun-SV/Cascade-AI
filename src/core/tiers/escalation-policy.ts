@@ -145,3 +145,22 @@ export function unrecoverableIssue(issues: readonly string[]): string | undefine
     return kind === 'quota_exhausted' || (kind === 'auth' && /authentication failed|invalid[_ ]api[_ ]key|incorrect api key/i.test(issue));
   });
 }
+
+/**
+ * Why no question needs asking, when that is so: every worker waiting on a
+ * decision (ESCALATED) stopped on an issue no answer can fix. Scoped to those
+ * workers only. A section's issues also hold FAILED workers', and one worker
+ * out of credit must not settle a different worker's question that a retry or
+ * new guidance could answer. Undefined when any escalated worker still needs one.
+ */
+export function escalationCannotRecover(results: readonly T3Result[]): string | undefined {
+  const escalated = results.filter((r) => r.status === 'ESCALATED');
+  if (!escalated.length) return undefined;
+  let first: string | undefined;
+  for (const r of escalated) {
+    const issue = unrecoverableIssue(r.issues);
+    if (!issue) return undefined;
+    first ??= issue;
+  }
+  return first;
+}

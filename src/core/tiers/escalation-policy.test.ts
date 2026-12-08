@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { describe, expect, it } from 'vitest';
-import { sectionNeedsDecision, settledEscalationStatus, composeRootSectionOutput, summaryLeadsRootAnswer, joinWorkerOutputs, isInternalTaskLabel, unrecoverableIssue } from './escalation-policy.js';
+import { sectionNeedsDecision, settledEscalationStatus, composeRootSectionOutput, summaryLeadsRootAnswer, joinWorkerOutputs, isInternalTaskLabel, unrecoverableIssue, escalationCannotRecover } from './escalation-policy.js';
 import type { T3Result, T2Result } from '../../types.js';
 
 function result(status: T3Result['status'], output = ''): T3Result {
@@ -170,5 +170,21 @@ describe('unrecoverableIssue', () => {
       'The script reads the API key from an environment variable.',
     ])).toBeUndefined();
     expect(unrecoverableIssue([])).toBeUndefined();
+  });
+});
+
+describe('escalationCannotRecover', () => {
+  const quota = 'Quota or billing limit reached on gpt-x. This will not recover on its own. Provider said: 429 You have no credits remaining.';
+  const result = (status: T3Result['status'], issues: string[]) => ({ status, issues } as unknown as T3Result);
+
+  it('says why when every escalated worker stopped on an error that will not clear', () => {
+    expect(escalationCannotRecover([result('ESCALATED', [quota]), result('COMPLETED', [])])).toBe(quota);
+    expect(escalationCannotRecover([result('ESCALATED', [quota]), result('ESCALATED', ['x', quota])])).toBe(quota);
+  });
+  it('leaves the question when any escalated worker can still be helped, whatever failed elsewhere', () => {
+    // A FAILED worker's terminal error is not an escalated worker's answer.
+    expect(escalationCannotRecover([result('FAILED', [quota]), result('ESCALATED', ['self-test failed: dates missing'])])).toBeUndefined();
+    expect(escalationCannotRecover([result('ESCALATED', [quota]), result('ESCALATED', ['self-test failed'])])).toBeUndefined();
+    expect(escalationCannotRecover([result('FAILED', [quota])])).toBeUndefined();
   });
 });

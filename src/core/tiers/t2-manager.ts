@@ -29,7 +29,7 @@ import type { ToolCreator } from '../../tools/tool-creator.js';
 import { RunBreaker } from '../run-breaker.js';
 import type { EscalationDecision, TaskType } from '../../types.js';
 import { RedactionLayer } from '../audit/redaction.js';
-import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs, unrecoverableIssue } from './escalation-policy.js';
+import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs, escalationCannotRecover } from './escalation-policy.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
 import { describeGenerationForPlanner } from '../multimodal/registry.js';
@@ -383,7 +383,8 @@ export class T2Manager extends BaseTier {
       // An escalated section means a worker hit something it could not decide.
       // Until now that was the end of the line — the status said "needs a
       // decision" and nobody was ever asked for one. Ask, and act on the answer.
-      const cannotRecover = hasEscalated ? unrecoverableIssue(issues) : undefined;
+      // Only the workers that need a decision count: another worker's failure is not their answer.
+      const cannotRecover = hasEscalated ? escalationCannotRecover(t3Results) : undefined;
       if (cannotRecover) {
         // No credit left, or a refused key: a retry fails the same way, so there is
         // nothing to ask. Keep the work and say why, at once.
