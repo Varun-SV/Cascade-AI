@@ -9,7 +9,7 @@ import type { CascadeConfig } from '../types.js';
 export class CascadeConfigError extends Error {
   public readonly issues: z.ZodIssue[];
 
-  constructor(result: z.SafeParseError<unknown>) {
+  constructor(result: { error: z.ZodError }) {
     const summary = result.error.issues
       .map((i) => `  • ${i.path.join('.')}: ${i.message}`)
       .join('\n');

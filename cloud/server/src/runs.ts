@@ -310,7 +310,7 @@ export function formatZodError(err: ZodError): string {
   return err.issues
     .map((i) => {
       const path = i.path.reduce<string>(
-        (acc, seg) => (typeof seg === 'number' ? `${acc}[${seg}]` : acc ? `${acc}.${seg}` : String(seg)),
+        (acc, seg) => (typeof seg === 'number' ? `${acc}[${seg}]` : acc ? `${acc}.${String(seg)}` : String(seg)),
         '',
       );
       return path ? `${path}: ${i.message}` : i.message;

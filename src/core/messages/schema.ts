@@ -41,7 +41,7 @@ export const T2ToT3AssignmentSchema = z.object({
 export const T3ResultSchema = z.object({
   subtaskId: z.string(),
   status: z.enum(['COMPLETED', 'FAILED', 'ESCALATED']),
-  output: z.union([z.string(), z.record(z.unknown())]),
+  output: z.union([z.string(), z.record(z.string(), z.unknown())]),
   testResults: z.object({
     checksRun: z.array(z.string()),
     passed: z.array(z.string()),
@@ -74,7 +74,7 @@ export const PeerSyncSchema = z.object({
   senderT3Id: z.string(),
   recipientT3Id: z.string(),
   syncType: z.enum(['SHARE_OUTPUT', 'RESOLVE_CONFLICT', 'DIVIDE_WORK', 'CHECK_ASSUMPTION', 'SIGNAL_READY']),
-  content: z.union([z.string(), z.record(z.unknown())]),
+  content: z.union([z.string(), z.record(z.string(), z.unknown())]),
 });
 
 export const CascadeMessageSchema = z.object({
@@ -84,7 +84,7 @@ export const CascadeMessageSchema = z.object({
   type: z.enum(['TASK_ASSIGNMENT', 'STATUS_UPDATE', 'RESULT', 'ESCALATION', 'PEER_SYNC']),
   taskId: z.string(),
   timestamp: z.string(),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
 });
 
 export type CascadeMessageParsed = z.infer<typeof CascadeMessageSchema>;

@@ -48,10 +48,10 @@ export const McpServerConfigSchema = z
     // Local (stdio) transport.
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
-    env: z.record(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
     // Remote (hosted-safe) transport.
     url: z.string().url().optional(),
-    headers: z.record(z.string()).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
     // Path to this server's OAuth token store (set by `cascade mcp connect`).
     oauthStore: z.string().optional(),
   })
@@ -335,17 +335,17 @@ export const CascadeConfigSchema = z.object({
   version: z.literal('1.0').default('1.0'),
   defaultIdentityId: z.string().optional(),
   providers: z.array(ProviderConfigSchema).default([]),
-  models: ModelOverridesSchema.default({}),
-  tools: ToolsConfigSchema.default({}),
-  hooks: HooksConfigSchema.default({}),
-  dashboard: DashboardConfigSchema.default({}),
-  telemetry: TelemetryConfigSchema.default({}),
-  memory: MemoryConfigSchema.default({}),
-  tierLimits: TierLimitsSchema.default({}),
-  extendedContext: ExtendedContextConfigSchema.default({}),
-  budget: BudgetConfigSchema.default({}),
+  models: ModelOverridesSchema.prefault({}),
+  tools: ToolsConfigSchema.prefault({}),
+  hooks: HooksConfigSchema.prefault({}),
+  dashboard: DashboardConfigSchema.prefault({}),
+  telemetry: TelemetryConfigSchema.prefault({}),
+  memory: MemoryConfigSchema.prefault({}),
+  tierLimits: TierLimitsSchema.prefault({}),
+  extendedContext: ExtendedContextConfigSchema.prefault({}),
+  budget: BudgetConfigSchema.prefault({}),
   theme: z.string().default('cascade'),
-  workspace: WorkspaceConfigSchema.default({}),
+  workspace: WorkspaceConfigSchema.prefault({}),
   /** Outbound proxy (Settings → Proxy). Unset: the HTTPS_PROXY / HTTP_PROXY environment. */
   proxy: ProxyConfigSchema.optional(),
   /**
@@ -401,7 +401,7 @@ export const CascadeConfigSchema = z.object({
       /** Cache location for the fetched snapshot (cloud → persistent volume). */
       cacheFile: z.string().optional(),
     })
-    .default({}),
+    .prefault({}),
   /**
    * Runtime Tool Creation: when true, T3 workers can generate and register new tools
    * at runtime via the ToolCreator when no existing tool can handle a required operation.
@@ -418,7 +418,7 @@ export const CascadeConfigSchema = z.object({
    */
   knowledge: z.object({
     factsExtraction: z.boolean().default(true),
-  }).default({}),
+  }).prefault({}),
   /**
    * Fast answer behaviour. `autoSimple`: pure small talk ("hi", "who are you")
    * skips the T1/T2/T3 machinery for a direct single-model reply — same cost
@@ -426,7 +426,7 @@ export const CascadeConfigSchema = z.object({
    */
   fastAnswer: z.object({
     autoSimple: z.boolean().default(true),
-  }).default({}),
+  }).prefault({}),
   /**
    * Workspace code index (Phase 3). Opt-in. When enabled, Cascade registers a
    * `code_search` tool backed by a hybrid + reranked index of the workspace so
@@ -441,7 +441,7 @@ export const CascadeConfigSchema = z.object({
       /** SQLite file for the index. Defaults to <workspace>/.cascade/code-index.db. */
       dbPath: z.string().optional(),
     })
-    .default({}),
+    .prefault({}),
   /**
    * Persist runtime-generated tools to .cascade/dynamic-tools.json and reload them
    * on startup for cross-run dedup. Reloaded (and peer-received) tools are always
@@ -517,7 +517,7 @@ export const CascadeConfigSchema = z.object({
       editable: z.boolean().default(true),
       maxRevisionRounds: z.number().int().min(1).max(20).default(5),
     })
-    .default({}),
+    .prefault({}),
   /**
    * Autonomy level. 'manual' (default): plan + tool approvals prompt as usual.
    * 'auto': hands-off — the plan gate auto-approves and the escalator
@@ -562,7 +562,7 @@ export const CascadeConfigSchema = z.object({
       enabled: z.boolean().default(false),
       maxRounds: z.number().int().min(1).max(3).default(1),
     })
-    .default({}),
+    .prefault({}),
   /**
    * T3 worker execution within a dependency wave:
    *   'auto' (default) — sequential when the T3 tier is a LOCAL model (a single
@@ -610,7 +610,7 @@ export const CascadeConfigSchema = z.object({
       enabled: z.boolean().default(false),
       maxPerSection: z.number().int().min(1).max(20).default(4),
     })
-    .default({}),
+    .prefault({}),
   /**
    * Render the TUI in the terminal's alternate screen buffer (like vim).
    * Flicker-proof and restores the shell on exit, but native scrollback is
