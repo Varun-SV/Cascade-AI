@@ -225,8 +225,10 @@ describe('annotate_image', () => {
 describe('buildReportImageTools', () => {
   it('offers find_image only where the run may reach the web, and annotate_image only where there is an image to mark up', () => {
     const deps = { assets: new ImageAssets(), sink: sinkInto().sink };
-    expect(buildReportImageTools(deps, { web: true, imageSource: false }).map((t) => t.name)).toEqual(['find_image', 'annotate_image']);
-    expect(buildReportImageTools(deps, { web: false, imageSource: true }).map((t) => t.name)).toEqual(['annotate_image']);
+    expect(buildReportImageTools(deps, { web: true, imageSource: false }).map((t) => t.name)).toEqual(['find_image', 'view_image', 'annotate_image']);
+    expect(buildReportImageTools(deps, { web: false, imageSource: true }).map((t) => t.name)).toEqual(['view_image', 'annotate_image']);
+    // An image the person attached is something to look at and mark up.
+    expect(buildReportImageTools(deps, { web: false, imageSource: false, attached: true }).map((t) => t.name)).toEqual(['view_image', 'annotate_image']);
     // A pure chat: nothing to find, nothing to mark up.
     expect(buildReportImageTools(deps, { web: false, imageSource: false })).toEqual([]);
   });
@@ -289,5 +291,116 @@ describe('browser_control capture', () => {
     const tool = new BrowserControlTool(async () => ({ ok: true, detail: '' }), undefined, { pageView: true });
     expect(JSON.stringify(tool.getDefinition())).not.toContain('capture');
     expect(await tool.execute({ action: 'capture' }, { sessionId: 's' } as never)).toMatch(/not something this browser can do/);
+  });
+});
+
+describe('view_image', () => {
+  /** A grey photo with a small green square hidden in its lower right. */
+  async function hidden(): Promise<Buffer> {
+    const square = await sharp({ create: { width: 40, height: 40, channels: 3, background: '#2a6' } }).png().toBuffer();
+    return sharp({ create: { width: 2000, height: 1500, channels: 3, background: '#888' } }).composite([{ input: square, left: 1500, top: 1100 }]).jpeg().toBuffer();
+  }
+  const shown = () => {
+    const views: Array<{ caption: string; bytes: Buffer }> = [];
+    return { views, showImage: (image: { data: string }, caption: string) => views.push({ caption, bytes: Buffer.from(image.data, 'base64') }) };
+  };
+
+  it('shows a region enlarged, so something small can be seen, and says where it is in the whole image', async () => {
+    const assets = new ImageAssets();
+    assets.set('.cascade/inputs/t/image-1.jpg', { bytes: await hidden(), mime: 'image/jpeg', width: 2000, height: 1500 });
+    const { views, showImage } = shown();
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: false, attached: true }).find((t) => t.name === 'view_image')!;
+
+    const out = await tool.execute({ image: '.cascade/inputs/t/image-1.jpg', region: [0.72, 0.7, 0.1, 0.1], grid: true }, { showImage } as never);
+    expect(out).toMatch(/^Showing region x 0\.72-0\.82, y 0\.7-0\.8 of the whole image \(200×150 of its 2000×1500 pixels\), enlarged/);
+    expect(views).toHaveLength(1);
+    expect(views[0]!.caption).toMatch(/gridlines labelled in fractions of the whole image/);
+    const meta = await sharp(views[0]!.bytes).metadata();
+    // A close-up goes lossless.
+    expect(meta.format).toBe('png');
+    expect(meta.width).toBeGreaterThanOrEqual(400);
+    // The green square fills much of the enlarged region.
+    const { channels } = await sharp(views[0]!.bytes).stats();
+    expect(channels[1]!.mean - channels[0]!.mean).toBeGreaterThan(3);
+  });
+
+  it('lists the looks so far, and after the last one asks for the answer instead of another picture', async () => {
+    const assets = new ImageAssets();
+    assets.set('a.jpg', { bytes: await picture(800, 600), mime: 'image/jpeg', width: 800, height: 600 });
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+    const { views, showImage } = shown();
+    const opts = { showImage, sessionId: 's', tierId: 't3-a' } as never;
+    expect(await tool.execute({ image: 'a.jpg' }, opts)).toMatch(/Looked so far \(1\): whole\. 11 more looks left/);
+    expect(await tool.execute({ image: 'a.jpg', region: [0, 0, 0.5, 0.5], enhance: true }, opts)).toMatch(/Looked so far \(2\): whole; x 0-0\.5 y 0-0\.5 enhanced\./);
+    for (let i = 2; i < 11; i++) await tool.execute({ image: 'a.jpg' }, opts);
+    expect(await tool.execute({ image: 'a.jpg' }, opts)).toMatch(/That was the last look: answer now/);
+    expect(views).toHaveLength(12);
+    expect(await tool.execute({ image: 'a.jpg' }, opts)).toMatch(/^You have looked at a\.jpg 12 times in this subtask .*Look no more: answer now/);
+    expect(views).toHaveLength(12);
+    // Another worker has looks of its own.
+    expect(await tool.execute({ image: 'a.jpg' }, { showImage, sessionId: 's', tierId: 't3-b' } as never)).toMatch(/Looked so far \(1\)/);
+  });
+
+  it('enhances faint detail on request: grey, with the region\'s tones stretched', async () => {
+    // A faint pale square on a mid-grey, low contrast as shown, high once enhanced.
+    const faint = await sharp({ create: { width: 60, height: 60, channels: 3, background: '#8c8c8c' } }).png().toBuffer();
+    const bytes = await sharp({ create: { width: 600, height: 400, channels: 3, background: '#808080' } }).composite([{ input: faint, left: 270, top: 170 }]).png().toBuffer();
+    const assets = new ImageAssets();
+    assets.set('f.png', { bytes, mime: 'image/png', width: 600, height: 400 });
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+    const spread = async (enhance: boolean) => {
+      const { views, showImage } = shown();
+      const out = await tool.execute({ image: 'f.png', region: [200, 100, 200, 200], enhance }, { showImage } as never);
+      if (enhance) expect(out).toBeTruthy();
+      if (enhance) expect(views[0]!.caption).toMatch(/enhanced \(grey, contrast stretched\)/);
+      const { channels } = await sharp(views[0]!.bytes).stats();
+      return channels[0]!.max - channels[0]!.min;
+    };
+    expect(await spread(false)).toBeLessThan(20);
+    expect(await spread(true)).toBeGreaterThan(150);
+  });
+
+  it('widens a region smaller than 128 pixels around its centre: enlarging less shows noise, not detail', async () => {
+    const assets = new ImageAssets();
+    assets.set('a.jpg', { bytes: await hidden(), mime: 'image/jpeg', width: 2000, height: 1500 });
+    const { showImage } = shown();
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+    // 20×10 pixels asked for, centred at (1510, 1105); and one at the corner stays inside the image.
+    expect(await tool.execute({ image: 'a.jpg', region: [1500, 1100, 20, 10] }, { showImage } as never)).toMatch(/\(128×128 of its 2000×1500 pixels\)/);
+    expect(await tool.execute({ image: 'a.jpg', region: [1990, 1495, 10, 5] }, { showImage } as never)).toMatch(/x 0\.936-1, y 0\.915-1/);
+  });
+
+  it('shrinks a large whole image to what a model reads, and reads a workspace file', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-view-'));
+    await fs.writeFile(path.join(dir, 'big.jpg'), await hidden());
+    const { views, showImage } = shown();
+    const tool = buildReportImageTools({ assets: new ImageAssets(), sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+    tool.setWorkspaceRoot(dir);
+    const out = await tool.execute({ image: 'big.jpg' }, { showImage } as never);
+    expect(out).toMatch(/^Showing the whole image \(2000×1500 pixels\)/);
+    expect((await sharp(views[0]!.bytes).metadata()).width).toBe(1536);
+  });
+
+  it('refuses where the model cannot see, a region outside the image, and an image it cannot find', async () => {
+    const assets = new ImageAssets();
+    assets.set('a.jpg', { bytes: await picture(300, 200), mime: 'image/jpeg', width: 300, height: 200 });
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+    expect(await tool.execute({ image: 'a.jpg' }, {} as never)).toMatch(/cannot see images/);
+    const { showImage } = shown();
+    expect(await tool.execute({ image: 'a.jpg', region: [400, 10, 50, 50] }, { showImage } as never)).toMatch(/region is outside the image \(300×200\)/);
+    tool.setWorkspaceRoot(os.tmpdir());
+    expect(await tool.execute({ image: 'nope-not-here.png' }, { showImage } as never)).toMatch(/^Error: no image at nope-not-here\.png/);
+  });
+
+  it('fetches an image address, keeps it large for a closer look, and reuses it', async () => {
+    const big = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#357' } }).jpeg().toBuffer();
+    const { asked, fetcher } = web({ 'https://img.example/p.webp': { body: big, type: 'image/jpeg' } });
+    const assets = new ImageAssets();
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink, fetcher }, { web: true, imageSource: false }).find((t) => t.name === 'view_image')!;
+    const { showImage } = shown();
+    expect(await tool.execute({ image: 'https://img.example/p.webp', region: [0, 0, 0.5, 0.5] }, { showImage } as never)).toMatch(/of its 3000×2000 pixels/);
+    await tool.execute({ image: 'https://img.example/p.webp' }, { showImage } as never);
+    expect(asked).toEqual(['https://img.example/p.webp']);
+    expect(assets.get('https://img.example/p.webp')?.width).toBe(3000);
   });
 });

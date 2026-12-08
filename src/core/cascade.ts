@@ -57,6 +57,7 @@ const CLARIFICATION_TIMEOUT_MS = 2 * 60_000;
 import { buildMediaTools, type AssetSink } from '../tools/generate-media.js';
 import { buildReportImageTools, type ImageSink } from '../tools/report-images.js';
 import { ImageAssets } from '../media/report-images.js';
+import { attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
 import { RunBreaker } from './run-breaker.js';
 import { T3Worker } from './tiers/t3-worker.js';
@@ -1360,12 +1361,32 @@ export class Cascade extends EventEmitter {
       { assets: this.imageAssets, sink: this.imageSink(workspacePath) },
       { web, imageSource: tools.some((t) => t.name === 'generate_image') || this.toolRegistry.hasTool('browser_control') },
     );
+    this.imageToolsWorkspace = workspacePath;
 
     for (const tool of [...tools, ...imageTools]) {
       // `enabledTools` is the single off-switch for the whole tool surface, and
       // a restricted embed must not gain new tools just because it has an
       // OpenAI key.
       if (!permitted(tool.name)) continue;
+      tool.setWorkspaceRoot(workspacePath);
+      this.toolRegistry.register(tool);
+    }
+  }
+
+  /** The workspace the image tools were registered for (registerMediaTools). */
+  private imageToolsWorkspace?: string;
+
+  /**
+   * view_image and annotate_image, for a run given an image, where a run with
+   * nothing to look at (no web, no image source) was not offered them. Kept
+   * from then on: the image stays in the conversation.
+   */
+  private ensureImageViewingTools(): void {
+    if (this.toolRegistry.hasTool('view_image')) return;
+    const workspacePath = this.imageToolsWorkspace ?? this.workspacePath;
+    const denied = new Set(this.config.tools?.disabledTools ?? []);
+    for (const tool of buildReportImageTools({ assets: this.imageAssets, sink: this.imageSink(workspacePath) }, { web: false, imageSource: false, attached: true })) {
+      if (denied.has(tool.name) || this.toolRegistry.hasTool(tool.name)) continue;
       tool.setWorkspaceRoot(workspacePath);
       this.toolRegistry.register(tool);
     }
@@ -2316,7 +2337,12 @@ ${prompt}`
     // carried the augmentation, which small models echoed as phantom artifacts.
     const routingPrompt = options.routingPrompt ?? options.prompt;
     const pinnedTier = ['T1', 'T2', 'T3'].includes(this.config.routing?.forceTier ?? '');
-    if (this.config.fastAnswer?.autoSimple !== false && !pinnedTier) {
+    // A message with an image goes to a worker, which sees the image and can
+    // look closer at it (view_image). The one-call answer gets one look at the
+    // whole image and no tools: asked to find a camouflaged animal, it said
+    // there was none.
+    const givesImage = !!options.images?.length || imageUrlsIn(routingPrompt).length > 0;
+    if (this.config.fastAnswer?.autoSimple !== false && !pinnedTier && !givesImage) {
       if (this.looksLikeSmallTalk(routingPrompt, options.conversationHistory)) {
         this.recordDecision('complexity', 'Simple — heuristic: small talk → direct answer (no worker, no classifier call)');
         return this.runFastAnswer(options, startMs, taskId, { auto: true });
@@ -2467,7 +2493,30 @@ ${prompt}`
     // in context. Without this the execution tiers only received the bare latest
     // message (the classifier saw history, execution didn't) — so a short reply
     // like "1" ran as a standalone task. No-op when there's no history.
-    const rootPrompt = buildContextualPrompt(options.prompt, options.conversationHistory);
+    let rootPrompt = buildContextualPrompt(options.prompt, options.conversationHistory);
+
+    // Images the person gave: pasted or uploaded, or addresses of images in
+    // their message (fetched only where the run may reach the web). Kept where
+    // every worker's tools can reach them, and named in the request, so no
+    // tier is left saying it cannot find the image (attached-images.ts).
+    let runImages = options.images;
+    const imageUrls = this.toolRegistry.hasTool('web_fetch') ? imageUrlsIn(options.routingPrompt ?? options.prompt) : [];
+    if (runImages?.length || imageUrls.length) {
+      const { kept, fetched, failed } = await keepAttachedImages(runImages ?? [], {
+        assets: this.imageAssets,
+        workspaceRoot: this.toolRegistry.getWorkspaceRoot(),
+        taskId,
+        urls: imageUrls,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+      if (fetched.length) runImages = [...(runImages ?? []), ...fetched];
+      const note = attachedImagesNote(kept, failed);
+      if (note) rootPrompt = `${rootPrompt}\n\n${note}`;
+      if (kept.length) {
+        this.ensureImageViewingTools();
+        this.recordDecision('context', `Images: ${kept.length} kept for the run (${kept.map((k) => k.path).join(', ')})`);
+      }
+    }
 
     let finalOutput = '';
     // One breaker per run, shared by every tier below. It exists so a model that
@@ -2567,7 +2616,9 @@ ${prompt}`
         expectedOutput: 'A complete and direct answer.',
         constraints: [],
         peerT3Ids: [],
-        parentT2: 'root'
+        parentT2: 'root',
+        // This worker is the answer: it sees the images as the model on its own would.
+        ...(runImages?.length ? { images: runImages } : {}),
       };
       const t3Result = await t3.execute(assignment, taskId, options.signal);
       finalOutput = typeof t3Result.output === 'string' ? t3Result.output : JSON.stringify(t3Result.output);
@@ -2701,7 +2752,7 @@ ${prompt}`
       
       // `taskId` — the same id `run:started` announced. See T1's `execute`:
       // the hierarchy runs under the host's identity, not one of its own.
-      const result = await t1.execute(rootPrompt, taskId, options.images, undefined, options.signal);
+      const result = await t1.execute(rootPrompt, taskId, runImages, undefined, options.signal);
       finalOutput = result.output;
       t2Results = result.t2Results;
     }

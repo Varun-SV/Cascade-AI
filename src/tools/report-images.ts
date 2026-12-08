@@ -20,7 +20,8 @@ import { safeFetch } from './utils/safe-fetch.js';
 import { MAX_PAGE_BYTES, bodyText, openWebSearch } from './open-web/index.js';
 import {
   type ImageAssets, type ImageCandidate, type ImageFetch, type Mark, type MarkShape, type StoredImage,
-  ImageToolsUnavailableError, MAX_MARKS, annotateImage, captionFor, commonsImages, fetchImage, loadSharp, pageImages,
+  type ViewRegion,
+  ImageToolsUnavailableError, MAX_MARKS, annotateImage, captionFor, commonsImages, fetchImage, loadSharp, pageImages, viewImage,
 } from '../media/report-images.js';
 
 /** Saves bytes where generated media go, and says where. */
@@ -197,13 +198,36 @@ export class FindImageTool extends BaseTool {
 
 const SHAPES: readonly MarkShape[] = ['circle', 'box', 'arrow', 'highlight', 'label', 'number', 'blur'];
 
-export class AnnotateImageTool extends BaseTool {
+/** A tool that reads image files in the workspace, through the gate file_read uses. */
+abstract class WorkspaceImageTool extends BaseTool {
+  /** An image file in the workspace, read through the same gate file_read uses. */
+  protected async readWorkspaceImage(locator: string, options: ToolExecuteOptions): Promise<{ image: StoredImage; abs: string } | string> {
+    if (/^[a-z]+:\/\//i.test(locator)) {
+      return `Error: ${locator} is not an image this run made or found. Save it with find_image (image_url) first, then annotate the path that returns.`;
+    }
+    let abs: string;
+    try { abs = resolveInWorkspace(this.workspaceRoot, locator); } catch { return `Error: ${locator} is outside the workspace.`; }
+    if (this.isProtectedPath(abs) || !this.readGate(options)(abs)) return `Error: ${locator} may not be read here.`;
+    const sharp = await loadSharp();
+    if (!sharp) return `Error: ${new ImageToolsUnavailableError().message}`;
+    try {
+      const bytes = await fs.readFile(abs);
+      const meta = await sharp(bytes).metadata();
+      if (!meta.width || !meta.height || meta.format === 'svg') return `Error: ${locator} is not a picture this can mark up.`;
+      return { image: { bytes, mime: `image/${meta.format}`, width: meta.width, height: meta.height }, abs };
+    } catch {
+      return `Error: no image at ${locator}. Use the path an image tool returned.`;
+    }
+  }
+}
+
+export class AnnotateImageTool extends WorkspaceImageTool {
   readonly name = 'annotate_image';
   // Draws on a copy, on this machine.
   override readonly localOnlySafe = true;
   readonly description =
     'Mark up a copy of an image for a report: circle or box a part, point an arrow at it, highlight it, add a label or a number, or blur something private (a name, an address, a card number). '
-    + 'Works on a picture from find_image, a screenshot from browser_control capture, a generated image, or an image file in the workspace. '
+    + 'Works on an image the user attached (its path is in the request), a picture from find_image, a screenshot from browser_control capture, a generated image, or an image file in the workspace. '
     + 'Each mark has a shape and a place: box [x, y, width, height] in the image\'s pixels or as fractions of it (0-1), or, on a capture, ref (e14) to mark a control by its ref. '
     + 'Returns the marked copy\'s path and a Markdown line to embed it.';
 
@@ -295,36 +319,117 @@ export class AnnotateImageTool extends BaseTool {
       return `Error: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
+}
 
-  /** An image file in the workspace, read through the same gate file_read uses. */
-  private async readWorkspaceImage(locator: string, options: ToolExecuteOptions): Promise<{ image: StoredImage; abs: string } | string> {
-    if (/^[a-z]+:\/\//i.test(locator)) {
-      return `Error: ${locator} is not an image this run made or found. Save it with find_image (image_url) first, then annotate the path that returns.`;
+/** Looks one worker may take at one image: enough to search it by quarters and close in twice. */
+export const MAX_LOOKS = 12;
+
+/**
+ * Look at an image, or a part of it enlarged, as often as it takes:
+ * a model given a whole photo once can miss a camouflaged animal or small
+ * print that a closer look at the right quarter finds.
+ */
+export class ViewImageTool extends WorkspaceImageTool {
+  readonly name = 'view_image';
+  // Shows the model a picture; it writes nothing and sends nothing anywhere.
+  override readonly localOnlySafe = true;
+  readonly description =
+    'Look at an image yourself, or at one part of it, enlarged: an image the user attached (its path is in the request), a picture from find_image, a screenshot, a generated image, an image file in the workspace, or an image address on the web (https://...). '
+    + 'The picture comes with your next message. To look closer at something small, hidden or hard to make out, call it again with region [x, y, width, height] as fractions of the whole image (0-1), and narrow down: one look at a whole photo can miss what a closer look finds. '
+    + 'A region is never cut smaller than 128 pixels a side (a smaller one is widened around its centre): past that, enlarging shows noise, not detail. When two looks at the same place do not settle it, say what you can see and how sure you are. '
+    + 'grid: true draws labelled lines at each quarter, in fractions of the whole image, to help you name the next region. '
+    + 'enhance: true smooths noise and stretches the contrast (in grey) to bring out faint, low-contrast or camouflaged detail: use it on a close-up region when a closer look still cannot make something out. '
+    + `Each result lists the looks so far; at most ${MAX_LOOKS} per image, so search by quarters, then close in on what you saw, and do not look at the same part twice. `
+    + 'When you have found what you were looking for, annotate_image can mark it on a copy for the user.';
+
+  readonly inputSchema = {
+    type: 'object',
+    properties: {
+      image: { type: 'string', description: 'The image: a path from the request or an image tool, a workspace path, or an https:// image address.' },
+      region: { type: 'array', items: { type: 'number' }, description: 'Optional: the part to look at, [x, y, width, height] as fractions 0-1 of the whole image (or in its pixels). Omit for the whole image.' },
+      grid: { type: 'boolean', description: 'Optional: draw labelled gridlines at each quarter of what is shown.' },
+      enhance: { type: 'boolean', description: 'Optional: smooth noise and boost contrast (in grey) to bring out faint or camouflaged detail.' },
+    },
+    required: ['image'],
+  };
+
+  /**
+   * What each worker has looked at, per image. A picture is shown once and
+   * not kept, so a worker forgot which parts it had seen and went round the
+   * same quarters until it ran out of steps (27 looks, no answer). Each result
+   * now lists the looks so far, and looking stops at MAX_LOOKS.
+   */
+  private readonly looks = new Map<string, string[]>();
+
+  constructor(private readonly deps: Pick<ReportImageDeps, 'assets' | 'fetcher'>) { super(); }
+
+  async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {
+    const locator = typeof input['image'] === 'string' ? input['image'].trim() : '';
+    if (!locator) return 'Error: image is required: a path from the request or an image tool, or an https:// image address.';
+    const lookKey = `${options.sessionId ?? ''}\u0000${options.tierId ?? ''}\u0000${locator}`;
+    const before = this.looks.get(lookKey) ?? [];
+    if (before.length >= MAX_LOOKS) {
+      return `You have looked at ${locator} ${before.length} times in this subtask (${before.join('; ')}). Look no more: answer now with what you found, where, and how sure you are, or say plainly that it stayed unclear.`;
     }
-    let abs: string;
-    try { abs = resolveInWorkspace(this.workspaceRoot, locator); } catch { return `Error: ${locator} is outside the workspace.`; }
-    if (this.isProtectedPath(abs) || !this.readGate(options)(abs)) return `Error: ${locator} may not be read here.`;
-    const sharp = await loadSharp();
-    if (!sharp) return `Error: ${new ImageToolsUnavailableError().message}`;
+    if (!options.showImage) {
+      return 'Error: the model working on this subtask cannot see images, so view_image cannot show it this one. Say that this part needs a model that can see images; do not guess what the image shows.';
+    }
+    const region = Array.isArray(input['region']) && input['region'].length ? input['region'] as ViewRegion : undefined;
+    let image: StoredImage | undefined = this.deps.assets.get(locator);
+    if (!image && /^https?:\/\//i.test(locator)) {
+      if (options.isOffline?.()) return 'Error: this subtask is local-only (privacy.paths) and may not fetch from the web.';
+      try {
+        // Kept large: what a closer look is for is the detail a report-sized copy drops.
+        const got = await fetchImage(locator, { ...(options.signal ? { signal: options.signal } : {}), ...(this.deps.fetcher ? { fetcher: this.deps.fetcher } : {}), maxEdge: 4096 });
+        image = { ...got, source: { kind: 'web', url: locator } };
+        this.deps.assets.set(locator, image);
+      } catch (err) {
+        return `Error: could not get the image at ${locator}: ${err instanceof Error ? err.message : String(err)}.`;
+      }
+    }
+    if (!image) {
+      const read = await this.readWorkspaceImage(locator, options);
+      if (typeof read === 'string') return read;
+      image = read.image;
+    }
     try {
-      const bytes = await fs.readFile(abs);
-      const meta = await sharp(bytes).metadata();
-      if (!meta.width || !meta.height || meta.format === 'svg') return `Error: ${locator} is not a picture this can mark up.`;
-      return { image: { bytes, mime: `image/${meta.format}`, width: meta.width, height: meta.height }, abs };
-    } catch {
-      return `Error: no image at ${locator}. Use the path an image tool returned.`;
+      const enhance = input['enhance'] === true;
+      const view = await viewImage(image, { ...(region ? { region } : {}), grid: input['grid'] === true, enhance });
+      const { region: r, original: o } = view;
+      const f = (n: number, d: number) => (Math.round((n / d) * 1000) / 1000).toString();
+      const where = region
+        ? `region x ${f(r.x, o.width)}-${f(r.x + r.w, o.width)}, y ${f(r.y, o.height)}-${f(r.y + r.h, o.height)} of the whole image (${r.w}×${r.h} of its ${o.width}×${o.height} pixels)`
+        : `the whole image (${o.width}×${o.height} pixels)`;
+      const zoom = view.width / r.w;
+      const caption = `view_image: ${locator}, ${where}${zoom > 1.05 ? `, enlarged ${zoom.toFixed(1)}×` : ''}${enhance ? ', enhanced (grey, contrast stretched)' : ''}${input['grid'] === true ? ', with gridlines labelled in fractions of the whole image' : ''}.`;
+      options.showImage({ type: 'base64', data: view.bytes.toString('base64'), mimeType: view.mime }, caption);
+      const short = region ? `x ${f(r.x, o.width)}-${f(r.x + r.w, o.width)} y ${f(r.y, o.height)}-${f(r.y + r.h, o.height)}${enhance ? ' enhanced' : ''}` : `whole${enhance ? ' enhanced' : ''}`;
+      const seen = [...before, short];
+      this.looks.set(lookKey, seen);
+      if (this.looks.size > 200) this.looks.delete(this.looks.keys().next().value as string);
+      const left = MAX_LOOKS - seen.length;
+      return `Showing ${where}${zoom > 1.05 ? `, enlarged ${zoom.toFixed(1)}×` : ''}${enhance ? ', enhanced' : ''}. It comes with your next message; note what you see in it, as it is not shown again. `
+        + `Looked so far (${seen.length}): ${seen.join('; ')}. `
+        + (left > 0
+          ? `${left} more look${left === 1 ? '' : 's'} left: look closer only at a part you have not seen, or answer.`
+          : 'That was the last look: answer now with what you found, where, and how sure you are.');
+    } catch (err) {
+      return `Error: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 }
 
 /**
- * The two tools, sharing one store. find_image needs the web. annotate_image
- * needs something to mark up: a run with no way to get an image (no web, no
- * image model, no browser) is not offered it, so a pure chat stays toolless.
+ * The image tools, sharing one store. find_image needs the web. view_image
+ * and annotate_image need an image to look at or mark up: from the web, an
+ * image source (generation, a browser), or one the person attached
+ * (`attached`, registered when a run is given one). A pure chat with none of
+ * these stays toolless.
  */
-export function buildReportImageTools(deps: ReportImageDeps, opts: { web: boolean; imageSource: boolean }): BaseTool[] {
+export function buildReportImageTools(deps: ReportImageDeps, opts: { web: boolean; imageSource: boolean; attached?: boolean }): BaseTool[] {
+  const something = opts.web || opts.imageSource || opts.attached === true;
   return [
     ...(opts.web ? [new FindImageTool(deps)] : []),
-    ...(opts.web || opts.imageSource ? [new AnnotateImageTool(deps)] : []),
+    ...(something ? [new ViewImageTool(deps), new AnnotateImageTool(deps)] : []),
   ];
 }

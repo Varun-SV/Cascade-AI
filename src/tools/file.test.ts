@@ -185,8 +185,14 @@ describe('File tools — reading only what the running tier allows', () => {
     await expect(tool.execute({ path: 'shot.png' }, refuse as never)).rejects.toThrow(/local-only/);
     expect(asked).toEqual([path.join(workspace, 'shot.png')]);
     // A relative path resolves in the workspace, as it does for every file tool.
-    const out = JSON.parse(await tool.execute({ path: 'shot.png' }, opts as never)) as { attachment: { data: string } };
-    expect(out.attachment.data).toBe(Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'));
+    // The picture is shown to the model, not returned as text.
+    const shown: string[] = [];
+    const out = await tool.execute({ path: 'shot.png' }, { ...opts, showImage: (i: { data: string }) => shown.push(i.data) } as never);
+    expect(shown).toEqual([Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64')]);
+    expect(out).toMatch(/^Showing shot\.png/);
+    expect(out).not.toContain(shown[0]);
+    // Where the model cannot see, it says so instead of guessing.
+    expect(await tool.execute({ path: 'shot.png' }, opts as never)).toMatch(/^Error: the model working on this subtask cannot see images/);
   });
 });
 
@@ -225,7 +231,8 @@ describe('File tools — a workspace opened through a symlink', () => {
     const { ImageAnalyzeTool } = await import('./image.js');
     const tool = new ImageAnalyzeTool();
     tool.setWorkspaceRoot(link);
-    const out = JSON.parse(await tool.execute({ path: 'shot.png' }, opts as never)) as { attachment: { data: string } };
-    expect(out.attachment.data).toBe(Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'));
+    const shown: string[] = [];
+    await tool.execute({ path: 'shot.png' }, { ...opts, showImage: (i: { data: string }) => shown.push(i.data) } as never);
+    expect(shown).toEqual([Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64')]);
   });
 });

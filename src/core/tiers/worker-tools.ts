@@ -20,7 +20,7 @@ import type { T2ToT3Assignment, ToolDefinition } from '../../types.js';
 const GROUPS: ReadonlyArray<{ group: string; tools: readonly string[]; words: RegExp; files: RegExp }> = [
   {
     group: 'images',
-    tools: ['annotate_image', 'find_image', 'generate_image', 'image_analyze'],
+    tools: ['annotate_image', 'find_image', 'generate_image', 'image_analyze', 'view_image'],
     words: /\b(images?|pictures?|photos?|photograph\w*|illustrat\w*|logos?|icons?|diagrams?|screenshots?|thumbnails?|banners?|posters?|figures?|visuals?|charts?|graphs?|artwork|drawings?|sketch\w*)\b/,
     files: /\.(png|jpe?g|gif|webp|svg|bmp|tiff?)$/,
   },

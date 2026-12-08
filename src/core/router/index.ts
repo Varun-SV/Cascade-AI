@@ -1978,6 +1978,16 @@ export class CascadeRouter extends EventEmitter {
     }
   }
 
+  /**
+   * The best usable model that can see images, preferring one with native
+   * tool use when the caller has tools: for a worker whose subtask is about a
+   * picture the person gave, on a run whose chosen model cannot see it.
+   */
+  getVisionModel(opts: { tools?: boolean } = {}): ModelInfo | undefined {
+    const all = this.selector.visionModels();
+    return (opts.tools ? all.find((m) => m.supportsToolUse !== false) : undefined) ?? all[0];
+  }
+
   getModelForTier(tier: TierRole): ModelInfo | undefined {
     return this.tierModels.get(tier);
   }

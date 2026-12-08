@@ -430,6 +430,14 @@ export interface ToolExecuteOptions {
    * audit log; the worker sends it once and lets it go.
    */
   attachImage?: (image: ImageAttachment) => void;
+  /**
+   * Show the model a picture with its NEXT request: an image the person gave,
+   * or a part of one, enlarged (view_image). Present only when the model
+   * working on the subtask can see images. Unlike a screenshot it is the
+   * content of the task, so the router never leaves it out for its price; like
+   * one, it goes once and is not kept in the history.
+   */
+  showImage?: (image: ImageAttachment, caption: string) => void;
   /** Invalidate the transient screenshot before any browser action except extract_text, including nested calls. */
   clearImage?: () => void;
   /** Shared by calls authored in one model response, including generated tools and fallback calls. */
@@ -558,6 +566,12 @@ export interface T2ToT3Assignment {
   description: string;
   expectedOutput: string;
   constraints: string[];
+  /**
+   * Images the person attached, shown with the subtask's first message. Set
+   * where the worker IS the answer (a Simple run's one worker); other workers
+   * look at them with view_image, from the paths in the request.
+   */
+  images?: ImageAttachment[];
   peerT3Ids: string[];
   parentT2: string;
   sectionTitle?: string;
