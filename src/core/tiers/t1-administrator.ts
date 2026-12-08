@@ -38,7 +38,8 @@ import { canProduceFiles, canProduceNonDiskDeliverables, hasFileWritingTool } fr
 import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
-import { impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
+import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
+import { checklistRules } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
@@ -631,7 +632,10 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     // than a tenth of what is left for work is skipped (on a $0.10 run it took
     // the money for the one worker the plan could afford).
     const workUsd = this.router.runBudget?.().workRemainingUsd;
-    if (workUsd != null && plannedCallUsd(this.router.getModelForTier?.('T1')) > workUsd * IMPLIED_REQUIREMENTS_MAX_WORK_SHARE) return [];
+    // Skipped for the budget: the built-in checklists for this kind of work
+    // (domain-checklists.ts) cost nothing and stand in.
+    const fallback = () => checklistRules(request).slice(0, MAX_IMPLIED_REQUIREMENTS);
+    if (workUsd != null && plannedCallUsd(this.router.getModelForTier?.('T1')) > workUsd * IMPLIED_REQUIREMENTS_MAX_WORK_SHARE) return fallback();
     this.sendStatusUpdate({ progressPct: 5, currentAction: 'Listing unstated requirements', status: 'IN_PROGRESS' });
     try {
       const result = await this.generateTracked('T1', {
@@ -643,8 +647,10 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
       const found = parseImpliedRequirements(result.content);
       if (found.length) this.log(`Unstated requirements added before planning:\n${found.map((r) => `- ${r}`).join('\n')}`);
       return found;
-    } catch {
-      return [];
+    } catch (err) {
+      if (isBudgetStop(err)) throw err;
+      // The call failed: the checklists stand in, rather than nothing.
+      return fallback();
     }
   }
 

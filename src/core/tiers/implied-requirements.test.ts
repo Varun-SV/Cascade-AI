@@ -95,21 +95,37 @@ describe('a Thorough run', () => {
     expect(t1.getImpliedRequirements()).toEqual(['An expense dated in the future is refused', 'Nobody approves their own expense']);
   });
 
-  it('goes ahead with the request as given when the step fails or finds nothing', async () => {
-    for (const generate of [async () => { throw new Error('rate limited'); }, async () => reply('[]')]) {
-      const { t1, inner } = admin({}, generate as () => Promise<GenerateResult>);
-      await expect(t1.execute(GOAL, 'task')).resolves.toMatchObject({ output: 'the answer' });
-      expect(vi.mocked(inner.decomposeTask).mock.calls[0]![0]).toBe(GOAL);
-    }
+  it('goes ahead with the request as given when the step finds nothing', async () => {
+    const { t1, inner } = admin({}, async () => reply('[]'));
+    await expect(t1.execute(GOAL, 'task')).resolves.toMatchObject({ output: 'the answer' });
+    expect(vi.mocked(inner.decomposeTask).mock.calls[0]![0]).toBe(GOAL);
+  });
+
+  it('falls back to the built-in checklists when the step\'s call fails', async () => {
+    const { t1, inner } = admin({}, async () => { throw new Error('rate limited'); });
+    await expect(t1.execute(GOAL, 'task')).resolves.toMatchObject({ output: 'the answer' });
+    const planned = vi.mocked(inner.decomposeTask).mock.calls[0]![0];
+    expect(planned).toContain('Nobody approves or signs off their own item');
+    expect(planned).toContain('never as floating point');
+  });
+
+  it('shows the planner the checklists for the kinds of work the request mentions', async () => {
+    const { t1, router } = admin({}, async () => reply('[]'));
+    await t1.execute(GOAL, 'task');
+    const prompt = String((vi.mocked(router.generate).mock.calls[0]![1] as { messages: Array<{ content: unknown }> }).messages[0]!.content);
+    expect(prompt).toMatch(/Common rules for the kinds of work this request mentions/);
+    expect(prompt).toContain('approvals and permissions:');
   });
 
   it('skips the step when it would take more than a tenth of a capped run\'s work budget', async () => {
     const priced = { id: 'p', inputCostPer1kTokens: 0.01, outputCostPer1kTokens: 0.01 } as unknown as import('../../types.js').ModelInfo;
     for (const [workRemainingUsd, called] of [[0.08, false], [5, true]] as const) {
-      const { t1, router } = admin({}, async () => reply('["x"]'));
+      const { t1, router, inner } = admin({}, async () => reply('["x"]'));
       Object.assign(router, { runBudget: () => ({ workRemainingUsd }), getModelForTier: () => priced });
       await t1.execute(GOAL, 'task');
       expect(vi.mocked(router.generate).mock.calls.length > 0).toBe(called);
+      // Skipped for the budget, the free checklists stand in.
+      if (!called) expect(vi.mocked(inner.decomposeTask).mock.calls[0]![0]).toContain('Nobody approves or signs off their own item');
     }
   });
 

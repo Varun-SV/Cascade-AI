@@ -13,6 +13,8 @@
  * (original-request.ts), and the reviewer holds the result to them.
  */
 
+import { checklistsFor } from './domain-checklists.js';
+
 /** At most this many: a short list a reviewer can check, not a second spec. */
 export const MAX_IMPLIED_REQUIREMENTS = 10;
 const MAX_REQUIREMENT_CHARS = 220;
@@ -33,8 +35,18 @@ Rules:
 - Nothing that contradicts the request.
 - At most ${MAX_IMPLIED_REQUIREMENTS}, most important first.
 - If the request is a question, a piece of writing, research, or anything where no such rules apply, return an empty list.
-
+${seedRules(request)}
 Reply with only a JSON array of strings, e.g. ["...", "..."] or [].`;
+}
+
+/** The built-in checklists for the kinds of work the request mentions (domain-checklists.ts), as a starting point. */
+function seedRules(request: string): string {
+  const lists = checklistsFor(request);
+  if (!lists.length) return '';
+  return `
+Common rules for the kinds of work this request mentions, as a starting point: keep the ones this request implies (in its own terms), drop the rest, and add what they miss.
+${lists.map((l) => `${l.kind}:\n${l.rules.map((r) => `- ${r}`).join('\n')}`).join('\n')}
+`;
 }
 
 /** The list from the model's reply: strings only, deduplicated, capped. Nothing usable gives []. */
