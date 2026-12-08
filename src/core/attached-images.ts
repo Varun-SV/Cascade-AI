@@ -9,8 +9,9 @@
  * look again. Now:
  *
  * - each image is kept for the run under a path in the workspace
- *   (`.cascade/inputs/<run>/image-<n>.<ext>`), written there too where the
- *   workspace allows, so code can read it;
+ *   (`.cascade/inputs/<run>/image-<n>.<ext>`): in memory for the image
+ *   tools always, and on disk where the guarded writer allows, so code can
+ *   read it;
  * - the request says so, with each path and size, so every tier knows there
  *   is a picture and where;
  * - a Simple run's worker gets the images in its first message, as the model
@@ -19,8 +20,6 @@
  *   as often as it takes, on a model that can see images (a subtask that names
  *   an attached image is routed to one).
  */
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { ConversationMessage, ImageAttachment } from '../types.js';
 import type { ImageAssets } from '../media/report-images.js';
 import { type ImageFetch, fetchImage, loadSharp } from '../media/report-images.js';
@@ -42,6 +41,8 @@ export interface AttachedImage {
   mime: string;
   /** For an image fetched from the message: its address. */
   url?: string;
+  /** Whether it was also written into the workspace, where code can read it. */
+  onDisk: boolean;
 }
 
 const MIME_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
@@ -95,7 +96,19 @@ function dirFor(taskId: string): string {
  */
 export async function keepAttachedImages(
   images: readonly ImageAttachment[],
-  opts: { assets: ImageAssets; workspaceRoot?: string; taskId: string; urls?: readonly string[]; signal?: AbortSignal; fetcher?: ImageFetch },
+  opts: {
+    assets: ImageAssets;
+    /**
+     * Writes a kept image into the workspace, through the guarded writer
+     * (tools/utils/guarded-write.ts); false when it was refused or failed.
+     * Without it, or when it refuses, the image stays in `assets` only.
+     */
+    write?: (relPath: string, bytes: Buffer) => Promise<boolean>;
+    taskId: string;
+    urls?: readonly string[];
+    signal?: AbortSignal;
+    fetcher?: ImageFetch;
+  },
 ): Promise<{ kept: AttachedImage[]; fetched: ImageAttachment[]; failed: string[] }> {
   const sharp = await loadSharp();
   const kept: AttachedImage[] = [];
@@ -117,14 +130,9 @@ export async function keepAttachedImages(
     n += 1;
     const rel = `${dir}/image-${n}.${MIME_EXT[mime] ?? 'img'}`;
     opts.assets.set(rel, { bytes, mime, width, height, source: url ? { kind: 'web', url } : { kind: 'attached' } });
-    if (opts.workspaceRoot) {
-      try {
-        const abs = path.join(opts.workspaceRoot, rel);
-        await fs.mkdir(path.dirname(abs), { recursive: true });
-        await fs.writeFile(abs, bytes, { flag: 'wx' });
-      } catch { /* kept in assets */ }
-    }
-    kept.push({ path: rel, width, height, mime, ...(url ? { url } : {}) });
+    // Every check before any disk side effect; a refusal leaves it in memory.
+    const onDisk = opts.write ? await opts.write(rel, bytes).catch(() => false) : false;
+    kept.push({ path: rel, width, height, mime, onDisk, ...(url ? { url } : {}) });
   };
 
   for (const image of images.slice(0, MAX_ATTACHED_IMAGES)) {
@@ -156,7 +164,7 @@ export function attachedImagesNote(kept: readonly AttachedImage[], failed: reado
       const size = k.width && k.height ? `${k.width}×${k.height}` : 'size unknown';
       lines.push(`- ${k.path} (${size}${k.url ? `, from ${k.url}` : ', attached'})`);
     }
-    lines.push('Look at one with view_image (pass its path), and look closer at any part of it with region, as many times as it takes; annotate_image can mark what you find on a copy for the user. Code can read the file at that path in the workspace.');
+    lines.push(`Look at one with view_image (pass its path), and look closer at any part of it with region, as many times as it takes; annotate_image can mark what you find on a copy for the user.${kept.every((k) => k.onDisk) ? ' Code can read the file at that path in the workspace.' : kept.some((k) => k.onDisk) ? ' Code can read the ones saved in the workspace at their paths.' : ''}`);
   }
   if (failed.length) lines.push(`Image addresses in the message that could not be fetched: ${failed.join('; ')}.`);
   return lines.join('\n');

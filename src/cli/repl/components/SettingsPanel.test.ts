@@ -23,9 +23,9 @@ function terminal() {
   const press = async (s: string) => { queued.push(s); stdin.emit('readable'); await tick(); };
   /** Several reads with no redraw between them. */
   const burst = (...chunks: string[]) => { for (const c of chunks) { queued.push(c); stdin.emit('readable'); } };
-  /** Waits for a frame with `text` in it (a loaded machine redraws late), up to 2 s. */
+  /** Waits for a frame with `text` in it (a loaded machine redraws late: CI has taken over 2 s), up to 8 s. */
   const until = async (text: string) => {
-    const end = Date.now() + 2000;
+    const end = Date.now() + 8000;
     while (!frame.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').includes(text) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
     return frame.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
   };
@@ -55,7 +55,7 @@ function mount(c: CascadeConfig, opts: { section?: 'models' | 'autonomy' | 'acco
   return { ...t, changes, actions, closed: () => closed, unmount: () => app.unmount() };
 }
 
-describe('/settings panel', () => {
+describe('/settings panel', { timeout: 30_000 }, () => {
   it('shows a section, with keys masked', async () => {
     const p = mount(config(), { section: 'models' });
     await tick();
