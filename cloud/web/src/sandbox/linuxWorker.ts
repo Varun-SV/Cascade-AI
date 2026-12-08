@@ -6,6 +6,7 @@
 // sandbox's (pythonWorker.ts), so sandbox.ts drives both.
 
 import { V86 } from 'v86';
+import { MAX_FRAME, frameOf, planWrite } from './linuxFrames.js';
 
 interface VmImage { wasm: string; bios: string; vgaBios: string; bzimage: string; initrd: string }
 
@@ -29,10 +30,11 @@ let seq = 0;
 function ask(tool: string, input: unknown): Promise<AgentReply> {
   if (!emulator) return Promise.reject(new Error('The VM is not running.'));
   const id = `w${++seq}`;
-  const line = toBase64(new TextEncoder().encode(JSON.stringify({ id, tool, input })));
-  // A longer line loses data on the way in and the call never answers (file_write is split instead).
-  if (line.length > 2 * MAX_LINE) {
-    return Promise.resolve({ ok: false, error: `This input is too large to send to the Linux VM in one call (${Math.round(line.length / 1024)} KB). Write the content to a file with file_write first, then run it from there.` });
+  const line = frameOf(id, tool, input);
+  // A longer line loses data on the way in and the call never answers. file_write is split
+  // into pieces before it gets here (planWrite), so this is any other tool's input.
+  if (line.length > MAX_FRAME) {
+    return Promise.resolve({ ok: false, error: `This input is too large to send to the Linux VM in one call (${Math.round(line.length / 1024)} KB encoded; the limit is ${MAX_FRAME / 1024} KB). Write the content to a file with file_write (large files are sent in pieces), then run or read it from there.` });
   }
   return new Promise((resolve) => {
     waiting.set(id, resolve);
@@ -40,12 +42,6 @@ function ask(tool: string, input: unknown): Promise<AgentReply> {
   });
 }
 
-/** base64 of bytes, in chunks: a spread of a large file's bytes overflows the call stack. */
-export function toBase64(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(out);
-}
 
 /** base64 of UTF-8 text, both ways: the agent's lines are UTF-8 JSON. */
 function decodeLine(b64: string): AgentReply {
@@ -85,24 +81,20 @@ function boot(image: VmImage, memoryMB: number): Promise<void> {
   });
 }
 
-/** Largest line sent to the VM: longer ones lose data on its serial port (about 100 KB and up). */
-export const MAX_LINE = 48 * 1024;
-
 /**
- * A file_write too large for one line, sent as base64 pieces (agent.py _write_chunk), with
- * the answer file_write would give. Null when it fits in one line as it is.
+ * A file_write too large for one line, sent as _write_chunk pieces that each fit
+ * (linuxFrames.ts), with the answer file_write would give. Null when it fits as it is.
  */
 async function chunkedWrite(input: Record<string, unknown>): Promise<AgentReply | null> {
-  const content = typeof input['content'] === 'string' ? input['content'] : '';
-  if (content.length < MAX_LINE) return null;
-  const base64 = input['encoding'] === 'base64';
-  const bytes = base64 ? Uint8Array.from(atob(content), (c) => c.charCodeAt(0)) : new TextEncoder().encode(content);
-  const step = (MAX_LINE / 4) * 3; // bytes per base64 piece of MAX_LINE characters
-  for (let at = 0; at === 0 || at < bytes.length; at += step) {
-    const r = await ask('_write_chunk', { path: input['path'], data: toBase64(bytes.subarray(at, at + step)), append: at > 0 });
+  const plan = planWrite(input);
+  if (!plan) return null;
+  for (const piece of plan.pieces) {
+    const r = await ask('_write_chunk', { path: input['path'], data: piece.data, append: piece.append });
     if (!r.ok) return r;
   }
-  const what = base64 ? `${bytes.length} bytes` : `${content.length} characters`;
+  const content = typeof input['content'] === 'string' ? input['content'] : '';
+  // Characters as Python counts them (vm/agent.py says the same for a write in one line): code points.
+  const what = input['encoding'] === 'base64' ? `${plan.bytes.length} bytes` : `${[...content].length} characters`;
   return { ok: true, output: `Wrote ${what} to ${String(input['path'])}` };
 }
 
