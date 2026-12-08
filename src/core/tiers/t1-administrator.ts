@@ -39,7 +39,7 @@ import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
-import { checklistRules } from './domain-checklists.js';
+import { checklistRules, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
@@ -634,7 +634,9 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     const workUsd = this.router.runBudget?.().workRemainingUsd;
     // Skipped for the budget: the built-in checklists for this kind of work
     // (domain-checklists.ts) cost nothing and stand in.
-    const fallback = () => checklistRules(request).slice(0, MAX_IMPLIED_REQUIREMENTS);
+    // Only for a request to build or change something: keywords in a question
+    // ("explain how the payments API works") are not requirements to meet.
+    const fallback = () => (looksLikeBuildRequest(request) ? checklistRules(request).slice(0, MAX_IMPLIED_REQUIREMENTS) : []);
     if (workUsd != null && plannedCallUsd(this.router.getModelForTier?.('T1')) > workUsd * IMPLIED_REQUIREMENTS_MAX_WORK_SHARE) return fallback();
     this.sendStatusUpdate({ progressPct: 5, currentAction: 'Listing unstated requirements', status: 'IN_PROGRESS' });
     try {

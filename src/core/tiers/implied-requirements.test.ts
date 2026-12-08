@@ -109,6 +109,19 @@ describe('a Thorough run', () => {
     expect(planned).toContain('never as floating point');
   });
 
+  it('gives a question no checklist rules when the step is skipped or fails', async () => {
+    const QUESTION = 'Explain how the payments API works and summarise its error codes.';
+    const failing = admin({}, async () => { throw new Error('rate limited'); });
+    await failing.t1.execute(QUESTION, 'task');
+    expect(vi.mocked(failing.inner.decomposeTask).mock.calls[0]![0]).toBe(QUESTION);
+    const priced = { id: 'p', inputCostPer1kTokens: 0.01, outputCostPer1kTokens: 0.01 } as unknown as import('../../types.js').ModelInfo;
+    const skipped = admin({}, async () => reply('["x"]'));
+    Object.assign(skipped.router, { runBudget: () => ({ workRemainingUsd: 0.08 }), getModelForTier: () => priced });
+    await skipped.t1.execute(QUESTION, 'task');
+    expect(vi.mocked(skipped.router.generate)).not.toHaveBeenCalled();
+    expect(vi.mocked(skipped.inner.decomposeTask).mock.calls[0]![0]).toBe(QUESTION);
+  });
+
   it('shows the planner the checklists for the kinds of work the request mentions', async () => {
     const { t1, router } = admin({}, async () => reply('[]'));
     await t1.execute(GOAL, 'task');

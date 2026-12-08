@@ -86,3 +86,21 @@ export function checklistsFor(request: string): Array<{ kind: string; rules: rea
 export function checklistRules(request: string): string[] {
   return checklistsFor(request).flatMap((c) => [...c.rules]);
 }
+
+/** A verb that asks for something to be made or changed. */
+const BUILD_VERB = /\b(build|implement|create|develop|make|write|add|fix|set up|scaffold|code|program|generate|refactor|migrate)\b/i;
+/** An opening that asks to understand rather than to make: a question or an explanation. */
+const READ_ONLY_LEAD = /^\s*(?:please\s+)?(?:explain|describe|summari[sz]e|review|analy[sz]e|compare|tell me|walk me through|show me|list|what|why|who|when|where|which|how (?:does|do|is|are|can|to|would|should|did|much|many))\b/i;
+
+/**
+ * Whether the request asks for something to be built or changed, rather than
+ * explained or researched: a build verb, and no opening that asks a question.
+ * The checklists stand in for the unstated-requirements step only for such a
+ * request. A question about a payments API has no requirements to meet.
+ */
+export function looksLikeBuildRequest(request: string): boolean {
+  // The latest message, where a request carries earlier conversation before it.
+  const latest = request.split(/\n\s*Latest user message:\s*\n/i).at(-1) ?? request;
+  return BUILD_VERB.test(latest) && !READ_ONLY_LEAD.test(latest);
+}
+
