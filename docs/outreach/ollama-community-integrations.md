@@ -57,7 +57,7 @@ Adds Cascade AI to Community Integrations, under Terminal & CLI.
 
 Cascade AI is an open-source (MIT) command-line tool that splits one prompt across planner, manager and worker agents. It can use a local Ollama server through Ollama's native API: `cascade setup` offers an Ollama provider, and `cascade doctor` checks for it at `localhost:11434`.
 
-It is in early access.
+It is at version 1.0.
 
 - Repo: https://github.com/Varun-SV/Cascade-AI
 - Local models docs: https://github.com/Varun-SV/Cascade-AI#local-models-ollama-and-openai-compatible-endpoints

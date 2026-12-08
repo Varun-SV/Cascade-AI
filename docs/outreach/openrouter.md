@@ -57,7 +57,7 @@ Other OpenRouter touchpoints in Cascade, none of which are usage attribution: li
 
 ## Decision for the owner
 
-OpenRouter's rule: "an app with little or no OpenRouter usage won't be merged", with exceptions only for "particularly unique or innovative projects, or those from established developers with a track record". Cascade is early access and currently shows no OpenRouter usage, so a PR today would very likely be closed. Options:
+OpenRouter's rule: "an app with little or no OpenRouter usage won't be merged", with exceptions only for "particularly unique or innovative projects, or those from established developers with a track record". Cascade currently shows no OpenRouter usage, so a PR today would very likely be closed. Options:
 
 1. **Wait.** Do not submit now. Revisit once there is real OpenRouter traffic through Cascade.
 2. **Add attribution headers first (a code change, not made here).** When the configured endpoint is OpenRouter, send `HTTP-Referer: https://cascadeai.in` (required, it is the app's identifier) and `X-OpenRouter-Title: Cascade AI` (`X-Title` still works), optionally `X-OpenRouter-Categories` (for example `cli-agent`). This is a product choice because it tells OpenRouter which app a user's requests came from, and it makes Cascade appear on public rankings. It should be limited to requests going to `openrouter.ai`, documented, and ideally switchable. `X-OpenRouter-App-Visibility: hidden` exists for apps that should stay unlisted. After shipping it and accumulating usage, submit with the app page linked.
@@ -76,7 +76,7 @@ Body:
 ```markdown
 Adds Cascade AI (`apps/cascade-ai/`).
 
-Cascade AI is an open-source (MIT) tool that splits one prompt across planner, manager and worker agents. It works with OpenRouter through its OpenAI-compatible API: users bring their own OpenRouter key (`cascade link` picks up `OPENROUTER_API_KEY` and the OpenRouter endpoint). It is in early access.
+Cascade AI is an open-source (MIT) tool that splits one prompt across planner, manager and worker agents. It works with OpenRouter through its OpenAI-compatible API: users bring their own OpenRouter key (`cascade link` picks up `OPENROUTER_API_KEY` and the OpenRouter endpoint). It is at version 1.0.
 
 - Site: https://cascadeai.in
 - Source: https://github.com/Varun-SV/Cascade-AI

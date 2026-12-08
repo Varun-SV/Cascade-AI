@@ -11,7 +11,7 @@ export const GETTING_STARTED: DocPage[] = [
     title: 'What is Cascade',
     summary: 'A multi-tier AI orchestrator: a planner, managers and workers share one job, and you bring your own provider keys.',
     blocks: [
-      p('Cascade is an AI orchestrator. Instead of sending every request to one model, it splits a job across three tiers and gives each tier a model that fits the work. Small, fast models take the worker steps; the strongest model you configure is kept for planning and for the parts that need it. Cascade is in early access: the orchestration controller is being reworked, and benchmarks will be published after that.'),
+      p('Cascade is an AI orchestrator. Instead of sending every request to one model, it splits a job across three tiers and gives each tier a model that fits the work. Small, fast models take the worker steps; the strongest model you configure is kept for planning and for the parts that need it. Cascade is at 1.0: what it does, measured against the same model working alone, is in the README.'),
       h2('The three tiers'),
       table(
         ['Tier', 'Role', 'What it does'],
