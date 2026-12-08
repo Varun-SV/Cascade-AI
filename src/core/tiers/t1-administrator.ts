@@ -4,6 +4,7 @@
 
 import { parseReviewResponse, reviewStatusLine, REVIEW_FORMAT_INSTRUCTIONS, type ReviewVerdict } from './review.js';
 import type {
+  ModelInfo,
   CascadeConfig,
   ConversationMessage,
   EscalationPayload,
@@ -19,6 +20,7 @@ import type {
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { BaseTier } from './base.js';
+import { CascadeCancelledError } from '../../utils/retry.js';
 import { T2Manager } from './t2-manager.js';
 import { RunBreaker } from '../run-breaker.js';
 import type { EscalationDecision } from '../../types.js';
@@ -48,6 +50,8 @@ import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plan
 
 /** Case-insensitive shared keywords between two keyword lists. */
 
+/** The reasoning the one-section fallback plan carries, so a draft that fell back is recognised. */
+const FALLBACK_PLAN_REASONING = 'Fallback single-section plan';
 /**
  * What the final review is told about the acceptance tests: their status as
  * the tool reported it (acceptanceStatus), never a claim that they ran when
@@ -351,8 +355,9 @@ export class T1Administrator extends BaseTier {
     // ── Cancellation checkpoint: after image analysis, before planning ──
     this.throwIfCancelled();
 
-    // Step 2: Decompose task into sections
-    let plan = await this.decomposeTask(enrichedPrompt, systemContext);
+    // Step 2: Decompose task into sections (drafted, then reviewed, where
+    // Cascade Auto has a cheaper model to draft with: planWithReview).
+    let plan = await this.planWithReview(enrichedPrompt, systemContext);
 
     this.sendStatusUpdate({
       progressPct: 10,
@@ -646,6 +651,46 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
   }
 
   /**
+   * The first plan of a Thorough run. Where the router names two models
+   * (planningPair), a cheaper one drafts it and the strongest one checks it:
+   * an approved draft costs the strong model a one-word answer, and a weak
+   * draft (the planner Auto picked was a small model on one benchmark run, and
+   * that run missed checks) is corrected by it. Otherwise one call, as before.
+   */
+  private async planWithReview(prompt: string, systemContext?: string): Promise<TaskPlan> {
+    const pair = await this.router.planningPair?.(prompt).catch(() => null);
+    if (!pair) return this.decomposeTask(prompt, systemContext);
+    // Cancellation and a budget stop end the run; any other failure of one of
+    // the two calls (a provider down after its retries) falls back to what
+    // there is: the planner's usual single call, or the validated draft.
+    const mustStop = (err: unknown) => err instanceof CascadeCancelledError || isBudgetStop(err);
+    this.sendStatusUpdate({ progressPct: 7, currentAction: `Drafting the plan (${pair.drafter.id})`, status: 'IN_PROGRESS' });
+    let draft: TaskPlan;
+    try {
+      draft = await this.decomposeTask(prompt, systemContext, { model: pair.drafter });
+    } catch (err) {
+      if (mustStop(err)) throw err;
+      this.log(`Plan draft by ${pair.drafter.id} failed (${err instanceof Error ? err.message : String(err)}); planning in one call.`);
+      return this.decomposeTask(prompt, systemContext);
+    }
+    // A draft that fell back to one section is no draft: the reviewer plans.
+    if (draft.reasoning === FALLBACK_PLAN_REASONING) return this.decomposeTask(prompt, systemContext, { model: pair.reviewer });
+    this.sendStatusUpdate({ progressPct: 9, currentAction: `Checking the plan (${pair.reviewer.id})`, status: 'IN_PROGRESS' });
+    let reviewed: TaskPlan;
+    try {
+      reviewed = await this.decomposeTask(prompt, systemContext, { model: pair.reviewer, draft });
+    } catch (err) {
+      if (mustStop(err)) throw err;
+      this.log(`Plan review by ${pair.reviewer.id} failed (${err instanceof Error ? err.message : String(err)}); going ahead with the draft.`);
+      return draft;
+    }
+    this.log(reviewed === draft
+      ? `Plan drafted by ${pair.drafter.id}, approved by ${pair.reviewer.id}.`
+      : `Plan drafted by ${pair.drafter.id}, corrected by ${pair.reviewer.id}.`);
+    return reviewed;
+  }
+
+  /**
    * Writes this run's acceptance tests into the workspace (acceptance-checks.ts),
    * or returns null and the run goes on without them: when they are off
    * (`acceptanceChecks: false`), the run is wrapping up, nothing in it can write
@@ -846,7 +891,13 @@ In 3-5 terse bullets, flag the most important RISKS, GAPS, or over-/under-decomp
     return `ALREADY COMPLETED SECTIONS (do not redo these — plan only what's still missing):\n${lines.join('\n')}`;
   }
 
-  private async decomposeTask(prompt: string, systemContext?: string): Promise<TaskPlan> {
+  /**
+   * `opts.model`: plan with this model rather than the tier's. `opts.draft`:
+   * review a plan another model drafted (planWithReview): the same prompt,
+   * with the draft after it, answered APPROVED when the draft stands, which
+   * returns the draft, or with the corrected plan.
+   */
+  private async decomposeTask(prompt: string, systemContext?: string, opts?: { model?: ModelInfo; draft?: TaskPlan }): Promise<TaskPlan> {
     // Optional call: routers constructed without a WorldStateDB (tests, SDK
     // embedders) simply skip the world-state context instead of crashing.
     // world-state v2: prefer the queryable knowledge graph (compact, deduped,
@@ -934,12 +985,22 @@ ${quotedFieldRules(spec)}
 - "contextBrief": 1-3 short sentences with the ONLY background the worker needs. It sees nothing else about the task, so make the brief self-sufficient — but never pad it.
 - RIGHT-SIZE the plan: use the FEWEST sections and workers that fully cover the task. One section with 1-2 subtasks is the CORRECT plan for a small task; padding a plan with filler sections wastes the user's money.${maxSections != null ? budgetRule(maxSections) : ''}`;
 
-    const messages: ConversationMessage[] = [{ role: 'user', content: decompositionPrompt }];
+    const review = opts?.draft ? `
+
+A first draft of this plan, written by a smaller model, is below. Check it against the task: fix sections, subtasks, dependencies, files and acceptance checks that are wrong or missing (including anything the unstated requirements need), and keep what is right. If the draft is already correct and complete, reply with exactly APPROVED and nothing else. Otherwise reply with the whole corrected plan as JSON, in the shape above.
+
+DRAFT PLAN:
+${JSON.stringify(opts.draft, null, 1)}` : '';
+    const messages: ConversationMessage[] = [{ role: 'user', content: decompositionPrompt + review }];
     const result = await this.generateTracked('T1', {
       messages,
       systemPrompt: this.systemPromptOverride + buildT1SystemPrompt((name) => available.has(name)),
       maxTokens: 4000,
+      ...(opts?.model ? { model: opts.model } : {}),
     });
+
+    // The reviewer let the draft stand: it already went through the checks below.
+    if (opts?.draft && /^\s*APPROVED[.!]?\s*$/i.test(result.content ?? '')) return opts.draft;
 
     try {
       const parsed = parseFirstJsonObject<TaskPlan>(result.content);
@@ -947,10 +1008,13 @@ ${quotedFieldRules(spec)}
       this.validatePlan(parsed);
       return workUsd != null && maxSections != null ? this.fitPlanToBudget(parsed, workUsd, maxSections) : parsed;
     } catch {
+      // A review that answered neither APPROVED nor a usable plan keeps the
+      // draft, which is a real plan, rather than the one-section fallback.
+      if (opts?.draft) return opts.draft;
       // Fallback: single section, single T3
       return {
         complexity: 'Simple',
-        reasoning: 'Fallback single-section plan',
+        reasoning: FALLBACK_PLAN_REASONING,
         sections: [{
           sectionId: 's1',
           sectionTitle: 'Main Task',

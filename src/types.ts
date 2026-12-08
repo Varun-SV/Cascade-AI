@@ -929,6 +929,8 @@ export interface CascadeConfig {
   autonomy?: 'manual' | 'auto';
   /** Max corrective re-plan passes before T1 returns the best partial. Default: 2. */
   maxReplanPasses?: number;
+  /** Thorough runs under Cascade Auto: a cheaper model drafts the plan, the strongest checks and corrects it. Default: true. */
+  planDraftReview?: boolean;
   /** Thorough runs that build files: the planner writes acceptance tests, workers pass them, a last section runs them. Default: true. */
   acceptanceChecks?: boolean;
   /** Thorough (T1) runs list unstated requirements before planning and hold the work to them. Default: true. */

@@ -531,6 +531,13 @@ export const CascadeConfigSchema = z.object({
    */
   maxReplanPasses: z.number().int().min(0).max(10).default(2),
   /**
+   * Thorough (T1) runs under Cascade Auto plan in two steps: a cheaper model
+   * drafts the plan and the strongest one checks it, replying APPROVED when it
+   * is right or the corrected plan when it is not. Skipped when T1 is pinned
+   * or no candidate is at least four times cheaper.
+   */
+  planDraftReview: z.boolean().default(true),
+  /**
    * Thorough (T1) runs that build files have the planner write acceptance
    * tests (under .cascade/acceptance/) before work starts; every worker makes
    * its part pass them, and a last section runs them and fixes the code until
