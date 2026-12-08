@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolExecuteOptions } from '../types.js';
 import { BaseTool } from './base.js';
+import type { MediaMirror } from './generate-media.js';
 import { resolveInWorkspace } from './utils/workspace-path.js';
 import { safeFetch } from './utils/safe-fetch.js';
 import { MAX_PAGE_BYTES, bodyText, openWebSearch } from './open-web/index.js';
@@ -33,6 +34,8 @@ export type PageSearch = (query: string, signal?: AbortSignal) => Promise<string
 export interface ReportImageDeps {
   assets: ImageAssets;
   sink: ImageSink;
+  /** Copies a found picture into the run's workspace when that is elsewhere (generate-media.ts MediaMirror). */
+  mirror?: MediaMirror;
   fetcher?: ImageFetch;
   search?: PageSearch;
   now?: () => Date;
@@ -186,7 +189,8 @@ export class FindImageTool extends BaseTool {
         const src = { kind: 'web' as const, url: c.url, page: c.page, ...(c.credit ? { credit: c.credit } : {}), ...(c.license ? { license: c.license } : {}) };
         this.deps.assets.set(locator, { bytes: img.bytes, mime: img.mime, width: img.width, height: img.height, source: src });
         const alt = (c.alt || query || 'image').replace(/[[\]\n]/g, ' ').slice(0, 100);
-        saved.push(`${saved.length + 1}. ${locator} (${img.width}×${img.height}) from ${c.page}\n   ![${alt}](${locator})\n   *${captionFor(src)}*`);
+        const copy = this.deps.mirror ? await this.deps.mirror({ data: img.bytes, mimeType: img.mime, filename: name }).catch(() => null) : null;
+        saved.push(`${saved.length + 1}. ${locator} (${img.width}×${img.height}) from ${c.page}\n   ![${alt}](${locator})\n   *${captionFor(src)}*${copy ? `\n   A copy is in the workspace at ${copy}, for code there.` : ''}`);
         return null;
       } catch (err) {
         if (err instanceof ImageToolsUnavailableError) return err;
@@ -340,7 +344,8 @@ export class ViewImageTool extends WorkspaceImageTool {
     + 'grid: true draws labelled lines at each quarter, in fractions of the whole image, to help you name the next region. '
     + 'enhance: true smooths noise and stretches the contrast (in grey) to bring out faint, low-contrast or camouflaged detail: use it on a close-up region when a closer look still cannot make something out. '
     + `Each result lists the looks so far; at most ${MAX_LOOKS} per image, so search by quarters, then close in on what you saw, and do not look at the same part twice. `
-    + 'When you have found what you were looking for, annotate_image can mark it on a copy for the user.';
+    + 'When you have found what you were looking for, annotate_image can mark it on a copy for the user. '
+    + 'Also use it to check what you made before you deliver it: a picture, a chart, or a page of a PDF (page) in a workspace that can show one.';
 
   readonly inputSchema = {
     type: 'object',
@@ -349,6 +354,7 @@ export class ViewImageTool extends WorkspaceImageTool {
       region: { type: 'array', items: { type: 'number' }, description: 'Optional: the part to look at, [x, y, width, height] as fractions 0-1 of the whole image (or in its pixels). Omit for the whole image.' },
       grid: { type: 'boolean', description: 'Optional: draw labelled gridlines at each quarter of what is shown.' },
       enhance: { type: 'boolean', description: 'Optional: smooth noise and boost contrast (in grey) to bring out faint or camouflaged detail.' },
+      page: { type: 'number', description: 'Optional, for a PDF: the page to look at, 1 for the first.' },
     },
     required: ['image'],
   };
@@ -366,7 +372,9 @@ export class ViewImageTool extends WorkspaceImageTool {
   async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {
     const locator = typeof input['image'] === 'string' ? input['image'].trim() : '';
     if (!locator) return 'Error: image is required: a path from the request or an image tool, or an https:// image address.';
-    const lookKey = `${options.sessionId ?? ''}\u0000${options.tierId ?? ''}\u0000${locator}`;
+    const page = typeof input['page'] === 'number' && Number.isInteger(input['page']) && input['page'] > 0 ? input['page'] : undefined;
+    // Each page of a PDF is a picture of its own.
+    const lookKey = `${options.sessionId ?? ''}\u0000${options.tierId ?? ''}\u0000${locator}${page ? `#${page}` : ''}`;
     const before = this.looks.get(lookKey) ?? [];
     if (before.length >= MAX_LOOKS) {
       return `You have looked at ${locator} ${before.length} times in this subtask (${before.join('; ')}). Look no more: answer now with what you found, where, and how sure you are, or say plainly that it stayed unclear.`;
@@ -387,7 +395,16 @@ export class ViewImageTool extends WorkspaceImageTool {
         return `Error: could not get the image at ${locator}: ${err instanceof Error ? err.message : String(err)}.`;
       }
     }
+    // A workspace this machine cannot read (a browser sandbox) shows its own files.
+    if (!image && this.deps.assets.reader) {
+      try {
+        image = (await this.deps.assets.reader(locator, { ...(page ? { page } : {}), ...(options.signal ? { signal: options.signal } : {}) })) ?? undefined;
+      } catch (err) {
+        return `Error: could not show ${locator}: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
     if (!image) {
+      if (/\.pdf$/i.test(locator)) return `Error: a PDF cannot be shown here. Render the page you want to check to an image (PNG) with code, and look at that.`;
       const read = await this.readWorkspaceImage(locator, options);
       if (typeof read === 'string') return read;
       image = read.image;
@@ -401,7 +418,7 @@ export class ViewImageTool extends WorkspaceImageTool {
         ? `region x ${f(r.x, o.width)}-${f(r.x + r.w, o.width)}, y ${f(r.y, o.height)}-${f(r.y + r.h, o.height)} of the whole image (${r.w}×${r.h} of its ${o.width}×${o.height} pixels)`
         : `the whole image (${o.width}×${o.height} pixels)`;
       const zoom = view.width / r.w;
-      const caption = `view_image: ${locator}, ${where}${zoom > 1.05 ? `, enlarged ${zoom.toFixed(1)}×` : ''}${enhance ? ', enhanced (grey, contrast stretched)' : ''}${input['grid'] === true ? ', with gridlines labelled in fractions of the whole image' : ''}.`;
+      const caption = `view_image: ${locator}${page ? ` page ${page}` : ''}, ${where}${zoom > 1.05 ? `, enlarged ${zoom.toFixed(1)}×` : ''}${enhance ? ', enhanced (grey, contrast stretched)' : ''}${input['grid'] === true ? ', with gridlines labelled in fractions of the whole image' : ''}.`;
       options.showImage({ type: 'base64', data: view.bytes.toString('base64'), mimeType: view.mime }, caption);
       const short = region ? `x ${f(r.x, o.width)}-${f(r.x + r.w, o.width)} y ${f(r.y, o.height)}-${f(r.y + r.h, o.height)}${enhance ? ' enhanced' : ''}` : `whole${enhance ? ' enhanced' : ''}`;
       const seen = [...before, short];

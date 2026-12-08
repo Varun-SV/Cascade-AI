@@ -12,7 +12,7 @@ import {
   createCascade, useProjectStateDir, Retriever, chunkText, embedderFromProviders,
   LLMReranker, chatCompleterFromProviders, planRetrieval, cagCharBudget,
   distillSessionFacts, buildSessionTranscript, sessionWorthRemembering,
-  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS,
+  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia,
 } from '#cascade-ai';
 import type { Cascade, CascadeConfig, ConversationMessage, ImageAttachment, ApprovalRequest, ProviderConfig, BrowserAllowance, BrowserInput } from '#cascade-ai';
 import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from './remote-browser.js';
@@ -1123,25 +1123,29 @@ export function buildRunPrompt(
 }
 
 /**
- * Steers a hosted run (no disk tools) to deliver files as downloadable blocks.
- * Deliberately contains NO fenced example — small models echoed the literal
- * example block (a phantom `report.md`) into replies to unrelated prompts —
- * and is only injected when the request actually looks file-shaped
- * (see wantsFileDelivery).
- */
-/**
  * How a file made in the browser sandbox reaches the user: the web lists every file there
  * under the reply, with a download button. A markdown link to one (`[stories](stories.pdf)`)
  * resolved against the site and opened its home page, so the run is told to name files.
  */
 export const SANDBOX_FILE_DELIVERY =
   'Every file in the sandbox is listed under your reply with a download button, so to give the user a file, '
-  + 'save it in the sandbox and name it in your reply by its path (for example `stories.pdf`). Do not write a '
-  + 'markdown link to it: a sandbox path is not a web address. For a PDF, Word, Excel or PowerPoint document '
+  + 'save it in the sandbox under a name that fits it and name it in your reply by its path. Do not write a '
+  + 'markdown link to it: a sandbox path is not a web address. Save each file once, under one name: no copies '
+  + 'under other names. Pictures you generate or find are also copied into the sandbox under images/ (the tool '
+  + 'says where), so code there can put them in a PDF or a page. Look at what you made before you deliver it: '
+  + 'view_image shows a picture in the sandbox by its path, and a page of a PDF with page. '
+  + 'For a PDF, Word, Excel or PowerPoint document '
   + 'the user asked for, you can instead write its source in your reply in a fenced block whose info string is '
   + 'file:<name>.pdf (or .docx or .pptx, with Markdown inside; .xlsx with CSV inside): Cascade renders the real '
   + 'document for download.';
 
+/**
+ * Steers a hosted run (no disk tools) to deliver files as downloadable blocks.
+ * Deliberately contains NO fenced example — small models echoed the literal
+ * example block (a phantom `report.md`) into replies to unrelated prompts —
+ * and is only injected when the request actually looks file-shaped
+ * (see wantsFileDelivery).
+ */
 export const FILE_DELIVERY_GUIDANCE =
   'File delivery: you cannot write files to disk in this environment. ONLY when the user explicitly '
   + 'asks for a file, document or export (a report, a code file, a CSV, etc.), output its FULL contents '
@@ -2140,6 +2144,9 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     // Watched before they are registered, so every way a call reaches them is seen.
     observeWorkspaceTools(ws.remote.tools, (event, ev) => socket.emit(event, { conversationId: conversation.id, runId: payload.runId, ...ev }));
     cascade.addRemoteTools(ws.remote.tools);
+    // A sandbox's files are in the user's tab: pictures the run makes are copied there for
+    // its code, and view_image asks the tab to show a file there (a PDF page included).
+    if (payload.sandbox) cascade.setRemoteWorkspaceMedia(remoteWorkspaceMedia(ws.remote));
     ws.remote.onWaiting((call) => socket.emit('workspace:waiting', { conversationId: conversation.id, runId: payload.runId, tool: call.tool, ...(call.worker ? { worker: call.worker } : {}), label: ws.remote.label, device: ws.device }));
     socket.emit('workspace:attached', { ...where, tools: ws.remote.tools.map((t) => t.name) });
     // Gone mid-run: the calls in flight and every later one fail with that reason, which

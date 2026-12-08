@@ -59,9 +59,26 @@ export const MAX_STORED_BYTES = 80 * 1024 * 1024;
  * The images a run has made or found, by locator (a workspace path on the
  * desktop, a file address in the cloud). Bounded: a long run drops its oldest.
  */
+/**
+ * Reads a picture of a file in a workspace this machine cannot read itself: a browser
+ * sandbox, whose files live in the user's tab. A PDF comes back as the picture of one
+ * page. Null when there is no such file there.
+ */
+export type WorkspaceImageReader = (path: string, opts: { page?: number; signal?: AbortSignal }) => Promise<StoredImage | null>;
+
 export class ImageAssets {
   private readonly images = new Map<string, StoredImage>();
   private bytes = 0;
+  private workspaceReader?: WorkspaceImageReader;
+
+  /** Where view_image looks for a workspace file this machine does not hold (WorkspaceImageReader). */
+  setReader(reader: WorkspaceImageReader | undefined): void {
+    this.workspaceReader = reader;
+  }
+
+  get reader(): WorkspaceImageReader | undefined {
+    return this.workspaceReader;
+  }
 
   set(locator: string, image: StoredImage): void {
     const old = this.images.get(locator);

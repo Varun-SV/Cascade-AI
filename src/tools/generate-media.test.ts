@@ -185,11 +185,12 @@ function asset(modelId: string, provider: string): GeneratedAsset {
 }
 
 /** An account with BOTH image providers configured and keyed. */
-function imageToolWith(providers: Array<'openai' | 'gemini'>) {
+function imageToolWith(providers: Array<'openai' | 'gemini'>, mirror?: (a: Pick<GeneratedAsset, 'data' | 'mimeType' | 'filename'>) => Promise<string | null>) {
   const tools = buildMediaTools({
     registry: new MultimodalRegistry(providers),
     sink: async (a: GeneratedAsset) => `/w/${a.filename}`,
     lookupProvider: (p) => (p === 'openai' ? OPENAI_CFG : p === 'gemini' ? GEMINI_CFG : undefined),
+    ...(mirror ? { mirror } : {}),
   });
   return tools.find((t) => t.name === 'generate_image')!;
 }
@@ -198,6 +199,26 @@ function imageToolWith(providers: Array<'openai' | 'gemini'>) {
 function attemptedProviders(): string[] {
   return generateImageMock.mock.calls.map((c) => (c[0] as { provider: string }).provider);
 }
+
+describe('generate_image in a run whose workspace is elsewhere (a browser sandbox)', () => {
+  beforeEach(() => { generateImageMock.mockReset(); });
+
+  it('says where the copy in the workspace is, so code there can put the picture in a PDF', async () => {
+    generateImageMock.mockResolvedValueOnce(asset('gemini-2.5-flash-image', 'gemini'));
+    const mirror = vi.fn(async () => 'images/gemini-2.5-flash-image.png');
+    const out = await imageToolWith(['gemini'], mirror).execute({ prompt: 'a fox in a scarf' }, RUN_OPTS);
+    expect(mirror).toHaveBeenCalledTimes(1);
+    expect(out).toContain('Image generated and saved to /w/gemini-2.5-flash-image.png.');
+    expect(out).toContain('A copy is in the workspace at images/gemini-2.5-flash-image.png');
+  });
+
+  it('still reports the picture when the copy fails', async () => {
+    generateImageMock.mockResolvedValueOnce(asset('gemini-2.5-flash-image', 'gemini'));
+    const out = await imageToolWith(['gemini'], async () => { throw new Error('the workspace is gone'); }).execute({ prompt: 'a fox' }, RUN_OPTS);
+    expect(out).toContain('Image generated and saved to /w/gemini-2.5-flash-image.png.');
+    expect(out).not.toContain('A copy is in the workspace');
+  });
+});
 
 describe('generate_image falls back across providers before declaring the capability dead', () => {
   beforeEach(() => { generateImageMock.mockReset(); });

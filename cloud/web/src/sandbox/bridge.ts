@@ -7,6 +7,7 @@
 // Only this tab answers: the socket is the signed-in user's own, and the sandbox is in it.
 
 import type { BrowserSandbox, SandboxRuntime } from './sandbox.js';
+import { snapshotFile, type SnapshotDeps } from './snapshot.js';
 
 export interface SandboxSocket {
   on(event: string, fn: (msg: unknown) => void): unknown;
@@ -30,6 +31,8 @@ export function attachSandboxBridge(
     onError?: (key: string, message: string) => void;
     /** Keep a sandbox from being closed while a run uses it (tab.ts holdSandbox); returns its release. */
     hold?: (sandbox: BrowserSandbox) => () => void;
+    /** How pictures are drawn for `_snapshot` (snapshot.ts); a test passes its own. */
+    snapshot?: SnapshotDeps;
   } = {},
 ): () => void {
   const open = new Map<string, BrowserSandbox>();
@@ -63,6 +66,14 @@ export function attachSandboxBridge(
     try { frame = JSON.parse(msg.frame) as typeof frame; } catch { return; }
     if (frame.t !== 'call' || typeof frame.id !== 'string' || typeof frame.tool !== 'string') return;
     const id = frame.id;
+    // The server's own call, not a tool of the run's: a picture of a file, for view_image.
+    if (frame.tool === '_snapshot') {
+      void snapshotFile(sandbox, frame.input ?? {}, ...(hooks.snapshot ? [hooks.snapshot] : [])).then(
+        (snap) => { if (open.has(msg.key)) send(msg.key, { t: 'result', id, ok: true, output: JSON.stringify(snap) }); },
+        (err: unknown) => { if (open.has(msg.key)) send(msg.key, { t: 'result', id, ok: false, error: err instanceof Error ? err.message : String(err) }); },
+      );
+      return;
+    }
     if (!sandbox.tools.some((t) => t.name === frame.tool)) {
       send(msg.key, { t: 'result', id, ok: false, error: `This sandbox has no ${frame.tool} tool.` });
       return;

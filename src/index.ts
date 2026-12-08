@@ -109,6 +109,7 @@ export { PrivacyPaths } from './core/privacy/paths.js';
 export type { WorkspaceExecutor, WorkspaceExecutorOptions, WorkspaceQuestion, WorkspaceCheckpoints, WorkspaceRegistry } from './workspace/executor.js';
 export { openRemoteWorkspace, WorkspaceUnavailable, workerId as workspaceWorkerId } from './workspace/remote.js';
 export type { RemoteWorkspace, WorkspaceSocket } from './workspace/remote.js';
+export { remoteWorkspaceMedia } from './workspace/remote-media.js';
 export { connectDeviceClient } from './browser/relay/device.js';
 // The private-network rule, for a server deciding whether it may dial an address a user gave.
 export { isPrivateHost as isPrivateNetworkHost, bareHost } from './browser/relay/egress-rules.js';

@@ -48,6 +48,13 @@ export const READ_TOOLS = ['file_list', 'file_read', 'glob', 'grep'] as const;
 export const WORKSPACE_TOOLS = [...READ_TOOLS, 'file_delete', 'file_edit', 'file_write', 'git', 'run_code', 'shell'] as const;
 export type WorkspaceTool = typeof WORKSPACE_TOOLS[number];
 export const isWorkspaceTool = (name: string): name is WorkspaceTool => (WORKSPACE_TOOLS as readonly string[]).includes(name);
+/**
+ * Calls the server makes of a workspace itself (RemoteWorkspace.request), never offered to
+ * a run as tools. `_snapshot` {path, page?} answers with JSON {mime, data (base64), width,
+ * height, pages?}: a picture of the file, a PDF's page rendered, small enough to send. Only
+ * a browser sandbox answers it; any other workspace says it has no such tool.
+ */
+export const INTERNAL_CALLS = ['_snapshot'] as const;
 
 /** The most a call's input may be, as JSON: a file write carries the file. */
 export const MAX_INPUT_BYTES = 2 * 1024 * 1024;

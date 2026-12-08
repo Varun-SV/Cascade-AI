@@ -118,3 +118,24 @@ describe('holding a sandbox for a run', () => {
     expect(released).toHaveLength(2);
   });
 });
+
+describe('the server\'s _snapshot call', () => {
+  it('answers with a picture of the file, never passing the call to the sandbox, and an error when there is none', async () => {
+    const { socket, fire, frames } = fakeSocket();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const sandbox = fakeSandbox({ files: async () => [{ path: 'cover.png', size: png.length }], read: async () => png });
+    const image = vi.fn(async () => ({ width: 40, height: 30, encode: async () => new Uint8Array([1]) }));
+    attachSandboxBridge(socket, () => sandbox, { snapshot: { image, pdfPage: vi.fn() } });
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python' });
+    await tick();
+    fire('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'a', tool: '_snapshot', input: { path: 'cover.png' } }) });
+    fire('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'b', tool: '_snapshot', input: { path: 'gone.png' } }) });
+    await tick(); await tick();
+    expect(sandbox.call).not.toHaveBeenCalled();
+    const results = frames().filter((f) => f.t === 'result');
+    const a = results.find((f) => f.id === 'a')!;
+    expect(a.ok).toBe(true);
+    expect(JSON.parse(a.output)).toMatchObject({ mime: 'image/png', width: 40, height: 30 });
+    expect(results.find((f) => f.id === 'b')).toMatchObject({ ok: false, error: 'No such file in the sandbox: gone.png' });
+  });
+});

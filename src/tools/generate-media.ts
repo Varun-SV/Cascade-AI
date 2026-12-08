@@ -44,10 +44,18 @@ export type AssetSink = (asset: GeneratedAsset) => Promise<string>;
 /** Resolves the provider config (and key) for a capability's provider. */
 export type ProviderConfigLookup = (provider: string) => ProviderConfig | undefined;
 
+/**
+ * Copies a saved picture into the run's workspace when that is somewhere else than where
+ * the sink saved it (a browser sandbox): code there can then put it in a PDF or a page.
+ * Returns the copy's path there, or null when there is no such workspace.
+ */
+export type MediaMirror = (asset: Pick<GeneratedAsset, 'data' | 'mimeType' | 'filename'>) => Promise<string | null>;
+
 interface Deps {
   registry: MultimodalRegistry;
   sink: AssetSink;
   lookupProvider: ProviderConfigLookup;
+  mirror?: MediaMirror;
 }
 
 type Resolved =
@@ -237,9 +245,12 @@ export class GenerateImageTool extends BaseTool {
     const asset = attempt.value;
     const fell = attempt.fellBackFrom;
     const location = await this.deps.sink(asset);
+    const copy = this.deps.mirror ? await this.deps.mirror(asset).catch(() => null) : null;
 
     return [
       `Image generated and saved to ${location}.`,
+      // Code in a workspace elsewhere (a browser sandbox) cannot read the saved one.
+      copy ? `A copy is in the workspace at ${copy}: use that path in code there, for example to put the picture in a PDF.` : '',
       // Knowing WHERE the image is isn't the same as knowing how to use it: a
       // model told only "saved to X" tends to describe the picture in prose
       // instead of embedding it. Spelling out the reference syntax here makes
