@@ -128,7 +128,7 @@ flowchart TD
 
 - **T1 Administrator** plans, chooses models and writes the final answer. It uses a frontier-class model.
 - **T2 Manager** owns one section, breaks it into subtasks, spawns workers and checks their work. It uses a mid-size model.
-- **T3 Worker** runs the tools and tests its own output. It uses small, fast (often local) models. A worker can ask its manager for bounded sibling workers when work fans out.
+- **T3 Worker** runs the tools and tests its own output. It uses small, fast (often local) models. A worker can ask its manager for bounded sibling workers when work fans out. Each worker is offered only the tools its subtask needs (file, search, shell, code and git always; image, video, document, audio, web and GitHub tools when the subtask calls for them), since every tool definition is resent on every call. `tools.fitToSubtask: false` offers every tool.
 - **Permission escalation.** A worker that needs more than it has asks up the chain: T3 → T2 → T1 → you.
 
 ### Routing: choosing a model for each step
