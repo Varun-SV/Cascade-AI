@@ -127,6 +127,7 @@ flowchart TD
 | Highly complex | T1 → T2 → T3 | 5 or more sections. |
 
 - **T1 Administrator** plans, chooses models and writes the final answer. It uses a frontier-class model.
+- **Check by running.** For work that builds files, T1 writes acceptance tests from your request and the plan before anyone starts (`.cascade/acceptance/`). Workers make their part pass them, a last step runs them and fixes the code until they pass, and the final review reads the test output. Off with `acceptanceChecks: false`.
 - **T2 Manager** owns one section, breaks it into subtasks, spawns workers and checks their work. It uses a mid-size model.
 - **T3 Worker** runs the tools and tests its own output. It uses small, fast (often local) models. A worker can ask its manager for bounded sibling workers when work fans out.
 - **Permission escalation.** A worker that needs more than it has asks up the chain: T3 → T2 → T1 → you.

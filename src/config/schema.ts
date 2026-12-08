@@ -522,6 +522,13 @@ export const CascadeConfigSchema = z.object({
    */
   maxReplanPasses: z.number().int().min(0).max(10).default(2),
   /**
+   * Thorough (T1) runs that build files have the planner write acceptance
+   * tests (under .cascade/acceptance/) before work starts; every worker makes
+   * its part pass them, and a last section runs them and fixes the code until
+   * they pass. One planner call, plus that last section.
+   */
+  acceptanceChecks: z.boolean().default(true),
+  /**
    * Reflection / self-critique. When enabled, after a worker's pass/fail self-test
    * succeeds it runs a goal-alignment critique and revises once if the output is
    * weak against the broader goal (not just the subtask spec). Off by default — it

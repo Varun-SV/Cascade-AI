@@ -38,9 +38,10 @@ import { canProduceFiles, canProduceNonDiskDeliverables, hasFileWritingTool } fr
 import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
+import { acceptanceChecksPrompt, parseAcceptanceChecks, withAcceptanceChecks, type AcceptanceChecks } from './acceptance-checks.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
-import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, sectionsWithin, workersWithin } from '../router/run-budget.js';
+import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
 export function sharedKeywords(a: string[] = [], b: string[] = []): string[] {
@@ -191,6 +192,8 @@ export class T1Administrator extends BaseTier {
   private toolCreator?: ToolCreator;
   /** Stored overall task goal — used when evaluating escalated permissions */
   private taskGoal = '';
+  /** This run's acceptance tests, when the planner wrote them (acceptance-checks.ts). */
+  private acceptance: AcceptanceChecks | null = null;
   /** The request every manager and worker sees as context, whole (original-request.ts cuts it). */
   private originalRequest = '';
   private peerMessageCallback?: (event: PeerMessageEvent) => void;
@@ -379,6 +382,14 @@ export class T1Administrator extends BaseTier {
     // ── Cancellation checkpoint: after planning, before T2 dispatch ──
     this.throwIfCancelled();
 
+    // Check by running: acceptance tests written from the request and the
+    // approved plan, before any worker starts (acceptance-checks.ts).
+    this.acceptance = await this.writeAcceptanceChecks(enrichedPrompt, plan);
+    if (this.acceptance) {
+      plan = withAcceptanceChecks(plan, this.acceptance);
+      this.emit('plan', { taskId: this.taskId, plan });
+    }
+
     // What the planned files were before any section ran: the final answer names
     // only the ones this run changed (filesOnDisk). Taken before the dispatch, so a
     // file the first pass makes counts as made (Codex on #400).
@@ -463,7 +474,9 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
 
       // Named as fixes, so a re-run of a section that failed doesn't look like the
       // same section twice on every screen.
-      const fixSections = correctionPlan.sections.map((sec) => ({ ...sec, sectionTitle: fixTitle(pass, sec.sectionTitle) }));
+      // A fix pass keeps the tests in force and runs them again after its own sections.
+      const corrected = this.acceptance ? withAcceptanceChecks(correctionPlan, this.acceptance, `-fix-${pass}`) : correctionPlan;
+      const fixSections = corrected.sections.map((sec) => ({ ...sec, sectionTitle: fixTitle(pass, sec.sectionTitle) }));
       plannedSections.push(...fixSections);
       await this.noteFilesBefore(fixSections, false);
       const correctionResults = await this.dispatchT2Managers(fixSections);
@@ -568,7 +581,8 @@ T2 Manager Summaries:
 ${sectionsText}
 
 Does the current state of the workspace and the outputs fully satisfy the user's request?
-A section marked as user-skipped above is accepted as-is by the user's own choice — treat it as satisfied, not as a gap.
+A section marked as user-skipped above is accepted as-is by the user's own choice — treat it as satisfied, not as a gap.${this.acceptance ? `
+The section "Run the acceptance checks" ran this run's acceptance tests (${this.acceptance.path}). Every test it reports failing is a gap, unless it says the test contradicts the request; its tests all passing is the strongest evidence the work is done.` : ''}
 
 ${REVIEW_FORMAT_INSTRUCTIONS}`;
 
@@ -583,6 +597,43 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     } catch {
       // If review fails to generate, default to approve to avoid infinite loops on rate limits
       return { approved: true, gaps: [] };
+    }
+  }
+
+  /**
+   * Writes this run's acceptance tests into the workspace (acceptance-checks.ts),
+   * or returns null and the run goes on without them: when they are off
+   * (`acceptanceChecks: false`), the run is wrapping up, nothing in it can write
+   * files, its files are on another machine, the call would take more than a
+   * tenth of a capped run's work budget, or the planner skipped them.
+   */
+  private async writeAcceptanceChecks(goal: string, plan: TaskPlan): Promise<AcceptanceChecks | null> {
+    if (this.config.acceptanceChecks === false || this.router.isWrappingUp?.()) return null;
+    const tools = this.toolRegistry.getToolDefinitions?.().map((t) => t.name) ?? [];
+    if (!canProduceFiles(tools)) return null;
+    if (this.toolRegistry.getTool?.('file_write')?.remote) return null;
+    const workUsd = this.router.runBudget?.().workRemainingUsd;
+    if (workUsd != null && plannedCallUsd(this.router.getModelForTier?.('T1')) > workUsd * 0.1) return null;
+    this.sendStatusUpdate({ progressPct: 11, currentAction: 'Writing acceptance tests', status: 'IN_PROGRESS' });
+    try {
+      const result = await this.generateTracked('T1', {
+        messages: [{ role: 'user', content: acceptanceChecksPrompt(goal, plan) }],
+        systemPrompt: this.systemPromptOverride + 'You write precise, minimal acceptance tests from a specification.',
+        maxTokens: 8000,
+        temperature: 0,
+      });
+      const checks = parseAcceptanceChecks(result.content ?? '');
+      if (!checks) return null;
+      const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
+      const abs = path.resolve(root, checks.path);
+      if (leavesBase(path.relative(root, abs))) return null;
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      await fs.writeFile(abs, checks.content);
+      this.log(`Acceptance tests written to ${checks.path}; run with: ${checks.command}`);
+      return checks;
+    } catch (err) {
+      if (isBudgetStop(err)) throw err;
+      return null;
     }
   }
 

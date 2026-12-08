@@ -1,0 +1,128 @@
+/**
+ * Check by running: acceptance tests written before the work, run after it.
+ *
+ * Measured on a business-style brief, a reviewer that reads managers'
+ * summaries approved work that accepted expenses dated 2099, and a rule the
+ * planner had listed was still not built. Reading cannot tell; running can.
+ * So a Thorough run that builds files now has its planner write runnable
+ * acceptance tests from the request, its unstated requirements and the plan,
+ * into the workspace, before any worker starts:
+ *
+ * - every worker is told where the tests are, to make its part pass them,
+ *   and never to change them;
+ * - a last section runs them and fixes the code (never the tests) until they
+ *   pass, or reports what fails and why;
+ * - the final review reads that section's result, the test output itself.
+ *
+ * The tests are the request's and the plan's, never a benchmark's: the
+ * planner writes them for each request from what it says.
+ */
+import type { T1ToT2Assignment } from '../../types.js';
+
+/** Where the tests go, relative to the workspace: inside Cascade's own folder, readable by workers. */
+export const ACCEPTANCE_DIR = '.cascade/acceptance';
+const MAX_TEST_CHARS = 60_000;
+const MAX_COMMAND_CHARS = 300;
+/** Section id of the step that runs the tests; a fix pass adds its own. */
+export const ACCEPTANCE_SECTION_ID = 'acceptance-checks';
+
+export interface AcceptanceChecks {
+  /** Workspace-relative path of the test file, under ACCEPTANCE_DIR. */
+  path: string;
+  /** The one command, run from the workspace root, that runs the tests. */
+  command: string;
+  /** The test file's contents. */
+  content: string;
+}
+
+/** The prompt that asks for the tests. */
+export function acceptanceChecksPrompt(goal: string, plan: { sections: readonly T1ToT2Assignment[] }): string {
+  const planned = plan.sections.map((s) => {
+    const files = s.t3Subtasks.flatMap((t) => t.files ?? []);
+    const checks = s.t3Subtasks.flatMap((t) => t.acceptance ?? []);
+    return `- ${s.sectionTitle}: ${s.description}${files.length ? `\n  files: ${files.join(', ')}` : ''}${checks.length ? `\n  checks: ${checks.join('; ')}` : ''}`;
+  }).join('\n');
+  return `Before anyone builds this, write the acceptance tests the finished work must pass.
+
+THE REQUEST:
+${goal}
+
+THE PLAN:
+${planned}
+
+Write ONE test file that checks the finished work from the outside, the way the person who asked would: the behaviour, names, formats, status codes and rules the request states, the unstated requirements listed with it, and the interfaces the request or the plan names (modules, functions, endpoints, commands, files).
+
+Rules:
+- Test only what the request, its unstated requirements or the plan say. Invent no names: where the request leaves a name open, use the plan's.
+- Small tests, each named for the one requirement it checks. At most 25.
+- Use the language and the usual test runner of what is being built (for Python, pytest; for JavaScript or TypeScript, node:test), and only the standard library besides the code under test.
+- Put the file under ${ACCEPTANCE_DIR}/ and give the one command that runs it from the workspace root (for pytest: python3 -m pytest -q ${ACCEPTANCE_DIR}/test_acceptance.py).
+- If nothing is being built that a test can run (a question, writing, research, a design, a document), skip.
+
+Reply with only JSON, one of:
+{"skip": true}
+{"path": "${ACCEPTANCE_DIR}/<file>", "command": "<one command>", "content": "<the whole test file>"}`;
+}
+
+/** The tests from the reply, or null: skipped, unreadable, or outside the rules (path, size, one command). */
+export function parseAcceptanceChecks(reply: string): AcceptanceChecks | null {
+  const start = reply.indexOf('{');
+  const end = reply.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(reply.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  const o = parsed as { skip?: unknown; path?: unknown; command?: unknown; content?: unknown };
+  if (!o || typeof o !== 'object' || o.skip === true) return null;
+  if (typeof o.path !== 'string' || typeof o.command !== 'string' || typeof o.content !== 'string') return null;
+  const file = o.path.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  const command = o.command.trim();
+  if (!file.startsWith(`${ACCEPTANCE_DIR}/`) || file.split('/').includes('..') || file.length > 200) return null;
+  if (!command || command.length > MAX_COMMAND_CHARS || /[\r\n]/.test(command)) return null;
+  if (!o.content.trim() || o.content.length > MAX_TEST_CHARS) return null;
+  return { path: file, command, content: o.content };
+}
+
+/** The line every worker's subtask carries while the tests exist. */
+export function acceptanceConstraint(checks: AcceptanceChecks): string {
+  return `The acceptance tests in ${checks.path} (run with: ${checks.command}) are how the finished work is checked. Read them, make your part pass them, and never edit them.`;
+}
+
+/**
+ * The plan with the tests in it: every subtask carries acceptanceConstraint,
+ * and a last section, after all the others, runs the tests and fixes the code
+ * until they pass. `suffix` tells a fix pass's run of it apart.
+ */
+export function withAcceptanceChecks<T extends { sections: T1ToT2Assignment[] }>(plan: T, checks: AcceptanceChecks, suffix = ''): T {
+  const line = acceptanceConstraint(checks);
+  const sections = plan.sections
+    .filter((s) => !s.sectionId.startsWith(ACCEPTANCE_SECTION_ID))
+    .map((s) => ({
+      ...s,
+      t3Subtasks: s.t3Subtasks.map((t) => ({ ...t, constraints: [...(t.constraints ?? []), line] })),
+    }));
+  const id = `${ACCEPTANCE_SECTION_ID}${suffix}`;
+  const run: T1ToT2Assignment = {
+    sectionId: id,
+    sectionTitle: 'Run the acceptance checks',
+    description: `Run the acceptance tests with: ${checks.command}`,
+    expectedOutput: 'The test run\'s output, with every test passing, or the tests that still fail and why',
+    constraints: [],
+    dependsOn: sections.map((s) => s.sectionId),
+    t3Subtasks: [{
+      subtaskId: `${id}-run`,
+      subtaskTitle: 'Run the acceptance tests and fix what fails',
+      description: `From the workspace root, run: ${checks.command}
+If a test fails, fix the code it tests (never the test) and run them again, until every test passes. If a test contradicts the user's request, the request wins: leave that test failing and say which test and why. Finish by showing the last run's summary line.`,
+      expectedOutput: 'The last test run\'s summary (for example "25 passed"), and for any test still failing, its name and why',
+      constraints: ['Never edit, skip or delete the acceptance tests.'],
+      acceptance: [`${checks.command} passes`],
+      peerT3Ids: [],
+      dependsOn: [],
+    }],
+  };
+  return { ...plan, sections: [...sections, run] };
+}
