@@ -29,7 +29,7 @@ import type { ToolCreator } from '../../tools/tool-creator.js';
 import { RunBreaker } from '../run-breaker.js';
 import type { EscalationDecision, TaskType } from '../../types.js';
 import { RedactionLayer } from '../audit/redaction.js';
-import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs } from './escalation-policy.js';
+import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs, escalationCannotRecover } from './escalation-policy.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
 import { describeGenerationForPlanner } from '../multimodal/registry.js';
@@ -383,7 +383,13 @@ export class T2Manager extends BaseTier {
       // An escalated section means a worker hit something it could not decide.
       // Until now that was the end of the line — the status said "needs a
       // decision" and nobody was ever asked for one. Ask, and act on the answer.
-      if (hasEscalated && this.escalationCallback && this.escalationRetryUsed) {
+      // Only the workers that need a decision count: another worker's failure is not their answer.
+      const cannotRecover = hasEscalated ? escalationCannotRecover(t3Results) : undefined;
+      if (cannotRecover) {
+        // No credit left, or a refused key: a retry fails the same way, so there is
+        // nothing to ask. Keep the work and say why, at once.
+        await settleEscalated('Not asked whether to retry: the provider error above will not clear on its own, so a retry would fail the same way.');
+      } else if (hasEscalated && this.escalationCallback && this.escalationRetryUsed) {
         // The one allowed retry already ran and escalated again. Asking a second
         // time is how a run burns its budget on a question that is not
         // resolving, so this is terminal — but the work is still kept.
