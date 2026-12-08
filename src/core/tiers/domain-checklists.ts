@@ -99,11 +99,21 @@ const READ_ONLY_LEAD = /^\s*(?:please\s+)?(?:explain|describe|summari[sz]e|revie
  * request. A question about a payments API has no requirements to meet.
  */
 export function looksLikeBuildRequest(request: string): boolean {
-  // The latest message, where a request carries earlier conversation before it.
-  // A plain search, not a regex: \s* around newlines backtracks without bound on a run of them (CodeQL).
+  const latest = latestMessage(request);
+  return BUILD_VERB.test(latest) && !READ_ONLY_LEAD.test(latest);
+}
+
+/**
+ * The latest message of a request that carries earlier conversation before it
+ * (cascade.ts buildContextualPrompt), else the whole request. What the run is
+ * doing now: checklist topics and the build check both read only this, so an
+ * earlier turn about payments puts no payment rules on a later, unrelated build.
+ * A plain search, not a regex: \s* around newlines backtracks without bound on
+ * a run of them (CodeQL).
+ */
+export function latestMessage(request: string): string {
   const marker = 'Latest user message:';
   const at = request.lastIndexOf(marker);
-  const latest = at >= 0 ? request.slice(at + marker.length) : request;
-  return BUILD_VERB.test(latest) && !READ_ONLY_LEAD.test(latest);
+  return at >= 0 ? request.slice(at + marker.length) : request;
 }
 

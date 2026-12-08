@@ -123,6 +123,17 @@ describe('a Thorough run', () => {
     expect(vi.mocked(skipped.inner.decomposeTask).mock.calls[0]![0]).toBe(QUESTION);
   });
 
+  it('takes checklist topics from the latest message only, not earlier conversation', async () => {
+    const FOLLOW_UP = 'Recent conversation (for context):\nUser: How do refunds and invoice payments work in our billing API?\nAssistant: ...\n\nLatest user message:\nNow implement a Markdown formatter that turns headings into HTML.';
+    const failing = admin({}, async () => { throw new Error('rate limited'); });
+    await failing.t1.execute(FOLLOW_UP, 'task');
+    expect(vi.mocked(failing.inner.decomposeTask).mock.calls[0]![0]).not.toContain('never as floating point');
+    const asked = admin({}, async () => reply('[]'));
+    await asked.t1.execute(FOLLOW_UP, 'task');
+    const prompt = String((vi.mocked(asked.router.generate).mock.calls[0]![1] as { messages: Array<{ content: unknown }> }).messages[0]!.content);
+    expect(prompt).not.toContain('money:');
+  });
+
   it('shows the planner the checklists for the kinds of work the request mentions', async () => {
     const { t1, router } = admin({}, async () => reply('[]'));
     await t1.execute(GOAL, 'task');

@@ -13,7 +13,7 @@
  * (original-request.ts), and the reviewer holds the result to them.
  */
 
-import { checklistsFor } from './domain-checklists.js';
+import { checklistsFor, latestMessage } from './domain-checklists.js';
 
 /** At most this many: a short list a reviewer can check, not a second spec. */
 export const MAX_IMPLIED_REQUIREMENTS = 10;
@@ -41,7 +41,8 @@ Reply with only a JSON array of strings, e.g. ["...", "..."] or [].`;
 
 /** The built-in checklists for the kinds of work the request mentions (domain-checklists.ts), as a starting point. */
 function seedRules(request: string): string {
-  const lists = checklistsFor(request);
+  // Topics from the latest message only: an earlier turn's subject is not this request's.
+  const lists = checklistsFor(latestMessage(request));
   if (!lists.length) return '';
   return `
 Common rules for the kinds of work this request mentions, as a starting point: keep the ones this request implies (in its own terms), drop the rest, and add what they miss.

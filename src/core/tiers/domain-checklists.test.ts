@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checklistRules, checklistsFor, looksLikeBuildRequest } from './domain-checklists.js';
+import { checklistRules, checklistsFor, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 
 describe('built-in checklists', () => {
   it('match the kinds of work a request mentions', () => {
@@ -41,6 +41,13 @@ describe('looksLikeBuildRequest on hostile input', () => {
     const started = Date.now();
     expect(looksLikeBuildRequest(`\n${'\n'.repeat(200_000)}x`)).toBe(false);
     expect(Date.now() - started).toBeLessThan(500);
+  });
+});
+
+describe('latestMessage', () => {
+  it('is the part after the latest-message marker, or the whole request', () => {
+    expect(latestMessage('Recent conversation:\nUser: payments\n\nLatest user message:\nbuild a formatter').trim()).toBe('build a formatter');
+    expect(latestMessage('build a formatter')).toBe('build a formatter');
   });
 });
 
