@@ -770,20 +770,32 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     }
   }
 
+  /**
+   * A first look at the person's images, for planning: what they show and how
+   * they bear on the task. Made by a model that can see them whether or not
+   * the planner's own model can (the call requires vision; it used to be
+   * skipped, and the images dropped, when the planner's model could not see).
+   * It is a description to plan from, not the answer: the workers look at the
+   * images themselves (view_image), as closely as the task needs.
+   */
   private async analyzeImages(prompt: string, images: ImageAttachment[]): Promise<string> {
-    const visionModel = this.router.getModelForTier('T1');
-    if (!visionModel?.isVisionCapable) return prompt;
-
     const messages: ConversationMessage[] = [{
       role: 'user',
       content: [
-        { type: 'text', text: `Describe these images and how they relate to the task: "${prompt}"` },
+        { type: 'text', text: `Here is a task and the images the user gave with it.\n\n<task>\n${prompt}\n</task>\n\nDescribe each image in detail as it bears on the task: what is in it, where (as fractions of the image, e.g. "lower left, around x 0.2, y 0.7"), and anything small, hidden or unclear that should be looked at more closely. If the task asks to find something, say where it may be and how sure you are; do not claim to have found it if you have not.` },
         ...images.map((img) => ({ type: 'image' as const, image: img })),
       ],
     }];
 
-    const result = await this.generateTracked('T1', { messages, maxTokens: 1000 }, undefined, true);
-    return `${prompt}\n\n[Image context: ${result.content}]`;
+    try {
+      const result = await this.generateTracked('T1', { messages, maxTokens: 1200 }, undefined, true);
+      const text = (result.content ?? '').trim();
+      return text ? `${prompt}\n\n[A first look at the images, for planning; workers should look themselves: ${text}]` : prompt;
+    } catch (err) {
+      if (isBudgetStop(err)) throw err;
+      // No model could look: the request still names the images' paths.
+      return prompt;
+    }
   }
 
   /**

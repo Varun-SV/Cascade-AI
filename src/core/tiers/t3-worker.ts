@@ -62,6 +62,7 @@ import { parseModelJson } from '../../utils/json-extract.js';
 import { isInternalTaskLabel } from './escalation-policy.js';
 import { dropNullOptionals } from '../../providers/strict-schema.js';
 import { noteRunCommand } from '../checkpoints-authorship.js';
+import { MAX_VIEWS_PER_STEP, mentionsAttachedImage, withViews } from '../attached-images.js';
 
 /**
  * Thrown by executeTool() when the underlying tool error indicates a condition
@@ -411,11 +412,15 @@ const CHART_BLOCK_RE = /^\s*```+\s*chart\s*:/im;
  * Returns the issue to correct, or null when the deliverable is fine.
  */
 export function missingVisualEvidence(
-  assignment: { description?: string; expectedOutput?: string } | undefined,
+  assignment: { description?: string; expectedOutput?: string; originalRequest?: string; images?: unknown[] } | undefined,
   output: string,
   calledTools: string[],
   toolNames: string[],
 ): string | null {
+  // The person gave a picture: "find the animal in this picture" is about
+  // that one, not a request for a new one. Asking for a visual there cost a
+  // correction round on a good answer.
+  if (assignment?.images?.length || mentionsAttachedImage(`${assignment?.description ?? ''}\n${assignment?.originalRequest ?? ''}`)) return null;
   const canCapture = toolNames.includes('browser_control');
   const canVisualize = canCapture || toolNames.includes('generate_image') || toolNames.includes('generate_document') || toolNames.includes('find_image');
   if (!canVisualize) return null;
@@ -481,6 +486,14 @@ function isPlainFile(p: string): boolean {
   try { return lstatSync(p).isFile(); } catch { return false; }
 }
 
+/**
+ * For a subtask about an image the person gave. One look at a whole photo
+ * missed a camouflaged animal, and the run said there was nothing there: what
+ * is small, hidden or unclear takes closer looks, and the answer says how sure
+ * it is.
+ */
+const IMAGE_WORK_RULE = 'Working with the image: look at it yourself. If what the task asks about is small, hidden, camouflaged or unclear, do not conclude from one look at the whole image: use view_image with region to look closer, a part at a time (quarters, then the promising parts; grid: true helps you name them), and use enhance: true where something is faint or blends in, until you have found it or looked everywhere. Say where it is (as fractions of the image) and how sure you are; mark it with annotate_image when that helps the user see it. Say plainly if, after looking closely, you could not find it.';
+
 export class T3Worker extends BaseTier {
   /** The tool calls of the last correction round, so a check after it can see what it did. */
   private lastCorrectionCalls: ToolCall[] = [];
@@ -514,6 +527,14 @@ export class T3Worker extends BaseTier {
    * model has not yet been shown it.
    */
   private undeliveredScreenshot: ImageAttachment | undefined;
+  /**
+   * Pictures view_image handed over for the next request: images the person
+   * gave, or parts of them enlarged. Sent once with their captions, like a
+   * screenshot, and never stored in the history.
+   */
+  private pendingViews: Array<{ image: ImageAttachment; caption: string }> = [];
+  /** Whether the model serving this subtask can see images (view_image). */
+  private seesImages = false;
   private store?: MemoryStore;
   private audit?: AuditLogger;
   private tools: ToolDefinition[] = [];
@@ -730,9 +751,14 @@ export class T3Worker extends BaseTier {
 
     const systemPrompt = this.buildSystemPrompt(assignment);
 
+    // A Simple run's worker is the answer: it sees the person's images in its
+    // first message, as the model on its own would.
+    const initial = this.buildInitialPrompt(assignment);
     await this.context.addMessage({
       role: 'user',
-      content: this.buildInitialPrompt(assignment),
+      content: assignment.images?.length
+        ? [{ type: 'text', text: initial }, ...assignment.images.map((image) => ({ type: 'image' as const, image }))]
+        : initial,
     });
 
     let output = '';
@@ -1002,6 +1028,17 @@ export class T3Worker extends BaseTier {
     return !this.localOnlyMatch;
   }
 
+  /**
+   * Whether this subtask is about an image the person gave: it has them in
+   * its first message, or its subtask or the request names one's path.
+   */
+  private needsVision(): boolean {
+    const a = this.assignment;
+    if (!a) return false;
+    if (a.images?.length) return true;
+    return mentionsAttachedImage(`${a.subtaskTitle}\n${a.description}\n${a.originalRequest ?? ''}`);
+  }
+
   private mayBeShown(model: ModelInfo | undefined): boolean {
     if (!model) return false;
     let gateway = false;
@@ -1025,6 +1062,7 @@ export class T3Worker extends BaseTier {
     // A finished worker sends nothing more, so its last picture goes too.
     this.pendingScreenshot = undefined;
     this.undeliveredScreenshot = undefined;
+    this.pendingViews = [];
     // Best-effort, and swallowing is deliberate. This runs in `execute`'s
     // finally, so anything thrown here REPLACES the worker's real result — a
     // registry without `getTool` turned every completed subtask into a
@@ -1142,6 +1180,19 @@ export class T3Worker extends BaseTier {
     // Detect tool-use mode against the EFFECTIVE model (per-subtask override if
     // any, else the tier default).
     let effectiveModel = subtaskModel ?? this.router.getModelForTier('T3');
+    // A subtask about a picture the person gave goes to a model that can see
+    // it. Otherwise a model that cannot see would be handed the image (the
+    // router drops it) or the path (view_image refuses), and could only guess.
+    if (this.needsVision() && !effectiveModel?.isVisionCapable) {
+      const seeing = this.router.getVisionModel?.({ tools: tools.length > 0 });
+      if (seeing) {
+        this.log(`This subtask is about an attached image; routing it to ${seeing.provider}:${seeing.id}, which can see it.`);
+        subtaskModel = seeing;
+        subtaskTaskType = undefined;
+        effectiveModel = seeing;
+      }
+    }
+    this.seesImages = effectiveModel?.isVisionCapable === true;
     this.seesScreenshots = this.mayBeShown(effectiveModel);
     // Tag this node with the model actually serving it — including a Cascade
     // Auto per-subtask override — so the desktop can show model-per-task.
@@ -1163,6 +1214,7 @@ export class T3Worker extends BaseTier {
       subtaskTaskType = undefined;
       effectiveModel = privateModel;
       this.seesScreenshots = this.mayBeShown(privateModel);
+      this.seesImages = privateModel.isVisionCapable === true;
       this.setServingModel(`${privateModel.provider}:${privateModel.id}`);
       const textTools = privateModel.supportsToolUse === false && tools.length > 0;
       if (textTools !== useTextTools) {
@@ -1227,8 +1279,10 @@ export class T3Worker extends BaseTier {
       // cannot see it.
       const screenshot = this.pendingScreenshot;
       this.pendingScreenshot = undefined;
+      const views = this.pendingViews;
+      this.pendingViews = [];
       let options: GenerateOptions = {
-        messages: withScreenshot(foldOldPageViews(this.context.getMessages()), screenshot),
+        messages: withViews(withScreenshot(foldOldPageViews(this.context.getMessages()), screenshot), views),
         systemPrompt: this.systemPromptOverride + systemPrompt
           + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : '')
           + textToolSuffix,
@@ -1283,7 +1337,10 @@ export class T3Worker extends BaseTier {
       if (result.servedBy) {
         const served = this.router.getAvailableModels?.()
           .find((m) => m.provider === result.servedBy!.provider && m.id === result.servedBy!.id);
-        if (served) this.seesScreenshots = this.mayBeShown(served);
+        if (served) {
+          this.seesScreenshots = this.mayBeShown(served);
+          this.seesImages = served.isVisionCapable === true;
+        }
       }
 
       // For text-tool mode: parse <tool_call> blocks and inject as native tool calls
@@ -1691,6 +1748,12 @@ export class T3Worker extends BaseTier {
           this.peerSyncBuffer = [];
           return msgs;
         },
+        ...(this.seesImages ? {
+          showImage: (image: ImageAttachment, caption: string) => {
+            // At most a few per step: the newest, in the order they were asked for.
+            this.pendingViews = [...this.pendingViews, { image, caption }].slice(-MAX_VIEWS_PER_STEP);
+          },
+        } : {}),
         // The newest wins: one picture per step, of the page as it is now.
         ...(this.seesScreenshots ? {
           attachImage: (image: ImageAttachment) => { this.pendingScreenshot = image; this.undeliveredScreenshot = image; },
@@ -2669,7 +2732,9 @@ ${assignment.acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}
 Constraints:
 ${assignment.constraints.map((c) => `- ${c}`).join('\n')}
-
+${this.needsVision() ? `
+${IMAGE_WORK_RULE}
+` : ''}
 Begin execution now.`;
   }
 

@@ -28,7 +28,7 @@ export interface Box { x: number; y: number; w: number; h: number }
 
 /** Where an image came from, for the caption under it in a report. */
 export interface ImageSource {
-  kind: 'web' | 'screenshot' | 'annotated' | 'generated';
+  kind: 'web' | 'screenshot' | 'annotated' | 'generated' | 'attached';
   /** The image's own address, for a web image. */
   url?: string;
   /** The page it is on, or the page a screenshot is of. */
@@ -146,7 +146,7 @@ export class ImageFetchError extends Error {}
  */
 export async function fetchImage(
   url: string,
-  opts: { signal?: AbortSignal; fetcher?: ImageFetch; referer?: string } = {},
+  opts: { signal?: AbortSignal; fetcher?: ImageFetch; referer?: string; maxEdge?: number } = {},
 ): Promise<{ bytes: Buffer; mime: string; width: number; height: number }> {
   const sharp = await loadSharp();
   if (!sharp) throw new ImageToolsUnavailableError();
@@ -179,7 +179,7 @@ export async function fetchImage(
   const keepAlpha = meta.hasAlpha === true && (meta.format === 'png' || meta.format === 'webp' || meta.format === 'gif');
   const pipeline = sharp(raw, { limitInputPixels: 40_000_000, animated: false })
     .rotate()
-    .resize({ width: MAX_IMAGE_EDGE, height: MAX_IMAGE_EDGE, fit: 'inside', withoutEnlargement: true });
+    .resize({ width: opts.maxEdge ?? MAX_IMAGE_EDGE, height: opts.maxEdge ?? MAX_IMAGE_EDGE, fit: 'inside', withoutEnlargement: true });
   const out = keepAlpha
     ? await pipeline.png({ compressionLevel: 9 }).toBuffer({ resolveWithObject: true })
     : await pipeline.jpeg({ quality: 85, mozjpeg: true }).toBuffer({ resolveWithObject: true });
@@ -392,6 +392,127 @@ export function htmlText(html: string): string {
   return out;
 }
 
+// ── Looking closer ─────────────────────────────
+
+/** Longest edge of a picture shown to a model: what vision models read at full detail. */
+export const VIEW_EDGE = 1536;
+/** A region shown smaller than this is enlarged to it, so its detail can be seen. */
+const VIEW_MIN_EDGE = 768;
+/** Gridlines per side when a grid is asked for. */
+const GRID_LINES = 4;
+/**
+ * Smallest region cut, in the original's pixels: a smaller one is widened
+ * around its centre. A worker that zoomed to 20 pixels of faint text got
+ * enlarged noise and read it wrong; at this size the detail is there to read.
+ */
+export const VIEW_MIN_REGION = 128;
+/** Shown up to this many pixels, a picture goes lossless: JPEG blurs the small detail a close look is for. */
+const VIEW_LOSSLESS_PIXELS = 1_200_000;
+
+/** The part of an image to show: [x, y, width, height] in its pixels, or all four as fractions 0-1. */
+export type ViewRegion = [number, number, number, number];
+
+export interface ImageView {
+  bytes: Buffer;
+  mime: 'image/jpeg' | 'image/png';
+  /** Size of what is shown. */
+  width: number;
+  height: number;
+  /** The region shown, in the original's pixels. */
+  region: Box;
+  /** The original's size, upright. */
+  original: { width: number; height: number };
+}
+
+/**
+ * A region of the image, enlarged or shrunk to be read at full detail, as a
+ * model would see it: a camouflaged animal or a line of small print that is a
+ * few dozen pixels in a large photo can be looked at closely, one part at a
+ * time. With `grid`, lines at each quarter of the region are drawn on it,
+ * labelled with their place as fractions of the WHOLE image, so the next region
+ * can be given in those numbers.
+ */
+export async function viewImage(
+  image: Pick<StoredImage, 'bytes'>,
+  opts: { region?: ViewRegion; grid?: boolean; enhance?: boolean } = {},
+): Promise<ImageView> {
+  const sharp = await loadSharp();
+  if (!sharp) throw new ImageToolsUnavailableError();
+  const upright = await sharp(image.bytes, { limitInputPixels: 100_000_000 }).rotate().png().toBuffer({ resolveWithObject: true });
+  const W = upright.info.width;
+  const H = upright.info.height;
+  let r: Box = { x: 0, y: 0, w: W, h: H };
+  if (opts.region) {
+    const v = opts.region;
+    if (v.length !== 4 || v.some((n) => typeof n !== 'number' || !Number.isFinite(n))) throw new Error('region is [x, y, width, height].');
+    const fractional = v.every((n) => n >= 0 && n <= 1);
+    const [x, y, w, h] = fractional ? [v[0] * W, v[1] * H, v[2] * W, v[3] * H] : v;
+    if (w <= 0 || h <= 0 || x >= W || y >= H || x + w <= 0 || y + h <= 0) {
+      throw new Error(`region is outside the image (${W}×${H}). Give [x, y, width, height] in pixels, or all four as fractions 0-1.`);
+    }
+    r = clampBox(widened({ x, y, w, h }, W, H), W, H);
+  }
+  const longest = Math.max(r.w, r.h);
+  const scale = longest > VIEW_EDGE ? VIEW_EDGE / longest : longest < VIEW_MIN_EDGE ? Math.min(4, VIEW_MIN_EDGE / longest) : 1;
+  const outW = Math.max(1, Math.round(r.w * scale));
+  const outH = Math.max(1, Math.round(r.h * scale));
+  let pipeline = sharp(upright.data).extract({ left: r.x, top: r.y, width: r.w, height: r.h });
+  if (opts.enhance) {
+    // Faint detail in a busy picture: noise smoothed, the region's own range
+    // of tones stretched to black and white, then a little more contrast.
+    // Text at 85% opacity in film grain that a model misread three times
+    // reads plainly this way. In grey: colour is what hides it.
+    pipeline = sharp(await pipeline.greyscale().median(3).normalise({ lower: 2, upper: 99 }).linear(1.3, -38).png().toBuffer());
+  }
+  pipeline = pipeline.resize({ width: outW, height: outH, fit: 'fill', kernel: 'lanczos3' });
+  if (opts.grid) {
+    const enlarged = await pipeline.png().toBuffer();
+    pipeline = sharp(enlarged).composite([{ input: Buffer.from(gridSvg(outW, outH, r, W, H)), left: 0, top: 0 }]);
+  }
+  const lossless = outW * outH <= VIEW_LOSSLESS_PIXELS;
+  const flat = pipeline.flatten({ background: '#ffffff' });
+  const out = lossless
+    ? await flat.png({ compressionLevel: 6 }).toBuffer({ resolveWithObject: true })
+    : await flat.jpeg({ quality: 92 }).toBuffer({ resolveWithObject: true });
+  return { bytes: out.data, mime: lossless ? 'image/png' : 'image/jpeg', width: out.info.width, height: out.info.height, region: r, original: { width: W, height: H } };
+}
+
+/** A region at least VIEW_MIN_REGION on each side (or the whole side), around the same centre, inside W×H. */
+function widened(b: Box, W: number, H: number): Box {
+  const grow = (start: number, size: number, total: number): [number, number] => {
+    const want = Math.min(total, Math.max(size, VIEW_MIN_REGION));
+    const centre = start + size / 2;
+    const from = Math.max(0, Math.min(total - want, centre - want / 2));
+    return [from, want];
+  };
+  const [x, w] = grow(b.x, b.w, W);
+  const [y, h] = grow(b.y, b.h, H);
+  return { x, y, w, h };
+}
+
+/** Gridlines over a region shown at outW×outH, labelled as fractions of the whole W×H image. */
+function gridSvg(outW: number, outH: number, r: Box, W: number, H: number): string {
+  const parts: string[] = [];
+  const font = Math.max(11, Math.round(Math.min(outW, outH) / 40));
+  const label = (text: string, x: number, y: number, anchor: string) =>
+    `<text x="${x}" y="${y}" font-family="sans-serif" font-size="${font}" text-anchor="${anchor}" fill="#ffffff" stroke="#000000" stroke-width="${Math.max(2, font / 5)}" paint-order="stroke">${text}</text>`;
+  const frac = (n: number) => (Math.round(n * 1000) / 1000).toString();
+  for (let i = 0; i <= GRID_LINES; i++) {
+    const t = i / GRID_LINES;
+    const x = Math.round(t * outW);
+    const y = Math.round(t * outH);
+    if (i > 0 && i < GRID_LINES) {
+      parts.push(`<line x1="${x}" y1="0" x2="${x}" y2="${outH}" stroke="#ffff00" stroke-opacity="0.8" stroke-width="2" stroke-dasharray="8 6"/>`);
+      parts.push(`<line x1="0" y1="${y}" x2="${outW}" y2="${y}" stroke="#ffff00" stroke-opacity="0.8" stroke-width="2" stroke-dasharray="8 6"/>`);
+    }
+    const fx = frac((r.x + t * r.w) / W);
+    const fy = frac((r.y + t * r.h) / H);
+    parts.push(label(`x ${fx}`, Math.min(Math.max(x, 4), outW - 4), font + 2, i === 0 ? 'start' : i === GRID_LINES ? 'end' : 'middle'));
+    parts.push(label(`y ${fy}`, 4, Math.min(Math.max(y + font / 2, font * 2.4), outH - 4), 'start'));
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="0 0 ${outW} ${outH}">${parts.join('')}</svg>`;
+}
+
 // ── Marking up ─────────────────────────────────
 
 export type MarkShape = 'circle' | 'box' | 'arrow' | 'highlight' | 'label' | 'number' | 'blur';
@@ -566,5 +687,6 @@ export function captionFor(source: ImageSource | undefined): string {
     }
     case 'generated': return 'AI-generated image';
     case 'annotated': return '';
+    case 'attached': return '';
   }
 }

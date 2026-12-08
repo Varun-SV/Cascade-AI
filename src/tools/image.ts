@@ -29,16 +29,16 @@ export class ImageAnalyzeTool extends BaseTool {
     // the protected paths and the file read could be two different files.
     const absPath = resolveInWorkspace(this.workspaceRoot, filePath);
     if (!this.readGate(options)(absPath)) throw new WithheldError(filePath);
+    if (!options.showImage) {
+      return 'Error: the model working on this subtask cannot see images. Say that this part needs a model that can see images; do not guess what the image shows.';
+    }
 
+    // Shown to the model with its next request. It used to come back as the
+    // tool's result: the whole file as base64 text, which no model can see as
+    // a picture and which filled the context.
     const attachment = await fileToImageAttachment(absPath);
-
-    // Return the image as base64 + prompt — the calling T3 worker will
-    // include this in its next message to the vision-capable model
-    return JSON.stringify({
-      __cascade_image_request: true,
-      attachment,
-      prompt,
-    });
+    options.showImage(attachment, `image_analyze: ${filePath}. ${prompt}`);
+    return `Showing ${filePath}; it comes with your next message. ${prompt} To look closer at a part of it, use view_image with a region.`;
   }
 }
 

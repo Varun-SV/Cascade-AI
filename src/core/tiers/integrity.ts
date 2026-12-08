@@ -281,6 +281,8 @@ const TOOL_FAILURE: Record<string, RegExp> = {
   // A success starts "Saved", so every failure is one of these.
   find_image: /^Error: /,
   annotate_image: /^Error: /,
+  view_image: /^Error: /,
+  image_analyze: /^Error: /,
   github: /^(?:Error: No \w+ token provided|Authentication failed: |Permission denied: |Not found: Repository |Validation error from |Rate limited by |\w+ API error \(\d{3}\): |\w+ request failed: )/,
   grep: /^Invalid regex pattern: /,
   peer_message: /^(?:Error: (?:toId is required|Peer communication is not enabled)|Unknown action: )/,

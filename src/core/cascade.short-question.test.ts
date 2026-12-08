@@ -108,3 +108,29 @@ describe('what counts as a short question', () => {
     ]) expect(c.looksLikeShortQuestion(p), p).toBe(false);
   });
 });
+
+describe('a short question with an image', () => {
+  it('goes to a worker that sees the image and is told where it is kept, not to the one-call answer', async () => {
+    const { cascade } = await counting();
+    const router = (cascade as unknown as { router: Record<string, unknown> }).router;
+    const seen: Array<{ messages: Array<{ content: unknown }>; systemPrompt?: string }> = [];
+    router['getProvider'] = () => ({
+      generate: async (opts: { messages: Array<{ content: unknown }>; systemPrompt?: string }) => {
+        seen.push(opts);
+        return { content: 'A lizard, lower right.', finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } };
+      },
+    });
+    const photo = (await import('sharp')).default({ create: { width: 320, height: 240, channels: 3, background: '#686' } }).png().toBuffer();
+    const data = (await photo).toString('base64');
+    const result = await cascade.run({ prompt: 'Find the camouflaged animal in this picture.', images: [{ type: 'base64', data, mimeType: 'image/png' }], workspacePath: process.cwd() });
+    expect(result.output).toMatch(/lizard/);
+    const first = seen.find((c) => c.messages.some((m) => Array.isArray(m.content)))!;
+    // No correction round: "this picture" is the one given, not a picture to make.
+    expect(seen.some((c) => c.messages.some((m) => typeof m.content === 'string' && m.content.includes('asks for a visual')))).toBe(false);
+    // The worker's first message: the request, which names the kept image, and the image itself.
+    const content = first.messages.find((m) => Array.isArray(m.content))?.content as Array<{ type: string; text?: string }>;
+    expect(content.map((b) => b.type)).toEqual(['text', 'image']);
+    expect(content[0]!.text).toMatch(/\.cascade\/inputs\/[\w-]+\/image-1\.png \(320×240, attached\)/);
+    expect(first.systemPrompt ?? '').not.toMatch(/fast mode/);
+  });
+});

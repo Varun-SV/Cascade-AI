@@ -879,6 +879,14 @@ describe('missingVisualEvidence — "you asked for a picture, is there one?"', (
     // unsatisfiable-requirement bug verifyArtifacts already had to unlearn.
     expect(missingVisualEvidence(ASKS, 'Here is what a chart would show.', [], ['web_search'])).toBeNull();
   });
+
+  it('asks for no new picture when the person gave one: "this picture" is theirs', () => {
+    const find = { description: 'Find the camouflaged animal in this picture.', expectedOutput: 'Where it is' };
+    expect(missingVisualEvidence(find, 'Lower right.', [], ['find_image'])).toContain('asks for a visual');
+    const image = { type: 'base64', data: 'AQID', mimeType: 'image/png' };
+    expect(missingVisualEvidence({ ...find, images: [image] }, 'Lower right.', [], ['find_image'])).toBeNull();
+    expect(missingVisualEvidence({ ...find, originalRequest: 'Find it.\n- .cascade/inputs/t/image-1.png (640×480, attached)' }, 'Lower right.', [], ['find_image'])).toBeNull();
+  });
 });
 
 describe('artifact verification resolves against the run workspace', () => {
@@ -3085,5 +3093,82 @@ describe('T3Worker — null for an optional field is absent', () => {
     expect(result.output).toBe('Done');
     expect(execute).toHaveBeenCalledOnce();
     expect(execute.mock.calls[0]![1]).toEqual({ path: 'a.md', content: 'x' });
+  });
+});
+
+describe('an image the person gave', () => {
+  const SEEING = {
+    id: 'claude-sonnet-x', name: 'Claude', provider: 'anthropic', contextWindow: 200_000, isVisionCapable: true,
+    inputCostPer1kTokens: 0.003, outputCostPer1kTokens: 0.015, maxOutputTokens: 8_000, supportsStreaming: true,
+    isLocal: false, supportsToolUse: true,
+  } as ModelInfo;
+  const BLIND = { ...SEEING, id: 'text-only', isVisionCapable: false } as ModelInfo;
+  const PHOTO: ImageAttachment = { type: 'base64', data: 'AQID', mimeType: 'image/jpeg' };
+  const CLOSER: ImageAttachment = { type: 'base64', data: 'BAUG', mimeType: 'image/jpeg' };
+  const images = (messages: ConversationMessage[]) =>
+    messages.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((b) => b.type === 'image') : []));
+
+  function harness(model: ModelInfo, opts: { vision?: ModelInfo } = {}) {
+    const sent: Array<{ messages: ConversationMessage[]; model?: ModelInfo }> = [];
+    let call = 0;
+    const generate = vi.fn(async (_tier: string, options: { messages: ConversationMessage[]; model?: ModelInfo }) => {
+      sent.push({ messages: options.messages, model: options.model });
+      call += 1;
+      if (call === 1) return makeResult('', [{ id: 'v1', name: 'view_image', input: { image: '.cascade/inputs/t/image-1.jpg', region: [0.5, 0.5, 0.5, 0.5] } }]);
+      return makeResult('The lizard is in the lower right, around x 0.7, y 0.8.');
+    });
+    const router = {
+      generate,
+      getModelForTier: () => model,
+      getVisionModel: vi.fn(() => opts.vision),
+    } as unknown as CascadeRouter;
+    const offered: boolean[] = [];
+    const registry = makeToolRegistry({
+      getToolDefinitions: () => [{ name: 'view_image', description: 'Look at an image', inputSchema: {} }],
+      execute: vi.fn(async (_name: string, _input: unknown, options: { showImage?: (i: ImageAttachment, caption: string) => void }) => {
+        offered.push(typeof options.showImage === 'function');
+        options.showImage?.(CLOSER, 'view_image: lower right, enlarged 2.0×.');
+        return 'Showing the lower right.';
+      }),
+    } as unknown as Partial<ToolRegistry>);
+    return { sent, offered, registry, router };
+  }
+
+  it('is in a Simple run\'s first message, where the worker is the answer', async () => {
+    const { sent, registry, router } = harness(SEEING);
+    const worker = new T3Worker(router, registry, 'root');
+    await worker.execute(makeAssignment({ subtaskTitle: 'Direct Request', description: 'Find the camouflaged animal.', images: [PHOTO] }), 'task-img');
+    expect(images(sent[0]!.messages)).toEqual([{ type: 'image', image: PHOTO }]);
+  });
+
+  it('a closer look rides on the next request with its caption, once, and never enters the history', async () => {
+    const { sent, offered, registry, router } = harness(SEEING);
+    const worker = new T3Worker(router, registry, 'root');
+    await worker.execute(makeAssignment({ description: 'Find the animal in .cascade/inputs/t/image-1.jpg' }), 'task-look');
+    expect(offered).toEqual([true]);
+    expect(sent[1]!.messages.at(-1)).toMatchObject({ role: 'user', content: [{ type: 'text', text: 'view_image: lower right, enlarged 2.0×.' }, { type: 'image', image: CLOSER }] });
+    const history = (worker as unknown as { context: { getMessages(): ConversationMessage[] } }).context.getMessages();
+    expect(images(history)).toEqual([]);
+  });
+
+  it('goes to a model that can see it when the chosen one cannot, and the worker is told to look closely', async () => {
+    const { sent, offered, registry, router } = harness(BLIND, { vision: SEEING });
+    const worker = new T3Worker(router, registry, 'root');
+    await worker.execute(makeAssignment({ description: 'Find the animal in .cascade/inputs/t/image-1.jpg' }), 'task-route');
+    expect(sent[0]!.model).toBe(SEEING);
+    expect(offered).toEqual([true]);
+    const first = sent[0]!.messages.find((m) => m.role === 'user')!;
+    expect(String(first.content)).toMatch(/do not conclude from one look at the whole image/);
+  });
+
+  it('is not offered to a model that cannot see, and a subtask without an image is not rerouted', async () => {
+    const blind = harness(BLIND);
+    await new T3Worker(blind.router, blind.registry, 'root').execute(makeAssignment({ description: 'Find the animal in .cascade/inputs/t/image-1.jpg' }), 'task-blind');
+    expect(blind.offered).toEqual([false]);
+
+    const plain = harness(BLIND, { vision: SEEING });
+    await new T3Worker(plain.router, plain.registry, 'root').execute(makeAssignment({ description: 'Write a haiku.' }), 'task-plain');
+    expect((plain.router as unknown as { getVisionModel: ReturnType<typeof vi.fn> }).getVisionModel).not.toHaveBeenCalled();
+    expect(String(plain.sent[0]!.messages.find((m) => m.role === 'user')!.content)).not.toMatch(/Working with the image/);
   });
 });
