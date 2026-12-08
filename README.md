@@ -127,6 +127,7 @@ flowchart TD
 | Highly complex | T1 → T2 → T3 | 5 or more sections. |
 
 - **T1 Administrator** plans, chooses models and writes the final answer. It uses a frontier-class model.
+- **Check by running.** For work that builds files, T1 writes acceptance tests from your request and the plan before anyone starts (`.cascade/acceptance/`). Workers make their part pass them, a last step runs them and fixes the code until they pass, and the final review reads the test output. Off with `acceptanceChecks: false`.
 - **Unstated requirements.** Before planning, T1 lists up to 10 rules a careful engineer would follow though the request doesn't state them (input to refuse, who may do what, exact money, data that must not be lost). The plan is made from them, every manager and worker sees them with your request, and the final review checks the work against them. One extra planner call; skipped when it would take more than a tenth of a capped run's work budget. Turn off with `impliedRequirements: false`.
 - **Every manager and worker sees your request** next to its own slice of the plan, so a detail the plan left out (a status code, a field's exact name) still reaches the worker writing that code.
 - **T2 Manager** owns one section, breaks it into subtasks, spawns workers and checks their work. It uses a mid-size model.

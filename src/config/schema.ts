@@ -538,6 +538,13 @@ export const CascadeConfigSchema = z.object({
    */
   planDraftReview: z.boolean().default(true),
   /**
+   * Thorough (T1) runs that build files have the planner write acceptance
+   * tests (under .cascade/acceptance/) before work starts; every worker makes
+   * its part pass them, and a last section runs them and fixes the code until
+   * they pass. One planner call, plus that last section.
+   */
+  acceptanceChecks: z.boolean().default(true),
+  /**
    * Thorough (T1) runs list the requirements a careful engineer would follow
    * though the request doesn't state them (input to refuse, who may do what,
    * exact money, data that must not be lost) before planning, and hold the
