@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- **Unstated requirements, before planning.** A Thorough (T1) run now asks once, before it plans, for the rules a careful engineer would follow though the request doesn't state them: input to refuse, who may do what, exact money, data that must not be lost, dates and limits. Up to 10, each one checkable, never adding features or changing what the request names. They go with the request: the plan is made from them, every manager and worker sees them, and the final review checks the work against them. On a business-style brief ("an expense tool... it should behave like proper finance software"), every earlier run, Cascade and the model on its own alike, accepted expenses dated in 2099. One extra planner call per run; skipped when it would take more than a tenth of a capped run's work budget, and off with `impliedRequirements: false`.
+- **Built-in checklists for common kinds of work.** Money, approvals and permissions, accounts and sign-in, input people type, dates, stored data and web APIs each have a short list of rules careful engineers apply. The ones whose kind of work the request mentions are shown to the planner as a starting point for its unstated requirements, at no extra cost. When that call is skipped for the budget or fails, they go to the workers as the planner's notes instead.
+
 ### Changed
 - **Workers send fewer tokens on every turn.** Input was 97% of a run's tokens, resent on each of a worker's turns. Three changes cut it:
   - **Each worker gets only the tools its subtask needs.** Every tool definition goes with every call; on a business-style build they came to about 4,300 tokens a call (22 tools). A worker now gets the file, search, shell, code and git tools, plus the image, video, document, audio, web or GitHub tools only when its subtask, its files or your request mention them. Connector (MCP) and runtime-made tools are always offered, and a worker that calls a tool it wasn't given gets it. Off with `tools.fitToSubtask: false`.

@@ -38,11 +38,16 @@ import { canProduceFiles, canProduceNonDiskDeliverables, hasFileWritingTool } fr
 import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
+import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
+import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
-import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, sectionsWithin, workersWithin } from '../router/run-budget.js';
+import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
+
+/** The most of a capped run's work budget the unstated-requirements call may take before it is skipped. */
+const IMPLIED_REQUIREMENTS_MAX_WORK_SHARE = 0.1;
 export function sharedKeywords(a: string[] = [], b: string[] = []): string[] {
   const setB = new Set(b.map((k) => k.toLowerCase().trim()).filter(Boolean));
   return [...new Set(a.map((k) => k.toLowerCase().trim()).filter(Boolean))].filter((k) => setB.has(k));
@@ -193,6 +198,8 @@ export class T1Administrator extends BaseTier {
   private taskGoal = '';
   /** The request every manager and worker sees as context, whole (original-request.ts cuts it). */
   private originalRequest = '';
+  /** The unstated requirements this run added before planning (implied-requirements.ts). */
+  private impliedRequirements: string[] = [];
   private peerMessageCallback?: (event: PeerMessageEvent) => void;
   private peerMessageSessionId = '';
   private planApprovalCallback?: (plan: TaskPlan, meta?: PlanApprovalMeta) => Promise<PlanApprovalDecision>;
@@ -310,8 +317,21 @@ export class T1Administrator extends BaseTier {
       enrichedPrompt = await this.analyzeImages(userPrompt, images);
     }
 
-    // Whole: the prompt builders cut it once, after checking for repeats.
+    // The rules a careful engineer would add though the request doesn't say
+    // them (implied-requirements.ts). Attached to the request itself, so the
+    // plan, every manager and worker, the plan review and the final review
+    // all work from them.
+    this.throwIfCancelled();
+    this.impliedRequirements = await this.deriveImpliedRequirements(enrichedPrompt);
+
+    // Whole, and the user's alone: the prompt builders cut it once, after
+    // checking for repeats. The planner's requirements travel beside it
+    // (impliedRequirements on each assignment), so they never take from the
+    // request's own length limit.
     this.originalRequest = enrichedPrompt;
+    // T1's own prompts (the plan, the plan review, the final review, a fix
+    // plan) are not cut, so they read the request with the requirements after it.
+    enrichedPrompt = withImpliedRequirements(enrichedPrompt, this.impliedRequirements);
 
     // ── Cancellation checkpoint: after image analysis, before planning ──
     this.throwIfCancelled();
@@ -506,6 +526,20 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     return { output, t2Results: allT2Results, taskId: this.taskId, complexity: plan.complexity };
   }
 
+  /** A section with the user's request and the planner's requirements, unless it carries its own. */
+  private withRequestContext(section: T1ToT2Assignment): T1ToT2Assignment {
+    return {
+      ...section,
+      ...(this.originalRequest ? { originalRequest: section.originalRequest ?? this.originalRequest } : {}),
+      ...(this.impliedRequirements.length ? { impliedRequirements: section.impliedRequirements ?? this.impliedRequirements } : {}),
+    };
+  }
+
+  /** The unstated requirements the last run added before planning, for a summary of what was checked. */
+  getImpliedRequirements(): readonly string[] {
+    return this.impliedRequirements;
+  }
+
   getEscalations(): EscalationPayload[] {
     return [...this.escalations];
   }
@@ -583,6 +617,42 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     } catch {
       // If review fails to generate, default to approve to avoid infinite loops on rate limits
       return { approved: true, gaps: [] };
+    }
+  }
+
+  /**
+   * Asks once, before planning, for the requirements a careful professional
+   * would follow though the request doesn't state them. Off with
+   * `impliedRequirements: false`. A failed or unreadable answer adds none:
+   * this step can make a plan better, never stop a run.
+   */
+  private async deriveImpliedRequirements(request: string): Promise<string[]> {
+    if (this.config.impliedRequirements === false || this.router.isWrappingUp?.()) return [];
+    // Under a tight cost cap the work comes first: a call that would take more
+    // than a tenth of what is left for work is skipped (on a $0.10 run it took
+    // the money for the one worker the plan could afford).
+    const workUsd = this.router.runBudget?.().workRemainingUsd;
+    // Skipped for the budget: the built-in checklists for this kind of work
+    // (domain-checklists.ts) cost nothing and stand in.
+    // Only for a request to build or change something: keywords in a question
+    // ("explain how the payments API works") are not requirements to meet.
+    const fallback = () => (looksLikeBuildRequest(request) ? checklistRules(latestMessage(request)).slice(0, MAX_IMPLIED_REQUIREMENTS) : []);
+    if (workUsd != null && plannedCallUsd(this.router.getModelForTier?.('T1')) > workUsd * IMPLIED_REQUIREMENTS_MAX_WORK_SHARE) return fallback();
+    this.sendStatusUpdate({ progressPct: 5, currentAction: 'Listing unstated requirements', status: 'IN_PROGRESS' });
+    try {
+      const result = await this.generateTracked('T1', {
+        messages: [{ role: 'user', content: impliedRequirementsPrompt(request) }],
+        systemPrompt: this.systemPromptOverride + 'You are a careful senior engineer reviewing a request before work starts.',
+        maxTokens: 800,
+        temperature: 0,
+      });
+      const found = parseImpliedRequirements(result.content);
+      if (found.length) this.log(`Unstated requirements added before planning:\n${found.map((r) => `- ${r}`).join('\n')}`);
+      return found;
+    } catch (err) {
+      if (isBudgetStop(err)) throw err;
+      // The call failed: the checklists stand in, rather than nothing.
+      return fallback();
     }
   }
 
@@ -1135,7 +1205,7 @@ ${quotedFieldRules(spec)}
 
           try {
             const result = await manager.execute(
-              this.originalRequest ? { ...section, originalRequest: section.originalRequest ?? this.originalRequest } : section,
+              this.withRequestContext(section),
               taskId,
               this.signal,
             );

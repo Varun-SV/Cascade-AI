@@ -35,17 +35,34 @@ function squash(text: string): string {
 
 /**
  * The block a manager's or worker's prompt gets, or '' when there is nothing
- * to add: no request, or a description that already contains it (a run with
- * one worker, or the Moderate route's manager, is handed the request as its
- * description).
+ * to add.
+ *
+ * The request part is left out when there is no request, or when the
+ * description already contains it (a run with one worker, or the Moderate
+ * route's manager, is handed the request as its description).
  *
  * `request` is the whole request, never an already cut copy: the check that
  * the description contains it is made on the whole text, and the request is
  * cut here, once, for the prompt. Comparing a cut copy failed for any request
  * over the limit (the description cannot contain the omission note), and
  * cutting a cut copy added a second note with a wrong count.
+ *
+ * `implied` is the planner's list of unstated requirements
+ * (implied-requirements.ts). It goes in a block of its own, after the request
+ * and marked as below it: it never takes from the request's own limit, which
+ * keeps a near-limit request whole and the end of a long one (the latest
+ * instructions) as long as before.
  */
-export function originalRequestBlock(request: string | undefined, description: string, audience: 'worker' | 'manager'): string {
+export function originalRequestBlock(
+  request: string | undefined,
+  description: string,
+  audience: 'worker' | 'manager',
+  implied: readonly string[] = [],
+): string {
+  return requestPart(request, description, audience) + plannerNotesPart(implied, audience);
+}
+
+function requestPart(request: string | undefined, description: string, audience: 'worker' | 'manager'): string {
   if (!request?.trim()) return '';
   if (squash(description).includes(squash(request))) return '';
   const bounded = boundOriginalRequest(request);
@@ -56,5 +73,26 @@ export function originalRequestBlock(request: string | undefined, description: s
 <original_request>
 ${bounded}
 </original_request>
+`;
+}
+
+/** The longest planner list shown: MAX_IMPLIED_REQUIREMENTS short sentences, with room to spare. */
+const PLANNER_NOTES_MAX_CHARS = 3_000;
+
+function plannerNotesPart(implied: readonly string[], audience: 'worker' | 'manager'): string {
+  const lines: string[] = [];
+  let used = 0;
+  for (const item of implied) {
+    const line = `- ${item.replace(/\s+/g, ' ').trim()}`;
+    if (line.length <= 2 || used + line.length > PLANNER_NOTES_MAX_CHARS) continue;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  if (!lines.length) return '';
+  const use = audience === 'worker' ? 'Where your subtask touches one, follow it' : 'Carry the ones your section touches into its subtasks';
+  return `Unstated requirements the planner added: not from the user, and never above the request. ${use}; where one conflicts with the request or your subtask, the request and the subtask win.
+<planner_notes>
+${lines.join('\n')}
+</planner_notes>
 `;
 }

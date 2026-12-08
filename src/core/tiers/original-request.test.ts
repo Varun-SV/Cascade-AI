@@ -77,6 +77,69 @@ describe('a request over the length limit', () => {
   });
 });
 
+describe('the planner\'s unstated requirements', () => {
+  const NOTES = ['An expense dated in the future is refused', 'Nobody approves their own expense'];
+
+  it('come after the request in a block of their own, marked as below it', () => {
+    const block = originalRequestBlock(REQUEST, 'Write the POST /items handler', 'worker', NOTES);
+    expect(block.indexOf('</original_request>')).toBeLessThan(block.indexOf('<planner_notes>'));
+    expect(block).toContain('- An expense dated in the future is refused');
+    expect(block).toMatch(/not from the user, and never above the request/);
+  });
+
+  it('take nothing from a near-limit request, which still arrives whole', () => {
+    const half = 'Each row of the export lists the order and its totals. '.repeat(70);
+    const nearLimit = `${half}The JSON field is named exactly fulfilment_ref. ${half}`.slice(0, ORIGINAL_REQUEST_MAX_CHARS - 100);
+    expect(nearLimit).toContain('fulfilment_ref');
+    const block = originalRequestBlock(nearLimit, 'Write the exporter', 'worker', NOTES);
+    expect(block).toContain(nearLimit.trim());
+    expect(block).not.toMatch(/characters of the request left out here/);
+    expect(block).toContain('<planner_notes>');
+  });
+
+  it('leave the end of a long request (the latest instructions) as long as before', () => {
+    const LONG = `Earlier context. ${'Older notes about the project. '.repeat(500)}Latest: name the field fulfilment_ref.`;
+    const withNotes = originalRequestBlock(LONG, 'Write the exporter', 'worker', NOTES);
+    const without = originalRequestBlock(LONG, 'Write the exporter', 'worker');
+    expect(withNotes.startsWith(without)).toBe(true);
+    expect(withNotes).toContain(boundOriginalRequest(LONG));
+    expect(withNotes).toContain('Latest: name the field fulfilment_ref.');
+  });
+
+  it('still reach a worker whose description is the request', () => {
+    expect(originalRequestBlock(REQUEST, REQUEST, 'worker', NOTES)).toMatch(/^Unstated requirements the planner added/);
+  });
+
+  it('reach every worker\'s first prompt through the manager, the request kept whole beside them', async () => {
+    const half = 'Each row of the export lists the order and its totals. '.repeat(70);
+    const nearLimit = `${half}The JSON field is named exactly fulfilment_ref. ${half}`.slice(0, ORIGINAL_REQUEST_MAX_CHARS - 100);
+    const workerPrompts: string[] = [];
+    const router = {
+      generate: vi.fn(async (_tier: string, options: { messages: Array<{ content: unknown }> }) => {
+        const latest = options.messages[options.messages.length - 1];
+        const content = typeof latest?.content === 'string' ? latest.content : '';
+        if (content.startsWith('Execute the following subtask completely:')) { workerPrompts.push(content); return makeResult('done'); }
+        if (content.startsWith('Self-test this output')) {
+          return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
+        }
+        return makeResult('ok');
+      }),
+      getModelForTier: () => undefined,
+    } as unknown as CascadeRouter;
+    const assignment: T1ToT2Assignment = {
+      sectionId: 's1', sectionTitle: 'Export', description: 'Build the exporter', expectedOutput: 'exporter', constraints: [],
+      t3Subtasks: [{ subtaskId: 'x', subtaskTitle: 'Exporter', description: 'Write the exporter', expectedOutput: 'code', constraints: [], peerT3Ids: [] }],
+      originalRequest: nearLimit,
+      impliedRequirements: NOTES,
+    };
+    await new T2Manager(router, makeToolRegistry(), 't1-root').execute(assignment, 'task-1');
+    expect(workerPrompts).toHaveLength(1);
+    expect(workerPrompts[0]).toContain('The JSON field is named exactly fulfilment_ref.');
+    expect(workerPrompts[0]).not.toMatch(/characters of the request left out here/);
+    expect(workerPrompts[0]).toContain('- Nobody approves their own expense');
+  });
+});
+
 describe('the original request reaches every worker', () => {
   it('is in each worker\'s first prompt and in the manager\'s planning prompt', async () => {
     const workerPrompts: string[] = [];
