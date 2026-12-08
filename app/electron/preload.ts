@@ -130,6 +130,7 @@ contextBridge.exposeInMainWorld('cascade', {
 
   // Directory picker dialog
   selectDirectory: () => ipcRenderer.invoke('dialog:selectDirectory') as Promise<string | null>,
+  homeDir: () => ipcRenderer.invoke('cascade:homeDir') as Promise<string>,
 
   // Export/import bundle dialogs (write/read the JSON on the main process)
   saveJson: (defaultName: string, content: string) =>

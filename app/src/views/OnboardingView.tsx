@@ -33,25 +33,25 @@ const PROVIDERS: Provider[] = [
   {
     id: 'openai',
     name: 'OpenAI',
-    description: 'GPT-4o, o1, o3-mini',
+    description: 'GPT models, reasoning models and image generation',
     keyPlaceholder: 'sk-...',
   },
   {
     id: 'anthropic',
     name: 'Anthropic',
-    description: 'Claude Sonnet 4, Opus 4, Haiku 4',
+    description: 'Claude models, from fast to most capable',
     keyPlaceholder: 'sk-ant-...',
   },
   {
     id: 'google',
     name: 'Google Gemini',
-    description: 'Gemini 2.0 Flash & Pro',
+    description: 'Gemini models, with long context',
     keyPlaceholder: 'AIza...',
   },
   {
     id: 'groq',
     name: 'Groq',
-    description: 'Llama 3.3, Mixtral — ultra-fast inference',
+    description: 'Open models with very fast inference',
     keyPlaceholder: 'gsk_...',
   },
   {
@@ -288,7 +288,7 @@ export function OnboardingView({ notice, initialWorkspace }: { notice?: string; 
         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>
           {step === 'welcome'   && 'Multi-tier AI orchestration for complex tasks'}
           {step === 'provider'  && 'Supports all major LLM providers + local models'}
-          {step === 'apikey'    && 'Your key is stored securely in the system keychain'}
+          {step === 'apikey'    && 'Your key stays on this computer, readable only by you, and is sent only to the provider'}
           {step === 'workspace' && 'The default directory for new tasks'}
           {step === 'done'      && 'Cascade is ready — launching your workspace…'}
         </div>
@@ -527,7 +527,10 @@ export function OnboardingView({ notice, initialWorkspace }: { notice?: string; 
                 </button>
               </div>
               <button
-                onClick={() => editWorkspace(window.navigator.userAgent.includes('Win') ? 'C:\\Users' : (process?.env?.HOME ?? '/home'))}
+                // The main process knows the home folder. `process` does not
+                // exist in this page (no Node here), so reading process.env
+                // threw on click and the button did nothing.
+                onClick={() => { void window.cascade?.homeDir?.().then((home) => { if (home) editWorkspace(home); }); }}
                 style={{
                   marginTop: 6, background: 'none', border: 'none',
                   color: 'var(--accent)', fontSize: 11.5, cursor: 'pointer', padding: 0,
