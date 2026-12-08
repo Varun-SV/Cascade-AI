@@ -1,0 +1,73 @@
+# Builds the Linux VM sandbox image (vm/) and publishes it as a prerelease, tagged
+# vm-image-<hash of its inputs>, so a given set of inputs is built and published
+# once. The web build downloads that release's files (cloud/web/vm-image.json pins
+# the tag and each file's SHA-256) and serves them; nothing here touches the app's
+# own releases: these are prereleases, which electron-updater never offers.
+name: Linux VM image
+
+on:
+  push:
+    paths:
+      - 'vm/**'
+      - '.github/workflows/vm-image.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag for these inputs
+        id: tag
+        run: |
+          hash=$(cat vm/* .github/workflows/vm-image.yml | sha256sum | cut -c1-12)
+          echo "tag=vm-image-$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Already published?
+        id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.tag.outputs.tag }}" >/dev/null 2>&1; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Build kernel and initramfs (32-bit Alpine)
+        if: steps.have.outputs.yes != '1'
+        run: |
+          mkdir -p out
+          docker run --rm --platform linux/386 -v "$PWD/vm:/vm:ro" -v "$PWD/out:/out" i386/alpine:3.21 sh /vm/build.sh
+
+      - name: BIOS (v86's SeaBIOS and VGABIOS, checked against pinned hashes)
+        if: steps.have.outputs.yes != '1'
+        run: |
+          curl -fsSL -o out/seabios.bin https://raw.githubusercontent.com/copy/v86/master/bios/seabios.bin
+          curl -fsSL -o out/vgabios.bin https://raw.githubusercontent.com/copy/v86/master/bios/vgabios.bin
+          echo "73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98  out/seabios.bin" | sha256sum -c -
+          echo "a4bc0d80cc3ca028c73dafa8fee396b8d054ce87ebd8abfbd31b06b437607880  out/vgabios.bin" | sha256sum -c -
+
+      - name: Checksums
+        if: steps.have.outputs.yes != '1'
+        run: |
+          cd out
+          sha256sum bzImage initramfs.cpio.gz seabios.bin vgabios.bin > SHA256SUMS
+          cat SHA256SUMS VERSIONS
+          ls -la
+
+      - uses: actions/upload-artifact@v7
+        if: steps.have.outputs.yes != '1'
+        with:
+          name: linux-vm-image
+          path: out/
+
+      - name: Publish as a prerelease
+        if: steps.have.outputs.yes != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.tag.outputs.tag }}" out/bzImage out/initramfs.cpio.gz out/seabios.bin out/vgabios.bin out/SHA256SUMS out/VERSIONS \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Linux VM sandbox image ${{ steps.tag.outputs.tag }}" \
+            --notes "Built from vm/ at $GITHUB_SHA for the browser Linux VM sandbox. Not an app release."

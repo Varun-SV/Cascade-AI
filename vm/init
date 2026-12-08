@@ -1,0 +1,17 @@
+#!/bin/sh
+# /init of Cascade's Linux VM sandbox: the kernel runs this from the initramfs.
+# It mounts what programs expect, then hands the serial port to the agent
+# (agent.py), which runs the sandbox's tools for the host. No login, no network.
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm /tmp /home/sandbox
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+hostname sandbox
+ip link set lo up 2>/dev/null
+# Raw, no echo: the host's request lines must not come back as output.
+stty -F /dev/ttyS0 raw -echo -echoe -echok 115200
+cd /home/sandbox
+exec python3 -u /opt/cascade/agent.py </dev/ttyS0 >/dev/ttyS0 2>/dev/null
