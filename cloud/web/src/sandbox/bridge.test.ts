@@ -102,3 +102,19 @@ describe('which sandbox a run gets', () => {
     expect(asked).toEqual([{ chat: 'conv-a', run: 'r1' }, { run: 'r2' }, {}]);
   });
 });
+
+describe('holding a sandbox for a run', () => {
+  it('holds it from open until the run closes, and lets go of every one when the connection drops', async () => {
+    const { socket, fire } = fakeSocket();
+    const released: string[] = [];
+    attachSandboxBridge(socket, () => fakeSandbox(), { hold: () => { const k = `h${released.length}`; return () => released.push(k); } });
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python', runId: 'r1' });
+    fire('sandbox:open', { key: 'sb:2', runtime: 'python', runId: 'r2' });
+    await tick();
+    expect(released).toEqual([]);
+    fire('sandbox:close', { key: 'sb:1' });
+    expect(released).toHaveLength(1);
+    fire('disconnect', undefined);
+    expect(released).toHaveLength(2);
+  });
+});

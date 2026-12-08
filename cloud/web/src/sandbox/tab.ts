@@ -10,7 +10,11 @@
 
 import { createPythonSandbox, type BrowserSandbox, type SandboxRuntime } from './sandbox.js';
 
-/** At most this many keep a sandbox: each is a Python of its own (tens of MB). The least recently used goes. */
+/**
+ * At most this many keep a sandbox: each is a Python of its own (tens of MB). The least
+ * recently used idle one goes; one a run is using (held, see holdSandbox) never does, so
+ * with every sandbox in use the tab keeps more for a while, until a run lets go.
+ */
 export const MAX_SANDBOXES = 3;
 
 /** Who a sandbox is for: its chat, or, before the chat has an id, the run that will create it. */
@@ -18,6 +22,8 @@ export interface SandboxOwner { chat?: string | undefined; run?: string | undefi
 
 let make: () => BrowserSandbox = () => createPythonSandbox();
 const sandboxes = new Map<string, BrowserSandbox>();
+/** How many open runs use each sandbox (bridge.ts holds one from sandbox:open to close or disconnect). */
+const holds = new Map<BrowserSandbox, number>();
 
 const runKey = (run: string): string => `run:${run}`;
 const chatKey = (chat: string): string => `chat:${chat}`;
@@ -27,11 +33,40 @@ const keyFor = (o: SandboxOwner): string | null => (o.chat ? chatKey(o.chat) : o
 function touch(key: string, sandbox: BrowserSandbox): void {
   sandboxes.delete(key);
   sandboxes.set(key, sandbox);
-  while (sandboxes.size > MAX_SANDBOXES) {
-    const [oldest, gone] = sandboxes.entries().next().value as [string, BrowserSandbox];
-    sandboxes.delete(oldest);
-    gone.dispose();
+  trim(sandbox);
+}
+
+/**
+ * Over the cap, close the least recently used sandboxes no run is using. Never `keep`: the
+ * one just asked for, which a run is about to hold (bridge.ts holds it right after).
+ */
+function trim(keep?: BrowserSandbox): void {
+  for (const [key, sandbox] of sandboxes) {
+    if (sandboxes.size <= MAX_SANDBOXES) return;
+    if (holds.has(sandbox) || sandbox === keep) continue;
+    sandboxes.delete(key);
+    sandbox.dispose();
   }
+}
+
+/**
+ * A run is using this sandbox: it is not closed to make room until the returned release
+ * is called (once; later calls do nothing). Closing it under a live run lost its files
+ * mid-run, and its next call restarted an empty Python.
+ */
+export function holdSandbox(sandbox: BrowserSandbox): () => void {
+  holds.set(sandbox, (holds.get(sandbox) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (holds.get(sandbox) ?? 1) - 1;
+    if (left > 0) { holds.set(sandbox, left); return; }
+    holds.delete(sandbox);
+    // Replaced while in use (adoptRunSandbox): closed now that its last run is done.
+    if (![...sandboxes.values()].includes(sandbox)) sandbox.dispose();
+    trim();
+  };
 }
 
 /**
@@ -58,7 +93,8 @@ export function adoptRunSandbox(runId: string, conversationId: string): void {
   if (!provisional || !conversationId) return;
   sandboxes.delete(runKey(runId));
   const had = sandboxes.get(chatKey(conversationId));
-  if (had && had !== provisional) had.dispose();
+  // One a run is still using is closed when that run lets go (holdSandbox), not under it.
+  if (had && had !== provisional && !holds.has(had)) had.dispose();
   touch(chatKey(conversationId), provisional);
 }
 
@@ -71,5 +107,6 @@ export function browserCanSandbox(): boolean {
 export function resetSandboxesForTest(factory: () => BrowserSandbox): void {
   for (const s of sandboxes.values()) s.dispose();
   sandboxes.clear();
+  holds.clear();
   make = factory;
 }

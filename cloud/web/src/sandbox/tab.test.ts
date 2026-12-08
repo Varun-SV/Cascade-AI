@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserSandbox } from './sandbox';
-import { MAX_SANDBOXES, adoptRunSandbox, ownedSandbox, resetSandboxesForTest } from './tab';
+import { MAX_SANDBOXES, adoptRunSandbox, holdSandbox, ownedSandbox, resetSandboxesForTest } from './tab';
 
 let made: Array<BrowserSandbox & { dispose: ReturnType<typeof vi.fn> }> = [];
 beforeEach(() => {
@@ -59,5 +59,47 @@ describe('one sandbox per chat', () => {
     expect(ownedSandbox('python', { chat: 'conv-x' }, false)).toBeNull();
     expect(ownedSandbox('python', {})).toBeNull();
     expect(made).toHaveLength(0);
+  });
+});
+
+describe('a sandbox a run is using', () => {
+  it('is never closed to make room: under cache pressure the idle ones go, and it goes only once its run lets go', () => {
+    const busy = ownedSandbox('python', { chat: 'long-chat' })!;
+    const release = holdSandbox(busy);
+    // Other chats run in sequence while the long one is still open.
+    for (let i = 0; i < MAX_SANDBOXES + 2; i++) ownedSandbox('python', { chat: `other-${i}` });
+    expect(made[0]!.dispose).not.toHaveBeenCalled();
+    expect(ownedSandbox('python', { chat: 'long-chat' }, false)).toBe(busy);
+    // Its run ends; it is now the least recently used idle one beyond the cap... once others push it out.
+    release();
+    for (let i = 0; i < MAX_SANDBOXES; i++) ownedSandbox('python', { chat: `later-${i}` });
+    expect(made[0]!.dispose).toHaveBeenCalled();
+  });
+
+  it('keeps the tab over the cap while every sandbox is in use, and trims back when runs end', () => {
+    const releases = Array.from({ length: MAX_SANDBOXES + 1 }, (_, i) => holdSandbox(ownedSandbox('python', { chat: `c${i}` })!));
+    expect(made.every((s) => !s.dispose.mock.calls.length)).toBe(true);
+    releases[0]!();
+    expect(made[0]!.dispose).toHaveBeenCalled();
+    expect(made.slice(1).every((s) => !s.dispose.mock.calls.length)).toBe(true);
+  });
+
+  it('replaced while in use (a first turn adopted into a chat that had one), it is closed when its run lets go', () => {
+    const old = ownedSandbox('python', { chat: 'conv-a' })!;
+    const release = holdSandbox(old);
+    ownedSandbox('python', { run: 'r1' });
+    adoptRunSandbox('r1', 'conv-a');
+    expect(made[0]!.dispose).not.toHaveBeenCalled();
+    release();
+    expect(made[0]!.dispose).toHaveBeenCalled();
+  });
+});
+
+describe('the sandbox a run just asked for', () => {
+  it('is not closed to make room even when every other one is in use', () => {
+    for (let i = 0; i < MAX_SANDBOXES; i++) holdSandbox(ownedSandbox('python', { chat: `busy-${i}` })!);
+    const fresh = ownedSandbox('python', { chat: 'new-chat' })!;
+    expect((fresh as unknown as { dispose: ReturnType<typeof vi.fn> }).dispose).not.toHaveBeenCalled();
+    expect(ownedSandbox('python', { chat: 'new-chat' }, false)).toBe(fresh);
   });
 });

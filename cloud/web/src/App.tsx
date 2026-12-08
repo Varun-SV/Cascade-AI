@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { attachSandboxBridge } from './sandbox/bridge.js';
-import { adoptRunSandbox, browserCanSandbox, ownedSandbox } from './sandbox/tab.js';
+import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox } from './sandbox/tab.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import LandingPage from './components/LandingPage.js';
@@ -173,7 +173,7 @@ export default function App() {
   // One sandbox per chat: a run opens its chat's, or, for a first turn, one kept under the run
   // itself until the chat has an id. Never the chat on screen, which may have changed by then.
   useEffect(() => (socket && config?.browserSandbox === true
-    ? attachSandboxBridge(socket, (runtime, owner) => ownedSandbox(runtime, owner))
+    ? attachSandboxBridge(socket, (runtime, owner) => ownedSandbox(runtime, owner), { hold: holdSandbox })
     : undefined), [socket, config?.browserSandbox]);
   adoptFirstTurnRef.current = workspace.adoptFirstTurn;
   // Re-read as each run starts and ends, which is when a session can be spent.
