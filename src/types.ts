@@ -178,6 +178,13 @@ export interface GenerateOptions {
   /** Name/tag of the current sub-feature (e.g. T2 section title) for cost accounting. */
   featureTag?: string;
   /**
+   * Groups calls that share a long prompt prefix (one worker's turns), so a
+   * provider that routes its prompt cache by key serves the repeated part from
+   * cache. Sent only where the provider documents it (OpenAI's own API, as
+   * prompt_cache_key); ignored everywhere else.
+   */
+  cacheKey?: string;
+  /**
    * The task type the per-call `model` was selected under, when Cascade Auto
    * chose it. Carried so routing evidence lands on the exact selection that
    * ran: a tier can select the same model for two kinds of work in one run,
@@ -518,6 +525,11 @@ export interface T1ToT2Assignment {
    * left out still reach it.
    */
   originalRequest?: string;
+  /**
+   * The planner's unstated requirements (core/tiers/implied-requirements.ts),
+   * shown after the request in a block of their own, below it.
+   */
+  impliedRequirements?: string[];
 }
 
 export interface T3SubtaskSpec {
@@ -563,6 +575,11 @@ export interface T2ToT3Assignment {
    * left out still reach it.
    */
   originalRequest?: string;
+  /**
+   * The planner's unstated requirements (core/tiers/implied-requirements.ts),
+   * shown after the request in a block of their own, below it.
+   */
+  impliedRequirements?: string[];
 }
 
 export interface StatusUpdate {
@@ -914,6 +931,8 @@ export interface CascadeConfig {
   maxReplanPasses?: number;
   /** Thorough runs that build files: the planner writes acceptance tests, workers pass them, a last section runs them. Default: true. */
   acceptanceChecks?: boolean;
+  /** Thorough (T1) runs list unstated requirements before planning and hold the work to them. Default: true. */
+  impliedRequirements?: boolean;
   /** Reflection / self-critique: goal-alignment critique + revise after self-test. Off by default. */
   reflection?: { enabled?: boolean; maxRounds?: number };
   /** Fast answer behaviour. `autoSimple`: pure small talk skips orchestration for a direct single-model reply. Default: true. */
@@ -983,6 +1002,8 @@ export interface ToolsConfig {
   shellBlocklist: string[];
   requireApprovalFor: string[];
   browserEnabled: boolean;
+  /** Offer each worker only the tools its subtask calls for (core/tiers/worker-tools.ts). Default: true. */
+  fitToSubtask?: boolean;
   /**
    * Let a run act on the desktop's built-in browser, not just read it. Separate
    * from `browserEnabled` (headless Playwright) because it drives the user's

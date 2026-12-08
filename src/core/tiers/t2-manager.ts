@@ -553,7 +553,7 @@ export class T2Manager extends BaseTier {
     const found = this.router.getRunMemory?.(this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd())?.known() ?? [];
     const prompt = `Decompose this section into ${most === 1 ? '1 concrete subtask' : `1-${most} concrete subtasks`} for T3 workers — the FEWEST that fully cover it (one subtask is the correct answer for a small section).${most < 4 ? ' The task\'s budget pays for no more than that.' : ''}${spec.preamble ? `\n\n${spec.preamble}` : ''}
 
-${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager')}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
+${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager', assignment.impliedRequirements)}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
 ${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
@@ -606,13 +606,17 @@ Return ONLY the JSON array.`;
   }
 
   /**
-   * The user's request for a worker's assignment: the one it already carries,
-   * else this section's. Spread into an assignment, so nothing is added when
-   * neither has one.
+   * The user's request and the planner's unstated requirements for a worker's
+   * assignment: what it already carries, else this section's. Spread into an
+   * assignment, so nothing is added when neither has them.
    */
-  private originalRequestFor(subtask: { originalRequest?: string }): { originalRequest?: string } {
+  private originalRequestFor(subtask: { originalRequest?: string; impliedRequirements?: string[] }): { originalRequest?: string; impliedRequirements?: string[] } {
     const request = subtask.originalRequest ?? this.assignment?.originalRequest;
-    return request ? { originalRequest: request } : {};
+    const implied = subtask.impliedRequirements ?? this.assignment?.impliedRequirements;
+    return {
+      ...(request ? { originalRequest: request } : {}),
+      ...(implied?.length ? { impliedRequirements: implied } : {}),
+    };
   }
 
   /** Workers this section's share of the budget pays for; unlimited without a cost cap. */

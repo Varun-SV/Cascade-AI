@@ -92,9 +92,11 @@ describe('a Complex run with a $0.10 budget', () => {
   }, 30_000);
 
   it('answers directly when planning alone spends the work budget, and stays within the cap', async () => {
-    // The model writes 3,000 tokens a call where the plan assumed 700: the
-    // plan itself leaves too little for a worker.
-    const { cascade, workers, stopped, spent } = await cascadeBilling(3_000);
+    // The model writes 3,500 tokens a call where the plan assumed 700: the
+    // plan itself leaves too little for a worker. (At 3,000 one worker now
+    // fits: a worker's call carries only the tools its subtask needs, so it
+    // costs less than it did when every tool definition went with it.)
+    const { cascade, workers, stopped, spent } = await cascadeBilling(3_500);
     const result = await cascade.run({ prompt: 'Research six topics and compare them.' });
 
     expect(workers).toHaveLength(0);

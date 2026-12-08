@@ -108,6 +108,15 @@ export const ToolsConfigSchema = z.object({
   requireApprovalFor: z.array(z.string()).default([]),
   browserEnabled: z.boolean().default(false),
   /**
+   * Offer each worker only the tools its subtask calls for: the file, search,
+   * shell, code and git tools always, and the image, video, document, audio,
+   * web and GitHub tools when the subtask, its files or the request mention
+   * them. Connector (MCP) and runtime-made tools are always offered, and a
+   * worker that calls a tool it was not offered gets it. Every definition is
+   * resent on every model call, so this saves tokens on each worker turn.
+   */
+  fitToSubtask: z.boolean().default(true),
+  /**
    * Let a run ACT on the page open in the desktop's built-in browser — click,
    * type, submit — not just read it.
    *
@@ -528,6 +537,13 @@ export const CascadeConfigSchema = z.object({
    * they pass. One planner call, plus that last section.
    */
   acceptanceChecks: z.boolean().default(true),
+  /**
+   * Thorough (T1) runs list the requirements a careful engineer would follow
+   * though the request doesn't state them (input to refuse, who may do what,
+   * exact money, data that must not be lost) before planning, and hold the
+   * work to them. One extra planner call per run. On by default.
+   */
+  impliedRequirements: z.boolean().default(true),
   /**
    * Reflection / self-critique. When enabled, after a worker's pass/fail self-test
    * succeeds it runs a goal-alignment critique and revises once if the output is
