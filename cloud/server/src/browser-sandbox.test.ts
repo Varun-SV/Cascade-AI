@@ -7,7 +7,7 @@ import { Cascade } from '#cascade-ai';
 import { SandboxRunError, openSandboxForRun, type SandboxTransport } from './browser-sandbox.js';
 import { CloudStore } from './db.js';
 import { loadEnv } from './env.js';
-import { parseChatRunPayload, runChatTurn } from './runs.js';
+import { SANDBOX_FILE_DELIVERY, parseChatRunPayload, runChatTurn } from './runs.js';
 import { RebindableTransport } from './socket.js';
 import { startStubOpenAIServer } from './test-support/stub-openai-server.js';
 
@@ -133,6 +133,22 @@ describe('a run started with sandbox: python', () => {
     expect(registered).toEqual([['shell']]);
     expect(t.emitted.find((e) => e.event === 'sandbox:open')?.payload).toMatchObject({ runtime: 'python' });
     expect(t.emitted.find((e) => e.event === 'workspace:attached')?.payload).toMatchObject({ device: { id: 'sandbox' } });
+    await vi.waitFor(() => expect(t.emitted.some((e) => e.event === 'sandbox:close')).toBe(true));
+  }, 30_000);
+
+  it('tells the run that its files reach the user as downloads under the reply, not as links', async () => {
+    // A run linked [the stories](stories.pdf); the link opened the site's home page.
+    const prompts: string[] = [];
+    const original = Cascade.prototype.run;
+    const spy = vi.spyOn(Cascade.prototype, 'run').mockImplementation(function (this: InstanceType<typeof Cascade>, opts) {
+      prompts.push(opts.prompt);
+      return original.call(this, opts);
+    });
+    cleanup.push(() => spy.mockRestore());
+    const { t, result } = await start();
+    await result;
+    expect(prompts[0]).toContain(SANDBOX_FILE_DELIVERY);
+    expect(SANDBOX_FILE_DELIVERY).toMatch(/Do not write a markdown link/);
     await vi.waitFor(() => expect(t.emitted.some((e) => e.event === 'sandbox:close')).toBe(true));
   }, 30_000);
 

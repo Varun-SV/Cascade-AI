@@ -1,13 +1,14 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { useContext, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import ReactMarkdown, { type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
-import { Copy, Check } from 'lucide-react';
+import { Copy, Check, Download } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { createMathNormalizer, usePacedText } from '@cascade/markdown';
 import Mermaid from './Mermaid.js';
+import { LocalFileContext, localFilePath } from './localFileLinks.js';
 
 // Extract the plain-text content of a react-markdown code node, whatever the
 // children shape (string, array, or highlighted spans get flattened by innerText
@@ -69,6 +70,7 @@ export default function Markdown({ children }: { children: string }) {
       ]}
       components={{
         pre: PreBlock,
+        a: Link,
         // A framed, sideways-scrolling table, as in the calm-direction prototype.
         table: ({ children: rows }) => <div className="cz-tbl"><table>{rows}</table></div>,
       }}
@@ -98,5 +100,42 @@ function PreBlock({ children }: { children?: ReactNode }) {
         {children}
       </pre>
     </div>
+  );
+}
+
+// A link. One to a file in the run's workspace is not a web address (it opened the
+// site's home page): it becomes a button that saves the file from this chat's sandbox.
+function Link({ href, children, node: _node, ...rest }: ComponentProps<'a'> & ExtraProps) {
+  const path = localFilePath(href);
+  if (path === null) return <a href={href} {...rest}>{children}</a>;
+  return <LocalFileLink path={path}>{children}</LocalFileLink>;
+}
+
+function LocalFileLink({ path, children }: { path: string; children?: ReactNode }) {
+  const open = useContext(LocalFileContext);
+  const [state, setState] = useState<'idle' | 'busy' | 'missing'>('idle');
+  const name = path.split('/').pop() || path;
+  // Nowhere to fetch it from: say what it is, not a link that goes somewhere else.
+  if (!open) return <span title={`${path}: a file in the run's workspace`}>{children}</span>;
+  const click = () => {
+    setState('busy');
+    open(path).then((found) => setState(found ? 'idle' : 'missing'), () => setState('missing'));
+  };
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-1">
+      <button
+        type="button"
+        onClick={click}
+        disabled={state === 'busy'}
+        title={`Download ${name} from this chat's sandbox`}
+        className="inline-flex items-baseline gap-1 text-accent-400 underline underline-offset-2 hover:text-accent-300 disabled:opacity-60"
+      >
+        <Download size={13} className="self-center" aria-hidden />
+        {children}
+      </button>
+      {state === 'missing' && (
+        <span role="status" className="text-[12.5px] text-ink-500">({name} is not in this chat's sandbox: it lasts only while this tab is open)</span>
+      )}
+    </span>
   );
 }

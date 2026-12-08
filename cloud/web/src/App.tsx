@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { attachSandboxBridge } from './sandbox/bridge.js';
 import type { SandboxRuntime } from './sandbox/sandbox.js';
 import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox } from './sandbox/tab.js';
+import { openSandboxFile } from './sandbox/openFile.js';
+import { saveBytes } from './chat/SandboxFiles.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import LandingPage from './components/LandingPage.js';
@@ -451,6 +453,7 @@ export default function App() {
             } : config ? {
               devices: [], known: true, loading: false, selected: undefined, onSelect: () => {}, onOpen: () => {}, unavailable: true,
             } : undefined}
+            openLocalFile={workspace.enabled ? (path: string) => openSandboxFile((['python', 'linux'] as const).map((rt) => ownedSandbox(rt, { chat: chat.activeConversation, run: workspace.view?.runId }, false)), path, saveBytes) : undefined}
             workspaceRun={workspace.enabled ? { view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName, sandboxFor: (runId: string, runtime: SandboxRuntime) => ownedSandbox(runtime, { chat: chat.activeConversation, run: runId }, false) } : undefined}
             skills={skills}
             skillId={skillId}
