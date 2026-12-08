@@ -5,6 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { ImageAssets } from '../media/report-images.js';
 import { attachedImagesNote, imageUrlsIn, keepAttachedImages, mentionsAttachedImage, withViews } from './attached-images.js';
+import { writeGuardedWorkspaceFile } from '../tools/utils/guarded-write.js';
 
 const png = (w: number, h: number) => sharp({ create: { width: w, height: h, channels: 3, background: '#4a7' } }).png().toBuffer();
 
@@ -27,33 +28,42 @@ describe('keepAttachedImages', () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-attached-'));
     const assets = new ImageAssets();
     const data = (await png(640, 480)).toString('base64');
-    const { kept, failed } = await keepAttachedImages([{ type: 'base64', data, mimeType: 'image/png' }], { assets, workspaceRoot: root, taskId: 'run:1/../x' });
+    const host = { getWorkspaceRoot: () => root, isProtected: () => false };
+    const { kept, failed } = await keepAttachedImages([{ type: 'base64', data, mimeType: 'image/png' }], {
+      assets, taskId: 'run:1/../x', write: (rel, bytes) => writeGuardedWorkspaceFile(host, rel, bytes),
+    });
     expect(failed).toEqual([]);
-    expect(kept).toEqual([{ path: '.cascade/inputs/run1x/image-1.png', width: 640, height: 480, mime: 'image/png' }]);
+    expect(kept).toEqual([{ path: '.cascade/inputs/run1x/image-1.png', width: 640, height: 480, mime: 'image/png', onDisk: true }]);
     expect(assets.get(kept[0]!.path)).toMatchObject({ width: 640, height: 480, source: { kind: 'attached' } });
     expect((await fs.readFile(path.join(root, kept[0]!.path))).toString('base64')).toBe(data);
 
     const note = attachedImagesNote(kept);
     expect(note).toContain('- .cascade/inputs/run1x/image-1.png (640×480, attached)');
     expect(note).toMatch(/view_image/);
+    expect(note).toMatch(/Code can read the file at that path/);
     expect(mentionsAttachedImage(note)).toBe(true);
     expect(mentionsAttachedImage('Write a poem')).toBe(false);
   });
 
-  it('still keeps the image for the tools when the workspace takes no write, and reports an address it could not fetch', async () => {
+  it('keeps the image in memory when the guarded writer refuses, says nothing of a file, and reports an address it could not fetch', async () => {
     const assets = new ImageAssets();
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-attached-'));
     const data = (await png(200, 200)).toString('base64');
-    // A file where the workspace folder should be: nothing can be written under it.
-    const notADir = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-attached-')), 'file');
-    await fs.writeFile(notADir, 'x');
+    // The workspace protects the folder: nothing reaches the disk.
+    const host = { getWorkspaceRoot: () => root, isProtected: (abs: string) => abs.includes('.cascade') };
     const { kept, failed } = await keepAttachedImages([{ type: 'base64', data, mimeType: 'image/png' }], {
-      assets, workspaceRoot: notADir, taskId: 't', urls: ['https://img.example/x.png'],
+      assets, taskId: 't', urls: ['https://img.example/x.png'],
+      write: (rel, bytes) => writeGuardedWorkspaceFile(host, rel, bytes),
       fetcher: async () => new Response('gone', { status: 404, headers: { 'content-type': 'text/plain' } }),
     });
     expect(kept).toHaveLength(1);
+    expect(kept[0]!.onDisk).toBe(false);
     expect(assets.get(kept[0]!.path)).toBeDefined();
+    expect(await fs.readdir(root)).toEqual([]);
+    const note = attachedImagesNote(kept, failed);
+    expect(note).not.toMatch(/Code can read/);
     expect(failed).toHaveLength(1);
-    expect(attachedImagesNote(kept, failed)).toMatch(/could not be fetched: https:\/\/img\.example\/x\.png \(the image answered 404\)/);
+    expect(note).toMatch(/could not be fetched: https:\/\/img\.example\/x\.png \(the image answered 404\)/);
   });
 });
 

@@ -2,6 +2,7 @@
 //  Cascade AI — T1 Administrator
 // ─────────────────────────────────────────────
 
+import { writeGuardedWorkspaceFile } from '../../tools/utils/guarded-write.js';
 import { parseReviewResponse, reviewStatusLine, REVIEW_FORMAT_INSTRUCTIONS, type ReviewVerdict } from './review.js';
 import type {
   ModelInfo,
@@ -715,17 +716,9 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
       });
       const checks = parseAcceptanceChecks(result.content ?? '', dir);
       if (!checks) return null;
-      // Written as a file tool writes: confined to the workspace with
-      // symlinks followed (resolveInWorkspace fails closed), never to a path
-      // the workspace protects, into this run's own folder, and never over a
-      // file that is already there ('wx').
-      const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
-      const abs = resolveInWorkspace(root, checks.path);
-      if (this.toolRegistry.isProtected?.(abs)) return null;
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      // Again after the folder exists: confinement is checked where the file lands.
-      if (resolveInWorkspace(root, checks.path) !== abs) return null;
-      await fs.writeFile(abs, checks.content, { flag: 'wx' });
+      // Written as a file tool writes, into this run's own folder
+      // (writeGuardedWorkspaceFile: confined, never protected, never over a file).
+      if (!(await writeGuardedWorkspaceFile(this.toolRegistry, checks.path, checks.content))) return null;
       this.log(`Acceptance tests written to ${checks.path}; run with: ${checks.command}`);
       return checks;
     } catch (err) {

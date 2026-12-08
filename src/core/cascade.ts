@@ -58,6 +58,7 @@ import { buildMediaTools, type AssetSink } from '../tools/generate-media.js';
 import { buildReportImageTools, type ImageSink } from '../tools/report-images.js';
 import { ImageAssets } from '../media/report-images.js';
 import { attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
+import { writeGuardedWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
 import { RunBreaker } from './run-breaker.js';
 import { T3Worker } from './tiers/t3-worker.js';
@@ -2504,7 +2505,7 @@ ${prompt}`
     if (runImages?.length || imageUrls.length) {
       const { kept, fetched, failed } = await keepAttachedImages(runImages ?? [], {
         assets: this.imageAssets,
-        workspaceRoot: this.toolRegistry.getWorkspaceRoot(),
+        write: (rel, bytes) => writeGuardedWorkspaceFile(this.toolRegistry, rel, bytes),
         taskId,
         urls: imageUrls,
         ...(options.signal ? { signal: options.signal } : {}),
