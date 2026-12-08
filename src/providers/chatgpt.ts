@@ -138,6 +138,11 @@ export class ChatGptProvider extends OpenAIProvider {
     }
   }
 
+  /** The ChatGPT plan route is not OpenAI's API: it gets no prompt_cache_key. */
+  protected override sendsPromptCacheKey(): boolean {
+    return false;
+  }
+
   protected override responsesParams(options: GenerateOptions): Record<string, unknown> {
     const params = super.responsesParams(options);
     for (const k of UNSUPPORTED_RESPONSES_FIELDS) delete params[k];

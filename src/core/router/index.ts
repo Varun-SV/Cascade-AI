@@ -1983,6 +1983,11 @@ export class CascadeRouter extends EventEmitter {
     return { enabled: r?.enabled === true, maxRounds: r?.maxRounds ?? 1 };
   }
 
+  /** Whether workers are offered only the tools their subtask calls for (config.tools.fitToSubtask). On unless turned off. */
+  getWorkerToolsConfig(): { fitToSubtask: boolean } {
+    return { fitToSubtask: this.config?.tools?.fitToSubtask !== false };
+  }
+
   /** T3→T2 reinforcement settings (config.reinforcements). Off unless enabled. */
   getReinforcementsConfig(): { enabled: boolean; maxPerSection: number } {
     const r = this.config?.reinforcements;
