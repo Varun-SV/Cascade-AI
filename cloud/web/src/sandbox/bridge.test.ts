@@ -91,14 +91,14 @@ describe('attachSandboxBridge', () => {
 });
 
 describe('which sandbox a run gets', () => {
-  it('passes the chat the server names, and nothing for a new chat or a malformed name', async () => {
+  it('passes the chat the server names and the run id it stamps, and drops malformed ones', async () => {
     const { socket, fire } = fakeSocket();
-    const asked: Array<string | undefined> = [];
-    attachSandboxBridge(socket, (_runtime, chat) => { asked.push(chat); return fakeSandbox(); });
-    fire('sandbox:open', { key: 'sb:1', runtime: 'python', chat: 'conv-a' });
-    fire('sandbox:open', { key: 'sb:2', runtime: 'python' });
-    fire('sandbox:open', { key: 'sb:3', runtime: 'python', chat: { not: 'a string' } });
+    const asked: Array<{ chat?: string; run?: string }> = [];
+    attachSandboxBridge(socket, (_runtime, owner) => { asked.push(owner); return fakeSandbox(); });
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python', chat: 'conv-a', runId: 'r1' });
+    fire('sandbox:open', { key: 'sb:2', runtime: 'python', runId: 'r2' });
+    fire('sandbox:open', { key: 'sb:3', runtime: 'python', chat: { not: 'a string' }, runId: 7 });
     await tick();
-    expect(asked).toEqual(['conv-a', undefined, undefined]);
+    expect(asked).toEqual([{ chat: 'conv-a', run: 'r1' }, { run: 'r2' }, {}]);
   });
 });

@@ -28,7 +28,7 @@ interface Props {
   /** The environment picker in the composer; absent when the server has no workspace relay. */
   workspace?: WorkspacePicker;
   /** The run working in a folder on the user's computer, if this conversation has one. */
-  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: () => Pick<BrowserSandbox, 'files' | 'read'> | null };
+  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string) => Pick<BrowserSandbox, 'files' | 'read'> | null };
   messages: ChatMessage[];
   busy: boolean;
   error: string | null;

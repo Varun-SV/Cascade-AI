@@ -13,7 +13,7 @@ interface Props {
   awaitingConsent: boolean;
   awaitingDeviceName: string;
   /** The chat's sandbox in this tab, for a run that works in it (App passes it; null: none). */
-  sandboxFor?: () => Pick<BrowserSandbox, 'files' | 'read'> | null;
+  sandboxFor?: (runId: string) => Pick<BrowserSandbox, 'files' | 'read'> | null;
 }
 
 /** The device id the server gives a run that works in the sandbox in this tab (cloud/server/src/browser-sandbox.ts). */
@@ -72,7 +72,7 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
         </>
       )}
       {changed.length > 0 && <ChangedFiles files={changed} title={inSandbox ? 'Files changed in the sandbox' : 'Files changed in your workspace'} />}
-      {view && inSandbox && <SandboxFiles sandbox={sandboxFor()} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} />}
+      {view && inSandbox && <SandboxFiles sandbox={sandboxFor(view.runId)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} />}
     </div>
   );
 }

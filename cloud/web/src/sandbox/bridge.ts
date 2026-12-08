@@ -14,15 +14,18 @@ export interface SandboxSocket {
   emit(event: string, msg: unknown): unknown;
 }
 
-interface OpenMsg { key: string; runtime: SandboxRuntime; chat?: unknown }
+interface OpenMsg { key: string; runtime: SandboxRuntime; chat?: unknown; runId?: unknown }
 interface FrameMsg { key: string; frame: string }
 
 const KEY = /^[A-Za-z0-9_:-]{1,80}$/;
 
 export function attachSandboxBridge(
   socket: SandboxSocket,
-  /** The sandbox for a run: of the chat the server names, when it names one (a new chat has no id yet). */
-  sandboxFor: (runtime: SandboxRuntime, chat: string | undefined) => BrowserSandbox | null,
+  /**
+   * The sandbox for a run: of the chat the server names, else of the run itself (a new chat
+   * has no id yet; the server stamps the client's run id on every event). Never the chat on screen.
+   */
+  sandboxFor: (runtime: SandboxRuntime, owner: { chat?: string; run?: string }) => BrowserSandbox | null,
   hooks: { onError?: (key: string, message: string) => void } = {},
 ): () => void {
   const open = new Map<string, BrowserSandbox>();
@@ -31,8 +34,10 @@ export function attachSandboxBridge(
   const onOpen = (raw: unknown) => {
     const msg = raw as OpenMsg;
     if (!msg || typeof msg.key !== 'string' || !KEY.test(msg.key)) return;
-    const chat = typeof msg.chat === 'string' && msg.chat.length > 0 && msg.chat.length <= 200 ? msg.chat : undefined;
-    const sandbox = sandboxFor(msg.runtime, chat);
+    const name = (v: unknown) => (typeof v === 'string' && v.length > 0 && v.length <= 200 ? v : undefined);
+    const chat = name(msg.chat);
+    const run = name(msg.runId);
+    const sandbox = sandboxFor(msg.runtime, { ...(chat ? { chat } : {}), ...(run ? { run } : {}) });
     if (!sandbox) { hooks.onError?.(msg.key, `This browser cannot run a ${msg.runtime} sandbox.`); return; }
     open.set(msg.key, sandbox);
     void sandbox.boot().then(
