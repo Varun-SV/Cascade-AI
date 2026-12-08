@@ -525,6 +525,11 @@ export interface T1ToT2Assignment {
    * left out still reach it.
    */
   originalRequest?: string;
+  /**
+   * The planner's unstated requirements (core/tiers/implied-requirements.ts),
+   * shown after the request in a block of their own, below it.
+   */
+  impliedRequirements?: string[];
 }
 
 export interface T3SubtaskSpec {
@@ -567,6 +572,11 @@ export interface T2ToT3Assignment {
    * left out still reach it.
    */
   originalRequest?: string;
+  /**
+   * The planner's unstated requirements (core/tiers/implied-requirements.ts),
+   * shown after the request in a block of their own, below it.
+   */
+  impliedRequirements?: string[];
 }
 
 export interface StatusUpdate {
@@ -912,6 +922,8 @@ export interface CascadeConfig {
   maxReplanPasses?: number;
   /** Thorough runs under Cascade Auto: a cheaper model drafts the plan, the strongest checks and corrects it. Default: true. */
   planDraftReview?: boolean;
+  /** Thorough (T1) runs list unstated requirements before planning and hold the work to them. Default: true. */
+  impliedRequirements?: boolean;
   /** Reflection / self-critique: goal-alignment critique + revise after self-test. Off by default. */
   reflection?: { enabled?: boolean; maxRounds?: number };
   /** Fast answer behaviour. `autoSimple`: pure small talk skips orchestration for a direct single-model reply. Default: true. */
@@ -934,6 +946,12 @@ export interface CascadeConfig {
    */
   routing?: {
     forceTier?: 'auto' | 'T1' | 'T2' | 'T3';
+    /**
+     * Cache affinity: Cascade Auto keeps a model this run already chose for a
+     * tier when its score is within this fraction of the best (default 0.03,
+     * 3%), so calls reuse its prompt cache. 0 turns it off.
+     */
+    cacheAffinity?: number;
     /** Override the model-performance stats file (cloud → persistent volume). */
     perfStatsPath?: string;
     /** Read shared scores but don't record this run's outcomes when false. Default true. */

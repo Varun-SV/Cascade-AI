@@ -538,6 +538,13 @@ export const CascadeConfigSchema = z.object({
    */
   planDraftReview: z.boolean().default(true),
   /**
+   * Thorough (T1) runs list the requirements a careful engineer would follow
+   * though the request doesn't state them (input to refuse, who may do what,
+   * exact money, data that must not be lost) before planning, and hold the
+   * work to them. One extra planner call per run. On by default.
+   */
+  impliedRequirements: z.boolean().default(true),
+  /**
    * Reflection / self-critique. When enabled, after a worker's pass/fail self-test
    * succeeds it runs a goal-alignment critique and revises once if the output is
    * weak against the broader goal (not just the subtask spec). Off by default — it
@@ -573,6 +580,10 @@ export const CascadeConfigSchema = z.object({
   routing: z
     .object({
       forceTier: z.enum(['auto', 'T1', 'T2', 'T3']).default('auto'),
+      // Cache affinity: Cascade Auto keeps a model this run already chose for a
+      // tier when it scores within this fraction of the best (0.03 = 3%), so
+      // calls reuse that model's prompt cache. 0 turns it off.
+      cacheAffinity: z.number().min(0).max(0.5).default(0.03),
       // Where the model-performance stats live. Defaults to ~/.cascade/model-perf.json
       // when unset; the cloud points it at the persistent volume so learning survives
       // redeploys and is shared across users.

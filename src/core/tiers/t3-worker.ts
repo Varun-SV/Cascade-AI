@@ -2638,7 +2638,7 @@ Your subtask, the files you own and its definition of done are in the first mess
     // with the user's request (bounded) ahead of them as context. A brief
     // leaves details out, and a worker that never saw the request built its
     // part to the brief instead (original-request.ts).
-    const request = originalRequestBlock(assignment.originalRequest, assignment.description, 'worker');
+    const request = originalRequestBlock(assignment.originalRequest, assignment.description, 'worker', assignment.impliedRequirements);
     return `Execute the following subtask completely:
 ${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
 **${assignment.subtaskTitle}**`}
