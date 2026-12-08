@@ -573,6 +573,10 @@ export const CascadeConfigSchema = z.object({
   routing: z
     .object({
       forceTier: z.enum(['auto', 'T1', 'T2', 'T3']).default('auto'),
+      // Cache affinity: Cascade Auto keeps a model this run already chose for a
+      // tier when it scores within this fraction of the best (0.03 = 3%), so
+      // calls reuse that model's prompt cache. 0 turns it off.
+      cacheAffinity: z.number().min(0).max(0.5).default(0.03),
       // Where the model-performance stats live. Defaults to ~/.cascade/model-perf.json
       // when unset; the cloud points it at the persistent volume so learning survives
       // redeploys and is shared across users.
