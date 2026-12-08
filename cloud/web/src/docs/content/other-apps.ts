@@ -8,7 +8,7 @@ export const OTHER_APPS: DocPage = {
   summary: 'Point AnythingLLM, Open WebUI, LibreChat or an OpenAI SDK at a Cascade server\'s /v1 API.',
   blocks: [
     p('A Cascade server speaks the OpenAI Chat Completions API, so any app that lets you set an OpenAI-compatible base URL can use it. This page shows the settings for AnythingLLM, Open WebUI, LibreChat and the OpenAI Python and Node SDKs. What the API supports is on [OpenAI-compatible API](/docs/openai-api).'),
-    note('Cascade is in early access, and so are these steps. The server side was checked against a local server with the official `openai` packages (see "What was checked" at the end). The three apps\' settings follow each app\'s own docs and source and were not run here. Apps change their screens, so check the field names against the version you have.'),
+    note('These steps are new. The server side was checked against a local server with the official `openai` packages (see "What was checked" at the end). The three apps\' settings follow each app\'s own docs and source and were not run here. Apps change their screens, so check the field names against the version you have.'),
 
     h2('What you need'),
     ul(

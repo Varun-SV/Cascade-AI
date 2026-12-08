@@ -2,7 +2,7 @@
 
 Status of everything in this folder: **draft, not submitted.** Nothing here has been opened as a pull request, and no external repository has been forked or commented on. These files are for the owner to review, edit and submit by hand.
 
-Cascade is in early access. Listing text in these drafts makes no performance, cost, quality or ranking claims, and uses no third-party logos.
+Cascade is at 1.0. Listing text in these drafts makes no performance, cost, quality or ranking claims, and uses no third-party logos.
 
 | Draft | Target | Status | Blocker |
 | --- | --- | --- | --- |

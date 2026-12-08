@@ -10,7 +10,7 @@
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-f5a623.svg)](CONTRIBUTING.md)
 
 > [!NOTE]
-> **Status: early access.** Cascade is a hobby open-source project and is changing quickly. The orchestration controller (how T1, T2 and T3 plan and delegate) is still being worked on. What it does today, measured against the same model working alone, is in [How Cascade compares with a model on its own](#how-cascade-compares-with-a-model-on-its-own), including where it is slower or costs more.
+> **Status: 1.0.** Cascade is a hobby open-source project, now stable for everyday use. What it does, measured against the same model working alone, is in [How Cascade compares with a model on its own](#how-cascade-compares-with-a-model-on-its-own), including where it is slower or costs more.
 
 <p align="center">
   <img src="assets/readme/cascade-reel.webp" width="100%" alt="Cascade AI in 36 seconds: one prompt becomes an organization of AI agents. T1 plans, T2 managers delegate, T3 workers execute in parallel, with web, browser, media, document and code tools, from the CLI, desktop app, cloud, self-host or API.">
@@ -25,7 +25,16 @@ cascade "Refactor the auth module to use JWT, add tests, and open a PR"
 
 **Links:** [cascadeai.in](https://cascadeai.in) (web app) · [Docs](https://cascadeai.in/docs) · [Download the desktop app](https://cascadeai.in/download) · [npm](https://www.npmjs.com/package/cascade-ai) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-### What's new (v0.99)
+### What's new in 1.0
+
+- **Thorough runs check their own work.** Before building, the planner writes down the rules a careful engineer would follow but the request never states. It starts from built-in checklists for money, approvals, accounts, dates, input, stored data and web APIs. It also writes acceptance tests that a last step runs, fixing the code until they pass.
+- **Better plans for less.** A cheaper model drafts a Thorough plan and the strongest one reviews it. Every manager and worker sees your whole request, so details stated once are not lost between them.
+- **Depth: Quick, Standard, Thorough or Auto**, in place of picking a tier.
+- **Images reach the work.** Pasted images and image links go to the workers, which can look closer at any part with `view_image`: zoom, a labelled grid and contrast enhancement.
+- **Fewer tokens per turn.** Each worker gets only the tools its subtask needs, and OpenAI's prompt cache is used per worker.
+- **Security.** No high or critical advisories left in production dependencies: simple-git 4, sharp 0.35, zod 4, the OpenAI SDK 6, and a built-in spreadsheet writer in place of SheetJS.
+
+### Earlier in 0.99
 
 - **Workspaces.** A Cascade Cloud run can now work in a **folder on your own computer**, through the desktop app. Its models stay on the server; its shell, file and git calls run on your machine, after you say yes there. The folder's path never leaves your computer. [Details](#workspaces-a-cloud-run-in-your-own-folder)
 - **Choose where a chat works** from the message box in the web app, and see "Files changed in your workspace" with diffs.
@@ -199,12 +208,34 @@ Each was judged by hidden tests, and the code was read for quality.
 
 On the complex task, the default per-task budget of 200,000 tokens was too small, and the run stopped starting new work partway through. In that run a duplicate item sent without a quantity returned 400 instead of the 409 the spec asked for. The work had been split across workers, and the one building the API never saw that quantity defaults to 0. With `budget.maxTokensPerRun` at 2,000,000 and `budget.maxCostPerRunUsd` at $2, and no models pinned, Cascade Auto planned on GPT-6.1 Sol, did most of the building on GPT-5.6 Luna, and passed every hidden test.
 
+### A vague business brief
+
+The tasks above spell out what to build. Real requests often don't. This one asks for an expense tool for a small studio that "should behave like proper finance software", and nothing more. A hidden test of 27 checks then looks for what a careful engineer would add without being told: no expenses dated in the future, nobody approving their own claim, money kept exact, records that can't be lost.
+
+| Run | Hidden checks (27) | Time | Cost |
+|---|---|---|---|
+| GPT-6.2 Sol, alone (2 runs) | Failed both | 57–58 s | $0.055–0.060 |
+| GPT-6 Luna, alone (2 runs) | Failed both | 30–31 s | $0.003 |
+| Cascade Auto before these changes (4 runs) | Failed all 4 | 807–1,126 s | $0.29–1.23 |
+| Cascade Auto, 1.0, Thorough (2 runs) | **Passed all 27** in one run; fell short in the other | 708–719 s | $0.69–0.74 |
+
+The difference comes from steps a Thorough run now takes before building and after it:
+
+- it writes down the unstated requirements;
+- it starts from built-in checklists for common kinds of work;
+- a cheaper model drafts the plan and the strongest one reviews it;
+- every worker sees the whole request;
+- acceptance tests are written before the work and run after it.
+
+Those runs also used about 40% fewer tokens than the earlier Cascade runs.
+
 ### What this shows
 
 - **Correctness.** On every task here, Cascade now passes what the model passes on its own.
 - **Quality.** Every passing solution changed only what the task needed. No tests were edited, nothing was hard-coded to the tests, and no scratch files were left behind. The code read as idiomatic, with clear names and error handling. On the sales report, Cascade's code was cleaner than the bare model's.
-- **Speed and cost.** Cascade is slower and uses more tokens. On single-agent tasks it takes about 1.8 to 1.9 times as long and uses 4 to 6 times the tokens, because each worker turn carries a larger prompt and tool list. On the complex build, where the work is split across a planner, managers and workers, it took 10 to 13 times as long. Reducing this is the next piece of work.
-- **Known gap.** Workers see their own part of the plan, not the whole request, so details stated once in the request can be missed. Until that is fixed, give multi-component builds a larger budget (`budget.maxTokensPerRun`).
+- **Where the request leaves things unsaid.** On the vague brief, the model alone missed rules a careful engineer would follow in every run. Cascade's Thorough runs are the only ones that met all of them, though not yet every time.
+- **Speed and cost.** Cascade spends time and tokens on planning, review and checking. On single-agent tasks it takes about 1.8 to 1.9 times as long and uses 4 to 6 times the tokens. On a multi-part build, where the work is split across a planner, managers and workers, it takes 10 or more times as long. For a quick answer, choose **Quick** depth; for work that has to be right, **Thorough**.
+- **Fixed since the runs above:** workers used to see only their own part of the plan, so a detail stated once in the request could be missed. Every manager and worker now sees the whole request next to its part.
 
 ## Install and quick start
 
