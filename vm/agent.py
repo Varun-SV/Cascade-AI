@@ -136,6 +136,17 @@ def tool_file_delete(inp):
     return f"Deleted {inp.get('path')}"
 
 
+def write_chunk(inp):
+    """One piece of a large file the host sends in several lines: the serial port drops data
+    on a line of more than about 100 KB, so linuxWorker.ts splits big writes into these."""
+    p = _path(inp.get("path"))
+    os.makedirs(os.path.dirname(p) or HOME, exist_ok=True)
+    data = base64.b64decode(inp.get("data", ""))
+    with open(p, "ab" if inp.get("append") else "wb") as f:
+        f.write(data)
+    return str(os.path.getsize(p))
+
+
 def files_list(_inp):
     """Every file under the home folder, for the Files panel: [{path, size}]."""
     out = []
@@ -158,7 +169,7 @@ def files_read(inp):
 TOOLS = {
     "shell": tool_shell, "run_code": tool_run_code, "file_read": tool_file_read, "file_write": tool_file_write,
     "file_edit": tool_file_edit, "file_list": tool_file_list, "file_delete": tool_file_delete,
-    "_files": files_list, "_read": files_read,
+    "_files": files_list, "_read": files_read, "_write_chunk": write_chunk,
 }
 
 
