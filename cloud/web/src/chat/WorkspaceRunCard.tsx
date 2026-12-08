@@ -4,7 +4,7 @@ import {
   changedSinceReadFiles, collectChangedFiles, editDiff,
   type ChangeOp, type ChangedFile, type WorkspaceRunView,
 } from '../lib/workspaceRun.js';
-import type { BrowserSandbox } from '../sandbox/sandbox.js';
+import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import SandboxFiles from './SandboxFiles.js';
 
 interface Props {
@@ -13,7 +13,7 @@ interface Props {
   awaitingConsent: boolean;
   awaitingDeviceName: string;
   /** The chat's sandbox in this tab, for a run that works in it (App passes it; null: none). */
-  sandboxFor?: (runId: string) => Pick<BrowserSandbox, 'files' | 'read'> | null;
+  sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null;
 }
 
 /** The device id the server gives a run that works in the sandbox in this tab (cloud/server/src/browser-sandbox.ts). */
@@ -30,6 +30,8 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
   const changed = collectChangedFiles(view);
   if (!view && !awaitingConsent) return null;
   const inSandbox = view?.device.id === SANDBOX_DEVICE;
+  // The tab names its sandbox in the ready frame (sandbox.ts): "Linux VM in this browser" or "Python sandbox in this browser".
+  const runtime: SandboxRuntime = view?.label.startsWith('Linux') ? 'linux' : 'python';
   return (
     <div className="flex flex-col gap-2" data-testid="workspace-run">
       {awaitingConsent && (
@@ -45,7 +47,7 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
               <FolderOpen size={14} className="shrink-0" />
               <span className="min-w-0 truncate">
                 {view.status === 'attached' ? 'Working in' : 'Worked in'}{' '}
-                {inSandbox ? <>the <b className="font-medium">Python sandbox</b> in this browser</> : <><b className="font-medium">{view.label}</b> on {view.device.name}</>}
+                {inSandbox ? <>the <b className="font-medium">{runtime === 'linux' ? 'Linux VM' : 'Python sandbox'}</b> in this browser</> : <><b className="font-medium">{view.label}</b> on {view.device.name}</>}
               </span>
               {view.status === 'ended' && <span className="shrink-0 text-ink-500">· ended</span>}
             </span>
@@ -72,7 +74,7 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
         </>
       )}
       {changed.length > 0 && <ChangedFiles files={changed} title={inSandbox ? 'Files changed in the sandbox' : 'Files changed in your workspace'} />}
-      {view && inSandbox && <SandboxFiles sandbox={sandboxFor(view.runId)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} />}
+      {view && inSandbox && <SandboxFiles sandbox={sandboxFor(view.runId, runtime)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} />}
     </div>
   );
 }

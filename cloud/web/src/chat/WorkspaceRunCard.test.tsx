@@ -72,6 +72,15 @@ describe('WorkspaceRunCard', () => {
     await waitFor(() => expect(list).toHaveTextContent('out/chart.png'));
     expect(list).toHaveTextContent('2.0 KB');
   });
+  it('a run in the Linux VM reads as the Linux VM, and lists that VM\'s files', async () => {
+    const files = vi.fn(async () => [{ path: 'out.txt', size: 3 }]);
+    const asked: string[] = [];
+    const inVm: WorkspaceEvent = { type: 'attached', runId: 'r9', label: 'Linux VM in this browser', device: { id: 'sandbox', name: 'this browser' } };
+    render(<WorkspaceRunCard view={viewOf(inVm)} awaitingConsent={false} awaitingDeviceName="x" sandboxFor={(_run, runtime) => { asked.push(runtime); return { files, read: async () => new Uint8Array() }; }} />);
+    expect(screen.getByText(/Working in/)).toHaveTextContent('Working in the Linux VM in this browser');
+    await screen.findByText('out.txt');
+    expect(asked[0]).toBe('linux');
+  });
 });
 
 describe('SandboxFiles', () => {

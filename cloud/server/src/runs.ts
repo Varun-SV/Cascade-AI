@@ -272,7 +272,7 @@ const ChatRunPayloadSchema = z.object({
   // no fallback: a device that is offline or says no ends the run's start with a reason.
   workspaceDeviceId: z.string().min(1).max(64).optional(),
   // Work in a sandbox in the user's own browser tab (browser-sandbox.ts). Not with a computer.
-  sandbox: z.enum(['python']).optional(),
+  sandbox: z.enum(['python', 'linux']).optional(),
   // Optional web-search backend the user configured (browser-held, like keys).
   // Whichever field is set is used — SearXNG → Brave → Tavily priority in the
   // tool. Absent → the tool's keyless Open Web fallback.
@@ -2052,7 +2052,10 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const fileGuidance = !workspace && wantsFileDelivery(payload.prompt, skillSystemPrompt, conversationHistory)
     ? FILE_DELIVERY_GUIDANCE
     : undefined;
-  const workspaceGuidance = !workspace ? undefined : payload.sandbox
+  const sandboxPrefix = 'Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs.';
+  const workspaceGuidance = !workspace ? undefined : payload.sandbox === 'linux'
+    ? `You have a Linux virtual machine in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files under /home/sandbox in that VM. It is a small Alpine Linux with bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3 (standard library only: no numpy or Pillow). It cannot reach the user's computer and has no network, so nothing can be installed. Use it whenever running a command, a script, or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
+    : payload.sandbox
     ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, Pillow, matplotlib and scipy load when imported. It cannot reach the user's computer, and has no internet beyond installing Python packages. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs.`
     : `You are working in a folder on the user's own computer ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no. Change or create only the files the request calls for.`;
   const systemGuidance = [fileGuidance, workspaceGuidance, skillSystemPrompt].filter(Boolean).join('\n\n');

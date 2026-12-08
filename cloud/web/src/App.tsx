@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { attachSandboxBridge } from './sandbox/bridge.js';
+import type { SandboxRuntime } from './sandbox/sandbox.js';
 import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox } from './sandbox/tab.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
@@ -450,7 +451,7 @@ export default function App() {
             } : config ? {
               devices: [], known: true, loading: false, selected: undefined, onSelect: () => {}, onOpen: () => {}, unavailable: true,
             } : undefined}
-            workspaceRun={workspace.enabled ? { view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName, sandboxFor: (runId: string) => ownedSandbox('python', { chat: chat.activeConversation, run: runId }, false) } : undefined}
+            workspaceRun={workspace.enabled ? { view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName, sandboxFor: (runId: string, runtime: SandboxRuntime) => ownedSandbox(runtime, { chat: chat.activeConversation, run: runId }, false) } : undefined}
             skills={skills}
             skillId={skillId}
             onSkillChange={setSkillId}

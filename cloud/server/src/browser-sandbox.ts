@@ -22,10 +22,12 @@ import { randomUUID } from 'node:crypto';
 import { openRemoteWorkspace, type WorkspaceSocket } from '#cascade-ai';
 import type { RunWorkspace } from './workspace-relay.js';
 
-export type SandboxRuntime = 'python';
+export type SandboxRuntime = 'python' | 'linux';
 
 /** The first start downloads Pyodide (~10 MB, then cached by the browser). */
 const READY_TIMEOUT_MS = 180_000;
+/** A Linux VM downloads ~24 MB and boots a kernel first (LINUX_BOOT_LIMIT_MS in the web app is 300 s). */
+const LINUX_READY_TIMEOUT_MS = 330_000;
 /** As long as the tab lets one call run (CALL_LIMIT_MS in the web app), and a little more. */
 const CALL_TIMEOUT_MS = 330_000;
 const OPEN = 1;
@@ -95,9 +97,11 @@ export async function openSandboxForRun(
   const key = `sb:${randomUUID()}`;
   const socket = sandboxSocket(transport, key);
   const opening = openRemoteWorkspace(socket, {
-    readyTimeoutMs: opts.readyTimeoutMs ?? READY_TIMEOUT_MS,
+    readyTimeoutMs: opts.readyTimeoutMs ?? (runtime === 'linux' ? LINUX_READY_TIMEOUT_MS : READY_TIMEOUT_MS),
     callTimeoutMs: opts.callTimeoutMs ?? CALL_TIMEOUT_MS,
-    where: "Runs in a sandbox in the user's browser tab: Python and a small shell, on files kept there.",
+    where: runtime === 'linux'
+      ? "Runs in a Linux virtual machine in the user's browser tab, on files kept there."
+      : "Runs in a sandbox in the user's browser tab: Python and a small shell, on files kept there.",
     // The user's own tab, which can reach nothing of theirs: no question before each command.
     approved: true,
   });

@@ -434,6 +434,8 @@ Choose **Python sandbox (this browser)** under **Environment** in the web app, a
 - **Limits.** The first use downloads Python (about 13 MB, then cached). A call that runs past five minutes is stopped and the sandbox restarts empty.
 - **Self-hosters:** on by default; `BROWSER_SANDBOX=off` turns it off. Nothing runs on the server.
 
+**Linux VM (this browser).** Next to it, the Environment menu offers a small Alpine Linux in a virtual machine in your tab (v86, in WebAssembly): real bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3, with no network. It needs about 600 MB of memory (devices reporting under 4 GB see it but can't choose it); the first start downloads about 24 MB and boots in around half a minute. The image is built from `vm/` in CI and pinned by hash in `cloud/web/vm-image.json`; the web build downloads it (`CASCADE_VM_IMAGE_DIR` for an offline build, `CASCADE_VM_IMAGE=off` to leave it out).
+
 More: [Docs: Python sandbox](https://cascadeai.in/docs/python-sandbox)
 
 ### Browser relay: your own Chrome

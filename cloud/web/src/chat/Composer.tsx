@@ -10,6 +10,7 @@ import { fetchMcpServers, setMcpServerEnabled, uploadImage, uploadDocument, uplo
 import type { Skill } from '../lib/types.js';
 import { THINKING_LEVELS, type ThinkingLevel } from '../lib/prefs.js';
 import { CLOUD_ENV, NO_DEVICES_HINT, chosenDeviceName, pickerOptions, type WorkspaceDevice } from '../lib/workspaceRun.js';
+import { linuxVmImage } from '../sandbox/tab.js';
 import type { ChatAttachment, ForceTier, RoutingMode, SendInput } from './useChatSession.js';
 
 const ALLOWED = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -301,7 +302,13 @@ export default function Composer({
       ];
     }
     if (key === 'env' && workspace) {
-      const opts = pickerOptions(workspace.devices, workspace.selected, { sandbox: workspace.sandbox === true });
+      const deviceMemoryGB = (navigator as { deviceMemory?: number }).deviceMemory;
+      const opts = pickerOptions(workspace.devices, workspace.selected, {
+        sandbox: workspace.sandbox === true,
+        // The Linux VM ships only in builds that downloaded its image (vite.config.ts).
+        linux: linuxVmImage() !== null,
+        ...(typeof deviceMemoryGB === 'number' ? { deviceMemoryGB } : {}),
+      });
       const items: MenuItem[] = [{ kind: 'label', label: 'Where this chat works' }];
       for (const o of opts) {
         const isCloud = o.value === CLOUD_ENV;

@@ -1,0 +1,11 @@
+{
+  "$comment": "The Linux VM sandbox image (vm/ in the repository, built by .github/workflows/vm-image.yml). vite.config.ts downloads these files from the release and checks each hash.",
+  "tag": "vm-image-6a4a7068b725",
+  "url": "https://github.com/Varun-SV/Cascade-AI/releases/download/vm-image-6a4a7068b725/",
+  "files": {
+    "bzImage": "dc39c1eb32b36bd8d8bd017f17d5fc18547a570e0db88a7fc479fe44480b95f9",
+    "initramfs.cpio.gz": "98203476e02291766b4c76f70e5dcb08a7968f1586880298ec3dfd9871cfe1db",
+    "seabios.bin": "73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98",
+    "vgabios.bin": "a4bc0d80cc3ca028c73dafa8fee396b8d054ce87ebd8abfbd31b06b437607880"
+  }
+}

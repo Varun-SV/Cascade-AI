@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CLI_OFFLINE_HINT, CLOUD_ENV, OFFLINE_HINT, SANDBOX_PYTHON, applyWorkspaceEvent, changedSinceReadFiles, chosenDeviceName, clearWaiting, collectChangedFiles, editDiff, environmentForRun, parseWorkspaceEvent, pickerOptions, type WorkspaceEvent, type WorkspaceRunView, workspaceDeviceForRun } from './workspaceRun.js';
+import { CLI_OFFLINE_HINT, CLOUD_ENV, OFFLINE_HINT, LINUX_LABEL, SANDBOX_LINUX, SANDBOX_PYTHON, applyWorkspaceEvent, changedSinceReadFiles, chosenDeviceName, clearWaiting, collectChangedFiles, editDiff, environmentForRun, parseWorkspaceEvent, pickerOptions, type WorkspaceEvent, type WorkspaceRunView, workspaceDeviceForRun } from './workspaceRun.js';
 
 const devices = [{ id: 'd1', name: 'Work PC', online: true }, { id: 'd2', name: 'Home PC', online: false }];
 
@@ -161,5 +161,27 @@ describe('the sandbox in this browser, as an environment', () => {
     expect(environmentForRun(undefined)).toEqual({});
     expect(workspaceDeviceForRun(SANDBOX_PYTHON)).toBeUndefined();
     expect(chosenDeviceName([], SANDBOX_PYTHON)).toBe('Python sandbox');
+  });
+});
+
+describe('the Linux VM choice', () => {
+  it('is offered after the Python sandbox when this build has the VM, and maps to sandbox: linux', () => {
+    const rows = pickerOptions([], undefined, { sandbox: true, linux: true });
+    expect(rows.map((r) => r.value)).toEqual([CLOUD_ENV, SANDBOX_PYTHON, SANDBOX_LINUX]);
+    expect(rows[2]).toMatchObject({ label: LINUX_LABEL, disabled: false });
+    expect(rows[2]!.sub).toMatch(/600 MB of memory/);
+    expect(environmentForRun(SANDBOX_LINUX)).toEqual({ sandbox: 'linux' });
+    expect(chosenDeviceName([], SANDBOX_LINUX)).toBe('Linux VM');
+  });
+  it('is not offered without the VM in the build, nor without the sandbox', () => {
+    expect(pickerOptions([], undefined, { sandbox: true, linux: false }).map((r) => r.value)).not.toContain(SANDBOX_LINUX);
+    expect(pickerOptions([], undefined, { sandbox: false, linux: true }).map((r) => r.value)).not.toContain(SANDBOX_LINUX);
+  });
+  it('is shown but not choosable on a device that reports too little memory, unless already chosen', () => {
+    const row = pickerOptions([], undefined, { sandbox: true, linux: true, deviceMemoryGB: 2 }).find((r) => r.value === SANDBOX_LINUX)!;
+    expect(row.disabled).toBe(true);
+    expect(row.sub).toMatch(/at least 4 GB/);
+    expect(pickerOptions([], SANDBOX_LINUX, { sandbox: true, linux: true, deviceMemoryGB: 2 }).find((r) => r.value === SANDBOX_LINUX)!.disabled).toBe(false);
+    expect(pickerOptions([], undefined, { sandbox: true, linux: true, deviceMemoryGB: 8 }).find((r) => r.value === SANDBOX_LINUX)!.disabled).toBe(false);
   });
 });
