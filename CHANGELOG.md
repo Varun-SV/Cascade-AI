@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## 1.0.1 - 2026-12-08
 
 ### Fixed
+- **The macOS app is back in the release.** 1.0.0 shipped for Windows and Linux only: the macOS build stopped at the step that adds the other Mac architecture's image library, because sharp 0.35 no longer lets `require()` read its `package.json`. The step now reads the file from disk, and fails with a clear message if sharp stops listing that package.
 - **No five-minute wait on an error that will not clear.** When the provider ran out of credit partway through a run, the section escalated and the run asked whether to retry, skip or stop, then sat "working" for five minutes until the question timed out, and failed with the same error. A retry cannot fix no credit left or a refused key, so the run no longer asks: it keeps the work done so far, says the error will not clear on its own, and ends at once. Rate limits and missing models are still asked about, since a retry can get past those.
 
 ## 1.0.0 - 2026-12-08
