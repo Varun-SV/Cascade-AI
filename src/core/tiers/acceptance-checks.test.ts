@@ -173,6 +173,25 @@ describe('acceptanceStatus', () => {
     expect(acceptanceStatus([step('api', [{ command: CHECKS.command, ok: true }])], CHECKS)).toBe('not run');
   });
 
+  it('is not run when the command only appears as text, is piped, or has more around it', () => {
+    for (const command of [
+      `echo "${CHECKS.command}"`,
+      `printf '%s\\n' '${CHECKS.command}'`,
+      `${CHECKS.command} | tail -3`,
+      `${CHECKS.command} || true`,
+      `${CHECKS.command}; echo done`,
+      `cd . && ls && ${CHECKS.command}x`,
+      `cd $(mktemp -d) && ${CHECKS.command}`,
+    ]) {
+      expect(acceptanceStatus([step('acceptance-checks', [{ command, ok: true }])], CHECKS), command).toBe('not run');
+    }
+  });
+
+  it('counts the command run exactly, or after cd steps only', () => {
+    expect(acceptanceStatus([step('acceptance-checks', [{ command: `  ${CHECKS.command}  `, ok: true }])], CHECKS)).toBe('passed');
+    expect(acceptanceStatus([step('acceptance-checks', [{ command: `cd /work/app && cd . && ${CHECKS.command}`, ok: false }])], CHECKS)).toBe('failed');
+  });
+
   it('reads the latest run step: a fix pass\'s', () => {
     const results = [step('acceptance-checks', [{ command: CHECKS.command, ok: false }]), step('acceptance-checks-fix-1', [{ command: CHECKS.command, ok: true }])];
     expect(acceptanceStatus(results, CHECKS)).toBe('passed');

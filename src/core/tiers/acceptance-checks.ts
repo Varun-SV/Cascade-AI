@@ -139,23 +139,37 @@ If a test fails, fix the code it tests (never the test) and run them again, unti
 /** Whether the acceptance tests ran, by what the tool reported, not what a model said. */
 export type AcceptanceStatus = 'passed' | 'failed' | 'not run';
 
-/** Whitespace-insensitive form of a command, to find its run inside a longer one (`cd x && <command>`). */
+/** Whitespace-insensitive form of a command. */
 function squashCommand(command: string): string {
   return command.replace(/\s+/g, ' ').trim();
 }
 
 /**
+ * Whether a recorded command IS a run of the test command: exactly it, or it
+ * after nothing but `cd <dir> &&` steps. A command that only mentions it
+ * (`echo "<command>"`), pipes it into something else (whose exit status the
+ * shell reports instead), or adds anything around it is not counted: a success
+ * there says nothing about the tests.
+ */
+function isDesignatedRun(recorded: string, wanted: string): boolean {
+  const parts = squashCommand(recorded).split(' && ');
+  if (parts.at(-1) !== wanted) return false;
+  return parts.slice(0, -1).every((p) => /^cd [^;&|<>`$()'"\\]+$/.test(p));
+}
+
+/**
  * The acceptance tests' status, from the shell commands the latest run step's
  * workers actually ran (T3Result.commandRuns, recorded from each command's
- * exit status): passed when the last run of the test command succeeded,
- * failed when it did not, not run when the step never ran it (skipped for the
- * budget, failed before it, or ended without running it).
+ * exit status): passed when the last designated run of the test command
+ * succeeded, failed when it did not, not run when the step never ran it
+ * (skipped for the budget, failed before it, ended without running it, or ran
+ * it only in a form whose exit status is not the tests', see isDesignatedRun).
  */
 export function acceptanceStatus(results: readonly T2Result[], checks: AcceptanceChecks): AcceptanceStatus {
   const step = [...results].reverse().find((r) => r.sectionId.startsWith(ACCEPTANCE_SECTION_ID));
   if (!step) return 'not run';
   const wanted = squashCommand(checks.command);
-  const runs = step.t3Results.flatMap((r) => r.commandRuns ?? []).filter((run) => squashCommand(run.command).includes(wanted));
+  const runs = step.t3Results.flatMap((r) => r.commandRuns ?? []).filter((run) => isDesignatedRun(run.command, wanted));
   const last = runs.at(-1);
   return !last ? 'not run' : last.ok ? 'passed' : 'failed';
 }
