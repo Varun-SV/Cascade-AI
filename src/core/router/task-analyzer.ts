@@ -463,6 +463,26 @@ export class TaskAnalyzer {
   }
 
   /**
+   * The tier's candidates for this prompt, best first by what the evidence
+   * says (the posterior mean, no sampling), with tool-less models dropped when
+   * tools are needed and any are tool-capable. For choices that must not
+   * gamble, such as which model reviews a plan; records no selection.
+   */
+  async rankByBelief(prompt: string, tier: TierRole, selector: ModelSelector, opts?: SelectOptions): Promise<ModelInfo[]> {
+    const profile = await this.analyze(prompt);
+    let candidates = selector.getCandidatesForTier(tier);
+    if (opts?.requiresToolUse) {
+      const toolCapable = candidates.filter((m) => m.supportsToolUse !== false);
+      if (toolCapable.length > 0) candidates = toolCapable;
+    }
+    const agentic = agenticWeightFor(tier, opts);
+    return candidates
+      .map((m) => ({ m, score: this.scoreModel(m, profile, 'mean', agentic) }))
+      .sort((a, b) => b.score - a.score)
+      .map(({ m }) => m);
+  }
+
+  /**
    * Mark a selected model as having actually been sent a request on this tier.
    *
    * Called at the provider-call boundary, which is the only place that knows a

@@ -522,6 +522,13 @@ export const CascadeConfigSchema = z.object({
    */
   maxReplanPasses: z.number().int().min(0).max(10).default(2),
   /**
+   * Thorough (T1) runs under Cascade Auto plan in two steps: a cheaper model
+   * drafts the plan and the strongest one checks it, replying APPROVED when it
+   * is right or the corrected plan when it is not. Skipped when T1 is pinned
+   * or no candidate is at least four times cheaper.
+   */
+  planDraftReview: z.boolean().default(true),
+  /**
    * Reflection / self-critique. When enabled, after a worker's pass/fail self-test
    * succeeds it runs a goal-alignment critique and revises once if the output is
    * weak against the broader goal (not just the subtask spec). Off by default — it

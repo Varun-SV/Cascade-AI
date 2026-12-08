@@ -903,6 +903,8 @@ export interface CascadeConfig {
   autonomy?: 'manual' | 'auto';
   /** Max corrective re-plan passes before T1 returns the best partial. Default: 2. */
   maxReplanPasses?: number;
+  /** Thorough runs under Cascade Auto: a cheaper model drafts the plan, the strongest checks and corrects it. Default: true. */
+  planDraftReview?: boolean;
   /** Reflection / self-critique: goal-alignment critique + revise after self-test. Off by default. */
   reflection?: { enabled?: boolean; maxRounds?: number };
   /** Fast answer behaviour. `autoSimple`: pure small talk skips orchestration for a direct single-model reply. Default: true. */

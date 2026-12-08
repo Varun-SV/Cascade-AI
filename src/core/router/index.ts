@@ -42,7 +42,7 @@ import { DeadModelStore } from './dead-models.js';
 import { MODELS, OLLAMA_BASE_URL } from '../../constants.js';
 import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
-import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, workShare, type RunBudget } from './run-budget.js';
+import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
 import { hasProviderCredential } from '../../config/index.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
 import { withTimeout, withTimeoutAbort, withIdleTimeoutAbort, CallTimeoutError, anySignal, CascadeCancelledError } from '../../utils/retry.js';
@@ -63,6 +63,9 @@ import { noteRunStarted } from '../checkpoints-authorship.js';
  * Purely heuristic (deployment names are opaque) — size/cost keywords dominate,
  * with the version number as a mild secondary signal.
  */
+
+/** A plan's drafter costs at most this share of its reviewer's price a call (planningPair). */
+const PLAN_DRAFTER_MAX_COST_SHARE = 0.25;
 export function inferModelCapability(id: string): number {
   const s = (id || '').toLowerCase();
   let score = 0;
@@ -2207,6 +2210,33 @@ export class CascadeRouter extends EventEmitter {
         this.pendingExplorationNotes.set(explorationKey(tier, chosen.id, taskType), note);
       }
       return chosen ? { model: chosen, taskType } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The two models a Thorough run plans with: a cheaper one drafts the plan
+   * and the strongest one checks and corrects it (T1Administrator). The
+   * reviewer is the T1 candidate the evidence ranks first; the drafter is the
+   * best-ranked one costing at most a quarter as much a call. Null, meaning
+   * plan with one call as before, when T1 is pinned, Cascade Auto is off,
+   * `planDraftReview` is false, there is no such cheaper model, or the two
+   * calls would take more than a tenth of a capped run's work budget.
+   */
+  async planningPair(prompt: string): Promise<{ drafter: ModelInfo; reviewer: ModelInfo } | null> {
+    if (this.config?.planDraftReview === false || this.explicitTierModels.has('T1')) return null;
+    if (!this.config?.cascadeAuto || !this.taskAnalyzer || !prompt.trim()) return null;
+    try {
+      const ranked = await this.taskAnalyzer.rankByBelief(prompt, 'T1', this.selector);
+      const reviewer = ranked[0];
+      if (!reviewer) return null;
+      const reviewerUsd = plannedCallUsd(reviewer);
+      const drafter = reviewerUsd > 0 ? ranked.find((m) => m.id !== reviewer.id && plannedCallUsd(m) <= reviewerUsd * PLAN_DRAFTER_MAX_COST_SHARE) : undefined;
+      if (!drafter) return null;
+      const workUsd = this.runBudget().workRemainingUsd;
+      if (workUsd != null && reviewerUsd + plannedCallUsd(drafter) > workUsd * 0.1) return null;
+      return { drafter, reviewer };
     } catch {
       return null;
     }
