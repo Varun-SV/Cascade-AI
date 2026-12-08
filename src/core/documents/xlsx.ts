@@ -11,7 +11,8 @@
  *
  * The output is a standard SpreadsheetML package: strings as inline strings,
  * numbers as numbers, no styles, formulas, merged cells or charts. Excel,
- * LibreOffice, Numbers and Google Sheets open it.
+ * LibreOffice, Numbers and Google Sheets open it. Data past Excel's limits is
+ * refused with an error that says which (XlsxLimitError), never cut to fit.
  */
 import JSZip from 'jszip';
 
@@ -24,9 +25,22 @@ export interface XlsxSheet {
 
 /** Excel's own limits: a sheet name, rows and columns per sheet, and a cell's text. */
 const MAX_SHEET_NAME = 31;
-const MAX_ROWS = 1_048_576;
-const MAX_COLS = 16_384;
-const MAX_CELL_CHARS = 32_767;
+export const MAX_ROWS = 1_048_576;
+export const MAX_COLS = 16_384;
+export const MAX_CELL_CHARS = 32_767;
+
+/**
+ * Data that does not fit in a workbook: too many rows or columns, or a cell
+ * with more text than Excel holds. Thrown rather than cut to fit: an export
+ * presented as keeping the CSV must not drop part of it unseen. The message
+ * names the limit and where it was passed, for the person to see.
+ */
+export class XlsxLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'XlsxLimitError';
+  }
+}
 
 /** Column letters for a 0-based index: 0 → A, 25 → Z, 26 → AA. */
 export function columnName(index: number): string {
@@ -46,20 +60,31 @@ export function columnName(index: number): string {
  * taken out. Tab, newline and carriage return stay.
  */
 function xmlText(text: string): string {
-  return text
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
+  return withoutXmlInvalid(text)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
 
-/** A sheet name Excel takes: no : \ / ? * [ ], not empty, at most 31 characters, and unique. */
+/** The text without the characters XML 1.0 does not allow (tab, newline and carriage return stay). */
+function withoutXmlInvalid(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+
+/**
+ * A sheet name Excel takes: no : \ / ? * [ ], no characters XML forbids, not
+ * empty, at most 31 characters, and unique ignoring case. Cleaned first, so
+ * the empty-name fallback and the uniqueness check see the name as written:
+ * cleaned later, "A\u0001" and "A" both became "A", and a name of control
+ * characters only became an empty one.
+ */
 function sheetNames(sheets: readonly XlsxSheet[]): string[] {
   const used = new Set<string>();
   return sheets.map((s, i) => {
-    const base = (s.name.replace(/[:\\/?*[\]]/g, ' ').trim() || `Sheet${i + 1}`).slice(0, MAX_SHEET_NAME);
+    const cleaned = withoutXmlInvalid(s.name).replace(/[:\\/?*[\]\t\r\n]/g, ' ').trim();
+    const base = (cleaned || `Sheet${i + 1}`).slice(0, MAX_SHEET_NAME);
     let name = base;
     let n = 2;
     while (used.has(name.toLowerCase())) name = `${base.slice(0, MAX_SHEET_NAME - String(n).length - 1)} ${n++}`;
@@ -74,15 +99,33 @@ function cellXml(ref: string, value: XlsxCell): string {
     return Number.isFinite(value) ? `<c r="${ref}"><v>${value}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t>${xmlText(String(value))}</t></is></c>`;
   }
   if (value === '') return '';
-  const text = xmlText(value.slice(0, MAX_CELL_CHARS));
+  const text = xmlText(value);
   // xml:space keeps leading and trailing spaces, which Excel otherwise drops.
   return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`;
 }
 
+/** Refuses data a workbook cannot hold, naming the sheet and the limit (XlsxLimitError). */
+function checkLimits(sheet: string, rows: readonly XlsxCell[][]): void {
+  const n = (x: number) => x.toLocaleString('en-US');
+  if (rows.length > MAX_ROWS) {
+    throw new XlsxLimitError(`Sheet "${sheet}" has ${n(rows.length)} rows; an Excel sheet holds at most ${n(MAX_ROWS)}. Split the data, or export it as CSV.`);
+  }
+  rows.forEach((row, r) => {
+    if (row.length > MAX_COLS) {
+      throw new XlsxLimitError(`Row ${r + 1} of sheet "${sheet}" has ${n(row.length)} columns; an Excel sheet holds at most ${n(MAX_COLS)} (to column ${columnName(MAX_COLS - 1)}). Export it as CSV instead.`);
+    }
+    row.forEach((v, c) => {
+      if (typeof v === 'string' && v.length > MAX_CELL_CHARS) {
+        throw new XlsxLimitError(`Cell ${columnName(c)}${r + 1} of sheet "${sheet}" has ${n(v.length)} characters; an Excel cell holds at most ${n(MAX_CELL_CHARS)}. Shorten it, or export it as CSV.`);
+      }
+    });
+  });
+}
+
 function sheetXml(rows: readonly XlsxCell[][]): string {
   const body: string[] = [];
-  rows.slice(0, MAX_ROWS).forEach((row, r) => {
-    const cells = row.slice(0, MAX_COLS).map((v, c) => cellXml(`${columnName(c)}${r + 1}`, v)).join('');
+  rows.forEach((row, r) => {
+    const cells = row.map((v, c) => cellXml(`${columnName(c)}${r + 1}`, v)).join('');
     if (cells) body.push(`<row r="${r + 1}">${cells}</row>`);
   });
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -93,6 +136,7 @@ function sheetXml(rows: readonly XlsxCell[][]): string {
 export async function writeXlsx(sheets: readonly XlsxSheet[]): Promise<Uint8Array> {
   const list = sheets.length ? sheets : [{ name: 'Sheet1', rows: [] }];
   const names = sheetNames(list);
+  list.forEach((s, i) => checkLimits(names[i]!, s.rows));
   const zip = new JSZip();
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${list.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`);

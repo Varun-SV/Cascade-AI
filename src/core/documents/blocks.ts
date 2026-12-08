@@ -34,7 +34,7 @@ export function fileExt(name: string): string {
  * and embedded newlines/commas inside quotes. Delimiter is auto-detected from the
  * extension (tsv → tab) or inferred from the first line. Bounded for safety.
  */
-export function parseDelimited(text: string, name = ''): string[][] {
+export function parseDelimited(text: string, name = '', maxRows = 5000): string[][] {
   const delim = fileExt(name) === 'tsv' || (text.indexOf('\t') !== -1 && text.indexOf(',') === -1) ? '\t' : ',';
   const rows: string[][] = [];
   let row: string[] = [];
@@ -57,7 +57,10 @@ export function parseDelimited(text: string, name = ''): string[][] {
     } else {
       cell += ch;
     }
-    if (rows.length > 5000) break; // guard against a pathological file
+    // A guard against a pathological file for a preview or a table. The
+    // spreadsheet export passes a higher one and refuses past it, rather than
+    // drop rows unseen.
+    if (rows.length > maxRows) break;
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   return rows.filter((r) => r.length > 1 || (r[0] ?? '') !== '');

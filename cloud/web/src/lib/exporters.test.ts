@@ -39,6 +39,11 @@ describe('exporters — client-side binary generation', () => {
     expect(sourceHint('pptx')).toBe('from Markdown slides — real tables, animated');
   });
 
+  it('refuses an .xlsx past Excel\'s limits with a message saying which, rather than dropping data', async () => {
+    await expect(renderExport('xlsx', `name,notes\nAda,${'x'.repeat(32_768)}`, 'data.xlsx'))
+      .rejects.toThrow(/Cell B2 of sheet "Sheet1" has 32,768 characters; an Excel cell holds at most 32,767/);
+  });
+
   it('renders CSV source into a real .xlsx blob', async () => {
     const blob = await renderExport('xlsx', 'name,score\nAda,99\nGrace,97', 'data.xlsx');
     expect(blob.type).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

@@ -19,7 +19,7 @@
 //  Output is always a `Uint8Array`, so a caller can wrap it in a Blob or hand it
 //  to `fs.writeFile` without this module knowing which world it is in.
 
-import { type XlsxSheet, writeXlsx } from './xlsx.js';
+import { MAX_ROWS as XLSX_MAX_ROWS, type XlsxSheet, writeXlsx } from './xlsx.js';
 import {
   type Block,
   type ChartSpec,
@@ -101,7 +101,9 @@ async function loadImage(ref: ImageRef, load?: ImageByteLoader): Promise<LoadedI
 export async function renderXlsx(source: string, opts: RenderOptions = {}): Promise<Uint8Array> {
   const { charts, rest } = extractCharts(source);
   const name = opts.name ?? '';
-  const rows = parseDelimited(rest, name.toLowerCase().endsWith('.tsv') ? 'x.tsv' : 'x.csv');
+  // Every row, up to one past Excel's limit: the writer refuses more, where
+  // the parser's preview guard dropped rows past 5,000 unseen.
+  const rows = parseDelimited(rest, name.toLowerCase().endsWith('.tsv') ? 'x.tsv' : 'x.csv', XLSX_MAX_ROWS + 1);
   const sheets: XlsxSheet[] = [{ name: 'Sheet1', rows }];
 
   const used = new Set(['sheet1']);
