@@ -627,6 +627,12 @@ export interface T3ResultPayload {
   localOnly?: boolean;
   /** Sibling workers this T3 asked its T2 to spawn (T3→T2 reinforcement request). */
   reinforcements?: T2ToT3Assignment[];
+  /**
+   * Every shell command this worker ran, in order, and whether it succeeded
+   * by its exit status (not by anything a model said). Read by T1 to tell
+   * whether the acceptance tests passed (acceptance-checks.ts).
+   */
+  commandRuns?: Array<{ command: string; ok: boolean }>;
 }
 
 export interface T3Result extends T3ResultPayload { }

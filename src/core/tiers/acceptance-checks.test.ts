@@ -6,7 +6,8 @@ import { T1Administrator, type TaskPlan } from './t1-administrator.js';
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeConfig, GenerateResult, T1ToT2Assignment, T2Result } from '../../types.js';
-import { ACCEPTANCE_DIR, acceptanceChecksPrompt, parseAcceptanceChecks, withAcceptanceChecks } from './acceptance-checks.js';
+import { ACCEPTANCE_DIR, acceptanceChecksPrompt, acceptanceDirFor, acceptanceStatus, parseAcceptanceChecks, withAcceptanceChecks } from './acceptance-checks.js';
+import { T3Worker } from './t3-worker.js';
 
 const CHECKS = { path: `${ACCEPTANCE_DIR}/test_acceptance.py`, command: `python3 -m pytest -q ${ACCEPTANCE_DIR}/test_acceptance.py`, content: 'def test_future_date_refused():\n    assert True\n' };
 const section = (id: string, deps: string[] = []): T1ToT2Assignment => ({
@@ -74,21 +75,26 @@ const reply = (content: string): GenerateResult => ({ content, finishReason: 'st
 let dir = '';
 afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); dir = ''; });
 
-function admin(opts: { config?: Partial<CascadeConfig>; remote?: boolean; tools?: string[]; answer?: string }) {
+const RUN_DIR = acceptanceDirFor('task');
+const RUN_CHECKS = { ...CHECKS, path: `${RUN_DIR}/test_acceptance.py`, command: `python3 -m pytest -q ${RUN_DIR}/test_acceptance.py` };
+
+function admin(opts: { config?: Partial<CascadeConfig>; remote?: boolean; tools?: string[]; answer?: string; before?: (dir: string) => void }) {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-acceptance-'));
+  opts.before?.(dir);
   const prompts: string[] = [];
   const router = {
     isWrappingUp: () => false, getModelForTier: () => undefined,
     generate: vi.fn(async (_t: string, o: { messages: Array<{ content: unknown }> }) => {
       const p = String(o.messages[0]?.content ?? '');
       prompts.push(p);
-      return reply(p.startsWith('Before anyone builds this') ? (opts.answer ?? JSON.stringify(CHECKS)) : '[]');
+      return reply(p.startsWith('Before anyone builds this') ? (opts.answer ?? JSON.stringify(RUN_CHECKS)) : '[]');
     }),
   } as unknown as CascadeRouter;
   const registry = {
     getWorkspaceRoot: () => dir,
     getToolDefinitions: () => (opts.tools ?? ['file_read', 'file_write', 'shell']).map((name) => ({ name, description: name, inputSchema: { type: 'object' } })),
     getTool: (name: string) => (name === 'file_write' ? { remote: opts.remote === true } : undefined),
+    isProtected: () => false,
   } as unknown as ToolRegistry;
   const t1 = new T1Administrator(router, registry, (opts.config ?? {}) as CascadeConfig);
   const inner = t1 as unknown as T1Internals;
@@ -103,10 +109,34 @@ describe('a Thorough run that builds files', () => {
   it('writes the tests into the workspace and runs them as the last section', async () => {
     const { t1, inner } = admin({});
     await t1.execute('Build an expense tool', 'task');
-    expect(fs.readFileSync(path.join(dir, CHECKS.path), 'utf8')).toBe(CHECKS.content);
+    expect(fs.readFileSync(path.join(dir, RUN_CHECKS.path), 'utf8')).toBe(CHECKS.content);
     const dispatched = vi.mocked(inner.dispatchT2Managers).mock.calls[0]![0];
     expect(dispatched.map((s) => s.sectionId)).toEqual(['api', 'acceptance-checks']);
-    expect(dispatched[0]!.t3Subtasks[0]!.constraints.join(' ')).toContain(CHECKS.path);
+    expect(dispatched[0]!.t3Subtasks[0]!.constraints.join(' ')).toContain(RUN_CHECKS.path);
+  });
+
+  it('asks for the tests in this run\'s own folder, and refuses a path outside it', async () => {
+    const { t1, inner, prompts } = admin({ answer: JSON.stringify(CHECKS) });
+    await t1.execute('Build an expense tool', 'task');
+    expect(prompts.find((p) => p.startsWith('Before anyone builds this'))).toContain(`${RUN_DIR}/`);
+    expect(vi.mocked(inner.dispatchT2Managers).mock.calls[0]![0].map((s) => s.sectionId)).toEqual(['api']);
+  });
+
+  it('never writes over a file that is already there', async () => {
+    const { t1, inner } = admin({ before: (d) => { fs.mkdirSync(path.join(d, RUN_DIR), { recursive: true }); fs.writeFileSync(path.join(d, RUN_CHECKS.path), 'theirs'); } });
+    await t1.execute('Build an expense tool', 'task');
+    expect(fs.readFileSync(path.join(dir, RUN_CHECKS.path), 'utf8')).toBe('theirs');
+    expect(vi.mocked(inner.dispatchT2Managers).mock.calls[0]![0].map((s) => s.sectionId)).toEqual(['api']);
+  });
+
+  it('fails closed when the folder leads outside the workspace', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-outside-'));
+    try {
+      const { t1, inner } = admin({ before: (d) => { fs.mkdirSync(path.join(d, ACCEPTANCE_DIR), { recursive: true }); fs.symlinkSync(outside, path.join(d, RUN_DIR)); } });
+      await t1.execute('Build an expense tool', 'task');
+      expect(fs.readdirSync(outside)).toEqual([]);
+      expect(vi.mocked(inner.dispatchT2Managers).mock.calls[0]![0].map((s) => s.sectionId)).toEqual(['api']);
+    } finally { fs.rmSync(outside, { recursive: true, force: true }); }
   });
 
   it('goes on without tests when they are off, files are remote, nothing writes files, or the planner skips', async () => {
@@ -123,3 +153,69 @@ describe('a Thorough run that builds files', () => {
     }
   });
 });
+
+// ── whether they ran, by what the tool reported ─────────────────────────
+const step = (id: string, runs: Array<{ command: string; ok: boolean }> | undefined): T2Result => ({
+  sectionId: id, sectionTitle: id, status: 'COMPLETED', sectionSummary: 'All tests pass!', issues: [],
+  t3Results: [{ subtaskId: 'w', status: 'COMPLETED', output: 'All tests pass!', testResults: { checksRun: [], passed: [], failed: [] }, issues: [], peerSyncsUsed: [], correctionAttempts: 0, commandRuns: runs }],
+});
+
+describe('acceptanceStatus', () => {
+  it('is what the last run of the test command exited with', () => {
+    expect(acceptanceStatus([step('acceptance-checks', [{ command: CHECKS.command, ok: false }, { command: CHECKS.command, ok: true }])], CHECKS)).toBe('passed');
+    expect(acceptanceStatus([step('acceptance-checks', [{ command: CHECKS.command, ok: true }, { command: CHECKS.command, ok: false }])], CHECKS)).toBe('failed');
+    expect(acceptanceStatus([step('acceptance-checks', [{ command: `cd . &&   ${CHECKS.command}`, ok: true }])], CHECKS)).toBe('passed');
+  });
+
+  it('is not run when no worker ran it, whatever the summary says', () => {
+    expect(acceptanceStatus([step('acceptance-checks', undefined)], CHECKS)).toBe('not run');
+    expect(acceptanceStatus([step('acceptance-checks', [{ command: 'ls', ok: true }])], CHECKS)).toBe('not run');
+    expect(acceptanceStatus([step('api', [{ command: CHECKS.command, ok: true }])], CHECKS)).toBe('not run');
+  });
+
+  it('reads the latest run step: a fix pass\'s', () => {
+    const results = [step('acceptance-checks', [{ command: CHECKS.command, ok: false }]), step('acceptance-checks-fix-1', [{ command: CHECKS.command, ok: true }])];
+    expect(acceptanceStatus(results, CHECKS)).toBe('passed');
+  });
+});
+
+describe('the final review', () => {
+  it('is told the status the tool reported, never that the tests ran when nothing shows it', async () => {
+    const prompts: string[] = [];
+    const router = { generate: vi.fn(async (_t: string, o: { messages: Array<{ content: unknown }> }) => { prompts.push(String(o.messages[0]?.content ?? '')); return reply('APPROVED'); }) } as unknown as CascadeRouter;
+    const t1 = new T1Administrator(router, {} as ToolRegistry, {} as CascadeConfig);
+    const internals = t1 as unknown as { acceptance: typeof CHECKS; reviewT2Outputs: (p: string, plan: TaskPlan, r: T2Result[]) => Promise<unknown> };
+    internals.acceptance = CHECKS;
+    const plan = { complexity: 'Complex', reasoning: '', sections: [] } as unknown as TaskPlan;
+    await internals.reviewT2Outputs('goal', plan, [step('acceptance-checks', undefined)]);
+    await internals.reviewT2Outputs('goal', plan, [step('acceptance-checks', [{ command: CHECKS.command, ok: false }])]);
+    await internals.reviewT2Outputs('goal', plan, [step('acceptance-checks', [{ command: CHECKS.command, ok: true }])]);
+    expect(prompts[0]).toMatch(/were NOT RUN/);
+    expect(prompts[1]).toMatch(/FAILED on their last run/);
+    expect(prompts[2]).toMatch(/PASSED on their last run/);
+  });
+});
+
+describe('a worker\'s command runs', () => {
+  it('records each shell command and whether it exited successfully', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce('3 passed in 0.1s')
+      .mockResolvedValueOnce('Exit 1:\n1 failed')
+      .mockRejectedValueOnce(new Error('spawn failed'));
+    const registry = {
+      getToolDefinitions: () => [{ name: 'shell', description: 's', inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } }],
+      requiresApproval: () => false, isDangerous: () => false, hasTool: () => true, execute, getTool: () => undefined,
+    } as unknown as ToolRegistry;
+    const router = { getModelForTier: () => undefined } as unknown as CascadeRouter;
+    const w = new T3Worker(router, registry, 't2') as unknown as {
+      tools: unknown[]; executeTool: (tc: { id: string; name: string; input: Record<string, unknown> }) => Promise<string>;
+      buildResult: (...a: unknown[]) => { commandRuns?: Array<{ command: string; ok: boolean }> };
+    };
+    w.tools = registry.getToolDefinitions();
+    for (const command of ['pytest -q', 'pytest -q', 'pytest -q']) await w.executeTool({ id: command, name: 'shell', input: { command } }).catch(() => undefined);
+    expect(w.buildResult('COMPLETED', 'out', { checksRun: [], passed: [], failed: [] }, [], 0).commandRuns).toEqual([
+      { command: 'pytest -q', ok: true }, { command: 'pytest -q', ok: false }, { command: 'pytest -q', ok: false },
+    ]);
+  });
+});
+

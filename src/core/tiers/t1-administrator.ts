@@ -38,12 +38,25 @@ import { canProduceFiles, canProduceNonDiskDeliverables, hasFileWritingTool } fr
 import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
-import { acceptanceChecksPrompt, parseAcceptanceChecks, withAcceptanceChecks, type AcceptanceChecks } from './acceptance-checks.js';
+import { acceptanceChecksPrompt, acceptanceDirFor, acceptanceStatus, parseAcceptanceChecks, withAcceptanceChecks, type AcceptanceChecks } from './acceptance-checks.js';
+import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
+
+/**
+ * What the final review is told about the acceptance tests: their status as
+ * the tool reported it (acceptanceStatus), never a claim that they ran when
+ * nothing shows they did.
+ */
+function acceptanceReviewLine(checks: AcceptanceChecks, status: 'passed' | 'failed' | 'not run'): string {
+  const what = `This run's acceptance tests (${checks.path}, run with: ${checks.command})`;
+  if (status === 'passed') return `\n${what} PASSED on their last run: the strongest evidence the work is done.`;
+  if (status === 'failed') return `\n${what} FAILED on their last run. Every failing test is a gap, unless the section that ran them says a test contradicts the request.`;
+  return `\n${what} were NOT RUN. Treat the work as unverified: say so as a gap.`;
+}
 export function sharedKeywords(a: string[] = [], b: string[] = []): string[] {
   const setB = new Set(b.map((k) => k.toLowerCase().trim()).filter(Boolean));
   return [...new Set(a.map((k) => k.toLowerCase().trim()).filter(Boolean))].filter((k) => setB.has(k));
@@ -581,8 +594,7 @@ T2 Manager Summaries:
 ${sectionsText}
 
 Does the current state of the workspace and the outputs fully satisfy the user's request?
-A section marked as user-skipped above is accepted as-is by the user's own choice — treat it as satisfied, not as a gap.${this.acceptance ? `
-The section "Run the acceptance checks" ran this run's acceptance tests (${this.acceptance.path}). Every test it reports failing is a gap, unless it says the test contradicts the request; its tests all passing is the strongest evidence the work is done.` : ''}
+A section marked as user-skipped above is accepted as-is by the user's own choice — treat it as satisfied, not as a gap.${this.acceptance ? acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) : ''}
 
 ${REVIEW_FORMAT_INSTRUCTIONS}`;
 
@@ -616,19 +628,26 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     if (workUsd != null && plannedCallUsd(this.router.getModelForTier?.('T1')) > workUsd * 0.1) return null;
     this.sendStatusUpdate({ progressPct: 11, currentAction: 'Writing acceptance tests', status: 'IN_PROGRESS' });
     try {
+      const dir = acceptanceDirFor(this.taskId);
       const result = await this.generateTracked('T1', {
-        messages: [{ role: 'user', content: acceptanceChecksPrompt(goal, plan) }],
+        messages: [{ role: 'user', content: acceptanceChecksPrompt(goal, plan, dir) }],
         systemPrompt: this.systemPromptOverride + 'You write precise, minimal acceptance tests from a specification.',
         maxTokens: 8000,
         temperature: 0,
       });
-      const checks = parseAcceptanceChecks(result.content ?? '');
+      const checks = parseAcceptanceChecks(result.content ?? '', dir);
       if (!checks) return null;
+      // Written as a file tool writes: confined to the workspace with
+      // symlinks followed (resolveInWorkspace fails closed), never to a path
+      // the workspace protects, into this run's own folder, and never over a
+      // file that is already there ('wx').
       const root = this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd();
-      const abs = path.resolve(root, checks.path);
-      if (leavesBase(path.relative(root, abs))) return null;
+      const abs = resolveInWorkspace(root, checks.path);
+      if (this.toolRegistry.isProtected?.(abs)) return null;
       await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, checks.content);
+      // Again after the folder exists: confinement is checked where the file lands.
+      if (resolveInWorkspace(root, checks.path) !== abs) return null;
+      await fs.writeFile(abs, checks.content, { flag: 'wx' });
       this.log(`Acceptance tests written to ${checks.path}; run with: ${checks.command}`);
       return checks;
     } catch (err) {

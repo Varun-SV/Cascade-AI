@@ -509,6 +509,8 @@ export class T3Worker extends BaseTier {
   private store?: MemoryStore;
   private audit?: AuditLogger;
   private tools: ToolDefinition[] = [];
+  /** Shell commands this worker ran and whether each exited successfully (T3Result.commandRuns). */
+  private commandRuns: Array<{ command: string; ok: boolean }> = [];
   /** 0 = top-level worker (may request reinforcements); 1 = a spawned reinforcement (may not). */
   private reinforcementDepth = 0;
   /** Sibling-worker requests this worker made via request_workers (T3→T2). */
@@ -1702,6 +1704,7 @@ export class T3Worker extends BaseTier {
       // Judged now, not before the call: a read during it can make this subtask
       // local-only, and then what it got stays here.
       board?.observe(tc.name, tc.input, text, this.id, boardAt, { failed: /^Exit [1-9]\d*:/.test(text), publish: !this.localOnlyMatch });
+      if (tc.name === 'shell' && typeof tc.input['command'] === 'string') this.commandRuns.push({ command: tc.input['command'], ok: !/^Exit [1-9]\d*:/.test(text) });
       this.callsOpen = Math.max(0, this.callsOpen - 1);
       this.emit('tool:result', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), output: this.shareable(text, 'tool result'), durationMs });
       return rewriteNote ? `${text}${rewriteNote}` : text;
@@ -1710,6 +1713,7 @@ export class T3Worker extends BaseTier {
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });
+      if (tc.name === 'shell' && typeof tc.input['command'] === 'string') this.commandRuns.push({ command: tc.input['command'], ok: false });
       this.callsOpen = Math.max(0, this.callsOpen - 1);
       // The fallback below runs other tools in this one's place, which the board
       // sees no call for: held open until it is over (taken in the same tick as
@@ -2687,6 +2691,7 @@ Begin execution now.`;
       correctionAttempts,
       localOnly: this.localOnlyMatch || undefined,
       reinforcements: this.pendingReinforcements.length ? this.pendingReinforcements : undefined,
+      commandRuns: this.commandRuns.length ? [...this.commandRuns] : undefined,
     };
   }
 

@@ -17,7 +17,7 @@
  * The tests are the request's and the plan's, never a benchmark's: the
  * planner writes them for each request from what it says.
  */
-import type { T1ToT2Assignment } from '../../types.js';
+import type { T1ToT2Assignment, T2Result } from '../../types.js';
 
 /** Where the tests go, relative to the workspace: inside Cascade's own folder, readable by workers. */
 export const ACCEPTANCE_DIR = '.cascade/acceptance';
@@ -35,8 +35,14 @@ export interface AcceptanceChecks {
   content: string;
 }
 
-/** The prompt that asks for the tests. */
-export function acceptanceChecksPrompt(goal: string, plan: { sections: readonly T1ToT2Assignment[] }): string {
+/** This run's own folder for its tests, under ACCEPTANCE_DIR: a run never writes into another's. */
+export function acceptanceDirFor(taskId: string): string {
+  const id = taskId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'run';
+  return `${ACCEPTANCE_DIR}/${id}`;
+}
+
+/** The prompt that asks for the tests, to be written under `dir` (acceptanceDirFor). */
+export function acceptanceChecksPrompt(goal: string, plan: { sections: readonly T1ToT2Assignment[] }, dir: string = ACCEPTANCE_DIR): string {
   const planned = plan.sections.map((s) => {
     const files = s.t3Subtasks.flatMap((t) => t.files ?? []);
     const checks = s.t3Subtasks.flatMap((t) => t.acceptance ?? []);
@@ -56,16 +62,16 @@ Rules:
 - Test only what the request, its unstated requirements or the plan say. Invent no names: where the request leaves a name open, use the plan's.
 - Small tests, each named for the one requirement it checks. At most 25.
 - Use the language and the usual test runner of what is being built (for Python, pytest; for JavaScript or TypeScript, node:test), and only the standard library besides the code under test.
-- Put the file under ${ACCEPTANCE_DIR}/ and give the one command that runs it from the workspace root (for pytest: python3 -m pytest -q ${ACCEPTANCE_DIR}/test_acceptance.py).
+- Put the file under ${dir}/ and give the one command that runs it from the workspace root (for pytest: python3 -m pytest -q ${dir}/test_acceptance.py).
 - If nothing is being built that a test can run (a question, writing, research, a design, a document), skip.
 
 Reply with only JSON, one of:
 {"skip": true}
-{"path": "${ACCEPTANCE_DIR}/<file>", "command": "<one command>", "content": "<the whole test file>"}`;
+{"path": "${dir}/<file>", "command": "<one command>", "content": "<the whole test file>"}`;
 }
 
-/** The tests from the reply, or null: skipped, unreadable, or outside the rules (path, size, one command). */
-export function parseAcceptanceChecks(reply: string): AcceptanceChecks | null {
+/** The tests from the reply, or null: skipped, unreadable, or outside the rules (path under `dir`, size, one command). */
+export function parseAcceptanceChecks(reply: string, dir: string = ACCEPTANCE_DIR): AcceptanceChecks | null {
   const start = reply.indexOf('{');
   const end = reply.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
@@ -80,7 +86,7 @@ export function parseAcceptanceChecks(reply: string): AcceptanceChecks | null {
   if (typeof o.path !== 'string' || typeof o.command !== 'string' || typeof o.content !== 'string') return null;
   const file = o.path.trim().replace(/\\/g, '/').replace(/^\.\//, '');
   const command = o.command.trim();
-  if (!file.startsWith(`${ACCEPTANCE_DIR}/`) || file.split('/').includes('..') || file.length > 200) return null;
+  if (!file.startsWith(`${dir}/`) || file.split('/').includes('..') || file.length > 200) return null;
   if (!command || command.length > MAX_COMMAND_CHARS || /[\r\n]/.test(command)) return null;
   if (!o.content.trim() || o.content.length > MAX_TEST_CHARS) return null;
   return { path: file, command, content: o.content };
@@ -125,4 +131,28 @@ If a test fails, fix the code it tests (never the test) and run them again, unti
     }],
   };
   return { ...plan, sections: [...sections, run] };
+}
+
+/** Whether the acceptance tests ran, by what the tool reported, not what a model said. */
+export type AcceptanceStatus = 'passed' | 'failed' | 'not run';
+
+/** Whitespace-insensitive form of a command, to find its run inside a longer one (`cd x && <command>`). */
+function squashCommand(command: string): string {
+  return command.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The acceptance tests' status, from the shell commands the latest run step's
+ * workers actually ran (T3Result.commandRuns, recorded from each command's
+ * exit status): passed when the last run of the test command succeeded,
+ * failed when it did not, not run when the step never ran it (skipped for the
+ * budget, failed before it, or ended without running it).
+ */
+export function acceptanceStatus(results: readonly T2Result[], checks: AcceptanceChecks): AcceptanceStatus {
+  const step = [...results].reverse().find((r) => r.sectionId.startsWith(ACCEPTANCE_SECTION_ID));
+  if (!step) return 'not run';
+  const wanted = squashCommand(checks.command);
+  const runs = step.t3Results.flatMap((r) => r.commandRuns ?? []).filter((run) => squashCommand(run.command).includes(wanted));
+  const last = runs.at(-1);
+  return !last ? 'not run' : last.ok ? 'passed' : 'failed';
 }
