@@ -85,8 +85,12 @@ describe('a Thorough run', () => {
     const planned = vi.mocked(inner.decomposeTask).mock.calls[0]![0];
     expect(planned.startsWith(GOAL)).toBe(true);
     expect(planned).toContain('- An expense dated in the future is refused');
-    // Workers see the request through originalRequest (original-request.ts); the requirements go with it.
-    expect(inner.originalRequest).toContain('- Nobody approves their own expense');
+    // Managers and workers get the request alone as originalRequest, and the
+    // requirements beside it, so they never take from the request's limit.
+    expect(inner.originalRequest).toBe(GOAL);
+    const sent = (t1 as unknown as { withRequestContext: (s: T1ToT2Assignment) => T1ToT2Assignment }).withRequestContext(section);
+    expect(sent.originalRequest).toBe(GOAL);
+    expect(sent.impliedRequirements).toEqual(['An expense dated in the future is refused', 'Nobody approves their own expense']);
     expect(vi.mocked(inner.reviewT2Outputs).mock.calls[0]![0]).toContain('- An expense dated in the future is refused');
     expect(t1.getImpliedRequirements()).toEqual(['An expense dated in the future is refused', 'Nobody approves their own expense']);
   });

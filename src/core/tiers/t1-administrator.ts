@@ -322,10 +322,15 @@ export class T1Administrator extends BaseTier {
     // all work from them.
     this.throwIfCancelled();
     this.impliedRequirements = await this.deriveImpliedRequirements(enrichedPrompt);
-    enrichedPrompt = withImpliedRequirements(enrichedPrompt, this.impliedRequirements);
 
-    // Whole: the prompt builders cut it once, after checking for repeats.
+    // Whole, and the user's alone: the prompt builders cut it once, after
+    // checking for repeats. The planner's requirements travel beside it
+    // (impliedRequirements on each assignment), so they never take from the
+    // request's own length limit.
     this.originalRequest = enrichedPrompt;
+    // T1's own prompts (the plan, the plan review, the final review, a fix
+    // plan) are not cut, so they read the request with the requirements after it.
+    enrichedPrompt = withImpliedRequirements(enrichedPrompt, this.impliedRequirements);
 
     // ── Cancellation checkpoint: after image analysis, before planning ──
     this.throwIfCancelled();
@@ -518,6 +523,15 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     this.sendStatusUpdate({ progressPct: 100, currentAction: 'Task complete', status: 'IN_PROGRESS', output });
 
     return { output, t2Results: allT2Results, taskId: this.taskId, complexity: plan.complexity };
+  }
+
+  /** A section with the user's request and the planner's requirements, unless it carries its own. */
+  private withRequestContext(section: T1ToT2Assignment): T1ToT2Assignment {
+    return {
+      ...section,
+      ...(this.originalRequest ? { originalRequest: section.originalRequest ?? this.originalRequest } : {}),
+      ...(this.impliedRequirements.length ? { impliedRequirements: section.impliedRequirements ?? this.impliedRequirements } : {}),
+    };
   }
 
   /** The unstated requirements the last run added before planning, for a summary of what was checked. */
@@ -1183,7 +1197,7 @@ ${quotedFieldRules(spec)}
 
           try {
             const result = await manager.execute(
-              this.originalRequest ? { ...section, originalRequest: section.originalRequest ?? this.originalRequest } : section,
+              this.withRequestContext(section),
               taskId,
               this.signal,
             );

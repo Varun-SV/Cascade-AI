@@ -518,6 +518,11 @@ export interface T1ToT2Assignment {
    * left out still reach it.
    */
   originalRequest?: string;
+  /**
+   * The planner's unstated requirements (core/tiers/implied-requirements.ts),
+   * shown after the request in a block of their own, below it.
+   */
+  impliedRequirements?: string[];
 }
 
 export interface T3SubtaskSpec {
@@ -560,6 +565,11 @@ export interface T2ToT3Assignment {
    * left out still reach it.
    */
   originalRequest?: string;
+  /**
+   * The planner's unstated requirements (core/tiers/implied-requirements.ts),
+   * shown after the request in a block of their own, below it.
+   */
+  impliedRequirements?: string[];
 }
 
 export interface StatusUpdate {
