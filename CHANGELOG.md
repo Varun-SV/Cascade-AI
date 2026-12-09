@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The sidebar fits a phone.** It opens as a drawer over a darker page (85% of the width, up to 330px) with a close button, a full-width New chat button, a search box that is always there, and Files and Skills side by side. Swipe a chat left for Rename and Delete, or press and hold it for the same choices in a sheet, instead of a delete icon on every row. Tapping your name opens an account sheet with today's runs and savings in plain words, then Memory and Import, Connectors, API keys and Settings, and More; token counts and the tier mix stay on Spend & savings.
 - **Chats are grouped by day** (Today, Yesterday, Previous 7 days, Earlier) in the sidebar on every screen size, where they were one Recents list.
 
+### Fixed
+- **Chat titles read like titles.** Some chats were titled with the on-device titler's preamble ("Sure, here's a specific title that…"), which kept its first line as the title. It now takes the title from after the preamble (quoted, after a colon, or on the next line), and keeps the chat's current title when there is none. A new chat also starts with a better default: the request without its greeting and "can you create me a" ("Pdf file, consisting of short stories for children" rather than "Hi, can you create me a pdf file, consisting…").
+
 ## 1.3.0 - 2026-12-09
 
 ### Changed

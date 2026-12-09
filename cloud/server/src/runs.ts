@@ -31,6 +31,7 @@ import { z, type ZodError } from 'zod';
 import type { CloudEnv } from './env.js';
 import { resolveRunMcpServers } from './mcp-oauth.js';
 import type { CloudAttachment, CloudStore } from './db.js';
+import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { getSkill } from './skills.js';
 import { tenantScratchDir, tenantStateDir } from './paths.js';
@@ -1751,7 +1752,7 @@ export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): P
  */
 function seedConversation(store: CloudStore, userId: string, payload: ChatRunPayload) {
   const history = payload.seedHistory;
-  if (!history?.length) return store.createConversation(userId, payload.prompt.slice(0, 80));
+  if (!history?.length) return store.createConversation(userId, defaultChatTitle(payload.prompt));
   // The first turn names the thread better than the latest one does.
   const title = history[0]!.content.slice(0, 80);
   const seeded = store.importConversation(userId, title, null, history);
