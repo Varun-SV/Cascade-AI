@@ -5,7 +5,9 @@ import {
   ArrowUp, Paperclip, X, Loader2, Globe, Square, Zap, FileText, MonitorPlay, Plus, SlidersHorizontal,
   ChevronDown, Sparkles, Settings2, Plug, Brain, Laptop,
 } from 'lucide-react';
-import Menu, { type MenuItem } from '../components/Menu.js';
+import Menu, { MenuRows, type MenuItem } from '../components/Menu.js';
+import Sheet from '../components/Sheet.js';
+import { useMediaQuery } from '../lib/useMediaQuery.js';
 import { fetchMcpServers, setMcpServerEnabled, uploadImage, uploadDocument, uploadUrl, type McpServer } from '../lib/api.js';
 import type { Skill } from '../lib/types.js';
 import { THINKING_LEVELS, type ThinkingLevel } from '../lib/prefs.js';
@@ -168,6 +170,9 @@ export default function Composer({
   useEffect(() => { if (workspaceChosen) setFastNext(false); }, [workspaceChosen]);
   const chooseThinking = (level: ThinkingLevel) => onThinkingChange?.(level);
   const [menu, setMenu] = useState<{ key: MenuKey; anchor: HTMLElement } | null>(null);
+  // A phone: one row (attach, an options chip, send), and the options in a bottom sheet.
+  const compact = useMediaQuery('(max-width: 639px)');
+  const [sheet, setSheet] = useState(false);
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -189,15 +194,15 @@ export default function Composer({
   // A run takes its options when it starts, so they are locked until it ends:
   // a switch flipped mid-run would describe a run that never had it.
   useEffect(() => {
-    if (busy) setMenu(null);
+    if (busy) { setMenu(null); setSheet(false); }
   }, [busy]);
 
   // The tools menu lists your connectors; read them when it opens so a change
   // made in the Connectors window shows up here.
   useEffect(() => {
-    if (menu?.key !== 'tools') return;
+    if (menu?.key !== 'tools' && !sheet) return;
     fetchMcpServers().then((r) => setServers(r.servers)).catch(() => setServers([]));
-  }, [menu?.key]);
+  }, [menu?.key, sheet]);
 
   async function addFiles(files: FileList | File[]) {
     const usable = Array.from(files).filter((f) => isImage(f) || isDocument(f));
@@ -407,6 +412,57 @@ export default function Composer({
   const routeLabel = ROUTING_MODES.find((m) => m.value === routingMode)?.label ?? 'Auto';
   const canSend = hasProviders && !busy && !uploading && input.trim().length > 0;
 
+  // The phone's options chip names what is set, in place of the desktop's row of chips.
+  const summary = [
+    ...(workspace ? [envName ?? 'Cloud'] : []),
+    ...(webSearch ? ['Web'] : []),
+    ...(browserMode ? ['Browser'] : []),
+    ...(fastNext ? ['Fast'] : []),
+    ...(thinkingShown !== 'auto' ? [`Thinking ${THINKING_OPTIONS[thinkingShown].label}`] : []),
+    ...(skillId && skillId !== 'general' && skillName ? [skillName] : []),
+    routeLabel + (forceTier !== 'auto' ? ` ${DEPTHS.find((d) => d.value === forceTier)?.label ?? ''}`.trimEnd() : ''),
+  ];
+  // Every desktop menu, in one sheet: where it works, tools, routing and depth, thinking, skill.
+  function sheetItems(): MenuItem[] {
+    const skillRows = itemsFor('plus').filter((it) => !(it.kind === 'action' && it.label === 'Attach files'));
+    while (skillRows[0]?.kind === 'separator') skillRows.shift();
+    const groups: MenuItem[][] = [
+      ...(workspace ? [itemsFor('env')] : []),
+      [{ kind: 'label', label: 'Tools' }, ...itemsFor('tools')],
+      itemsFor('mode'),
+      itemsFor('thinking'),
+      skillRows,
+    ];
+    return groups.flatMap((g, i) => (i === 0 ? g : [{ kind: 'separator' } as MenuItem, ...g]));
+  }
+  const openSheet = () => { workspace?.onOpen(); setSheet(true); };
+
+  const sendOrStop = busy ? (
+    <button
+      type="button" aria-label="Stop" title="Stop this run" onClick={onStop} data-composer-action=""
+      className={compact
+        ? 'ml-auto inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-elev/10 text-ink-50 ring-[1.5px] ring-inset ring-elev/35'
+        : 'inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-ink-50 text-paper'}
+    >
+      <Square size={14} fill="currentColor" />
+    </button>
+  ) : (
+    <button
+      type="button"
+      aria-label="Send"
+      data-composer-action=""
+      onClick={submit}
+      disabled={!canSend}
+      className={clsx(
+        'inline-flex shrink-0 items-center justify-center transition-colors',
+        compact ? 'ml-auto h-[38px] w-[38px] rounded-full' : 'h-[34px] w-[34px] rounded-[10px]',
+        canSend ? 'bg-accent-500 text-white hover:bg-accent-600' : 'cursor-not-allowed bg-sunk text-ink-500',
+      )}
+    >
+      <ArrowUp size={compact ? 18 : 16} />
+    </button>
+  );
+
   return (
     <div
       className={clsx(
@@ -466,100 +522,112 @@ export default function Composer({
         rows={1}
       />
 
-      <div className="flex flex-wrap items-center gap-1">
-        <button type="button" aria-label="Attach and skills" aria-haspopup="menu" aria-expanded={menu?.key === 'plus'} onClick={openMenu('plus')} disabled={busy} className="cz-ib">
-          {uploading ? <Loader2 size={17} className="animate-spin" /> : <Plus size={17} />}
-        </button>
-        <button
-          type="button"
-          aria-label="Tools"
-          aria-haspopup="menu"
-          aria-expanded={menu?.key === 'tools'}
-          onClick={openMenu('tools')}
-          disabled={busy}
-          className={clsx('cz-ib', (webSearch || browserMode) && 'text-accent-500')}
-        >
-          <SlidersHorizontal size={17} />
-        </button>
-        <button
-          type="button"
-          aria-label={thinkingShown === 'auto' ? 'Thinking' : `Thinking: ${THINKING_OPTIONS[thinkingShown].label}`}
-          title="Thinking level"
-          aria-haspopup="menu"
-          aria-expanded={menu?.key === 'thinking'}
-          onClick={openMenu('thinking')}
-          disabled={busy}
-          className={clsx('cz-ib', thinkingShown !== 'auto' && 'w-auto gap-1 px-2 text-[13px] text-accent-500')}
-        >
-          <Brain size={17} />
-          {thinkingShown !== 'auto' && <span className="font-medium">{THINKING_OPTIONS[thinkingShown].label}</span>}
-        </button>
-        {workspace && (
+      {compact ? (
+        <div className="flex items-center gap-2 px-0.5 pb-0.5">
+          <button
+            type="button" aria-label="Attach files" title="Attach files"
+            onClick={() => fileRef.current?.click()}
+            disabled={busy || !hasProviders || uploading || pending.length >= MAX_FILES}
+            className="cz-ib h-[34px] w-[34px] rounded-full"
+            style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.17)' }}
+          >
+            {uploading ? <Loader2 size={17} className="animate-spin" /> : <Plus size={17} />}
+          </button>
+          <button
+            type="button" aria-label="Options" aria-haspopup="dialog" aria-expanded={sheet}
+            onClick={openSheet} disabled={busy}
+            className="inline-flex h-[34px] min-w-0 items-center gap-1.5 rounded-full px-3 text-[13.5px] text-ink-200 disabled:opacity-60"
+            style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.17)' }}
+          >
+            {workspace && workspace.selected !== undefined ? <Laptop size={15} className="shrink-0 text-accent-500" /> : <SlidersHorizontal size={15} className="shrink-0" />}
+            <span className="truncate" data-testid="options-summary">{summary.join(' · ')}</span>
+            <ChevronDown size={14} className="shrink-0 text-ink-400" />
+          </button>
+          {sendOrStop}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1">
+          <button type="button" aria-label="Attach and skills" aria-haspopup="menu" aria-expanded={menu?.key === 'plus'} onClick={openMenu('plus')} disabled={busy} className="cz-ib">
+            {uploading ? <Loader2 size={17} className="animate-spin" /> : <Plus size={17} />}
+          </button>
           <button
             type="button"
-            aria-label="Environment"
-            title="Where this chat works"
+            aria-label="Tools"
             aria-haspopup="menu"
-            aria-expanded={menu?.key === 'env'}
-            onClick={(e) => {
-              // Re-read the list as it opens: an app opened a moment ago should show as online.
-              if (menu?.key !== 'env') workspace.onOpen();
-              openMenu('env')(e);
-            }}
+            aria-expanded={menu?.key === 'tools'}
+            onClick={openMenu('tools')}
             disabled={busy}
-            className={clsx('cz-ib', workspace.selected !== undefined && 'text-accent-500')}
+            className={clsx('cz-ib', (webSearch || browserMode) && 'text-accent-500')}
           >
-            <Laptop size={17} />
+            <SlidersHorizontal size={17} />
           </button>
-        )}
-        {tokens.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {tokens.map((t) => (
-              <span key={t.key} className="cz-chip" aria-pressed="true">
-                {t.icon} {t.label}
-                {!busy && (
-                  <button type="button" aria-label={`Remove ${t.label}`} onClick={t.off} className="inline-flex opacity-70 hover:opacity-100">
-                    <X size={14} />
-                  </button>
-                )}
-              </span>
-            ))}
-          </div>
-        )}
-        <span className="min-w-0 flex-1" />
-        <button
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={menu?.key === 'mode'}
-          title="Routing and depth"
-          onClick={openMenu('mode')}
-          disabled={busy}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-[5px] text-[13px] text-ink-300 hover:bg-elev/[0.05] hover:text-ink-50 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
-        >
-          <b className="font-medium text-ink-50">{routeLabel}</b>
-          {forceTier !== 'auto' && <span>· {DEPTHS.find((d) => d.value === forceTier)?.label ?? forceTier}</span>}
-          <ChevronDown size={14} />
-        </button>
-        {busy ? (
-          <button type="button" aria-label="Stop" title="Stop this run" onClick={onStop} data-composer-action="" className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-ink-50 text-paper">
-            <Square size={14} fill="currentColor" />
-          </button>
-        ) : (
           <button
             type="button"
-            aria-label="Send"
-            data-composer-action=""
-            onClick={submit}
-            disabled={!canSend}
-            className={clsx(
-              'inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] transition-colors',
-              canSend ? 'bg-accent-500 text-white hover:bg-accent-600' : 'cursor-not-allowed bg-sunk text-ink-500',
-            )}
+            aria-label={thinkingShown === 'auto' ? 'Thinking' : `Thinking: ${THINKING_OPTIONS[thinkingShown].label}`}
+            title="Thinking level"
+            aria-haspopup="menu"
+            aria-expanded={menu?.key === 'thinking'}
+            onClick={openMenu('thinking')}
+            disabled={busy}
+            className={clsx('cz-ib', thinkingShown !== 'auto' && 'w-auto gap-1 px-2 text-[13px] text-accent-500')}
           >
-            <ArrowUp size={16} />
+            <Brain size={17} />
+            {thinkingShown !== 'auto' && <span className="font-medium">{THINKING_OPTIONS[thinkingShown].label}</span>}
           </button>
-        )}
-      </div>
+          {workspace && (
+            <button
+              type="button"
+              aria-label="Environment"
+              title="Where this chat works"
+              aria-haspopup="menu"
+              aria-expanded={menu?.key === 'env'}
+              onClick={(e) => {
+                // Re-read the list as it opens: an app opened a moment ago should show as online.
+                if (menu?.key !== 'env') workspace.onOpen();
+                openMenu('env')(e);
+              }}
+              disabled={busy}
+              className={clsx('cz-ib', workspace.selected !== undefined && 'text-accent-500')}
+            >
+              <Laptop size={17} />
+            </button>
+          )}
+          {tokens.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {tokens.map((t) => (
+                <span key={t.key} className="cz-chip" aria-pressed="true">
+                  {t.icon} {t.label}
+                  {!busy && (
+                    <button type="button" aria-label={`Remove ${t.label}`} onClick={t.off} className="inline-flex opacity-70 hover:opacity-100">
+                      <X size={14} />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+          <span className="min-w-0 flex-1" />
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menu?.key === 'mode'}
+            title="Routing and depth"
+            onClick={openMenu('mode')}
+            disabled={busy}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-[5px] text-[13px] text-ink-300 hover:bg-elev/[0.05] hover:text-ink-50 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+          >
+            <b className="font-medium text-ink-50">{routeLabel}</b>
+            {forceTier !== 'auto' && <span>· {DEPTHS.find((d) => d.value === forceTier)?.label ?? forceTier}</span>}
+            <ChevronDown size={14} />
+          </button>
+          {sendOrStop}
+        </div>
+      )}
+      {sheet && (
+        <Sheet title="Options for this chat" onClose={() => setSheet(false)}>
+          <MenuRows items={sheetItems()} onClose={() => setSheet(false)} />
+        </Sheet>
+      )}
       {menu && (
         <Menu
           label={menu.key === 'plus' ? 'Attach and skills' : menu.key === 'tools' ? 'Tools' : menu.key === 'env' ? 'Environment' : menu.key === 'thinking' ? 'Thinking' : 'Routing and depth'}

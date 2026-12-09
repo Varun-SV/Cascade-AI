@@ -131,74 +131,87 @@ export default function Menu({ anchor, items, onClose, label }: Props) {
       style={{ left: pos?.x ?? -9999, top: pos?.y ?? -9999, maxHeight: pos?.maxHeight, visibility: pos ? 'visible' : 'hidden' }}
     >
       <div ref={bodyRef}>
-        {items.map((it, i) => {
-          if (it.kind === 'separator') return <div key={`s${i}`} className="my-[5px] mx-1.5 h-px bg-elev/10" />;
-          if (it.kind === 'label') return <div key={`l${i}`} className="px-[9px] pb-[3px] pt-2 text-[11.5px] font-medium text-ink-500">{it.label}</div>;
-          if (it.kind === 'custom') return <div key={it.key}>{it.render}</div>;
-          if (it.kind === 'action') {
-            return (
-              <button
-                key={`a${i}`}
-                type="button"
-                role="menuitem"
-                disabled={it.disabled}
-                onClick={() => { onClose(); it.onSelect(); }}
-                className={`cz-mi ${it.danger ? 'text-danger-300' : ''}`}
-              >
-                {it.icon && <span className="flex shrink-0 text-ink-300">{it.icon}</span>}
-                <span className="min-w-0 flex-1">{it.label}</span>
-              </button>
-            );
-          }
-          if (it.kind === 'radio') {
-            return (
-              <button
-                key={`r${i}`}
-                type="button"
-                role="menuitemradio"
-                aria-checked={it.checked}
-                disabled={it.disabled}
-                title={it.title}
-                onClick={it.onSelect}
-                className="cz-mi"
-              >
-                {it.dot && (
-                  <span
-                    aria-hidden="true"
-                    data-dot={it.dot}
-                    className={`h-2 w-2 shrink-0 rounded-full ${it.dot === 'on' ? 'bg-success-500' : 'bg-ink-500/50'}`}
-                  />
-                )}
-                <span className="min-w-0 flex-1">
-                  {it.label}
-                  {it.sub && <span className="block text-[12px] text-ink-500">{it.sub}</span>}
-                </span>
-                {it.checked && <Check size={14} className="shrink-0 text-accent-500" />}
-              </button>
-            );
-          }
+        <MenuRows items={items} onClose={onClose} />
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * A menu's rows, wherever they are shown: in the popover card here, or in a bottom sheet
+ * on a phone (components/Sheet.tsx). An `action` row closes what holds it; radio and
+ * toggle rows leave it open, so several settings can be changed in one visit.
+ */
+export function MenuRows({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+  return (
+    <>
+      {items.map((it, i) => {
+        if (it.kind === 'separator') return <div key={`s${i}`} className="my-[5px] mx-1.5 h-px bg-elev/10" />;
+        if (it.kind === 'label') return <div key={`l${i}`} className="px-[9px] pb-[3px] pt-2 text-[11.5px] font-medium text-ink-500">{it.label}</div>;
+        if (it.kind === 'custom') return <div key={it.key}>{it.render}</div>;
+        if (it.kind === 'action') {
           return (
             <button
-              key={`t${i}`}
+              key={`a${i}`}
               type="button"
-              role="menuitemcheckbox"
+              role="menuitem"
+              disabled={it.disabled}
+              onClick={() => { onClose(); it.onSelect(); }}
+              className={`cz-mi ${it.danger ? 'text-danger-300' : ''}`}
+            >
+              {it.icon && <span className="flex shrink-0 text-ink-300">{it.icon}</span>}
+              <span className="min-w-0 flex-1">{it.label}</span>
+            </button>
+          );
+        }
+        if (it.kind === 'radio') {
+          return (
+            <button
+              key={`r${i}`}
+              type="button"
+              role="menuitemradio"
               aria-checked={it.checked}
               disabled={it.disabled}
               title={it.title}
-              onClick={it.onToggle}
+              onClick={it.onSelect}
               className="cz-mi"
             >
-              {it.icon && <span className="flex shrink-0 text-ink-300">{it.icon}</span>}
+              {it.dot && (
+                <span
+                  aria-hidden="true"
+                  data-dot={it.dot}
+                  className={`h-2 w-2 shrink-0 rounded-full ${it.dot === 'on' ? 'bg-success-500' : 'bg-ink-500/50'}`}
+                />
+              )}
               <span className="min-w-0 flex-1">
                 {it.label}
                 {it.sub && <span className="block text-[12px] text-ink-500">{it.sub}</span>}
               </span>
-              <span className="cz-switch pointer-events-none origin-right scale-[0.85]" aria-hidden="true" data-on={it.checked} />
+              {it.checked && <Check size={14} className="shrink-0 text-accent-500" />}
             </button>
           );
-        })}
-      </div>
-    </div>,
-    document.body,
+        }
+        return (
+          <button
+            key={`t${i}`}
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={it.checked}
+            disabled={it.disabled}
+            title={it.title}
+            onClick={it.onToggle}
+            className="cz-mi"
+          >
+            {it.icon && <span className="flex shrink-0 text-ink-300">{it.icon}</span>}
+            <span className="min-w-0 flex-1">
+              {it.label}
+              {it.sub && <span className="block text-[12px] text-ink-500">{it.sub}</span>}
+            </span>
+            <span className="cz-switch pointer-events-none origin-right scale-[0.85]" aria-hidden="true" data-on={it.checked} />
+          </button>
+        );
+      })}
+    </>
   );
 }

@@ -5,6 +5,11 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+- **The message box fits a phone.** Below 640px wide it is one row: attach, one options chip naming what is set (for example "Python sandbox · Web · Auto"), and send. The chip opens a bottom sheet with every option the desktop's menus have: where the chat works, web search and connectors, routing and depth, thinking, and skill. Stop takes Send's place, round and quiet, instead of a bright square on a second row. The desktop layout is unchanged.
+
 ## 1.3.0 - 2026-12-09
 
 ### Changed
