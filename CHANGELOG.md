@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- **The message box fits a phone.** Below 640px wide it is one row: attach, one options chip naming what is set (for example "Python sandbox · Web · Auto"), and send. The chip opens a bottom sheet with every option the desktop's menus have: where the chat works, web search and connectors, routing and depth, thinking, and skill. Stop takes Send's place, round and quiet, instead of a bright square on a second row. The desktop layout is unchanged.
+
 ### Fixed
 - **Chat titles read like titles.** Some chats were titled with the on-device titler's preamble ("Sure, here's a specific title that…"), which kept its first line as the title. It now takes the title from after the preamble (quoted, after a colon, or on the next line), and keeps the chat's current title when there is none. A new chat also starts with a better default: the request without its greeting and "can you create me a" ("Pdf file, consisting of short stories for children" rather than "Hi, can you create me a pdf file, consisting…").
 

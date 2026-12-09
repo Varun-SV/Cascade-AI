@@ -323,6 +323,9 @@ body {
   }
   .cz-mi:hover, .cz-mi:focus-visible { @apply bg-elev/[0.05]; }
   .cz-mi:disabled { @apply cursor-not-allowed opacity-40; }
+  /* The same rows in a phone's bottom sheet (components/Sheet.tsx): bigger, for a thumb. */
+  .cz-sheet .cz-mi { @apply min-h-[46px] py-2.5 text-[15px]; }
+  .cz-sheet .cz-mi .text-\[12px\] { @apply text-[12.5px]; }
   .cz-switch {
     @apply relative inline-block h-[21px] w-9 shrink-0 rounded-full bg-elev/[0.17] transition-colors;
   }
