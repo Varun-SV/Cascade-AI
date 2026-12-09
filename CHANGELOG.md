@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **The message box fits a phone.** Below 640px wide it is one row: attach, one options chip naming what is set (for example "Python sandbox · Web · Auto"), and send. The chip opens a bottom sheet with every option the desktop's menus have: where the chat works, web search and connectors, routing and depth, thinking, and skill. Stop takes Send's place, round and quiet, instead of a bright square on a second row. The desktop layout is unchanged.
+- **The sidebar fits a phone.** It opens as a drawer over a darker page (85% of the width, up to 330px) with a close button, a full-width New chat button, a search box that is always there, and Files and Skills side by side. Swipe a chat left for Rename and Delete, or press and hold it for the same choices in a sheet, instead of a delete icon on every row. Tapping your name opens an account sheet with today's runs and savings in plain words, then Memory and Import, Connectors, API keys and Settings, and More; token counts and the tier mix stay on Spend & savings.
+- **Chats are grouped by day** (Today, Yesterday, Previous 7 days, Earlier) in the sidebar on every screen size, where they were one Recents list.
 
 ## 1.3.0 - 2026-12-09
 
