@@ -356,6 +356,8 @@ export default function App() {
       onLogout={() => void handleLogout()}
       onDeleted={removedConversation}
       onImported={refreshConversations}
+      onRename={renameChat}
+      compact={!desktop}
     />
   );
 
@@ -396,7 +398,7 @@ export default function App() {
           <>
             <motion.div
               key="scrim"
-              className="fixed inset-0 z-30 bg-black/30"
+              className="fixed inset-0 z-30 bg-black/60"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -404,7 +406,7 @@ export default function App() {
             />
             <motion.div
               key="drawer"
-              className="fixed inset-y-0 left-0 z-40 w-[260px] overflow-hidden bg-side shadow-[var(--glass-shadow-strong)]"
+              className="fixed inset-y-0 left-0 z-40 w-[min(85vw,330px)] overflow-hidden bg-side shadow-[var(--glass-shadow-strong)]"
               initial={{ x: '-105%' }}
               animate={{ x: 0 }}
               exit={{ x: '-105%' }}
