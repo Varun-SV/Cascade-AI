@@ -38,6 +38,17 @@ export interface SqliteDatabase {
   readonly open: boolean;
 }
 
+/**
+ * What a store that is handed its database uses of it: better-sqlite3's Database fits as
+ * well as openSqlite's (the hosted server passes its own better-sqlite3 one).
+ */
+export interface SqliteHandle {
+  prepare(sql: string): SqliteStatement;
+  exec(sql: string): unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  transaction(fn: (...args: any[]) => any): (...args: any[]) => any;
+}
+
 interface NodeStatement {
   run(...p: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
   get(...p: unknown[]): Record<string, unknown> | undefined;

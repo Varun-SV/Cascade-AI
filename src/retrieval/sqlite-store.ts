@@ -9,7 +9,7 @@
 // scale. The VectorStore interface lets us swap in an ANN index (sqlite-vec /
 // LanceDB) later without touching callers.
 
-import type { SqliteDatabase } from '../utils/sqlite.js';
+import type { SqliteHandle } from '../utils/sqlite.js';
 import type { Chunk, DenseSearchOptions, ScoredChunk, SearchOptions, VectorStore } from './types.js';
 
 interface ChunkRow {
@@ -47,7 +47,7 @@ function ftsMatchExpr(query: string): string | null {
 }
 
 export class SqliteVectorStore implements VectorStore {
-  constructor(private db: SqliteDatabase) {
+  constructor(private db: SqliteHandle) {
     this.migrate();
   }
 
