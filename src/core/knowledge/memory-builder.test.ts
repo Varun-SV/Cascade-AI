@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  chatWorthReading, estimateBuild, extractFromChat, normalizeCategory, reconcile, similarity,
+  chatWorthReading, estimateBuild, extractFromChat, memoryPrompt, normalizeCategory, reconcile, similarity, MEMORY_CATEGORIES,
   type ChatForMemory, type MemoryCandidate,
 } from './memory-builder.js';
 
@@ -182,5 +182,27 @@ describe('Codex on 411b9d6', () => {
       { category: 'projects', content: was, durability: 'permanent', status: 'new', evidence: ev },
       { category: 'projects', content: now, durability: 'permanent', status: 'new', evidence: ev },
     ])).toHaveLength(2);
+  });
+});
+
+describe('earlier requests', () => {
+  it('is a category of its own, and labels people typed for it are read into it', () => {
+    expect(MEMORY_CATEGORIES.map((c) => c.id)).toContain('history');
+    expect(normalizeCategory('history')).toBe('history');
+    expect(normalizeCategory('Earlier requests')).toBe('history');
+    expect(normalizeCategory('past')).toBe('history');
+  });
+
+  it('tells the extractor that a one-off thing asked for goes there, not under projects', () => {
+    const prompt = memoryPrompt(chat('c1', ['make me a picture book about a fox']));
+    expect(prompt).toMatch(/one-off thing the person asked for[^\n]*goes under "history"[^\n]*never under projects or facts/);
+  });
+
+  it('keeps one the model sorts there', async () => {
+    const got = await extractFromChat(
+      chat('c1', ['Can you create a picture book about Pip the fox for me']),
+      reply([{ category: 'history', memory: 'You asked for a picture book about Pip the fox.', durable: false, quote: 'create a picture book about Pip the fox' }]),
+    );
+    expect(got.map((m) => [m.category, m.durability])).toEqual([['history', 'volatile']]);
   });
 });

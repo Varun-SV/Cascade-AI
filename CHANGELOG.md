@@ -5,6 +5,11 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.2.1 - 2026-12-09
+
+### Changed
+- **One-off requests are no longer background for every run.** Memories built from your chats kept things like "asked for a picture book about Pip the fox" as projects, so every later run saw them, and one made that book again when asked for photos of a phone. Such requests now go into a new **Earlier requests** category. A run sees them only when your message refers back to earlier work ("like last time", "the picture book you made", "remember…"), and then only the few closest to what you said, marked as something to read your request by, never to redo. Lasting memories (about you, preferences, projects, goals, instructions, facts) are given to runs as before. Memories saved before this keep their category; you can move one into **Earlier requests** in the Memory panel.
+
 ## 1.2.0 - 2026-12-08
 
 ### Added
