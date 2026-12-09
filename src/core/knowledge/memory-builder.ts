@@ -33,6 +33,11 @@ export const MEMORY_CATEGORIES = [
   { id: 'goals', label: 'Goals', hint: 'what they are aiming for, near or far' },
   { id: 'instructions', label: 'Instructions', hint: 'standing rules for the assistant: always or never do something' },
   { id: 'facts', label: 'Facts', hint: 'other lasting facts about them or their world' },
+  // Not about the person, and not background for every run: a run sees these only when
+  // the person asks about earlier work (cloud/server runs.ts memoriesForRun). Kept as
+  // "projects", a one-off "asked for a picture book about Pip the fox" went into every
+  // later run, and one made that book again when asked for photos of a phone.
+  { id: 'history', label: 'Earlier requests', hint: 'one-off things they asked for or had made (a picture book about a fox, a report on solar panels), kept only so they can be found again when the person asks about them' },
 ] as const;
 
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number]['id'];
@@ -51,6 +56,7 @@ export function normalizeCategory(raw: unknown): MemoryCategory {
   if (/(project|work|job|company|product|repo|code)/.test(s)) return 'projects';
   if (/(goal|plan|aim|ambition|target)/.test(s)) return 'goals';
   if (/(instruct|rule|always|never|policy|guideline)/.test(s)) return 'instructions';
+  if (/(history|earlier|request|past|previous)/.test(s)) return 'history';
   return 'facts';
 }
 
@@ -148,6 +154,7 @@ ${cats}
 Rules:
 - Only what the person said or clearly showed about themselves. Nothing the assistant said, nothing about other people's private lives, no passwords, keys, card or ID numbers, health or other sensitive details unless the person plainly asked to be remembered that way.
 - Lasting things, not one-off questions or chit-chat. A request for help is not a memory; a preference or fact revealed in it can be.
+- A one-off thing the person asked for or had made, that they may come back to (a picture book about a fox, a report on solar panels), goes under "history" with "durable": false, never under projects or facts: it says what was made, not who the person is. Projects are things they keep working on.
 - Each memory is one short sentence about the person, written in the second person ("You prefer TypeScript", "You are building Cascade, a multi-tier AI tool").
 - "durable": true when it should hold for good, false when it is true now but expected to change (a current project, a deadline).
 - "quote": the person's OWN words it comes from, copied exactly from a USER line, at most 200 characters.

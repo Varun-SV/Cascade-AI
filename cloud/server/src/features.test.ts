@@ -222,3 +222,41 @@ describe('parseChatRunPayload — prompt length and error messages', () => {
     expect(formatZodError(bare)).toBe('whole thing is wrong');
   });
 });
+
+describe('earlier requests in a run\'s memories', () => {
+  // A one-off "asked for a picture book about Pip" kept as a lasting memory went into
+  // every later run, and one made that book again when asked for photos of a phone.
+  const memories = [
+    { content: 'You prefer short answers.', durability: 'permanent' as const, category: 'preferences' },
+    { content: 'You asked for a picture book about Pip the fox.', durability: 'volatile' as const, category: 'history' },
+    { content: 'You asked for a report on solar panels.', durability: 'volatile' as const, category: 'history' },
+  ];
+
+  it('gives a run only the lasting memories when the message does not refer back', async () => {
+    const { memoriesForRun } = await import('./runs.js');
+    const out = memoriesForRun(memories, 'fetch the images of redmi turbo 5 and annotate them');
+    expect(out.map((m) => m.content)).toEqual(['You prefer short answers.']);
+    expect(memoriesForRun(memories, 'Before you start, read the brief.').map((m) => m.category)).toEqual(['preferences']);
+  });
+
+  it('adds the earlier requests the message points back at, closest first', async () => {
+    const { memoriesForRun } = await import('./runs.js');
+    const out = memoriesForRun(memories, 'Can you make the picture book you made last time, but about a bear?');
+    expect(out.map((m) => m.content)).toEqual(['You prefer short answers.', 'You asked for a picture book about Pip the fox.']);
+    // Referring back with nothing in common: the latest few, newest first.
+    const vague = memoriesForRun(memories, 'do that again');
+    expect(vague.filter((m) => m.category === 'history').map((m) => m.content)).toEqual(['You asked for a report on solar panels.', 'You asked for a picture book about Pip the fox.']);
+  });
+
+  it('shows earlier requests apart, as something to read the request by, never to redo', () => {
+    const out = buildRunPrompt('make the picture book again', undefined, [memories[0]!, memories[1]!]);
+    expect(out).toMatch(/## Earlier requests[\s\S]*do not redo any of them unless it asks[\s\S]*picture book about Pip/);
+    expect(out.indexOf('## Earlier requests')).toBeGreaterThan(out.indexOf('short answers'));
+  });
+
+  it('keeps at most a few earlier requests', async () => {
+    const { memoriesForRun, MAX_RECALLED_REQUESTS } = await import('./runs.js');
+    const many = Array.from({ length: 12 }, (_, i) => ({ content: `You asked for poster ${i}.`, durability: 'volatile' as const, category: 'history' }));
+    expect(memoriesForRun(many, 'the poster you made earlier').length).toBe(MAX_RECALLED_REQUESTS);
+  });
+});

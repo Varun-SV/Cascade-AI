@@ -1057,6 +1057,44 @@ export interface RunDocument {
 export interface PromptMemory {
   content: string;
   durability: 'permanent' | 'volatile';
+  /** "history" is an earlier request (memory-builder.ts): shown only when the person asks about earlier work. */
+  category?: string | null;
+}
+
+/** Earlier requests shown to one run, at most: the ones closest to what the person said. */
+export const MAX_RECALLED_REQUESTS = 5;
+
+/**
+ * Words that point back at earlier chats: "like last time", "the picture book you made",
+ * "remember the report?". Only then does a run see earlier requests.
+ */
+const REFERS_BACK = /\b(last time|the other day|earlier|previous(ly)?|like before|again|remember|recall|yesterday|last (week|month)|you (made|wrote|created|did|drew|gave|sent|generated)|we (made|did|wrote)|i (asked|had you|requested)|from (before|earlier))\b/i;
+
+export function refersToEarlierWork(request: string): boolean {
+  return REFERS_BACK.test(request);
+}
+
+const RECALL_STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'with', 'you', 'your', 'i', 'me', 'my', 'we', 'it', 'that', 'this', 'is', 'was', 'can', 'please', 'again', 'last', 'time', 'made', 'make', 'asked', 'earlier', 'before', 'remember', 'one', 'like', 'same', 'about', 'what', 'did']);
+const recallWords = (t: string): Set<string> => new Set(t.toLowerCase().match(/[a-z0-9]+/g)?.filter((w) => w.length > 2 && !RECALL_STOP.has(w)) ?? []);
+
+/**
+ * The memories one run sees. Lasting ones always, as background. Earlier requests
+ * ("asked for a picture book about Pip the fox") only when the person's own message
+ * refers back to earlier work, and then the few that share the most words with it, or the
+ * latest few when none do. Shown always, they were taken for tasks: a request for phone
+ * photos delivered that picture book again.
+ */
+export function memoriesForRun<M extends PromptMemory>(memories: readonly M[], request: string): M[] {
+  const lasting = memories.filter((m) => m.category !== 'history');
+  const earlier = memories.filter((m) => m.category === 'history');
+  if (!earlier.length || !refersToEarlierWork(request)) return lasting;
+  const asked = recallWords(request);
+  const scored = earlier.map((m, i) => ({ m, i, score: [...recallWords(m.content)].filter((w) => asked.has(w)).length }));
+  const anyMatch = scored.some((x) => x.score > 0);
+  const picked = anyMatch
+    ? scored.filter((x) => x.score > 0).sort((a, b) => b.score - a.score || b.i - a.i)
+    : scored.slice().reverse();
+  return [...lasting, ...picked.slice(0, MAX_RECALLED_REQUESTS).map((x) => x.m)];
 }
 
 /**
@@ -1074,8 +1112,10 @@ export interface PromptMemory {
  * prompt cost stays proportional to what is actually kept.
  */
 export function renderMemoryMarkdown(memories: PromptMemory[]): string {
-  const permanent = memories.filter((m) => m.durability !== 'volatile');
-  const volatile = memories.filter((m) => m.durability === 'volatile');
+  const earlier = memories.filter((m) => m.category === 'history');
+  const lasting = memories.filter((m) => m.category !== 'history');
+  const permanent = lasting.filter((m) => m.durability !== 'volatile');
+  const volatile = lasting.filter((m) => m.durability === 'volatile');
   // Background, not a task list. A memory like "keeps an agents.md with an OpenSpec
   // workflow" once had an image question write that workflow into a file nobody asked
   // for: the model read the memory as something to do.
@@ -1094,6 +1134,13 @@ export function renderMemoryMarkdown(memories: PromptMemory[]): string {
       'True as of recently, and liable to change. Prefer what the user says now if it conflicts.', '',
     );
     out.push(...volatile.map((m) => `- ${m.content}`));
+  }
+  if (earlier.length) {
+    out.push(
+      '', '## Earlier requests',
+      'Things the user asked for in earlier chats. The request below refers back to earlier work: use these only to tell what it means, and do not redo any of them unless it asks.', '',
+    );
+    out.push(...earlier.map((m) => `- ${m.content}`));
   }
   return out.join('\n');
 }
@@ -2060,7 +2107,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // replacing it — the caller's instructions lead, the preset follows.
   const presetSystemPrompt = builtinSkill?.systemPrompt || userSkill?.systemPrompt || undefined;
   const skillSystemPrompt = [payload.systemPrompt, presetSystemPrompt].filter(Boolean).join('\n\n') || undefined;
-  const memories = store.listMemories(userId).map((m) => ({ content: m.content, durability: m.durability }));
+  // Lasting memories always; earlier requests only when the message refers back to them.
+  const memories = memoriesForRun(store.listMemories(userId).map((m) => ({ content: m.content, durability: m.durability, category: m.category })), payload.prompt);
   // A hosted run can't write files to disk; when the request actually looks
   // file-shaped, steer it to deliver files as `file:`-tagged fenced blocks so
   // the web can turn them into downloads. Injecting this on EVERY turn made
