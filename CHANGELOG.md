@@ -5,6 +5,11 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- **Chat titles read like titles.** Some chats were titled with the on-device titler's preamble ("Sure, here's a specific title that…"), which kept its first line as the title. It now takes the title from after the preamble (quoted, after a colon, or on the next line), and keeps the chat's current title when there is none. A new chat also starts with a better default: the request without its greeting and "can you create me a" ("Pdf file, consisting of short stories for children" rather than "Hi, can you create me a pdf file, consisting…").
+
 ## 1.3.0 - 2026-12-09
 
 ### Changed

@@ -44,3 +44,22 @@ describe('detectLocalModelCapability', () => {
     expect(detectLocalModelCapability({ gpu: {} }).supported).toBe(true);
   });
 });
+
+describe('cleanTitle with a chatty model', () => {
+  // As the sidebar showed them: the model's preamble kept as the title.
+  it('gives no title for a line that is only preamble, so the chat keeps the one it has', () => {
+    expect(cleanTitle("Sure, here's a specific title that captures the conversation")).toBe('');
+    expect(cleanTitle("Here's the short, specific title for this chat")).toBe('');
+  });
+
+  it('finds the title after the preamble: quoted, after a colon, or on the next line', () => {
+    expect(cleanTitle("Sure, here's a title: \"Clockmaker's Workshop\"")).toBe("Clockmaker's Workshop");
+    expect(cleanTitle("Here's a short title: Potoo Identification")).toBe('Potoo Identification');
+    expect(cleanTitle("Sure, here's a specific title for it:\n\nSand-burrowing Viper")).toBe('Sand-burrowing Viper');
+  });
+
+  it('keeps a plain title as it was', () => {
+    expect(cleanTitle('Identify and Annotate Moth')).toBe('Identify and Annotate Moth');
+    expect(cleanTitle('Here Comes the Sun lyrics')).toBe('Here Comes the Sun lyrics');
+  });
+});
