@@ -66,6 +66,13 @@ function swipe(el: HTMLElement, dx: number) {
   fireEvent.pointerUp(el, { clientX: 200 + dx, clientY: 10, pointerId: 1, pointerType: 'touch' });
 }
 
+/** A separate, ordinary tap: press, release and the click they make, on the element. */
+function tap(el: HTMLElement) {
+  fireEvent.pointerDown(el, { clientX: 60, clientY: 10, pointerId: 2, pointerType: 'touch' });
+  fireEvent.pointerUp(el, { clientX: 60, clientY: 10, pointerId: 2, pointerType: 'touch' });
+  fireEvent.click(el);
+}
+
 describe('ConversationSidebar on a phone', () => {
   it('leads with New chat, a search box and Files and Skills side by side', () => {
     const p = renderPhone();
@@ -97,11 +104,22 @@ describe('ConversationSidebar on a phone', () => {
     expect(p.onDeleted).toHaveBeenCalledWith('c2');
   });
 
-  it('springs back on a short swipe and still opens a chat on a tap', () => {
+  // A swipe's release is captured by the row, so its click lands on the row, not the
+  // chat's button, or no click comes at all. The next real tap must still open the chat.
+  it('springs back on a short swipe and opens the chat on the very next tap', async () => {
     const p = renderPhone();
     swipe(rowOf('Potoo identification'), -30);
     expect(screen.queryByRole('button', { name: /Rename/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Potoo identification' }));
+    tap(screen.getByRole('button', { name: 'Potoo identification' }));
+    expect(p.onSelect).toHaveBeenCalledTimes(1);
+    expect(p.onSelect).toHaveBeenCalledWith('c2');
+  });
+
+  it('does not eat a later keyboard Enter after a swipe whose click never came', async () => {
+    const p = renderPhone();
+    swipe(rowOf('Potoo identification'), -30);
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    // A keyboard activation is a click with no pointer press before it.
     fireEvent.click(screen.getByRole('button', { name: 'Potoo identification' }));
     expect(p.onSelect).toHaveBeenCalledWith('c2');
   });

@@ -34,14 +34,21 @@ export default function PhoneChatRow({ title, active, open, onOpenChange, onSele
   const [sheet, setSheet] = useState<null | 'actions' | 'rename'>(null);
   const gesture = useRef<{ x: number; y: number; base: number; axis: 'none' | 'x' | 'y'; pressed: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // The click that ends a swipe or a long press must not also open the chat.
+  // The click that ends a swipe or a long press must not also open the chat. The flag
+  // belongs to that one gesture: a swipe's release is captured by the row, so its click
+  // (if the browser makes one) may land on the row rather than the chat's button and never
+  // clear it. It is cleared on the next press and just after the release, so a later tap
+  // or a keyboard Enter is never eaten.
   const swallowClick = useRef(false);
+  const clearSwallow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => { if (!dragging) setOffset(open ? -REVEAL : 0); }, [open, dragging]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(clearSwallow.current); }, []);
 
   function down(e: React.PointerEvent) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearTimeout(clearSwallow.current);
+    swallowClick.current = false;
     gesture.current = { x: e.clientX, y: e.clientY, base: open ? -REVEAL : 0, axis: 'none', pressed: false };
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
@@ -75,10 +82,16 @@ export default function PhoneChatRow({ title, active, open, onOpenChange, onSele
     clearTimeout(timer.current);
     const g = gesture.current;
     gesture.current = null;
-    if (!g || g.axis !== 'x') return;
-    swallowClick.current = true;
-    setDragging(false);
-    onOpenChange(offset < -REVEAL / 2);
+    if (g?.axis === 'x') {
+      swallowClick.current = true;
+      setDragging(false);
+      onOpenChange(offset < -REVEAL / 2);
+    }
+    // The gesture's own click, if any, comes straight after this release.
+    if (swallowClick.current) {
+      clearTimeout(clearSwallow.current);
+      clearSwallow.current = setTimeout(() => { swallowClick.current = false; }, 0);
+    }
   }
 
   function click() {
