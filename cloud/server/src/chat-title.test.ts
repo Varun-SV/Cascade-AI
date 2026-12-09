@@ -21,4 +21,11 @@ describe('defaultChatTitle', () => {
     expect(defaultChatTitle('Hi!')).toBe('Hi');
     expect(defaultChatTitle('a'.repeat(100)).length).toBeLessThanOrEqual(61);
   });
+
+  it('stays quick on a long run of spaces and punctuation', () => {
+    const start = performance.now();
+    const title = defaultChatTitle(`Plan a trip${' ,'.repeat(50_000)}x`);
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(title.startsWith('Plan a trip')).toBe(true);
+  });
 });
