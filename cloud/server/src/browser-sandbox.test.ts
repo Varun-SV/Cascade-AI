@@ -117,7 +117,7 @@ describe('a run started with sandbox: python', () => {
       prompt: 'hello', runId: 'client-run-1', sandbox: 'python', ...opts.payload,
       providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
     });
-    return { t, result: runChatTurn(payload, { env, store, userId: user.id, socket: transport }) };
+    return { t, store, userId: user.id, result: runChatTurn(payload, { env, store, userId: user.id, socket: transport }) };
   }
 
   it('opens the sandbox in the tab that started it, gives the run its tools, and closes it when the run is over', async () => {
@@ -131,7 +131,13 @@ describe('a run started with sandbox: python', () => {
     const { t, result } = await start();
     expect((await result).output).toContain('Hello from the stub model.');
     expect(registered).toEqual([['shell']]);
-    expect(t.emitted.find((e) => e.event === 'sandbox:open')?.payload).toMatchObject({ runtime: 'python' });
+    // The new chat is saved, and the tab told, before the sandbox opens; the sandbox is the chat's.
+    const named = t.emitted.findIndex((e) => e.event === 'run:conversation');
+    const opened = t.emitted.findIndex((e) => e.event === 'sandbox:open');
+    expect(named).toBeGreaterThanOrEqual(0);
+    expect(named).toBeLessThan(opened);
+    const chatId = (t.emitted[named]!.payload as { conversationId: string }).conversationId;
+    expect(t.emitted[opened]!.payload).toMatchObject({ runtime: 'python', chat: chatId });
     expect(t.emitted.find((e) => e.event === 'workspace:attached')?.payload).toMatchObject({ device: { id: 'sandbox' } });
     await vi.waitFor(() => expect(t.emitted.some((e) => e.event === 'sandbox:close')).toBe(true));
   }, 30_000);
@@ -168,6 +174,9 @@ describe('a run started with sandbox: python', () => {
     const off = await start({ off: true });
     await expect(off.result).rejects.toThrow(/turned off on this server/);
     expect(off.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);
+    // The chat was saved at the start, and a refused start removes it again: it saves nothing.
+    expect(off.t.emitted.some((e) => e.event === 'run:conversation')).toBe(true);
+    expect(off.store.listConversations(off.userId)).toEqual([]);
     const both = await start({ payload: { workspaceDeviceId: 'some-device' } });
     await expect(both.result).rejects.toThrow();
     expect(both.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);

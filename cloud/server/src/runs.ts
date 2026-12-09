@@ -1974,47 +1974,61 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const { env, store, userId, socket, signal } = deps;
   const interactive = deps.interactive !== false;
 
-  // The run's workspace on the user's own computer, asked for first: a refusal ends the
-  // start with its reason, before anything is saved, and never becomes a run with no tools.
-  // The device asks its user, so only for a run someone is watching.
-  let workspace: RunWorkspace | null = null;
-  if (payload.workspaceDeviceId) {
-    if (!deps.workspaceRelay) throw new Error('Working in a folder on your computer is not turned on for this server, so this run was not started.');
-    if (!interactive) throw new Error('A workspace on your computer can only be used in a run you start yourself: you answer on that computer.');
-    if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in a workspace on your computer. Turn one of them off.');
-    try {
-      workspace = await openWorkspaceForRun(deps.workspaceRelay, store, {
-        userId, deviceId: payload.workspaceDeviceId, runId: `ws:${randomUUID()}`, ...(signal ? { signal } : {}),
-      });
-    } catch (e) {
-      throw e instanceof WorkspaceRunError ? e : new Error('The workspace on your computer could not be opened, so this run was not started.');
-    }
-    const opened = workspace;
-    holds.push(() => opened.release('the run is over'));
-  }
-
-  // A sandbox in the tab that started this run: its tools answer from there. Asked for
-  // here like a computer's folder, and a refusal ends the start the same way.
-  if (payload.sandbox) {
-    if (payload.workspaceDeviceId) throw new Error('Choose either a computer or the sandbox in this browser for a run, not both.');
-    if (!interactive) throw new Error('The sandbox runs in your browser tab, so it can only be used in a run you start there.');
-    if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in the sandbox. Turn one of them off.');
-    if (env.BROWSER_SANDBOX === false) throw new Error('The sandbox in the browser is turned off on this server, so this run was not started.');
-    try {
-      workspace = await openSandboxForRun(socket, payload.sandbox, { ...(signal ? { signal } : {}), ...(payload.conversationId ? { chat: payload.conversationId } : {}) });
-    } catch (e) {
-      throw e instanceof SandboxRunError ? e : new Error('The sandbox in this browser could not be opened, so this run was not started.');
-    }
-    const opened = workspace;
-    holds.push(() => opened.release('the run is over'));
-  }
-
   // Reached only AFTER runChatTurn's admission guards, so nothing below is
   // persisted for a request the entitlements refused.
+  //
+  // A new chat is saved at once and the tab told, before a computer or the sandbox is
+  // opened: those can take a while (asking on the computer, starting a VM), and a new
+  // chat's tab learned its id only from the run's last word, so the chat appeared in the
+  // sidebar, with its name, only once the answer came or the run was stopped.
+  const fresh = !payload.conversationId;
   const conversation = payload.conversationId
     ? store.getConversation(payload.conversationId, userId)
     : seedConversation(store, userId, payload);
   if (!conversation) throw new Error('Conversation not found');
+  socket.emit('run:conversation', { conversationId: conversation.id, title: conversation.title ?? null });
+
+  // The run's workspace on the user's own computer, asked for first: a refusal ends the
+  // start with its reason and never becomes a run with no tools. A chat made for this run
+  // just above is removed again, so a refused start still saves nothing.
+  // The device asks its user, so only for a run someone is watching.
+  let workspace: RunWorkspace | null = null;
+  try {
+    if (payload.workspaceDeviceId) {
+      if (!deps.workspaceRelay) throw new Error('Working in a folder on your computer is not turned on for this server, so this run was not started.');
+      if (!interactive) throw new Error('A workspace on your computer can only be used in a run you start yourself: you answer on that computer.');
+      if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in a workspace on your computer. Turn one of them off.');
+      try {
+        workspace = await openWorkspaceForRun(deps.workspaceRelay, store, {
+          userId, deviceId: payload.workspaceDeviceId, runId: `ws:${randomUUID()}`, ...(signal ? { signal } : {}),
+        });
+      } catch (e) {
+        throw e instanceof WorkspaceRunError ? e : new Error('The workspace on your computer could not be opened, so this run was not started.');
+      }
+      const opened = workspace;
+      holds.push(() => opened.release('the run is over'));
+    }
+
+    // A sandbox in the tab that started this run: its tools answer from there. Asked for
+    // here like a computer's folder, and a refusal ends the start the same way.
+    if (payload.sandbox) {
+      if (payload.workspaceDeviceId) throw new Error('Choose either a computer or the sandbox in this browser for a run, not both.');
+      if (!interactive) throw new Error('The sandbox runs in your browser tab, so it can only be used in a run you start there.');
+      if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in the sandbox. Turn one of them off.');
+      if (env.BROWSER_SANDBOX === false) throw new Error('The sandbox in the browser is turned off on this server, so this run was not started.');
+      try {
+        // The chat exists now, first turn or not: the tab keeps the sandbox under it.
+        workspace = await openSandboxForRun(socket, payload.sandbox, { ...(signal ? { signal } : {}), chat: conversation.id });
+      } catch (e) {
+        throw e instanceof SandboxRunError ? e : new Error('The sandbox in this browser could not be opened, so this run was not started.');
+      }
+      const opened = workspace;
+      holds.push(() => opened.release('the run is over'));
+    }
+  } catch (e) {
+    if (fresh) store.deleteConversation(conversation.id, userId);
+    throw e;
+  }
 
   // ── Branch resolution (conversation tree) ──
   // A conversation is a tree; a run appends to ONE path through it. Any client-

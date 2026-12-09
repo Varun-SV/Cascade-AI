@@ -22,6 +22,12 @@ describe('cleanTitle', () => {
 });
 
 describe('buildTitlePrompt', () => {
+  it('titles the request alone while there is no answer yet', () => {
+    const p = buildTitlePrompt('plan a trip to Goa', '');
+    expect(p).toContain('a chat that starts with the request below');
+    expect(p).toContain('User: plan a trip to Goa');
+    expect(p).not.toContain('Assistant:');
+  });
   it('includes both turns and bounds the length', () => {
     const p = buildTitlePrompt('hello there', 'general kenobi');
     expect(p).toContain('hello there');
