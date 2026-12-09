@@ -8,14 +8,13 @@ const pkg = JSON.parse(
 ) as { version: string };
 
 // Native / optional modules that must never be bundled: they either ship a
-// `.node` binary or are dynamically imported with a graceful fallback. The
-// desktop app ships better-sqlite3 (rebuilt for the Electron ABI) into
-// cascade-core/node_modules; keytar/playwright/fsevents/node-notifier are
+// `.node` binary or are dynamically imported with a graceful fallback. SQLite is
+// Node's own (node:sqlite, src/utils/sqlite.ts), so there is no database module
+// to ship; keytar/playwright/fsevents/node-notifier are
 // optional and degrade gracefully when absent. sharp (report images) loads its
 // platform's libvips binary from @img/*: shipped beside the desktop core too,
 // and when it's missing find_image / annotate_image say so instead of failing.
 const NATIVE_EXTERNAL = [
-  'better-sqlite3',
   'sharp',
   'isolated-vm',
   'playwright',
@@ -30,7 +29,6 @@ const NATIVE_EXTERNAL = [
 // alone does not win over `noExternal: [/.*/]` in this tsup version, and a
 // blanket noExternal pulled Playwright's unresolvable internals into the bundle.
 const DESKTOP_KEEP_EXTERNAL = [
-  'better-sqlite3',
   'sharp',
   'isolated-vm',
   'playwright',
@@ -73,8 +71,8 @@ export default defineConfig([
   // The Electron app embeds this as `cascade-core`. Unlike the npm package it has
   // NO node_modules to resolve `require`s from, so we BUNDLE every JS dependency
   // (glob, express, socket.io, provider SDKs, …) into one file. Only the native /
-  // optional modules above stay external — better-sqlite3 is shipped alongside,
-  // the rest degrade gracefully. Without this the embedded backend failed at the
+  // optional modules above stay external — sharp is shipped alongside, the rest
+  // degrade gracefully. Without this the embedded backend failed at the
   // first `require('glob')` and the desktop app sat permanently "offline".
   {
     entry: { 'desktop-core': 'src/index.ts' },

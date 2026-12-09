@@ -2,7 +2,6 @@ import EventEmitter, { setMaxListeners } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
-import Database from 'better-sqlite3';
 import { glob } from 'glob';
 import type { EscalationContext,
   EscalationDecision,
@@ -59,6 +58,7 @@ import { buildReportImageTools, type ImageSink } from '../tools/report-images.js
 import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.js';
 import { attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
 import { craftNotes, looksLikeBuildRequest } from './tiers/domain-checklists.js';
+import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
 import { RunBreaker } from './run-breaker.js';
@@ -383,7 +383,7 @@ export class Cascade extends EventEmitter {
     // The default place is protected by name; a configured one is not, and
     // holds the indexed text — deleted chunks too, until SQLite reuses them.
     this.toolRegistry.protectFiles(['', '-wal', '-shm', '-journal'].map((suffix) => `${dbFile}${suffix}`));
-    const db = new Database(dbFile);
+    const db = openSqlite(dbFile);
     db.pragma('journal_mode = WAL');
 
     const complete = chatCompleterFromProviders(this.config.providers);

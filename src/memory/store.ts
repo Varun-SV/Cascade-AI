@@ -2,7 +2,7 @@
 //  Cascade AI — SQLite Memory Store
 // ─────────────────────────────────────────────
 
-import Database from 'better-sqlite3';
+import { openSqlite, type SqliteDatabase } from '../utils/sqlite.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -22,26 +22,16 @@ import type {
 } from '../types.js';
 
 export class MemoryStore {
-  private db: Database.Database;
+  private db: SqliteDatabase;
 
   constructor(dbPath: string) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    try {
-      this.db = new Database(dbPath, { timeout: 5000 });
-      this.db.pragma('journal_mode = WAL');
-      this.db.pragma('foreign_keys = ON');
-      this.db.pragma('synchronous = NORMAL'); // Better concurrency with WAL
-      this.migrate();
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('Could not locate the bindings file')) {
-        throw new Error(
-          `Cascade AI failed to load its database (better-sqlite3). This is usually because native bindings for Node.js ${process.version} are missing.\n\n` +
-          `Please try running: npm install better-sqlite3 --force\n` +
-          `Original error: ${err.message}`
-        );
-      }
-      throw err;
-    }
+    // Node's own SQLite (utils/sqlite.ts): no native bindings to build or go missing.
+    this.db = openSqlite(dbPath, { timeout: 5000 });
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('foreign_keys = ON');
+    this.db.pragma('synchronous = NORMAL'); // Better concurrency with WAL
+    this.migrate();
   }
 
   // ── Async Write Queue ─────────────────────────

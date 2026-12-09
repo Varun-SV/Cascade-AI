@@ -32,18 +32,9 @@ extraResources:
   - from: "../dist"
     to: "cascade-core"
     filter: ["**/*.js", "**/*.cjs", "**/*.mjs", "**/*.node"]
-  # The embedded backend (DashboardServer) needs better-sqlite3 at runtime, but
-  # tsup keeps it external (native modules can't be bundled). Ship it — plus its
-  # runtime deps `bindings` / `file-uri-to-path` — into the core's node_modules
-  # so `require('better-sqlite3')` resolves from cascade-core/index.cjs. The
-  # binary is rebuilt for the Electron ABI by the @electron/rebuild CI step.
-  - from: "../node_modules/better-sqlite3"
-    to: "cascade-core/node_modules/better-sqlite3"
-    filter: ["**/*", "!**/*.o", "!**/*.obj", "!deps/**", "!src/**"]
-  - from: "../node_modules/bindings"
-    to: "cascade-core/node_modules/bindings"
-  - from: "../node_modules/file-uri-to-path"
-    to: "cascade-core/node_modules/file-uri-to-path"
+  # No database module to ship: the embedded backend uses Electron's own SQLite
+  # (node:sqlite, src/utils/sqlite.ts). better-sqlite3 needed a build per Electron
+  # ABI, and its prebuilt binaries stopped at Electron 42.
   # sharp (report images: find_image, annotate_image, screenshot crops) stays
   # external too: it loads a prebuilt libvips for the platform from @img/*, which
   # npm installs for the build machine (the release job adds the other macOS

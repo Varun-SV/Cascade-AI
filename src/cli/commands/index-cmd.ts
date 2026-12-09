@@ -9,7 +9,7 @@
 import chalk from 'chalk';
 import path from 'node:path';
 import fs from 'node:fs';
-import Database from 'better-sqlite3';
+import { openSqlite } from '../../utils/sqlite.js';
 import { ConfigManager } from '../../config/index.js';
 import { CascadeIgnore } from '../../config/ignore.js';
 import { PrivacyPaths } from '../../core/privacy/paths.js';
@@ -36,7 +36,7 @@ export async function indexCommand(dirPath?: string): Promise<void> {
   // Resolved against the workspace, as a run resolves it: both must open one file.
   const dbPath = config.codeIndex?.dbPath ? path.resolve(workspace, config.codeIndex.dbPath) : statePath(workspace, STATE.codeIndex);
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new Database(dbPath);
+  const db = openSqlite(dbPath);
   db.pragma('journal_mode = WAL');
 
   const complete = chatCompleterFromProviders(config.providers);

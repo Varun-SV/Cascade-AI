@@ -1,26 +1,13 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MemoryStore } from './store.js';
+import { openSqlite } from '../utils/sqlite.js';
 
-// better-sqlite3 requires a native binary compiled for the current platform.
-// When the binary is missing or built for a different OS (e.g. Windows binary
-// running in a Linux sandbox) the tests are skipped rather than failing.
-const nativeRequire = createRequire(import.meta.url);
+// Node's own SQLite (utils/sqlite.ts) is always there: nothing native to be missing.
 const hasSqlite = (() => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const Database = nativeRequire('better-sqlite3');
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-    const db = new Database(':memory:');
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-    db.close();
-    return true;
-  } catch {
-    return false;
-  }
+  try { openSqlite(':memory:').close(); return true; } catch { return false; }
 })();
 
 const tempDirs: string[] = [];
