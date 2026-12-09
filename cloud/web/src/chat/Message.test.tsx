@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import Message from './Message.js';
+import { LocalFileContext } from '../components/localFileLinks.js';
 import { fetchPendingMedia, saveFile } from '../lib/api.js';
 import { _resetPendingMediaForTests } from '../lib/pendingMedia.js';
 import type { ChatMessage } from './useChatSession.js';
@@ -322,5 +323,67 @@ describe('Message — the finished run’s tree', () => {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
       window.scrollTo = scrollTo;
     }
+  });
+});
+
+describe('Message — on a phone', () => {
+  it('shows a user message\'s actions on a tap on it, where there is no hover', () => {
+    render(<Message message={base({ content: 'Make me a PDF' })} onEdit={() => {}} onDelete={() => {}} />);
+    const actions = screen.getByTestId('message-actions');
+    expect(actions).not.toHaveAttribute('data-shown');
+    expect(actions.className).toContain('[@media(hover:none)]:hidden');
+    fireEvent.click(screen.getByText('Make me a PDF'));
+    expect(actions).toHaveAttribute('data-shown', 'true');
+    expect(actions.className).not.toContain('[@media(hover:none)]:hidden');
+  });
+
+  it('gives a keyboard a way to the actions with no tap', () => {
+    render(<Message message={base({ content: 'Make me a PDF' })} onEdit={() => {}} onDelete={() => {}} />);
+    const toggle = screen.getByRole('button', { name: 'Message actions' });
+    // A real, focusable button ahead of the actions: Tab reaches it.
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', screen.getByTestId('message-actions').id);
+    // Enter or Space on a button is a click.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const actions = screen.getByTestId('message-actions');
+    expect(actions).toHaveAttribute('data-shown', 'true');
+    expect(actions.className).not.toContain('[@media(hover:none)]:hidden');
+    for (const name of ['Copy', 'Edit']) {
+      const button = within(actions).getByRole('button', { name });
+      button.focus();
+      expect(document.activeElement).toBe(button);
+    }
+  });
+});
+
+describe('Message — files the run made', () => {
+  const reply = base({ id: 'a1', role: 'assistant', content: 'Done: [the stories](stories.pdf), and [again](stories.pdf). ![cover](cover.png)' });
+
+  it('puts each sandbox file the reply links to in a card with a Download button', async () => {
+    const open = vi.fn().mockResolvedValue(true);
+    render(<LocalFileContext.Provider value={open}><Message message={reply} /></LocalFileContext.Provider>);
+    const cards = screen.getByTestId('sandbox-files');
+    expect(cards.children).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Download stories.pdf' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('stories.pdf'));
+  });
+
+  it('says so when the file is gone from the sandbox', async () => {
+    const open = vi.fn().mockResolvedValue(false);
+    render(<LocalFileContext.Provider value={open}><Message message={reply} /></LocalFileContext.Provider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Download stories.pdf' }));
+    expect(await screen.findByText(/lasts only while this tab is open/)).toBeInTheDocument();
+  });
+
+  it('shows no card while the reply streams, or where no sandbox can answer', () => {
+    const open = vi.fn();
+    const { unmount } = render(<LocalFileContext.Provider value={open}><Message message={{ ...reply, streaming: true }} /></LocalFileContext.Provider>);
+    expect(screen.queryByTestId('sandbox-files')).not.toBeInTheDocument();
+    unmount();
+    render(<Message message={reply} />);
+    expect(screen.queryByTestId('sandbox-files')).not.toBeInTheDocument();
   });
 });

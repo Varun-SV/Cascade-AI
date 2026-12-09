@@ -4,6 +4,9 @@
 // from this chat's sandbox in the browser (LocalFileContext), and never navigates.
 
 import { createContext } from 'react';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { gfm } from 'micromark-extension-gfm';
 
 /** Opens a file from this chat's sandbox: true when it was found and saved. */
 export type OpenLocalFile = (path: string) => Promise<boolean>;
@@ -32,4 +35,31 @@ export function localFilePath(href: string | undefined): string | null {
   while (path.startsWith('./')) path = path.slice(2);
   try { path = decodeURIComponent(path); } catch { /* keep it as written */ }
   return path || null;
+}
+
+/** A Markdown tree node, as far as the walk below reads one. */
+interface MdNode { type: string; url?: string; identifier?: string; children?: MdNode[] }
+
+/**
+ * The workspace files a reply links to, each once, in order: the deliverables a card
+ * under the reply offers to download. The reply is parsed as the renderer parses it
+ * (CommonMark and GFM), so only real links count: a `[x](report.txt)` inside code is
+ * text, not a link. Pictures (`![…](…)`) are left out: they show inline.
+ */
+export function linkedLocalFiles(markdown: string): string[] {
+  const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }) as MdNode;
+  // A reference link (`[the stories][1]` … `[1]: stories.pdf`) points at a definition.
+  const defined = new Map<string, string>();
+  const walk = (node: MdNode, seen: (n: MdNode) => void) => {
+    seen(node);
+    for (const child of node.children ?? []) walk(child, seen);
+  };
+  walk(tree, (n) => { if (n.type === 'definition' && n.identifier && n.url) defined.set(n.identifier, n.url); });
+  const out: string[] = [];
+  walk(tree, (n) => {
+    const href = n.type === 'link' ? n.url : n.type === 'linkReference' && n.identifier ? defined.get(n.identifier) : undefined;
+    const path = localFilePath(href);
+    if (path && !out.includes(path)) out.push(path);
+  });
+  return out;
 }

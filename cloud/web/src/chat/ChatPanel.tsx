@@ -204,6 +204,14 @@ export default function ChatPanel({
   // The status line clears when the answer starts streaming, but the run is
   // still working until it ends: its plan and tree stay for the whole of it.
   const detailShown = runDetail && (!!approval || activity.length > 0);
+  // On a phone the plan and the tree of agents fold behind the status line's Details,
+  // even with run details set to show: open, they pushed the reply off a small screen
+  // and repeated the status line word for word.
+  const phone = useMediaQuery('(max-width: 639px)');
+  const detailAlways = runDetail && !phone;
+  const shownStatus = status ?? (phone && detailShown ? 'Working…' : null);
+  // Whether the status line opens something: the tree, or (with run details on) the plan.
+  const canFold = !detailAlways && (activity.length > 0 || (runDetail && !!approval));
   const ctxWindow = contextWindow > 0 ? contextWindow : 128_000;
   const ctxFull = contextTokens > 0 && contextTokens / ctxWindow >= 0.85;
 
@@ -306,35 +314,35 @@ export default function ChatPanel({
                     {/* The spine: the brand ramp flowing down beside live work. */}
                     <div className="cascade-spine rounded-full" aria-hidden="true" />
                     <div className="flex min-w-0 flex-col gap-2.5">
-                      {status && (
+                      {shownStatus && (
                       <button
                         type="button"
-                        onClick={() => !runDetail && activity.length > 0 && setActivityOpen((o) => !o)}
-                        disabled={runDetail || activity.length === 0}
-                        className={`group flex items-center gap-[9px] self-start text-[14px] text-ink-300 ${!runDetail && activity.length > 0 ? 'cursor-pointer hover:text-ink-50' : 'cursor-default'}`}
-                        aria-expanded={runDetail ? undefined : activityOpen}
+                        onClick={() => canFold && setActivityOpen((o) => !o)}
+                        disabled={!canFold}
+                        className={`group flex items-center gap-[9px] self-start text-[14px] text-ink-300 ${canFold ? 'cursor-pointer hover:text-ink-50' : 'cursor-default'}`}
+                        aria-expanded={detailAlways ? undefined : activityOpen}
                       >
                         <span ref={statusMarkRef} className="inline-flex"><CascadeMark size={18} lit={litTiers} /></span>
                         <AnimatePresence mode="wait" initial={false}>
                           <motion.span
-                            key={status}
+                            key={shownStatus}
                             className="shimmer-text"
                             initial={{ opacity: 0, y: 4 }}
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -4 }}
                             transition={{ duration: 0.18 }}
                           >
-                            {status}
+                            {shownStatus}
                           </motion.span>
                         </AnimatePresence>
-                        {!runDetail && activity.length > 0 && (
+                        {canFold && (
                           <ChevronDown size={13} className={`text-ink-500 transition-transform group-hover:text-ink-300 ${activityOpen ? 'rotate-180' : ''}`} />
                         )}
                       </button>
                       )}
-                      {runDetail && approval && <PlanNotice approval={approval} />}
+                      {runDetail && (detailAlways || activityOpen) && approval && <PlanNotice approval={approval} />}
                       <AnimatePresence initial={false}>
-                        {(runDetail || activityOpen) && activity.length > 0 && <ActivityDrawer activity={activity} />}
+                        {(detailAlways || activityOpen) && activity.length > 0 && <ActivityDrawer activity={activity} />}
                       </AnimatePresence>
                       {/* A rejected review is shown WITHOUT waiting for the tree to be
                           opened: it explains why the run is repeating itself, which is

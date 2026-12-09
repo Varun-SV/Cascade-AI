@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { PanelLeft, ChevronDown, TrendingDown, Pencil, Folder, MonitorSmartphone, Trash2, ChartColumn } from 'lucide-react';
+import { PanelLeft, ChevronDown, TrendingDown, Pencil, Folder, MonitorSmartphone, Trash2, ChartColumn, SquarePen } from 'lucide-react';
 import Menu, { type MenuItem } from '../components/Menu.js';
 
 interface Props {
@@ -21,6 +21,8 @@ interface Props {
   onContinueElsewhere: () => void;
   onOpenFiles: () => void;
   onDeleteChat: () => void;
+  /** Starts a new chat; the header offers it whenever the sidebar (and its New chat) is hidden. */
+  onNewChat?: () => void;
 }
 
 function money(v: number): string {
@@ -29,7 +31,7 @@ function money(v: number): string {
 
 export default function ChatTopBar({
   title, conversationId, sidebarOpen, onOpenSidebar, savedUsd, spentUsd = 0, savedReplies = 0, onShowWhy, onOpenSpend,
-  onRename, onContinueElsewhere, onOpenFiles, onDeleteChat,
+  onRename, onContinueElsewhere, onOpenFiles, onDeleteChat, onNewChat,
 }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [savedAnchor, setSavedAnchor] = useState<HTMLElement | null>(null);
@@ -125,6 +127,9 @@ export default function ChatTopBar({
           <span className="truncate">{title ?? 'New chat'}</span>
           <ChevronDown size={14} className="shrink-0" />
         </button>
+      ) : title ? (
+        // A first turn's chat: named already, but not yet one to rename or delete.
+        <span className="min-w-0 max-w-[min(52vw,480px)] truncate px-2.5 py-1.5 text-[13.5px] text-ink-300">{title}</span>
       ) : null}
       <span className="min-w-0 flex-1" />
       {savedUsd > 0 && (
@@ -137,6 +142,11 @@ export default function ChatTopBar({
           className="receipt inline-flex shrink-0 items-center gap-1.5 rounded-lg px-[9px] py-[5px] text-success-300 hover:bg-elev/[0.05]"
         >
           <TrendingDown size={14} /> saved ${money(savedUsd)}
+        </button>
+      )}
+      {!sidebarOpen && onNewChat && (
+        <button type="button" aria-label="New chat" onClick={onNewChat} className="cz-ib">
+          <SquarePen size={17} />
         </button>
       )}
       {anchor && <Menu label="Chat" anchor={anchor} items={items} onClose={() => setAnchor(null)} />}

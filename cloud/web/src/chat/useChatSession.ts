@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { environmentForRun } from '../lib/workspaceRun.js';
+import { plainAction } from '../lib/plainStatus.js';
 import type { Socket } from 'socket.io-client';
 import type { ProviderConfig, WhyReport } from '../lib/types.js';
 import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback } from '../lib/api.js';
@@ -117,7 +118,7 @@ function statusLabel(e: Record<string, unknown>): string {
     return causes.length ? `${what} — blocked by ${causes.join(', ')}` : `${what} — blocked upstream`;
   }
 
-  if (action) return `${action}…`;
+  if (action) return `${plainAction(action)}…`;
   if (role.startsWith('T1')) return 'Mapping the approach…';
   if (role.startsWith('T2')) return label ? `Cascading: ${label}…` : 'Cascading — delegating to specialists…';
   if (role.startsWith('T3')) return label ? `Working: ${label}…` : 'Working…';

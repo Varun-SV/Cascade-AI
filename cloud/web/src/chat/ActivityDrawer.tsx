@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { CheckCircle2, AlertTriangle, ArrowUpCircle, Ban, Brain, ChevronRight } from 'lucide-react';
 import CascadeMark from '../components/CascadeMark.js';
 import type { ActivityNode } from './useChatSession.js';
+import { plainAction } from '../lib/plainStatus.js';
 
 // Human name + indent depth for each tier role. Cascade orchestrates
 // T1 (Administrator) → T2 (Manager) → T3 (Worker); the drawer renders that
@@ -87,7 +88,7 @@ export default function ActivityDrawer({ activity }: { activity: ActivityNode[] 
       <div className="flex flex-col">
         {nodes.map((n) => {
           const { name, level } = tierMeta(n.role);
-          const detail = n.currentAction || n.label;
+          const detail = (n.currentAction && plainAction(n.currentAction)) || n.label;
           const tier = n.role.slice(0, 2);
           const dot = tier === 'T1' ? 'bg-t1' : tier === 'T2' ? 'bg-t2' : tier === 'T3' ? 'bg-t3' : 'bg-ink-500';
           return (

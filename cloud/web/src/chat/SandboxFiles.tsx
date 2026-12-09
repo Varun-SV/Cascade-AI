@@ -53,16 +53,31 @@ export default function SandboxFiles({ sandbox, version, save = saveBytes }: Pro
     sandbox.read(path).then((bytes) => save(path, bytes), (e: unknown) => setFailed(`Could not read ${path}: ${e instanceof Error ? e.message : String(e)}`));
   };
 
+  const refresh = (
+    <button type="button" onClick={load} aria-label="Refresh the sandbox's files" className="rounded-md p-1 text-ink-500 hover:bg-elev/[0.05] hover:text-ink-300">
+      <RefreshCw size={13} />
+    </button>
+  );
+
+  // Before any file exists this is one quiet line, not an empty box: a run's first
+  // minutes showed two blocks about a sandbox with nothing in it.
+  if (files && files.length === 0 && !failed) {
+    return (
+      <section aria-label="Files in the sandbox" className="flex items-center gap-1.5 px-1 text-[12.5px] text-ink-500">
+        <span className="min-w-0 flex-1">No files yet. They stay while this tab is open.</span>
+        {refresh}
+      </section>
+    );
+  }
+
   return (
     <section aria-label="Files in the sandbox" className="rounded-xl bg-sunk/60 p-2.5" style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.1)' }}>
       <div className="mb-1.5 flex items-center gap-2">
         <h3 className="m-0 flex-1 text-[12.5px] font-medium text-ink-300">Files in the sandbox</h3>
-        <button type="button" onClick={load} aria-label="Refresh the sandbox's files" className="rounded-md p-1 text-ink-500 hover:bg-elev/[0.05] hover:text-ink-300">
-          <RefreshCw size={13} />
-        </button>
+        {refresh}
       </div>
       {failed && <p className="m-0 mb-1 text-[12.5px] text-danger-500">{failed}</p>}
-      {files && files.length === 0 && <p className="m-0 text-[12.5px] text-ink-500">None yet. They stay while this tab is open.</p>}
+      {files && files.length === 0 && <p className="m-0 text-[12.5px] text-ink-500">No files yet. They stay while this tab is open.</p>}
       {files && files.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {files.map((f) => (
