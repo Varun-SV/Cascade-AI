@@ -33,3 +33,19 @@ export function localFilePath(href: string | undefined): string | null {
   try { path = decodeURIComponent(path); } catch { /* keep it as written */ }
   return path || null;
 }
+
+/**
+ * The workspace files a reply links to, each once, in order: the deliverables a card
+ * under the reply offers to download. Pictures (`![…](…)`) are left out: they show inline.
+ */
+export function linkedLocalFiles(markdown: string): string[] {
+  const out: string[] = [];
+  // [text](target) or [text](target "title"); the text has no brackets, the target no spaces.
+  const link = /(!?)\[[^\][\n]*\]\(\s*<?([^\s)>]+)>?(?:\s+"[^"\n]*")?\s*\)/g;
+  for (let m = link.exec(markdown); m; m = link.exec(markdown)) {
+    if (m[1]) continue;
+    const path = localFilePath(m[2]);
+    if (path && !out.includes(path)) out.push(path);
+  }
+  return out;
+}

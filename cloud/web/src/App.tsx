@@ -168,6 +168,9 @@ export default function App() {
       adoptFirstTurnRef.current?.(conversationId, deviceId);
       // The first turn's sandbox (kept under its run) becomes that chat's, now that it has an id (sandbox/tab.ts).
       adoptRunSandbox(runId, conversationId);
+      // The server has titled the new chat already (chat-title.ts): list it now, so the
+      // header and the sidebar name it while its first run works, not after.
+      refreshConversations();
     },
   );
   const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox());
@@ -285,7 +288,8 @@ export default function App() {
     return <LandingPage config={config} onDevLogin={refreshMe} reduceMotion={reduceMotion} />;
   }
 
-  const activeTitle = titleOf(chat.conversationId, conversations, opened);
+  // A first turn's chat is known by its adopted id until the run ends.
+  const activeTitle = titleOf(chat.conversationId ?? chat.activeConversation, conversations, opened);
   // What delegation saved across this chat, from each reply's stored /why
   // report — so the figure is the same after a reload, or on another day.
   const replies = chat.messages.filter((m) => m.role === 'assistant' && !m.streaming);
@@ -435,6 +439,7 @@ export default function App() {
           onContinueElsewhere={() => setShowContinue(true)}
           onOpenFiles={() => setShowFiles(true)}
           onDeleteChat={() => void deleteActive()}
+          onNewChat={newChat}
         />
         <div className="min-h-0 flex-1">
           <ChatPanel

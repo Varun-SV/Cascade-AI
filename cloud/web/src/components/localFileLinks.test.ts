@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { localFilePath } from './localFileLinks.js';
+import { linkedLocalFiles, localFilePath } from './localFileLinks.js';
 
 describe('localFilePath', () => {
   it('reads a relative link as a file in the run\'s workspace', () => {
@@ -20,5 +20,17 @@ describe('localFilePath', () => {
     for (const href of ['https://example.com/a.pdf', 'mailto:a@example.com', '/api/files/abc', '//cdn.example.com/x.js', '#section', '?q=1', '', undefined]) {
       expect(localFilePath(href)).toBeNull();
     }
+  });
+});
+
+describe('linkedLocalFiles', () => {
+  it('lists the workspace files a reply links to, once each, in order, and skips pictures and web links', () => {
+    const md = [
+      'Here is [the stories](stories.pdf) and [the notes](./notes.md "notes").',
+      'Again: [stories](stories.pdf). A [site](https://example.com/a.pdf) and [an anchor](#x).',
+      '![cover](cover.png) and [data](<sandbox:/home/sandbox/out/data.csv>)',
+    ].join('\n');
+    expect(linkedLocalFiles(md)).toEqual(['stories.pdf', 'notes.md', 'out/data.csv']);
+    expect(linkedLocalFiles('No links here.')).toEqual([]);
   });
 });

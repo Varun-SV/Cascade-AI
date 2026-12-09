@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Copy, Check, RotateCcw, ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, FileText, Download, UploadCloud, Loader2, Eye, ThumbsUp, ThumbsDown, Image as ImageIcon, Film, Clock } from 'lucide-react';
 import { uploadUrl, saveFile, setFeedback, clearFeedback, fileDownloadUrl, type Verdict, type PendingMedia } from '../lib/api.js';
 import { usePendingMedia, markPendingMediaSaved } from '../lib/pendingMedia.js';
 import Markdown from '../components/Markdown.js';
+import { LocalFileContext, linkedLocalFiles, type OpenLocalFile } from '../components/localFileLinks.js';
 import FileViewerModal from '../components/FileViewerModal.js';
 import { fileExt } from '../lib/fileKind.js';
 import { isExportableExt, renderExport, exportLabel, sourceHint } from '../lib/exporters.js';
@@ -64,6 +65,39 @@ function FileIcon({ ext }: { ext: string }) {
     >
       {(ext || 'file').slice(0, 4)}
     </span>
+  );
+}
+
+/**
+ * A file the run made in this chat's sandbox and the reply links to: the deliverable,
+ * shown as a card under the reply with a Download button, not only as a link in the text.
+ */
+function SandboxFileCard({ path, open }: { path: string; open: OpenLocalFile }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'missing'>('idle');
+  const name = path.split('/').pop() || path;
+  const download = () => {
+    setState('busy');
+    open(path).then((found) => setState(found ? 'idle' : 'missing'), () => setState('missing'));
+  };
+  return (
+    <div className="flex items-center gap-3 rounded-xl bg-card px-3 py-2.5" style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.14)' }}>
+      <FileIcon ext={fileExt(name)} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[14px] font-medium text-ink-50" title={path}>{name}</div>
+        <div className="text-[12px] text-ink-500">
+          {state === 'missing' ? 'Not in this chat\'s sandbox: it lasts only while this tab is open' : 'In this chat\'s sandbox'}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={download}
+        disabled={state === 'busy'}
+        aria-label={`Download ${name}`}
+        className="cz-btn cz-btn-sm shrink-0"
+      >
+        <Download size={14} /> Download
+      </button>
+    </div>
   );
 }
 
@@ -584,6 +618,9 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
     setWhyOpen(true);
   }, [whyRequest]);
   const [editing, setEditing] = useState(false);
+  // On a touch screen, which has no hover, a message's actions wait for a tap on it.
+  const [actionsShown, setActionsShown] = useState(false);
+  const openLocal = useContext(LocalFileContext);
   const [draft, setDraft] = useState(message.content);
   // Only a reply that actually references generated media asks the server
   // which of it is still unsaved — an ordinary chat turn costs no request.
@@ -665,13 +702,20 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
           </div>
         ) : (
           message.content && (
-            <div className="max-w-[min(82%,600px)] whitespace-pre-wrap rounded-[14px] bg-bubble px-[15px] py-2.5 text-[15px] text-ink-50 [overflow-wrap:anywhere]">
+            <div
+              onClick={() => setActionsShown((v) => !v)}
+              className="max-w-[min(82%,600px)] whitespace-pre-wrap rounded-[14px] bg-bubble px-[15px] py-2.5 text-[15px] text-ink-50 [overflow-wrap:anywhere]"
+            >
               {message.content}
             </div>
           )
         )}
         {!editing && (message.content || (message.siblingIds?.length ?? 0) > 1) && (
-          <div className="flex items-center gap-px opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
+          <div
+            data-testid="message-actions"
+            data-shown={actionsShown || undefined}
+            className={`flex items-center gap-px opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100${actionsShown ? '' : ' [@media(hover:none)]:hidden [@media(hover:none)]:group-focus-within:flex'}`}
+          >
             <SiblingNav message={message} onSelect={onSelectSibling} />
             <CopyButton getText={() => message.content} />
             {onEdit && (
@@ -718,6 +762,11 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
             {rest && (
               <div className={`cascade-answer prose prose-invert max-w-none text-ink-100${message.streaming ? ' is-streaming' : justFinished ? ' cz-settle' : ''}`}>
                 <Markdown>{rest}</Markdown>
+              </div>
+            )}
+            {openLocal && !message.streaming && linkedLocalFiles(rest).length > 0 && (
+              <div className="mt-1 flex flex-col gap-2" data-testid="sandbox-files">
+                {linkedLocalFiles(rest).map((p) => <SandboxFileCard key={p} path={p} open={openLocal} />)}
               </div>
             )}
             {(files.length > 0 || unsavedMedia.length > 0) && (

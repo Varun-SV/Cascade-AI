@@ -78,4 +78,20 @@ describe('ChatTopBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
     expect(onOpenSidebar).toHaveBeenCalled();
   });
+
+  it('offers New chat whenever the sidebar is hidden, as it always is on a phone', () => {
+    const onNewChat = vi.fn();
+    renderBar({ sidebarOpen: false, onNewChat });
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(onNewChat).toHaveBeenCalled();
+    cleanup();
+    renderBar({ sidebarOpen: true, onNewChat });
+    expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument();
+  });
+
+  it('names a first turn\'s chat before it can be renamed or deleted', () => {
+    renderBar({ conversationId: undefined, title: 'Short stories for children' });
+    expect(screen.getByText('Short stories for children')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Short stories/ })).not.toBeInTheDocument();
+  });
 });

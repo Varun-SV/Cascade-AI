@@ -94,7 +94,7 @@ describe('SandboxFiles', () => {
     expect(sandbox.read).toHaveBeenCalledWith('report.csv');
     files = [];
     rerender(<SandboxFiles sandbox={sandbox} version="b" save={save} />);
-    expect(await screen.findByText(/None yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/No files yet/)).toBeInTheDocument();
     expect(sandbox.files).toHaveBeenCalledTimes(2);
   });
   it('shows nothing without a sandbox, and says so when the files cannot be listed', async () => {

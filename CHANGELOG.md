@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The message box fits a phone.** Below 640px wide it is one row: attach, one options chip naming what is set (for example "Python sandbox · Web · Auto"), and send. The chip opens a bottom sheet with every option the desktop's menus have: where the chat works, web search and connectors, routing and depth, thinking, and skill. Stop takes Send's place, round and quiet, instead of a bright square on a second row. The desktop layout is unchanged.
 - **The sidebar fits a phone.** It opens as a drawer over a darker page (85% of the width, up to 330px) with a close button, a full-width New chat button, a search box that is always there, and Files and Skills side by side. Swipe a chat left for Rename and Delete, or press and hold it for the same choices in a sheet, instead of a delete icon on every row. Tapping your name opens an account sheet with today's runs and savings in plain words, then Memory and Import, Connectors, API keys and Settings, and More; token counts and the tier mix stay on Spend & savings.
 - **Chats are grouped by day** (Today, Yesterday, Previous 7 days, Earlier) in the sidebar on every screen size, where they were one Recents list.
+- **A run reads in plain words.** The status line and the tree of agents say what a worker is doing ("Running commands", "Searching the web", "Drawing a picture") instead of "Using tool: shell". On a phone the plan and the tree fold behind the status line, which opens them, even with run details set to show: open, they repeated the status line and pushed the reply off the screen.
+- **A reply's files are cards.** Each file in this chat's sandbox that a reply links to gets a card under it with its type, name and a Download button.
+- **The chat header on a phone** has a New chat button (whenever the sidebar is hidden), and names a new chat while its first run works rather than after.
+- **Quieter around a run.** An empty sandbox is one line ("No files yet"), not a box. On a touch screen a message's copy, edit and delete wait for a tap on it.
 
 ## 1.3.0 - 2026-12-09
 
