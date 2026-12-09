@@ -5,6 +5,12 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.3.0 - 2026-12-09
+
+### Changed
+- **The desktop app runs on Electron 45.** It was held on Electron 41, whose security support has ended (only 43, 44 and 45 still get fixes). The hold was better-sqlite3, the native database module, which needs a separate build for every Electron version and publishes ready-made ones only up to Electron 42.
+- **Cascade's own SQLite, with nothing to build.** The library (CLI, desktop app, SDK) now uses Node's built-in SQLite (`node:sqlite`, in every Node this package supports and in Electron) through a small adapter, `src/utils/sqlite.ts`, that behaves like better-sqlite3 where Cascade relies on it. That removes the native-module steps from the desktop packaging and the release build, and the "native bindings are missing" install failure on the CLI. Existing databases open as before: it is the same SQLite file format. The hosted server still uses better-sqlite3, on plain Node, where it never caused this problem.
+
 ## 1.2.1 - 2026-12-09
 
 ### Changed

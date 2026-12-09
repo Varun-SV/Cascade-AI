@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import Database from 'better-sqlite3';
+import { openSqlite } from '../utils/sqlite.js';
 import { SqliteVectorStore } from './sqlite-store.js';
 import { Retriever, reciprocalRankFusion } from './retriever.js';
 import { LLMReranker } from './rerank.js';
@@ -46,7 +46,7 @@ describe('reciprocalRankFusion', () => {
 
 describe('Retriever + SqliteVectorStore', () => {
   const build = () => {
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     return new Retriever(new FakeEmbedder(), new SqliteVectorStore(db));
   };
   const NS = 'user1';
@@ -89,7 +89,7 @@ describe('Retriever + SqliteVectorStore', () => {
   // dimensions, on top of the text and the rows. Survivable only while
   // ingestion truncated at 200,000 characters — which it no longer does.
   it('embeds and writes in slices, so one corpus is not held whole', async () => {
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     // An embedder that records how many texts it was handed per call, and how
     // many records the store already held at that moment. If indexing still
     // did one pass, the second number would be 0 right up to the end.
@@ -123,7 +123,7 @@ describe('Retriever + SqliteVectorStore', () => {
   // ANY row" — so a slice that landed before a later one failed would mark the
   // source indexed forever and every later search would silently miss the rest.
   it('leaves nothing behind when a later slice fails, so a retry can work', async () => {
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const store = new SqliteVectorStore(db);
     let calls = 0;
     const flaky: Embedder = {
@@ -155,7 +155,7 @@ describe('Retriever + SqliteVectorStore', () => {
   // `hasSource` TRUE over an index missing everything the loser wrote. Worse
   // than the bug it was fixing, because it looks complete.
   it('serializes two attempts on one source, so a failure cannot eat the other', async () => {
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const store = new SqliteVectorStore(db);
     const chunks = Array.from({ length: 1000 }, (_, i) => ({ text: `chunk ${i}`, ord: i }));
 
@@ -198,7 +198,7 @@ describe('Retriever + SqliteVectorStore', () => {
   it('does not embed twice when two runs attach the same document at once', async () => {
     // The lock is also a cost fix: the second attempt finds the work done and
     // returns without asking the provider for anything.
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const store = new SqliteVectorStore(db);
     let embedCalls = 0;
     const counting: Embedder = {
@@ -230,7 +230,7 @@ describe('Retriever + SqliteVectorStore', () => {
     // and rollback is `deleteSource`, which is unscoped. So the failing attempt
     // takes the survivor's slices with it and the survivor finishes over the
     // hole, reporting itself complete under its own model.
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const store = new SqliteVectorStore(db);
     const chunks = Array.from({ length: 1000 }, (_, i) => ({ text: `chunk ${i}`, ord: i }));
 
@@ -287,7 +287,7 @@ describe('Retriever + SqliteVectorStore', () => {
     // Serializing WRITERS does not cover this: the writer's lock is released
     // when `index()` returns, so the next model may start replacing rows while
     // this caller is still searching. The read has to carry the model too.
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const real = new SqliteVectorStore(db);
     let askedFor: string | undefined;
     const spying = {
@@ -313,7 +313,7 @@ describe('Retriever + SqliteVectorStore', () => {
     // scores its own query against those rows, and because the cosine loop
     // walks `Math.min(a.length, b.length)` it truncates to the shorter vector
     // and returns a perfectly plausible number.
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const store = new SqliteVectorStore(db);
     const text = 'photosynthesis in green plants';
 
@@ -343,7 +343,7 @@ describe('Retriever + SqliteVectorStore', () => {
   it('stops indexing when the run is cancelled, and leaves no partial index', async () => {
     // Near the 25M-character ceiling a document is ~12,500 chunks and well over
     // a hundred paid embedding requests. Stop used to buy none of them back.
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const store = new SqliteVectorStore(db);
     const controller = new AbortController();
     let embedCalls = 0;
@@ -374,7 +374,7 @@ describe('Retriever + SqliteVectorStore', () => {
     // document's indexing, which is exactly long enough for the user to give
     // up. Coming out of it and starting to embed anyway is the waste the
     // signal exists to stop.
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     const store = new SqliteVectorStore(db);
     const chunks = [{ text: 'hello world', ord: 0 }];
 
@@ -436,7 +436,7 @@ describe('Retriever + SqliteVectorStore', () => {
   });
 
   it('applies a configured reranker to the fused candidates', async () => {
-    const db = new Database(':memory:');
+    const db = openSqlite(':memory:');
     // A reranker that always promotes the passage mentioning "taxes".
     const reranker = new LLMReranker({
       complete: async (prompt: string) => {

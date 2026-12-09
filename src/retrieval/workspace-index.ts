@@ -9,7 +9,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type Database from 'better-sqlite3';
+import type { SqliteDatabase } from '../utils/sqlite.js';
 import type { Embedder, ScoredChunk } from './types.js';
 import type { Reranker } from './rerank.js';
 import { Retriever } from './retriever.js';
@@ -28,8 +28,8 @@ const HARD_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next'
 
 export interface WorkspaceIndexOptions {
   root: string;
-  /** better-sqlite3 DB hosting vectors + the manifest. */
-  db: Database.Database;
+  /** The SQLite database (utils/sqlite.ts) hosting vectors + the manifest. */
+  db: SqliteDatabase;
   embedder: Embedder;
   reranker?: Reranker;
   /** Predicate for paths to skip (e.g. CascadeIgnore.isIgnored bound to root). */
@@ -57,7 +57,7 @@ export interface RefreshResult {
 
 export class WorkspaceIndex {
   private readonly root: string;
-  private readonly db: Database.Database;
+  private readonly db: SqliteDatabase;
   private readonly store: SqliteVectorStore;
   private readonly retriever: Retriever;
   private readonly namespace: string;

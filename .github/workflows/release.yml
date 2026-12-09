@@ -153,8 +153,8 @@ jobs:
         with:
           node-version: '22'
 
-      # Python 3.11 still ships distutils, which node-gyp needs to compile the
-      # core's native better-sqlite3 dependency (Python 3.12 removed it).
+      # Python 3.11 still ships distutils, which node-gyp needs to compile
+      # node-pty for Electron (Python 3.12 removed it).
       - name: Setup Python (node-gyp toolchain)
         uses: actions/setup-python@v7
         with:
@@ -198,9 +198,8 @@ jobs:
 
       - name: Rebuild native modules for Electron
         working-directory: app
-        # node-pty lives in app/node_modules; better-sqlite3 (the embedded
-        # backend's DB engine) is hoisted to the repo-root node_modules, so it's
-        # rebuilt with an explicit --module-dir against the same Electron version.
+        # node-pty lives in app/node_modules. The embedded backend's database is
+        # Electron's own SQLite (node:sqlite), so there is nothing else to rebuild.
         #
         # IMPORTANT: use -o/--only, NOT -w/--which-module. `-w` maps to
         # @electron/rebuild's `extraModules` — it does NOT restrict what gets
@@ -227,8 +226,6 @@ jobs:
         # walks up from app/ and finds it in either layout.
         run: |
           npx @electron/rebuild -f -o node-pty
-          ELECTRON_VERSION=$(node -p "require('electron/package.json').version")
-          npx @electron/rebuild -f -m .. -o better-sqlite3 --version "$ELECTRON_VERSION"
         shell: bash
 
       - name: Package & publish installer

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import Database from 'better-sqlite3';
+import { openSqlite, type SqliteDatabase } from '../utils/sqlite.js';
 import { WorkspaceIndex } from './workspace-index.js';
 import { WorkspaceGate } from '../tools/workspace-gate.js';
 import type { Embedder } from './types.js';
@@ -27,12 +27,12 @@ class FakeEmbedder implements Embedder {
 
 describe('WorkspaceIndex', () => {
   let root: string;
-  let db: Database.Database;
+  let db: SqliteDatabase;
   const make = () => new WorkspaceIndex({ root, db, embedder: new FakeEmbedder() });
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-ws-'));
-    db = new Database(':memory:');
+    db = openSqlite(':memory:');
   });
   afterEach(async () => {
     db.close();

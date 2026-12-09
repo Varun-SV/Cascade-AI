@@ -7,16 +7,16 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MemoryStore } from '../memory/store.js';
 import { DashboardServer } from './server.js';
+import { openSqlite } from '../utils/sqlite.js';
 import type { Checkpoints } from '../core/checkpoints.js';
 import { attachmentIdsFrom, filesForRun, parseNewAttachment, withDocuments } from './run-files.js';
 import type { CascadeConfig } from '../types.js';
 
 const hasSqlite = (() => {
-  try { const D = createRequire(import.meta.url)('better-sqlite3'); new D(':memory:').close(); return true; } catch { return false; }
+  try { openSqlite(':memory:').close(); return true; } catch { return false; }
 })();
 
 const closers: (() => unknown)[] = [];

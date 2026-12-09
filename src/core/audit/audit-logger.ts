@@ -1,4 +1,4 @@
-import Database, { type Database as SQLiteDatabase } from 'better-sqlite3';
+import { openSqlite, type SqliteDatabase as SQLiteDatabase } from '../../utils/sqlite.js';
 import path from 'node:path';
 import { projectStateDir } from '../../config/project-state.js';
 import fs from 'node:fs';
@@ -37,7 +37,7 @@ export class AuditLogger {
     
     this.initEncryptionKey();
     
-    this.db = new Database(this.dbPath);
+    this.db = openSqlite(this.dbPath);
     this.db.pragma('journal_mode = WAL');
     
     this.db.exec(`
