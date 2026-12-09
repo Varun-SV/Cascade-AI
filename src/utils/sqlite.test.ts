@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { openSqlite } from './sqlite.js';
 
@@ -49,6 +52,32 @@ describe('openSqlite (node:sqlite, shaped like better-sqlite3)', () => {
     });
     outer();
     expect(db.prepare('SELECT a FROM t ORDER BY a').all().map((r: { a: number }) => r.a)).toEqual([1, 2, 4, 6]);
+  });
+
+  it('waits 5 seconds for another connection\'s lock unless told otherwise, as better-sqlite3 did', () => {
+    expect(openSqlite(':memory:').pragma('busy_timeout', { simple: true })).toBe(5000);
+    expect(openSqlite(':memory:', { timeout: 0 }).pragma('busy_timeout', { simple: true })).toBe(0);
+    expect(openSqlite(':memory:', { timeout: 250 }).pragma('busy_timeout', { simple: true })).toBe(250);
+  });
+
+  it('waits out a brief write lock held by another connection instead of failing at once', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sqlite-'));
+    try {
+      const file = path.join(dir, 'index.db');
+      const a = openSqlite(file);
+      a.exec('CREATE TABLE t (x)');
+      a.exec('BEGIN IMMEDIATE');
+      const b = openSqlite(file, { timeout: 0 });
+      // With no wait, the second writer fails at once while the first holds the lock.
+      expect(() => b.exec('INSERT INTO t VALUES (1)')).toThrow(/locked|busy/i);
+      a.exec('COMMIT');
+      b.exec('INSERT INTO t VALUES (2)');
+      expect(a.prepare('SELECT x FROM t').all()).toEqual([{ x: 2 }]);
+      a.close();
+      b.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('closes once, and says so', () => {

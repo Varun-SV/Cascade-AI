@@ -168,15 +168,20 @@ class Database implements SqliteDatabase {
   }
 }
 
+/** better-sqlite3's busy timeout, kept: how long a write waits for another connection's lock. */
+export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
+
 /**
  * Opens (creating when missing) the database at `path`, or an in-memory one for ':memory:'.
- * `timeout` is how long, in ms, a write waits for another connection's lock (busy timeout).
+ * `timeout` is how long, in ms, a write waits for another connection's lock (busy timeout):
+ * 5 seconds unless given, as better-sqlite3 waited. Node's own default is 0, which made a
+ * brief overlap (`cascade index` while a run has the same workspace index open) fail at once.
  */
 export function openSqlite(path: string, options: { timeout?: number; readonly?: boolean } = {}): SqliteDatabase {
   const { DatabaseSync } = nodeSqlite();
   const db = new DatabaseSync(path, {
     ...(options.readonly ? { readOnly: true } : {}),
-    ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+    timeout: options.timeout ?? DEFAULT_BUSY_TIMEOUT_MS,
   });
   return new Database(db);
 }
