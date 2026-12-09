@@ -1,11 +1,13 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { ChevronLeft, X } from 'lucide-react';
 
 interface Props {
   /** The sheet's heading, and its accessible name. */
   title: string;
   onClose: () => void;
+  /** Shown as a back arrow before the title: a sheet that has stepped into one of its parts. */
+  onBack?: () => void;
   children: ReactNode;
 }
 
@@ -15,7 +17,7 @@ interface Props {
  * closes it; the page behind does not scroll while it is open. Rendered into <body>, so
  * no overflow-hidden ancestor clips it.
  */
-export default function Sheet({ title, onClose, children }: Props) {
+export default function Sheet({ title, onClose, onBack, children }: Props) {
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -44,6 +46,11 @@ export default function Sheet({ title, onClose, children }: Props) {
       >
         <div className="mx-auto mb-1 mt-2.5 h-[5px] w-10 shrink-0 rounded-full bg-elev/25" aria-hidden="true" />
         <div className="flex shrink-0 items-center px-4 pb-1 pt-1">
+          {onBack && (
+            <button type="button" aria-label="Back" onClick={onBack} className="cz-ib -ml-1.5 mr-1">
+              <ChevronLeft size={20} />
+            </button>
+          )}
           <h2 className="m-0 flex-1 text-[16px] font-semibold text-ink-50">{title}</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="cz-ib"><X size={18} /></button>
         </div>

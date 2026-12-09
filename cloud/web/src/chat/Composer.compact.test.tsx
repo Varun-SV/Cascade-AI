@@ -47,22 +47,43 @@ describe('the composer on a phone', () => {
     expect(screen.queryByRole('button', { name: 'Environment' })).toBeNull();
   });
 
-  it('opens every option in one sheet, and a change there reaches the chat', () => {
+  it('opens on a short summary: one row per part, each naming what is set', () => {
     const ws = workspace();
-    const props = renderPhone({ workspace: ws });
+    renderPhone({ workspace: ws });
     fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     expect(ws.onOpen).toHaveBeenCalled();
     const sheet = screen.getByRole('dialog', { name: 'Options for this chat' });
-    for (const heading of ['Where this chat works', 'Tools', 'Routing', 'Depth', 'Thinking', 'Skill']) {
-      expect(within(sheet).getByText(heading)).toBeInTheDocument();
+    for (const row of ['Where it works: Cloud', 'Tools: Web', 'Routing: Auto', 'Depth: Auto', 'Thinking: Auto', 'Skill: General']) {
+      expect(within(sheet).getByRole('button', { name: row })).toBeInTheDocument();
     }
-    // Attaching has its own button in the row, so the sheet does not offer it again.
+    expect(within(sheet).getByRole('menuitemcheckbox', { name: /fast answer/i })).toBeInTheDocument();
+    // The long lists wait behind their rows, and attaching has its own button in the row.
+    expect(within(sheet).queryByRole('menuitemradio')).toBeNull();
     expect(within(sheet).queryByText('Attach files')).toBeNull();
+    expect(within(sheet).queryByRole('button', { name: 'Back' })).toBeNull();
+  });
+
+  it('opens one part from its row, and a change there reaches the chat', () => {
+    const props = renderPhone({ workspace: workspace() });
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tools: Web' }));
+    let sheet = screen.getByRole('dialog', { name: 'Tools' });
+    // A switch leaves the part open: several may be flipped in a row.
     fireEvent.click(within(sheet).getByRole('menuitemcheckbox', { name: /web search/i }));
     expect(props.onWebSearchChange).toHaveBeenCalledWith(false);
+    expect(screen.getByRole('dialog', { name: 'Tools' })).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Back' }));
+    // A choice goes back to the summary, which shows it.
+    fireEvent.click(screen.getByRole('button', { name: /^Skill: / }));
+    sheet = screen.getByRole('dialog', { name: 'Skill' });
+    expect(within(sheet).queryByText('Code reviewer')).toBeNull();
     fireEvent.click(within(sheet).getByRole('menuitemradio', { name: /writing editor/i }));
     expect(props.onSkillChange).toHaveBeenCalledWith('writer');
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('dialog', { name: 'Options for this chat' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Depth: Auto' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Depth' })).getByRole('menuitemradio', { name: /thorough/i }));
+    expect(props.onForceTierChange).toHaveBeenCalledWith('T1');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

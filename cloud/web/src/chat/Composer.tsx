@@ -3,7 +3,7 @@ import { browserChip, CHECKING, type BrowserAllowanceView } from './browserAllow
 import clsx from 'clsx';
 import {
   ArrowUp, Paperclip, X, Loader2, Globe, Square, Zap, FileText, MonitorPlay, Plus, SlidersHorizontal,
-  ChevronDown, Sparkles, Settings2, Plug, Brain, Laptop,
+  ChevronDown, ChevronRight, Sparkles, Settings2, Plug, Brain, Laptop, Cloud, Wrench, Shuffle, Layers,
 } from 'lucide-react';
 import Menu, { MenuRows, type MenuItem } from '../components/Menu.js';
 import Sheet from '../components/Sheet.js';
@@ -150,6 +150,9 @@ const THINKING_OPTIONS: Record<ThinkingLevel, { label: string; sub: string }> = 
 
 type MenuKey = 'plus' | 'tools' | 'mode' | 'env' | 'thinking';
 
+/** What the phone's options sheet shows: the summary, or one part of the options. */
+type SheetView = 'home' | 'env' | 'tools' | 'routing' | 'depth' | 'thinking' | 'skill';
+
 export default function Composer({
   skills, skillId, onSkillChange, hasProviders, busy, onSend, onStop,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
@@ -172,7 +175,9 @@ export default function Composer({
   const [menu, setMenu] = useState<{ key: MenuKey; anchor: HTMLElement } | null>(null);
   // A phone: one row (attach, an options chip, send), and the options in a bottom sheet.
   const compact = useMediaQuery('(max-width: 639px)');
-  const [sheet, setSheet] = useState(false);
+  // The sheet opens on a short summary, one row per kind of option; a row opens just that part.
+  const [sheet, setSheet] = useState<SheetView | null>(null);
+  const sheetOpen = sheet !== null;
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -194,15 +199,15 @@ export default function Composer({
   // A run takes its options when it starts, so they are locked until it ends:
   // a switch flipped mid-run would describe a run that never had it.
   useEffect(() => {
-    if (busy) { setMenu(null); setSheet(false); }
+    if (busy) { setMenu(null); setSheet(null); }
   }, [busy]);
 
   // The tools menu lists your connectors; read them when it opens so a change
   // made in the Connectors window shows up here.
   useEffect(() => {
-    if (menu?.key !== 'tools' && !sheet) return;
+    if (menu?.key !== 'tools' && !sheetOpen) return;
     fetchMcpServers().then((r) => setServers(r.servers)).catch(() => setServers([]));
-  }, [menu?.key, sheet]);
+  }, [menu?.key, sheetOpen]);
 
   async function addFiles(files: FileList | File[]) {
     const usable = Array.from(files).filter((f) => isImage(f) || isDocument(f));
@@ -384,17 +389,26 @@ export default function Composer({
     }
     return [
       { kind: 'label', label: 'Routing' },
-      ...ROUTING_MODES.map<MenuItem>((m) => ({ kind: 'radio', label: m.label, sub: m.sub, checked: routingMode === m.value, onSelect: () => onRoutingModeChange(m.value) })),
+      ...routingRows(),
       { kind: 'separator' },
       { kind: 'label', label: 'Depth' },
-      ...DEPTHS.map<MenuItem>((d) => ({ kind: 'radio', label: d.label, sub: d.sub, checked: forceTier === d.value, onSelect: () => onForceTierChange(d.value) })),
+      ...depthRows(),
       { kind: 'separator' },
-      {
-        kind: 'toggle', label: 'Fast answer', icon: <Zap size={15} />, checked: fastNext, onToggle: () => setFastNext((f) => !f),
-        sub: workspaceChosen ? 'Off while a computer is chosen: it uses no tools' : 'Next message skips orchestration',
-        disabled: workspaceChosen,
-      },
+      fastAnswerRow(),
     ];
+  }
+  function routingRows(): MenuItem[] {
+    return ROUTING_MODES.map<MenuItem>((m) => ({ kind: 'radio', label: m.label, sub: m.sub, checked: routingMode === m.value, onSelect: () => onRoutingModeChange(m.value) }));
+  }
+  function depthRows(): MenuItem[] {
+    return DEPTHS.map<MenuItem>((d) => ({ kind: 'radio', label: d.label, sub: d.sub, checked: forceTier === d.value, onSelect: () => onForceTierChange(d.value) }));
+  }
+  function fastAnswerRow(): MenuItem {
+    return {
+      kind: 'toggle', label: 'Fast answer', icon: <Zap size={15} />, checked: fastNext, onToggle: () => setFastNext((f) => !f),
+      sub: workspaceChosen ? 'Off while a computer is chosen: it uses no tools' : 'Next message skips orchestration',
+      disabled: workspaceChosen,
+    };
   }
 
   // What is switched on shows as a chip beside the menus, with its own way off —
@@ -422,20 +436,42 @@ export default function Composer({
     ...(skillId && skillId !== 'general' && skillName ? [skillName] : []),
     routeLabel + (forceTier !== 'auto' ? ` ${DEPTHS.find((d) => d.value === forceTier)?.label ?? ''}`.trimEnd() : ''),
   ];
-  // Every desktop menu, in one sheet: where it works, tools, routing and depth, thinking, skill.
-  function sheetItems(): MenuItem[] {
-    const skillRows = itemsFor('plus').filter((it) => !(it.kind === 'action' && it.label === 'Attach files'));
-    while (skillRows[0]?.kind === 'separator') skillRows.shift();
-    const groups: MenuItem[][] = [
-      ...(workspace ? [itemsFor('env')] : []),
-      [{ kind: 'label', label: 'Tools' }, ...itemsFor('tools')],
-      itemsFor('mode'),
-      itemsFor('thinking'),
-      skillRows,
-    ];
-    return groups.flatMap((g, i) => (i === 0 ? g : [{ kind: 'separator' } as MenuItem, ...g]));
+  // The phone's options, as a summary first: each row names what is set and opens just
+  // its own part. All in one list they ran to several screens, and what was below the
+  // first one went unseen.
+  const connectorsOn = servers?.filter((s) => s.enabled).length ?? 0;
+  const toolsShown = [
+    ...(webSearch ? ['Web'] : []),
+    ...(browserMode ? ['Browser'] : []),
+    ...(connectorsOn > 0 ? [`${connectorsOn} connector${connectorsOn === 1 ? '' : 's'}`] : []),
+  ].join(', ') || 'Off';
+  const views: Array<{ view: Exclude<SheetView, 'home'>; label: string; icon: ReactNode; value: string }> = [
+    ...(workspace ? [{ view: 'env' as const, label: 'Where it works', icon: workspace.selected !== undefined ? <Laptop size={17} /> : <Cloud size={17} />, value: envName ?? 'Cloud' }] : []),
+    { view: 'tools', label: 'Tools', icon: <Wrench size={17} />, value: toolsShown },
+    { view: 'routing', label: 'Routing', icon: <Shuffle size={17} />, value: routeLabel },
+    { view: 'depth', label: 'Depth', icon: <Layers size={17} />, value: DEPTHS.find((d) => d.value === forceTier)?.label ?? 'Auto' },
+    { view: 'thinking', label: 'Thinking', icon: <Brain size={17} />, value: THINKING_OPTIONS[thinkingShown].label },
+    { view: 'skill', label: 'Skill', icon: <Sparkles size={17} />, value: skillName ?? 'General assistant' },
+  ];
+  const viewTitle: Record<SheetView, string> = {
+    home: 'Options for this chat', env: 'Where this chat works', tools: 'Tools', routing: 'Routing', depth: 'Depth', thinking: 'Thinking', skill: 'Skill',
+  };
+  // One part of the options. A choice there takes the sheet back to the summary, which
+  // shows it; a switch stays, since several may be flipped in a row.
+  function viewItems(view: Exclude<SheetView, 'home'>): MenuItem[] {
+    const rows: MenuItem[] =
+      view === 'env' ? itemsFor('env')
+        : view === 'tools' ? itemsFor('tools')
+          : view === 'routing' ? routingRows()
+            : view === 'depth' ? depthRows()
+              : view === 'thinking' ? itemsFor('thinking')
+                : itemsFor('plus').filter((it) => !(it.kind === 'action' && it.label === 'Attach files'));
+    // The part's own heading is the sheet's title now.
+    const body = rows.filter((it, i) => !(i === 0 && it.kind === 'label') && !(it.kind === 'label' && it.label === 'Skill'));
+    while (body[0]?.kind === 'separator') body.shift();
+    return body.map((it) => (it.kind === 'radio' ? { ...it, onSelect: () => { it.onSelect(); setSheet('home'); } } : it));
   }
-  const openSheet = () => { workspace?.onOpen(); setSheet(true); };
+  const openSheet = () => { workspace?.onOpen(); setSheet('home'); };
 
   const sendOrStop = busy ? (
     <button
@@ -534,7 +570,7 @@ export default function Composer({
             {uploading ? <Loader2 size={17} className="animate-spin" /> : <Plus size={17} />}
           </button>
           <button
-            type="button" aria-label="Options" aria-haspopup="dialog" aria-expanded={sheet}
+            type="button" aria-label="Options" aria-haspopup="dialog" aria-expanded={sheetOpen}
             onClick={openSheet} disabled={busy}
             className="inline-flex h-[34px] min-w-0 items-center gap-1.5 rounded-full px-3 text-[13.5px] text-ink-200 disabled:opacity-60"
             style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.17)' }}
@@ -624,8 +660,33 @@ export default function Composer({
         </div>
       )}
       {sheet && (
-        <Sheet title="Options for this chat" onClose={() => setSheet(false)}>
-          <MenuRows items={sheetItems()} onClose={() => setSheet(false)} />
+        <Sheet
+          title={viewTitle[sheet]}
+          onClose={() => setSheet(null)}
+          {...(sheet !== 'home' ? { onBack: () => setSheet('home') } : {})}
+        >
+          {sheet === 'home' ? (
+            <>
+              {views.map((v) => (
+                <button
+                  key={v.view}
+                  type="button"
+                  onClick={() => setSheet(v.view)}
+                  className="cz-mi"
+                  aria-label={`${v.label}: ${v.value}`}
+                >
+                  <span className="flex shrink-0 text-ink-400" aria-hidden="true">{v.icon}</span>
+                  <span className="min-w-0 flex-1" aria-hidden="true">{v.label}</span>
+                  <span className="max-w-[45%] truncate text-[13.5px] text-ink-400" aria-hidden="true">{v.value}</span>
+                  <ChevronRight size={16} className="shrink-0 text-ink-500" aria-hidden="true" />
+                </button>
+              ))}
+              <div className="mx-1.5 my-[5px] h-px bg-elev/10" />
+              <MenuRows items={[fastAnswerRow()]} onClose={() => setSheet(null)} />
+            </>
+          ) : (
+            <MenuRows items={viewItems(sheet)} onClose={() => setSheet(null)} />
+          )}
         </Sheet>
       )}
       {menu && (
