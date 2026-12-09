@@ -25,8 +25,23 @@ export function buildTitlePrompt(firstUser: string, firstAssistant: string): str
 /**
  * Lines a small model writes around a title instead of the title: "Sure, here's a specific
  * title that captures…", "Here is a short title:". Kept as a title, the sidebar showed them.
+ * Each part is narrow enough to leave real titles alone: a word like "sure", "ok" or "great"
+ * counts only with the punctuation of a reply after it ("Sure,", "Great!") or on its own, so
+ * "Oklahoma Travel Guide" and "Great Gatsby Themes" stay; "here's…" counts only when it
+ * offers a title, so "Here Comes the Sun lyrics" and "Here Is New York" stay.
  */
-const CHATTER = /^(?:sure|okay|ok|certainly|of course|absolutely|great|here(?:'s| is| are)|i (?:would|'d) (?:suggest|go with)|how about|a (?:short|good|possible)\b)/i;
+const CHATTER = new RegExp(
+  '^(?:' + [
+    // An interjection, then a reply's punctuation or nothing.
+    "(?:sure|okay|ok|certainly|of course|absolutely|great|alright|got it)(?:\\s*[,!.:;\u2014\u2013-]|\\s*$)",
+    // Offering a title: "Here's a short title…", "Here are three options", "Here's one:".
+    "here(?:'s|\u2019s| is| are)\\s+(?:(?:a|an|the|my|some|two|three|a few|\\d+)\\s.*\\b(?:titles?|names?|options?|suggestions?|ideas?)\\b|(?:one|it)\\s*[:!.])",
+    "i(?: would|'d|\u2019d) (?:suggest|go with|recommend)\\b",
+    "how about\\s*(?:[:\"\u201c`*]|something like\\b)",
+    'a (?:short|good|possible|concise|catchy|specific) (?:title|name)\\b',
+  ].join('|') + ')',
+  'i',
+);
 
 /** Normalizes raw model output into a clean, bounded title (or '' if unusable). */
 export function cleanTitle(raw: string): string {

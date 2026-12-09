@@ -28,4 +28,12 @@ describe('defaultChatTitle', () => {
     expect(performance.now() - start).toBeLessThan(200);
     expect(title.startsWith('Plan a trip')).toBe(true);
   });
+
+  it('never gives a blank title, even for a message of only punctuation', () => {
+    expect(defaultChatTitle('?')).toBe('?');
+    expect(defaultChatTitle('  ...  ')).toBe('...');
+    expect(defaultChatTitle('Hi, can you ?')).toBe('Hi, can you');
+    expect(defaultChatTitle('')).toBe('New chat');
+    expect(defaultChatTitle(' \n\t ')).toBe('New chat');
+  });
 });

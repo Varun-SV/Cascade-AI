@@ -27,8 +27,8 @@ function trimTrailing(s: string, marks: string): string {
  * The title a chat starts with: the request's first line with a greeting, "can you" and
  * "create me a" taken off, cut to a few words, with its first letter upper case.
  * "Hi, can you create me a pdf file, consisting of short stories for children" becomes
- * "Pdf file, consisting of short stories for children". Never empty for a non-empty
- * message: when nothing is left, the message's own start is used.
+ * "Pdf file, consisting of short stories for children". Never empty: when nothing is
+ * left, the message's own start is used, and a blank message is "New chat".
  */
 export function defaultChatTitle(prompt: string): string {
   const line = (prompt.split('\n').find((l) => l.trim()) ?? '').slice(0, MAX_SCAN).trim().replace(/\s+/g, ' ');
@@ -39,7 +39,9 @@ export function defaultChatTitle(prompt: string): string {
   // Keep the verb when it is all there is ("write a haiku" → "Haiku", not "").
   if (made.trim()) t = made;
   t = trimTrailing(t, '?!.,:;').trim();
-  if (!t) t = trimTrailing(line, '?!.,:;').trim();
+  // A message of only punctuation ("?") trims to nothing: keep it as typed, and give a
+  // blank one a name, so the sidebar never shows an empty row.
+  if (!t) t = trimTrailing(line, '?!.,:;').trim() || line || 'New chat';
   const words = t.split(' ');
   let out = words.slice(0, MAX_WORDS).join(' ');
   if (out.length > MAX_CHARS) out = out.slice(0, MAX_CHARS).replace(/\s+\S*$/, '') || out.slice(0, MAX_CHARS);

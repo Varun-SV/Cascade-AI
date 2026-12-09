@@ -62,4 +62,23 @@ describe('cleanTitle with a chatty model', () => {
     expect(cleanTitle('Identify and Annotate Moth')).toBe('Identify and Annotate Moth');
     expect(cleanTitle('Here Comes the Sun lyrics')).toBe('Here Comes the Sun lyrics');
   });
+
+  it('keeps real titles that start like a reply', () => {
+    expect(cleanTitle('Oklahoma Travel Guide')).toBe('Oklahoma Travel Guide');
+    expect(cleanTitle('Great Gatsby Themes')).toBe('Great Gatsby Themes');
+    expect(cleanTitle('Surety Bond Basics')).toBe('Surety Bond Basics');
+    expect(cleanTitle('Certainly Uncertain Physics')).toBe('Certainly Uncertain Physics');
+    expect(cleanTitle('Here Is New York essay')).toBe('Here Is New York essay');
+    expect(cleanTitle('A Good Day to Die Hard review')).toBe('A Good Day to Die Hard review');
+    expect(cleanTitle('How About Tomorrow chords')).toBe('How About Tomorrow chords');
+  });
+
+  it('still drops the preamble with a reply\'s punctuation', () => {
+    expect(cleanTitle('Okay! Here is a title:\nBudget Trip to Goa')).toBe('Budget Trip to Goa');
+    expect(cleanTitle('Great!\nTax Slabs Explained')).toBe('Tax Slabs Explained');
+    expect(cleanTitle('Sure')).toBe('');
+    expect(cleanTitle("Here's one: Moth Camouflage")).toBe('Moth Camouflage');
+    expect(cleanTitle('How about: "Potoo Facts"')).toBe('Potoo Facts');
+    expect(cleanTitle("I'd suggest \"Viper Habitats\"")).toBe('Viper Habitats');
+  });
 });
