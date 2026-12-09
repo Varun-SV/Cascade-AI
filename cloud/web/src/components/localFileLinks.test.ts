@@ -33,4 +33,21 @@ describe('linkedLocalFiles', () => {
     expect(linkedLocalFiles(md)).toEqual(['stories.pdf', 'notes.md', 'out/data.csv']);
     expect(linkedLocalFiles('No links here.')).toEqual([]);
   });
+
+  it('counts only what renders as a link: never a link written inside code', () => {
+    const md = [
+      'To link a file, write `[example](report.txt)`.',
+      '',
+      '```md',
+      '[also an example](notes.md)',
+      '```',
+      '',
+      '    [indented code](old.csv)',
+      '',
+      'The real one is [the report][r].',
+      '',
+      '[r]: final.pdf',
+    ].join('\n');
+    expect(linkedLocalFiles(md)).toEqual(['final.pdf']);
+  });
 });

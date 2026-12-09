@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import Message from './Message.js';
 import { LocalFileContext } from '../components/localFileLinks.js';
@@ -335,6 +335,27 @@ describe('Message — on a phone', () => {
     fireEvent.click(screen.getByText('Make me a PDF'));
     expect(actions).toHaveAttribute('data-shown', 'true');
     expect(actions.className).not.toContain('[@media(hover:none)]:hidden');
+  });
+
+  it('gives a keyboard a way to the actions with no tap', () => {
+    render(<Message message={base({ content: 'Make me a PDF' })} onEdit={() => {}} onDelete={() => {}} />);
+    const toggle = screen.getByRole('button', { name: 'Message actions' });
+    // A real, focusable button ahead of the actions: Tab reaches it.
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', screen.getByTestId('message-actions').id);
+    // Enter or Space on a button is a click.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const actions = screen.getByTestId('message-actions');
+    expect(actions).toHaveAttribute('data-shown', 'true');
+    expect(actions.className).not.toContain('[@media(hover:none)]:hidden');
+    for (const name of ['Copy', 'Edit']) {
+      const button = within(actions).getByRole('button', { name });
+      button.focus();
+      expect(document.activeElement).toBe(button);
+    }
   });
 });
 

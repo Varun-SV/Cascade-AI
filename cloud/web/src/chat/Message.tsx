@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Copy, Check, RotateCcw, ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, FileText, Download, UploadCloud, Loader2, Eye, ThumbsUp, ThumbsDown, Image as ImageIcon, Film, Clock } from 'lucide-react';
 import { uploadUrl, saveFile, setFeedback, clearFeedback, fileDownloadUrl, type Verdict, type PendingMedia } from '../lib/api.js';
@@ -620,6 +620,7 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
   const [editing, setEditing] = useState(false);
   // On a touch screen, which has no hover, a message's actions wait for a tap on it.
   const [actionsShown, setActionsShown] = useState(false);
+  const actionsId = useId();
   const openLocal = useContext(LocalFileContext);
   const [draft, setDraft] = useState(message.content);
   // Only a reply that actually references generated media asks the server
@@ -711,7 +712,22 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
           )
         )}
         {!editing && (message.content || (message.siblingIds?.length ?? 0) > 1) && (
+          // A keyboard on a touch screen has no tap and nothing else to focus here (the
+          // bubble is text): this button is its way to the actions. Out of sight until it
+          // has focus, and only where there is no hover, which shows them otherwise.
+          <button
+            type="button"
+            aria-expanded={actionsShown}
+            aria-controls={actionsId}
+            onClick={() => setActionsShown((v) => !v)}
+            className="sr-only rounded-md text-[12.5px] text-ink-300 focus:not-sr-only focus:px-2 focus:py-1 focus-visible:ring-2 focus-visible:ring-accent-400 [@media(hover:hover)]:hidden"
+          >
+            Message actions
+          </button>
+        )}
+        {!editing && (message.content || (message.siblingIds?.length ?? 0) > 1) && (
           <div
+            id={actionsId}
             data-testid="message-actions"
             data-shown={actionsShown || undefined}
             className={`flex items-center gap-px opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100${actionsShown ? '' : ' [@media(hover:none)]:hidden [@media(hover:none)]:group-focus-within:flex'}`}
