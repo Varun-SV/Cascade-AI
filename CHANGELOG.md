@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A reply's files are cards.** Each file in this chat's sandbox that a reply links to gets a card under it with its type, name and a Download button.
 - **The chat header on a phone** has a New chat button (whenever the sidebar is hidden), and names a new chat while its first run works rather than after.
 - **Quieter around a run.** An empty sandbox is one line ("No files yet"), not a box. On a touch screen a message's copy, edit and delete wait for a tap on it.
+- **Phone options open on a summary.** The options sheet was every choice in one long list (where it works, tools, routing, depth, thinking, skills), so most of it sat below the first screen. It now opens on six rows, each naming what is set ("Depth · Auto", "Skill · General assistant"), with Fast answer under them. A row opens just its part, with a back arrow, and a choice there returns to the summary.
 
 ### Fixed
 - **Chat titles read like titles.** Some chats were titled with the on-device titler's preamble ("Sure, here's a specific title that…"), which kept its first line as the title. It now takes the title from after the preamble (quoted, after a colon, or on the next line), and keeps the chat's current title when there is none. A new chat also starts with a better default: the request without its greeting and "can you create me a" ("Pdf file, consisting of short stories for children" rather than "Hi, can you create me a pdf file, consisting…").
