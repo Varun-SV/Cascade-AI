@@ -160,6 +160,8 @@ export default function App() {
   // one is chosen. The chat reads the choice when it sends; the choice follows the chat's
   // conversation, so the two hooks meet through this ref.
   const workspaceDeviceRef = useRef<string | undefined>(undefined);
+  // The chat this tab most recently started, from when the server saved it (useAutoTitler).
+  const [freshChat, setFreshChat] = useState<string | undefined>(undefined);
   const adoptFirstTurnRef = useRef<((conversationId: string, deviceId: string | undefined) => void) | undefined>(undefined);
   const chat = useChatSession(
     socket, providers, skillId, webSearchPayload(webSearch), undefined, true,
@@ -171,6 +173,8 @@ export default function App() {
       // The server has titled the new chat already (chat-title.ts): list it now, so the
       // header and the sidebar name it while its first run works, not after.
       refreshConversations();
+      // And the on-device model, when it is on, names it better meanwhile.
+      setFreshChat(conversationId);
     },
   );
   const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox());
@@ -216,10 +220,11 @@ export default function App() {
     if (user && !chat.busy) refreshConversations();
   }, [user, chat.busy, refreshConversations]);
 
-  // Opt-in on-device auto-titling: when idle, name the current conversation.
+  // Opt-in on-device titling: a chat started here is named while its first run works.
   useAutoTitler({
     enabled: localModelOn,
-    conversationId: chat.conversationId,
+    // Only while that chat is the one on screen: its messages are the ones to read.
+    freshId: freshChat && (chat.conversationId ?? chat.activeConversation) === freshChat ? freshChat : undefined,
     messages: chat.messages,
     busy: chat.busy,
     onTitled: refreshConversations,
@@ -336,7 +341,8 @@ export default function App() {
     <ConversationSidebar
       user={user}
       conversations={conversations}
-      activeConversationId={chat.conversationId}
+      // A first turn's chat is the open one from the moment it is saved, not when its run ends.
+      activeConversationId={chat.conversationId ?? chat.activeConversation}
       // Where the runs are, not where the user is looking: switching chats
       // mid-run must not move the marker off the chat that is working.
       runningConversationIds={chat.busy ? chat.runningConversationIds : []}

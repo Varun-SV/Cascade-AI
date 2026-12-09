@@ -3,12 +3,14 @@ import { generateLocalTitle } from '../lib/localModel/titler.js';
 import { renameConversation } from '../lib/api.js';
 import type { ChatMessage } from './useChatSession.js';
 
-// How long the chat must sit idle before we spend on-device compute to title it.
-const IDLE_MS = 6000;
-
 interface Options {
   enabled: boolean;
-  conversationId: string | undefined;
+  /**
+   * A chat this tab started, from the moment the server has saved it: its first run
+   * may still be working. Only such a chat is titled here; one opened from the list
+   * keeps the name it has.
+   */
+  freshId: string | undefined;
   messages: ChatMessage[];
   busy: boolean;
   /** Called after a title lands so the sidebar can refresh. */
@@ -16,39 +18,38 @@ interface Options {
 }
 
 /**
- * When the opt-in on-device model is enabled and the chat has been idle for a
- * bit, generate a concise title for the current conversation and save it. Each
- * conversation is titled at most once per session; the model (and its download)
- * only ever loads if this actually fires.
+ * With the opt-in on-device model on, names a new chat while its first answer is being
+ * written: from the request alone, as soon as the chat exists. It waited for the answer
+ * and then for the chat to sit idle, so the sidebar showed a placeholder name for the
+ * whole of the run. If that try yields nothing it tries once more, with the answer,
+ * once the run ends. The model (and its download) only ever loads if this fires.
  */
-export function useAutoTitler({ enabled, conversationId, messages, busy, onTitled }: Options) {
+export function useAutoTitler({ enabled, freshId, messages, busy, onTitled }: Options) {
+  // Titled, or being titled now.
   const doneRef = useRef<Set<string>>(new Set());
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const triesRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
-    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
-    if (!enabled || busy || !conversationId || doneRef.current.has(conversationId)) return;
-
+    if (!enabled || !freshId || doneRef.current.has(freshId)) return;
     const firstUser = messages.find((m) => m.role === 'user')?.content?.trim();
-    const firstAssistant = messages.find((m) => m.role === 'assistant' && !m.streaming)?.content?.trim();
-    if (!firstUser || !firstAssistant) return;
+    if (!firstUser) return;
+    const reply = messages.find((m) => m.role === 'assistant' && !m.streaming)?.content?.trim() ?? '';
+    const tries = triesRef.current.get(freshId) ?? 0;
+    // The first try goes at once; the one retry waits for the finished answer.
+    if (tries >= 2 || (tries === 1 && (busy || !reply))) return;
+    triesRef.current.set(freshId, tries + 1);
 
-    const id = conversationId;
-    timerRef.current = setTimeout(() => {
-      // Mark up-front so a re-render mid-generation doesn't double-fire.
-      doneRef.current.add(id);
-      void (async () => {
-        const title = await generateLocalTitle(firstUser, firstAssistant);
-        if (!title) { doneRef.current.delete(id); return; } // let a later idle retry
-        try {
-          await renameConversation(id, title);
-          onTitled();
-        } catch {
-          doneRef.current.delete(id);
-        }
-      })();
-    }, IDLE_MS);
-
-    return () => { if (timerRef.current) clearTimeout(timerRef.current); };
-  }, [enabled, busy, conversationId, messages, onTitled]);
+    const id = freshId;
+    doneRef.current.add(id);
+    void (async () => {
+      const title = await generateLocalTitle(firstUser, tries === 0 ? '' : reply);
+      if (!title) { doneRef.current.delete(id); return; }
+      try {
+        await renameConversation(id, title);
+        onTitled();
+      } catch {
+        doneRef.current.delete(id);
+      }
+    })();
+  }, [enabled, freshId, messages, busy, onTitled]);
 }

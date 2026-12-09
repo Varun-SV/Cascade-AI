@@ -486,6 +486,8 @@ export function useChatSession(
     firstTurnCallbackRef.current?.(convo, run.workspaceDeviceId, run.runId);
   };
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
+  // Only to render when a first turn learns its chat's id (adoptConversationId).
+  const [, setAdoptedConversation] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   // Read inside socket handlers, which are registered once per connection and
@@ -718,6 +720,9 @@ export function useChatSession(
     }
     if (typeof convo === 'string' && convo) {
       pendingConversationIdRef.current = convo;
+      // A ref alone would leave `activeConversation` stale until something else
+      // rendered: the header and the sidebar read it to name the chat mid-run.
+      setAdoptedConversation(convo);
       // The same id, kept for a different question and a longer life — see
       // `runOriginsRef`. This is the only place a first turn ever learns the id
       // the server minted for it.
@@ -1459,6 +1464,12 @@ export function useChatSession(
       if (current && typeof convo === 'string' && convo !== current) return;
       setActivity((prev) => mergeThinking(prev, e));
     };
+    // The server saved the chat and this turn: a first turn learns its chat's id here,
+    // at the start, rather than from the closing acknowledgement, so the chat is listed
+    // and named while the run works.
+    const onRunConversation = (e: { conversationId?: unknown; runId?: unknown }) => {
+      adoptConversationId(e?.conversationId, e?.runId);
+    };
     const onWhy = (r: WhyReport) => { pendingWhyRef.current = r; };
     const onPlan = (e: PlanApproval) => setApproval(e);
     const onClarificationRequired = (e: ClarificationRequest & { conversationId?: string }) => {
@@ -1942,6 +1953,7 @@ export function useChatSession(
     socket.on('browser:step', onBrowserStep);
     socket.on('stream:token', onToken);
     socket.on('tier:status', onStatus);
+    socket.on('run:conversation', onRunConversation);
     socket.on('tier:thinking', onThinking);
     socket.on('run:why', onWhy);
     socket.on('plan:approval-required', onPlan);
@@ -1965,6 +1977,7 @@ export function useChatSession(
       socket.off('browser:step', onBrowserStep);
       socket.off('stream:token', onToken);
       socket.off('tier:status', onStatus);
+      socket.off('run:conversation', onRunConversation);
       socket.off('tier:thinking', onThinking);
       socket.off('run:why', onWhy);
       socket.off('plan:approval-required', onPlan);

@@ -708,6 +708,13 @@ describe('runChatTurn (stub-provider integration)', () => {
     expect(socket.events.some((e) => e.event === 'session:complete')).toBe(true);
     expect(socket.events.some((e) => e.event === 'session:error')).toBe(false);
     expect(socket.events.some((e) => e.event === 'stream:token')).toBe(true);
+    // The tab hears of the new chat, and its name, before the run's first word: not
+    // only from the closing acknowledgement.
+    const named = socket.events.findIndex((e) => e.event === 'run:conversation');
+    expect(socket.events[named]?.payload).toEqual({ conversationId: result.conversationId, title: 'Hello' });
+    const firstWork = socket.events.findIndex((e) => e.event === 'stream:token' || e.event === 'tier:status');
+    expect(named).toBeGreaterThanOrEqual(0);
+    expect(named).toBeLessThan(firstWork);
 
     // The stub server is the only place a key/prompt could have leaked to —
     // confirms the run actually went through the real provider HTTP client.

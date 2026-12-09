@@ -12,11 +12,15 @@ export { isEngineWarm };
 const MAX_TITLE_WORDS = 8;
 const MAX_TITLE_CHARS = 60;
 
-/** Builds the single-turn prompt that asks the model for a short title. */
+/**
+ * Builds the single-turn prompt that asks the model for a short title. With no answer
+ * yet (a chat titled while its first run works) it titles the request alone.
+ */
 export function buildTitlePrompt(firstUser: string, firstAssistant: string): string {
-  const convo = `User: ${firstUser}\n\nAssistant: ${firstAssistant}`.slice(0, 1500);
+  const answered = firstAssistant.trim().length > 0;
+  const convo = (answered ? `User: ${firstUser}\n\nAssistant: ${firstAssistant}` : `User: ${firstUser}`).slice(0, 1500);
   return (
-    'Write a short, specific title (3 to 6 words) for the conversation below. ' +
+    `Write a short, specific title (3 to 6 words) for ${answered ? 'the conversation below' : 'a chat that starts with the request below'}. ` +
     'Output ONLY the title text — no quotes, no trailing punctuation, no prefix like "Title:".\n\n' +
     convo
   );
