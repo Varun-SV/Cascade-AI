@@ -5,7 +5,7 @@
 # network beyond what Pyodide itself fetches (packages a script imports).
 #
 # The shell is small on purpose: the common file commands, pipes, `>`/`>>`
-# redirects, `&&`, `||` and `;`, and python/pip. For anything else the
+# redirects, here-documents, `&&`, `||` and `;`, scripts of several lines, and python/pip. For anything else the
 # answer is Python (`python -c ...`), which is the full language.
 
 import base64
@@ -21,6 +21,8 @@ import sys
 import time
 import traceback
 
+import re
+
 HOME = "/home/sandbox"
 MAX_OUTPUT = 100_000
 os.makedirs(HOME, exist_ok=True)
@@ -29,7 +31,7 @@ os.chdir(HOME)
 HELP = (
     "This is a sandbox in the user's browser: a small shell and real Python, on files kept in the tab.\n"
     "Commands: ls, cat, echo, printf, pwd, cd, mkdir, rm, rmdir, mv, cp, touch, head, tail, wc, grep, find, sort, uniq, "
-    "basename, dirname, date, which, python (python3), pip install, true, false, help. Pipes (|), > and >> redirects, && || ; work.\n"
+    "basename, dirname, date, which, python (python3), pip install, true, false, help. Pipes (|), > and >> redirects, here-documents (<<EOF), && || ; and multi-line scripts work.\n"
     "Anything else: write Python (python -c '...', or a .py file). Packages such as numpy, pandas, Pillow, "
     "matplotlib and scipy load when a script imports them; pip install adds pure-Python packages."
 )
@@ -39,6 +41,76 @@ class ShellError(Exception):
     def __init__(self, message, code=1):
         super().__init__(message)
         self.code = code
+
+
+# `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"`: a here-document. The body is the lines after
+# its command line, up to a line that is just WORD (with `<<-`, after leading tabs).
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
+def _commands(script):
+    """A script's command lines, each with its here-document body (or None), as sh reads them.
+
+    A line break outside quotes ends a command; inside quotes it is part of the argument; a
+    backslash before it continues the line. A `#` that starts a word comments out the rest of
+    its line, so an apostrophe there (`# don't`) opens no quote. Without this the whole script
+    was one command line: a here-document's body became arguments, and every `>` in it (each
+    `=>` of a web page's script) a redirect that made an empty file named after the code.
+    """
+    i, n = 0, len(script)
+    while i < n:
+        line, mask, quote = [], [], None
+        while i < n:
+            c = script[i]
+            if quote:
+                if c == quote:
+                    quote = None
+                elif c == "\\" and quote == '"' and i + 1 < n:
+                    line.append(c)
+                    mask.append(" ")
+                    i += 1
+                    c = script[i]
+                line.append(c)
+                mask.append(" " if quote or c in "'\"" else c)
+                i += 1
+                continue
+            if c == "\\" and i + 1 < n:
+                if script[i + 1] == "\n":
+                    i += 2
+                    continue
+                line.append(c + script[i + 1])
+                mask.append("  ")
+                i += 2
+                continue
+            if c == "#" and (not line or line[-1][-1:].isspace()):
+                while i < n and script[i] != "\n":
+                    i += 1
+                continue
+            if c == "\n":
+                i += 1
+                break
+            if c in "'\"":
+                quote = c
+            line.append(c)
+            mask.append(" " if c in "'\"" else c)
+            i += 1
+        text, masked = "".join(line), "".join(mask)
+        # The first `<<` outside quotes (the mask blanks quoted text, never a bare `<`).
+        found = next((m for m in _HEREDOC.finditer(text) if masked[m.start()] == "<"), None)
+        if not found:
+            yield text, None
+            continue
+        strip_tabs, word = found.group(1) == "-", found.group(3)
+        body = []
+        while i < n:
+            end = script.find("\n", i)
+            raw = script[i:] if end < 0 else script[i:end]
+            i = n if end < 0 else end + 1
+            seen = raw.lstrip("\t") if strip_tabs else raw
+            if seen == word:
+                break
+            body.append(seen)
+        yield text[: found.start()] + text[found.end():], "\n".join(body) + ("\n" if body else "")
 
 
 def _clip(text):
@@ -169,6 +241,9 @@ class Shell:
         if name in ("python", "python3"):
             if not args:
                 return await run_python(code=stdin)
+            # `python3 - <<'PY'`: the program is the input, and what follows `-` its arguments.
+            if args[0] == "-":
+                return await run_python(code=stdin, args=args[1:])
             if args[0] == "-c" and len(args) > 1:
                 return await run_python(code=args[1], args=args[2:], stdin=stdin)
             if args[0] == "-m" and len(args) > 1:
@@ -374,8 +449,18 @@ class Shell:
             127,
         )
 
-    async def run(self, line):
-        """A command line: returns (output, exit code). stdout and stderr together, as a terminal shows them."""
+    async def run(self, script):
+        """A command line or a script: returns (output, exit code). stdout and stderr together, as a terminal shows them."""
+        output, code = [], 0
+        for line, heredoc in _commands(script):
+            if not line.strip():
+                continue
+            out, code = await self._line(line, heredoc)
+            output.append(out)
+        return _clip("".join(output)), code
+
+    async def _line(self, line, heredoc=None):
+        """One command line; a here-document, if it has one, is the first command's input."""
         try:
             lex = shlex.shlex(line, posix=True, punctuation_chars="|&;<>")
             lex.whitespace_split = True
@@ -398,11 +483,12 @@ class Shell:
                 continue
             if op == "&&" and code != 0 or op == "||" and code == 0:
                 continue
-            out, code = await self._pipeline(part)
+            out, code = await self._pipeline(part, heredoc or "")
+            heredoc = None
             output.append(out)
-        return _clip("".join(output)), code
+        return "".join(output), code
 
-    async def _pipeline(self, tokens):
+    async def _pipeline(self, tokens, stdin=""):
         stages, current = [], []
         for t in tokens:
             if t == "|":
@@ -411,7 +497,7 @@ class Shell:
             else:
                 current.append(t)
         stages.append(current)
-        stdin, errors, code = "", [], 0
+        errors, code = [], 0
         for i, stage in enumerate(stages):
             args, redirect, mode, infile = [], None, "w", None
             it = iter(stage)

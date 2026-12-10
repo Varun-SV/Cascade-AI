@@ -13,7 +13,7 @@ const str = (description: string) => ({ type: 'string', description });
 export const PYTHON_SANDBOX_TOOLS: SandboxToolDefinition[] = [
   {
     name: 'shell',
-    description: 'Run a command in the sandbox shell in the user\'s browser. It has ls, cat, echo, printf, mkdir, rm, mv, cp, head, tail, wc, grep, find, sort, uniq, python and pip install, with pipes, > and >> redirects, && || and ;. Run `help` for the list; do anything else in Python.',
+    description: `Run a command in the sandbox shell in the user's browser. It has ls, cat, echo, printf, mkdir, rm, mv, cp, head, tail, wc, grep, find, sort, uniq, python and pip install, with pipes, > and >> redirects, here-documents (cat > page.html <<'EOF' … EOF, python3 - <<'PY' … PY), && || and ;, one command per line. Run \`help\` for the list; do anything else in Python.`,
     inputSchema: {
       type: 'object',
       properties: { command: str('The command line to run'), cwd: str('Working directory (optional)') },

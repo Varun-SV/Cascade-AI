@@ -35,6 +35,34 @@ describe('the sandbox shell', () => {
     expect(await sh('echo 5 | python -c "import sys; print(int(sys.stdin.read())*2)"')).toBe('10\n');
   });
 
+  it('writes a file from a here-document, even one full of > and quotes, and makes no other files', async () => {
+    // As a run wrote a web page: every `=>` in its script had become a `>` redirect, and
+    // the sandbox filled with empty files named after the code (`drag=null)`, `EOF`, …).
+    const page = [
+      '<!doctype html><script>',
+      "window.addEventListener('mouseup',()=>drag=null);",
+      'nodes=nodes.filter(n=>n.id!==sel); if(a<b&&c>d){let x="q\'s"}',
+      '</script>',
+    ].join('\n');
+    const before = (await call('file_list', { path: '.' })).output;
+    expect(await sh(`cat > page.html <<'EOF'\n${page}\nEOF`)).toBe('(no output)');
+    // Exactly the page, with the line break a here-document ends on (as in bash).
+    expect(await sh('cat page.html')).toBe(`${page}\n`);
+    expect((await call('file_list', { path: '.' })).output).toBe([...new Set([...(before ?? '').split('\n').filter((f) => f && f !== '(empty directory)'), 'page.html'])].sort().join('\n'));
+    // The other common shapes: <<EOF, <<-EOF (leading tabs dropped), and into a command's stdin.
+    expect(await sh('cat <<EOF > b.txt\none\ntwo\nEOF\ncat b.txt')).toBe('one\ntwo\n');
+    expect(await sh('cat <<-END\n\tindented\n\tEND')).toBe('indented\n');
+    expect(await sh('python3 - <<"PY"\nprint(6*7)\nPY')).toBe('42\n');
+  });
+
+  it('runs a script line by line: a line break ends a command, as in sh', async () => {
+    expect(await sh('echo one > lines.txt\necho two >> lines.txt\n# a comment, isn\'t it\ncat lines.txt')).toBe('one\ntwo\n');
+    // A line break inside quotes is part of the argument.
+    expect(await sh("python -c 'import sys\nprint(\"multi\")'")).toBe('multi\n');
+    // A trailing backslash continues the line.
+    expect(await sh('echo con \\\n tinued')).toBe('con tinued\n');
+  });
+
   it('says plainly what it lacks, and points to Python', async () => {
     expect(await sh('curl https://example.com')).toMatch(/^Exit 127:\ncurl: command not found\. .*Python/);
   });
