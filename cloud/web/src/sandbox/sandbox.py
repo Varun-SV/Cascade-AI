@@ -43,19 +43,31 @@ class ShellError(Exception):
         self.code = code
 
 
-# `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"`: a here-document. The body is the lines after
-# its command line, up to a line that is just WORD (with `<<-`, after leading tabs).
-_HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+# `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"`: a here-document. WORD is a whole shell word
+# (`END-HTML` included). The body is the lines after its command line, up to a line that is
+# just WORD (with `<<-`, after leading tabs).
+_HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;|&<>()'"]+))?""")
+# Stands for a here-document in a command line: an input redirect from it, so its body is the
+# input of the command that wrote `<<`, and of no other.
+_HEREDOC_NAME = "\x00heredoc{}\x00"
+
+
+class _ScriptError(Exception):
+    """A script the shell will not run as written: the message says why."""
 
 
 def _commands(script):
-    """A script's command lines, each with its here-document body (or None), as sh reads them.
+    """A script's command lines, each with its here-document bodies, as sh reads them.
 
     A line break outside quotes ends a command; inside quotes it is part of the argument; a
     backslash before it continues the line. A `#` that starts a word comments out the rest of
     its line, so an apostrophe there (`# don't`) opens no quote. Without this the whole script
     was one command line: a here-document's body became arguments, and every `>` in it (each
     `=>` of a web page's script) a redirect that made an empty file named after the code.
+
+    Yields (line, bodies): `line` has each `<<WORD` replaced by `< NAME`, and `bodies` maps
+    NAME to its text. Raises _ScriptError for a here-document that is malformed or never
+    closes, before its line runs: a typo must not write half a file and report success.
     """
     i, n = 0, len(script)
     while i < n:
@@ -95,22 +107,41 @@ def _commands(script):
             mask.append(" " if c in "'\"" else c)
             i += 1
         text, masked = "".join(line), "".join(mask)
-        # The first `<<` outside quotes (the mask blanks quoted text, never a bare `<`).
-        found = next((m for m in _HEREDOC.finditer(text) if masked[m.start()] == "<"), None)
+        # Each `<<` outside quotes (the mask blanks quoted text, never a bare `<`), in order.
+        found = [m for m in _HEREDOC.finditer(text) if masked[m.start()] == "<" and masked[m.start() + 1] == "<"]
         if not found:
-            yield text, None
+            yield text, {}
             continue
-        strip_tabs, word = found.group(1) == "-", found.group(3)
-        body = []
-        while i < n:
-            end = script.find("\n", i)
-            raw = script[i:] if end < 0 else script[i:end]
-            i = n if end < 0 else end + 1
-            seen = raw.lstrip("\t") if strip_tabs else raw
-            if seen == word:
-                break
-            body.append(seen)
-        yield text[: found.start()] + text[found.end():], "\n".join(body) + ("\n" if body else "")
+        out, bodies, last = [], {}, 0
+        for k, m in enumerate(found):
+            if text[m.end(): m.end() + 1] == "<" or text[m.start() + 2: m.start() + 3] == "<":
+                raise _ScriptError("here-strings (<<<) are not supported: pipe the text in instead (printf '%s\\n' ... | command)")
+            word = next((g for g in m.group(2, 3, 4) if g is not None), None)
+            if not word:
+                raise _ScriptError(f"syntax error: `<<` needs a delimiter word, as in <<'EOF', in: {text.strip()}")
+            if m.group(4) is not None and not re.fullmatch(r"[A-Za-z0-9_.+-]+", word):
+                raise _ScriptError(f"unsupported here-document delimiter `{word}`: use a plain word such as EOF (quote it, <<'EOF', to keep the body as written)")
+            strip_tabs, body, closed = m.group(1) == "-", [], False
+            while i < n:
+                end = script.find("\n", i)
+                raw = script[i:] if end < 0 else script[i:end]
+                i = n if end < 0 else end + 1
+                seen = raw.lstrip("\t") if strip_tabs else raw
+                if seen == word:
+                    closed = True
+                    break
+                body.append(seen)
+            if not closed:
+                raise _ScriptError(
+                    f"here-document never closed: no line `{word}` after `{text.strip()}`. "
+                    "Nothing in that command ran, so no file was written: end the body with a line that is just the delimiter."
+                )
+            name = _HEREDOC_NAME.format(k)
+            bodies[name] = "\n".join(body) + ("\n" if body else "")
+            out.append(text[last: m.start()] + f" < {name} ")
+            last = m.end()
+        out.append(text[last:])
+        yield "".join(out), bodies
 
 
 def _clip(text):
@@ -452,15 +483,25 @@ class Shell:
     async def run(self, script):
         """A command line or a script: returns (output, exit code). stdout and stderr together, as a terminal shows them."""
         output, code = [], 0
-        for line, heredoc in _commands(script):
+        lines = _commands(script)
+        while True:
+            try:
+                line, bodies = next(lines)
+            except StopIteration:
+                break
+            except _ScriptError as e:
+                # As sh does on a syntax error: stop here; what ran before stays done.
+                output.append(f"{e}\n")
+                code = 2
+                break
             if not line.strip():
                 continue
-            out, code = await self._line(line, heredoc)
+            out, code = await self._line(line, bodies)
             output.append(out)
         return _clip("".join(output)), code
 
-    async def _line(self, line, heredoc=None):
-        """One command line; a here-document, if it has one, is the first command's input."""
+    async def _line(self, line, bodies=None):
+        """One command line. `bodies` are its here-documents, by the names that stand for them."""
         try:
             lex = shlex.shlex(line, posix=True, punctuation_chars="|&;<>")
             lex.whitespace_split = True
@@ -483,12 +524,11 @@ class Shell:
                 continue
             if op == "&&" and code != 0 or op == "||" and code == 0:
                 continue
-            out, code = await self._pipeline(part, heredoc or "")
-            heredoc = None
+            out, code = await self._pipeline(part, bodies or {})
             output.append(out)
         return "".join(output), code
 
-    async def _pipeline(self, tokens, stdin=""):
+    async def _pipeline(self, tokens, bodies=None):
         stages, current = [], []
         for t in tokens:
             if t == "|":
@@ -497,7 +537,8 @@ class Shell:
             else:
                 current.append(t)
         stages.append(current)
-        errors, code = [], 0
+        stdin, errors, code = "", [], 0
+        bodies = bodies or {}
         for i, stage in enumerate(stages):
             args, redirect, mode, infile = [], None, "w", None
             it = iter(stage)
@@ -508,7 +549,10 @@ class Shell:
                     infile = next(it, None)
                 else:
                     args.append(t)
-            if infile:
+            if infile in bodies:
+                # A here-document: the input of this command, the one that wrote `<<`.
+                stdin = bodies[infile]
+            elif infile:
                 with open(infile, encoding="utf-8", errors="replace") as f:
                     stdin = f.read()
             if not args:

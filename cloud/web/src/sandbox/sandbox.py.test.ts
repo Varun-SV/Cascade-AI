@@ -55,6 +55,32 @@ describe('the sandbox shell', () => {
     expect(await sh('python3 - <<"PY"\nprint(6*7)\nPY')).toBe('42\n');
   });
 
+  it('gives a here-document to the command that wrote it, in a chain too', async () => {
+    // `mkdir` came first and took the body; `cat` then wrote an empty file and said nothing.
+    expect(await sh("mkdir -p out && cat > out/page.html <<'EOF'\n<p>a=>b</p>\nEOF\ncat out/page.html")).toBe('<p>a=>b</p>\n');
+    expect(await sh('echo first; cat <<EOF | sort\nb\na\nEOF')).toBe('first\na\nb\n');
+    // Two on one line, each to its own command.
+    expect(await sh('cat > x1 <<A && cat > x2 <<B\none\nA\ntwo\nB\ncat x1 x2')).toBe('one\ntwo\n');
+  });
+
+  it('reads the whole delimiter word', async () => {
+    expect(await sh('cat <<END-HTML\nEND\nstill the body\nEND-HTML')).toBe('END\nstill the body\n');
+  });
+
+  it('refuses a here-document that is malformed or never closes, and writes nothing', async () => {
+    await call('file_write', { path: 'keep.txt', content: 'original\n' });
+    const unclosed = await sh('cat > keep.txt <<EOF\nnew content\nEFO');
+    expect(unclosed).toMatch(/^Exit 2:\nhere-document never closed: no line `EOF`/);
+    expect(await sh('cat keep.txt')).toBe('original\n');
+    // What ran before the broken line stays done; nothing after it runs.
+    expect(await sh('echo before\ncat > keep.txt <<"Q\nbody')).toMatch(/^Exit 2:\nbefore\n/);
+    expect(await sh('cat keep.txt')).toBe('original\n');
+    expect(await sh('cat > keep.txt <<')).toMatch(/`<<` needs a delimiter word/);
+    expect(await sh('cat <<< hello')).toMatch(/here-strings \(<<<\) are not supported/);
+    expect(await sh('cat <<EO$F\nx\nEO$F')).toMatch(/unsupported here-document delimiter/);
+    expect(await sh('cat keep.txt')).toBe('original\n');
+  });
+
   it('runs a script line by line: a line break ends a command, as in sh', async () => {
     expect(await sh('echo one > lines.txt\necho two >> lines.txt\n# a comment, isn\'t it\ncat lines.txt')).toBe('one\ntwo\n');
     // A line break inside quotes is part of the argument.
