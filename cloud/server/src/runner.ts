@@ -78,6 +78,27 @@ export function runnerFile(urlPath: string, dist: string = RUNNER_DIST): string 
   return ok ? path.join(dist, p) : null;
 }
 
+/**
+ * Every file the runner build holds, by its URL path (`/pyodide/v…/numpy-….whl`), listed from
+ * disk. A request is only ever a key into this list: the file a response reads is one the
+ * listing found, never a path made from the request.
+ */
+export function runnerIndex(dist: string = RUNNER_DIST): Map<string, string> {
+  const index = new Map<string, string>();
+  const walk = (dir: string, prefix: string) => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full, `${prefix}/${e.name}`);
+      else if (e.isFile()) index.set(`${prefix}/${e.name}`, full);
+    }
+  };
+  walk(dist, '');
+  return index;
+}
+
 /** The encodings an Accept-Encoding header allows (a q of 0 refuses one). */
 export function acceptedEncodings(header: string | string[] | undefined): Set<string> {
   const out = new Set<string>();
@@ -99,6 +120,14 @@ function escapeAttr(s: string): string {
 export function runnerMiddleware(env: RunnerEnv, dist: string = RUNNER_DIST): RequestHandler {
   const appOrigin = new URL(env.WEB_ORIGIN).origin;
   const csp = runnerCsp(appOrigin);
+  // Listed once the build is there; until then, looked for again on each request (503 meanwhile).
+  let index: Map<string, string> | null = null;
+  const builtFiles = () => {
+    if (index) return index;
+    const found = runnerIndex(dist);
+    if (found.has('/runner.html')) index = found;
+    return found;
+  };
   return (req: Request, res: Response, next: NextFunction) => {
     if (!isRunnerRequest(env, req.headers.host)) return next();
     res.set({
@@ -111,14 +140,17 @@ export function runnerMiddleware(env: RunnerEnv, dist: string = RUNNER_DIST): Re
     const send = (status: number, text: string) => { res.status(status).type('text/plain').set('Cache-Control', 'no-store').send(text); };
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.set('Allow', 'GET, HEAD'); send(405, 'Not allowed here.'); return; }
     if (!sandboxRuntimes(env).python) { send(404, 'The Python sandbox is turned off on this server.'); return; }
-    const file = runnerFile(req.path, dist);
+    // The request's path must have one of the runner's shapes (runnerFile), and is then only
+    // looked up in the build's own file list: what is read is a file that listing found.
+    if (!runnerFile(req.path, dist)) { send(404, 'Not found.'); return; }
+    const files = builtFiles();
+    if (!files.has('/runner.html')) { send(503, 'The Python sandbox is not built on this server.'); return; }
+    const key = decodeURIComponent(req.path);
+    const file = files.get(key);
     if (!file) { send(404, 'Not found.'); return; }
-    if (!fs.existsSync(path.join(dist, 'runner.html'))) { send(503, 'The Python sandbox is not built on this server.'); return; }
-    // Served relative to `dist`, which `send` keeps every path inside, on top of runnerFile's own rules.
-    const rel = path.relative(dist, file);
     res.status(200).type(TYPES[path.extname(file)] ?? 'application/octet-stream');
     if (file.endsWith('.html')) {
-      void fs.promises.readFile(path.join(dist, rel), 'utf8').then(
+      void fs.promises.readFile(file, 'utf8').then(
         (html) => { res.set('Cache-Control', 'no-cache').send(html.replaceAll('__CASCADE_APP_ORIGIN__', escapeAttr(appOrigin))); },
         () => send(404, 'Not found.'),
       );
@@ -132,9 +164,11 @@ export function runnerMiddleware(env: RunnerEnv, dist: string = RUNNER_DIST): Re
     // A compressed copy from the build, when there is one and the browser takes it. Streamed, not
     // read whole: the largest file is 14 MB.
     const accepts = acceptedEncodings(req.headers['accept-encoding']);
-    const variant = ([['br', '.br'], ['gzip', '.gz']] as const).find(([encoding, ext]) => accepts.has(encoding) && fs.existsSync(path.join(dist, rel + ext)));
-    if (variant) res.set('Content-Encoding', variant[0]);
-    res.sendFile(variant ? rel + variant[1] : rel, { root: dist, dotfiles: 'deny', etag: true, lastModified: false, cacheControl: false }, (err) => {
+    const variant = (['br', 'gzip'] as const)
+      .map((encoding) => ({ encoding, file: files.get(`${key}.${encoding === 'br' ? 'br' : 'gz'}`) }))
+      .find((v) => accepts.has(v.encoding) && v.file !== undefined);
+    if (variant) res.set('Content-Encoding', variant.encoding);
+    res.sendFile(variant?.file ?? file, { dotfiles: 'deny', etag: true, lastModified: false, cacheControl: false }, (err) => {
       if (err && !res.headersSent) { res.removeHeader('Content-Encoding'); send(404, 'Not found.'); }
     });
   };

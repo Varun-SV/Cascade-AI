@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { CloudStore } from './db.js';
 import { loadEnv } from './env.js';
-import { RUNNER_DIST, acceptedEncodings, isRunnerRequest, runnerCsp, runnerFile, runnerMiddleware, runnerRateLimit } from './runner.js';
+import { RUNNER_DIST, acceptedEncodings, isRunnerRequest, runnerCsp, runnerFile, runnerIndex, runnerMiddleware, runnerRateLimit } from './runner.js';
 import { attachSocket } from './socket.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -179,6 +179,18 @@ describe('the Python sandbox\'s runner site', () => {
     for (let i = 0; i < 4; i++) codes.push((await request(port, RUNNER_HOST, '/runner.html')).status);
     expect(codes).toEqual([200, 200, 200, 429]);
     for (let i = 0; i < 5; i++) expect((await request(port, 'cascadeai.in', '/')).status).toBe(200);
+  });
+
+  it('lists the build\'s own files, by URL path, and nothing outside it', () => {
+    const dist = fixtureDist();
+    fs.writeFileSync(path.join(dist, '.hidden'), 'x');
+    const index = runnerIndex(dist);
+    expect([...index.keys()].sort()).toEqual([
+      '/assets/frame-abc.js', '/pyodide/v314.0.8/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl', '/pyodide/v314.0.8/pyodide-lock.json',
+      '/pyodide/v314.0.8/pyodide.asm.wasm', '/pyodide/v314.0.8/pyodide.asm.wasm.br', '/pyodide/v314.0.8/pyodide.asm.wasm.gz', '/runner.html',
+    ]);
+    expect(index.get('/runner.html')).toBe(path.join(dist, 'runner.html'));
+    expect(runnerIndex(path.join(dist, 'nope')).size).toBe(0);
   });
 
   it('routes only the runner origin\'s exact host to it', () => {
