@@ -10,6 +10,7 @@
 
 import v86Wasm from 'v86/build/v86.wasm?url';
 import { createLinuxSandbox, createPythonSandbox, type BrowserSandbox, type LinuxVmImage, type SandboxRuntime } from './sandbox.js';
+import { runnerOrigin } from './runnerFrame.js';
 
 /**
  * At most this many keep a sandbox: each is a Python of its own (tens of MB). The least
@@ -29,8 +30,16 @@ export function linuxVmImage(): LinuxVmImage | null {
   return { wasm: v86Wasm, bios: `${base}seabios.bin`, vgaBios: `${base}vgabios.bin`, bzimage: `${base}bzImage`, initrd: `${base}initramfs.cpio.gz` };
 }
 
+/** Where Python runs: the server's runner site (PYTHON_SANDBOX_ORIGIN), or null when it has none. */
+let pythonRunner: string | null = null;
+
+/** Set from the server's config. Without a runner there is no Python sandbox, never one on this origin. */
+export function setPythonRunnerOrigin(origin: string | null | undefined): void {
+  pythonRunner = runnerOrigin(origin, globalThis.location?.origin ?? 'http://localhost');
+}
+
 function defaultMake(runtime: SandboxRuntime): BrowserSandbox | null {
-  if (runtime === 'python') return createPythonSandbox();
+  if (runtime === 'python') return pythonRunner ? createPythonSandbox({ runnerOrigin: pythonRunner }) : null;
   const image = linuxVmImage();
   return image ? createLinuxSandbox({ image }) : null;
 }

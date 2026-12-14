@@ -39,7 +39,9 @@ RUN npm ci
 # to make it into the runtime stage below.
 RUN npm run build -w cascade-cloud-server
 
-# Builds the web SPA (`tsc && vite build` → cloud/web/dist). cloud/server
+# Builds the web SPA (`tsc && vite build` → cloud/web/dist) and the Python
+# sandbox runner (→ cloud/web/dist-runner, with its pinned, hash-checked
+# packages, downloaded from jsDelivr during the build). cloud/server
 # serves this directory statically when it exists (see app.ts), which is
 # the whole reason this is a single-container self-host, not two.
 RUN npm run build -w cascade-cloud-web
@@ -81,6 +83,8 @@ COPY --from=build --chown=cascade:cascade /repo/cloud/server/package.json ./clou
 # The built web SPA — cloud/server serves this directory statically
 # (express.static + SPA fallback) whenever it exists on disk.
 COPY --from=build --chown=cascade:cascade /repo/cloud/web/dist ./cloud/web/dist
+# The Python sandbox's runner, served only on its own site (cloud/server/src/runner.ts).
+COPY --from=build --chown=cascade:cascade /repo/cloud/web/dist-runner ./cloud/web/dist-runner
 
 # DATA_DIR mount point (SQLite DB + per-tenant uploads — see env.ts and
 # docker-compose.yml, which mounts a named volume here). Created + chowned

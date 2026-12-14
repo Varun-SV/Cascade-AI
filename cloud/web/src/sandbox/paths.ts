@@ -5,7 +5,7 @@
 
 import type { SandboxFile } from './sandbox.js';
 
-/** The sandbox's home folder, where listed paths are relative to (pythonWorker.ts, vm/agent.py). */
+/** The sandbox's home folder, where listed paths are relative to (the runner's worker.ts, vm/agent.py). */
 export const SANDBOX_HOME = '/home/sandbox/';
 
 /**

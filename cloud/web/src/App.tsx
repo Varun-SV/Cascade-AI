@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { attachSandboxBridge } from './sandbox/bridge.js';
 import type { SandboxRuntime } from './sandbox/sandbox.js';
-import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox } from './sandbox/tab.js';
+import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox, setPythonRunnerOrigin } from './sandbox/tab.js';
 import { openSandboxFile } from './sandbox/openFile.js';
 import { saveBytes } from './chat/SandboxFiles.js';
 import clsx from 'clsx';
@@ -182,6 +182,10 @@ export default function App() {
   // The sandbox answers runs that ask for it, on this tab's socket (sandbox/bridge.ts).
   // One sandbox per chat: a run opens its chat's, or, for a first turn, one kept under the run
   // itself until the chat has an id. Never the chat on screen, which may have changed by then.
+  // Python runs only on the server's runner site, a site of its own: without one, no Python here.
+  useEffect(() => {
+    setPythonRunnerOrigin(config?.sandboxRuntimes?.python ? config.pythonSandboxOrigin : null);
+  }, [config?.sandboxRuntimes?.python, config?.pythonSandboxOrigin]);
   useEffect(() => (socket && config?.browserSandbox === true
     ? attachSandboxBridge(socket, (runtime, owner) => ownedSandbox(runtime, owner), { hold: holdSandbox })
     : undefined), [socket, config?.browserSandbox]);

@@ -42,6 +42,8 @@ COPY --from=build /repo/cloud/server/dist ./cloud/server/dist
 COPY --from=build /repo/cloud/server/vendor ./cloud/server/vendor
 COPY --from=build /repo/cloud/server/package.json ./cloud/server/package.json
 COPY --from=build /repo/cloud/web/dist ./cloud/web/dist
+# The Python sandbox's runner, served only on its own site (cloud/server/src/runner.ts).
+COPY --from=build /repo/cloud/web/dist-runner ./cloud/web/dist-runner
 
 WORKDIR /repo/cloud/server
 EXPOSE 8787
