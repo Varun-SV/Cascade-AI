@@ -37,6 +37,7 @@ function fixtureDist(): string {
   fs.writeFileSync(path.join(dist, 'assets/frame-abc.js'), 'console.log(1)');
   fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/pyodide.asm.wasm'), Buffer.from([0, 97, 115, 109]));
   fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/pyodide.asm.wasm.br'), 'BROTLI');
+  fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/pyodide-lock.json'), '{"packages":{}}');
   fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/pyodide.asm.wasm.gz'), 'GZIP');
   fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl'), 'PK');
   return dist;
@@ -149,6 +150,18 @@ describe('the Python sandbox\'s runner site', () => {
     expect([whl.status, whl.headers['content-encoding'], whl.body]).toEqual([200, undefined, 'PK']);
     expect((await request(port, RUNNER_HOST, `${wasm}.br`)).status).toBe(404);
     expect([...acceptedEncodings('gzip;q=0.5, BR, x;q=0, ;')]).toEqual(['gzip', 'br']);
+  });
+
+  it('has the browser revalidate the package lock, which changes with the build, and keeps the pinned files immutable', async () => {
+    const app = express();
+    app.use(runnerMiddleware(env(), fixtureDist()));
+    const { port } = await listen(app);
+    const lock = await request(port, RUNNER_HOST, '/pyodide/v314.0.8/pyodide-lock.json');
+    expect([lock.status, lock.headers['cache-control']]).toEqual([200, 'no-cache']);
+    expect(lock.headers.etag).toBeTruthy();
+    const again = await request(port, RUNNER_HOST, '/pyodide/v314.0.8/pyodide-lock.json', 'GET', { 'if-none-match': String(lock.headers.etag) });
+    expect(again.status).toBe(304);
+    expect((await request(port, RUNNER_HOST, '/pyodide/v314.0.8/pyodide.asm.wasm')).headers['cache-control']).toContain('immutable');
   });
 
   it('routes only the runner origin\'s exact host to it', () => {

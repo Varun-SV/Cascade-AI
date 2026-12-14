@@ -122,7 +122,10 @@ export function runnerMiddleware(env: RunnerEnv, dist: string = RUNNER_DIST): Re
       res.send(body.toString('utf8').replaceAll('__CASCADE_APP_ORIGIN__', escapeAttr(appOrigin)));
       return;
     }
-    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    // The trimmed lock lists the packages this build ships, which changes with the build
+    // (CASCADE_PYODIDE_PACKAGES) under the same versioned URL: revalidated on every load
+    // (its ETag makes that a 304). The WebAssembly, scripts and wheels are pinned: immutable.
+    res.set('Cache-Control', path.basename(file) === 'pyodide-lock.json' ? 'no-cache' : 'public, max-age=31536000, immutable');
     // A compressed copy from the build, when there is one and the browser takes it.
     const accepts = acceptedEncodings(req.headers['accept-encoding']);
     for (const [encoding, ext] of [['br', '.br'], ['gzip', '.gz']] as const) {

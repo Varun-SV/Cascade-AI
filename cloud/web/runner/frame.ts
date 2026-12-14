@@ -5,7 +5,7 @@
 // runnerProtocol.ts parses, in both directions. Anything else is dropped.
 
 import { PYTHON_SANDBOX_TOOLS } from '../src/sandbox/tools.js';
-import { RUNNER_PROTOCOL, isRunnerHello, parseAppToRunner, parseRunnerToApp } from '../src/sandbox/runnerProtocol.js';
+import { RUNNER_PROTOCOL, isRunnerHello, parseAppToRunner, parseRunnerToApp, replyId } from '../src/sandbox/runnerProtocol.js';
 
 const appOrigin = document.querySelector<HTMLMetaElement>('meta[name="cascade-app-origin"]')?.content ?? '';
 const tools = PYTHON_SANDBOX_TOOLS.map((t) => t.name);
@@ -16,7 +16,13 @@ function start(port: MessagePort): void {
   let booted = false;
   worker.onmessage = (e: MessageEvent) => {
     const m = parseRunnerToApp(e.data);
-    if (!m || m.type === 'ready' || m.type === 'stopped') return;
+    if (!m) {
+      // A reply the bridge cannot carry (too large, or malformed) fails its own call now.
+      const id = replyId(e.data);
+      if (id) port.postMessage({ type: 'failed', id, error: 'The sandbox\'s reply was too large or malformed to pass on. Its files are unchanged.' });
+      return;
+    }
+    if (m.type === 'ready' || m.type === 'stopped') return;
     if (m.type === 'booted') booted = true;
     if (m.type === 'read') port.postMessage(m, [m.bytes.buffer]);
     else port.postMessage(m);

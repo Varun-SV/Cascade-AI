@@ -112,6 +112,23 @@ export function parseRunnerToApp(x: unknown): RunnerToApp | null {
   }
 }
 
+/**
+ * The id of a reply that did not parse, when it has a well-formed one: that call is then
+ * failed at once, with a reason, rather than left to time out (a timeout restarts the
+ * sandbox, and its files go with it).
+ */
+export function replyId(x: unknown): string | null {
+  const o = record(x);
+  return o && isId(o['id']) ? o['id'] as string : null;
+}
+
+/** Why a file cannot be downloaded: over MAX_FILE_BYTES. The sandbox and its other files stay. */
+export function tooLargeToDownload(path: string, size: number): string {
+  const mb = (n: number) => (n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '');
+  return `${path} is ${mb(size)} MB, more than the ${mb(MAX_FILE_BYTES)} MB a file can be downloaded from the sandbox. `
+    + 'The sandbox and its other files are unchanged. Split or compress it in the sandbox (for example with zipfile), then download the parts.';
+}
+
 /** The hello the app sends the runner, with the port, and the runner's check of it. */
 export function runnerHello(): { type: typeof RUNNER_HELLO; protocol: number } {
   return { type: RUNNER_HELLO, protocol: RUNNER_PROTOCOL };

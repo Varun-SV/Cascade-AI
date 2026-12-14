@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeRunnerWorker, runnerOrigin, runnerPage } from './runnerFrame';
+import { MAX_FILE_BYTES } from './runnerProtocol';
+import { createPythonSandbox } from './sandbox';
 import { runnerHello } from './runnerProtocol';
 
 const ORIGIN = 'https://runner.test';
@@ -70,7 +72,12 @@ describe('the Python runner frame', () => {
     port.postMessage({ type: 'booted', packages: ['numpy'] });
     port.postMessage({ type: 'result', id: 'c1', json: '{"ok":true}' });
     await tick();
-    expect(r.got).toEqual([{ type: 'booted', packages: ['numpy'] }, { type: 'result', id: 'c1', json: '{"ok":true}' }]);
+    // The reply with an extra key is not passed on: its call fails, with a reason. One with no id is dropped.
+    expect(r.got).toEqual([
+      { type: 'failed', id: 'c1', error: expect.stringMatching(/too large or malformed/) },
+      { type: 'booted', packages: ['numpy'] },
+      { type: 'result', id: 'c1', json: '{"ok":true}' },
+    ]);
     r.w.terminate();
   });
 
@@ -107,6 +114,38 @@ describe('the Python runner frame', () => {
     second.port.postMessage({ type: 'stopped', error: 'worker died' });
     await tick();
     expect(s.got).toEqual([{ type: 'boot-failed', error: 'worker died' }]);
+  });
+
+  it('fails only the download a reply is too large for: the sandbox keeps running, with its files', async () => {
+    let frames = 0;
+    const sb = createPythonSandbox({
+      runnerOrigin: ORIGIN,
+      makeWorker: () => {
+        frames += 1;
+        const w = makeRunnerWorker(ORIGIN);
+        const frame = [...document.body.querySelectorAll('iframe')].at(-1)!;
+        Object.defineProperty(frame, 'contentWindow', { value: { postMessage: (_m: unknown, _o: string, [port]: MessagePort[]) => {
+          // The runner: boots, lists one file, and answers a read with more than the bridge carries.
+          port!.onmessage = (e: MessageEvent) => {
+            const m = e.data as { type: string; id?: string };
+            if (m.type === 'boot') port!.postMessage({ type: 'booted', packages: [] });
+            if (m.type === 'files') port!.postMessage({ type: 'files', id: m.id, json: '[{"path":"big.csv","size":1}]' });
+            if (m.type === 'read') port!.postMessage({ type: 'read', id: m.id, bytes: { byteLength: MAX_FILE_BYTES + 1 } });
+          };
+          port!.postMessage({ type: 'ready', protocol: 1 });
+        } } });
+        frame.dispatchEvent(new Event('load'));
+        return w;
+      },
+    });
+    await sb.boot();
+    const started = Date.now();
+    await expect(sb.read('big.csv')).rejects.toThrow(/too large or malformed/);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(sb.status).toBe('ready');
+    expect(await sb.files()).toEqual([{ path: 'big.csv', size: 1 }]);
+    expect(frames).toBe(1);
+    sb.dispose();
   });
 
   it('takes a runner origin only as another http(s) origin with no path', () => {

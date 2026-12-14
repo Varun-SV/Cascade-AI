@@ -7,13 +7,13 @@
 import sandboxSource from '../src/sandbox/sandbox.py?raw';
 import { PYODIDE_VERSION } from '../src/sandbox/pyodideVersion.js';
 import { SANDBOX_HOME } from '../src/sandbox/paths.js';
-import { isSandboxPath, type AppToRunner } from '../src/sandbox/runnerProtocol.js';
+import { MAX_FILE_BYTES, isSandboxPath, tooLargeToDownload, type AppToRunner } from '../src/sandbox/runnerProtocol.js';
 
 interface PyodideLike {
   runPython(code: string): unknown;
   globals: { get(name: string): (...args: unknown[]) => unknown; set(name: string, value: unknown): void };
   toPy(value: unknown): unknown;
-  FS: { readFile(path: string): Uint8Array };
+  FS: { readFile(path: string): Uint8Array; stat(path: string): { size: number } };
 }
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -47,7 +47,12 @@ scope.onmessage = async (event: MessageEvent<AppToRunner>) => {
       scope.postMessage({ type: 'files', id: msg.id, json: String(py.globals.get('list_files')()) });
     } else if (msg.type === 'read') {
       if (!isSandboxPath(msg.path)) throw new Error('Not a path in the sandbox.');
-      const bytes = py.FS.readFile(`${SANDBOX_HOME}${msg.path}`);
+      // Checked before reading: a reply over the cap would be dropped on the way, and the
+      // read would then time out and restart the whole sandbox.
+      const full = `${SANDBOX_HOME}${msg.path}`;
+      const { size } = py.FS.stat(full);
+      if (size > MAX_FILE_BYTES) throw new Error(tooLargeToDownload(msg.path, size));
+      const bytes = py.FS.readFile(full);
       scope.postMessage({ type: 'read', id: msg.id, bytes }, [bytes.buffer]);
     }
   } catch (err) {

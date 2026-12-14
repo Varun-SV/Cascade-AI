@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_JSON_CHARS, isRunnerHello, isSandboxPath, parseAppToRunner, parseRunnerToApp, runnerHello } from './runnerProtocol';
+import { MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_JSON_CHARS, isRunnerHello, isSandboxPath, parseAppToRunner, parseRunnerToApp, replyId, runnerHello, tooLargeToDownload } from './runnerProtocol';
 
 const TOOLS = ['shell', 'file_read'];
 
@@ -41,5 +41,13 @@ describe('the messages between the app and the Python runner', () => {
     expect(isRunnerHello({ type: 'cascade-python-runner-hello', protocol: 2 })).toBe(false);
     expect(isSandboxPath('a/b.txt')).toBe(true);
     expect(isSandboxPath('a\\b')).toBe(false);
+  });
+  it('names the call a reply was for, even when the reply cannot be used, and says why a file is too large', () => {
+    expect(replyId({ type: 'read', id: 'c7', bytes: { byteLength: MAX_FILE_BYTES + 1 } })).toBe('c7');
+    expect(replyId({ type: 'read', id: 'x', bytes: 1 })).toBeNull();
+    expect(replyId('c7')).toBeNull();
+    expect(tooLargeToDownload('out/export.csv', 80 * 1024 * 1024)).toBe(
+      'out/export.csv is 80 MB, more than the 64 MB a file can be downloaded from the sandbox. The sandbox and its other files are unchanged. Split or compress it in the sandbox (for example with zipfile), then download the parts.',
+    );
   });
 });

@@ -9,7 +9,7 @@
 
 import type { WorkerLike } from './sandbox.js';
 import { PYTHON_SANDBOX_TOOLS } from './tools.js';
-import { parseAppToRunner, parseRunnerToApp, runnerHello } from './runnerProtocol.js';
+import { parseAppToRunner, parseRunnerToApp, replyId, runnerHello } from './runnerProtocol.js';
 
 /** How long the runner page has to load and answer the hello. */
 export const RUNNER_HANDSHAKE_MS = 30_000;
@@ -88,7 +88,13 @@ export function makeRunnerWorker(origin: string, opts: { doc?: Document; handsha
   port.onmessage = (e: MessageEvent) => {
     if (done) return;
     const m = parseRunnerToApp(e.data);
-    if (!m) return;
+    if (!m) {
+      // A reply that does not parse fails its own call at once, when it names one, rather than
+      // leaving it to time out (which restarts the sandbox and loses its files).
+      const id = ready ? replyId(e.data) : null;
+      if (id) deliver({ type: 'failed', id, error: 'The sandbox\'s reply was too large or malformed to use. Its files are unchanged.' });
+      return;
+    }
     if (m.type === 'ready') {
       if (ready) return;
       ready = true;
