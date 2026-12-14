@@ -147,10 +147,10 @@ describe('the composer menus', () => {
     expect(screen.queryByRole('button', { name: 'Remove Code reviewer' })).not.toBeInTheDocument();
   });
 
-  it('waits, and says why, while another chat of this window is working', () => {
+  it('waits, and says why, while other chats use every run the plan allows', () => {
     const { onSend } = renderComposer({ elsewhereBusy: true });
     const box = screen.getByLabelText('Message Cascade');
-    expect(box).toHaveAttribute('placeholder', 'Another chat is still working. Open it to follow or stop it.');
+    expect(box).toHaveAttribute('placeholder', 'Your other chats are using every run your plan allows at once. Send when one finishes.');
     // The person can still type; Send waits, and there is no Stop for a run that is not this chat's.
     fireEvent.change(box, { target: { value: 'a second question' } });
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();

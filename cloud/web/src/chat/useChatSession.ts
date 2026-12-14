@@ -446,6 +446,9 @@ function tallyOrigins(ids: readonly string[]): RunOrigins {
   return origins;
 }
 
+/** One empty tree for every chat that has none, so its identity is stable across renders. */
+const NO_ACTIVITY: ActivityNode[] = [];
+
 export function useChatSession(
   socket: Socket | null,
   providers: ProviderConfig[],
@@ -488,6 +491,8 @@ export function useChatSession(
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
   // Only to render when a first turn learns its chat's id (adoptConversationId).
   const [, setAdoptedConversation] = useState<string | undefined>(undefined);
+  // Redraws when a run the pane has left is named (its count and the sidebar read it).
+  const [, setRunsNamed] = useState(0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   // Read inside socket handlers, which are registered once per connection and
@@ -672,6 +677,33 @@ export function useChatSession(
   const activeConversationId = (): string | undefined =>
     conversationIdRef.current ?? pendingConversationIdRef.current;
   /**
+   * Whether a run of this pane is going in the chat on screen, read from the run records
+   * (so it is current inside a handler, where `busy` may not be). A chat with an id is
+   * working when a run is for it or a send for it is still waiting to go out; a blank pane
+   * only for its own first turn not yet named, or a reloaded run that cannot be named.
+   */
+  /**
+   * The slot (see statusBy) an event's chat id belongs in. A pane that knows its chat files
+   * every event under its own chat's id. A blank pane has not learned its first turn's id
+   * yet, though the server tags that turn's events with it: an id that is not a known run's
+   * in another chat is taken as this blank pane's ('').
+   */
+  const slotFor = (convo: unknown): string | undefined => {
+    if (typeof convo !== 'string' || !convo) return undefined;
+    if (activeConversationId()) return convo;
+    return runOriginsRef.current.has(convo) ? convo : '';
+  };
+  const busyHereNow = (): boolean => {
+    const here = activeConversationId();
+    const pending = pendingSendRef.current;
+    if (pending && pending.conversationId === here) return true;
+    if (here) return (runOriginsRef.current.get(here) ?? 0) > 0 || knownRunsRef.current.some((r) => r.conversationId === here);
+    // A blank pane: its own first turn, while it is still that turn's chat (New chat leaves
+    // it, and is then a different blank chat), or a reloaded run nobody can name.
+    const ownFirstTurn = knownRunsRef.current.some((r) => r.mine && !r.conversationId);
+    return (ownFirstTurn && awaitingFirstTurnRef.current) || (!ownFirstTurn && unnamedRunsRef.current > 0);
+  };
+  /**
    * The runs this pane may speak for RIGHT NOW — derived, never stored.
    *
    * A pane that knows its conversation speaks only for runs on it: an
@@ -712,6 +744,20 @@ export function useChatSession(
    * first turn outright to close a race — worse than the race.
    */
   const adoptConversationId = (convo: unknown, runId?: unknown): void => {
+    // A first turn of this pane's, named after the user left its blank chat: the RUN learns
+    // its chat (so it is counted, listed and keeps its own status line), the pane does not,
+    // because the pane is showing something else now.
+    if (!awaitingFirstTurnRef.current && typeof convo === 'string' && convo && typeof runId === 'string' && runId) {
+      const rec = knownRunsRef.current.find((r) => r.mine && r.runId === runId && !r.conversationId);
+      if (rec) {
+        knownRunsRef.current = knownRunsRef.current.map((r) => (r === rec ? { ...r, conversationId: convo } : r));
+        addOrigin(runOriginsRef.current, convo);
+        if (unnamedRunsRef.current > 0) unnamedRunsRef.current -= 1;
+        reportFirstTurn(convo, runId);
+        setRunsNamed((n) => n + 1);
+      }
+      return;
+    }
     if (!awaitingFirstTurnRef.current) return;
     if (conversationIdRef.current || pendingConversationIdRef.current) return;
     if (typeof runId === 'string' && runId) {
@@ -727,6 +773,16 @@ export function useChatSession(
       // `runOriginsRef`. This is the only place a first turn ever learns the id
       // the server minted for it.
       addOrigin(runOriginsRef.current, convo);
+      // Its status line, plan and tree so far were kept under the blank pane: they are this
+      // chat's now.
+      const moveSlot = <T,>(m: Record<string, T>): Record<string, T> => {
+        if (!('' in m)) return m;
+        const { ['']: blank, ...rest } = m;
+        return { ...rest, [convo]: blank as T };
+      };
+      setStatusBy(moveSlot);
+      setApprovalBy(moveSlot);
+      setActivityBy(moveSlot);
       // And the run's own record: it is this conversation's run now. Without it a run
       // started on a blank pane stayed "the blank pane's" after the user opened a New
       // chat, which then showed that run's progress and Stop as its own.
@@ -1095,7 +1151,16 @@ export function useChatSession(
     socket?.emit('browser:unwatch', { taskId });
     socket?.emit('browser:watch', { taskId });
   }, [socket]);
-  const [status, setStatus] = useState<string | null>(null);
+  /**
+   * The status line, PER CHAT: a window can carry runs in several chats at once, and each
+   * shows its own. Keyed by conversation id ('' for a blank pane's first turn, until the
+   * run is named). Read for the chat on screen; written for the chat an event belongs to.
+   */
+  const [statusBy, setStatusBy] = useState<Record<string, string | null>>({});
+  const setStatus = useCallback((v: string | null, key?: string) => {
+    const k = key ?? (conversationIdRef.current ?? pendingConversationIdRef.current ?? '');
+    setStatusBy((m) => ((m[k] ?? null) === v ? m : { ...m, [k]: v }));
+  }, []);
   const [lastTokens, setLastTokens] = useState<number>(0);
   const [lastSaved, setLastSaved] = useState<{ usd: number; pct: number } | null>(null);
   // Per-run routing controls (sticky across sends in a session). routingMode
@@ -1111,7 +1176,12 @@ export function useChatSession(
   const setThinking = useCallback((level: ThinkingLevel) => { setThinkingLevel(level); setThinkingState(level); }, []);
   // The boardroom plan for the in-flight run, if Cascade produced one. Shown
   // read-only; cleared when the next run starts or the current one settles.
-  const [approval, setApproval] = useState<PlanApproval | null>(null);
+  /** The plan awaiting a look, per chat, like the status line. */
+  const [approvalBy, setApprovalBy] = useState<Record<string, PlanApproval | null>>({});
+  const setApproval = useCallback((v: PlanApproval | null, key?: string) => {
+    const k = key ?? (conversationIdRef.current ?? pendingConversationIdRef.current ?? '');
+    setApprovalBy((m) => ((m[k] ?? null) === v ? m : { ...m, [k]: v }));
+  }, []);
   /**
    * Pending tool approvals, oldest first.
    *
@@ -1169,10 +1239,10 @@ export function useChatSession(
     awaitingFirstTurnRef.current = false;
     conversationIdRef.current = id;
     setConversationId(id);
-    // And redraw even when the id state does not change: leaving a first turn's chat (named
-    // only by adoption, so `conversationId` was already undefined) for a New chat is still a
-    // move, and what this pane shows as working is read on render.
-    setAdoptedConversation(id);
+    // And redraw even when the id state does not change: leaving a first turn's blank chat
+    // (named only by adoption, or not yet named at all) for a New chat is still a move, and
+    // what this pane shows as working is read on render.
+    setRunsNamed((n) => n + 1);
   }, []);
 
   // A QUEUE, not one slot. The SDK keys parked escalations by requestId
@@ -1312,7 +1382,16 @@ export function useChatSession(
   };
   // Live run activity — the T1→T2→T3 tree with each tier's model + current
   // subtask, built from tier:status events. Powers the click-to-expand drawer.
-  const [activity, setActivity] = useState<ActivityNode[]>([]);
+  /** The tree of agents at work, per chat, like the status line. */
+  const [activityBy, setActivityBy] = useState<Record<string, ActivityNode[]>>({});
+  const setActivity = useCallback((u: ActivityNode[] | ((prev: ActivityNode[]) => ActivityNode[]), key?: string) => {
+    const k = key ?? (conversationIdRef.current ?? pendingConversationIdRef.current ?? '');
+    setActivityBy((m) => {
+      const prev = m[k] ?? [];
+      const next = typeof u === 'function' ? u(prev) : u;
+      return next === prev ? m : { ...m, [k]: next };
+    });
+  }, []);
   // Default OFF: a hosted chat is pure conversation unless the user opts into
   // web tools. With the toggle off the run registers no tools at all, so the
   // model is never handed a capability it can't reliably use.
@@ -1352,7 +1431,12 @@ export function useChatSession(
   useEffect(() => {
     if (!controlsVisible) setBrowserModeRaw(false);
   }, [controlsVisible]);
-  const streamingRef = useRef('');
+  /**
+   * The answer streamed so far, PER RUN (keyed by run id, or '' for an older server that
+   * names none). Every token is kept with its run, so a chat the user comes back to shows
+   * its whole answer so far, and two runs in two chats never write into one buffer.
+   */
+  const streamingRef = useRef<Map<string, string>>(new Map());
   // run:why arrives just before the chat:run ack; stash it so the ack can
   // attach the full report to the assistant message it creates.
   const pendingWhyRef = useRef<WhyReport | null>(null);
@@ -1390,6 +1474,11 @@ export function useChatSession(
       // showing those made each node's output flash by before the final result,
       // which read as a runaway. Keep the status chip up while they work.
       if (e.primary === false) return;
+      // Kept with its run first, whichever chat is on screen: the bubble below shows only
+      // the run on screen, and a chat the user returns to then shows its whole answer.
+      const bufferKey = typeof e.runId === 'string' ? e.runId : '';
+      const soFar = (streamingRef.current.get(bufferKey) ?? '') + e.text;
+      streamingRef.current.set(bufferKey, soFar);
       // AND ONLY THIS CHAT'S TOKENS. One socket carries several runs, and this
       // handler read none of that — so with two runs resumed together, B's
       // output appended to the bubble A was streaming into, and the transcript
@@ -1435,14 +1524,13 @@ export function useChatSession(
         // disarmed by the multi-resume branch that claims nothing.
         return;
       }
-      streamingRef.current += e.text;
-      setStatus(null); // presenter tokens are flowing — drop the "planning" chip
+      setStatus(null, slotFor(e.conversationId)); // presenter tokens are flowing — drop the "planning" chip
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?.streaming) {
-          return [...prev.slice(0, -1), { ...last, content: streamingRef.current }];
+          return [...prev.slice(0, -1), { ...last, content: soFar }];
         }
-        return [...prev, { id: 'streaming', role: 'assistant', content: streamingRef.current, streaming: true }];
+        return [...prev, { id: 'streaming', role: 'assistant', content: soFar, streaming: true }];
       });
     };
     const onStatus = (e: Record<string, unknown>) => {
@@ -1461,18 +1549,15 @@ export function useChatSession(
       // a missed one. Losing every tier event is not a comparable trade, so
       // the two differ on purpose. Adopting the server's id from the first
       // event would fix both properly and is a larger change than this.
-      const convo = e['conversationId'];
-      const current = conversationIdRef.current;
-      if (current && typeof convo === 'string' && convo !== current) return;
-      setStatus(statusLabel(e));
-      setActivity((prev) => mergeActivity(prev, e));
+      // Kept with the chat it belongs to rather than dropped: that chat may be running
+      // in the background, and shows its own line and tree when it is opened again.
+      const key = slotFor(e['conversationId']);
+      setStatus(statusLabel(e), key);
+      setActivity((prev) => mergeActivity(prev, e), key);
     };
     const onThinking = (e: Record<string, unknown>) => {
-      // Same scoping as onStatus, for the same reasons.
-      const convo = e['conversationId'];
-      const current = conversationIdRef.current;
-      if (current && typeof convo === 'string' && convo !== current) return;
-      setActivity((prev) => mergeThinking(prev, e));
+      // Same keying as onStatus, for the same reasons.
+      setActivity((prev) => mergeThinking(prev, e), slotFor(e['conversationId']));
     };
     // The server saved the chat and this turn: a first turn learns its chat's id here,
     // at the start, rather than from the closing acknowledgement, so the chat is listed
@@ -1481,7 +1566,9 @@ export function useChatSession(
       adoptConversationId(e?.conversationId, e?.runId);
     };
     const onWhy = (r: WhyReport) => { pendingWhyRef.current = r; };
-    const onPlan = (e: PlanApproval) => setApproval(e);
+    const onPlan = (e: PlanApproval & { conversationId?: unknown }) => {
+      setApproval(e, slotFor(e.conversationId));
+    };
     const onClarificationRequired = (e: ClarificationRequest & { conversationId?: string }) => {
       adoptConversationId(e?.conversationId, (e as { runId?: unknown })?.runId);
       if (!e?.requestId || !Array.isArray(e.questions) || e.questions.length === 0) return;
@@ -2017,7 +2104,8 @@ export function useChatSession(
   const loadMessages = useCallback((loaded: ChatMessage[]) => {
     setMessages(loaded);
     setError(null);
-    setStatus(null);
+    // The status line is kept per chat (statusBy), so opening a chat shows its own and
+    // clears nobody's: a chat still running in the background keeps its line.
   }, []);
 
   // Re-fetch the conversation's active path from the server (the authoritative
@@ -2166,8 +2254,8 @@ export function useChatSession(
       // behind, a dead run's name would filter out the tokens of the next one.
       knownRunsRef.current = [];
       setBusy(false);
-      setStatus(null);
-      setApproval(null);
+      setStatusBy({});
+      setApprovalBy({});
       // Declaring the pane idle has to CANCEL a send that has not gone out
       // yet, not merely stop waiting for it. Otherwise the classifier's
       // continuation emits afterwards into a pane that has already cleared
@@ -2784,7 +2872,13 @@ export function useChatSession(
       branch?: { editOfMessageId?: string; regenerateFromUserMessageId?: string },
     ) => {
       const text = prompt.trim();
-      if (!socket || busy || !text) return;
+      // THIS CHAT is busy, not the window: another chat's run does not stop this one
+      // starting (the plan's limit is the server's to enforce, and it says so). Two things
+      // stay one at a time, because the pane holds a single slot for each: a send still
+      // waiting for the on-device classifier, and a first turn not yet named.
+      if (!socket || !text || pendingSendRef.current) return;
+      if (busyHereNow()) return;
+      if (!conversationIdRef.current && knownRunsRef.current.some((r) => r.mine && !r.conversationId)) return;
       // The transcript as it stood BEFORE any optimistic mutation. `messages`
       // is captured from the render this callback was built in, and the
       // callers that mutate (editMessage, regenerate) call setMessages and
@@ -2863,7 +2957,9 @@ export function useChatSession(
       // conversation's only; another chat's refusal is still true of its run.
       clearBrowserRefusal(activeConversationId() ?? '');
       setActivity([]);
-      streamingRef.current = '';
+      // This run's answer starts empty (and an older server's, which names no run).
+      streamingRef.current.delete('');
+      streamingRef.current.delete(thisRunId);
       // Id kept so the rejection path below can take this turn back out. It is
       // optimistic — nothing has been sent yet — and a send that never happens
       // must not leave a bubble behind that vanishes on the next refresh.
@@ -2982,7 +3078,11 @@ export function useChatSession(
         // The run this pane is now showing, by name. Replaces whatever a resume
         // left for the same reason the origin does: this pane starting a run
         // makes that run the one it is answerable for.
-        knownRunsRef.current = [{
+        // ADDED to the runs this pane carries, not in place of them: a window can run
+        // several chats at once (up to the plan's limit, which the server enforces), and
+        // each run keeps its own record until its own ending retires it. When the pane is
+        // idle these are empty, since the last ending cleared them.
+        knownRunsRef.current = [...knownRunsRef.current, {
           runId: thisRunId,
           ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
           // THIS PANE'S OWN, which nothing else can tell. On a first turn the
@@ -2991,10 +3091,8 @@ export function useChatSession(
           // stranger's and would refuse to stop its own work.
           mine: true,
         }];
-        runOriginsRef.current = tallyOrigins(payload.conversationId ? [payload.conversationId] : []);
-        // This pane starting a run replaces whatever a resume left, including
-        // its count of runs it could not name.
-        unnamedRunsRef.current = payload.conversationId ? 0 : 1;
+        if (payload.conversationId) addOrigin(runOriginsRef.current, payload.conversationId);
+        else unnamedRunsRef.current += 1;
         socket.emit('chat:run', payload, onAck);
       };
 
@@ -3005,21 +3103,39 @@ export function useChatSession(
           // run's answer, error or chat in front of the one they are looking at.
           // The ack did arrive, so the reconnect fallback must not fire later.
           ackLostRef.current = false;
-          // Read once and retired, for both branches below: the run is over
-          // whichever way this ack goes, and a leftover origin would let the
-          // `??=` in `run:resumed` mistake it for an inherited run's.
-          const origins = [...runOriginsRef.current.keys()];
+          // THIS run is over, and only this one: the window may be carrying runs in other
+          // chats, which keep their records, their status lines and the window busy.
+          const own = knownRunsRef.current.find((r) => r.runId === thisRunId);
+          // A first turn this pane started, named by adoption or not yet: the only kind of
+          // run whose ending touches the pane's first-turn state.
+          const isFirstTurn = !payloadConversationId;
           // The run's chat: the ack's, else the one it was sent for, else the one a first
           // turn was named (an error ack carries no id).
-          const runChats = ack.conversationId ? [ack.conversationId] : payloadConversationId ? [payloadConversationId] : origins;
+          const runChat = ack.conversationId ?? payloadConversationId ?? own?.conversationId;
+          const runChats = runChat ? [runChat] : [];
           const here = activeConversationId();
-          const onScreen = (here !== undefined && runChats.includes(here)) || (here === undefined && awaitingFirstTurnRef.current);
-          runOriginsRef.current = new Map();
-          knownRunsRef.current = [];
-          unnamedRunsRef.current = 0;
-          setBusy(false);
-          setStatus(null);
-          setApproval(null);
+          const onScreen = (here !== undefined && runChats.includes(here))
+            || (here === undefined && isFirstTurn && awaitingFirstTurnRef.current && !own?.conversationId);
+          // Retired from the records, once: a leftover would let `run:resumed` mistake it
+          // for an inherited run, or keep the window busy for a run that has ended.
+          knownRunsRef.current = knownRunsRef.current.filter((r) => r.runId !== thisRunId);
+          const counted = runChat && runOriginsRef.current.has(runChat) ? dropOrigin(runOriginsRef.current, runChat).had : false;
+          if (!counted && unnamedRunsRef.current > 0 && !own?.conversationId) unnamedRunsRef.current -= 1;
+          streamingRef.current.delete(thisRunId);
+          const othersLive = knownRunsRef.current.length > 0 || runOriginsRef.current.size > 0 || unnamedRunsRef.current > 0;
+          setBusy(othersLive);
+          if (othersLive) {
+            const key = runChat ?? (onScreen ? (here ?? '') : '');
+            setStatus(null, key);
+            setApproval(null, key);
+          } else {
+            setStatusBy({});
+            setApprovalBy({});
+          }
+          const origins = runChats;
+          // Whether this ending is the end of the first turn the pane is waiting on.
+          const endsPanesFirstTurn = isFirstTurn
+            && (pendingConversationIdRef.current === undefined || pendingConversationIdRef.current === runChat);
           // Scoped like the rest of this gate family: the ack belongs to the
           // run this pane emitted, and only its question is over.
           setContextApprovals((q) => q.filter((a) => !origins.includes(a.conversationId ?? '')
@@ -3056,15 +3172,20 @@ export function useChatSession(
             // entries, and the server announces every gate it releases at
             // teardown, so nothing is left holding a dead control either way.
             const failed = ack.conversationId ? [ack.conversationId] : origins;
-            pendingConversationIdRef.current = undefined;
-            awaitingFirstTurnRef.current = false;
+            if (endsPanesFirstTurn) {
+              pendingConversationIdRef.current = undefined;
+              awaitingFirstTurnRef.current = false;
+            }
             if (failed.length === 0) settleConversation(undefined);
             for (const id of failed) settleConversation(id);
             return;
           }
-          // The id is real now, so the adopted one has done its job.
-          pendingConversationIdRef.current = undefined;
-          awaitingFirstTurnRef.current = false;
+          // The id is real now, so the adopted one has done its job (when it was this run's:
+          // another chat's first turn may be the one the pane is waiting on).
+          if (endsPanesFirstTurn) {
+            pendingConversationIdRef.current = undefined;
+            awaitingFirstTurnRef.current = false;
+          }
           // A server that stamped no event with the id: the ack is the first to say it.
           if (ack.conversationId) reportFirstTurn(ack.conversationId, thisRunId);
           // The run's chat is over there, and the user is here: its answer is saved with it
@@ -3381,14 +3502,20 @@ export function useChatSession(
    * it started that has not been named yet, a send still waiting, or a reloaded run that
    * cannot be named at all.
    */
-  const busyHere = (() => {
-    if (!busy) return false;
-    const here = activeConversationId();
-    const pending = pendingSendRef.current;
-    if (pending && pending.conversationId === here) return true;
-    if (here) return (runOriginsRef.current.get(here) ?? 0) > 0 || knownRunsRef.current.some((r) => r.conversationId === here);
-    return knownRunsRef.current.some((r) => r.mine && !r.conversationId) || unnamedRunsRef.current > 0;
-  })();
+  const busyHere = busy && busyHereNow();
+  /** How many runs this pane carries, named or not (the plan's limit counts every one). */
+  const runCount = busy ? Math.max(knownRunsRef.current.length, originCount(runOriginsRef.current) + unnamedRunsRef.current) : 0;
+  /**
+   * A new run cannot start from this pane just now, wherever it is: a send is still waiting
+   * to go out, or a first turn has not been named yet (the pane holds one slot for each).
+   * Both last about a second; `send` refuses meanwhile, so the composer says why.
+   */
+  const startWaits = !!pendingSendRef.current || knownRunsRef.current.some((r) => r.mine && !r.conversationId);
+  // The chat on screen's own status line, plan and tree (kept per chat: see statusBy).
+  const hereKey = activeConversationId() ?? '';
+  const status = statusBy[hereKey] ?? null;
+  const approval = approvalBy[hereKey] ?? null;
+  const activity = activityBy[hereKey] ?? NO_ACTIVITY;
 
   const contextWindow = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -3399,7 +3526,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, busyHere, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
+    busy, busyHere, runCount, startWaits, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,
