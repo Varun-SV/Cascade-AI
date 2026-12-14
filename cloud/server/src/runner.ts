@@ -77,6 +77,19 @@ export function runnerFile(urlPath: string, dist: string = RUNNER_DIST): string 
   return ok ? path.join(dist, p) : null;
 }
 
+/** The encodings an Accept-Encoding header allows (a q of 0 refuses one). */
+export function acceptedEncodings(header: string | string[] | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const part of String(header ?? '').split(',')) {
+    const [name, ...params] = part.split(';').map((x) => x.trim().toLowerCase());
+    if (!name) continue;
+    const q = params.find((x) => x.startsWith('q='));
+    if (q !== undefined && !(Number(q.slice(2)) > 0)) continue;
+    out.add(name);
+  }
+  return out;
+}
+
 function escapeAttr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -110,6 +123,17 @@ export function runnerMiddleware(env: RunnerEnv, dist: string = RUNNER_DIST): Re
       return;
     }
     res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    // A compressed copy from the build, when there is one and the browser takes it.
+    const accepts = acceptedEncodings(req.headers['accept-encoding']);
+    for (const [encoding, ext] of [['br', '.br'], ['gzip', '.gz']] as const) {
+      if (!accepts.has(encoding)) continue;
+      let packed: Buffer;
+      try { packed = fs.readFileSync(file + ext); } catch { continue; }
+      res.set({ 'Content-Encoding': encoding, Vary: 'Accept-Encoding' });
+      res.send(packed);
+      return;
+    }
+    res.set('Vary', 'Accept-Encoding');
     res.send(body);
   };
 }

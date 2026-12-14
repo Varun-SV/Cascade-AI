@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { CloudStore } from './db.js';
 import { loadEnv } from './env.js';
-import { RUNNER_DIST, isRunnerRequest, runnerCsp, runnerFile, runnerMiddleware } from './runner.js';
+import { RUNNER_DIST, acceptedEncodings, isRunnerRequest, runnerCsp, runnerFile, runnerMiddleware } from './runner.js';
 import { attachSocket } from './socket.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -36,6 +36,8 @@ function fixtureDist(): string {
   fs.writeFileSync(path.join(dist, 'runner.html'), '<meta name="cascade-app-origin" content="__CASCADE_APP_ORIGIN__"><script type="module" src="/assets/frame-abc.js"></script>');
   fs.writeFileSync(path.join(dist, 'assets/frame-abc.js'), 'console.log(1)');
   fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/pyodide.asm.wasm'), Buffer.from([0, 97, 115, 109]));
+  fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/pyodide.asm.wasm.br'), 'BROTLI');
+  fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/pyodide.asm.wasm.gz'), 'GZIP');
   fs.writeFileSync(path.join(dist, 'pyodide/v314.0.8/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl'), 'PK');
   return dist;
 }
@@ -47,9 +49,9 @@ async function listen(handler: http.RequestListener | http.Server): Promise<{ po
   return { port: (server.address() as AddressInfo).port, server };
 }
 
-function request(port: number, host: string, p: string, method = 'GET'): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+function request(port: number, host: string, p: string, method = 'GET', extra: Record<string, string> = {}): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: { host } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: { host, ...extra } }, (res) => {
       let body = '';
       res.setEncoding('latin1');
       res.on('data', (c: string) => { body += c; });
@@ -128,6 +130,25 @@ describe('the Python sandbox\'s runner site', () => {
     expect(r.body).toMatch(/turned off/);
     // Still the runner's host, never the app's.
     expect((await request(off.port, RUNNER_HOST, '/')).body).not.toContain('the app');
+  });
+
+  it('sends the build\'s compressed copy to a browser that takes it, and never serves the copies by name', async () => {
+    const app = express();
+    app.use(runnerMiddleware(env(), fixtureDist()));
+    const { port } = await listen(app);
+    const wasm = '/pyodide/v314.0.8/pyodide.asm.wasm';
+    const br = await request(port, RUNNER_HOST, wasm, 'GET', { 'accept-encoding': 'gzip, deflate, br' });
+    expect([br.headers['content-encoding'], br.body, br.headers['content-type'], br.headers.vary]).toEqual(['br', 'BROTLI', 'application/wasm', 'Accept-Encoding']);
+    const gz = await request(port, RUNNER_HOST, wasm, 'GET', { 'accept-encoding': 'br;q=0, gzip' });
+    expect([gz.headers['content-encoding'], gz.body]).toEqual(['gzip', 'GZIP']);
+    const plain = await request(port, RUNNER_HOST, wasm, 'GET', { 'accept-encoding': 'identity' });
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.body).toBe('\0asm');
+    // A file the build left uncompressed (a wheel) goes as it is.
+    const whl = await request(port, RUNNER_HOST, '/pyodide/v314.0.8/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl', 'GET', { 'accept-encoding': 'br' });
+    expect([whl.status, whl.headers['content-encoding'], whl.body]).toEqual([200, undefined, 'PK']);
+    expect((await request(port, RUNNER_HOST, `${wasm}.br`)).status).toBe(404);
+    expect([...acceptedEncodings('gzip;q=0.5, BR, x;q=0, ;')]).toEqual(['gzip', 'br']);
   });
 
   it('routes only the runner origin\'s exact host to it', () => {
