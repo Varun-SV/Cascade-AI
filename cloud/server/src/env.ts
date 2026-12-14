@@ -150,6 +150,11 @@ const EnvSchema = z.object({
   // `github:<numeric GitHub user id>`, `google:<Google account id>`, or Cascade user ids.
   // The stored (billed) plan is left as it is, so removing an entry ends it at once.
   COMPLIMENTARY_PRO: z.string().optional(),
+  // How many runs a Pro account may have going at once (default 3). A whole number, 1 to 20.
+  PRO_MAX_CONCURRENT_RUNS: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.coerce.number().int().min(1).max(20).optional(),
+  ),
   BROWSER_SANDBOX: z
     .string()
     .optional()

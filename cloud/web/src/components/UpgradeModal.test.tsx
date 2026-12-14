@@ -62,6 +62,12 @@ describe('UpgradeModal', () => {
     expect(screen.queryByText(/renews/)).toBeNull();
   });
 
+  it('shows Pro\'s runs at once as the server sets it', async () => {
+    mockApi({ billing: { configured: true, keyId: 'rzp_test', priceLabel: '₹499 / month', plan: 'free', status: null, currentEnd: null, hasSubscription: false, proRunsAtOnce: 5 } });
+    render(<UpgradeModal />);
+    await waitFor(() => expect(screen.getByText('5 runs at a time')).toBeInTheDocument());
+  });
+
   it('always states the desktop app is free', async () => {
     mockApi({});
     render(<UpgradeModal />);

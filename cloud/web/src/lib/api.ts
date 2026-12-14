@@ -520,6 +520,8 @@ export interface BillingInfo {
   hasSubscription: boolean;
   /** Pro given by the operator, not paid for: nothing to renew or cancel. */
   complimentary?: boolean;
+  /** How many runs Pro may have going at once on this server. */
+  proRunsAtOnce?: number;
 }
 
 export function fetchBilling(): Promise<BillingInfo> {

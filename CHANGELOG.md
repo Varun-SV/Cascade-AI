@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **Pro's runs at once is a setting.** `PRO_MAX_CONCURRENT_RUNS` (default 3, from 1 to 20) sets how many runs a Pro account may have going at once, so it can be raised as the server's memory allows, without a code change. The plan page shows the number the server uses.
 - **Complimentary Pro.** `COMPLIMENTARY_PRO` gives the accounts it names Pro without a subscription (`github:<id>`, `google:<id>` or Cascade user ids). Their stored plan is left as it is, so removing an entry ends it at once, and billing never writes the complimentary plan back. The upgrade page says such an account is on complimentary Pro, with nothing to renew or cancel.
 
 ### Changed

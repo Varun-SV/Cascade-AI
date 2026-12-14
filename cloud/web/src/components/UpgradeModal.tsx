@@ -4,7 +4,8 @@ import { fetchUsage, fetchBilling, startSubscription, cancelSubscription, type U
 import { openSubscriptionCheckout } from '../lib/razorpay.js';
 
 const FREE_FEATURES = ['1 run at a time', '20 runs / day', 'Chat + web search/fetch tools'];
-const PRO_FEATURES = ['3 runs at a time', '200 runs / day', 'Priority routing', 'Everything in Free'];
+/** Pro's runs at once is the server's setting (PRO_MAX_CONCURRENT_RUNS); 3 until it says. */
+const proFeaturesFor = (runsAtOnce: number) => [`${runsAtOnce} runs at a time`, '200 runs / day', 'Priority routing', 'Everything in Free'];
 const HOSTED_BROWSER_FREE = '5 browser sessions / day';
 const HOSTED_BROWSER_PRO = '50 browser sessions / day';
 
@@ -41,6 +42,7 @@ export default function UpgradeModal() {
   // Only advertise the SaaS browser upsell where the SaaS quota actually exists.
   const hostedBrowserQuota = typeof usage?.browserSessionLimit === 'number';
   const freeFeatures = hostedBrowserQuota ? [...FREE_FEATURES, HOSTED_BROWSER_FREE] : FREE_FEATURES;
+  const PRO_FEATURES = proFeaturesFor(billing?.proRunsAtOnce ?? 3);
   const proFeatures = hostedBrowserQuota ? [...PRO_FEATURES, HOSTED_BROWSER_PRO] : PRO_FEATURES;
 
   async function subscribe() {

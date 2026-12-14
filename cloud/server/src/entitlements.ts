@@ -116,8 +116,21 @@ export const PENDING_MEDIA_TTL_MS = 24 * 60 * 60 * 1000;
  */
 export const ORPHAN_UPLOAD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** How many runs a Pro account may have going at once unless PRO_MAX_CONCURRENT_RUNS says otherwise. */
+export const DEFAULT_PRO_MAX_CONCURRENT_RUNS = 3;
+let proMaxConcurrentRuns = DEFAULT_PRO_MAX_CONCURRENT_RUNS;
+
+/**
+ * Sets Pro's runs-at-once limit, from PRO_MAX_CONCURRENT_RUNS at start-up, so the operator
+ * can raise it as they watch the server's memory, without a code change.
+ */
+export function setProMaxConcurrentRuns(n: number): void {
+  proMaxConcurrentRuns = Number.isInteger(n) && n >= 1 ? n : DEFAULT_PRO_MAX_CONCURRENT_RUNS;
+}
+
 export function limitsForPlan(plan: string): PlanLimits {
-  return PLAN_LIMITS[plan] ?? PLAN_LIMITS['free']!;
+  const limits = PLAN_LIMITS[plan] ?? PLAN_LIMITS['free']!;
+  return plan === 'pro' ? { ...limits, maxConcurrentRuns: proMaxConcurrentRuns } : limits;
 }
 
 /** Throw when saving `incomingBytes` would exceed the plan's storage cap. */
