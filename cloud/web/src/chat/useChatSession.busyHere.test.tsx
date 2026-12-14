@@ -82,4 +82,17 @@ describe('whether the chat on screen is the one working', () => {
     await act(async () => { view.result.current.setConversationId('conv-story'); });
     expect(view.result.current.busyHere).toBe(true);
   });
+
+  it('leaves the chat the user moved to alone when the run in the other chat finishes', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'conv-a'));
+    act(() => { void view.result.current.send({ prompt: 'write me a story' }); });
+    await waitFor(() => expect(fake.sent.some((e) => e.event === 'chat:run')).toBe(true));
+    await act(async () => { view.result.current.setConversationId('conv-b'); });
+    act(() => { view.result.current.loadMessages([{ id: 'b1', role: 'user', content: 'a question in B' }]); });
+    act(() => { fake.ack('conv-a'); });
+    await waitFor(() => expect(view.result.current.busy).toBe(false));
+    expect(view.result.current.conversationId).toBe('conv-b');
+    expect(view.result.current.messages.map((m) => m.content)).toEqual(['a question in B']);
+  });
 });

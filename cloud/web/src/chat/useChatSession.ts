@@ -2793,6 +2793,8 @@ export function useChatSession(
       // relied on implicitly, because it is what restores the view if the send
       // is refused below.
       const transcriptBeforeSend = messages;
+      // The chat this send is for, as it was when it was sent: its ending is compared with it.
+      const payloadConversationId = conversationIdRef.current;
       // Checked BEFORE anything is emitted or optimistically rendered. Past
       // the socket.io frame ceiling the server never acks — the transport
       // drops the frame before a handler sees it — so without this the send
@@ -2997,12 +2999,21 @@ export function useChatSession(
       };
 
       const onAck = (ack: ChatRunAck) => {
+          // Whether the chat this run worked in is still the one on screen: the chat itself,
+          // or the blank pane its first turn started on, not yet left. When the user has
+          // moved to another chat, the ending is bookkeeping only: it must not put this
+          // run's answer, error or chat in front of the one they are looking at.
           // The ack did arrive, so the reconnect fallback must not fire later.
           ackLostRef.current = false;
           // Read once and retired, for both branches below: the run is over
           // whichever way this ack goes, and a leftover origin would let the
           // `??=` in `run:resumed` mistake it for an inherited run's.
           const origins = [...runOriginsRef.current.keys()];
+          // The run's chat: the ack's, else the one it was sent for, else the one a first
+          // turn was named (an error ack carries no id).
+          const runChats = ack.conversationId ? [ack.conversationId] : payloadConversationId ? [payloadConversationId] : origins;
+          const here = activeConversationId();
+          const onScreen = (here !== undefined && runChats.includes(here)) || (here === undefined && awaitingFirstTurnRef.current);
           runOriginsRef.current = new Map();
           knownRunsRef.current = [];
           unnamedRunsRef.current = 0;
@@ -3026,8 +3037,10 @@ export function useChatSession(
           // finishing erased another one's live section without ever sending a
           // decision for it.
           if (ack.error) {
-            setError(ack.error);
-            setMessages((prev) => prev.filter((m) => !m.streaming));
+            if (onScreen) {
+              setError(ack.error);
+              setMessages((prev) => prev.filter((m) => !m.streaming));
+            }
             // The same ending as below, and it has to be done BEFORE the early
             // return rather than after it. A failed run is still a finished
             // one: leaving adoption armed lets a later event from somewhere
@@ -3049,15 +3062,23 @@ export function useChatSession(
             for (const id of failed) settleConversation(id);
             return;
           }
-          if (typeof ack.totalTokens === 'number') setLastTokens(ack.totalTokens);
-          if (typeof ack.savedUsd === 'number' && ack.savedUsd > 0) {
-            setLastSaved({ usd: ack.savedUsd, pct: ack.savedPct ?? 0 });
-          }
           // The id is real now, so the adopted one has done its job.
           pendingConversationIdRef.current = undefined;
           awaitingFirstTurnRef.current = false;
           // A server that stamped no event with the id: the ack is the first to say it.
           if (ack.conversationId) reportFirstTurn(ack.conversationId, thisRunId);
+          // The run's chat is over there, and the user is here: its answer is saved with it
+          // and shows when they open it. Its open questions are still settled below.
+          if (!onScreen) {
+            settleConversation(ack.conversationId);
+            pendingWhyRef.current = null;
+            return;
+          }
+          if (typeof ack.totalTokens === 'number') setLastTokens(ack.totalTokens);
+          if (typeof ack.savedUsd === 'number' && ack.savedUsd > 0) {
+            setLastSaved({ usd: ack.savedUsd, pct: ack.savedPct ?? 0 });
+          }
+          conversationIdRef.current = ack.conversationId;
           setConversationId(ack.conversationId);
           // The run is finished; the server has already denied anything still
           // parked on it.
