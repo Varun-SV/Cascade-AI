@@ -720,6 +720,13 @@ export function useChatSession(
     const runs = knownRunsRef.current;
     const mine = conversationIdRef.current;
     if (mine) return runs.filter((r) => r.conversationId === mine).map((r) => r.runId);
+    // A blank pane: first its own first turn, picked out from this pane's runs in OTHER
+    // chats (which carry their chat's id). A first turn is unnamed, or named only by the
+    // adoption this pane is showing. With runs going elsewhere, "the pane's only run" no
+    // longer finds it, and an empty answer would stop every run (see `stop`).
+    const pending = pendingConversationIdRef.current;
+    const ownFirstTurn = runs.filter((r) => r.mine && (!r.conversationId || (pending !== undefined && r.conversationId === pending)));
+    if (ownFirstTurn.length === 1) return [ownFirstTurn[0]!.runId];
     const own = runs.filter((r) => r.mine);
     if (own.length === 1) return [own[0]!.runId];
     return runs.length === 1 ? [runs[0]!.runId] : [];
@@ -2918,7 +2925,9 @@ export function useChatSession(
       // The conversation's environment as chosen: a computer's id, or a sandbox in this tab.
       const environment = workspaceDeviceGetterRef.current?.() || undefined;
       const { workspaceDeviceId, sandbox } = environmentForRun(environment);
-      firstTurnRunRef.current = awaitingFirstTurnRef.current ? { runId: thisRunId, workspaceDeviceId: environment } : null;
+      // Only a first turn takes the slot: a send in a chat with an id must not wipe the record
+      // of a first turn still waiting to be named in another chat.
+      if (awaitingFirstTurnRef.current) firstTurnRunRef.current = { runId: thisRunId, workspaceDeviceId: environment };
       // `transcriptBeforeSend` is captured above, before any optimistic change,
       // and is exactly what the frame-size refusal already restores.
       pendingSendRef.current = {
@@ -3093,6 +3102,8 @@ export function useChatSession(
         }];
         if (payload.conversationId) addOrigin(runOriginsRef.current, payload.conversationId);
         else unnamedRunsRef.current += 1;
+        // Busy again, in case every other run ended while this send waited for the classifier.
+        setBusy(true);
         socket.emit('chat:run', payload, onAck);
       };
 
@@ -3101,8 +3112,6 @@ export function useChatSession(
           // or the blank pane its first turn started on, not yet left. When the user has
           // moved to another chat, the ending is bookkeeping only: it must not put this
           // run's answer, error or chat in front of the one they are looking at.
-          // The ack did arrive, so the reconnect fallback must not fire later.
-          ackLostRef.current = false;
           // THIS run is over, and only this one: the window may be carrying runs in other
           // chats, which keep their records, their status lines and the window busy.
           const own = knownRunsRef.current.find((r) => r.runId === thisRunId);
@@ -3122,8 +3131,14 @@ export function useChatSession(
           const counted = runChat && runOriginsRef.current.has(runChat) ? dropOrigin(runOriginsRef.current, runChat).had : false;
           if (!counted && unnamedRunsRef.current > 0 && !own?.conversationId) unnamedRunsRef.current -= 1;
           streamingRef.current.delete(thisRunId);
-          const othersLive = knownRunsRef.current.length > 0 || runOriginsRef.current.size > 0 || unnamedRunsRef.current > 0;
+          // A send still waiting for the classifier counts too: it is a run about to start.
+          const othersLive = knownRunsRef.current.length > 0 || runOriginsRef.current.size > 0 || unnamedRunsRef.current > 0
+            || !!pendingSendRef.current;
           setBusy(othersLive);
+          // This ack arrived, so the reconnect fallback need not fire for it. But only the
+          // last run out clears the flag: a run resumed after a reconnect has no ack coming,
+          // and its ending is only taken from the terminal events while the flag is set.
+          if (!othersLive) ackLostRef.current = false;
           if (othersLive) {
             const key = runChat ?? (onScreen ? (here ?? '') : '');
             setStatus(null, key);
@@ -3134,8 +3149,12 @@ export function useChatSession(
           }
           const origins = runChats;
           // Whether this ending is the end of the first turn the pane is waiting on.
+          // By identity: the run the pane is waiting to name (firstTurnRunRef), or the one
+          // whose adopted id the pane is showing. Never "nothing is pending, so it must be
+          // mine": a newer blank chat's first turn may be the one waiting.
           const endsPanesFirstTurn = isFirstTurn
-            && (pendingConversationIdRef.current === undefined || pendingConversationIdRef.current === runChat);
+            && (firstTurnRunRef.current?.runId === thisRunId
+              || (pendingConversationIdRef.current !== undefined && pendingConversationIdRef.current === runChat));
           // Scoped like the rest of this gate family: the ack belongs to the
           // run this pane emitted, and only its question is over.
           setContextApprovals((q) => q.filter((a) => !origins.includes(a.conversationId ?? '')
@@ -3301,8 +3320,13 @@ export function useChatSession(
     //
     // The conversation still goes for a server that predates this: it reads
     // that field and ignores this one, which is the behaviour it had.
+    // A stop that names neither a run nor a chat stops EVERY run of this connection on
+    // the server. With runs of this pane going in other chats, that is never what Stop in
+    // this one means, so it is not sent.
+    const stopIds = shownRuns();
+    if (stopIds.length === 0 && !activeConversationId() && knownRunsRef.current.length > 0) return;
     socket.emit('chat:stop', {
-      ...((): { runIds?: string[] } => { const ids = shownRuns(); return ids.length > 0 ? { runIds: ids } : {}; })(),
+      ...(stopIds.length > 0 ? { runIds: stopIds } : {}),
       conversationId: activeConversationId(),
     });
     setStatus('Stopping…');

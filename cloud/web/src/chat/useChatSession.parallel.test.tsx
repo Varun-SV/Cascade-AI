@@ -143,4 +143,43 @@ describe('several chats running in one window', () => {
     await waitFor(() => expect(fake.runs).toHaveLength(2));
     expect(view.result.current.runCount).toBe(2);
   });
+
+  it('stops only a new blank chat\'s first turn, never the other chat\'s run, before the new one is named', async () => {
+    const fake = fakeSocket();
+    const stops: Array<Record<string, unknown>> = [];
+    const emit = fake.socket.emit.bind(fake.socket);
+    (fake.socket as unknown as { emit: (...a: unknown[]) => unknown }).emit = (event: unknown, payload?: unknown, ack?: unknown) => {
+      if (event === 'chat:stop') stops.push(payload as Record<string, unknown>);
+      return (emit as (...a: unknown[]) => unknown)(event, payload, ack);
+    };
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'conv-a'));
+    act(() => { void view.result.current.send({ prompt: 'a story' }); });
+    await waitFor(() => expect(fake.runs).toHaveLength(1));
+    await act(async () => { view.result.current.setConversationId(undefined); });
+    act(() => { void view.result.current.send({ prompt: 'a poem' }); });
+    await waitFor(() => expect(fake.runs).toHaveLength(2));
+    // Not named yet: Stop here names the poem's run, and only it.
+    act(() => { view.result.current.stop(); });
+    expect(stops).toHaveLength(1);
+    expect(stops[0]!['runIds']).toEqual([fake.runId(1)]);
+  });
+
+  it('lets an earlier first turn end without clearing a newer blank chat\'s wait for its name', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, undefined, true, () => undefined, vi.fn()));
+    act(() => { void view.result.current.send({ prompt: 'a story' }); });
+    await waitFor(() => expect(fake.runs).toHaveLength(1));
+    act(() => { fake.fire('run:conversation', { conversationId: 'conv-story', runId: fake.runId(0) }); });
+    await act(async () => { view.result.current.setConversationId(undefined); });
+    act(() => { void view.result.current.send({ prompt: 'a poem' }); });
+    await waitFor(() => expect(fake.runs).toHaveLength(2));
+    // The story ends before the poem's chat is named.
+    act(() => { fake.ack(0, 'conv-story'); });
+    // The poem is still this blank chat's first turn: named now, the chat adopts it.
+    act(() => { fake.fire('run:conversation', { conversationId: 'conv-poem', runId: fake.runId(1) }); });
+    expect(view.result.current.activeConversation).toBe('conv-poem');
+    expect(view.result.current.busyHere).toBe(true);
+    act(() => { fake.fire('stream:token', { text: 'Roses', conversationId: 'conv-poem', runId: fake.runId(1) }); });
+    expect(view.result.current.messages.at(-1)?.content).toBe('Roses');
+  });
 });
