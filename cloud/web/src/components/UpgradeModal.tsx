@@ -33,8 +33,9 @@ export default function UpgradeModal() {
 
   const isPro = billing ? (billing.plan === 'pro' || (billing.hasSubscription && !!billing.status && ACTIVE.has(billing.status))) : false;
   const cancelScheduled = billing?.status === 'cancel_scheduled';
-  // Pro given by the operator, with no subscription behind it: nothing to renew or cancel.
-  const complimentary = billing?.complimentary === true && !billing.hasSubscription;
+  // Pro given by the operator. The server says so only when no paid plan is behind it, so a
+  // subscription id still on the account is an ended or unpaid one: nothing to renew or cancel.
+  const complimentary = billing?.complimentary === true;
   const renews = formatDate(billing?.currentEnd ?? null);
   // Self-hosted deployments deliberately omit browserSessionLimit from /api/usage.
   // Only advertise the SaaS browser upsell where the SaaS quota actually exists.
