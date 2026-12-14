@@ -155,7 +155,15 @@ function createWorkerSandbox(spec: {
         resolve: (v) => { clearTimeout(timer); resolve(v as T); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
-      worker!.postMessage({ ...message, id });
+      // A request the worker refuses to send (the runner bridge checks every message) fails
+      // alone: its timer goes too, or it would restart the sandbox, files and all, later.
+      try {
+        worker!.postMessage({ ...message, id });
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   };
 

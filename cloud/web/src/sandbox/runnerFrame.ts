@@ -54,7 +54,12 @@ export function makeRunnerWorker(origin: string, opts: { doc?: Document; handsha
     onerror: null,
     postMessage(msg: unknown) {
       if (done) return;
-      if (!parseAppToRunner(msg, TOOL_NAMES)) throw new Error('Not a message for the Python runner.');
+      if (!parseAppToRunner(msg, TOOL_NAMES)) {
+        const m = msg as { type?: unknown; path?: unknown };
+        throw new Error(m?.type === 'read' && typeof m.path === 'string'
+          ? `${m.path} cannot be downloaded: its name has characters the sandbox cannot pass on (a backslash, or a .. part). Rename it in the sandbox, then download it.`
+          : 'Not a message for the Python runner.');
+      }
       if (ready) port.postMessage(msg); else queue.push(msg);
     },
     terminate() { finish(); },

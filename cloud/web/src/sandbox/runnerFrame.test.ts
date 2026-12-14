@@ -148,6 +148,39 @@ describe('the Python runner frame', () => {
     sb.dispose();
   });
 
+  it('refuses a download it cannot send without a timer left to restart the sandbox later', async () => {
+    vi.useFakeTimers();
+    const sb = createPythonSandbox({
+      runnerOrigin: ORIGIN,
+      callLimitMs: 1000,
+      makeWorker: () => {
+        const w = makeRunnerWorker(ORIGIN);
+        const frame = [...document.body.querySelectorAll('iframe')].at(-1)!;
+        Object.defineProperty(frame, 'contentWindow', { value: { postMessage: (_m: unknown, _o: string, [port]: MessagePort[]) => {
+          port!.onmessage = (e: MessageEvent) => {
+            const m = e.data as { type: string; id?: string };
+            if (m.type === 'boot') port!.postMessage({ type: 'booted', packages: [] });
+            if (m.type === 'files') port!.postMessage({ type: 'files', id: m.id, json: '[{"path":"a\\\\b.csv","size":1}]' });
+          };
+          port!.postMessage({ type: 'ready', protocol: 1 });
+        } } });
+        frame.dispatchEvent(new Event('load'));
+        return w;
+      },
+    });
+    vi.useRealTimers();
+    await sb.boot();
+    vi.useFakeTimers();
+    await expect(sb.read('a\\b.csv')).rejects.toThrow(/cannot be downloaded: its name has characters/);
+    // Well past the 30 s a read is allowed: nothing fires, the sandbox stays up.
+    vi.advanceTimersByTime(60_000);
+    vi.useRealTimers();
+    expect(sb.status).toBe('ready');
+    expect(document.body.querySelectorAll('iframe')).toHaveLength(1);
+    expect(await sb.files()).toEqual([{ path: 'a\\b.csv', size: 1 }]);
+    sb.dispose();
+  });
+
   it('takes a runner origin only as another http(s) origin with no path', () => {
     const app = 'https://cascadeai.in';
     expect(runnerOrigin('https://cascade-runner.up.railway.app', app)).toBe('https://cascade-runner.up.railway.app');
