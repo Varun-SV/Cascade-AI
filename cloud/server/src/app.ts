@@ -34,6 +34,7 @@ import { encryptAtRest } from './secrets.js';
 import { buildSpendReport, DEVICE_RUN_ID, deviceEndedAt, deviceRunSpendId, parsePeriod, parseTimeZone, spendEntryFromRun } from './spend.js';
 import { skillCatalog } from './skills.js';
 import { sandboxRuntimes } from './sandbox-runtimes.js';
+import { runnerHost, runnerMiddleware } from './runner.js';
 import { tenantScratchDir } from './paths.js';
 import { pendingMediaPath, sweepPendingMediaInBackground } from './pending-media.js';
 import {
@@ -166,6 +167,9 @@ export interface CreateAppOptions {
 
 export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOptions = {}) {
   const app = express();
+  // The Python sandbox's runner site, when this server hosts one: answered here and only
+  // here, before any session, API or page of the app (runner.ts).
+  if (runnerHost(env)) app.use(runnerMiddleware(env));
   // Behind Railway (and most PaaS) the app sits behind exactly one reverse
   // proxy that sets X-Forwarded-For. Without trusting it, express-rate-limit
   // THROWS ERR_ERL_UNEXPECTED_X_FORWARDED_FOR on every request (it refuses to
