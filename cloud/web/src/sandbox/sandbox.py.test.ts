@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 type Call = (tool: string, input: Record<string, unknown>) => Promise<{ ok: boolean; output?: string; error?: string }>;
 let call: Call;
+let setPackages: (names: string[]) => void;
 
 beforeAll(async () => {
   const { loadPyodide } = await import('pyodide');
@@ -14,6 +15,7 @@ beforeAll(async () => {
   py.runPython(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sandbox.py'), 'utf8'));
   const fn = py.globals.get('call') as (tool: string, input: string) => Promise<string>;
   call = async (tool, input) => JSON.parse(await fn(tool, JSON.stringify(input)));
+  setPackages = (names) => py.globals.set('AVAILABLE_PACKAGES', py.toPy(names));
 }, 60_000);
 
 const sh = async (command: string) => (await call('shell', { command })).output;
@@ -89,6 +91,17 @@ describe('the sandbox shell', () => {
     expect(await sh('echo con \\\n tinued')).toBe('con tinued\n');
   });
 
+  it('loads only the packages the runner ships: pip says what is there and cannot fetch anything else', async () => {
+    setPackages(['numpy', 'Pillow', 'scikit-learn']);
+    expect(await sh('pip list')).toBe('numpy\nPillow\nscikit-learn\n');
+    const refused = await sh('pip install requests==2.0 numpy');
+    expect(refused).toMatch(/^Exit 1:\npip install requests==2\.0: not available\. This sandbox has no internet access/);
+    expect(refused).toMatch(/it can load only these: numpy, Pillow, scikit-learn/);
+    expect(await sh('python -m pip install leftpad')).toMatch(/leftpad: not available/);
+    setPackages([]);
+    expect(await sh('pip install anything')).toMatch(/it can load only these: none/);
+  });
+
   it('says plainly what it lacks, and points to Python', async () => {
     expect(await sh('curl https://example.com')).toMatch(/^Exit 127:\ncurl: command not found\. .*Python/);
   });
@@ -115,7 +128,7 @@ describe('the sandbox tools', () => {
   });
 });
 
-describe('a package that cannot be downloaded', () => {
+describe('a package that cannot be loaded', () => {
   it('says so, and points to the standard library, instead of a bare "No module named"', async () => {
     const { loadPyodide } = await import('pyodide');
     // Nothing listens there: the download fails on any machine, as it does in a browser that cannot reach the CDN.
@@ -124,9 +137,9 @@ describe('a package that cannot be downloaded', () => {
     const fn = py.globals.get('call') as (tool: string, input: string) => Promise<string>;
     const r = JSON.parse(await fn('run_code', JSON.stringify({ language: 'python', code: 'import PIL' }))) as { output: string };
     expect(r.output).toMatch(/No module named 'PIL'/);
-    expect(r.output).toMatch(/could not download the packages this script imports .*Use the standard library/s);
+    expect(r.output).toMatch(/could not load the packages this script imports .*no internet access.*the standard library/s);
     // A script that needs no package says nothing of the kind.
     const ok = JSON.parse(await fn('run_code', JSON.stringify({ language: 'python', code: 'import json; print(json.dumps(1))' }))) as { output: string };
-    expect(ok.output).not.toMatch(/could not download/);
+    expect(ok.output).not.toMatch(/could not load/);
   }, 120_000);
 });
