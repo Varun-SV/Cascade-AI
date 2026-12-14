@@ -2338,8 +2338,11 @@ export function useChatSession(
     // The chat on screen, including a first turn named only by adoption. A blank pane still
     // waiting on its own first turn is that turn's, and is not handed to another chat's ending.
     const mine = conversationIdRef.current ?? pendingConversationIdRef.current;
+    // Its first turn is running (a record with no chat yet) or still waiting to go out (a
+    // send for the blank pane, held for the on-device classifier).
     const waitingOnOwnFirstTurn = !mine && awaitingFirstTurnRef.current && endedWasNamed
-      && knownRunsRef.current.some((r) => r.mine && !r.conversationId);
+      && (knownRunsRef.current.some((r) => r.mine && !r.conversationId)
+        || (!!pendingSendRef.current && pendingSendRef.current.conversationId === undefined));
     const show = mine
       ? (ended.includes(mine) ? mine : undefined)
       : waitingOnOwnFirstTurn ? undefined : (ended.length === 1 ? ended[0] : undefined);
