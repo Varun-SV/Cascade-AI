@@ -727,6 +727,12 @@ export function useChatSession(
       // `runOriginsRef`. This is the only place a first turn ever learns the id
       // the server minted for it.
       addOrigin(runOriginsRef.current, convo);
+      // And the run's own record: it is this conversation's run now. Without it a run
+      // started on a blank pane stayed "the blank pane's" after the user opened a New
+      // chat, which then showed that run's progress and Stop as its own.
+      knownRunsRef.current = knownRunsRef.current.map((r) => (
+        r.mine && !r.conversationId && (typeof runId !== 'string' || !runId || r.runId === runId) ? { ...r, conversationId: convo } : r
+      ));
       reportFirstTurn(convo, runId);
       // And it is no longer one of the runs this pane cannot name.
       if (unnamedRunsRef.current > 0) unnamedRunsRef.current -= 1;
@@ -1163,6 +1169,10 @@ export function useChatSession(
     awaitingFirstTurnRef.current = false;
     conversationIdRef.current = id;
     setConversationId(id);
+    // And redraw even when the id state does not change: leaving a first turn's chat (named
+    // only by adoption, so `conversationId` was already undefined) for a New chat is still a
+    // move, and what this pane shows as working is read on render.
+    setAdoptedConversation(id);
   }, []);
 
   // A QUEUE, not one slot. The SDK keys parked escalations by requestId
@@ -2783,6 +2793,8 @@ export function useChatSession(
       // relied on implicitly, because it is what restores the view if the send
       // is refused below.
       const transcriptBeforeSend = messages;
+      // The chat this send is for, as it was when it was sent: its ending is compared with it.
+      const payloadConversationId = conversationIdRef.current;
       // Checked BEFORE anything is emitted or optimistically rendered. Past
       // the socket.io frame ceiling the server never acks — the transport
       // drops the frame before a handler sees it — so without this the send
@@ -2987,12 +2999,21 @@ export function useChatSession(
       };
 
       const onAck = (ack: ChatRunAck) => {
+          // Whether the chat this run worked in is still the one on screen: the chat itself,
+          // or the blank pane its first turn started on, not yet left. When the user has
+          // moved to another chat, the ending is bookkeeping only: it must not put this
+          // run's answer, error or chat in front of the one they are looking at.
           // The ack did arrive, so the reconnect fallback must not fire later.
           ackLostRef.current = false;
           // Read once and retired, for both branches below: the run is over
           // whichever way this ack goes, and a leftover origin would let the
           // `??=` in `run:resumed` mistake it for an inherited run's.
           const origins = [...runOriginsRef.current.keys()];
+          // The run's chat: the ack's, else the one it was sent for, else the one a first
+          // turn was named (an error ack carries no id).
+          const runChats = ack.conversationId ? [ack.conversationId] : payloadConversationId ? [payloadConversationId] : origins;
+          const here = activeConversationId();
+          const onScreen = (here !== undefined && runChats.includes(here)) || (here === undefined && awaitingFirstTurnRef.current);
           runOriginsRef.current = new Map();
           knownRunsRef.current = [];
           unnamedRunsRef.current = 0;
@@ -3016,8 +3037,10 @@ export function useChatSession(
           // finishing erased another one's live section without ever sending a
           // decision for it.
           if (ack.error) {
-            setError(ack.error);
-            setMessages((prev) => prev.filter((m) => !m.streaming));
+            if (onScreen) {
+              setError(ack.error);
+              setMessages((prev) => prev.filter((m) => !m.streaming));
+            }
             // The same ending as below, and it has to be done BEFORE the early
             // return rather than after it. A failed run is still a finished
             // one: leaving adoption armed lets a later event from somewhere
@@ -3039,15 +3062,23 @@ export function useChatSession(
             for (const id of failed) settleConversation(id);
             return;
           }
-          if (typeof ack.totalTokens === 'number') setLastTokens(ack.totalTokens);
-          if (typeof ack.savedUsd === 'number' && ack.savedUsd > 0) {
-            setLastSaved({ usd: ack.savedUsd, pct: ack.savedPct ?? 0 });
-          }
           // The id is real now, so the adopted one has done its job.
           pendingConversationIdRef.current = undefined;
           awaitingFirstTurnRef.current = false;
           // A server that stamped no event with the id: the ack is the first to say it.
           if (ack.conversationId) reportFirstTurn(ack.conversationId, thisRunId);
+          // The run's chat is over there, and the user is here: its answer is saved with it
+          // and shows when they open it. Its open questions are still settled below.
+          if (!onScreen) {
+            settleConversation(ack.conversationId);
+            pendingWhyRef.current = null;
+            return;
+          }
+          if (typeof ack.totalTokens === 'number') setLastTokens(ack.totalTokens);
+          if (typeof ack.savedUsd === 'number' && ack.savedUsd > 0) {
+            setLastSaved({ usd: ack.savedUsd, pct: ack.savedPct ?? 0 });
+          }
+          conversationIdRef.current = ack.conversationId;
           setConversationId(ack.conversationId);
           // The run is finished; the server has already denied anything still
           // parked on it.
@@ -3337,6 +3368,28 @@ export function useChatSession(
   // window comes from the most recent assistant model that actually served this
   // chat, defaulting conservatively when unknown.
   const contextTokens = useMemo(() => estimateConversationTokens(messages), [messages]);
+  /**
+   * Whether a run is going IN THE CHAT ON SCREEN, as opposed to anywhere in this pane.
+   *
+   * `busy` is the pane's: it stays true while a run the pane started works in a chat the
+   * user has since left. Everything the user sees as "this chat is working" (the progress
+   * line, the status, Stop) has to read this instead, or a New chat opened mid-run shows
+   * the other chat's progress as its own.
+   *
+   * A chat with an id is working when a run of this pane is for it, or a send for it is
+   * still waiting to go out. A blank pane is working only for its own first turn: a run
+   * it started that has not been named yet, a send still waiting, or a reloaded run that
+   * cannot be named at all.
+   */
+  const busyHere = (() => {
+    if (!busy) return false;
+    const here = activeConversationId();
+    const pending = pendingSendRef.current;
+    if (pending && pending.conversationId === here) return true;
+    if (here) return (runOriginsRef.current.get(here) ?? 0) > 0 || knownRunsRef.current.some((r) => r.conversationId === here);
+    return knownRunsRef.current.some((r) => r.mine && !r.conversationId) || unnamedRunsRef.current > 0;
+  })();
+
   const contextWindow = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i]!.role === 'assistant' && messages[i]!.model) return contextWindowFor(messages[i]!.model);
@@ -3346,7 +3399,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
+    busy, busyHere, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,

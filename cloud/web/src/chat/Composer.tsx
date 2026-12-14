@@ -116,7 +116,13 @@ interface Props {
   skillId: string;
   onSkillChange: (id: string) => void;
   hasProviders: boolean;
+  /** A run is going in THIS chat: Stop takes Send's place. */
   busy: boolean;
+  /**
+   * A run is going in ANOTHER chat of this window, which can only follow one of its own
+   * runs at a time: Send waits for it, and says so.
+   */
+  elsewhereBusy?: boolean;
   onSend: (input: SendInput) => void;
   onStop: () => void;
   routingMode: RoutingMode;
@@ -158,7 +164,7 @@ type MenuKey = 'plus' | 'tools' | 'mode' | 'env' | 'thinking';
 type SheetView = 'home' | 'env' | 'tools' | 'routing' | 'depth' | 'thinking' | 'skill';
 
 export default function Composer({
-  skills, skillId, onSkillChange, hasProviders, busy, onSend, onStop,
+  skills, skillId, onSkillChange, hasProviders, busy, elsewhereBusy = false, onSend, onStop,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   browserMode, onBrowserModeChange, browserAvailable, browserOwnOnly = false, browserAllowance, thinkingUnavailable = false, thinking = 'auto', onThinkingChange,
   onManageSkills, onManageConnectors, draftRequest, workspace,
@@ -250,7 +256,7 @@ export default function Composer({
   }
 
   function submit() {
-    if (!input.trim() || busy || uploading) return;
+    if (!input.trim() || busy || elsewhereBusy || uploading) return;
     onSend({
       prompt: input,
       attachments: pending.map(({ id, mime, kind, filename, charCount }) => ({ id, mime, kind, filename, charCount })),
@@ -429,7 +435,7 @@ export default function Composer({
   // The thinking button names the level when it is not Auto, so it needs no chip of its own.
   const thinkingShown = thinkingUnavailable ? 'auto' : thinking;
   const routeLabel = ROUTING_MODES.find((m) => m.value === routingMode)?.label ?? 'Auto';
-  const canSend = hasProviders && !busy && !uploading && input.trim().length > 0;
+  const canSend = hasProviders && !busy && !elsewhereBusy && !uploading && input.trim().length > 0;
 
   // The phone's options chip names what is set, in place of the desktop's row of chips.
   const summary = [
@@ -554,7 +560,7 @@ export default function Composer({
         ref={textRef}
         aria-label="Message Cascade"
         className="max-h-[200px] min-h-12 w-full resize-none bg-transparent px-2 pb-1.5 pt-2 text-[15.5px] leading-[1.45] text-ink-50 outline-none placeholder:text-ink-500"
-        placeholder={hasProviders ? 'Ask Cascade anything' : 'Add an API key to start'}
+        placeholder={!hasProviders ? 'Add an API key to start' : elsewhereBusy ? 'Another chat is still working. Open it to follow or stop it.' : 'Ask Cascade anything'}
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={onKeyDown}

@@ -230,7 +230,7 @@ export default function App() {
     // Only while that chat is the one on screen: its messages are the ones to read.
     freshId: freshChat && (chat.conversationId ?? chat.activeConversation) === freshChat ? freshChat : undefined,
     messages: chat.messages,
-    busy: chat.busy,
+    busy: chat.busyHere,
     onTitled: refreshConversations,
   });
 
@@ -454,7 +454,9 @@ export default function App() {
         <div className="min-h-0 flex-1">
           <ChatPanel
             messages={chat.messages}
-            busy={chat.busy}
+            // This chat's run only: a run left going in another chat is not this one's progress.
+            busy={chat.busyHere}
+            elsewhereBusy={chat.busy && !chat.busyHere}
             error={chat.error}
             status={chat.status}
             hasProviders={providers.length > 0}

@@ -33,7 +33,10 @@ interface Props {
   /** Saves a file a reply links to from this chat's sandbox; absent when there is none. */
   openLocalFile?: OpenLocalFile;
   messages: ChatMessage[];
+  /** A run is going in the chat on screen. */
   busy: boolean;
+  /** A run of this window is going in another chat (see Composer). */
+  elsewhereBusy?: boolean;
   error: string | null;
   status: string | null;
   hasProviders: boolean;
@@ -128,7 +131,7 @@ interface Props {
 
 export default function ChatPanel({
   workspace, workspaceRun, openLocalFile,
-  messages, busy, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
+  messages, busy, elsewhereBusy = false, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
   onEditMessage, onDeleteMessage, onSelectSibling,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   clarifications, onAnswerClarification,
@@ -403,6 +406,7 @@ export default function ChatPanel({
               thinking={thinking}
               onThinkingChange={onThinkingChange}
               busy={busy}
+              elsewhereBusy={elsewhereBusy}
               onSend={onSend}
               onStop={onStop}
               routingMode={routingMode}
