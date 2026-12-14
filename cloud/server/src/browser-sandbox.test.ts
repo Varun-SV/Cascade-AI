@@ -99,7 +99,7 @@ describe('a run\'s sandbox in the browser tab', () => {
 });
 
 describe('a run started with sandbox: python', () => {
-  async function start(opts: { off?: boolean; payload?: Record<string, unknown> } = {}) {
+  async function start(opts: { off?: boolean; payload?: Record<string, unknown>; env?: Record<string, string> } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sbx-run-'));
     const store = new CloudStore(path.join(dir, 'cloud.db'));
     cleanup.push(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -109,6 +109,7 @@ describe('a run started with sandbox: python', () => {
     const env = loadEnv({
       PORT: '8787', SESSION_SECRET: 'x'.repeat(20), DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
       OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', MAX_COST_PER_RUN_USD: '1', ...(opts.off ? { BROWSER_SANDBOX: 'off' } : {}),
+      PYTHON_SANDBOX_ORIGIN: 'http://127.0.0.1:5174', ...opts.env,
     });
     const t = tab();
     // What socket.ts hands a run: the connection behind a transport that can be re-pointed. It has no id.
@@ -180,5 +181,25 @@ describe('a run started with sandbox: python', () => {
     const both = await start({ payload: { workspaceDeviceId: 'some-device' } });
     await expect(both.result).rejects.toThrow();
     expect(both.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);
+  }, 30_000);
+
+  it('refuses Python without a runner on its own site, never running it on the app\'s origin', async () => {
+    for (const origin of ['', 'http://localhost:5173', 'http://sandbox.localhost:5173']) {
+      const r = await start({ env: { PYTHON_SANDBOX_ORIGIN: origin } });
+      await expect(r.result).rejects.toThrow(/Python sandbox is turned off on this server/);
+      expect(r.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);
+      expect(r.store.listConversations(r.userId)).toEqual([]);
+    }
+  }, 30_000);
+
+  it('turns Python or the Linux VM off alone, each refused clearly and the other kept', async () => {
+    const py = await start({ env: { PYTHON_SANDBOX: 'off' } });
+    await expect(py.result).rejects.toThrow(/Python sandbox is turned off/);
+    expect(py.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);
+    const linuxOff = await start({ env: { LINUX_SANDBOX: 'off' }, payload: { sandbox: 'linux' } });
+    await expect(linuxOff.result).rejects.toThrow(/Linux VM is turned off/);
+    expect(linuxOff.t.emitted.some((e) => e.event === 'sandbox:open')).toBe(false);
+    const pyStill = await start({ env: { LINUX_SANDBOX: 'off' } });
+    expect((await pyStill.result).output).toContain('Hello from the stub model.');
   }, 30_000);
 });

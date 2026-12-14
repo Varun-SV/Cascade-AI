@@ -36,13 +36,13 @@ export interface PickerOption {
 export function pickerOptions(
   devices: readonly WorkspaceDevice[],
   selected: string | undefined,
-  opts: { sandbox?: boolean; linux?: boolean; deviceMemoryGB?: number } = {},
+  opts: { sandbox?: boolean; python?: boolean; linux?: boolean; deviceMemoryGB?: number } = {},
 ): PickerOption[] {
   // navigator.deviceMemory: rounded, capped at 8, and absent in some browsers. Unknown is allowed.
   const tooLittle = opts.deviceMemoryGB !== undefined && opts.deviceMemoryGB < LINUX_MIN_MEMORY_GB;
   return [
     { value: CLOUD_ENV, label: 'Cloud (no files)', sub: 'Runs here with no access to your files', disabled: false },
-    ...(opts.sandbox ? [{
+    ...(opts.sandbox && opts.python !== false ? [{
       value: SANDBOX_PYTHON, label: SANDBOX_LABEL,
       sub: 'A terminal for the AI inside this tab: Python and a small shell. It never touches your files; its own go when you close the tab.',
       disabled: false,

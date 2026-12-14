@@ -463,6 +463,8 @@ export default function App() {
               devices: workspace.devices, known: workspace.devicesKnown, loading: workspace.loading, failed: workspace.failed,
               selected: workspace.selected, onSelect: workspace.select, onOpen: workspace.refresh,
               sandbox: workspace.sandbox, relay: config?.workspaceRelay === true,
+              python: config?.sandboxRuntimes?.python ?? false,
+              linux: config?.sandboxRuntimes?.linux ?? config?.browserSandbox === true,
             } : config ? {
               devices: [], known: true, loading: false, selected: undefined, onSelect: () => {}, onOpen: () => {}, unavailable: true,
             } : undefined}

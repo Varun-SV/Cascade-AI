@@ -34,6 +34,10 @@ export interface CloudConfig {
   workspaceRelay?: boolean;
   /** Whether a run can work in a sandbox in this browser tab. Absent means no. */
   browserSandbox?: boolean;
+  /** Which sandboxes this server offers; each can be off alone. Absent: as browserSandbox says. */
+  sandboxRuntimes?: { python: boolean; linux: boolean };
+  /** The origin of the page the Python sandbox runs in, a site of its own. Null when Python is off. */
+  pythonSandboxOrigin?: string | null;
 }
 
 async function json<T>(fetchPromise: Promise<Response>): Promise<T> {

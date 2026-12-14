@@ -33,7 +33,7 @@ function renderPhone(over: Partial<Parameters<typeof Composer>[0]> = {}) {
 }
 
 const workspace = (over: Partial<WorkspacePicker> = {}): WorkspacePicker => ({
-  devices: [], known: true, loading: false, selected: undefined, onSelect: vi.fn(), onOpen: vi.fn(), sandbox: true, ...over,
+  devices: [], known: true, loading: false, selected: undefined, onSelect: vi.fn(), onOpen: vi.fn(), sandbox: true, python: true, linux: true, ...over,
 });
 
 describe('the composer on a phone', () => {

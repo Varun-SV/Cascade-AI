@@ -100,8 +100,12 @@ export interface WorkspacePicker {
    * missing, but its menu says why and offers Cloud only.
    */
   unavailable?: boolean;
-  /** The Python sandbox in this tab is offered. */
+  /** A sandbox in this tab is offered. */
   sandbox?: boolean;
+  /** The server offers the Python sandbox (it is off without a runner site of its own). */
+  python?: boolean;
+  /** The server offers the Linux VM. */
+  linux?: boolean;
   /** Computers can serve runs here (the workspace relay); without it only Cloud and the sandbox show. */
   relay?: boolean;
 }
@@ -315,8 +319,9 @@ export default function Composer({
       const deviceMemoryGB = (navigator as { deviceMemory?: number }).deviceMemory;
       const opts = pickerOptions(workspace.devices, workspace.selected, {
         sandbox: workspace.sandbox === true,
+        python: workspace.python === true,
         // The Linux VM ships only in builds that downloaded its image (vite.config.ts).
-        linux: linuxVmImage() !== null,
+        linux: workspace.linux === true && linuxVmImage() !== null,
         ...(typeof deviceMemoryGB === 'number' ? { deviceMemoryGB } : {}),
       });
       const items: MenuItem[] = [{ kind: 'label', label: 'Where this chat works' }];

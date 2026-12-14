@@ -19,6 +19,7 @@ import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from '
 import type { BrowserRelay } from './browser-relay.js';
 import { observeWorkspaceTools } from './workspace-events.js';
 import { SandboxRunError, openSandboxForRun } from './browser-sandbox.js';
+import { sandboxRuntimes } from './sandbox-runtimes.js';
 import { WorkspaceRunError, openWorkspaceForRun, type RunWorkspace, type WorkspaceRelay } from './workspace-relay.js';
 import { decryptAtRest } from './secrets.js';
 import { checkEndpointUrl } from './user-endpoint.js';
@@ -2016,6 +2017,9 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       if (!interactive) throw new Error('The sandbox runs in your browser tab, so it can only be used in a run you start there.');
       if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in the sandbox. Turn one of them off.');
       if (env.BROWSER_SANDBOX === false) throw new Error('The sandbox in the browser is turned off on this server, so this run was not started.');
+      const runtimes = sandboxRuntimes(env);
+      if (payload.sandbox === 'python' && !runtimes.python) throw new Error('The Python sandbox is turned off on this server, so this run was not started. Choose the Linux VM or the Cloud instead.');
+      if (payload.sandbox === 'linux' && !runtimes.linux) throw new Error('The Linux VM is turned off on this server, so this run was not started. Choose the Cloud instead.');
       try {
         // The chat exists now, first turn or not: the tab keeps the sandbox under it.
         workspace = await openSandboxForRun(socket, payload.sandbox, { ...(signal ? { signal } : {}), chat: conversation.id });
