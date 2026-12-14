@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import type { CloudEnv } from './env.js';
 import { runnerOriginProblem, sandboxRuntimes } from './sandbox-runtimes.js';
 
@@ -113,30 +114,43 @@ export function runnerMiddleware(env: RunnerEnv, dist: string = RUNNER_DIST): Re
     const file = runnerFile(req.path, dist);
     if (!file) { send(404, 'Not found.'); return; }
     if (!fs.existsSync(path.join(dist, 'runner.html'))) { send(503, 'The Python sandbox is not built on this server.'); return; }
-    let body: Buffer;
-    try { body = fs.readFileSync(file); } catch { send(404, 'Not found.'); return; }
-    const type = TYPES[path.extname(file)] ?? 'application/octet-stream';
-    res.status(200).type(type);
+    // Served relative to `dist`, which `send` keeps every path inside, on top of runnerFile's own rules.
+    const rel = path.relative(dist, file);
+    res.status(200).type(TYPES[path.extname(file)] ?? 'application/octet-stream');
     if (file.endsWith('.html')) {
-      res.set('Cache-Control', 'no-cache');
-      res.send(body.toString('utf8').replaceAll('__CASCADE_APP_ORIGIN__', escapeAttr(appOrigin)));
+      void fs.promises.readFile(path.join(dist, rel), 'utf8').then(
+        (html) => { res.set('Cache-Control', 'no-cache').send(html.replaceAll('__CASCADE_APP_ORIGIN__', escapeAttr(appOrigin))); },
+        () => send(404, 'Not found.'),
+      );
       return;
     }
     // The trimmed lock lists the packages this build ships, which changes with the build
     // (CASCADE_PYODIDE_PACKAGES) under the same versioned URL: revalidated on every load
     // (its ETag makes that a 304). The WebAssembly, scripts and wheels are pinned: immutable.
     res.set('Cache-Control', path.basename(file) === 'pyodide-lock.json' ? 'no-cache' : 'public, max-age=31536000, immutable');
-    // A compressed copy from the build, when there is one and the browser takes it.
-    const accepts = acceptedEncodings(req.headers['accept-encoding']);
-    for (const [encoding, ext] of [['br', '.br'], ['gzip', '.gz']] as const) {
-      if (!accepts.has(encoding)) continue;
-      let packed: Buffer;
-      try { packed = fs.readFileSync(file + ext); } catch { continue; }
-      res.set({ 'Content-Encoding': encoding, Vary: 'Accept-Encoding' });
-      res.send(packed);
-      return;
-    }
     res.set('Vary', 'Accept-Encoding');
-    res.send(body);
+    // A compressed copy from the build, when there is one and the browser takes it. Streamed, not
+    // read whole: the largest file is 14 MB.
+    const accepts = acceptedEncodings(req.headers['accept-encoding']);
+    const variant = ([['br', '.br'], ['gzip', '.gz']] as const).find(([encoding, ext]) => accepts.has(encoding) && fs.existsSync(path.join(dist, rel + ext)));
+    if (variant) res.set('Content-Encoding', variant[0]);
+    res.sendFile(variant ? rel + variant[1] : rel, { root: dist, dotfiles: 'deny', etag: true, lastModified: false, cacheControl: false }, (err) => {
+      if (err && !res.headersSent) { res.removeHeader('Content-Encoding'); send(404, 'Not found.'); }
+    });
   };
+}
+
+/**
+ * The runner host's rate limit: a first start fetches about 25 files, later ones come from
+ * the browser's cache. Generous for that, and a cap on how much one address can pull.
+ */
+export function runnerRateLimit(env: RunnerEnv, opts: { limit?: number; windowMs?: number } = {}): RequestHandler {
+  return rateLimit({
+    windowMs: opts.windowMs ?? 60_000,
+    limit: opts.limit ?? 300,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    skip: (req) => !isRunnerRequest(env, req.headers.host),
+    message: 'Too many requests for the Python sandbox. Try again in a minute.',
+  });
 }

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { CloudStore } from './db.js';
 import { loadEnv } from './env.js';
-import { RUNNER_DIST, acceptedEncodings, isRunnerRequest, runnerCsp, runnerFile, runnerMiddleware } from './runner.js';
+import { RUNNER_DIST, acceptedEncodings, isRunnerRequest, runnerCsp, runnerFile, runnerMiddleware, runnerRateLimit } from './runner.js';
 import { attachSocket } from './socket.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -67,7 +67,8 @@ describe('the Python sandbox\'s runner site', () => {
   it('serves the runner page with its CSP and the app\'s origin, and never a cookie', async () => {
     const e = env();
     const app = express();
-    app.use(runnerMiddleware(e, fixtureDist()));
+    const appEnv = e;
+    app.use(runnerRateLimit(appEnv), runnerMiddleware(appEnv, fixtureDist()));
     const { port } = await listen(app);
     const page = await request(port, RUNNER_HOST, '/runner.html');
     expect(page.status).toBe(200);
@@ -119,11 +120,13 @@ describe('the Python sandbox\'s runner site', () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-runner-empty-'));
     cleanup.push(() => fs.rmSync(empty, { recursive: true, force: true }));
     const a = express();
-    a.use(runnerMiddleware(env(), empty));
+    const aEnv = env();
+    a.use(runnerRateLimit(aEnv), runnerMiddleware(aEnv, empty));
     const { port } = await listen(a);
     expect((await request(port, RUNNER_HOST, '/runner.html')).status).toBe(503);
     const b = express();
-    b.use(runnerMiddleware(env({ PYTHON_SANDBOX: 'off' }), fixtureDist()));
+    const bEnv = env({ PYTHON_SANDBOX: 'off' });
+    b.use(runnerRateLimit(bEnv), runnerMiddleware(bEnv, fixtureDist()));
     b.use((_req, res) => { res.status(200).send('the app'); });
     const off = await listen(b);
     const r = await request(off.port, RUNNER_HOST, '/runner.html');
@@ -135,7 +138,8 @@ describe('the Python sandbox\'s runner site', () => {
 
   it('sends the build\'s compressed copy to a browser that takes it, and never serves the copies by name', async () => {
     const app = express();
-    app.use(runnerMiddleware(env(), fixtureDist()));
+    const appEnv = env();
+    app.use(runnerRateLimit(appEnv), runnerMiddleware(appEnv, fixtureDist()));
     const { port } = await listen(app);
     const wasm = '/pyodide/v314.0.8/pyodide.asm.wasm';
     const br = await request(port, RUNNER_HOST, wasm, 'GET', { 'accept-encoding': 'gzip, deflate, br' });
@@ -154,7 +158,8 @@ describe('the Python sandbox\'s runner site', () => {
 
   it('has the browser revalidate the package lock, which changes with the build, and keeps the pinned files immutable', async () => {
     const app = express();
-    app.use(runnerMiddleware(env(), fixtureDist()));
+    const appEnv = env();
+    app.use(runnerRateLimit(appEnv), runnerMiddleware(appEnv, fixtureDist()));
     const { port } = await listen(app);
     const lock = await request(port, RUNNER_HOST, '/pyodide/v314.0.8/pyodide-lock.json');
     expect([lock.status, lock.headers['cache-control']]).toEqual([200, 'no-cache']);
@@ -162,6 +167,18 @@ describe('the Python sandbox\'s runner site', () => {
     const again = await request(port, RUNNER_HOST, '/pyodide/v314.0.8/pyodide-lock.json', 'GET', { 'if-none-match': String(lock.headers.etag) });
     expect(again.status).toBe(304);
     expect((await request(port, RUNNER_HOST, '/pyodide/v314.0.8/pyodide.asm.wasm')).headers['cache-control']).toContain('immutable');
+  });
+
+  it('limits how often one address can fetch from the runner, and leaves the app\'s own host alone', async () => {
+    const e = env();
+    const app = express();
+    app.use(runnerRateLimit(e, { limit: 3 }), runnerMiddleware(e, fixtureDist()));
+    app.use((_req, res) => { res.status(200).send('the app'); });
+    const { port } = await listen(app);
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push((await request(port, RUNNER_HOST, '/runner.html')).status);
+    expect(codes).toEqual([200, 200, 200, 429]);
+    for (let i = 0; i < 5; i++) expect((await request(port, 'cascadeai.in', '/')).status).toBe(200);
   });
 
   it('routes only the runner origin\'s exact host to it', () => {
