@@ -727,6 +727,12 @@ export function useChatSession(
       // `runOriginsRef`. This is the only place a first turn ever learns the id
       // the server minted for it.
       addOrigin(runOriginsRef.current, convo);
+      // And the run's own record: it is this conversation's run now. Without it a run
+      // started on a blank pane stayed "the blank pane's" after the user opened a New
+      // chat, which then showed that run's progress and Stop as its own.
+      knownRunsRef.current = knownRunsRef.current.map((r) => (
+        r.mine && !r.conversationId && (typeof runId !== 'string' || !runId || r.runId === runId) ? { ...r, conversationId: convo } : r
+      ));
       reportFirstTurn(convo, runId);
       // And it is no longer one of the runs this pane cannot name.
       if (unnamedRunsRef.current > 0) unnamedRunsRef.current -= 1;
@@ -1163,6 +1169,10 @@ export function useChatSession(
     awaitingFirstTurnRef.current = false;
     conversationIdRef.current = id;
     setConversationId(id);
+    // And redraw even when the id state does not change: leaving a first turn's chat (named
+    // only by adoption, so `conversationId` was already undefined) for a New chat is still a
+    // move, and what this pane shows as working is read on render.
+    setAdoptedConversation(id);
   }, []);
 
   // A QUEUE, not one slot. The SDK keys parked escalations by requestId
@@ -3337,6 +3347,28 @@ export function useChatSession(
   // window comes from the most recent assistant model that actually served this
   // chat, defaulting conservatively when unknown.
   const contextTokens = useMemo(() => estimateConversationTokens(messages), [messages]);
+  /**
+   * Whether a run is going IN THE CHAT ON SCREEN, as opposed to anywhere in this pane.
+   *
+   * `busy` is the pane's: it stays true while a run the pane started works in a chat the
+   * user has since left. Everything the user sees as "this chat is working" (the progress
+   * line, the status, Stop) has to read this instead, or a New chat opened mid-run shows
+   * the other chat's progress as its own.
+   *
+   * A chat with an id is working when a run of this pane is for it, or a send for it is
+   * still waiting to go out. A blank pane is working only for its own first turn: a run
+   * it started that has not been named yet, a send still waiting, or a reloaded run that
+   * cannot be named at all.
+   */
+  const busyHere = (() => {
+    if (!busy) return false;
+    const here = activeConversationId();
+    const pending = pendingSendRef.current;
+    if (pending && pending.conversationId === here) return true;
+    if (here) return (runOriginsRef.current.get(here) ?? 0) > 0 || knownRunsRef.current.some((r) => r.conversationId === here);
+    return knownRunsRef.current.some((r) => r.mine && !r.conversationId) || unnamedRunsRef.current > 0;
+  })();
+
   const contextWindow = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i]!.role === 'assistant' && messages[i]!.model) return contextWindowFor(messages[i]!.model);
@@ -3346,7 +3378,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
+    busy, busyHere, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,
