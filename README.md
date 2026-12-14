@@ -426,13 +426,14 @@ More: [docs/design/workspace-env.md](docs/design/workspace-env.md) · [Docs: wor
 
 ### Python sandbox in your browser
 
-Choose **Python sandbox (this browser)** under **Environment** in the web app, and a run gets a terminal of its own: real Python 3 (Pyodide, in WebAssembly) and a small shell (`ls`, `cat`, `grep`, `find`, pipes, `>` and `>>`, `&&`, `pip install`), running inside your browser tab. The run computes, transforms files and checks its answers rather than guessing. numpy, pandas, Pillow, matplotlib and scipy load when a script imports them.
+Choose **Python sandbox (this browser)** under **Environment** in the web app, and a run gets a terminal of its own: real Python 3 (Pyodide, in WebAssembly) and a small shell (`ls`, `cat`, `grep`, `find`, pipes, `>` and `>>`, `&&`, `pip`), running inside your browser tab. The run computes, transforms files and checks its answers rather than guessing. numpy, pandas, scipy, matplotlib, Pillow and scikit-learn load when a script imports them; nothing else can be installed.
 
-- **Nothing of yours is reachable.** The sandbox has its own files, kept in the tab; it cannot see your computer's files, and has no network beyond fetching Python packages. So its commands run without asking first.
+- **Nothing of yours is reachable.** The sandbox has its own files, kept in the tab; it cannot see your computer's files, and has no network. So its commands run without asking first.
+- **It runs on a site of its own.** Python runs in a hidden frame of a runner page served on a separate site (`PYTHON_SANDBOX_ORIGIN`), never on the app's origin, so code there has no access to your sign-in or the app's API. The app and the runner exchange only run commands, output and the files you download, over a checked message channel. Pyodide and its packages are served by the runner itself, each package checked against the sha256 in Pyodide's lock when the runner is built.
 - **Images you attach are in it,** at the path the request names, so Python can open them.
 - **Files in the sandbox** under the reply lists what is there, each with a download button. The files stay while the tab is open, so a follow-up message finds them.
 - **Limits.** The first use downloads Python (about 13 MB, then cached). A call that runs past five minutes is stopped and the sandbox restarts empty.
-- **Self-hosters:** on by default; `BROWSER_SANDBOX=off` turns it off. Nothing runs on the server.
+- **Self-hosters:** set `PYTHON_SANDBOX_ORIGIN` to a second host name for this same server, on a different site from `WEB_ORIGIN` (for example a second `*.up.railway.app` domain, not a subdomain of your app's domain). Requests for that host get only the runner page and its files. Without it Python is off; there is no same-origin fallback. `PYTHON_SANDBOX=off` turns Python off alone, `BROWSER_SANDBOX=off` turns every browser sandbox off. Nothing runs on the server. The web build downloads the packages from jsDelivr (`CASCADE_PYODIDE_PACKAGES_DIR` for an offline build, `CASCADE_PYODIDE_PACKAGES=off` for Python with no packages).
 
 **Linux VM (this browser).** Next to it, the Environment menu offers a small Alpine Linux in a virtual machine in your tab (v86, in WebAssembly): real bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3, with no network. It needs about 600 MB of memory (devices reporting under 4 GB see it but can't choose it); the first start downloads about 24 MB and boots in around half a minute. The image is built from `vm/` in CI and pinned by hash in `cloud/web/vm-image.json`; the web build downloads it (`CASCADE_VM_IMAGE_DIR` for an offline build, `CASCADE_VM_IMAGE=off` to leave it out).
 
@@ -750,7 +751,9 @@ docker compose up                    # → http://localhost:8787
 | `PORT` (8787), `DATA_DIR`, `WEB_ORIGIN` | Port, where the database and uploads live (mount a volume), and the public origin |
 | `GITHUB_CLIENT_ID/SECRET`, `GOOGLE_CLIENT_ID/SECRET` | Real sign-in |
 | `WORKSPACE_RELAY=true` | Lets runs work in a folder on a user's computer through the desktop app or `cascade workspace serve`. Off by default; with it off the endpoints do not exist |
-| `BROWSER_SANDBOX=off` | Turns off the Python sandbox in the user's browser tab (on by default; the server hosts nothing for it) |
+| `BROWSER_SANDBOX=off` | Turns off every sandbox in the user's browser tab (Python and the Linux VM). On by default |
+| `PYTHON_SANDBOX_ORIGIN` | The origin of the Python sandbox's runner: a second host name for this server, on a different site from `WEB_ORIGIN`. Python is off without it |
+| `PYTHON_SANDBOX=off`, `LINUX_SANDBOX=off` | Turns off one browser sandbox alone |
 | `BROWSER_RELAY=true` | Lets runs use a user's own browser through the extension, CLI or desktop. Off by default |
 | `BROWSER_ENDPOINTS=true` | Lets users give runs their own CDP endpoint (public addresses only unless `BROWSER_ENDPOINTS_PRIVATE`) |
 | `REMOTE_BROWSER_PROVIDER` (`cdp` or `steel`), `REMOTE_BROWSER_URL`, `REMOTE_BROWSER_API_KEY`, `REMOTE_BROWSER_VISION` | An operator-hosted browser. `HOSTED_BROWSER=off` retires it |

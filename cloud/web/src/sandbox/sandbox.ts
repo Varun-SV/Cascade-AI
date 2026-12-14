@@ -7,15 +7,14 @@
 // tab, so a follow-up message finds the files the last run left.
 
 import { LINUX_SANDBOX_TOOLS, PYTHON_SANDBOX_TOOLS, type SandboxToolDefinition } from './tools.js';
+import { makeRunnerWorker } from './runnerFrame.js';
+export { PYODIDE_VERSION } from './pyodideVersion.js';
 
 export type SandboxRuntime = 'python' | 'linux';
 export type SandboxStatus = 'idle' | 'booting' | 'ready' | 'failed';
 export type SandboxCallResult = { ok: true; output: string } | { ok: false; error: string };
 export interface SandboxFile { path: string; size: number }
 
-/** Pyodide's version, pinned: its core is served by this site at /pyodide/v<version>/ (vite.config.ts checks it is the one installed), its packages from the Pyodide CDN. */
-export const PYODIDE_VERSION = '314.0.8';
-export const PYODIDE_PACKAGES_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 /** Booting fetches ~10 MB the first time (then cached): allowed a while. */
 export const BOOT_LIMIT_MS = 180_000;
 /** The longest one call may run. A worker cannot be interrupted, only stopped: past this it is, files and all. */
@@ -43,22 +42,25 @@ export interface BrowserSandbox {
   dispose(): void;
 }
 
-const defaultWorker = (): WorkerLike => new Worker(new URL('./pythonWorker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike;
 const linuxWorker = (): WorkerLike => new Worker(new URL('./linuxWorker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike;
 
+/**
+ * Python, run by the runner page on a site of its own (`runnerOrigin`, from the server's
+ * PYTHON_SANDBOX_ORIGIN) in a hidden iframe (runnerFrame.ts): never on the app's origin,
+ * where the code it runs would hold the user's session. No runner, no Python.
+ */
 export function createPythonSandbox(opts: {
+  runnerOrigin: string;
   makeWorker?: () => WorkerLike;
-  indexURL?: string;
   callLimitMs?: number;
   bootLimitMs?: number;
-} = {}): BrowserSandbox {
-  const indexURL = opts.indexURL ?? new URL(`/pyodide/v${PYODIDE_VERSION}/`, globalThis.location?.href ?? 'http://localhost/').href;
+}): BrowserSandbox {
   return createWorkerSandbox({
     runtime: 'python',
     label: 'Python sandbox in this browser',
     tools: PYTHON_SANDBOX_TOOLS,
-    makeWorker: opts.makeWorker ?? defaultWorker,
-    bootMessage: { type: 'boot', indexURL, packageBaseUrl: PYODIDE_PACKAGES_URL },
+    makeWorker: opts.makeWorker ?? (() => makeRunnerWorker(opts.runnerOrigin)),
+    bootMessage: { type: 'boot' },
     callLimitMs: opts.callLimitMs ?? CALL_LIMIT_MS,
     bootLimitMs: opts.bootLimitMs ?? BOOT_LIMIT_MS,
   });
@@ -84,7 +86,7 @@ export function createLinuxSandbox(opts: { image: LinuxVmImage; makeWorker?: () 
   });
 }
 
-/** A sandbox run by a worker that speaks boot / call / files / read (pythonWorker.ts, linuxWorker.ts). */
+/** A sandbox run by a worker that speaks boot / call / files / read (the runner's worker.ts through runnerFrame.ts, linuxWorker.ts). */
 function createWorkerSandbox(spec: {
   runtime: SandboxRuntime;
   label: string;
@@ -153,7 +155,15 @@ function createWorkerSandbox(spec: {
         resolve: (v) => { clearTimeout(timer); resolve(v as T); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
-      worker!.postMessage({ ...message, id });
+      // A request the worker refuses to send (the runner bridge checks every message) fails
+      // alone: its timer goes too, or it would restart the sandbox, files and all, later.
+      try {
+        worker!.postMessage({ ...message, id });
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   };
 

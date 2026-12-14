@@ -31,10 +31,21 @@ os.chdir(HOME)
 HELP = (
     "This is a sandbox in the user's browser: a small shell and real Python, on files kept in the tab.\n"
     "Commands: ls, cat, echo, printf, pwd, cd, mkdir, rm, rmdir, mv, cp, touch, head, tail, wc, grep, find, sort, uniq, "
-    "basename, dirname, date, which, python (python3), pip install, true, false, help. Pipes (|), > and >> redirects, here-documents (<<EOF), && || ; and multi-line scripts work.\n"
-    "Anything else: write Python (python -c '...', or a .py file). Packages such as numpy, pandas, Pillow, "
-    "matplotlib and scipy load when a script imports them; pip install adds pure-Python packages."
+    "basename, dirname, date, which, python (python3), pip install, pip list, true, false, help. Pipes (|), > and >> redirects, here-documents (<<EOF), && || ; and multi-line scripts work.\n"
+    "Anything else: write Python (python -c '...', or a .py file). numpy, pandas, scipy, matplotlib, Pillow and "
+    "scikit-learn load when a script imports them. There is no internet: pip install loads only the packages "
+    "this sandbox ships (pip list shows them), nothing else."
 )
+
+# The packages the runner ships (its trimmed, hash-checked pyodide-lock.json), set by the
+# runner's worker after this file runs. Nothing else can be loaded: the runner has no network.
+AVAILABLE_PACKAGES = []
+
+
+def _pkg_name(spec):
+    """A requirement's project name, normalised: 'Scikit_Learn==1.0' -> 'scikit-learn'."""
+    name = re.split(r"[<>=!~;\[ ]", spec.strip(), maxsplit=1)[0]
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 class ShellError(Exception):
@@ -219,10 +230,10 @@ async def run_python(code=None, path=None, module=None, args=(), stdin=""):
     errors = err.getvalue()
     if load_failed and exit_code != 0 and "ModuleNotFoundError" in errors:
         errors += (
-            "\n[The sandbox could not download the packages this script imports ("
+            "\n[The sandbox could not load the packages this script imports ("
             + load_failed
-            + "). The package server may be unreachable from this browser: pip will not help. "
-            "Use the standard library instead (zlib, struct, json, csv, statistics, math).]\n"
+            + "). It has no internet access and loads only the packages it ships (pip list shows them), "
+            "so pip will not help. Use one of those, or the standard library (zlib, struct, json, csv, statistics, math).]\n"
         )
     return out.getvalue(), errors, exit_code
 
@@ -285,16 +296,26 @@ class Shell:
                 return f"Python {sys.version.split()[0]}\n", "", 0
             return await run_python(path=args[0], args=args[1:], stdin=stdin)
         if name in ("pip", "pip3"):
+            available = sorted(AVAILABLE_PACKAGES, key=str.lower)
+            known = {_pkg_name(p): p for p in available}
             if args[:1] == ["install"] and len(args) > 1:
-                import micropip  # type: ignore
-
                 pkgs = [a for a in args[1:] if not a.startswith("-")]
-                await micropip.install(pkgs)
-                return f"Installed: {' '.join(pkgs)}\n", "", 0
+                missing = [p for p in pkgs if _pkg_name(p) not in known]
+                if missing:
+                    raise ShellError(
+                        f"pip install {' '.join(missing)}: not available. This sandbox has no internet access, so it cannot "
+                        f"download packages; it can load only these: {', '.join(available) or 'none'}. "
+                        "Use one of those, or the standard library."
+                    )
+                names = [known[_pkg_name(p)] for p in pkgs]
+                try:
+                    import pyodide_js  # type: ignore
+                except ImportError:
+                    raise ShellError("pip install: packages load only in the browser")
+                await pyodide_js.loadPackage(names)
+                return f"Installed: {' '.join(names)}\n", "", 0
             if args[:1] == ["list"]:
-                import micropip  # type: ignore
-
-                return "\n".join(sorted(micropip.list().keys())) + "\n", "", 0
+                return "".join(f"{p}\n" for p in available), "", 0
             raise ShellError("pip: only `pip install <package>` and `pip list` work here")
         if name == "help":
             return HELP + "\n", "", 0

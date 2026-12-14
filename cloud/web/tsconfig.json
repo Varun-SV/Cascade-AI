@@ -19,6 +19,6 @@
       "@cascade/markdown": ["../../src/core/markdown/index.ts"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "runner"],
   "exclude": ["e2e", "node_modules", "dist"]
 }

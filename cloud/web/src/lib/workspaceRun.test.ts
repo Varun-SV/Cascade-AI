@@ -165,6 +165,12 @@ describe('the sandbox in this browser, as an environment', () => {
 });
 
 describe('the Linux VM choice', () => {
+  it('shows each sandbox only when the server offers it: Python and the Linux VM are off alone', () => {
+    expect(pickerOptions([], undefined, { sandbox: true, python: false, linux: true }).map((o) => o.value)).toEqual([CLOUD_ENV, SANDBOX_LINUX]);
+    expect(pickerOptions([], undefined, { sandbox: true, python: true, linux: false }).map((o) => o.value)).toEqual([CLOUD_ENV, SANDBOX_PYTHON]);
+    expect(pickerOptions([], undefined, { sandbox: false, python: true, linux: true }).map((o) => o.value)).toEqual([CLOUD_ENV]);
+  });
+
   it('is offered after the Python sandbox when this build has the VM, and maps to sandbox: linux', () => {
     const rows = pickerOptions([], undefined, { sandbox: true, linux: true });
     expect(rows.map((r) => r.value)).toEqual([CLOUD_ENV, SANDBOX_PYTHON, SANDBOX_LINUX]);

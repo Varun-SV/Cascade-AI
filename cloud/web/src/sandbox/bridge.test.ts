@@ -70,8 +70,11 @@ describe('attachSandboxBridge', () => {
     expect(sandbox.call).not.toHaveBeenCalled();
   });
 
-  it('sends no ready frame when the sandbox cannot start or this browser has none, and says why', async () => {
+  it('sends no ready frame when the sandbox cannot start or this browser has none, and tells the server why', async () => {
     const { socket, fire, frames } = fakeSocket();
+    const failedTo: unknown[] = [];
+    const emit = socket.emit;
+    socket.emit = (event, msg) => { if (event === 'sandbox:failed') failedTo.push(msg); return emit(event, msg); };
     const errors: string[] = [];
     attachSandboxBridge(socket, (rt) => (rt === 'python' ? fakeSandbox({ boot: async () => { throw new Error('no wasm'); } }) : null), { onError: (_k, m) => errors.push(m) });
     fire('sandbox:open', { key: 'sb:1', runtime: 'python' });
@@ -79,7 +82,8 @@ describe('attachSandboxBridge', () => {
     fire('sandbox:open', { key: 'bad key!', runtime: 'python' });
     await tick();
     expect(frames()).toEqual([]);
-    expect(errors).toEqual(['This browser cannot run a vm sandbox.', 'no wasm']);
+    expect(errors).toEqual(['This browser cannot run a vm sandbox here.', 'no wasm']);
+    expect(failedTo).toEqual([{ key: 'sb:2', error: 'This browser cannot run a vm sandbox here.' }, { key: 'sb:1', error: 'no wasm' }]);
   });
 
   it('stops listening when detached', () => {

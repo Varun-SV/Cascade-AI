@@ -3,7 +3,7 @@
 // Alpine Linux (vm/ in the repository), off the page's thread. The VM's only program is
 // vm/agent.py on its serial port: one base64 JSON line per request, and one STX-marked
 // line per answer. This worker speaks the same messages to the page as the Python
-// sandbox's (pythonWorker.ts), so sandbox.ts drives both.
+// sandbox's (runner/worker.ts), so sandbox.ts drives both.
 
 import { V86 } from 'v86';
 import { MAX_FRAME, frameOf, planWrite } from './linuxFrames.js';

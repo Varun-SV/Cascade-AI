@@ -107,6 +107,16 @@ export async function openSandboxForRun(
   });
   const onAbort = () => socket.close();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
+  // The tab says its sandbox could not start (for Python: its runner site did not answer):
+  // the run's start ends now, with that reason, rather than at the ready timeout.
+  let tabFailure: string | null = null;
+  const onFailed = (msg: unknown) => {
+    const m = msg as { key?: unknown; error?: unknown };
+    if (!m || m.key !== key || tabFailure !== null) return;
+    tabFailure = (typeof m.error === 'string' ? m.error : '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'it could not start';
+    socket.close();
+  };
+  transport.on('sandbox:failed', onFailed);
   // The chat the run belongs to, when it has one yet: the tab keeps a sandbox per chat.
   transport.emit('sandbox:open', { key, runtime, ...(opts.chat ? { chat: opts.chat } : {}) });
   try {
@@ -121,9 +131,12 @@ export async function openSandboxForRun(
     throw new SandboxRunError(
       opts.signal?.aborted
         ? 'The run was stopped before the sandbox in this browser was ready.'
+        : tabFailure !== null
+        ? `${/[.!?]$/.test(tabFailure) ? tabFailure : `${tabFailure}.`} This run was not started. Choose another environment, or try again later.`
         : `The sandbox in this browser did not start (${e instanceof Error ? e.message : String(e)}), so this run was not started. Reload the page and try again, or choose Cloud.`,
     );
   } finally {
     opts.signal?.removeEventListener('abort', onAbort);
+    transport.off('sandbox:failed', onFailed);
   }
 }

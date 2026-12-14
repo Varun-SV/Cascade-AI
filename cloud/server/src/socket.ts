@@ -14,6 +14,7 @@ import type { CloudStore } from './db.js';
 import { formatZodError, parseChatRunPayload, runChatTurn, type ChatRunResult, type RunSocket } from './runs.js';
 import type { BrowserRelay } from './browser-relay.js';
 import type { WorkspaceRelay } from './workspace-relay.js';
+import { isRunnerRequest } from './runner.js';
 
 interface CloudSocketData {
   userId: string;
@@ -677,6 +678,8 @@ export function attachSocket(
     // that never went anywhere. 60s is well inside any sane proxy idle timeout
     // while leaving room for a stalled tick.
     pingTimeout: 60_000,
+    // Never on the Python sandbox's runner site: the socket is the signed-in app's (runner.ts).
+    allowRequest: (req, callback) => callback(null, !isRunnerRequest(env, req.headers.host)),
   });
 
   /**

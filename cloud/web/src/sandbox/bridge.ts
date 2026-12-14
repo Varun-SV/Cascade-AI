@@ -47,13 +47,15 @@ export function attachSandboxBridge(
     const chat = name(msg.chat);
     const run = name(msg.runId);
     const sandbox = sandboxFor(msg.runtime, { ...(chat ? { chat } : {}), ...(run ? { run } : {}) });
-    if (!sandbox) { hooks.onError?.(msg.key, `This browser cannot run a ${msg.runtime} sandbox.`); return; }
+    // A sandbox that cannot start says so to the server, which ends the run's start with it.
+    const failed = (error: string) => { socket.emit('sandbox:failed', { key: msg.key, error }); hooks.onError?.(msg.key, error); };
+    if (!sandbox) { failed(`This browser cannot run a ${msg.runtime} sandbox here.`); return; }
     open.set(msg.key, sandbox);
     if (hooks.hold) { release(msg.key); releases.set(msg.key, hooks.hold(sandbox)); }
     void sandbox.boot().then(
       () => { if (open.has(msg.key)) send(msg.key, { t: 'ready', tools: sandbox.tools, label: sandbox.label }); },
-      // No ready frame: the server's wait for one ends the run's start with its reason.
-      (err: unknown) => hooks.onError?.(msg.key, err instanceof Error ? err.message : String(err)),
+      // No ready frame: the tab says why, and the server ends the run's start with it.
+      (err: unknown) => failed(err instanceof Error ? err.message : String(err)),
     );
   };
 

@@ -33,6 +33,8 @@ import { checkEndpointUrl, endpointLabel } from './user-endpoint.js';
 import { encryptAtRest } from './secrets.js';
 import { buildSpendReport, DEVICE_RUN_ID, deviceEndedAt, deviceRunSpendId, parsePeriod, parseTimeZone, spendEntryFromRun } from './spend.js';
 import { skillCatalog } from './skills.js';
+import { sandboxRuntimes } from './sandbox-runtimes.js';
+import { runnerHost, runnerMiddleware, runnerRateLimit } from './runner.js';
 import { tenantScratchDir } from './paths.js';
 import { pendingMediaPath, sweepPendingMediaInBackground } from './pending-media.js';
 import {
@@ -165,6 +167,9 @@ export interface CreateAppOptions {
 
 export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOptions = {}) {
   const app = express();
+  // The Python sandbox's runner site, when this server hosts one: answered here and only
+  // here, before any session, API or page of the app (runner.ts).
+  if (runnerHost(env)) app.use(runnerRateLimit(env), runnerMiddleware(env));
   // Behind Railway (and most PaaS) the app sits behind exactly one reverse
   // proxy that sets X-Forwarded-For. Without trusting it, express-rate-limit
   // THROWS ERR_ERL_UNEXPECTED_X_FORWARDED_FOR on every request (it refuses to
@@ -279,9 +284,12 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       browserRelay: Boolean(options.browserRelay),
       // Whether a user's own desktop can serve their runs a coding workspace here.
       workspaceRelay: Boolean(options.workspaceRelay),
-      // Whether a run can work in a sandbox in the user's own browser tab (Python, for now).
-      // Nothing to host: the sandbox is the tab's. Off with BROWSER_SANDBOX=off.
-      browserSandbox: env.BROWSER_SANDBOX !== false,
+      // Whether a run can work in a sandbox in the user's own browser tab, and which ones.
+      // Off with BROWSER_SANDBOX=off; each one alone with PYTHON_SANDBOX / LINUX_SANDBOX=off.
+      // Python runs only on its own site (PYTHON_SANDBOX_ORIGIN), never on this origin.
+      browserSandbox: sandboxRuntimes(env).python || sandboxRuntimes(env).linux,
+      sandboxRuntimes: { python: sandboxRuntimes(env).python, linux: sandboxRuntimes(env).linux },
+      pythonSandboxOrigin: sandboxRuntimes(env).pythonOrigin,
       // Whether a user may give their runs their own CDP endpoint here.
       browserEndpoints: env.BROWSER_ENDPOINTS === true,
       // Whether this deployment can actually produce a hosted browser. The

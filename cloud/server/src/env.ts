@@ -150,6 +150,18 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => !['0', 'false', 'off', 'no'].includes((v ?? '').trim().toLowerCase())),
+  // Each sandbox on its own switch, under BROWSER_SANDBOX: off turns only that one off.
+  PYTHON_SANDBOX: z
+    .string()
+    .optional()
+    .transform((v) => !['0', 'false', 'off', 'no'].includes((v ?? '').trim().toLowerCase())),
+  LINUX_SANDBOX: z
+    .string()
+    .optional()
+    .transform((v) => !['0', 'false', 'off', 'no'].includes((v ?? '').trim().toLowerCase())),
+  // The origin of the page Python runs in: a separate site from WEB_ORIGIN, served by this
+  // server when requests arrive for its host (runner.ts). Python is off without a usable one.
+  PYTHON_SANDBOX_ORIGIN: z.string().optional(),
   HOSTED_BROWSER: z
     .string()
     .optional()

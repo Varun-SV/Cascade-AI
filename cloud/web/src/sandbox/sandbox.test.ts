@@ -28,19 +28,19 @@ function fakeWorker(opts: { hang?: string; failBoot?: boolean } = {}) {
 describe('createPythonSandbox', () => {
   it('boots once, then runs calls in order', async () => {
     const { make, made } = fakeWorker();
-    const sb = createPythonSandbox({ makeWorker: make, indexURL: 'https://app.test/pyodide/' });
+    const sb = createPythonSandbox({ runnerOrigin: 'https://runner.test', makeWorker: make });
     const [a, b] = await Promise.all([sb.call('shell', { command: 'ls' }), sb.call('file_list', {})]);
     expect(a).toEqual({ ok: true, output: 'shell {"command":"ls"}' });
     expect(b).toEqual({ ok: true, output: 'file_list {}' });
     expect(made).toHaveLength(1);
-    expect(made[0]!.posted[0]).toEqual({ type: 'boot', indexURL: 'https://app.test/pyodide/', packageBaseUrl: expect.stringMatching(/^https:\/\/cdn\.jsdelivr\.net\/pyodide\/v[\d.]+\/full\/$/) });
+    expect(made[0]!.posted[0]).toEqual({ type: 'boot' });
     expect(sb.status).toBe('ready');
     expect(await sb.files()).toEqual([{ path: 'a.txt', size: 3 }]);
   });
 
   it('stops a call that runs too long, says its files are gone, and starts afresh on the next', async () => {
     const { make, made } = fakeWorker({ hang: 'run_code' });
-    const sb = createPythonSandbox({ makeWorker: make, callLimitMs: 20 });
+    const sb = createPythonSandbox({ runnerOrigin: 'https://runner.test', makeWorker: make, callLimitMs: 20 });
     const stuck = await sb.call('run_code', { language: 'python', code: 'while True: pass' });
     expect(stuck).toEqual({ ok: false, error: expect.stringMatching(/ran past 0 s, so the sandbox was stopped and restarted\. Its files are gone/) });
     expect(made[0]!.terminated).toBe(true);
@@ -50,7 +50,7 @@ describe('createPythonSandbox', () => {
 
   it('reports a sandbox that cannot start as the call\'s error', async () => {
     const { make } = fakeWorker({ failBoot: true });
-    const sb = createPythonSandbox({ makeWorker: make });
+    const sb = createPythonSandbox({ runnerOrigin: 'https://runner.test', makeWorker: make });
     const statuses: string[] = [];
     sb.onStatus((s) => statuses.push(s));
     expect(await sb.call('shell', { command: 'ls' })).toEqual({ ok: false, error: 'The sandbox could not start: no wasm' });

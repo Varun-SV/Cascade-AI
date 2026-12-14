@@ -19,6 +19,7 @@ import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from '
 import type { BrowserRelay } from './browser-relay.js';
 import { observeWorkspaceTools } from './workspace-events.js';
 import { SandboxRunError, openSandboxForRun } from './browser-sandbox.js';
+import { sandboxRuntimes } from './sandbox-runtimes.js';
 import { WorkspaceRunError, openWorkspaceForRun, type RunWorkspace, type WorkspaceRelay } from './workspace-relay.js';
 import { decryptAtRest } from './secrets.js';
 import { checkEndpointUrl } from './user-endpoint.js';
@@ -2016,6 +2017,9 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       if (!interactive) throw new Error('The sandbox runs in your browser tab, so it can only be used in a run you start there.');
       if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in the sandbox. Turn one of them off.');
       if (env.BROWSER_SANDBOX === false) throw new Error('The sandbox in the browser is turned off on this server, so this run was not started.');
+      const runtimes = sandboxRuntimes(env);
+      if (payload.sandbox === 'python' && !runtimes.python) throw new Error('The Python sandbox is turned off on this server, so this run was not started. Choose the Linux VM or the Cloud instead.');
+      if (payload.sandbox === 'linux' && !runtimes.linux) throw new Error('The Linux VM is turned off on this server, so this run was not started. Choose the Cloud instead.');
       try {
         // The chat exists now, first turn or not: the tab keeps the sandbox under it.
         workspace = await openSandboxForRun(socket, payload.sandbox, { ...(signal ? { signal } : {}), chat: conversation.id });
@@ -2137,7 +2141,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const workspaceGuidance = !workspace ? undefined : payload.sandbox === 'linux'
     ? `You have a Linux virtual machine in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files under /home/sandbox in that VM. It is a small Alpine Linux with bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3 (standard library only: no numpy or Pillow). It cannot reach the user's computer and has no network, so nothing can be installed. Use it whenever running a command, a script, or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
     : payload.sandbox
-    ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, Pillow, matplotlib and scipy load when imported. It cannot reach the user's computer, and has no internet beyond installing Python packages. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
+    ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, scipy, matplotlib, Pillow and scikit-learn load when imported. It cannot reach the user's computer and has no internet: no other package can be installed, so use those or the standard library. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
     : `You are working in a folder on the user's own computer ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no. Change or create only the files the request calls for.`;
   const systemGuidance = [fileGuidance, workspaceGuidance, skillSystemPrompt].filter(Boolean).join('\n\n');
   const runPrompt = buildRunPrompt(payload.prompt, systemGuidance, memories, documents);
