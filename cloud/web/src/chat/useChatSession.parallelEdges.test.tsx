@@ -191,4 +191,32 @@ describe('several runs in one window: edges', () => {
     expect(fake.sent.find((e) => e.event === 'chat:run')!.payload['conversationId']).toBeUndefined();
     expect(view.result.current.busyHere).toBe(true);
   });
+
+  it('keeps a newer blank chat when an earlier first turn\'s late ack follows its terminal event', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'conv-x', true, () => undefined, vi.fn()));
+    act(() => {
+      fake.fire('run:resumed', { active: 1, active_conversations: ['conv-x'], active_runs: [{ runId: 'run-x', conversationId: 'conv-x' }], finished: [] });
+    });
+    // First turn A, named.
+    await act(async () => { view.result.current.setConversationId(undefined); });
+    act(() => { void view.result.current.send({ prompt: 'a story' }); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(1));
+    const runA = fake.sent.filter((e) => e.event === 'chat:run')[0]!;
+    act(() => { fake.fire('run:conversation', { conversationId: 'conv-a', runId: runA.payload['runId'] }); });
+    // First turn B in a New chat, not named yet.
+    await act(async () => { view.result.current.setConversationId(undefined); });
+    act(() => { void view.result.current.send({ prompt: 'a poem' }); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(2));
+    const runB = fake.sent.filter((e) => e.event === 'chat:run')[1]!;
+    // A ends by its terminal event, then its late ack.
+    act(() => { fake.fire('session:complete', { conversationId: 'conv-a', runId: runA.payload['runId'] }); });
+    act(() => { runA.ack?.({ conversationId: 'conv-a', output: 'the story' }); });
+    expect(view.result.current.activeConversation).toBeUndefined();
+    expect(view.result.current.messages.map((m) => m.content)).not.toContain('the story');
+    // B is still this blank chat's, and adopts its id when named.
+    act(() => { fake.fire('run:conversation', { conversationId: 'conv-b', runId: runB.payload['runId'] }); });
+    expect(view.result.current.activeConversation).toBe('conv-b');
+    expect(view.result.current.busyHere).toBe(true);
+  });
 });

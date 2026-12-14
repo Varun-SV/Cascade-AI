@@ -3154,7 +3154,10 @@ export function useChatSession(
           const runChats = runChat ? [runChat] : [];
           const here = activeConversationId();
           const onScreen = (here !== undefined && runChats.includes(here))
-            || (here === undefined && isFirstTurn && awaitingFirstTurnRef.current && !own?.conversationId);
+            // A blank pane is this run's only while it waits on THIS first turn, by identity: a
+            // record already retired by its terminal event is no evidence of whose pane it is.
+            || (here === undefined && isFirstTurn && awaitingFirstTurnRef.current
+              && (firstTurnRunRef.current?.runId === thisRunId || (!!own && !own.conversationId)));
           // Retired from the records, once: a leftover would let `run:resumed` mistake it
           // for an inherited run, or keep the window busy for a run that has ended.
           knownRunsRef.current = knownRunsRef.current.filter((r) => r.runId !== thisRunId);
