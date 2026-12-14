@@ -2244,6 +2244,13 @@ export function useChatSession(
       // another run holds this conversation, so its gates are settled as they
       // always were. Only a live count can defer them.
       if (last || !had) settled.push(cid);
+      // And its run records, now: a run ended this way (a resumed one, whose ack cannot
+      // come) otherwise stayed on the books while another chat's run kept the pane going,
+      // so its chat still read as working and it still counted toward the plan's limit.
+      if (last || !had) {
+        knownRunsRef.current = knownRunsRef.current.filter((r) => r.conversationId !== cid);
+        setRunsNamed((n) => n + 1);
+      }
     } else {
       // A report with no id ends everything this pane carries, named or not,
       // so every conversation it was carrying is finished by definition.
@@ -3292,7 +3299,9 @@ export function useChatSession(
     // reconnect case above, through the other door.
     if (pendingSendRef.current) {
       cancelPendingSend();
-      setBusy(false);
+      // Idle only if nothing else is going: runs in other chats of this window keep it busy
+      // (and keep their own Stop).
+      setBusy(knownRunsRef.current.length > 0 || runOriginsRef.current.size > 0 || unnamedRunsRef.current > 0);
       setStatus(null);
       return;
     }
