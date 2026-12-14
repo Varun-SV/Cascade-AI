@@ -46,6 +46,20 @@ function tab(opts: { ready?: boolean; answer?: (tool: string, input: Record<stri
 }
 
 describe('a run\'s sandbox in the browser tab', () => {
+  it('ends the start at once, with the tab\'s reason, when the tab says its sandbox cannot start', async () => {
+    const t = tab({ ready: false });
+    const started = Date.now();
+    const opening = openSandboxForRun(t.transport, 'python', { readyTimeoutMs: 60_000 });
+    const key = (t.emitted[0]!.payload as { key: string }).key;
+    // Another run's failure changes nothing here.
+    t.fire('sandbox:failed', { key: 'sb:someone-else', error: 'not yours' });
+    t.fire('sandbox:failed', { key, error: 'The Python sandbox did not answer.\nIts page could not be loaded.' });
+    await expect(opening).rejects.toThrow('The Python sandbox did not answer. Its page could not be loaded. This run was not started. Choose another environment, or try again later.');
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(t.emitted.at(-1)).toMatchObject({ event: 'sandbox:close', payload: { key } });
+    expect(t.handlers.get('sandbox:failed')?.size ?? 0).toBe(0);
+  });
+
   it('opens in the tab and gives the run the tab\'s tools, whose calls run there', async () => {
     const t = tab({ answer: (tool, input) => ({ ok: true, output: `${tool}: ${String(input['command'])}` }) });
     const ws = await openSandboxForRun(t.transport, 'python');
