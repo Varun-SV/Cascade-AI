@@ -3156,7 +3156,10 @@ export function useChatSession(
           // for an inherited run, or keep the window busy for a run that has ended.
           knownRunsRef.current = knownRunsRef.current.filter((r) => r.runId !== thisRunId);
           const counted = runChat && runOriginsRef.current.has(runChat) ? dropOrigin(runOriginsRef.current, runChat).had : false;
-          if (!counted && unnamedRunsRef.current > 0 && !own?.conversationId) unnamedRunsRef.current -= 1;
+          // Only an ack that retires an unnamed run of its own takes one off the unnamed count:
+          // a run its terminal event already retired (`own` is gone) must not take another
+          // run's, or the window reads as idle under a first turn still going.
+          if (!counted && own && !own.conversationId && unnamedRunsRef.current > 0) unnamedRunsRef.current -= 1;
           streamingRef.current.delete(thisRunId);
           // A send still waiting for the classifier counts too: it is a run about to start.
           const othersLive = knownRunsRef.current.length > 0 || runOriginsRef.current.size > 0 || unnamedRunsRef.current > 0

@@ -21,7 +21,7 @@ vi.mock('../lib/localModel/classifier.js', () => ({ classifyLocalComplexity: () 
 
 function fakeSocket() {
   const handlers = new Map<string, Set<(...args: unknown[]) => void>>();
-  const sent: Array<{ event: string; payload: Record<string, unknown> }> = [];
+  const sent: Array<{ event: string; payload: Record<string, unknown>; ack?: (a: unknown) => void }> = [];
   const socket = {
     connected: true,
     on(event: string, listener: (...args: unknown[]) => void) {
@@ -32,7 +32,7 @@ function fakeSocket() {
     },
     off(event: string, listener: (...args: unknown[]) => void) { handlers.get(event)?.delete(listener); return this; },
     connect() { return this; },
-    emit(event: string, payload?: unknown) { sent.push({ event, payload: (payload ?? {}) as Record<string, unknown> }); return this; },
+    emit(event: string, payload?: unknown, ack?: (a: unknown) => void) { sent.push({ event, payload: (payload ?? {}) as Record<string, unknown>, ...(ack ? { ack } : {}) }); return this; },
   };
   return {
     sent,
@@ -146,5 +146,30 @@ describe('several runs in one window: edges', () => {
     expect(view.result.current.busy).toBe(true);
     await act(async () => { view.result.current.setConversationId('conv-a'); });
     expect(view.result.current.busyHere).toBe(true);
+  });
+
+  it('keeps a first turn counted when another run\'s late ack follows its terminal event', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'conv-b', true, () => undefined, vi.fn()));
+    // A was resumed after a reconnect: no ack is coming for it, and endings come by event.
+    act(() => {
+      fake.fire('run:resumed', { active: 1, active_conversations: ['conv-a'], active_runs: [{ runId: 'run-a', conversationId: 'conv-a' }], finished: [] });
+    });
+    await act(async () => { view.result.current.setConversationId('conv-b'); });
+    act(() => { void view.result.current.send({ prompt: 'a poem' }); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(1));
+    // A New chat starts C, a first turn not named yet.
+    await act(async () => { view.result.current.setConversationId(undefined); });
+    act(() => { void view.result.current.send({ prompt: 'a story' }); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(2));
+    const runs = fake.sent.filter((e) => e.event === 'chat:run');
+    // B ends by its terminal event, then its ack arrives late.
+    act(() => { fake.fire('session:complete', { conversationId: 'conv-b', runId: runs[0]!.payload['runId'] }); });
+    act(() => { runs[0]!.ack?.({ conversationId: 'conv-b', output: 'done' }); });
+    // A ends too. C is still going, in the chat on screen.
+    act(() => { fake.fire('session:complete', { conversationId: 'conv-a', runId: 'run-a' }); });
+    expect(view.result.current.busy).toBe(true);
+    expect(view.result.current.busyHere).toBe(true);
+    expect(view.result.current.runCount).toBe(1);
   });
 });
