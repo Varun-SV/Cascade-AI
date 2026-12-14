@@ -184,7 +184,7 @@ export default function App() {
     if (!user) { setRunLimit(null); return; }
     fetchUsage().then((u) => setRunLimit(u.maxConcurrentRuns), () => setRunLimit(null));
   }, [user, chat.busy]);
-  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox());
+  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox(), { lastStart: chat.lastStart, busyHere: chat.busyHere });
   workspaceDeviceRef.current = workspace.environment;
   // The sandbox answers runs that ask for it, on this tab's socket (sandbox/bridge.ts).
   // One sandbox per chat: a run opens its chat's, or, for a first turn, one kept under the run

@@ -166,4 +166,30 @@ describe('useWorkspaceRun', () => {
     unmount();
     expect(() => fake.fire('workspace:attached', { runId: 'r', label: 'l', device: { id: 'd', name: 'n' } })).not.toThrow();
   });
+
+  it('asks for consent for a chat started while another chat is running', async () => {
+    const fake = fakeSocket();
+    type P = { c: string | undefined; busy: boolean; lastStart: { key: string; seq: number } | null; busyHere: boolean };
+    const { result, rerender } = renderHook(
+      ({ c, busy, lastStart, busyHere }: P) => useWorkspaceRun(fake.socket, true, c, busy, false, { lastStart, busyHere }),
+      { initialProps: { c: 'a', busy: false, lastStart: null, busyHere: false } as P },
+    );
+    await waitFor(() => expect(result.current.devicesKnown).toBe(true));
+    // Chat A runs in the cloud.
+    rerender({ c: 'a', busy: true, lastStart: { key: 'a', seq: 1 }, busyHere: true });
+    expect(result.current.awaitingConsent).toBe(false);
+    // Chat B, on the work computer, starts while A is still running.
+    rerender({ c: 'b', busy: true, lastStart: { key: 'a', seq: 1 }, busyHere: false });
+    act(() => result.current.select('d1'));
+    rerender({ c: 'b', busy: true, lastStart: { key: 'b', seq: 2 }, busyHere: true });
+    expect(result.current.awaitingConsent).toBe(true);
+    expect(result.current.awaitingDeviceName).toBe('Work PC');
+    // A shows nothing of it.
+    rerender({ c: 'a', busy: true, lastStart: { key: 'b', seq: 2 }, busyHere: true });
+    expect(result.current.awaitingConsent).toBe(false);
+    // B's computer answers.
+    act(() => { fake.fire('workspace:attached', { conversationId: 'b', runId: 'rb', label: 'proj', device: { id: 'd1', name: 'Work PC' }, tools: ['file_read'] }); });
+    rerender({ c: 'b', busy: true, lastStart: { key: 'b', seq: 2 }, busyHere: true });
+    expect(result.current.awaitingConsent).toBe(false);
+  });
 });

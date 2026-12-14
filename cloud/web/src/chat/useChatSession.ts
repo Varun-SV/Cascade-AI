@@ -491,6 +491,12 @@ export function useChatSession(
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
   // Only to render when a first turn learns its chat's id (adoptConversationId).
   const [, setAdoptedConversation] = useState<string | undefined>(undefined);
+  /**
+   * The latest run this pane STARTED, by its chat ('' for a blank pane's first turn) and a
+   * sequence number: the workspace tracker records each start by it, since with several
+   * chats running the window being busy no longer marks one.
+   */
+  const [lastStart, setLastStart] = useState<{ key: string; seq: number } | null>(null);
   // Redraws when a run the pane has left is named (its count and the sidebar read it).
   const [, setRunsNamed] = useState(0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -2956,6 +2962,7 @@ export function useChatSession(
         armedFirstTurn: awaitingFirstTurnRef.current,
       };
       setBusy(true);
+      setLastStart((s) => ({ key: conversationIdRef.current ?? '', seq: (s?.seq ?? 0) + 1 }));
       setError(null);
       setStatus('Sizing up the task…');
       // A fast answer cannot drive a browser, so the chip must stop saying it
@@ -3060,7 +3067,8 @@ export function useChatSession(
         // this has to be caught here or not at all.
         const tooBig = payloadTooLargeError(payload);
         if (tooBig) {
-          setBusy(false);
+          // Idle only if nothing else is going: runs in other chats keep the window busy.
+          setBusy(knownRunsRef.current.length > 0 || runOriginsRef.current.size > 0 || unnamedRunsRef.current > 0);
           setStatus(null);
           setError(tooBig);
           // THROUGH `cancelPendingSend`, not a restore of its own.
@@ -3573,7 +3581,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, busyHere, runCount, startWaits, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
+    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,

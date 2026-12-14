@@ -132,4 +132,19 @@ describe('several runs in one window: edges', () => {
     expect(view.result.current.activeConversation).toBeUndefined();
     expect(view.result.current.busyHere).toBe(true);
   });
+
+  it('stays busy for a running chat when another chat\'s message is refused as too large', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'conv-a'));
+    act(() => { void view.result.current.send({ prompt: 'a story' }); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(1));
+    await act(async () => { view.result.current.setConversationId('conv-b'); });
+    // Small enough as typed, too large once every backslash is escaped for the wire.
+    act(() => { void view.result.current.send({ prompt: '\\'.repeat(1_000_000) }); });
+    expect(view.result.current.error).toBeTruthy();
+    expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(1);
+    expect(view.result.current.busy).toBe(true);
+    await act(async () => { view.result.current.setConversationId('conv-a'); });
+    expect(view.result.current.busyHere).toBe(true);
+  });
 });
