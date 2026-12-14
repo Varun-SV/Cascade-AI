@@ -46,6 +46,14 @@ describe('UpgradeModal', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Cancel subscription/ })).toBeInTheDocument());
   });
 
+  it('shows complimentary Pro as active, with nothing to renew or cancel', async () => {
+    mockApi({ billing: { configured: true, keyId: 'rzp_test', priceLabel: '₹499 / month', plan: 'pro', status: null, currentEnd: null, hasSubscription: false, complimentary: true } });
+    render(<UpgradeModal />);
+    await waitFor(() => expect(screen.getByText(/complimentary\. There is no subscription and nothing to pay/)).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /Cancel subscription/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Subscribe/ })).toBeNull();
+  });
+
   it('always states the desktop app is free', async () => {
     mockApi({});
     render(<UpgradeModal />);

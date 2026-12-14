@@ -1558,6 +1558,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       status: user?.subscriptionStatus ?? null,
       currentEnd: user?.subscriptionCurrentEnd ?? null,
       hasSubscription: !!user?.subscriptionId,
+      // Pro given by the operator (COMPLIMENTARY_PRO), not paid for: nothing to cancel.
+      complimentary: user?.billedPlan !== undefined,
     });
   });
 
@@ -1596,7 +1598,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
         subscriptionId: user.subscriptionId,
         status: 'cancel_scheduled',
         currentEnd: user.subscriptionCurrentEnd,
-        plan: user.plan,
+        // The billed plan, never complimentary Pro: that is not billing's to store.
+        plan: user.billedPlan ?? user.plan,
       });
       res.json({ ok: true });
     } catch (err) {

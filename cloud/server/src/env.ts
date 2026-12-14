@@ -146,6 +146,10 @@ const EnvSchema = z.object({
   // its operator turns it off.
   // A run can work in a sandbox in the user's own browser tab (Python in WebAssembly,
   // cloud/web/src/sandbox). On unless this says off: the server hosts nothing for it.
+  // Accounts given Pro without a subscription: a comma- or space-separated list of
+  // `github:<numeric GitHub user id>`, `google:<Google account id>`, or Cascade user ids.
+  // The stored (billed) plan is left as it is, so removing an entry ends it at once.
+  COMPLIMENTARY_PRO: z.string().optional(),
   BROWSER_SANDBOX: z
     .string()
     .optional()

@@ -61,6 +61,26 @@ export interface CloudUser {
   /** Unix seconds — end of the current billing period, or null. */
   subscriptionCurrentEnd: number | null;
   createdAt: number;
+  /**
+   * Set when the operator gives this account Pro (COMPLIMENTARY_PRO): `plan` then reads
+   * 'pro', and this is the plan billing has stored, which is what billing writes back.
+   */
+  billedPlan?: string;
+}
+
+/**
+ * The accounts COMPLIMENTARY_PRO names: `github:<id>`, `google:<id>` or a Cascade user id,
+ * separated by commas or spaces. Anything else is ignored, so a typo gives nobody Pro.
+ */
+export function complimentaryProAccounts(value: string | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const raw of (value ?? '').split(/[\s,]+/)) {
+    const entry = raw.trim();
+    const m = /^(github|google):([A-Za-z0-9_.-]{1,128})$/i.exec(entry);
+    if (m) out.add(`${m[1]!.toLowerCase()}:${m[2]}`);
+    else if (/^[A-Za-z0-9_-]{8,64}$/.test(entry)) out.add(entry);
+  }
+  return out;
 }
 
 export interface CloudConversation {
@@ -317,6 +337,14 @@ interface DbMessageRow {
 export class CloudStore {
   private db: Database.Database;
   private _vectorStore: SqliteVectorStore | undefined;
+
+  /** Accounts on complimentary Pro (COMPLIMENTARY_PRO): see complimentaryProAccounts. */
+  private complimentaryPro = new Set<string>();
+
+  /** Gives these accounts Pro without touching their stored plan; an empty set ends it. */
+  setComplimentaryPro(accounts: ReadonlySet<string>): void {
+    this.complimentaryPro = new Set(accounts);
+  }
 
   constructor(dbPath: string) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -2181,14 +2209,17 @@ export class CloudStore {
   }
 
   private deserializeUser(row: DbUserRow): CloudUser {
+    const complimentary = row.plan !== 'pro'
+      && (this.complimentaryPro.has(row.id) || this.complimentaryPro.has(`${row.provider}:${row.provider_id}`));
     return {
+      ...(complimentary ? { billedPlan: row.plan } : {}),
       id: row.id,
       provider: row.provider as OAuthProvider,
       providerId: row.provider_id,
       email: row.email,
       name: row.name,
       avatar: row.avatar,
-      plan: row.plan,
+      plan: complimentary ? 'pro' : row.plan,
       subscriptionId: row.subscription_id ?? null,
       subscriptionStatus: row.subscription_status ?? null,
       subscriptionCurrentEnd: row.subscription_current_end ?? null,

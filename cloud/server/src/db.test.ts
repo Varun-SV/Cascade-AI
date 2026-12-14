@@ -3,8 +3,48 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import Database from 'better-sqlite3';
-import { CloudStore } from './db.js';
+import fsSync from 'node:fs';
+import { CloudStore, complimentaryProAccounts } from './db.js';
 import { mcpServerPrefix } from '#cascade-ai';
+
+describe('complimentary Pro (COMPLIMENTARY_PRO)', () => {
+  it('reads github:, google: and Cascade user ids, ignoring anything else', () => {
+    expect([...complimentaryProAccounts(' github:99396752, GOOGLE:1234567890  user_abcdefgh12;bad github:, x ')]).toEqual([
+      'github:99396752', 'google:1234567890',
+    ]);
+    expect([...complimentaryProAccounts('github:1,user_abcdefgh12')]).toEqual(['github:1', 'user_abcdefgh12']);
+    expect(complimentaryProAccounts(undefined).size).toBe(0);
+    expect(complimentaryProAccounts('email@example.com').size).toBe(0);
+  });
+
+  it('gives the named account Pro without touching the stored plan, and leaves a paying account as it is', () => {
+    const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'cascade-comp-'));
+    const store = new CloudStore(path.join(dir, 'cloud.db'));
+    try {
+      const gh = store.upsertUser({ provider: 'github', providerId: '99396752', email: null, name: 'Owner', avatar: null });
+      const other = store.upsertUser({ provider: 'github', providerId: '1', email: null, name: 'Other', avatar: null });
+      store.setComplimentaryPro(complimentaryProAccounts('github:99396752'));
+      expect(store.getUserById(gh.id)).toMatchObject({ plan: 'pro', billedPlan: 'free' });
+      expect(store.getUserById(other.id)?.plan).toBe('free');
+      expect(store.getUserById(other.id)?.billedPlan).toBeUndefined();
+      // By Cascade user id too.
+      store.setComplimentaryPro(new Set([other.id]));
+      expect(store.getUserById(other.id)?.plan).toBe('pro');
+      // A paying account reads its own plan, with no billedPlan.
+      store.setUserSubscription(gh.id, { subscriptionId: 'sub_1', status: 'active', currentEnd: null, plan: 'pro' });
+      store.setComplimentaryPro(complimentaryProAccounts('github:99396752'));
+      expect(store.getUserById(gh.id)).toMatchObject({ plan: 'pro' });
+      expect(store.getUserById(gh.id)?.billedPlan).toBeUndefined();
+      // Removing the entry ends it at once; nothing was written.
+      store.setUserSubscription(gh.id, { subscriptionId: null, status: null, currentEnd: null, plan: 'free' });
+      store.setComplimentaryPro(new Set());
+      expect(store.getUserById(gh.id)?.plan).toBe('free');
+    } finally {
+      store.close();
+      fsSync.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('CloudStore', () => {
   let dir: string;

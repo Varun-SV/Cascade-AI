@@ -518,6 +518,8 @@ export interface BillingInfo {
   status: string | null;
   currentEnd: number | null;
   hasSubscription: boolean;
+  /** Pro given by the operator, not paid for: nothing to renew or cancel. */
+  complimentary?: boolean;
 }
 
 export function fetchBilling(): Promise<BillingInfo> {

@@ -760,6 +760,7 @@ docker compose up                    # → http://localhost:8787
 | `MAX_COST_PER_RUN_USD` | Hard per-run cost ceiling (default 0.5) |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `AZURE_OPENAI_*`, `OPENAI_COMPATIBLE_*`, `OLLAMA_BASE_URL` | Operator keys for the OpenAI-compatible API on a single-account instance |
 | `RAZORPAY_*` | Optional billing; disabled until set |
+| `COMPLIMENTARY_PRO` | Gives accounts Pro without a subscription: `github:<GitHub user id>`, `google:<Google account id>` or Cascade user ids, separated by commas. The billed plan is left alone, so removing an entry ends it at once |
 | `CASCADE_DEPLOYMENT_MODE` | `self-hosted` (default) or `hosted` |
 
 ---

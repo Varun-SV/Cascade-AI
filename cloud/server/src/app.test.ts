@@ -347,6 +347,26 @@ describe('cloud/server app', () => {
     expect(body.plan).toBe('free');
   });
 
+  it('gives an account the operator names Pro, with nothing to cancel, and takes it away when the name goes', async () => {
+    const alice = await login('Alice');
+    const me = (await (await fetch(`${baseUrl}/api/me`, { headers: { Cookie: alice } })).json()) as { user: { id: string } };
+    store.setComplimentaryPro(new Set([me.user.id]));
+    try {
+      const billing = (await (await fetch(`${baseUrl}/api/billing`, { headers: { Cookie: alice } })).json()) as { plan: string; complimentary: boolean; hasSubscription: boolean };
+      expect(billing).toMatchObject({ plan: 'pro', complimentary: true, hasSubscription: false });
+      const usage = (await (await fetch(`${baseUrl}/api/usage`, { headers: { Cookie: alice } })).json()) as { plan: string; dailyRunLimit: number };
+      expect(usage.plan).toBe('pro');
+      expect(usage.dailyRunLimit).toBe(limitsForPlan('pro').dailyRuns);
+      // Another account is unaffected.
+      const bob = await login('Bob');
+      expect(((await (await fetch(`${baseUrl}/api/billing`, { headers: { Cookie: bob } })).json()) as { plan: string }).plan).toBe('free');
+    } finally {
+      store.setComplimentaryPro(new Set());
+    }
+    const after = (await (await fetch(`${baseUrl}/api/billing`, { headers: { Cookie: alice } })).json()) as { plan: string; complimentary: boolean };
+    expect(after).toMatchObject({ plan: 'free', complimentary: false });
+  });
+
   it('billing mutations are 503 and the webhook rejects a bad signature when unconfigured', async () => {
     const alice = await login('Alice');
     const sub = await fetch(`${baseUrl}/api/billing/subscribe`, { method: 'POST', headers: { Cookie: alice } });
