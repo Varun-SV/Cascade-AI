@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- **Complimentary Pro.** `COMPLIMENTARY_PRO` gives the accounts it names Pro without a subscription (`github:<id>`, `google:<id>` or Cascade user ids). Their stored plan is left as it is, so removing an entry ends it at once, and billing never writes the complimentary plan back. The upgrade page says such an account is on complimentary Pro, with nothing to renew or cancel.
+
 ### Changed
 - **The message box fits a phone.** Below 640px wide it is one row: attach, one options chip naming what is set (for example "Python sandbox · Web · Auto"), and send. The chip opens a bottom sheet with every option the desktop's menus have: where the chat works, web search and connectors, routing and depth, thinking, and skill. Stop takes Send's place, round and quiet, instead of a bright square on a second row. The desktop layout is unchanged.
 - **The sidebar fits a phone.** It opens as a drawer over a darker page (85% of the width, up to 330px) with a close button, a full-width New chat button, a search box that is always there, and Files and Skills side by side. Swipe a chat left for Rename and Delete, or press and hold it for the same choices in a sheet, instead of a delete icon on every row. Tapping your name opens an account sheet with today's runs and savings in plain words, then Memory and Import, Connectors, API keys and Settings, and More; token counts and the tier mix stay on Spend & savings.

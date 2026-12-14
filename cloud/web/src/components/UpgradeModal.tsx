@@ -33,6 +33,9 @@ export default function UpgradeModal() {
 
   const isPro = billing ? (billing.plan === 'pro' || (billing.hasSubscription && !!billing.status && ACTIVE.has(billing.status))) : false;
   const cancelScheduled = billing?.status === 'cancel_scheduled';
+  // Pro given by the operator. The server says so only when no paid plan is behind it, so a
+  // subscription id still on the account is an ended or unpaid one: nothing to renew or cancel.
+  const complimentary = billing?.complimentary === true;
   const renews = formatDate(billing?.currentEnd ?? null);
   // Self-hosted deployments deliberately omit browserSessionLimit from /api/usage.
   // Only advertise the SaaS browser upsell where the SaaS quota actually exists.
@@ -106,11 +109,13 @@ export default function UpgradeModal() {
           {isPro ? (
             <div className="mt-3 flex flex-col gap-2">
               <p className="text-[11px] text-ink-300">
-                {cancelScheduled
+                {complimentary
+                  ? 'Active · complimentary. There is no subscription and nothing to pay.'
+                  : cancelScheduled
                   ? `Cancels${renews ? ` on ${renews}` : ' at period end'} — active until then.`
                   : renews ? `Active · renews ${renews}.` : 'Active.'}
               </p>
-              {!cancelScheduled && (
+              {!cancelScheduled && !complimentary && (
                 <button
                   type="button"
                   onClick={cancel}

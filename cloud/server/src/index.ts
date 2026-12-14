@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadEnv, dataDirIsRailwayVolume } from './env.js';
-import { CloudStore } from './db.js';
+import { CloudStore, complimentaryProAccounts } from './db.js';
 import { createApp } from './app.js';
 import { attachSocket } from './socket.js';
 import { startPendingMediaSweeper } from './pending-media.js';
@@ -33,6 +33,10 @@ export function bootstrap() {
     console.log(`[storage] DATA_DIR=${path.resolve(env.DATA_DIR)} · db=${dbPath}`);
   }
   const store = new CloudStore(dbPath);
+  // Pro without a subscription, for the accounts the operator names. Only the count is logged.
+  const complimentary = complimentaryProAccounts(env.COMPLIMENTARY_PRO);
+  store.setComplimentaryPro(complimentary);
+  if (complimentary.size > 0) console.log(`[billing] complimentary Pro for ${complimentary.size} account(s)`);
   // Off unless the operator turns it on: with it off, none of its endpoints exist.
   const browserRelay = env.BROWSER_RELAY ? createBrowserRelay({ dataDir: path.resolve(env.DATA_DIR), store }) : undefined;
   const workspaceRelay = env.WORKSPACE_RELAY ? createWorkspaceRelay({ dataDir: path.resolve(env.DATA_DIR), store }) : undefined;
