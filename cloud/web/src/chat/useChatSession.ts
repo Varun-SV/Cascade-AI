@@ -2223,6 +2223,9 @@ export function useChatSession(
      * without being settled.
      */
     const settled: string[] = [];
+    // Whether the ended run was already known by its chat's id: a run of ANOTHER chat (a
+    // resumed one, say), not a first turn naming itself as it ends.
+    let endedWasNamed = false;
     if (cid) {
       // A keyed ending for a run this pane could not name is usually that run
       // naming ITSELF, at last — the terminal event carries the id
@@ -2237,6 +2240,7 @@ export function useChatSession(
       // streaming bubble included — out from under a run that was still
       // writing its answer.
       const { had, last } = dropOrigin(runOriginsRef.current, cid);
+      endedWasNamed = had;
       if (!had && !reportedByResume && unnamedRunsRef.current > 0) {
         unnamedRunsRef.current -= 1;
       }
@@ -2262,12 +2266,16 @@ export function useChatSession(
     // once the last one has ended. A keyed ending with siblings still running
     // leaves `busy` and the lost-ack flag exactly as they were.
     const lastOneOut = runOriginsRef.current.size === 0 && unnamedRunsRef.current === 0;
+    // A send waiting for the classifier in another chat is not one of the runs that ended
+    // here: one run finishing (a keyed ending) leaves it, and the window, as they are. Only a
+    // report that ends everything this pane carries cancels it, as before.
+    const sendStillWaiting = !!cid && !!pendingSendRef.current;
     if (lastOneOut) {
       ackLostRef.current = false;
       // Nothing is running, so there are no live runs to speak for. Left
       // behind, a dead run's name would filter out the tokens of the next one.
       knownRunsRef.current = [];
-      setBusy(false);
+      setBusy(sendStillWaiting);
       setStatusBy({});
       setApprovalBy({});
       // Declaring the pane idle has to CANCEL a send that has not gone out
@@ -2277,7 +2285,7 @@ export function useChatSession(
       //
       // And UNDO it: the optimistic turn was shown before the classifier ran,
       // so a cancelled send leaves it standing for a run that never happened.
-      cancelPendingSend();
+      if (!sendStillWaiting) cancelPendingSend();
     }
     // NOT behind `lastOneOut`, unlike the four above. Those are properties of
     // the pane; a context approval is a question one RUN is waiting on, and
@@ -2321,10 +2329,14 @@ export function useChatSession(
     // terminal event for the run you walked away from could pull its transcript
     // into the chat you walked to. A blank pane adopts only when there is
     // exactly one candidate; with several there is nothing to pick.
-    const mine = conversationIdRef.current;
+    // The chat on screen, including a first turn named only by adoption. A blank pane still
+    // waiting on its own first turn is that turn's, and is not handed to another chat's ending.
+    const mine = conversationIdRef.current ?? pendingConversationIdRef.current;
+    const waitingOnOwnFirstTurn = !mine && awaitingFirstTurnRef.current && endedWasNamed
+      && knownRunsRef.current.some((r) => r.mine && !r.conversationId);
     const show = mine
       ? (ended.includes(mine) ? mine : undefined)
-      : (ended.length === 1 ? ended[0] : undefined);
+      : waitingOnOwnFirstTurn ? undefined : (ended.length === 1 ? ended[0] : undefined);
     if (!show) return;
     pendingConversationIdRef.current = undefined;
     awaitingFirstTurnRef.current = false;
@@ -3297,7 +3309,9 @@ export function useChatSession(
     // composer disabled until the continuation started the very run the user
     // just asked not to happen. Not reported; the same window as the
     // reconnect case above, through the other door.
-    if (pendingSendRef.current) {
+    // A send still waiting to go out is cancelled only when it is THIS chat's: Stop in a
+    // chat whose run is going must stop that run, not another chat's waiting message.
+    if (pendingSendRef.current && pendingSendRef.current.conversationId === activeConversationId()) {
       cancelPendingSend();
       // Idle only if nothing else is going: runs in other chats of this window keep it busy
       // (and keep their own Stop).

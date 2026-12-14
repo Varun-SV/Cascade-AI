@@ -81,4 +81,55 @@ describe('several runs in one window: edges', () => {
     await act(async () => { view.result.current.setConversationId('conv-a'); });
     expect(view.result.current.busyHere).toBe(false);
   });
+
+  it('stops the run in the chat on screen, not another chat\'s waiting send', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'conv-a'));
+    act(() => { void view.result.current.send({ prompt: 'a story' }); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(1));
+    const storyRun = fake.sent.find((e) => e.event === 'chat:run')!.payload['runId'];
+    classifierOn = true;
+    await act(async () => { view.result.current.setConversationId('conv-b'); });
+    act(() => { void view.result.current.send({ prompt: 'a poem' }); });
+    await act(async () => { view.result.current.setConversationId('conv-a'); });
+    act(() => { view.result.current.stop(); });
+    expect(fake.sent.filter((e) => e.event === 'chat:stop').map((e) => e.payload['runIds'])).toEqual([[storyRun]]);
+    // The poem's send was not cancelled: it goes out once classified.
+    classifierOn = false;
+    await act(async () => { releaseClassifier(null); await Promise.resolve(); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(2));
+    expect(fake.sent.filter((e) => e.event === 'chat:run')[1]!.payload['conversationId']).toBe('conv-b');
+  });
+
+  it('keeps another chat\'s waiting send when a resumed run ends', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'conv-b'));
+    act(() => {
+      fake.fire('run:resumed', { active: 1, active_conversations: ['conv-a'], active_runs: [{ runId: 'run-a', conversationId: 'conv-a' }], finished: [] });
+    });
+    classifierOn = true;
+    act(() => { void view.result.current.send({ prompt: 'a poem' }); });
+    act(() => { fake.fire('session:complete', { conversationId: 'conv-a', runId: 'run-a' }); });
+    expect(view.result.current.busy).toBe(true);
+    expect(view.result.current.messages.map((m) => m.content)).toContain('a poem');
+    classifierOn = false;
+    await act(async () => { releaseClassifier(null); await Promise.resolve(); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(1));
+  });
+
+  it('does not hand a blank chat running its own first turn to a resumed run that ends', async () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, undefined, true, () => undefined, vi.fn()));
+    act(() => {
+      fake.fire('run:resumed', { active: 1, active_conversations: ['conv-a'], active_runs: [{ runId: 'run-a', conversationId: 'conv-a' }], finished: [] });
+    });
+    // A reloaded blank pane adopts its one resumed run; the user then opens a New chat.
+    await act(async () => { view.result.current.setConversationId(undefined); });
+    act(() => { void view.result.current.send({ prompt: 'a poem' }); });
+    await waitFor(() => expect(fake.sent.filter((e) => e.event === 'chat:run')).toHaveLength(1));
+    act(() => { fake.fire('session:complete', { conversationId: 'conv-a', runId: 'run-a' }); });
+    // Still the poem's blank chat, still working on it.
+    expect(view.result.current.activeConversation).toBeUndefined();
+    expect(view.result.current.busyHere).toBe(true);
+  });
 });
