@@ -37,12 +37,14 @@ export const OTHER_APPS: DocPage = {
     p('`GET /v1/models` returns exactly these three, in the usual `{"object": "list", "data": [...]}` shape. That is what an app\'s "fetch models" button reads. Any other name, such as `gpt-4o`, returns `404 model_not_found`.'),
 
     h2('Provider keys'),
-    p('Cascade needs a provider key to call a model. Two ways to supply it:'),
-    ul(
-      '**A self-hosted server with one account.** The server uses the provider keys in its own `.env`. This is the setup that works with the chat apps below.',
+    p('Cascade needs a provider key to call a model. It uses the first of these it finds:'),
+    ol(
       '**A `providers` array in the request body.** The OpenAI SDKs can send it (`extra_body` in Python, extra body fields in Node). The chat apps below have no field for it.',
+      '**Keys you saved for apps.** In **Settings → Connected apps**, **Save keys from this browser** keeps the provider keys you added under API keys for your apps to use. This is what makes AnythingLLM, Open WebUI and LibreChat work on a shared server such as cascadeai.in.',
+      '**A self-hosted server with one account.** The server uses the provider keys in its own `.env`. Once a second account is created, it stops, so the operator\'s keys never pay for anyone else.',
     ),
-    p('Once a second account is created on a server, it stops using its own `.env` keys. With neither, a call fails with `400 no_provider_keys`. In practice: for AnythingLLM, Open WebUI and LibreChat, use a server you host for yourself. On the hosted site, use an SDK and send `providers`.'),
+    p('With none of these, a call fails with `400 no_provider_keys`.'),
+    note('Keys saved for apps are kept on the server, encrypted with a secret only the server holds, and used only for calls made with one of your API keys. The list shows each provider and its last four characters, never the key. **Update from this browser** replaces them and **Remove** deletes them. A server offers this only when its operator sets `APP_PROVIDER_KEYS_SECRET`.', 'How saved keys are kept'),
 
     h2('What these apps may send'),
     p('Cascade rejects settings it cannot honour instead of ignoring them. These matter when you set up an app:'),

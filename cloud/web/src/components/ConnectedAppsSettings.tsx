@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, KeyRound } from 'lucide-react';
-import { createAppKey, fetchAppGrants, revokeAppGrant, type AppGrant } from '../lib/api.js';
+import {
+  createAppKey, fetchConnectedApps, removeAppProviderKeys, revokeAppGrant, saveAppProviderKeys,
+  type AppGrant, type AppProviderKeys, type SavedProviderSummary,
+} from '../lib/api.js';
+import type { ProviderConfig } from '../lib/types.js';
 import { toast } from '../lib/toast.js';
 
 const code = (text: string) => <code className="rounded bg-sunk px-1">{text}</code>;
@@ -11,6 +15,15 @@ function when(ts: number, now: number): string {
   const hours = Math.round(mins / 60);
   if (hours < 48) return `${hours} h ago`;
   return new Date(ts).toLocaleDateString();
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', azure: 'Azure OpenAI', 'openai-compatible': 'OpenAI-compatible', ollama: 'Ollama',
+};
+
+function providerLine(p: SavedProviderSummary): string {
+  const name = p.label ?? PROVIDER_NAMES[p.type] ?? p.type;
+  return [name, p.host ? `(${p.host})` : null, p.hint ? `…${p.hint}` : null].filter(Boolean).join(' ');
 }
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -39,11 +52,14 @@ function CopyButton({ text, label }: { text: string; label: string }) {
  * else, is shown once when made, and is listed afterwards only by its name and
  * last four characters.
  */
-export default function ConnectedAppsSettings({ origin = window.location.origin, now = Date.now }: {
+export default function ConnectedAppsSettings({ providers = [], origin = window.location.origin, now = Date.now }: {
+  /** The provider keys in this browser, which the user may save for apps. */
+  providers?: ProviderConfig[];
   origin?: string;
   now?: () => number;
 }) {
   const [grants, setGrants] = useState<AppGrant[] | null>(null);
+  const [saved, setSaved] = useState<AppProviderKeys | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -52,7 +68,9 @@ export default function ConnectedAppsSettings({ origin = window.location.origin,
 
   const load = useCallback(async () => {
     try {
-      setGrants(await fetchAppGrants());
+      const apps = await fetchConnectedApps();
+      setGrants(apps.grants);
+      setSaved(apps.providerKeys);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load your keys.');
@@ -85,6 +103,33 @@ export default function ConnectedAppsSettings({ origin = window.location.origin,
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not revoke it.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveProviders() {
+    const n = providers.length;
+    if (!window.confirm(`Save the ${n} provider key${n === 1 ? '' : 's'} in this browser for your apps? They are kept encrypted on the server and used only for calls made with your API keys.`)) return;
+    setBusy('providers');
+    try {
+      setSaved(await saveAppProviderKeys(providers));
+      toast('Provider keys saved for apps');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save them.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function removeProviders() {
+    if (!window.confirm('Remove the provider keys saved for apps? Apps then have to send their own.')) return;
+    setBusy('providers');
+    try {
+      setSaved(await removeAppProviderKeys());
+      toast('Provider keys removed');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove them.');
     } finally {
       setBusy(null);
     }
@@ -159,8 +204,36 @@ export default function ConnectedAppsSettings({ origin = window.location.origin,
         )}
       </section>
 
+      {saved?.enabled && (
+        <section aria-labelledby="apps-providers-heading">
+          <h3 id="apps-providers-heading" className="mb-1 text-[13px] font-semibold text-ink-100">Provider keys for apps</h3>
+          <p className="text-[12.5px] leading-snug text-ink-300">
+            An app&apos;s runs need model keys too. Your keys normally stay in this browser, so save them here for your apps to use.
+            They are kept encrypted on the server, used only for calls made with your API keys, and never shown again.
+          </p>
+          {saved.saved ? (
+            <>
+              <ul aria-label="Saved for apps" className="mt-1.5 space-y-0.5 text-[13px] text-ink-100">
+                {saved.saved.map((p, i) => <li key={`${p.type}-${i}`}>{providerLine(p)}</li>)}
+              </ul>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <button type="button" disabled={busy === 'providers' || providers.length === 0} onClick={() => void saveProviders()} className="cz-btn cz-btn-ghost cz-btn-sm">Update from this browser</button>
+                <button type="button" disabled={busy === 'providers'} onClick={() => void removeProviders()} className="cz-btn cz-btn-ghost cz-btn-sm">Remove</button>
+              </div>
+            </>
+          ) : (
+            <div className="mt-1.5">
+              <button type="button" disabled={busy === 'providers' || providers.length === 0} onClick={() => void saveProviders()} className="cz-btn cz-btn-sm">Save keys from this browser</button>
+              {providers.length === 0 && <p className="mt-1 text-[12.5px] text-ink-500">Add a provider key under API keys first.</p>}
+            </div>
+          )}
+        </section>
+      )}
+
       <p className="text-[12.5px] leading-snug text-ink-500">
-        Runs from an app need provider keys too. A server you host for yourself uses its own; on a shared server such as this one, the app has to send them with each request for now.
+        {saved && !saved.enabled
+          ? "This server doesn't keep provider keys for apps, so an app's request has to carry its own, unless this is a server you host for yourself with keys in its settings. "
+          : null}
         Setup for each app is in <a href="/docs/other-apps" target="_blank" rel="noopener noreferrer" className="text-accent-500 underline">Use Cascade from other apps</a>.
       </p>
     </div>
