@@ -15,7 +15,15 @@ import {
  *
  * `enabled` is `/api/config`'s `workspaceRelay`: with it off, this does nothing at all.
  */
-export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversationId: string | undefined, busy: boolean, sandbox = false) {
+export function useWorkspaceRun(
+  socket: Socket | null, relay: boolean, conversationId: string | undefined, busy: boolean, sandbox = false,
+  /**
+   * With several chats running at once: each run start by its chat (the chat session's
+   * `lastStart`), and whether the chat on screen is the one running. Without them, a start
+   * is the window turning busy, as when one run at a time was all there was.
+   */
+  concurrent?: { lastStart: { key: string; seq: number } | null; busyHere: boolean },
+) {
   // The picker is there for either: a computer to work in (the relay), or a sandbox in this tab.
   const enabled = relay || sandbox;
   const key = conversationId ?? '';
@@ -31,7 +39,9 @@ export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversat
    * server names it) and the desktop it asked for. The consent notice is about this run
    * only, wherever the user looks meanwhile; `attached` is whether its computer answered.
    */
-  const [run, setRun] = useState<{ key: string; deviceId: string | undefined; attached: boolean; named?: string } | null>(null);
+  type RunRecord = { deviceId: string | undefined; attached: boolean; named?: string };
+  /** Every run going, by its chat ('' for a blank chat's first turn until it is named). */
+  const [runs, setRuns] = useState<Record<string, RunRecord>>({});
 
   const keyRef = useRef(key);
   keyRef.current = key;
@@ -55,7 +65,11 @@ export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversat
    * opening another chat while the first run starts carries nothing there.
    */
   const adoptFirstTurn = useCallback((conversationId: string, deviceId: string | undefined) => {
-    setRun((r) => (r && r.key === '' ? { ...r, key: conversationId } : r));
+    setRuns((m) => {
+      if (!m['']) return m;
+      const { '': first, ...rest } = m;
+      return { ...rest, [conversationId]: first };
+    });
     setChoices((c) => {
       const { '': _blank, ...rest } = c;
       if (rest[conversationId] !== undefined || !deviceId) return c[''] === undefined ? c : rest;
@@ -64,16 +78,26 @@ export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversat
   }, []);
 
   // A run starts: what it was sent with is what the composer shows now, the moment of the send.
+  const record = (k: string): void => {
+    setRuns((m) => ({ ...m, [k]: { deviceId: enabled ? choicesRef.current[k] : undefined, attached: false } }));
+  };
   const wasBusy = useRef(busy);
   useEffect(() => {
     const started = busy && !wasBusy.current;
     wasBusy.current = busy;
-    if (started) setRun({ key: keyRef.current, deviceId: enabled ? choicesRef.current[keyRef.current] : undefined, attached: false });
+    if (started && !concurrent) record(keyRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy, enabled]);
+  // Each start, by its chat, when the chat session reports them (several chats at once).
+  const startSeq = concurrent?.lastStart?.seq;
+  useEffect(() => {
+    if (concurrent?.lastStart) record(concurrent.lastStart.key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startSeq, enabled]);
 
   useEffect(() => {
     if (busy) return;
-    setRun(null);
+    setRuns({});
     // A run that is over is not waiting on anyone.
     setViews((v) => {
       let changed = false;
@@ -99,7 +123,13 @@ export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversat
       // Its own run's computer answered (a first turn's id may not be adopted yet).
       // A first turn's chat has no id in the page until the run ends: the id its workspace
       // events carry is remembered, so the blank chat shows its workspace while it runs.
-      if (parsed.event.type === 'attached') setRun((r) => (r && (r.key === k || r.key === '') ? { ...r, attached: true, ...(r.key === '' ? { named: k } : {}) } : r));
+      if (parsed.event.type === 'attached') {
+        setRuns((m) => {
+          if (m[k]) return { ...m, [k]: { ...m[k]!, attached: true } };
+          if (m['']) return { ...m, '': { ...m['']!, attached: true, named: k } };
+          return m;
+        });
+      }
       setViews((v) => {
         const next = applyWorkspaceEvent(v[k], parsed.event);
         return next === v[k] ? v : { ...v, [k]: next };
@@ -119,6 +149,7 @@ export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversat
     });
   }, []);
 
+  const run = runs[key];
   const askedDevice = run?.deviceId;
   const deviceName = askedDevice ? devices?.find((d) => d.id === askedDevice)?.name : undefined;
   return {
@@ -141,8 +172,8 @@ export function useWorkspaceRun(socket: Socket | null, relay: boolean, conversat
     adoptFirstTurn,
     /** This run asked for a workspace and its computer has not answered yet. */
     // A sandbox asks no one: it is this tab.
-    awaitingConsent: enabled && busy && !!run && run.deviceId !== undefined && !isSandboxChoice(run.deviceId) && !run.attached && run.key === key,
+    awaitingConsent: enabled && (concurrent ? concurrent.busyHere : busy) && !!run && run.deviceId !== undefined && !isSandboxChoice(run.deviceId) && !run.attached,
     awaitingDeviceName: deviceName ?? 'your computer',
-    view: enabled ? (views[key] ?? (key === '' && run?.key === '' && run.named ? views[run.named] : undefined)) : undefined,
+    view: enabled ? (views[key] ?? (key === '' && run?.named ? views[run.named] : undefined)) : undefined,
   };
 }

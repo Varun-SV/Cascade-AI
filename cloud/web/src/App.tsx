@@ -41,7 +41,7 @@ import {
 } from './lib/prefs.js';
 import { initTheme, applyTheme, applyDensity } from './lib/theme.js';
 import {
-  deleteConversation, fetchConfig, fetchMe, fetchSkills, getMessages, listConversations, logout, renameConversation,
+  deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, getMessages, listConversations, logout, renameConversation,
   type CloudConfig,
   fetchBrowserPrefs, type BrowserPrefs,
 } from './lib/api.js';
@@ -177,7 +177,14 @@ export default function App() {
       setFreshChat(conversationId);
     },
   );
-  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox());
+  // How many runs this account may have going at once (the plan's), read like the usage
+  // meter reads it, so a chat waits with a reason at the limit rather than being refused.
+  const [runLimit, setRunLimit] = useState<number | null>(null);
+  useEffect(() => {
+    if (!user) { setRunLimit(null); return; }
+    fetchUsage().then((u) => setRunLimit(u.maxConcurrentRuns), () => setRunLimit(null));
+  }, [user, chat.busy]);
+  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox(), { lastStart: chat.lastStart, busyHere: chat.busyHere });
   workspaceDeviceRef.current = workspace.environment;
   // The sandbox answers runs that ask for it, on this tab's socket (sandbox/bridge.ts).
   // One sandbox per chat: a run opens its chat's, or, for a first turn, one kept under the run
@@ -456,7 +463,8 @@ export default function App() {
             messages={chat.messages}
             // This chat's run only: a run left going in another chat is not this one's progress.
             busy={chat.busyHere}
-            elsewhereBusy={chat.busy && !chat.busyHere}
+            // Other chats may run alongside, up to the plan's limit: at the limit, this one waits.
+            elsewhereBusy={chat.busy && !chat.busyHere && (chat.startWaits || (runLimit !== null && chat.runCount >= runLimit))}
             error={chat.error}
             status={chat.status}
             hasProviders={providers.length > 0}

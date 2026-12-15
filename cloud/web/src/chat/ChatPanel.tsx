@@ -35,7 +35,7 @@ interface Props {
   messages: ChatMessage[];
   /** A run is going in the chat on screen. */
   busy: boolean;
-  /** A run of this window is going in another chat (see Composer). */
+  /** Other chats' runs are at the plan's limit (see Composer). */
   elsewhereBusy?: boolean;
   error: string | null;
   status: string | null;
