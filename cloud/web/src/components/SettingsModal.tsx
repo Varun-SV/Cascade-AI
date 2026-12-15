@@ -14,7 +14,7 @@ import {
   defaultWebSearch, setDefaultWebSearch,
   type ThemeMode, type Density, type TierParams, type TierParam, type ExtendedContextPref, type RoutingBias,
 } from '../lib/prefs.js';
-import type { CloudUser } from '../lib/types.js';
+import type { CloudUser, ProviderConfig } from '../lib/types.js';
 import Segmented from './Segmented.js';
 import BrowserSettings from './BrowserSettings.js';
 import EnvironmentsSettings from './EnvironmentsSettings.js';
@@ -115,13 +115,15 @@ interface Props {
   workspaceRelay?: boolean;
   /** The user changed where their runs get a browser. */
   onBrowserPrefsChange?: (prefs: BrowserPrefs) => void;
+  /** The provider keys in this browser, which Connected apps can save for apps. */
+  providers?: ProviderConfig[];
 }
 
 export default function SettingsModal({
   user, onClose, onOpenSkills, onOpenMemory, onOpenConnectors, onOpenKeyVault, onOpenUpgrade, onLogout,
   onLocalModelChange, onReduceMotionChange,
   theme, onThemeChange, density, onDensityChange, runDetail, onRunDetailChange, onChatsCleared,
-  browserRelay = false, workspaceRelay = false, onBrowserPrefsChange,
+  browserRelay = false, workspaceRelay = false, onBrowserPrefsChange, providers = [],
 }: Props) {
   const cap = detectLocalModelCapability();
   const [localOn, setLocalOn] = useState(localModelEnabled());
@@ -428,7 +430,7 @@ export default function SettingsModal({
 
         {tab === 'browser' && <BrowserSettings {...(onBrowserPrefsChange ? { onChange: onBrowserPrefsChange } : {})} onOpenEnvironments={() => setTab('environments')} />}
 
-        {tab === 'apps' && <ConnectedAppsSettings />}
+        {tab === 'apps' && <ConnectedAppsSettings providers={providers} />}
 
         {tab === 'privacy' && (
           <>

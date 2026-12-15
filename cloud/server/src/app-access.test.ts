@@ -21,10 +21,19 @@ describe('app access keys', () => {
   let server: http.Server;
   let base: string;
 
+  let extraEnv: Partial<CloudEnv> = {};
   const env = (): CloudEnv => ({
     PORT: 0, SESSION_SECRET: SECRET, DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
     OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', CLOUD_DEV_BYPASS: false, MAX_COST_PER_RUN_USD: 1, RAZORPAY_PRICE_LABEL: 'n/a',
+    ...extraEnv,
   } as CloudEnv);
+  const restart = async (over: Partial<CloudEnv>) => {
+    await new Promise<void>((r) => server.close(() => r()));
+    extraEnv = over;
+    server = http.createServer(createApp(env(), store));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
 
   const user = (name: string) => {
     const u = store.upsertUser({ provider: 'dev', providerId: name, email: null, name, avatar: null });
@@ -55,6 +64,7 @@ describe('app access keys', () => {
   });
 
   afterEach(async () => {
+    extraEnv = {};
     await new Promise<void>((r) => server.close(() => r()));
     store.close();
     await fs.rm(dir, { recursive: true, force: true });
@@ -141,5 +151,55 @@ describe('app access keys', () => {
     expect(await lastUsed()).toBeNull();
     await call('/v1/models', { bearer: body.key! });
     expect(await lastUsed()).toEqual(expect.any(Number));
+  });
+
+  describe('provider keys for apps', () => {
+    const saved = (cookie: string) => call('/api/apps', { cookie }).then((r) => r.json()) as Promise<{ providerKeys: { enabled: boolean; saved: unknown } }>;
+
+    it('is off unless the server has its own secret for them', async () => {
+      const alice = user('alice');
+      expect((await saved(alice.cookie)).providerKeys).toEqual({ enabled: false, saved: null, updatedAt: null });
+      const res = await call('/api/apps/provider-keys', { method: 'PUT', cookie: alice.cookie, body: { providers: [{ type: 'openai', apiKey: 'sk-test-12345678' }] } });
+      expect(res.status).toBe(409);
+    });
+
+    it('keeps them encrypted, and shows only each provider and its last four characters', async () => {
+      await restart({ APP_PROVIDER_KEYS_SECRET: 'k'.repeat(32) });
+      const alice = user('alice');
+      const res = await call('/api/apps/provider-keys', {
+        method: 'PUT', cookie: alice.cookie,
+        body: { providers: [{ type: 'openai', apiKey: 'sk-test-abcdefgh1234' }, { type: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'gsk_zzzzzzzz9876' }] },
+      });
+      expect(res.status).toBe(200);
+      const text = JSON.stringify(await res.json()) + JSON.stringify(await saved(alice.cookie));
+      expect(text).not.toContain('sk-test-abcdefgh1234');
+      expect(text).not.toContain('gsk_zzzzzzzz9876');
+      expect((await saved(alice.cookie)).providerKeys.saved).toEqual([
+        { type: 'openai', label: null, hint: '1234', host: null },
+        { type: 'openai-compatible', label: null, hint: '9876', host: 'api.groq.com' },
+      ]);
+      const row = store.getAppProviderKeys(alice.id)!;
+      expect(row.blob).not.toContain('sk-test-abcdefgh1234');
+      expect(row.summary).not.toContain('sk-test-abcdefgh1234');
+    });
+
+    it('refuses keys a run would refuse, and can be removed', async () => {
+      await restart({ APP_PROVIDER_KEYS_SECRET: 'k'.repeat(32) });
+      const alice = user('alice');
+      expect((await call('/api/apps/provider-keys', { method: 'PUT', cookie: alice.cookie, body: { providers: [] } })).status).toBe(400);
+      expect((await call('/api/apps/provider-keys', { method: 'PUT', cookie: alice.cookie, body: { providers: [{ type: 'nope' }] } })).status).toBe(400);
+      await call('/api/apps/provider-keys', { method: 'PUT', cookie: alice.cookie, body: { providers: [{ type: 'openai', apiKey: 'sk-test-12345678' }] } });
+      expect((await call('/api/apps/provider-keys', { method: 'DELETE', cookie: alice.cookie })).status).toBe(200);
+      expect((await saved(alice.cookie)).providerKeys.saved).toBeNull();
+      expect(store.getAppProviderKeys(alice.id)).toBeNull();
+    });
+
+    it('can\'t be saved or read with an app key', async () => {
+      await restart({ APP_PROVIDER_KEYS_SECRET: 'k'.repeat(32) });
+      const alice = user('alice');
+      const { body } = await makeKey(alice.cookie);
+      expect((await call('/api/apps/provider-keys', { method: 'PUT', bearer: body.key!, body: { providers: [{ type: 'openai', apiKey: 'sk-test-12345678' }] } })).status).toBe(401);
+      expect((await call('/api/apps/provider-keys', { method: 'DELETE', bearer: body.key! })).status).toBe(401);
+    });
   });
 });

@@ -562,7 +562,7 @@ print(reply.cascade)   # which tier and model served it, its cost, and the all-T
 | `cascade-quality` | Full orchestration, biased to quality |
 
 - Any other model name returns `404 model_not_found`. Unsupported parameters (`n > 1`, `logprobs`, `tools`, `response_format` and others) are **rejected**, not silently ignored. `temperature` and `max_tokens` are honoured.
-- **Provider keys:** on a **single-account** instance (a self-host) the endpoint uses the provider keys in your `.env`. Once a second account exists this stops, so the operator's key never pays for others. Any instance can take keys per request with `extra_body={"providers": [...]}`.
+- **Provider keys:** keys sent with the request (`extra_body={"providers": [...]}`) come first; then, for a call made with an API key, the provider keys the user saved for apps in Settings → Connected apps (when the server sets `APP_PROVIDER_KEYS_SECRET`); then, on a **single-account** instance (a self-host), the provider keys in your `.env`. Once a second account exists that last one stops, so the operator's key never pays for others.
 - `/v1` is for server-side clients: browser-side SDKs are deliberately not served. Tools, function calling and image inputs are not part of v1.
 
 Setting up AnythingLLM, Open WebUI, LibreChat or an SDK? See [Use Cascade from other apps](https://cascadeai.in/docs/other-apps).
@@ -761,6 +761,7 @@ docker compose up                    # → http://localhost:8787
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `AZURE_OPENAI_*`, `OPENAI_COMPATIBLE_*`, `OLLAMA_BASE_URL` | Operator keys for the OpenAI-compatible API on a single-account instance |
 | `RAZORPAY_*` | Optional billing; disabled until set |
 | `PRO_MAX_CONCURRENT_RUNS` | How many runs a Pro account may have going at once (default 3; a whole number from 1 to 20). Raise it as you watch the server's memory |
+| `APP_PROVIDER_KEYS_SECRET` | Lets users save provider keys for outside apps' `/v1` runs (Settings → Connected apps), encrypted with a key derived from this. At least 32 random characters, different from `SESSION_SECRET`. Changing it makes saved keys unreadable (users save again). Unset: off |
 | `COMPLIMENTARY_PRO` | Gives accounts Pro without a subscription: `github:<GitHub user id>`, `google:<Google account id>` or Cascade user ids, separated by commas. The billed plan is left alone, so removing an entry ends it at once |
 | `CASCADE_DEPLOYMENT_MODE` | `self-hosted` (default) or `hosted` |
 

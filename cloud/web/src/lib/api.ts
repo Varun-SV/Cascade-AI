@@ -1,4 +1,4 @@
-import type { CloudConversation, CloudMessage, CloudUser, Memory, MemoryBuildChat, MemoryDurability, MemoryEvidence, Skill } from './types.js';
+import type { CloudConversation, CloudMessage, CloudUser, Memory, MemoryBuildChat, MemoryDurability, MemoryEvidence, ProviderConfig, Skill } from './types.js';
 
 export interface CloudConfig {
   /**
@@ -749,9 +749,37 @@ export interface AppGrant {
   lastUsedAt: number | null;
 }
 
-export async function fetchAppGrants(): Promise<AppGrant[]> {
-  const body = await json<{ grants?: AppGrant[] }>(fetch('/api/apps', { credentials: 'include' }));
-  return body.grants ?? [];
+/** What the list shows of a provider saved for apps: never the key, only its last four characters. */
+export interface SavedProviderSummary {
+  type: ProviderConfig['type'];
+  label: string | null;
+  hint: string | null;
+  host: string | null;
+}
+
+/** Provider keys saved for apps' runs. `enabled` is false when the server doesn't keep them. */
+export interface AppProviderKeys {
+  enabled: boolean;
+  saved: SavedProviderSummary[] | null;
+  updatedAt: number | null;
+}
+
+export async function fetchConnectedApps(): Promise<{ grants: AppGrant[]; providerKeys: AppProviderKeys }> {
+  const body = await json<{ grants?: AppGrant[]; providerKeys?: AppProviderKeys }>(fetch('/api/apps', { credentials: 'include' }));
+  return { grants: body.grants ?? [], providerKeys: body.providerKeys ?? { enabled: false, saved: null, updatedAt: null } };
+}
+
+/** Saves (replaces) the provider keys apps' runs use. */
+export async function saveAppProviderKeys(providers: ProviderConfig[]): Promise<AppProviderKeys> {
+  const body = await json<{ providerKeys: AppProviderKeys }>(fetch('/api/apps/provider-keys', {
+    method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ providers }),
+  }));
+  return body.providerKeys;
+}
+
+export async function removeAppProviderKeys(): Promise<AppProviderKeys> {
+  const body = await json<{ providerKeys: AppProviderKeys }>(fetch('/api/apps/provider-keys', { method: 'DELETE', credentials: 'include' }));
+  return body.providerKeys;
 }
 
 /** Makes a key. The response is the only time the key itself is shown. */

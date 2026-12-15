@@ -222,12 +222,13 @@ print(reply.cascade)   # the tier and model that served it, its cost, and the al
       h2('What a reply carries'),
       p('The usual fields, plus a `cascade` object with `conversation_id`, `tier`, `model`, `cost_usd`, `saved_usd`, `saved_pct` and `cancelled`. On a stream, the same object rides the final chunk. Token usage on a stream is sent only if you ask for it with `stream_options: {"include_usage": true}`.'),
       h2('Provider keys'),
-      p('Keys reach the run in one of two ways:'),
+      p('Keys reach the run in one of three ways, first found wins:'),
       ul(
         '**On the request.** Any instance accepts a `providers` array in the body (with the OpenAI Python SDK, `extra_body={"providers": [...]}`). It is checked by the same schema the web app uses.',
+        '**Saved for apps.** For a call made with an API key, the provider keys its owner saved in **Settings → Connected apps**. They are stored encrypted and offered only where the server sets `APP_PROVIDER_KEYS_SECRET`.',
         '**From the server\'s environment.** Only on an instance with a single account, such as one you host for yourself, the server may use the provider keys in its own `.env`. The moment a second account exists this stops on its own, so the operator\'s key never pays for someone else\'s runs.',
       ),
-      p('With neither, the call fails with `400 no_provider_keys`.'),
+      p('With none of these, the call fails with `400 no_provider_keys`.'),
       h2('What it does not do'),
       ul(
         'No tool or function calling: `tools`, `functions`, `tool_choice` and `tool` messages are rejected, because Cascade\'s tools run on the server.',

@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from './app.js';
 import { CloudStore } from './db.js';
-import { createNativeAccessToken } from './auth/session.js';
+import { SESSION_COOKIE_NAME, createNativeAccessToken, createSessionToken } from './auth/session.js';
 import { newAppKey } from './app-access.js';
 import type { CloudEnv } from './env.js';
 import {
@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   held: new Map<string, number>(),
   /** Make the next run fail as it sets up, before its own cleanup is in place. */
   failSetup: false,
+  /** The provider list each run was built with. */
+  providers: [] as Array<Array<{ type: string; apiKey?: string }>>,
   /** The prompt each run was given, and the MCP servers its config attached. */
   prompts: [] as string[],
   mcp: [] as unknown[],
@@ -101,7 +103,8 @@ vi.mock('#cascade-ai', async (importOriginal) => {
         release();
       };
     },
-    createCascade: (config: { tools?: { mcpServers?: unknown[] } }) => {
+    createCascade: (config: { providers?: Array<{ type: string; apiKey?: string }>; tools?: { mcpServers?: unknown[] } }) => {
+      h.providers.push(config?.providers ?? []);
       h.mcp.push(config?.tools?.mcpServers ?? []);
       if (h.failSetup) {
         h.failSetup = false;
@@ -423,6 +426,7 @@ describe('/v1 routes', () => {
 
   beforeEach(async () => {
     h.made.length = 0;
+    h.providers.length = 0;
     h.prompts.length = 0;
     h.mcp.length = 0;
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-oai-routes-'));
@@ -662,6 +666,68 @@ describe('/v1 routes', () => {
     expect(body.error.message).toContain('2 accounts');
     expect(body.error.message).toContain('extra_body');
     expect(h.made).toHaveLength(0);
+  });
+
+  describe('provider keys saved for apps', () => {
+    const SAVED_SECRET = 'k'.repeat(32);
+    let appKey: string;
+    let cookie: string;
+
+    /** A shared server (two accounts, so no env keys) that keeps provider keys for apps. */
+    const shared = async (over: Partial<CloudEnv> = {}) => {
+      await new Promise<void>((r) => server.close(() => r()));
+      store.upsertUser({ provider: 'dev', providerId: 'second', email: null, name: null, avatar: null });
+      await start(makeEnv({ APP_PROVIDER_KEYS_SECRET: SAVED_SECRET, ...over }));
+      const made = newAppKey();
+      store.createAppKey(userId, { name: 'Open WebUI', keyHash: made.hash, hint: made.hint }, 25, Date.now());
+      appKey = made.key;
+      cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({ userId }, 'x'.repeat(20))}`;
+    };
+    const save = (providers: unknown) => fetch(`${baseUrl}/api/apps/provider-keys`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ providers }),
+    });
+    const ask = (bearer: string, extra: Record<string, unknown> = {}) => post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], ...extra }, { Authorization: `Bearer ${bearer}` });
+
+    it('runs an app key\'s call on the keys its user saved, and names where to save them when there are none', async () => {
+      await shared();
+      const none = await ask(appKey);
+      expect(none.status).toBe(400);
+      expect((await none.json()).error.message).toContain('Settings → Connected apps');
+
+      expect((await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }])).status).toBe(200);
+      const res = await ask(appKey);
+      expect(res.status).toBe(200);
+      expect(h.providers.at(-1)).toEqual([expect.objectContaining({ type: 'openai', apiKey: 'sk-saved-for-apps-1234' })]);
+    });
+
+    it('lets keys sent with the request win over saved ones', async () => {
+      await shared();
+      await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
+      expect((await ask(appKey, { providers: [{ type: 'anthropic', apiKey: 'sk-ant-sent-with-call' }] })).status).toBe(200);
+      expect(h.providers.at(-1)).toEqual([expect.objectContaining({ type: 'anthropic', apiKey: 'sk-ant-sent-with-call' })]);
+    });
+
+    it('never lends saved keys to a signed-in token\'s call', async () => {
+      await shared();
+      await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
+      const res = await ask(token);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('no_provider_keys');
+      expect(h.made).toHaveLength(0);
+    });
+
+    it('stops using them once removed, or when the secret they were saved under changes', async () => {
+      await shared();
+      await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
+      await fetch(`${baseUrl}/api/apps/provider-keys`, { method: 'DELETE', headers: { Cookie: cookie } });
+      expect((await ask(appKey)).status).toBe(400);
+
+      await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
+      await new Promise<void>((r) => server.close(() => r()));
+      await start(makeEnv({ APP_PROVIDER_KEYS_SECRET: 'z'.repeat(32) }));
+      expect((await ask(appKey)).status).toBe(400);
+      expect(h.made).toHaveLength(0);
+    });
   });
 
   it("keeps an app key's run away from the account's memories and connectors", async () => {

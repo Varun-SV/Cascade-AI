@@ -552,6 +552,7 @@ export default function App() {
         {showSettings && (
           <SettingsModal
             user={user}
+            providers={providers}
             browserRelay={config?.browserRelay === true}
             workspaceRelay={config?.workspaceRelay === true}
             onBrowserPrefsChange={setBrowserPrefs}

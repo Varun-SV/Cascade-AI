@@ -150,6 +150,14 @@ const EnvSchema = z.object({
   // `github:<numeric GitHub user id>`, `google:<Google account id>`, or Cascade user ids.
   // The stored (billed) plan is left as it is, so removing an entry ends it at once.
   COMPLIMENTARY_PRO: z.string().optional(),
+  // Turns on "provider keys for apps" (Settings → Connected apps): a user may
+  // save provider keys for outside apps' /v1 runs, encrypted with a key derived
+  // from this. At least 32 characters, and kept apart from SESSION_SECRET so a
+  // leaked session secret alone can't read them. Unset: the feature is off.
+  APP_PROVIDER_KEYS_SECRET: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(32, 'APP_PROVIDER_KEYS_SECRET must be at least 32 characters').optional(),
+  ),
   // How many runs a Pro account may have going at once (default 3). A whole number, 1 to 20.
   PRO_MAX_CONCURRENT_RUNS: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),

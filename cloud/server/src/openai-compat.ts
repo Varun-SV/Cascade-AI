@@ -32,7 +32,7 @@ import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
 import { bearerToken } from './auth/session.js';
-import { authenticateV1, type V1Caller } from './app-access.js';
+import { authenticateV1, providerKeysEnabled, savedProvidersFor, type V1Caller } from './app-access.js';
 import {
   formatZodError, parseChatRunPayload, runChatTurn, type ChatRunPayload, type ChatRunResult, type RunSocket,
 } from './runs.js';
@@ -621,14 +621,20 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     // below) is the real bound, and it already answers an OpenAI-shaped 413;
     // the run's token/cost ceilings bound what a long prompt spends.
 
-    // Provider credentials: the request's own (extra_body) if it carried them,
-    // otherwise the operator's env keys when this is a single-account instance.
+    // Provider credentials, first found: the request's own (extra_body); the
+    // keys the user saved for apps, when an app key is calling; the operator's
+    // env keys when this is a single-account instance.
     const policy = providerPolicy(env, store);
-    const providers = request.providers ?? (policy.mode === 'env' ? policy.providers : undefined);
+    const providers = request.providers
+      ?? savedProvidersFor(caller, env, store)
+      ?? (policy.mode === 'env' ? policy.providers : undefined);
     if (!providers) {
+      const save = caller.via === 'key' && providerKeysEnabled(env)
+        ? 'Save your provider keys for apps in Settings → Connected apps, or pass'
+        : 'Pass';
       res.status(400).json(openAiError(
         `No provider credentials are available for this run — ${(policy as { reason: string }).reason}. `
-          + "Pass your own keys as a `providers` array in the request body (the OpenAI SDK's `extra_body`).",
+          + `${save} your own keys as a \`providers\` array in the request body (the OpenAI SDK's \`extra_body\`).`,
         'invalid_request_error', 'providers', 'no_provider_keys',
       ));
       return;
