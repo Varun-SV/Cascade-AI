@@ -81,4 +81,22 @@ describe('Sign in with Cascade consent page', () => {
     expect(fetchOAuthRequest).toHaveBeenCalledTimes(1);
     window.history.replaceState(null, '', '/');
   });
+
+  it('follows only http(s) addresses from the server, whatever it sends', async () => {
+    vi.mocked(fetchMe).mockResolvedValue(ME as never);
+    vi.mocked(fetchOAuthRequest).mockRejectedValueOnce(new OAuthRequestError('bad', 'javascript:alert(1)'));
+    const go = vi.fn();
+    render(<OAuthConsent search={SEARCH} go={go} />);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    cleanup();
+
+    vi.mocked(fetchOAuthRequest).mockResolvedValue({ client: { name: 'X' }, host: 'x.example', redirectUri: 'https://x.example/cb' });
+    vi.mocked(decideOAuthRequest).mockResolvedValue({ redirect: 'data:text/html,<script>alert(1)</script>' });
+    const go2 = vi.fn();
+    render(<OAuthConsent search={SEARCH} go={go2} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(go2).not.toHaveBeenCalled();
+  });
 });

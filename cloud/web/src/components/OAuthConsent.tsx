@@ -23,6 +23,21 @@ type Phase =
 /** Leaves the page. Module-level so the default is the same function every render: the load effect depends on it. */
 const leave = (url: string): void => window.location.assign(url);
 
+/**
+ * An address from the server to send the user back to the app, if it is one a
+ * browser should follow: http(s) only. The server only ever answers with an
+ * address the app registered (https or loopback http), but the page doesn't
+ * rely on that: a `javascript:` or `data:` address would run in this page.
+ */
+export function appAddress(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function OAuthConsent({
   search = window.location.search,
   go = leave,
@@ -48,7 +63,8 @@ export default function OAuthConsent({
         if (live) setPhase({ kind: 'ask', user, info });
       } catch (e) {
         if (!live) return;
-        if (e instanceof OAuthRequestError && e.redirect) { go(e.redirect); return; }
+        const back = e instanceof OAuthRequestError && e.redirect ? appAddress(e.redirect) : null;
+        if (back) { go(back); return; }
         setPhase({ kind: 'error', message: e instanceof Error ? e.message : 'This sign-in request is not valid.' });
       }
     })();
@@ -59,9 +75,12 @@ export default function OAuthConsent({
     setPhase({ kind: 'sending' });
     try {
       const { redirect } = await decideOAuthRequest(Object.fromEntries(new URLSearchParams(search)), decision);
-      go(redirect);
+      const back = appAddress(redirect);
+      if (!back) { setPhase({ kind: 'error', message: "The app's address can't be opened." }); return; }
+      go(back);
     } catch (e) {
-      if (e instanceof OAuthRequestError && e.redirect) { go(e.redirect); return; }
+      const back = e instanceof OAuthRequestError && e.redirect ? appAddress(e.redirect) : null;
+      if (back) { go(back); return; }
       setPhase({ kind: 'error', message: e instanceof Error ? e.message : 'Could not finish signing in.' });
     }
   }
