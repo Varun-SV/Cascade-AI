@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserAllowanceView } from './browserAllowance.js';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, KeyRound, Layers, ChevronDown, Search, BookOpen, Calendar, Globe, GitBranch } from 'lucide-react';
+import { AlertTriangle, KeyRound, Layers, ChevronDown, Search, BookOpen, Calendar, Globe, GitBranch, MonitorPlay } from 'lucide-react';
 import CascadeMark from '../components/CascadeMark.js';
 import { flyDrop } from './motion.js';
 import Message from './Message.js';
@@ -90,6 +90,8 @@ interface Props {
   knowledgeNotice: string | null;
   /** This run was refused the browser: every session was in use, or today's were spent. */
   browserRefusedNotice?: string | null;
+  /** Which of the user's devices this run's browser is on, or why it has none. Shown while it works. */
+  browserDeviceNotice?: { text: string; warn: boolean } | null;
   /** Today's browser sessions against the plan's allowance, when the server reports it. */
   browserAllowance?: BrowserAllowanceView;
   activity: ActivityNode[];
@@ -137,7 +139,7 @@ export default function ChatPanel({
   clarifications, onAnswerClarification,
   browserMode, onBrowserModeChange, browserAvailable, browserOwnOnly, runDetail, userName, contextTokens = 0, contextWindow = 0,
   onAddKey, onManageSkills, onManageConnectors, whyRequest, onOpenSpend, approval,
-  compactionNotice, providerNotice, knowledgeNotice, browserRefusedNotice, browserAllowance, activity, browserLiveView, browserActive,
+  compactionNotice, providerNotice, knowledgeNotice, browserRefusedNotice, browserDeviceNotice, browserAllowance, activity, browserLiveView, browserActive,
   browserFrame, browserTaskId, browserStreaming, browserHuman, browserCapturing, browserConfirmed, browserNotice,
   onStopBrowser, onTakeOverBrowser, onHandBackBrowser, onBrowserInput, onBrowserCapture,
   browserDevice, browserSteps, onFocusBrowser,
@@ -302,6 +304,14 @@ export default function ChatPanel({
                 )}
                 {providerNotice && (
                   <div className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{providerNotice}</span></div>
+                )}
+                {busy && browserDeviceNotice && (
+                  <div role="status" className={note}>
+                    {browserDeviceNotice.warn
+                      ? <AlertTriangle size={14} className="shrink-0 text-warning-500" />
+                      : <MonitorPlay size={14} className="shrink-0 text-ink-500" />}
+                    <span>{browserDeviceNotice.text}</span>
+                  </div>
                 )}
                 {browserRefusedNotice && (
                   <div role="status" className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{browserRefusedNotice}</span></div>

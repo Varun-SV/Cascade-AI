@@ -709,6 +709,8 @@ export function renameRelayDevice(id: string, name: string, family: RelayFamily 
 export type BrowserSource = 'device' | 'endpoint' | 'desktop';
 export interface BrowserPrefs {
   source: BrowserSource;
+  /** The paired device browser runs use, or null for whichever was online most recently. */
+  deviceId: string | null;
   /** Their own CDP endpoint, as its host only: the address itself is never sent back. */
   endpoint: { host: string } | null;
   /** What this server offers. */
@@ -718,6 +720,13 @@ export interface BrowserPrefs {
 
 export function fetchBrowserPrefs(): Promise<BrowserPrefs> {
   return json(fetch('/api/browser/prefs', { credentials: 'include' }));
+}
+
+/** Which paired device browser runs use; null for whichever was online most recently. */
+export function setBrowserDevice(deviceId: string | null): Promise<BrowserPrefs> {
+  return json(fetch('/api/browser/prefs', {
+    method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId }),
+  }));
 }
 
 export function setBrowserSource(source: BrowserSource): Promise<BrowserPrefs> {

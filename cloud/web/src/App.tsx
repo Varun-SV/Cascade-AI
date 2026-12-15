@@ -577,6 +577,7 @@ export default function App() {
             providerNotice={chat.providerNotice}
             knowledgeNotice={chat.knowledgeNotice}
             browserRefusedNotice={chat.browserRefusedNotice}
+            browserDeviceNotice={chat.browserDeviceNotice}
             browserAllowance={browserAllowance}
             activity={chat.activity}
           />

@@ -187,6 +187,12 @@ describe('which device serves a run', () => {
     expect((await relayForRun(relay(['old', 'new']), store, 'user-a', 'offline'))?.device.id).toBe('new');
     expect((await relayForRun(relay(['old', 'new']), store, 'user-a', 'someone-elses'))?.device.id).toBe('new');
   });
+
+  it('the device chosen in Settings, only: offline, the run has no browser rather than another device', async () => {
+    expect((await relayForRun(relay(['old', 'new']), store, 'user-a', 'old', true))?.device.id).toBe('old');
+    expect(await relayForRun(relay(['old', 'new']), store, 'user-a', 'offline', true)).toBeNull();
+    expect(await relayForRun(relay(['old', 'new']), store, 'user-a', 'someone-elses', true)).toBeNull();
+  });
 });
 
 describe("the run's config, with the user's own browser", () => {

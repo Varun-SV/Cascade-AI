@@ -256,6 +256,8 @@ export interface LiveRun {
    * after all, the same moment the client drops its notice.
    */
   browserRefusals?: Map<string, { event: string; payload: Record<string, unknown>; seq: number }>;
+  /** Which of the user's devices this run's browser is on, or why it has none, as last said. */
+  browserDevice?: unknown;
   /** Outstanding approval requests, by request id, in the order they arrived. */
   approvals?: Map<string, Record<string, unknown>>;
   /**
@@ -376,6 +378,10 @@ export function rememberForReplay(run: LiveRun, event: string, payload: unknown)
   const p = (payload ?? {}) as Record<string, unknown>;
   if (event === 'workspace:attached') {
     run.workspaceAttached = payload;
+    return;
+  }
+  if (event === 'browser:device') {
+    run.browserDevice = payload;
     return;
   }
   if (event.startsWith('workspace:')) {
@@ -607,6 +613,7 @@ export function replayAdopted(runs: readonly LiveRun[], socket: Pick<Socket, 'em
 }
 
 function replayRunState(run: LiveRun, socket: Pick<Socket, 'emit'>): void {
+  if (run.browserDevice) socket.emit('browser:device', run.browserDevice);
   if (run.liveView) socket.emit('browser:live-view', run.liveView);
   // AFTER the live view, and that ordering is load-bearing rather than tidy:
   // the client files control state against the browser entry for the run, and

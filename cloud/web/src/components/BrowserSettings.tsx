@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import Segmented from './Segmented.js';
 import {
-  fetchBrowserPrefs, removeBrowserEndpoint, saveBrowserEndpoint, setBrowserSource,
-  type BrowserPrefs, type BrowserSource,
+  fetchBrowserPrefs, fetchRelayDevices, removeBrowserEndpoint, saveBrowserEndpoint, setBrowserDevice, setBrowserSource,
+  type BrowserPrefs, type BrowserSource, type RelayDevice,
 } from '../lib/api.js';
 
 const LABEL: Record<BrowserSource, string> = { device: 'My devices', endpoint: 'My CDP endpoint', desktop: 'Run on my desktop' };
+const KIND: Record<RelayDevice['kind'], string> = { extension: 'Chrome extension', cli: 'Cascade CLI', desktop: 'desktop app' };
 
 /**
  * Settings → Browser: where runs that use the Browser switch get one. The user's own
@@ -24,6 +25,14 @@ export default function BrowserSettings({ onChange, onOpenEnvironments }: { onCh
     fetchBrowserPrefs().then(apply, (e: unknown) => setError(e instanceof Error ? e.message : 'Could not load your browser settings.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The paired devices, to choose which one browser runs use. Only where the relay is on.
+  const [devices, setDevices] = useState<RelayDevice[] | null>(null);
+  const relayOn = prefs?.source === 'device' && prefs.offers.device;
+  useEffect(() => {
+    if (!relayOn) return;
+    fetchRelayDevices().then(setDevices, () => setDevices([]));
+  }, [relayOn]);
 
   if (!prefs) {
     return error ? <p role="alert" className="text-[12.5px] text-red-400">{error}</p> : <p className="text-[12.5px] text-ink-500">Loading…</p>;
@@ -99,6 +108,35 @@ export default function BrowserSettings({ onChange, onOpenEnvironments }: { onCh
             Runs that use the Browser switch open a window in one of your own browsers, on sites you allow each time.
             Nothing runs without your yes on that device.
           </p>
+          <section aria-labelledby="browser-device-heading" className="space-y-1.5">
+            <h3 id="browser-device-heading" className="text-[13px] font-semibold text-ink-100">Browser runs use</h3>
+            <div role="radiogroup" aria-labelledby="browser-device-heading" className="space-y-1">
+              {[{ id: null as string | null, label: 'Whichever device was online most recently', sub: null as string | null, online: null as boolean | null },
+                ...(devices ?? []).map((d) => ({ id: d.id as string | null, label: d.name, sub: KIND[d.kind] ?? d.kind, online: d.online as boolean | null }))].map((o) => {
+                const checked = (prefs.deviceId ?? null) === o.id;
+                const aria = o.sub ? `${o.label}, ${o.sub}, ${o.online ? 'online' : 'offline'}` : o.label;
+                return (
+                  <button
+                    key={o.id ?? 'most-recent'} type="button" role="radio" aria-checked={checked} aria-label={aria}
+                    onClick={() => { if (!checked) setBrowserDevice(o.id).then(apply, (e: unknown) => setError(e instanceof Error ? e.message : 'Could not change it.')); }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] ${checked ? 'bg-sunk text-ink-50' : 'text-ink-300 hover:text-ink-50'}`}
+                  >
+                    <span aria-hidden className={`h-3 w-3 shrink-0 rounded-full border ${checked ? 'border-accent-500 bg-accent-500' : 'border-ink-500'}`} />
+                    <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                    {o.sub && (
+                      <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-500">
+                        <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${o.online ? 'bg-emerald-500' : 'bg-ink-500'}`} />
+                        {o.sub}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[12px] leading-snug text-ink-500">
+              A device chosen here is the only one asked: when it is offline, a run goes on without a browser and says so.
+            </p>
+          </section>
           <p className="text-[12.5px] leading-snug text-ink-300">
             Your paired devices, and how to add one, are in{' '}
             {onOpenEnvironments

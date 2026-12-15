@@ -1623,11 +1623,14 @@ export async function relayForRun(
   store: Pick<CloudStore, 'listRelayDevices'>,
   userId: string,
   wanted?: string,
+  /** Only `wanted`, never another device: the user chose it in Settings → Browser. */
+  strict = false,
 ): Promise<RelayForRun | null> {
   const online = store.listRelayDevices(userId)
     .filter((d) => relay.hub.deviceOnline(userId, d.id))
     .sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
-  const device = (wanted ? online.find((d) => d.id === wanted) : undefined) ?? online[0];
+  const chosen = wanted ? online.find((d) => d.id === wanted) : undefined;
+  const device = strict && wanted ? chosen : chosen ?? online[0];
   if (!device) return null;
   // The loopback endpoint the run's client connects to has to be listening first.
   await relay.ready;
@@ -2186,8 +2189,15 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // checked again against today's rules: an operator may have stopped allowing
   // private endpoints since it was saved.
   const userEndpoint = payload.browserMode && interactive ? endpointForRun(env, store.getBrowserPrefs(userId)) : null;
-  const ownBrowser = !userEndpoint && payload.browserMode && interactive && deps.browserRelay
-    ? await relayForRun(deps.browserRelay, store, userId, payload.browserDeviceId)
+  // The device: one the request names, else the one chosen in Settings → Browser (that one
+  // only, never another), else whichever was online most recently.
+  const usesRelay = Boolean(!userEndpoint && payload.browserMode && interactive && deps.browserRelay);
+  const pairedDevices = usesRelay ? store.listRelayDevices(userId) : [];
+  // A choice of a device since removed is no choice, as Settings shows it.
+  const storedChoice = usesRelay && !payload.browserDeviceId ? store.getBrowserPrefs(userId).deviceId : null;
+  const chosenDeviceId = storedChoice && pairedDevices.some((d) => d.id === storedChoice) ? storedChoice : null;
+  const ownBrowser = usesRelay
+    ? await relayForRun(deps.browserRelay!, store, userId, payload.browserDeviceId ?? chosenDeviceId ?? undefined, Boolean(chosenDeviceId))
     : null;
   const config = buildCloudConfig(payload.providers as ProviderConfig[], costCap, {
     routingMode: payload.routingMode,
@@ -2206,6 +2216,22 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     disabledTools: payload.fastAnswer ? [] : store.listDisabledMcpTools(userId),
     ...(userEndpoint ? endpointBrowserControls(env) : ownBrowser ? relayBrowserControls(env) : remoteBrowserControls(env)),
   });
+  // Say which device this run's browser is on, or why it has none (or uses this server's own
+  // browser instead), so a request going to a forgotten device (a `cascade relay serve` left
+  // running) is visible, not silent.
+  if (usesRelay) {
+    const named = (id: string | null | undefined) => (id ? pairedDevices.find((d) => d.id === id) : undefined);
+    socket.emit('browser:device', {
+      conversationId: conversation.id, runId: payload.runId,
+      ...(ownBrowser
+        ? { device: { name: ownBrowser.device.name, kind: named(ownBrowser.device.id)?.kind ?? 'desktop' } }
+        : {
+          device: null,
+          ...(named(chosenDeviceId) ? { chosen: { name: named(chosenDeviceId)!.name } } : {}),
+          ...(config.tools?.remoteBrowser ? { hosted: true } : {}),
+        }),
+    });
+  }
   // The run's state stays with the tenant's data, beside its scratch folder —
   // not in it, where the run's tools could read it: a hosted server never
   // writes the machine-global ~/.cascade-ai, where a project's state
