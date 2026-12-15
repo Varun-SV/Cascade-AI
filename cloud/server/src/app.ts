@@ -1496,8 +1496,11 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   const browserLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: true, legacyHeaders: false });
   const browserPrefsView = (userId: string) => {
     const p = store.getBrowserPrefs(userId);
+    // A chosen device that has since been removed reads as no choice: the most recent online.
+    const deviceId = p.deviceId && store.listRelayDevices(userId).some((d) => d.id === p.deviceId) ? p.deviceId : null;
     return {
       source: p.source,
+      deviceId,
       endpoint: p.endpointHost ? { host: p.endpointHost } : null,
       // What this server offers: the relay for devices, endpoints if turned on. Handing
       // a chat to the desktop app needs nothing from the server.
@@ -1509,11 +1512,21 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     res.json(browserPrefsView(req.session!.userId));
   });
   app.put('/api/browser/prefs', browserLimiter, sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
-    const source = (req.body as { source?: unknown } | undefined)?.source;
-    if (source !== 'device' && source !== 'endpoint' && source !== 'desktop') { res.status(400).json({ error: 'source must be device, endpoint or desktop' }); return; }
+    const body = (req.body ?? {}) as { source?: unknown; deviceId?: unknown };
+    const userId = req.session!.userId;
+    // Either or both: where runs get a browser, and which paired device (null: the most recent).
+    if (body.source === undefined && body.deviceId === undefined) { res.status(400).json({ error: 'Send source, deviceId, or both.' }); return; }
+    const source = body.source;
+    if (source !== undefined && source !== 'device' && source !== 'endpoint' && source !== 'desktop') { res.status(400).json({ error: 'source must be device, endpoint or desktop' }); return; }
     if (source === 'endpoint' && !env.BROWSER_ENDPOINTS) { res.status(400).json({ error: 'This server doesn\'t offer your own CDP endpoint.' }); return; }
-    store.setBrowserSource(req.session!.userId, source);
-    res.json(browserPrefsView(req.session!.userId));
+    if (body.deviceId !== undefined && body.deviceId !== null
+      && (typeof body.deviceId !== 'string' || !store.listRelayDevices(userId).some((d) => d.id === body.deviceId))) {
+      res.status(400).json({ error: 'That is not one of your paired devices.' });
+      return;
+    }
+    if (source !== undefined) store.setBrowserSource(userId, source);
+    if (body.deviceId !== undefined) store.setBrowserDevice(userId, body.deviceId as string | null);
+    res.json(browserPrefsView(userId));
   });
   app.put('/api/browser/endpoint', browserLimiter, sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
     if (!env.BROWSER_ENDPOINTS) { res.status(404).json({ error: 'Not found' }); return; }

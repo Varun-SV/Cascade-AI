@@ -25,7 +25,8 @@ import {
  */
 export const BROWSER_SOURCES = ['device', 'endpoint', 'desktop'] as const;
 export type BrowserSource = (typeof BROWSER_SOURCES)[number];
-export interface BrowserPrefs { source: BrowserSource; endpointEnc: string | null; endpointHost: string | null }
+/** `deviceId`: the paired device browser runs use, or null for whichever was online most recently. */
+export interface BrowserPrefs { source: BrowserSource; endpointEnc: string | null; endpointHost: string | null; deviceId: string | null }
 
 export type OAuthProvider = 'github' | 'google' | 'dev';
 
@@ -762,15 +763,27 @@ export class CloudStore {
         updated_at INTEGER NOT NULL
       );
     `);
+    // The device browser runs use, when the user picked one (null: the most recent online).
+    if (!(this.db.prepare('PRAGMA table_info(user_browser)').all() as Array<{ name: string }>).some((c) => c.name === 'device_id')) {
+      this.db.exec('ALTER TABLE user_browser ADD COLUMN device_id TEXT');
+    }
   }
 
   // ── Where a user's runs get a browser ─────────
 
   getBrowserPrefs(userId: string): BrowserPrefs {
-    const row = this.db.prepare('SELECT source, endpoint_enc, endpoint_host FROM user_browser WHERE user_id = ?').get(userId) as
-      { source: string; endpoint_enc: string | null; endpoint_host: string | null } | undefined;
+    const row = this.db.prepare('SELECT source, endpoint_enc, endpoint_host, device_id FROM user_browser WHERE user_id = ?').get(userId) as
+      { source: string; endpoint_enc: string | null; endpoint_host: string | null; device_id: string | null } | undefined;
     const source = row && (BROWSER_SOURCES as readonly string[]).includes(row.source) ? (row.source as BrowserSource) : 'device';
-    return { source, endpointEnc: row?.endpoint_enc ?? null, endpointHost: row?.endpoint_host ?? null };
+    return { source, endpointEnc: row?.endpoint_enc ?? null, endpointHost: row?.endpoint_host ?? null, deviceId: row?.device_id ?? null };
+  }
+
+  /** The paired device browser runs use, or null for whichever was online most recently. */
+  setBrowserDevice(userId: string, deviceId: string | null, now = Date.now()): void {
+    this.db.prepare(
+      `INSERT INTO user_browser (user_id, device_id, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET device_id = excluded.device_id, updated_at = excluded.updated_at`,
+    ).run(userId, deviceId, now);
   }
 
   setBrowserSource(userId: string, source: BrowserSource, now = Date.now()): void {

@@ -477,6 +477,36 @@ describe('cloud/server app', () => {
     expect(((await (await fetch(`${baseUrl}/api/config`)).json()) as { browserEndpoints?: boolean }).browserEndpoints).toBe(true);
   });
 
+  it('which paired device browser runs use: one of the user\'s own, or none for the most recent', async () => {
+    const cookie = await login('Device chooser');
+    const j = { 'Content-Type': 'application/json', Cookie: cookie };
+    const me = (await (await fetch(`${baseUrl}/api/me`, { headers: { Cookie: cookie } })).json()) as { user: { id: string } };
+    const other = store.upsertUser({ provider: 'dev', providerId: 'someone-else', email: null, name: 'Else', avatar: null });
+    const mine = store.createRelayDevice(me.user.id, { name: 'Work Chrome', kind: 'extension', publicKey: 'k1' }, 10, Date.now())!;
+    const theirs = store.createRelayDevice(other.id, { name: 'Their CLI', kind: 'cli', publicKey: 'k2' }, 10, Date.now())!;
+    const put = (body: unknown) => fetch(`${baseUrl}/api/browser/prefs`, { method: 'PUT', headers: j, body: JSON.stringify(body) });
+    const prefs = async () => (await (await fetch(`${baseUrl}/api/browser/prefs`, { headers: { Cookie: cookie } })).json()) as { source: string; deviceId: string | null };
+
+    expect(await prefs()).toMatchObject({ source: 'device', deviceId: null });
+    expect((await put({ deviceId: theirs.id })).status).toBe(400);
+    expect((await put({ deviceId: 'dev_nope' })).status).toBe(400);
+    expect((await put({ deviceId: 42 })).status).toBe(400);
+    expect((await put({})).status).toBe(400);
+
+    expect((await put({ deviceId: mine.id })).status).toBe(200);
+    expect(await prefs()).toMatchObject({ source: 'device', deviceId: mine.id });
+    // Changing the source alone keeps the device.
+    await put({ source: 'desktop' });
+    expect(await prefs()).toMatchObject({ source: 'desktop', deviceId: mine.id });
+    await put({ source: 'device' });
+
+    // Removed, it reads as no choice.
+    store.revokeRelayDevice(me.user.id, mine.id, Date.now());
+    expect((await prefs()).deviceId).toBeNull();
+    expect((await put({ deviceId: null })).status).toBe(200);
+    expect((await prefs()).deviceId).toBeNull();
+  });
+
   it('GET /api/usage/report is the signed-in user\'s own spend, and checks its inputs', async () => {
     expect((await fetch(`${baseUrl}/api/usage/report`)).status).toBe(401);
 
