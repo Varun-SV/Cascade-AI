@@ -31,7 +31,8 @@ import { ZodError } from 'zod';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
-import { bearerToken, verifySessionToken } from './auth/session.js';
+import { bearerToken } from './auth/session.js';
+import { authenticateV1, type V1Caller } from './app-access.js';
 import {
   formatZodError, parseChatRunPayload, runChatTurn, type ChatRunPayload, type ChatRunResult, type RunSocket,
 } from './runs.js';
@@ -555,22 +556,23 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
   }));
 
   /**
-   * The API key is the native access token the desktop/CLI auth flow already
-   * mints (auth/session.ts) — deliberately NOT a new key system. This does the
-   * same verification `sessionMiddleware` does; it exists only to answer in
-   * OpenAI's error envelope, which is what an OpenAI SDK client parses.
+   * The API key is either a key the user made in Settings → Connected apps
+   * (`csk_…`, /v1 only), or the native access token the desktop/CLI sign-in
+   * mints (auth/session.ts). This answers in OpenAI's error envelope, which is
+   * what an OpenAI SDK client parses.
    */
   const requireApiKey = (req: Request, res: Response, next: () => void): void => {
     const token = bearerToken(req.headers.authorization);
-    const session = token ? verifySessionToken(token, env.SESSION_SECRET) : null;
-    if (!session) {
+    const caller = token ? authenticateV1(token, env, store) : null;
+    if (!caller) {
       res.status(401).json(openAiError(
-        'Incorrect API key provided. Sign in and use a Cascade access token as the API key.',
+        'Incorrect API key provided. Use a key from Settings → Connected apps, or a Cascade access token.',
         'invalid_request_error', null, 'invalid_api_key',
       ));
       return;
     }
-    (req as Request & { session?: { userId: string } }).session = session;
+    (req as Request & { session?: { userId: string }; v1Caller?: V1Caller }).session = { userId: caller.userId };
+    (req as Request & { v1Caller?: V1Caller }).v1Caller = caller;
     next();
   };
 

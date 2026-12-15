@@ -46,6 +46,21 @@ function relayDeviceFromRow(r: RelayDeviceRow): RelayDevice {
   return { id: r.id, userId: r.user_id, name: r.name, kind: r.kind as RelayDeviceKind, publicKey: r.public_key, createdAt: r.created_at, lastSeenAt: r.last_seen_at };
 }
 
+/** An outside app's access to /v1: for now, an API key the user made. */
+export interface AppGrant {
+  id: string;
+  kind: 'key';
+  name: string;
+  /** The key's last four characters, to tell keys apart. */
+  hint: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+interface AppGrantRow { id: string; kind: string; name: string; key_hint: string | null; created_at: number; last_used_at: number | null }
+function appGrantFromRow(r: AppGrantRow): AppGrant {
+  return { id: r.id, kind: 'key', name: r.name, hint: r.key_hint ?? '', createdAt: r.created_at, lastUsedAt: r.last_used_at };
+}
+
 export interface CloudUser {
   id: string;
   provider: OAuthProvider;
@@ -588,6 +603,23 @@ export class CloudStore {
         expires_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_relay_nonces_expiry ON relay_nonces(expires_at);
+
+      -- Outside apps' access to the OpenAI-compatible API (/v1) and nothing
+      -- else: never the account API, chats, memories or the socket. A grant is
+      -- an API key the user made. Only the key's SHA-256 is stored, with its
+      -- last four characters to tell keys apart in the list.
+      CREATE TABLE IF NOT EXISTS app_grants (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        key_hash TEXT UNIQUE,
+        key_hint TEXT,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        revoked_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_app_grants_user ON app_grants(user_id);
     `);
 
     // Additive columns — ALTER ... ADD COLUMN throws if the column already
@@ -2067,6 +2099,44 @@ export class CloudStore {
   claimRelayNonce(key: string, keepUntil: number, now: number): boolean {
     this.db.prepare('DELETE FROM relay_nonces WHERE expires_at <= ?').run(now);
     return this.db.prepare('INSERT OR IGNORE INTO relay_nonces (key, expires_at) VALUES (?, ?)').run(key, keepUntil).changes === 1;
+  }
+
+  // ── App access (/v1 API keys) ──
+
+  /** Records a new API key for a user. Null when the user already has `max` live keys. */
+  createAppKey(userId: string, input: { name: string; keyHash: string; hint: string }, max: number, now: number): AppGrant | null {
+    const create = this.db.transaction((): AppGrant | null => {
+      const live = (this.db.prepare('SELECT COUNT(*) AS n FROM app_grants WHERE user_id = ? AND kind = ? AND revoked_at IS NULL').get(userId, 'key') as { n: number }).n;
+      if (live >= max) return null;
+      const id = `app_${randomUUID()}`;
+      this.db.prepare('INSERT INTO app_grants (id, user_id, kind, name, key_hash, key_hint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, userId, 'key', input.name, input.keyHash, input.hint, now);
+      return { id, kind: 'key', name: input.name, hint: input.hint, createdAt: now, lastUsedAt: null };
+    });
+    return create();
+  }
+
+  /** The user's live grants, oldest first. */
+  listAppGrants(userId: string): AppGrant[] {
+    return (this.db.prepare('SELECT * FROM app_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at').all(userId) as AppGrantRow[])
+      .map(appGrantFromRow);
+  }
+
+  /** Revokes one of this user's grants. False when it isn't theirs or is already revoked. */
+  revokeAppGrant(userId: string, id: string, now: number): boolean {
+    return this.db.prepare('UPDATE app_grants SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').run(now, id, userId).changes === 1;
+  }
+
+  /** The live key with this hash, or null: unknown and revoked look the same. */
+  findAppKey(keyHash: string): { grantId: string; userId: string } | null {
+    const r = this.db.prepare('SELECT id, user_id FROM app_grants WHERE key_hash = ? AND kind = ? AND revoked_at IS NULL').get(keyHash, 'key') as
+      { id: string; user_id: string } | undefined;
+    return r ? { grantId: r.id, userId: r.user_id } : null;
+  }
+
+  /** Notes a grant's use, at most once per `everyMs`, so a busy key is not a write per call. */
+  touchAppGrant(id: string, now: number, everyMs: number): void {
+    this.db.prepare('UPDATE app_grants SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)').run(now, id, now - everyMs);
   }
 
   /** Registers a device's public key to a user. Null when the user already has `max` live devices. */
