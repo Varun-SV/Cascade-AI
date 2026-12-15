@@ -28,6 +28,9 @@ const h = vi.hoisted(() => ({
   failSetup: false,
   /** The provider list each run was built with. */
   providers: [] as Array<Array<{ type: string; apiKey?: string }>>,
+  /** The prompt each run was given, and the MCP servers its config attached. */
+  prompts: [] as string[],
+  mcp: [] as unknown[],
 }));
 
 vi.mock('#cascade-ai', async (importOriginal) => {
@@ -60,7 +63,8 @@ vi.mock('#cascade-ai', async (importOriginal) => {
       };
     }
     async close(): Promise<void> { /* nothing to tear down */ }
-    async run(options: { routingPrompt?: string }): Promise<unknown> {
+    async run(options: { routingPrompt?: string; prompt?: string }): Promise<unknown> {
+      h.prompts.push(String(options?.prompt ?? ''));
       for (const ev of GATE_EVENTS) this.gateListenersAtRun[ev] = this.listenerCount(ev);
       // A prompt-driven escape hatch for the one case that cannot be produced
       // by a well-behaved run: presenter tokens that are NOT a prefix of the
@@ -99,8 +103,9 @@ vi.mock('#cascade-ai', async (importOriginal) => {
         release();
       };
     },
-    createCascade: (config: { providers?: Array<{ type: string; apiKey?: string }> }) => {
+    createCascade: (config: { providers?: Array<{ type: string; apiKey?: string }>; tools?: { mcpServers?: unknown[] } }) => {
       h.providers.push(config?.providers ?? []);
+      h.mcp.push(config?.tools?.mcpServers ?? []);
       if (h.failSetup) {
         h.failSetup = false;
         throw new Error('could not start');
@@ -422,6 +427,8 @@ describe('/v1 routes', () => {
   beforeEach(async () => {
     h.made.length = 0;
     h.providers.length = 0;
+    h.prompts.length = 0;
+    h.mcp.length = 0;
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-oai-routes-'));
     store = new CloudStore(path.join(dir, 'cloud.db'));
     const user = store.upsertUser({ provider: 'dev', providerId: 'api', email: null, name: 'API', avatar: null });
@@ -721,6 +728,24 @@ describe('/v1 routes', () => {
       expect((await ask(appKey)).status).toBe(400);
       expect(h.made).toHaveLength(0);
     });
+  });
+
+  it("keeps an app key's run away from the account's memories and connectors", async () => {
+    store.addMemory(userId, 'The user keeps a secret word: PELICAN-7731', null, 'permanent');
+    store.addMcpServer({ userId, name: 'notion', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer secret-connector-token' } });
+    const made = newAppKey();
+    store.createAppKey(userId, { name: 'Open WebUI', keyHash: made.hash, hint: made.hint }, 25, Date.now());
+    const ask = (bearer: string) => post({ model: 'cascade', messages: [{ role: 'user', content: 'What do you remember about me?' }] }, { Authorization: `Bearer ${bearer}` });
+
+    // Signed in as the user (the CLI's token): the run is theirs, memories and connectors included.
+    expect((await ask(token)).status).toBe(200);
+    expect(h.prompts.at(-1)).toContain('PELICAN-7731');
+    expect(h.mcp.at(-1)).toEqual([expect.objectContaining({ name: 'notion' })]);
+
+    // An outside app's key: neither.
+    expect((await ask(made.key)).status).toBe(200);
+    expect(h.prompts.at(-1)).not.toContain('PELICAN-7731');
+    expect(h.mcp.at(-1)).toEqual([]);
   });
 
   it('accepts caller-supplied provider keys, validated by the run\'s own schema', async () => {

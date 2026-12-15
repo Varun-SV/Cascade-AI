@@ -606,6 +606,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
 
   app.post('/v1/chat/completions', requireApiKey, completionsJson, async (req, res) => {
     const userId = (req as Request & { session?: { userId: string } }).session!.userId;
+    const caller = (req as Request & { v1Caller?: V1Caller }).v1Caller!;
 
     const parsed = parseCompletionRequest(req.body);
     if (!parsed.ok) { res.status(parsed.status).json(parsed.body); return; }
@@ -623,7 +624,6 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     // Provider credentials, first found: the request's own (extra_body); the
     // keys the user saved for apps, when an app key is calling; the operator's
     // env keys when this is a single-account instance.
-    const caller = (req as Request & { v1Caller?: V1Caller }).v1Caller!;
     const policy = providerPolicy(env, store);
     const providers = request.providers
       ?? savedProvidersFor(caller, env, store)
@@ -687,6 +687,8 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       try {
         const result = await runChatTurn(payload, {
           env, store, userId, socket: sink, signal: controller.signal, interactive: false,
+          // An app key reaches /v1 only: no memories, connectors or own skills.
+          accountContext: caller.via !== 'key',
         });
         res.json({
           id, object: 'chat.completion', created, model: request.model,
@@ -720,6 +722,8 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     try {
       const result = await runChatTurn(payload, {
         env, store, userId, socket: sink, signal: controller.signal, interactive: false,
+          // An app key reaches /v1 only: no memories, connectors or own skills.
+          accountContext: caller.via !== 'key',
       });
       const reconciled = reconcileStream(streamed, result.output);
       if (reconciled.kind === 'diverged') {
