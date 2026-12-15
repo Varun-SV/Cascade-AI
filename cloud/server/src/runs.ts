@@ -1589,6 +1589,15 @@ export interface ChatRunDeps {
    */
   interactive?: boolean;
   /**
+   * Whether the run may use what the account holds beyond this request: its
+   * memories, its connected MCP servers (with their stored sign-ins), its own
+   * skills, and memory written from the run. False for a run an outside app
+   * started with an API key, which reaches /v1 and nothing else: the app must
+   * not be able to ask the model for the user's memories or drive their
+   * connectors. Default true.
+   */
+  accountContext?: boolean;
+  /**
    * The browser relay, when this server has it on. A browser-mode run then uses the
    * user's own browser on one of their devices that is online, ahead of any browser
    * the deployment hosts.
@@ -1974,6 +1983,7 @@ export function sanitiseClarificationAnswers(raw: unknown[]): ClarificationAnswe
 async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, holds: Array<() => void>): Promise<ChatRunResult> {
   const { env, store, userId, socket, signal } = deps;
   const interactive = deps.interactive !== false;
+  const accountContext = deps.accountContext !== false;
 
   // Reached only AFTER runChatTurn's admission guards, so nothing below is
   // persisted for a request the entitlements refused.
@@ -2119,7 +2129,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // custom skills (UUID ids never collide with the fixed built-in ids). Bump
   // the custom skill's usage counter so the Skills page can show "used N×".
   const builtinSkill = getSkill(payload.skillId);
-  const userSkill = !builtinSkill && payload.skillId ? store.getUserSkill(payload.skillId, userId) : null;
+  const userSkill = accountContext && !builtinSkill && payload.skillId ? store.getUserSkill(payload.skillId, userId) : null;
   if (userSkill) store.incrementSkillUsage(userSkill.id, userId);
   // A caller-supplied system prompt (the OpenAI-compatible endpoint's
   // `system`/`developer` turns) composes with a selected preset rather than
@@ -2127,7 +2137,10 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const presetSystemPrompt = builtinSkill?.systemPrompt || userSkill?.systemPrompt || undefined;
   const skillSystemPrompt = [payload.systemPrompt, presetSystemPrompt].filter(Boolean).join('\n\n') || undefined;
   // Lasting memories always; earlier requests only when the message refers back to them.
-  const memories = memoriesForRun(store.listMemories(userId).map((m) => ({ content: m.content, durability: m.durability, category: m.category })), payload.prompt);
+  // None for an outside app's run (see ChatRunDeps.accountContext).
+  const memories = accountContext
+    ? memoriesForRun(store.listMemories(userId).map((m) => ({ content: m.content, durability: m.durability, category: m.category })), payload.prompt)
+    : memoriesForRun([], payload.prompt);
   // A hosted run can't write files to disk; when the request actually looks
   // file-shaped, steer it to deliver files as `file:`-tagged fenced blocks so
   // the web can turn them into downloads. Injecting this on EVERY turn made
@@ -2160,7 +2173,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // Attach the user's enabled remote MCP servers (with their stored auth) as
   // tool sources for this run. A fast answer is a single direct model call with
   // no orchestration/tools, so skip MCP there.
-  const mcpServers = payload.fastAnswer ? [] : await resolveRunMcpServers(store, userId, env.SESSION_SECRET);
+  // Never for an outside app's run: its sign-ins are the user's, not the app's.
+  const mcpServers = payload.fastAnswer || !accountContext ? [] : await resolveRunMcpServers(store, userId, env.SESSION_SECRET);
 
   // The user can raise/lower the per-run cost cap (their own keys pay); fall
   // back to the server's safety-rail default when they haven't set one.
@@ -2707,7 +2721,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     // effort and non-blocking; skips trivial exchanges. The user manages/prunes
     // these from the Memory panel exactly like hand-added ones. Started before
     // the spend is recorded, which waits for it: its T3 call is billed too.
-    const remembered = payload.rememberSession && !cancelled && sessionWorthRemembering(conversationHistory, payload.prompt, result.output)
+    const remembered = payload.rememberSession && accountContext && !cancelled && sessionWorthRemembering(conversationHistory, payload.prompt, result.output)
       ? (async () => {
         try {
           const transcript = buildSessionTranscript(conversationHistory, payload.prompt, result.output);
