@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, KeyRound } from 'lucide-react';
+import { AppWindow, Check, Copy, KeyRound } from 'lucide-react';
 import {
   createAppKey, fetchConnectedApps, removeAppProviderKeys, revokeAppGrant, saveAppProviderKeys,
   type AppGrant, type AppProviderKeys, type SavedProviderSummary,
@@ -95,11 +95,14 @@ export default function ConnectedAppsSettings({ providers = [], origin = window.
   }
 
   async function revoke(g: AppGrant) {
-    if (!window.confirm(`Revoke “${g.name}”? Apps using it stop working at once.`)) return;
+    const ask = g.kind === 'app'
+      ? `Sign “${g.name}” out? It loses access to Cascade at once.`
+      : `Revoke “${g.name}”? Apps using it stop working at once.`;
+    if (!window.confirm(ask)) return;
     setBusy(g.id);
     try {
       await revokeAppGrant(g.id);
-      toast('Key revoked');
+      toast(g.kind === 'app' ? 'App signed out' : 'Key revoked');
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not revoke it.');
@@ -136,6 +139,25 @@ export default function ConnectedAppsSettings({ providers = [], origin = window.
   }
 
   const t = now();
+  const keys = grants?.filter((g) => g.kind === 'key') ?? null;
+  const signedIn = grants?.filter((g) => g.kind === 'app') ?? null;
+  const row = (g: AppGrant, icon: React.ReactNode, detail: string) => (
+    <li key={g.id} className="flex items-center gap-3 py-2.5">
+      {icon}
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[14px] text-ink-50">{g.name}</div>
+        <div className="truncate text-[12px] text-ink-500">
+          {detail} · {g.lastUsedAt ? `Last used ${when(g.lastUsedAt, t)}` : 'Never used'}
+        </div>
+      </div>
+      <button
+        type="button" aria-label={`Revoke ${g.name}`} disabled={busy === g.id}
+        onClick={() => void revoke(g)} className="cz-btn cz-btn-ghost cz-btn-sm"
+      >
+        Revoke
+      </button>
+    </li>
+  );
   return (
     <div className="space-y-4">
       <p className="text-[13px] leading-snug text-ink-300">
@@ -180,29 +202,23 @@ export default function ConnectedAppsSettings({ providers = [], origin = window.
 
         {error && <p role="alert" className="mt-1.5 text-[12.5px] text-red-400">{error}</p>}
         {grants === null && !error && <p className="mt-1.5 text-[12.5px] text-ink-500">Loading…</p>}
-        {grants?.length === 0 && <p className="mt-1.5 text-[12.5px] text-ink-500">No keys yet.</p>}
-        {grants && grants.length > 0 && (
+        {keys?.length === 0 && <p className="mt-1.5 text-[12.5px] text-ink-500">No keys yet.</p>}
+        {keys && keys.length > 0 && (
           <ul className="mt-1 divide-y divide-elev/10">
-            {grants.map((g) => (
-              <li key={g.id} className="flex items-center gap-3 py-2.5">
-                <KeyRound size={17} aria-hidden className="shrink-0 text-ink-300" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[14px] text-ink-50">{g.name}</div>
-                  <div className="text-[12px] text-ink-500">
-                    csk_…{g.hint} · {g.lastUsedAt ? `Last used ${when(g.lastUsedAt, t)}` : 'Never used'}
-                  </div>
-                </div>
-                <button
-                  type="button" aria-label={`Revoke ${g.name}`} disabled={busy === g.id}
-                  onClick={() => void revoke(g)} className="cz-btn cz-btn-ghost cz-btn-sm"
-                >
-                  Revoke
-                </button>
-              </li>
-            ))}
+            {keys.map((g) => row(g, <KeyRound size={17} aria-hidden className="shrink-0 text-ink-300" />, `csk_…${g.hint}`))}
           </ul>
         )}
       </section>
+
+      {signedIn && signedIn.length > 0 && (
+        <section aria-labelledby="apps-signed-in-heading">
+          <h3 id="apps-signed-in-heading" className="mb-1 text-[13px] font-semibold text-ink-100">Apps you signed in to</h3>
+          <p className="text-[12.5px] leading-snug text-ink-300">Apps you allowed with Sign in with Cascade. Revoking signs the app out at once.</p>
+          <ul className="mt-1 divide-y divide-elev/10">
+            {signedIn.map((g) => row(g, <AppWindow size={17} aria-hidden className="shrink-0 text-ink-300" />, g.host ?? 'Unknown address'))}
+          </ul>
+        </section>
+      )}
 
       {saved?.enabled && (
         <section aria-labelledby="apps-providers-heading">

@@ -46,20 +46,30 @@ function relayDeviceFromRow(r: RelayDeviceRow): RelayDevice {
   return { id: r.id, userId: r.user_id, name: r.name, kind: r.kind as RelayDeviceKind, publicKey: r.public_key, createdAt: r.created_at, lastSeenAt: r.last_seen_at };
 }
 
-/** An outside app's access to /v1: for now, an API key the user made. */
+/** An outside app's access to /v1: an API key the user made, or an app they signed in to with Cascade. */
 export interface AppGrant {
   id: string;
-  kind: 'key';
+  kind: 'key' | 'app';
+  /** The key's name, or the name the app registered (self-declared). */
   name: string;
-  /** The key's last four characters, to tell keys apart. */
+  /** A key's last four characters, to tell keys apart. Empty for an app. */
   hint: string;
+  /** For an app: the host it signs in back to, which is what identifies it. */
+  host: string | null;
   createdAt: number;
   lastUsedAt: number | null;
 }
-interface AppGrantRow { id: string; kind: string; name: string; key_hint: string | null; created_at: number; last_used_at: number | null }
+interface AppGrantRow { id: string; kind: string; name: string; key_hint: string | null; created_at: number; last_used_at: number | null; redirect_uris?: string | null }
 function appGrantFromRow(r: AppGrantRow): AppGrant {
-  return { id: r.id, kind: 'key', name: r.name, hint: r.key_hint ?? '', createdAt: r.created_at, lastUsedAt: r.last_used_at };
+  let host: string | null = null;
+  if (r.redirect_uris) {
+    try { host = new URL((JSON.parse(r.redirect_uris) as string[])[0]!).host; } catch { host = null; }
+  }
+  return { id: r.id, kind: r.kind === 'app' ? 'app' : 'key', name: r.name, hint: r.key_hint ?? '', host, createdAt: r.created_at, lastUsedAt: r.last_used_at };
 }
+
+/** An app registered for "Sign in with Cascade". */
+export interface AppClient { id: string; name: string; redirectUris: string[]; createdAt: number }
 
 export interface CloudUser {
   id: string;
@@ -621,6 +631,28 @@ export class CloudStore {
       );
       CREATE INDEX IF NOT EXISTS idx_app_grants_user ON app_grants(user_id);
 
+      -- "Sign in with Cascade": apps that registered themselves (OAuth dynamic
+      -- client registration, public clients with PKCE). A name and the exact
+      -- addresses a sign-in may return to; nothing secret.
+      CREATE TABLE IF NOT EXISTS app_clients (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        redirect_uris TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      -- Tokens of a signed-in app's grant. Only hashes. A refresh token is
+      -- single-use: used_at is set when it is exchanged, and a second exchange
+      -- revokes the whole grant (it was copied).
+      CREATE TABLE IF NOT EXISTS app_tokens (
+        token_hash TEXT PRIMARY KEY,
+        grant_id TEXT NOT NULL REFERENCES app_grants(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_app_tokens_grant ON app_tokens(grant_id);
+
       -- Provider keys a user chose to save for outside apps' /v1 runs. The
       -- blob is AES-256-GCM under APP_PROVIDER_KEYS_SECRET (secrets.ts); the
       -- summary is what the list shows (type, label, last four characters).
@@ -637,6 +669,8 @@ export class CloudStore {
     const hasCol = (table: string, col: string) =>
       (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
     if (!hasCol('conversations', 'skill_id')) this.db.exec('ALTER TABLE conversations ADD COLUMN skill_id TEXT');
+    // The registered app a signed-in grant belongs to (null for an API key).
+    if (!hasCol('app_grants', 'client_id')) this.db.exec('ALTER TABLE app_grants ADD COLUMN client_id TEXT');
     // Browser sessions opened per day, beside the runs counted on the same row.
     if (!hasCol('usage', 'browser_sessions')) {
       this.db.exec('ALTER TABLE usage ADD COLUMN browser_sessions INTEGER NOT NULL DEFAULT 0');
@@ -2121,20 +2155,23 @@ export class CloudStore {
       const id = `app_${randomUUID()}`;
       this.db.prepare('INSERT INTO app_grants (id, user_id, kind, name, key_hash, key_hint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(id, userId, 'key', input.name, input.keyHash, input.hint, now);
-      return { id, kind: 'key', name: input.name, hint: input.hint, createdAt: now, lastUsedAt: null };
+      return { id, kind: 'key', name: input.name, hint: input.hint, host: null, createdAt: now, lastUsedAt: null };
     });
     return create();
   }
 
   /** The user's live grants, oldest first. */
   listAppGrants(userId: string): AppGrant[] {
-    return (this.db.prepare('SELECT * FROM app_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at').all(userId) as AppGrantRow[])
+    return (this.db.prepare(`SELECT g.*, c.redirect_uris FROM app_grants g LEFT JOIN app_clients c ON c.id = g.client_id
+      WHERE g.user_id = ? AND g.revoked_at IS NULL ORDER BY g.created_at`).all(userId) as AppGrantRow[])
       .map(appGrantFromRow);
   }
 
   /** Revokes one of this user's grants. False when it isn't theirs or is already revoked. */
   revokeAppGrant(userId: string, id: string, now: number): boolean {
-    return this.db.prepare('UPDATE app_grants SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').run(now, id, userId).changes === 1;
+    const ok = this.db.prepare('UPDATE app_grants SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').run(now, id, userId).changes === 1;
+    if (ok) this.db.prepare('DELETE FROM app_tokens WHERE grant_id = ?').run(id);
+    return ok;
   }
 
   /** The live key with this hash, or null: unknown and revoked look the same. */
@@ -2142,6 +2179,88 @@ export class CloudStore {
     const r = this.db.prepare('SELECT id, user_id FROM app_grants WHERE key_hash = ? AND kind = ? AND revoked_at IS NULL').get(keyHash, 'key') as
       { id: string; user_id: string } | undefined;
     return r ? { grantId: r.id, userId: r.user_id } : null;
+  }
+
+  // ── Sign in with Cascade (OAuth for outside apps) ──
+
+  /** Registers an app. Also drops apps registered over `staleMs` ago that nobody ever signed in to. */
+  registerAppClient(input: { name: string; redirectUris: string[] }, now: number, staleMs: number): AppClient {
+    this.db.prepare(`DELETE FROM app_clients WHERE created_at <= ? AND id NOT IN (SELECT client_id FROM app_grants WHERE client_id IS NOT NULL)`)
+      .run(now - staleMs);
+    const id = `client_${randomUUID()}`;
+    this.db.prepare('INSERT INTO app_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)')
+      .run(id, input.name, JSON.stringify(input.redirectUris), now);
+    return { id, name: input.name, redirectUris: input.redirectUris, createdAt: now };
+  }
+
+  getAppClient(id: string): AppClient | null {
+    const r = this.db.prepare('SELECT * FROM app_clients WHERE id = ?').get(id) as
+      { id: string; name: string; redirect_uris: string; created_at: number } | undefined;
+    return r ? { id: r.id, name: r.name, redirectUris: JSON.parse(r.redirect_uris) as string[], createdAt: r.created_at } : null;
+  }
+
+  /** The user's live grant for an app, made when they first allow it. One per user and app. */
+  grantForAppClient(userId: string, client: AppClient, now: number): string {
+    const make = this.db.transaction((): string => {
+      const live = this.db.prepare('SELECT id FROM app_grants WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL').get(userId, client.id) as { id: string } | undefined;
+      if (live) return live.id;
+      const id = `app_${randomUUID()}`;
+      this.db.prepare('INSERT INTO app_grants (id, user_id, kind, name, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, userId, 'app', client.name, client.id, now);
+      return id;
+    });
+    return make();
+  }
+
+  /** A live grant's owner and app, or null when it is revoked or unknown. */
+  getLiveAppGrant(grantId: string): { userId: string; clientId: string | null } | null {
+    const r = this.db.prepare('SELECT user_id, client_id FROM app_grants WHERE id = ? AND revoked_at IS NULL').get(grantId) as
+      { user_id: string; client_id: string | null } | undefined;
+    return r ? { userId: r.user_id, clientId: r.client_id } : null;
+  }
+
+  addAppToken(input: { grantId: string; kind: 'access' | 'refresh'; tokenHash: string; expiresAt: number }, now: number): void {
+    this.db.prepare('DELETE FROM app_tokens WHERE expires_at <= ?').run(now);
+    this.db.prepare('INSERT INTO app_tokens (token_hash, grant_id, kind, expires_at) VALUES (?, ?, ?, ?)')
+      .run(input.tokenHash, input.grantId, input.kind, input.expiresAt);
+  }
+
+  /** The live grant an unexpired access token belongs to, or null. */
+  findAppAccess(tokenHash: string, now: number): { grantId: string; userId: string } | null {
+    const r = this.db.prepare(`SELECT g.id, g.user_id FROM app_tokens t JOIN app_grants g ON g.id = t.grant_id
+      WHERE t.token_hash = ? AND t.kind = 'access' AND t.expires_at > ? AND g.revoked_at IS NULL`).get(tokenHash, now) as
+      { id: string; user_id: string } | undefined;
+    return r ? { grantId: r.id, userId: r.user_id } : null;
+  }
+
+  /**
+   * Exchanges a refresh token, once. `reused` means it was exchanged before: the
+   * caller revokes the grant, since someone else holds a copy.
+   */
+  useAppRefresh(tokenHash: string, now: number): { status: 'ok' | 'reused'; grantId: string; userId: string; clientId: string | null } | null {
+    const use = this.db.transaction(() => {
+      const r = this.db.prepare(`SELECT t.grant_id, t.used_at, t.expires_at, g.user_id, g.client_id, g.revoked_at FROM app_tokens t
+        JOIN app_grants g ON g.id = t.grant_id WHERE t.token_hash = ? AND t.kind = 'refresh'`).get(tokenHash) as
+        { grant_id: string; used_at: number | null; expires_at: number; user_id: string; client_id: string | null; revoked_at: number | null } | undefined;
+      if (!r || r.revoked_at !== null || r.expires_at <= now) return null;
+      if (r.used_at !== null) return { status: 'reused' as const, grantId: r.grant_id, userId: r.user_id, clientId: r.client_id };
+      this.db.prepare('UPDATE app_tokens SET used_at = ? WHERE token_hash = ?').run(now, tokenHash);
+      return { status: 'ok' as const, grantId: r.grant_id, userId: r.user_id, clientId: r.client_id };
+    });
+    return use();
+  }
+
+  /** The grant a token belongs to, whatever its state (for revocation). */
+  appTokenGrant(tokenHash: string): { grantId: string; clientId: string | null } | null {
+    const r = this.db.prepare('SELECT t.grant_id, g.client_id FROM app_tokens t JOIN app_grants g ON g.id = t.grant_id WHERE t.token_hash = ?').get(tokenHash) as
+      { grant_id: string; client_id: string | null } | undefined;
+    return r ? { grantId: r.grant_id, clientId: r.client_id } : null;
+  }
+
+  /** Revokes a grant by id, and drops its tokens. */
+  revokeAppGrantById(grantId: string, now: number): void {
+    this.db.prepare('UPDATE app_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now, grantId);
+    this.db.prepare('DELETE FROM app_tokens WHERE grant_id = ?').run(grantId);
   }
 
   /** Saves (replaces) the user's provider keys for apps: an encrypted blob and its display summary. */

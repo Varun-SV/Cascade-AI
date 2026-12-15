@@ -2,6 +2,8 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import App from './App.js';
 import { NAVIGATE_EVENT, currentWhere, navigateTo, type Where } from './lib/nav.js';
 import { isDocsPath } from './docs/route.js';
+import OAuthConsent from './components/OAuthConsent.js';
+import { OAUTH_AUTHORIZE_PATH } from './lib/oauthReturn.js';
 
 // The docs are their own chunk: the chat app never downloads them, and a docs
 // visitor never starts the chat app (no session fetch, no socket).
@@ -30,5 +32,7 @@ export default function Root() {
       </Suspense>
     );
   }
+  // Sign in with Cascade: an outside app's consent page. Its own surface, not the chat app.
+  if (where.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthConsent />;
   return <App />;
 }

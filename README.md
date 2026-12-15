@@ -567,6 +567,8 @@ print(reply.cascade)   # which tier and model served it, its cost, and the all-T
 
 Setting up AnythingLLM, Open WebUI, LibreChat or an SDK? See [Use Cascade from other apps](https://cascadeai.in/docs/other-apps).
 
+Building an app? **Sign in with Cascade** lets its users connect their Cascade account with a sign-in (OAuth 2.0, authorization code with PKCE, discovery at `/.well-known/oauth-authorization-server`). Its tokens reach `/v1` only. See [Sign in with Cascade](https://cascadeai.in/docs/sign-in-with-cascade).
+
 ---
 
 ## CLI quick reference

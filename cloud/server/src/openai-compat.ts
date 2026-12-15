@@ -32,7 +32,7 @@ import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
 import { bearerToken } from './auth/session.js';
-import { authenticateV1, providerKeysEnabled, savedProvidersFor, type V1Caller } from './app-access.js';
+import { authenticateV1, isOutsideApp, providerKeysEnabled, savedProvidersFor, type V1Caller } from './app-access.js';
 import {
   formatZodError, parseChatRunPayload, runChatTurn, type ChatRunPayload, type ChatRunResult, type RunSocket,
 } from './runs.js';
@@ -629,7 +629,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       ?? savedProvidersFor(caller, env, store)
       ?? (policy.mode === 'env' ? policy.providers : undefined);
     if (!providers) {
-      const save = caller.via === 'key' && providerKeysEnabled(env)
+      const save = isOutsideApp(caller) && providerKeysEnabled(env)
         ? 'Save your provider keys for apps in Settings → Connected apps, or pass'
         : 'Pass';
       res.status(400).json(openAiError(
@@ -687,8 +687,8 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       try {
         const result = await runChatTurn(payload, {
           env, store, userId, socket: sink, signal: controller.signal, interactive: false,
-          // An app key reaches /v1 only: no memories, connectors or own skills.
-          accountContext: caller.via !== 'key',
+          // An outside app reaches /v1 only: no memories, connectors or own skills.
+          accountContext: !isOutsideApp(caller),
         });
         res.json({
           id, object: 'chat.completion', created, model: request.model,
@@ -722,8 +722,8 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     try {
       const result = await runChatTurn(payload, {
         env, store, userId, socket: sink, signal: controller.signal, interactive: false,
-          // An app key reaches /v1 only: no memories, connectors or own skills.
-          accountContext: caller.via !== 'key',
+          // An outside app reaches /v1 only: no memories, connectors or own skills.
+          accountContext: !isOutsideApp(caller),
       });
       const reconciled = reconcileStream(streamed, result.output);
       if (reconciled.kind === 'diverged') {

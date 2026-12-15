@@ -23,6 +23,9 @@ import { decryptAtRest, encryptAtRest } from './secrets.js';
 
 /** Every key starts with this, so a key pasted in the wrong place is recognisable, and secret scanners can match it. */
 export const APP_KEY_PREFIX = 'csk_';
+/** A signed-in app's access and refresh tokens (app-oauth.ts). */
+export const APP_ACCESS_PREFIX = 'cat_';
+export const APP_REFRESH_PREFIX = 'crt_';
 export const MAX_APP_KEYS_PER_USER = 25;
 export const MAX_APP_KEY_NAME = 60;
 /** How often a key's "last used" is written at most. */
@@ -37,16 +40,28 @@ export function newAppKey(): { key: string; hash: string; hint: string } {
   return { key, hash: hashAppKey(key), hint: key.slice(-4) };
 }
 
-/** Who is calling /v1: a signed-in Cascade client (the CLI or desktop's token), or an app with a key. */
+/**
+ * Who is calling /v1: a signed-in Cascade client (the CLI or desktop's token),
+ * an app with a key the user made, or an app the user signed in to with Cascade.
+ */
 export type V1Caller =
   | { userId: string; via: 'session' }
-  | { userId: string; via: 'key'; grantId: string };
+  | { userId: string; via: 'key' | 'app'; grantId: string };
+
+/** Whether the caller is an outside app: /v1 only, and runs without the account's memories or connectors. */
+export const isOutsideApp = (c: V1Caller): boolean => c.via !== 'session';
 
 /**
  * Resolves a /v1 bearer token. A `csk_` key is looked up by its hash; anything
  * else must be a session token, as before keys existed.
  */
 export function authenticateV1(token: string, env: CloudEnv, store: CloudStore, now = Date.now()): V1Caller | null {
+  if (token.startsWith(APP_ACCESS_PREFIX)) {
+    const found = store.findAppAccess(hashAppKey(token), now);
+    if (!found) return null;
+    store.touchAppGrant(found.grantId, now, TOUCH_EVERY_MS);
+    return { userId: found.userId, via: 'app', grantId: found.grantId };
+  }
   if (token.startsWith(APP_KEY_PREFIX)) {
     const found = store.findAppKey(hashAppKey(token));
     if (!found) return null;
@@ -86,11 +101,12 @@ export function providerKeysEnabled(env: CloudEnv): boolean {
 }
 
 /**
- * The provider keys this /v1 caller's user saved for apps, or null. Only an app
- * key's call uses them: a signed-in Cascade client sends its own, as before.
+ * The provider keys this /v1 caller's user saved for apps, or null. Only an
+ * outside app's call uses them (a key, or a signed-in app): a signed-in Cascade
+ * client sends its own, as before.
  */
 export function savedProvidersFor(caller: V1Caller, env: CloudEnv, store: CloudStore): ProviderConfig[] | null {
-  if (caller.via !== 'key' || !env.APP_PROVIDER_KEYS_SECRET) return null;
+  if (!isOutsideApp(caller) || !env.APP_PROVIDER_KEYS_SECRET) return null;
   const row = store.getAppProviderKeys(caller.userId);
   if (!row) return null;
   try {

@@ -25,6 +25,7 @@ export const OTHER_APPS: DocPage = {
       'Copy the key. It starts with `csk_` and is shown only once.',
     ),
     p('A key lasts until you revoke it on the same page, and stops working at once when you do. It opens Cascade\'s model API (`/v1`) and nothing else: it can\'t read your chats, memories or files, and a run it starts doesn\'t use your memories, your connectors (MCP servers) or your own skills. Make one key per app, so you can revoke one app without touching the others.'),
+    p('Building an app yourself? Let people connect it with a sign-in instead of a key: see [Sign in with Cascade](/docs/sign-in-with-cascade).'),
     tip('A Cascade access token also works as the key: `cascade login`, then the `accessToken` field in `~/.cascade-ai/cloud-session.json`. It lasts about an hour and acts as your whole account, so use it only for a quick test.', 'Signed-in tokens'),
     h2('Model names'),
     p('`model` is a routing mode, not a model. Use one of these:'),

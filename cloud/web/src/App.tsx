@@ -7,6 +7,7 @@ import { saveBytes } from './chat/SandboxFiles.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import LandingPage from './components/LandingPage.js';
+import { takeOAuthReturn } from './lib/oauthReturn.js';
 import Modal from './components/Modal.js';
 import UpgradeModal from './components/UpgradeModal.js';
 import MemoryModal from './components/MemoryModal.js';
@@ -138,6 +139,12 @@ export default function App() {
   }, []);
 
   useEffect(() => { refreshMe(); }, [refreshMe]);
+  // Back to an app's "Sign in with Cascade" page, when signing in was a step on the way there.
+  useEffect(() => {
+    if (!user) return;
+    const back = takeOAuthReturn();
+    if (back) window.location.replace(back);
+  }, [user]);
 
   const refreshConversations = useCallback(() => {
     listConversations().then((r) => setConversations(r.conversations)).catch(() => {});
