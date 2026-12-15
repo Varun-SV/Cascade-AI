@@ -25,19 +25,25 @@ function keyFor(secret: string, purpose: AtRestPurpose): Buffer {
   return k;
 }
 
-/** Encrypt UTF-8 plaintext → `iv.tag.ciphertext` (all base64). */
-export function encryptAtRest(plaintext: string, secret: string, purpose: AtRestPurpose = 'cascade-mcp-oauth-v1'): string {
+/**
+ * Encrypt UTF-8 plaintext → `iv.tag.ciphertext` (all base64). `context`, when
+ * given, is bound in as GCM additional data: the blob then decrypts only with
+ * the same context (e.g. the user it belongs to), so a copy moved elsewhere fails.
+ */
+export function encryptAtRest(plaintext: string, secret: string, purpose: AtRestPurpose = 'cascade-mcp-oauth-v1', context?: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', keyFor(secret, purpose), iv);
+  if (context !== undefined) cipher.setAAD(Buffer.from(context, 'utf-8'));
   const ct = Buffer.concat([cipher.update(plaintext, 'utf-8'), cipher.final()]);
   return `${iv.toString('base64')}.${cipher.getAuthTag().toString('base64')}.${ct.toString('base64')}`;
 }
 
-/** Decrypt an `iv.tag.ciphertext` blob. Throws on tamper / wrong key. */
-export function decryptAtRest(blob: string, secret: string, purpose: AtRestPurpose = 'cascade-mcp-oauth-v1'): string {
+/** Decrypt an `iv.tag.ciphertext` blob. Throws on tamper, wrong key or a different `context`. */
+export function decryptAtRest(blob: string, secret: string, purpose: AtRestPurpose = 'cascade-mcp-oauth-v1', context?: string): string {
   const [ivB, tagB, ctB] = blob.split('.');
   if (!ivB || !tagB || !ctB) throw new Error('Malformed encrypted blob');
   const dec = createDecipheriv('aes-256-gcm', keyFor(secret, purpose), Buffer.from(ivB, 'base64'));
+  if (context !== undefined) dec.setAAD(Buffer.from(context, 'utf-8'));
   dec.setAuthTag(Buffer.from(tagB, 'base64'));
   return Buffer.concat([dec.update(Buffer.from(ctB, 'base64')), dec.final()]).toString('utf-8');
 }

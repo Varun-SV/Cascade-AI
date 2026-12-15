@@ -37,3 +37,20 @@ describe('at-rest secret encryption', () => {
     expect(() => decryptAtRest(`${iv}.${tag}.${bytes.toString('base64')}`, secret)).toThrow();
   });
 });
+
+describe('at-rest encryption bound to a context', () => {
+  const secret = 'a-sufficiently-long-server-secret';
+
+  it('round-trips under the same context', () => {
+    const bound = encryptAtRest('hello', secret, 'cascade-app-provider-keys-v1', 'app-provider-keys:u1');
+    expect(decryptAtRest(bound, secret, 'cascade-app-provider-keys-v1', 'app-provider-keys:u1')).toBe('hello');
+  });
+
+  it('refuses a bound blob under another context, or none, and an unbound one as bound', () => {
+    const bound = encryptAtRest('hello', secret, 'cascade-app-provider-keys-v1', 'app-provider-keys:u1');
+    expect(() => decryptAtRest(bound, secret, 'cascade-app-provider-keys-v1', 'app-provider-keys:u2')).toThrow();
+    expect(() => decryptAtRest(bound, secret, 'cascade-app-provider-keys-v1')).toThrow();
+    const unbound = encryptAtRest('hello', secret, 'cascade-app-provider-keys-v1');
+    expect(() => decryptAtRest(unbound, secret, 'cascade-app-provider-keys-v1', 'app-provider-keys:u1')).toThrow();
+  });
+});
