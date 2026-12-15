@@ -477,6 +477,21 @@ describe('cloud/server app', () => {
     expect(((await (await fetch(`${baseUrl}/api/config`)).json()) as { browserEndpoints?: boolean }).browserEndpoints).toBe(true);
   });
 
+  it('no other site can frame the app: every response says so, signed in or not', async () => {
+    const cookie = await login('Framed');
+    for (const [p, headers] of [
+      ['/api/config', {}],
+      ['/api/me', { Cookie: cookie }],
+      ['/api/conversations', {}],
+      ['/.well-known/oauth-authorization-server', {}],
+      ['/v1/models', {}],
+    ] as const) {
+      const res = await fetch(`${baseUrl}${p}`, { headers });
+      expect(res.headers.get('content-security-policy'), p).toBe("frame-ancestors 'self'");
+      expect(res.headers.get('x-frame-options'), p).toBe('SAMEORIGIN');
+    }
+  });
+
   it('which paired device browser runs use: one of the user\'s own, or none for the most recent', async () => {
     const cookie = await login('Device chooser');
     const j = { 'Content-Type': 'application/json', Cookie: cookie };
