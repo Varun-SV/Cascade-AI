@@ -735,3 +735,32 @@ export function saveBrowserEndpoint(url: string): Promise<BrowserPrefs> {
 export function removeBrowserEndpoint(): Promise<BrowserPrefs> {
   return json(fetch('/api/browser/endpoint', { method: 'DELETE', credentials: 'include' }));
 }
+
+// ── Connected apps (/v1 API keys) ──
+
+/** An outside app's access to /v1: for now, an API key the user made. The key itself is never listed. */
+export interface AppGrant {
+  id: string;
+  kind: 'key';
+  name: string;
+  /** The key's last four characters, to tell keys apart. */
+  hint: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export async function fetchAppGrants(): Promise<AppGrant[]> {
+  const body = await json<{ grants?: AppGrant[] }>(fetch('/api/apps', { credentials: 'include' }));
+  return body.grants ?? [];
+}
+
+/** Makes a key. The response is the only time the key itself is shown. */
+export function createAppKey(name: string): Promise<{ grant: AppGrant; key: string }> {
+  return json(fetch('/api/apps/keys', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+  }));
+}
+
+export function revokeAppGrant(id: string): Promise<{ ok: boolean }> {
+  return json(fetch(`/api/apps/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }));
+}

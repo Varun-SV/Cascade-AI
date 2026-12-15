@@ -198,7 +198,7 @@ await cascade.close();`, 'ts'),
     title: 'OpenAI-compatible API',
     summary: 'Point an OpenAI SDK at a Cascade server and get an orchestrated run back.',
     blocks: [
-      p('A Cascade server speaks enough of the OpenAI API for existing clients to use it. Set the client\'s `base_url` to your server\'s `/v1` and use a Cascade access token as the API key. `POST /v1/chat/completions` and `GET /v1/models` work, streaming and not.'),
+      p('A Cascade server speaks enough of the OpenAI API for existing clients to use it. Set the client\'s `base_url` to your server\'s `/v1` and use a key from **Settings → Connected apps** as the API key. `POST /v1/chat/completions` and `GET /v1/models` work, streaming and not.'),
       p('Setting up AnythingLLM, Open WebUI, LibreChat or an SDK? See [Use Cascade from other apps](/docs/other-apps).'),
       code(`from openai import OpenAI
 
@@ -237,7 +237,8 @@ print(reply.cascade)   # the tier and model that served it, its cost, and the al
         'A conversation is created for each request, because an OpenAI client resends its whole history every turn. `system` and `developer` messages become the run\'s system prompt.',
       ),
       h2('Authentication and limits'),
-      p('The API key is a Cascade access token, the same kind the desktop app and CLI get when you sign in. These are short-lived (about an hour) and renewed with a refresh token, so `/v1` suits server-side clients that can refresh. Browsers are deliberately not served: cross-origin `Authorization` headers are not allowed.'),
+      p('The API key is a key you make in **Settings → Connected apps**. It starts with `csk_`, lasts until you revoke it, and opens `/v1` and nothing else: it can\'t read your chats, memories or files, or make more keys. It is shown once when you make it; afterwards the list shows only its name and last four characters. An account can hold 25 keys at a time.'),
+      p('A Cascade access token, the kind the desktop app and CLI get when you sign in, works as the key too. It lasts about an hour and is renewed with a refresh token, and it acts as your whole account, so prefer a key. Browsers are deliberately not served: cross-origin `Authorization` headers are not allowed.'),
       p('Your plan\'s daily run and concurrency limits apply, and a refusal comes back as `429`. If the client disconnects, the run is stopped so it stops spending.'),
       h3('Errors'),
       p('Errors use OpenAI\'s envelope (`error.message`, `error.type`, `error.code`), so an SDK raises its usual exceptions. If a streamed answer ever ends up different from the final answer, the stream ends with an error chunk (`stream_reconciliation_failed`) instead of a clean stop. Retry without `stream` to get the authoritative reply.'),

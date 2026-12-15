@@ -541,12 +541,12 @@ Workers use these tools (MCP servers' tools, plugins and tools the agent writes 
 
 ## OpenAI-compatible API
 
-Anything that already talks to OpenAI can talk to Cascade. Point the client's `base_url` at your server's `/v1` and use a Cascade access token as the API key. `POST /v1/chat/completions` and `GET /v1/models` work with the official SDKs, streaming or not.
+Anything that already talks to OpenAI can talk to Cascade. Point the client's `base_url` at your server's `/v1` and use a key from **Settings → Connected apps** as the API key (it opens `/v1` and nothing else). `POST /v1/chat/completions` and `GET /v1/models` work with the official SDKs, streaming or not.
 
 ```python
 from openai import OpenAI
 
-client = OpenAI(api_key=CASCADE_ACCESS_TOKEN, base_url="http://localhost:8787/v1")
+client = OpenAI(api_key=CASCADE_API_KEY, base_url="http://localhost:8787/v1")
 reply = client.chat.completions.create(
     model="cascade",   # a routing mode, not a model
     messages=[{"role": "user", "content": "Compare Postgres and SQLite for a CLI tool."}],

@@ -18,6 +18,7 @@ import type { CloudUser } from '../lib/types.js';
 import Segmented from './Segmented.js';
 import BrowserSettings from './BrowserSettings.js';
 import EnvironmentsSettings from './EnvironmentsSettings.js';
+import ConnectedAppsSettings from './ConnectedAppsSettings.js';
 import type { BrowserPrefs } from '../lib/api.js';
 
 const TIERS: Array<{ key: 't1' | 't2' | 't3'; label: string; role: string; dot: string }> = [
@@ -136,7 +137,7 @@ export default function SettingsModal({
   const [webDefault, setWebDefault] = useState<boolean>(() => defaultWebSearch());
   const isPro = user.plan === 'pro';
 
-  type Tab = 'general' | 'appearance' | 'chat' | 'environments' | 'browser' | 'advanced' | 'privacy';
+  type Tab = 'general' | 'appearance' | 'chat' | 'environments' | 'browser' | 'apps' | 'advanced' | 'privacy';
   const [tab, setTab] = useState<Tab>('general');
   const TABS: Array<{ id: Tab; label: string }> = [
     { id: 'general', label: 'General' },
@@ -146,6 +147,8 @@ export default function SettingsModal({
     { id: 'environments' as const, label: 'Environments' },
     // Always: handing a chat to the desktop app needs nothing from the server.
     { id: 'browser' as const, label: 'Browser' },
+    // Keys for outside apps (Open WebUI, scripts) to call /v1.
+    { id: 'apps' as const, label: 'Connected apps' },
     { id: 'advanced', label: 'Advanced' },
     { id: 'privacy', label: 'Privacy' },
   ];
@@ -424,6 +427,8 @@ export default function SettingsModal({
         {tab === 'environments' && <EnvironmentsSettings browserRelay={browserRelay} workspaceRelay={workspaceRelay} />}
 
         {tab === 'browser' && <BrowserSettings {...(onBrowserPrefsChange ? { onChange: onBrowserPrefsChange } : {})} onOpenEnvironments={() => setTab('environments')} />}
+
+        {tab === 'apps' && <ConnectedAppsSettings />}
 
         {tab === 'privacy' && (
           <>
