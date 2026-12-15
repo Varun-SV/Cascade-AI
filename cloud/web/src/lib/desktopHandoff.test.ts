@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { desktopHandoffNotice, handoffFiles } from './desktopHandoff.js';
+import { desktopHandoffNotice, handoffFiles, switchThenSend } from './desktopHandoff.js';
 
 describe('handing a message to the desktop app', () => {
   it('says nothing of files when there are none', () => {
@@ -31,5 +31,30 @@ describe('handing a message to the desktop app', () => {
 
   it('says it is the Browser setting that sends the chat to the desktop', () => {
     expect(desktopHandoffNotice([])).toMatch(/^Settings → Browser is set to Run on my desktop/);
+  });
+});
+
+describe('Use my devices instead', () => {
+  it('sends once the switch is saved, if it is still wanted', async () => {
+    const send = vi.fn();
+    expect(await switchThenSend({ switchToDevices: async () => {}, stillWanted: () => true, send })).toBe('sent');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't send when the dialog was closed or another chat opened while the switch was out", async () => {
+    const send = vi.fn();
+    let wanted = true;
+    let finish: () => void = () => {};
+    const pending = switchThenSend({ switchToDevices: () => new Promise<void>((r) => { finish = r; }), stillWanted: () => wanted, send });
+    wanted = false; // the user closed the dialog, or went to another chat
+    finish();
+    expect(await pending).toBe('dropped');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("doesn't send when the switch fails", async () => {
+    const send = vi.fn();
+    expect(await switchThenSend({ switchToDevices: async () => { throw new Error('nope'); }, stillWanted: () => true, send })).toBe('failed');
+    expect(send).not.toHaveBeenCalled();
   });
 });

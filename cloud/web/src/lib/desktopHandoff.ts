@@ -39,3 +39,23 @@ export function desktopHandoffNotice(sent: string[], missed: string[] = []): str
 }
 
 export const handoffFileName = (f: HandoffAttachment): string => f.filename || (f.kind === 'document' ? 'a document' : 'an image');
+
+/**
+ * "Use my devices instead": switch the source, then send the held message, but only if it is
+ * still wanted once the switch is saved. The dialog may have been closed, or another chat opened,
+ * while the request was out; sending then would put the message where the user no longer is.
+ */
+export async function switchThenSend(opts: {
+  switchToDevices: () => Promise<void>;
+  stillWanted: () => boolean;
+  send: () => void;
+}): Promise<'sent' | 'dropped' | 'failed'> {
+  try {
+    await opts.switchToDevices();
+  } catch {
+    return 'failed';
+  }
+  if (!opts.stillWanted()) return 'dropped';
+  opts.send();
+  return 'sent';
+}

@@ -20,7 +20,7 @@ import ConversationSidebar from './chat/ConversationSidebar.js';
 import ChatPanel from './chat/ChatPanel.js';
 import ChatTopBar from './chat/ChatTopBar.js';
 import ContinueModal from './chat/ContinueModal.js';
-import { desktopHandoffNotice, handoffFileName, handoffFiles } from './lib/desktopHandoff.js';
+import { desktopHandoffNotice, handoffFileName, handoffFiles, switchThenSend } from './lib/desktopHandoff.js';
 import type { HandoffAttachment } from './lib/api.js';
 import EscalationModal from './chat/EscalationModal.js';
 import ContextApprovalDialog from './chat/ContextApprovalDialog.js';
@@ -220,27 +220,44 @@ export default function App() {
   const toDesktop = browserPrefs?.source === 'desktop';
   // A message that needs the browser, under "Run on my desktop": handed to the desktop app.
   // Its files go with it (images as bytes, documents as text); any that can't be read are named.
-  const [desktopHandoff, setDesktopHandoff] = useState<{ prompt: string; files: HandoffAttachment[]; missed: string[]; input: Parameters<typeof chat.send>[0] } | null>(null);
+  const [desktopHandoff, setDesktopHandoff] = useState<{
+    prompt: string; files: HandoffAttachment[]; missed: string[]; input: Parameters<typeof chat.send>[0];
+    /** Which dialog this is, and the chat it was opened from: a later answer checks both. */
+    seq: number; chatId: string | null;
+  } | null>(null);
+  const handoffSeqRef = useRef(0);
+  // The live chat and its send, for an answer that arrives after a render (see sendViaMyDevices).
+  const chatNowRef = useRef<{ id: string | null; send: typeof chat.send }>({ id: null, send: chat.send });
+  chatNowRef.current = { id: chat.conversationId ?? chat.activeConversation ?? null, send: chat.send };
+  const closeDesktopHandoff = () => { handoffSeqRef.current += 1; setDesktopHandoff(null); };
   const send: typeof chat.send = (input) => {
     if (chat.browserMode && toDesktop) {
-      void handoffFiles(input.attachments ?? []).then(({ files, missed }) => setDesktopHandoff({ prompt: input.prompt, files, missed, input }));
+      const seq = ++handoffSeqRef.current;
+      const chatId = chatNowRef.current.id;
+      void handoffFiles(input.attachments ?? []).then(({ files, missed }) => {
+        if (handoffSeqRef.current === seq) setDesktopHandoff({ prompt: input.prompt, files, missed, input, seq, chatId });
+      });
       return;
     }
     chat.send(input);
   };
   // "Use my devices instead": switch Settings → Browser back to My devices and send the same
-  // message here, so a paired extension, CLI or desktop app gets it through the relay.
+  // message here, so a paired extension, CLI or desktop app gets it through the relay. Only if
+  // the dialog is still this one and the same chat is still on screen once the switch is saved.
   const sendViaMyDevices = async () => {
     const pending = desktopHandoff;
     if (!pending) return;
-    try {
-      setBrowserPrefs(await setBrowserSource('device'));
-    } catch {
-      toast('Could not switch to your devices. Try Settings → Browser.');
-      return;
+    const outcome = await switchThenSend({
+      switchToDevices: async () => { setBrowserPrefs(await setBrowserSource('device')); },
+      stillWanted: () => handoffSeqRef.current === pending.seq && chatNowRef.current.id === pending.chatId,
+      send: () => { closeDesktopHandoff(); chatNowRef.current.send(pending.input); },
+    });
+    if (outcome === 'failed') toast('Could not switch to your devices. Try Settings → Browser.');
+    else if (outcome === 'dropped' && handoffSeqRef.current === pending.seq) {
+      // Still open, but another chat is on screen now: don't send into it.
+      closeDesktopHandoff();
+      toast('Switched to My devices. Send your message again in the chat you want it in.');
     }
-    setDesktopHandoff(null);
-    chat.send(pending.input);
   };
   const browserAllowance = useBrowserAllowance(user?.id, hostedBrowser, chat.busy, chat.browserMode, chat.setBrowserMode);
   const [localModelOn, setLocalModelOn] = useState(() => localModelEnabled());
@@ -674,7 +691,7 @@ export default function App() {
                 onChoose: sendViaMyDevices,
               },
             } : {})}
-            onClose={() => setDesktopHandoff(null)}
+            onClose={closeDesktopHandoff}
             onRedeemed={handleRedeemed}
           />
         )}
