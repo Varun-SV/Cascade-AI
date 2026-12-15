@@ -96,6 +96,11 @@ export function summarizeProviders(providers: readonly ProviderConfig[]): SavedP
   });
 }
 
+const PROVIDER_KEYS_PURPOSE = 'cascade-app-provider-keys-v1' as const;
+
+/** Bound into each saved record, so a record decrypts only as the user it was saved for. */
+export const providerKeysContext = (userId: string): string => `app-provider-keys:${userId}`;
+
 export function providerKeysEnabled(env: CloudEnv): boolean {
   return Boolean(env.APP_PROVIDER_KEYS_SECRET);
 }
@@ -107,14 +112,24 @@ export function providerKeysEnabled(env: CloudEnv): boolean {
  */
 export function savedProvidersFor(caller: V1Caller, env: CloudEnv, store: CloudStore): ProviderConfig[] | null {
   if (!isOutsideApp(caller) || !env.APP_PROVIDER_KEYS_SECRET) return null;
+  const secret = env.APP_PROVIDER_KEYS_SECRET;
   const row = store.getAppProviderKeys(caller.userId);
   if (!row) return null;
+  let plain: string;
   try {
-    const parsed = ProvidersSchema.safeParse(JSON.parse(decryptAtRest(row.blob, env.APP_PROVIDER_KEYS_SECRET, 'cascade-app-provider-keys-v1')));
+    plain = decryptAtRest(row.blob, secret, PROVIDER_KEYS_PURPOSE, providerKeysContext(caller.userId));
+  } catch {
+    // A changed secret, or a record that isn't this user's (copied from another
+    // account's row): it can't be read, and the user saves their keys again.
+    // There is deliberately no fallback for records saved before this binding:
+    // reading one unbound would also read another user's record copied here.
+    console.warn('[apps] saved provider keys could not be read (APP_PROVIDER_KEYS_SECRET changed, or the record is not this user\'s)');
+    return null;
+  }
+  try {
+    const parsed = ProvidersSchema.safeParse(JSON.parse(plain));
     return parsed.success ? (parsed.data as ProviderConfig[]) : null;
   } catch {
-    // The secret was changed: what was saved can't be read. The user saves again.
-    console.warn('[apps] saved provider keys could not be decrypted (was APP_PROVIDER_KEYS_SECRET changed?)');
     return null;
   }
 }
@@ -154,7 +169,7 @@ export function registerAppAccessRoutes(app: Express, env: CloudEnv, store: Clou
     }
     const providers = parsed.data as ProviderConfig[];
     const userId = req.session!.userId;
-    const blob = encryptAtRest(JSON.stringify(providers), env.APP_PROVIDER_KEYS_SECRET, 'cascade-app-provider-keys-v1');
+    const blob = encryptAtRest(JSON.stringify(providers), env.APP_PROVIDER_KEYS_SECRET, PROVIDER_KEYS_PURPOSE, providerKeysContext(userId));
     store.setAppProviderKeys(userId, blob, JSON.stringify(summarizeProviders(providers)), Date.now());
     res.json({ providerKeys: providerKeysView(env, store, userId) });
   });

@@ -716,6 +716,23 @@ describe('/v1 routes', () => {
       expect(h.made).toHaveLength(0);
     });
 
+    it("won't run on a saved record copied onto another account", async () => {
+      await shared();
+      await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
+      const other = store.upsertUser({ provider: 'dev', providerId: 'mallory', email: null, name: 'M', avatar: null });
+      const made = newAppKey();
+      store.createAppKey(other.id, { name: 'x', keyHash: made.hash, hint: made.hint }, 25, Date.now());
+      const row = store.getAppProviderKeys(userId)!;
+      store.setAppProviderKeys(other.id, row.blob, row.summary, Date.now());
+
+      const res = await ask(made.key);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('no_provider_keys');
+      expect(h.made).toHaveLength(0);
+      // The owner's own app key still runs on them.
+      expect((await ask(appKey)).status).toBe(200);
+    });
+
     it('stops using them once removed, or when the secret they were saved under changes', async () => {
       await shared();
       await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
