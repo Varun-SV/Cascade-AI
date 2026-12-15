@@ -53,6 +53,7 @@ import {
 } from './connect-broker.js';
 import { registerOpenAiCompatRoutes, OPENAI_COMPAT_JSON_ROUTES } from './openai-compat.js';
 import { registerAppAccessRoutes } from './app-access.js';
+import { registerAppOAuthRoutes } from './app-oauth.js';
 
 const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -1753,6 +1754,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   registerOpenAiCompatRoutes(app, env, store);
   // Settings → Connected apps: the keys outside apps use for /v1. See app-access.ts.
   registerAppAccessRoutes(app, env, store);
+  // Sign in with Cascade: OAuth for outside apps. See app-oauth.ts.
+  registerAppOAuthRoutes(app, env, store);
 
   // ── Serve the built SPA ──────────────────────
   // In dev, cloud/web runs its own Vite server (proxying /api, /auth,
@@ -1780,8 +1783,14 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
         }
       },
     }));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
       res.set('Cache-Control', 'no-cache');
+      // The Sign in with Cascade consent page must never be framed: another
+      // site could overlay it and steer the user's click onto "Allow".
+      if (req.path === '/oauth/authorize') {
+        res.set('Content-Security-Policy', "frame-ancestors 'none'");
+        res.set('X-Frame-Options', 'DENY');
+      }
       res.sendFile(path.join(webDistDir, 'index.html'));
     });
   }

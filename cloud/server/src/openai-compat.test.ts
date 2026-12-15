@@ -7,7 +7,7 @@ import os from 'node:os';
 import { createApp } from './app.js';
 import { CloudStore } from './db.js';
 import { SESSION_COOKIE_NAME, createNativeAccessToken, createSessionToken } from './auth/session.js';
-import { newAppKey } from './app-access.js';
+import { hashAppKey, newAppKey } from './app-access.js';
 import type { CloudEnv } from './env.js';
 import {
   CASCADE_MODELS, runControlsForModel, isCascadeModel, parseCompletionRequest, findUnsupportedParam,
@@ -744,6 +744,15 @@ describe('/v1 routes', () => {
 
     // An outside app's key: neither.
     expect((await ask(made.key)).status).toBe(200);
+    expect(h.prompts.at(-1)).not.toContain('PELICAN-7731');
+    expect(h.mcp.at(-1)).toEqual([]);
+
+    // An app the user signed in to with Cascade: neither either.
+    const client = store.registerAppClient({ name: 'Open WebUI', redirectUris: ['https://webui.example.com/cb'] }, Date.now(), 1e12);
+    const grantId = store.grantForAppClient(userId, client, Date.now());
+    const access = 'cat_test-access-token';
+    store.addAppToken({ grantId, kind: 'access', tokenHash: hashAppKey(access), expiresAt: Date.now() + 60_000 }, Date.now());
+    expect((await ask(access)).status).toBe(200);
     expect(h.prompts.at(-1)).not.toContain('PELICAN-7731');
     expect(h.mcp.at(-1)).toEqual([]);
   });
