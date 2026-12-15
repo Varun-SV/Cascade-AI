@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadEnv, dataDirIsRailwayVolume } from './env.js';
 import { CloudStore, complimentaryProAccounts } from './db.js';
+import { DEFAULT_PRO_MAX_CONCURRENT_RUNS, setProMaxConcurrentRuns } from './entitlements.js';
 import { createApp } from './app.js';
 import { attachSocket } from './socket.js';
 import { startPendingMediaSweeper } from './pending-media.js';
@@ -33,6 +34,9 @@ export function bootstrap() {
     console.log(`[storage] DATA_DIR=${path.resolve(env.DATA_DIR)} · db=${dbPath}`);
   }
   const store = new CloudStore(dbPath);
+  // Pro's runs-at-once limit, when the operator has set one.
+  setProMaxConcurrentRuns(env.PRO_MAX_CONCURRENT_RUNS ?? DEFAULT_PRO_MAX_CONCURRENT_RUNS);
+  if (env.PRO_MAX_CONCURRENT_RUNS !== undefined) console.log(`[billing] Pro runs at once: ${env.PRO_MAX_CONCURRENT_RUNS}`);
   // Pro without a subscription, for the accounts the operator names. Only the count is logged.
   const complimentary = complimentaryProAccounts(env.COMPLIMENTARY_PRO);
   store.setComplimentaryPro(complimentary);

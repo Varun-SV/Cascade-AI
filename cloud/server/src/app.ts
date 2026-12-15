@@ -1560,6 +1560,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       hasSubscription: !!user?.subscriptionId,
       // Pro given by the operator (COMPLIMENTARY_PRO), not paid for: nothing to cancel.
       complimentary: user?.billedPlan !== undefined,
+      // Pro's runs-at-once limit as this server sets it (PRO_MAX_CONCURRENT_RUNS), for the plan page.
+      proRunsAtOnce: limitsForPlan('pro').maxConcurrentRuns,
     });
   });
 
