@@ -110,7 +110,9 @@ describe('the Python sandbox\'s runner site', () => {
     const config = await request(port, 'cascadeai.in', '/api/config');
     expect(config.status).toBe(200);
     expect(JSON.parse(config.body)).toMatchObject({ sandboxRuntimes: { python: true, linux: true }, pythonSandboxOrigin: RUNNER });
-    expect(config.headers['content-security-policy']).toBeUndefined();
+    // Only the app's own frame protection: none of the runner's policy.
+    expect(config.headers['content-security-policy']).toBe("frame-ancestors 'self'");
+    expect(config.headers['x-frame-options']).toBe('SAMEORIGIN');
     // socket.io: refused on the runner's host, answered on the app's.
     expect((await request(port, RUNNER_HOST, '/socket.io/?EIO=4&transport=polling')).status).toBe(403);
     expect((await request(port, 'cascadeai.in', '/socket.io/?EIO=4&transport=polling')).status).toBe(200);

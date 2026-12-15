@@ -172,6 +172,15 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   // The Python sandbox's runner site, when this server hosts one: answered here and only
   // here, before any session, API or page of the app (runner.ts).
   if (runnerHost(env)) app.use(runnerRateLimit(env), runnerMiddleware(env));
+  // No other site may frame the app (clickjacking: a page overlays it and steers a click).
+  // 'self' rather than 'none' because the app frames its own files (a PDF in the file
+  // viewer). The runner above is answered before this and keeps its own frame-ancestors;
+  // the Sign in with Cascade consent page tightens this to 'none'.
+  app.use((_req, res, next) => {
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    next();
+  });
   // Behind Railway (and most PaaS) the app sits behind exactly one reverse
   // proxy that sets X-Forwarded-For. Without trusting it, express-rate-limit
   // THROWS ERR_ERL_UNEXPECTED_X_FORWARDED_FOR on every request (it refuses to
