@@ -120,4 +120,16 @@ describe('Settings → Connected apps', () => {
       expect(await screen.findByRole('button', { name: 'Save keys from this browser' })).toBeInTheDocument();
     });
   });
+
+  it('lists apps the user signed in to by name and the address they return to', async () => {
+    vi.mocked(fetchConnectedApps).mockResolvedValue(apps([grant(), grant({ id: 'app_9', kind: 'app', name: 'Open WebUI', hint: '', host: 'webui.example.com', lastUsedAt: NOW - 3 * 3600_000 })]));
+    vi.mocked(revokeAppGrant).mockResolvedValue({ ok: true });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<ConnectedAppsSettings origin="https://cascadeai.in" now={() => NOW} />);
+    const section = await screen.findByRole('region', { name: 'Apps you signed in to' });
+    expect(section).toHaveTextContent('webui.example.com · Last used 3 h ago');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Revoke Open WebUI' })[1]!);
+    await waitFor(() => expect(revokeAppGrant).toHaveBeenCalledWith('app_9'));
+    expect(confirm.mock.calls[0]![0]).toContain('Sign “Open WebUI” out?');
+  });
 });

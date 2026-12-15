@@ -1,5 +1,6 @@
 import type { DocPage } from './types.js';
 import { OTHER_APPS } from './other-apps.js';
+import { SIGN_IN_WITH_CASCADE } from './sign-in-with-cascade.js';
 import { code, h2, h3, note, ol, p, table, tip, ul, warn } from './dsl.js';
 
 const S = 'getting-started';
@@ -239,6 +240,7 @@ print(reply.cascade)   # the tier and model that served it, its cost, and the al
       ),
       h2('Authentication and limits'),
       p('The API key is a key you make in **Settings → Connected apps**. It starts with `csk_`, lasts until you revoke it, and opens `/v1` and nothing else: it can\'t read your chats, memories or files, or make more keys. It is shown once when you make it; afterwards the list shows only its name and last four characters. An account can hold 25 keys at a time.'),
+      p('An app can instead have its users sign in: [Sign in with Cascade](/docs/sign-in-with-cascade) gives it OAuth tokens with the same reach as a key.'),
       p('A Cascade access token, the kind the desktop app and CLI get when you sign in, works as the key too. It lasts about an hour and is renewed with a refresh token, and it acts as your whole account, so prefer a key. Browsers are deliberately not served: cross-origin `Authorization` headers are not allowed.'),
       p('Your plan\'s daily run and concurrency limits apply, and a refusal comes back as `429`. If the client disconnects, the run is stopped so it stops spending.'),
       h3('Errors'),
@@ -246,4 +248,5 @@ print(reply.cascade)   # the tier and model that served it, its cost, and the al
     ],
   },
   OTHER_APPS,
+  SIGN_IN_WITH_CASCADE,
 ];

@@ -738,13 +738,19 @@ export function removeBrowserEndpoint(): Promise<BrowserPrefs> {
 
 // ── Connected apps (/v1 API keys) ──
 
-/** An outside app's access to /v1: for now, an API key the user made. The key itself is never listed. */
+/**
+ * An outside app's access to /v1: an API key the user made (never listed itself),
+ * or an app they signed in to with Cascade.
+ */
 export interface AppGrant {
   id: string;
-  kind: 'key';
+  kind: 'key' | 'app';
+  /** The key's name, or the name the app gave itself. */
   name: string;
-  /** The key's last four characters, to tell keys apart. */
+  /** A key's last four characters, to tell keys apart. Empty for an app. */
   hint: string;
+  /** For an app: the host it signs in back to. */
+  host?: string | null;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -791,4 +797,32 @@ export function createAppKey(name: string): Promise<{ grant: AppGrant; key: stri
 
 export function revokeAppGrant(id: string): Promise<{ ok: boolean }> {
   return json(fetch(`/api/apps/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }));
+}
+
+// ── Sign in with Cascade (consent page) ──
+
+/** What the consent page shows: the app's own name, and the host it returns to. */
+export interface OAuthRequestInfo { client: { name: string }; host: string; redirectUri: string }
+
+/** A request the server refused. `redirect` is set when the error goes back to the app. */
+export class OAuthRequestError extends Error {
+  constructor(message: string, readonly redirect: string | null) { super(message); }
+}
+
+async function oauthJson<T>(p: Promise<Response>): Promise<T> {
+  const res = await p;
+  const body = await res.json().catch(() => ({})) as { error?: string; redirect?: string | null };
+  if (!res.ok) throw new OAuthRequestError(body.error ?? `Request failed: ${res.status}`, body.redirect ?? null);
+  return body as T;
+}
+
+export function fetchOAuthRequest(search: string): Promise<OAuthRequestInfo> {
+  return oauthJson(fetch(`/api/oauth/authorize${search}`, { credentials: 'include' }));
+}
+
+/** Allow or refuse; the answer is where to send the user (back to the app). */
+export function decideOAuthRequest(params: Record<string, string>, decision: 'allow' | 'deny'): Promise<{ redirect: string }> {
+  return oauthJson(fetch('/api/oauth/authorize', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...params, decision }),
+  }));
 }
