@@ -20,9 +20,12 @@ type Phase =
  * the host it returns to is shown as prominently, and what it can and can't
  * do is said plainly.
  */
+/** Leaves the page. Module-level so the default is the same function every render: the load effect depends on it. */
+const leave = (url: string): void => window.location.assign(url);
+
 export default function OAuthConsent({
   search = window.location.search,
-  go = (url: string) => window.location.assign(url),
+  go = leave,
 }: {
   search?: string;
   /** Leaves the page (back to the app, or to sign in). */

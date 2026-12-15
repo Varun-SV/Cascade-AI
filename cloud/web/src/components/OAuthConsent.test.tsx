@@ -69,4 +69,16 @@ describe('Sign in with Cascade consent page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('did not register');
     expect(go2).not.toHaveBeenCalled();
   });
+
+  it('asks the server once when rendered as Root does, with no callbacks passed', async () => {
+    vi.mocked(fetchMe).mockResolvedValue(ME as never);
+    vi.mocked(fetchOAuthRequest).mockResolvedValue({ client: { name: 'Open WebUI' }, host: 'webui.example.com', redirectUri: 'https://webui.example.com/cb' });
+    window.history.replaceState(null, '', `/oauth/authorize${SEARCH}`);
+    render(<OAuthConsent />);
+    await screen.findByRole('button', { name: 'Allow' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fetchMe).toHaveBeenCalledTimes(1);
+    expect(fetchOAuthRequest).toHaveBeenCalledTimes(1);
+    window.history.replaceState(null, '', '/');
+  });
 });
