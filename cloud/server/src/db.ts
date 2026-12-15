@@ -620,6 +620,16 @@ export class CloudStore {
         revoked_at INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_app_grants_user ON app_grants(user_id);
+
+      -- Provider keys a user chose to save for outside apps' /v1 runs. The
+      -- blob is AES-256-GCM under APP_PROVIDER_KEYS_SECRET (secrets.ts); the
+      -- summary is what the list shows (type, label, last four characters).
+      CREATE TABLE IF NOT EXISTS app_provider_keys (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        blob TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `);
 
     // Additive columns — ALTER ... ADD COLUMN throws if the column already
@@ -2132,6 +2142,23 @@ export class CloudStore {
     const r = this.db.prepare('SELECT id, user_id FROM app_grants WHERE key_hash = ? AND kind = ? AND revoked_at IS NULL').get(keyHash, 'key') as
       { id: string; user_id: string } | undefined;
     return r ? { grantId: r.id, userId: r.user_id } : null;
+  }
+
+  /** Saves (replaces) the user's provider keys for apps: an encrypted blob and its display summary. */
+  setAppProviderKeys(userId: string, blob: string, summary: string, now: number): void {
+    this.db.prepare(`INSERT INTO app_provider_keys (user_id, blob, summary, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET blob = excluded.blob, summary = excluded.summary, updated_at = excluded.updated_at`)
+      .run(userId, blob, summary, now);
+  }
+
+  getAppProviderKeys(userId: string): { blob: string; summary: string; updatedAt: number } | null {
+    const r = this.db.prepare('SELECT blob, summary, updated_at FROM app_provider_keys WHERE user_id = ?').get(userId) as
+      { blob: string; summary: string; updated_at: number } | undefined;
+    return r ? { blob: r.blob, summary: r.summary, updatedAt: r.updated_at } : null;
+  }
+
+  deleteAppProviderKeys(userId: string): boolean {
+    return this.db.prepare('DELETE FROM app_provider_keys WHERE user_id = ?').run(userId).changes > 0;
   }
 
   /** Notes a grant's use, at most once per `everyMs`, so a busy key is not a write per call. */
