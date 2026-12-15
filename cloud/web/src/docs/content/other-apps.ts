@@ -13,18 +13,19 @@ export const OTHER_APPS: DocPage = {
     h2('What you need'),
     ul(
       '**The base URL.** On a self-hosted server that is `http://localhost:8787/v1`, with `8787` being the default `PORT`. On the hosted site it is `https://cascadeai.in/v1`. The `/v1` at the end matters.',
-      '**An access token as the API key.** It goes in the usual `Authorization: Bearer <token>` header, which every app below sets for you.',
+      '**An API key.** Make one in **Settings → Connected apps**. It goes in the usual `Authorization: Bearer <key>` header, which every app below sets for you.',
       '**A way for the server to reach a model.** See "Provider keys" below.',
     ),
     p('There is no setting to turn the API on. It is served by every Cascade server.'),
 
-    h2('Get an access token'),
-    p('Sign in with the CLI, pointing it at your server:'),
-    code(`cascade login --server http://localhost:8787`),
-    p('Leave out `--server` to sign in to `https://cascadeai.in`. The CLI saves the session in `~/.cascade-ai/cloud-session.json`. The `accessToken` field in that file is the value to paste as the API key.'),
-    warn('Access tokens last about an hour. An app that stores one fixed key will start getting `401 invalid_api_key` after that, and you paste in a fresh token. Any CLI command that talks to the server, such as `cascade whoami`, renews an expiring token in that file. There is no long-lived API key today. Treat the token like a password: it acts as your account.', 'Tokens are short-lived'),
-    p('Server-side code can do better than pasting: sign in, keep the refresh token, and renew the access token before it expires. See [Authentication and limits](/docs/openai-api#authentication-and-limits).'),
-
+    h2('Get an API key'),
+    ol(
+      'Sign in to your Cascade server in the browser and open **Settings → Connected apps**.',
+      'Name the key after the app that will use it (for example "Open WebUI") and choose **Create key**.',
+      'Copy the key. It starts with `csk_` and is shown only once.',
+    ),
+    p('A key lasts until you revoke it on the same page, and stops working at once when you do. It opens Cascade\'s model API (`/v1`) and nothing else: it can\'t read your chats, memories or files, and a run it starts doesn\'t use your memories, your connectors (MCP servers) or your own skills. Make one key per app, so you can revoke one app without touching the others.'),
+    tip('A Cascade access token also works as the key: `cascade login`, then the `accessToken` field in `~/.cascade-ai/cloud-session.json`. It lasts about an hour and acts as your whole account, so use it only for a quick test.', 'Signed-in tokens'),
     h2('Model names'),
     p('`model` is a routing mode, not a model. Use one of these:'),
     table(
@@ -59,7 +60,7 @@ export const OTHER_APPS: DocPage = {
     ol(
       'Open **Settings**, then **LLM Preference**, and choose **Generic OpenAI** as the provider.',
       'Set **Base URL** to `http://localhost:8787/v1` (or your server\'s address, ending in `/v1`).',
-      'Set **API Key** to your access token.',
+      'Set **API Key** to your API key.',
       'Under **Selected Model**, pick `cascade` from the list. AnythingLLM loads the list from `GET /v1/models`. If the list stays empty, type `cascade` into the "Model id used for chat requests" box.',
       'Under the advanced settings, set **Model context window** (the field asks for a number such as `4096`) and **Max Tokens** (such as `1024`). Keep Max Tokens at 256 or more.',
       'Save.',
@@ -67,7 +68,7 @@ export const OTHER_APPS: DocPage = {
     table(
       ['In the app', 'Setting in AnythingLLM\'s `.env`', 'Value'],
       ['Base URL', '`GENERIC_OPEN_AI_BASE_PATH`', '`http://localhost:8787/v1`'],
-      ['API Key', '`GENERIC_OPEN_AI_API_KEY`', 'your access token'],
+      ['API Key', '`GENERIC_OPEN_AI_API_KEY`', 'your API key'],
       ['Selected Model', '`GENERIC_OPEN_AI_MODEL_PREF`', '`cascade`'],
       ['Model context window', '`GENERIC_OPEN_AI_MODEL_TOKEN_LIMIT`', 'a number, such as `4096`'],
       ['Max Tokens', '`GENERIC_OPEN_AI_MAX_TOKENS`', 'a number, `256` or more'],
@@ -80,18 +81,18 @@ export const OTHER_APPS: DocPage = {
     ol(
       'Sign in as an admin. Open **Admin Settings**, then **Connections**, then the **OpenAI API** section, and use the plus button to **Add Connection**.',
       'Set **URL** to `http://localhost:8787/v1`. The field is labelled "API Base URL".',
-      'Set **Auth** to **Bearer** and paste your access token as the **API Key**.',
+      'Set **Auth** to **Bearer** and paste your API key as the **API Key**.',
       'Set **API Type** to **Chat Completions**. Cascade does not serve the Responses API.',
       'Under **Model IDs**, either leave it empty, so Open WebUI lists whatever `GET /v1/models` returns, or add `cascade`, `cascade-fast` and `cascade-quality` yourself.',
       'Use the **Verify Connection** button, then **Save**. Pick one of the Cascade models in a new chat.',
     ),
     p('To set it up from the environment instead, Open WebUI reads these variables:'),
     code(`OPENAI_API_BASE_URL=http://localhost:8787/v1
-OPENAI_API_KEY=<your access token>
+OPENAI_API_KEY=<your API key>
 
 # For several connections, separate the entries with ";" (matched by position):
 # OPENAI_API_BASE_URLS=https://api.openai.com/v1;http://localhost:8787/v1
-# OPENAI_API_KEYS=<openai key>;<your access token>`, 'bash'),
+# OPENAI_API_KEYS=<openai key>;<your API key>`, 'bash'),
     tip('Open WebUI also uses a model for small jobs such as chat titles and follow-up suggestions. By default that is the model you are chatting with, so each of those is a Cascade run too. In **Admin Settings** you can point the task model at a different connection, or turn the helpers off, if you want to save your daily runs.', 'Background tasks'),
     p('If Open WebUI runs in Docker, the same `localhost` caveat as for AnythingLLM applies.'),
 
@@ -102,7 +103,7 @@ cache: true
 endpoints:
   custom:
     - name: "Cascade"
-      apiKey: "\${CASCADE_ACCESS_TOKEN}"
+      apiKey: "\${CASCADE_API_KEY}"
       baseURL: "http://localhost:8787/v1"
       models:
         default: ["cascade", "cascade-fast", "cascade-quality"]
@@ -111,8 +112,8 @@ endpoints:
       titleModel: "cascade-fast"
       modelDisplayLabel: "Cascade"
       dropParams: ["stop", "frequency_penalty", "presence_penalty", "top_p"]`, 'yaml', 'librechat.yaml'),
-    p('Put the token in LibreChat\'s `.env` file. `${CASCADE_ACCESS_TOKEN}` in the yaml is replaced with it:'),
-    code(`CASCADE_ACCESS_TOKEN=<your access token>`, 'bash', '.env'),
+    p('Put the key in LibreChat\'s `.env` file. `${CASCADE_API_KEY}` in the yaml is replaced with it:'),
+    code(`CASCADE_API_KEY=<your API key>`, 'bash', '.env'),
     ul(
       '`name` is the label in the endpoint menu. `apiKey` and `baseURL` are the key and the server\'s `/v1` address.',
       '`models.default` is required and must list at least one model. `models.fetch: true` also asks the server for `GET /v1/models`.',
@@ -126,7 +127,7 @@ endpoints:
     h3('Python'),
     code(`from openai import OpenAI
 
-client = OpenAI(api_key="<your access token>", base_url="http://localhost:8787/v1")
+client = OpenAI(api_key="<your API key>", base_url="http://localhost:8787/v1")
 
 reply = client.chat.completions.create(
     model="cascade",
@@ -153,7 +154,7 @@ for chunk in stream:
     code(`import OpenAI from 'openai';
 
 const client = new OpenAI({
-  apiKey: process.env.CASCADE_ACCESS_TOKEN,
+  apiKey: process.env.CASCADE_API_KEY,
   baseURL: 'http://localhost:8787/v1',
 });
 
@@ -170,7 +171,7 @@ for await (const chunk of stream) {
     h2('If something fails'),
     table(
       ['You see', 'Why'],
-      ['`401 invalid_api_key`', 'The token is missing, wrong or expired. Get a fresh one.'],
+      ['`401 invalid_api_key`', 'The key is missing, mistyped or revoked (or a signed-in token has expired). Make a new key in Settings → Connected apps.'],
       ['`404 model_not_found`', 'The model is not `cascade`, `cascade-fast` or `cascade-quality`.'],
       ['`400 no_provider_keys`', 'The server has no provider keys of its own for you (more than one account, or none set in `.env`), and the request carried no `providers`.'],
       ['`400` naming a parameter', 'The app sent a setting Cascade does not support. Turn it off in the app, or add it to LibreChat\'s `dropParams`.'],

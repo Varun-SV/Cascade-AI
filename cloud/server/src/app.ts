@@ -52,6 +52,7 @@ import {
   brokerAuthorizeUrl, brokerExchangeCode,
 } from './connect-broker.js';
 import { registerOpenAiCompatRoutes, OPENAI_COMPAT_JSON_ROUTES } from './openai-compat.js';
+import { registerAppAccessRoutes } from './app-access.js';
 
 const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -1750,6 +1751,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   // Registered before the SPA catch-all so an SDK client gets JSON rather than
   // the app shell. See openai-compat.ts.
   registerOpenAiCompatRoutes(app, env, store);
+  // Settings → Connected apps: the keys outside apps use for /v1. See app-access.ts.
+  registerAppAccessRoutes(app, env, store);
 
   // ── Serve the built SPA ──────────────────────
   // In dev, cloud/web runs its own Vite server (proxying /api, /auth,
