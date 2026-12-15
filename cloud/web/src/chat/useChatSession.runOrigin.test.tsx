@@ -200,7 +200,10 @@ describe('an ending names the run that was sent', () => {
       'B is left exactly as it was — A\'s rollback is not B\'s business',
     ).toEqual([]);
     await act(async () => { releaseClassifier?.(null); await Promise.resolve(); });
-    expect(fake.sent.filter((m) => m.event === 'chat:run'), 'and the cancelled send stayed cancelled').toHaveLength(1);
+    // Several chats can run at once now, so a send waiting in A is A's alone: Stop in B
+    // (which shows no Stop for it) does not cancel it, and it goes out once classified.
+    expect(fake.sent.filter((m) => m.event === 'chat:run'), 'A\'s send is A\'s, and went out').toHaveLength(2);
+    expect(fake.sent.filter((m) => m.event === 'chat:run')[1]?.payload, 'for A').toMatchObject({ conversationId: 'convo-A' });
   });
 
   it('stops expecting a first-turn id once the send is cancelled', async () => {

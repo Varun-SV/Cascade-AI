@@ -119,8 +119,8 @@ interface Props {
   /** A run is going in THIS chat: Stop takes Send's place. */
   busy: boolean;
   /**
-   * A run is going in ANOTHER chat of this window, which can only follow one of its own
-   * runs at a time: Send waits for it, and says so.
+   * Runs in OTHER chats of this window already use every run the plan allows at once:
+   * Send waits for one to finish, and says so.
    */
   elsewhereBusy?: boolean;
   onSend: (input: SendInput) => void;
@@ -560,7 +560,7 @@ export default function Composer({
         ref={textRef}
         aria-label="Message Cascade"
         className="max-h-[200px] min-h-12 w-full resize-none bg-transparent px-2 pb-1.5 pt-2 text-[15.5px] leading-[1.45] text-ink-50 outline-none placeholder:text-ink-500"
-        placeholder={!hasProviders ? 'Add an API key to start' : elsewhereBusy ? 'Another chat is still working. Open it to follow or stop it.' : 'Ask Cascade anything'}
+        placeholder={!hasProviders ? 'Add an API key to start' : elsewhereBusy ? 'Your other chats are using every run your plan allows at once. Send when one finishes.' : 'Ask Cascade anything'}
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={onKeyDown}
