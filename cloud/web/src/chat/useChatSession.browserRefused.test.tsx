@@ -197,3 +197,22 @@ describe('useChatSession — today\u2019s browser sessions were used up', () => 
     expect(fake.subscribed('browser:limit')).toBe(false);
   });
 });
+
+describe('useChatSession — which device the browser is on', () => {
+  it('names the device for the chat on screen, and keeps another chat\'s to itself', () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general'));
+    expect(fake.subscribed('browser:device')).toBe(true);
+
+    act(() => { fake.fire('browser:device', { conversationId: 'some-other-conversation', device: { name: 'Old laptop', kind: 'cli' } }); });
+    expect(view.result.current.browserDeviceNotice).toBeNull();
+
+    act(() => { fake.fire('browser:device', { device: { name: 'Work Chrome', kind: 'extension' } }); });
+    expect(view.result.current.browserDeviceNotice).toEqual({
+      text: "This run's browser is on “Work Chrome” (Chrome extension). Choose the device in Settings → Browser.", warn: false,
+    });
+
+    act(() => { fake.fire('browser:device', { device: null, chosen: { name: 'Work Chrome' } }); });
+    expect(view.result.current.browserDeviceNotice).toMatchObject({ warn: true });
+  });
+});

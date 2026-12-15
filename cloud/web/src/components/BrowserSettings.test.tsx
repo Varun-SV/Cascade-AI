@@ -2,15 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import BrowserSettings from './BrowserSettings.js';
-import { fetchBrowserPrefs, removeBrowserEndpoint, saveBrowserEndpoint, setBrowserSource, type BrowserPrefs } from '../lib/api.js';
+import { fetchBrowserPrefs, fetchRelayDevices, removeBrowserEndpoint, saveBrowserEndpoint, setBrowserDevice, setBrowserSource, type BrowserPrefs, type RelayDevice } from '../lib/api.js';
 
 vi.mock('../lib/api.js', () => ({
   fetchBrowserPrefs: vi.fn(), setBrowserSource: vi.fn(), saveBrowserEndpoint: vi.fn(), removeBrowserEndpoint: vi.fn(),
+  fetchRelayDevices: vi.fn(async () => []), setBrowserDevice: vi.fn(),
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const prefs = (over: Partial<BrowserPrefs> = {}): BrowserPrefs => ({
-  source: 'device', endpoint: null, offers: { device: true, endpoint: true, desktop: true }, privateEndpoints: false, ...over,
+  source: 'device', deviceId: null, endpoint: null, offers: { device: true, endpoint: true, desktop: true }, privateEndpoints: false, ...over,
 });
 
 describe('Settings → Browser: where runs get a browser (stage 6)', () => {
@@ -62,5 +63,51 @@ describe('Settings → Browser: where runs get a browser (stage 6)', () => {
     fireEvent.click(within(await screen.findByRole('group', { name: 'Where runs get a browser' })).getByRole('button', { name: 'Run on my desktop' }));
     await waitFor(() => expect(setBrowserSource).toHaveBeenCalledWith('desktop'));
     expect(await screen.findByText(/handed to the Cascade desktop app with a one-time code/)).toBeInTheDocument();
+  });
+
+  describe('which device browser runs use', () => {
+    const devices: RelayDevice[] = [
+      { id: 'd-ext', name: 'Work Chrome', kind: 'extension', createdAt: 0, lastSeenAt: 1, online: true },
+      { id: 'd-cli', name: 'Old laptop', kind: 'cli', createdAt: 0, lastSeenAt: 2, online: false },
+    ];
+
+    it('lists the paired devices after "most recent", and saves the pick', async () => {
+      const onChange = vi.fn();
+      vi.mocked(fetchBrowserPrefs).mockResolvedValue(prefs());
+      vi.mocked(fetchRelayDevices).mockResolvedValue(devices);
+      vi.mocked(setBrowserDevice).mockResolvedValue(prefs({ deviceId: 'd-ext' }));
+      render(<BrowserSettings onChange={onChange} />);
+      const group = await screen.findByRole('radiogroup', { name: 'Browser runs use' });
+      await waitFor(() => expect(within(group).getAllByRole('radio')).toHaveLength(3));
+      const options = within(group).getAllByRole('radio');
+      expect(options.map((o) => o.getAttribute('aria-label'))).toEqual([
+        'Whichever device was online most recently', 'Work Chrome, Chrome extension, online', 'Old laptop, Cascade CLI, offline',
+      ]);
+      expect(options[0]).toBeChecked();
+      fireEvent.click(options[1]!);
+      await waitFor(() => expect(setBrowserDevice).toHaveBeenCalledWith('d-ext'));
+      await waitFor(() => expect(within(group).getAllByRole('radio')[1]).toBeChecked());
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ deviceId: 'd-ext' }));
+    });
+
+    it('goes back to the most recent', async () => {
+      vi.mocked(fetchBrowserPrefs).mockResolvedValue(prefs({ deviceId: 'd-cli' }));
+      vi.mocked(fetchRelayDevices).mockResolvedValue(devices);
+      vi.mocked(setBrowserDevice).mockResolvedValue(prefs({ deviceId: null }));
+      render(<BrowserSettings />);
+      const group = await screen.findByRole('radiogroup', { name: 'Browser runs use' });
+      await waitFor(() => expect(within(group).getAllByRole('radio')).toHaveLength(3));
+      expect(within(group).getAllByRole('radio')[2]).toBeChecked();
+      fireEvent.click(within(group).getAllByRole('radio')[0]!);
+      await waitFor(() => expect(setBrowserDevice).toHaveBeenCalledWith(null));
+    });
+
+    it('is not shown when the server has no relay for devices', async () => {
+      vi.mocked(fetchBrowserPrefs).mockResolvedValue(prefs({ offers: { device: false, endpoint: false, desktop: true } }));
+      render(<BrowserSettings />);
+      await screen.findByRole('group', { name: 'Where runs get a browser' });
+      expect(screen.queryByRole('radiogroup', { name: 'Browser runs use' })).not.toBeInTheDocument();
+      expect(fetchRelayDevices).not.toHaveBeenCalled();
+    });
   });
 });

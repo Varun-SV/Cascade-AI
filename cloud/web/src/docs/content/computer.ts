@@ -104,7 +104,7 @@ cascade relay devices        # your devices, and which are online
 cascade relay forget         # remove this machine, on the server and here`),
       p('`serve` uses Playwright\'s Chromium, or `--chromium <path>`, or the `CASCADE_RELAY_CHROMIUM` variable.'),
       h2('Using it from the web'),
-      p('Turn on **Browser** in the composer\'s Tools menu. A run that needs a browser asks your most recently seen online device. If none is online, the run goes on without a browser, so keep the extension or `cascade relay serve` running.'),
+      p('Turn on **Browser** in the composer\'s Tools menu. A run that needs a browser asks your most recently seen online device, or the one you choose under **Settings**, then **Browser**, **Browser runs use**. A chosen device is the only one asked. The run says which device its browser is on; if that device (or, with no choice, every device) is offline, the run goes on without a browser and says so. Keep the extension or `cascade relay serve` running, and remove a device you no longer use under **Settings**, then **Environments**, or with `cascade relay forget`.'),
       h3('Where your runs\' browser comes from'),
       p('**Settings**, then **Browser**, picks the source (the devices themselves are under **Environments**):'),
       ul(

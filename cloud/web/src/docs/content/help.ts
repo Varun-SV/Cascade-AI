@@ -90,7 +90,7 @@ export const HELP: DocPage[] = [
       h2('A run never got a browser'),
       ul(
         'The **Browser** switch in the Tools menu must be on for that message.',
-        'A run asks your most recently seen **online** device. If none is online, the run goes on **without a browser**. Keep the extension signed in, or `cascade relay serve` running, or the desktop app open with Cloud runs paired. **Settings**, then **Environments**, shows which are online.',
+        'A run asks your most recently seen **online** device, unless you chose one under **Settings**, then **Browser**, **Browser runs use**. While it works, the chat says which device its browser is on. If it names a device you did not expect (often a `cascade relay serve` left running somewhere), choose the right one there, or remove the other under **Settings**, then **Environments** (or `cascade relay forget` on that computer). If none is online, the run goes on **without a browser**. Keep the extension signed in, or `cascade relay serve` running, or the desktop app open with Cloud runs paired. **Settings**, then **Environments**, shows which are online.',
         'The device\'s question is the approval. If it was closed or refused, the run has no browser.',
         'A run that needs a site on your own network (`localhost`, `192.168.x`) has to use the CLI device. The extension and desktop app block private addresses.',
       ),

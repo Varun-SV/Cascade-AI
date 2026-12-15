@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { browserDeviceNote, type BrowserDeviceNote } from '../lib/browserDevice.js';
 import { environmentForRun } from '../lib/workspaceRun.js';
 import { plainAction } from '../lib/plainStatus.js';
 import type { Socket } from 'socket.io-client';
@@ -1381,6 +1382,9 @@ export function useChatSession(
   // the only entry, and the first run's refusal, still true, vanished.
   const [browserRefusals, setBrowserRefusals] = useState<Record<string, Array<{ taskId?: string; text: string }>>>({});
   const browserRefusedNotice = browserRefusals[activeConversationId() ?? '']?.at(-1)?.text ?? null;
+  // Which of the user's devices this chat's run has its browser on, or why it has none, by chat.
+  const [browserDeviceNotes, setBrowserDeviceNotes] = useState<Record<string, BrowserDeviceNote>>({});
+  const browserDeviceNotice = browserDeviceNotes[activeConversationId() ?? ''] ?? null;
   /** Forget a conversation's refusals, or only the one about `taskId`. */
   const clearBrowserRefusal = (key: string, taskId?: string) => {
     setBrowserRefusals((prev) => {
@@ -1750,6 +1754,14 @@ export function useChatSession(
         return { ...prev, [key]: [...others, { ...(taskId ? { taskId } : {}), text }] };
       });
     };
+    const onBrowserDevice = (e: { conversationId?: string; runId?: string }) => {
+      const note = browserDeviceNote(e);
+      if (!note) return;
+      // Adopt first, as for a refusal: a first turn is when the pane has no id yet.
+      adoptConversationId(e?.conversationId, e?.runId);
+      const key = typeof e?.conversationId === 'string' ? e.conversationId : (activeConversationId() ?? '');
+      setBrowserDeviceNotes((prev) => ({ ...prev, [key]: note }));
+    };
     const onBrowserBusy = (e: { conversationId?: string; taskId?: string; limit?: number }) => {
       const n = typeof e.limit === 'number' && e.limit > 0 ? e.limit : 1;
       recordBrowserRefusal(e,
@@ -2081,6 +2093,7 @@ export function useChatSession(
     socket.on('provider:exhausted', onProviderExhausted);
     socket.on('knowledge:retrieved', onKnowledge);
     socket.on('file:created', onFileCreated);
+    socket.on('browser:device', onBrowserDevice);
     socket.on('browser:busy', onBrowserBusy);
     socket.on('browser:limit', onBrowserLimit);
     return () => {
@@ -2109,6 +2122,7 @@ export function useChatSession(
       socket.off('browser:frame', onBrowserFrame);
       socket.off('browser:watching', onBrowserWatching);
       socket.off('browser:live-view', onLiveView);
+      socket.off('browser:device', onBrowserDevice);
       socket.off('browser:busy', onBrowserBusy);
       socket.off('browser:limit', onBrowserLimit);
     };
@@ -3596,7 +3610,7 @@ export function useChatSession(
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,
     escalation, escalations, escalationQueued: escalations.length, resolveEscalation, clearEscalation,
     skipAllEscalations,
-    contextApproval, contextApprovals, resolveContextApproval, compactionNotice, providerNotice, knowledgeNotice, browserRefusedNotice, activity,
+    contextApproval, contextApprovals, resolveContextApproval, compactionNotice, providerNotice, knowledgeNotice, browserRefusedNotice, browserDeviceNotice, activity,
     browserLiveView, browserActive, browserTaskId, browserFrame, browserStreaming,
     browserHuman, browserCapturing, browserConfirmed, browserNotice, stopBrowser,
     browserDevice, browserSteps, focusBrowser,
