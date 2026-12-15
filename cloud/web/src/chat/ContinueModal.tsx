@@ -19,6 +19,8 @@ interface Props {
   onRedeemed: (conversationId: string) => void;
   /** Why the chat is being sent, when it's for a reason: shown first, and opens on Send. */
   notice?: string;
+  /** Another way to go on instead of sending the chat, shown under the notice (e.g. "Use my devices instead"). */
+  alternative?: { label: string; detail?: string; onChoose: () => Promise<void> | void };
 }
 
 type Tab = 'send' | 'receive';
@@ -35,14 +37,28 @@ const tabBtn = (active: boolean) =>
     active ? 'bg-elev/[0.1] text-ink-50 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]' : 'text-ink-400 hover:text-ink-200'
   }`;
 
-export default function ContinueModal({ transcript, onClose, onRedeemed, notice }: Props) {
+export default function ContinueModal({ transcript, onClose, onRedeemed, notice, alternative }: Props) {
   const canSend = !!transcript && transcript.messages.length > 0;
   const [tab, setTab] = useState<Tab>(canSend ? 'send' : 'receive');
+  const [choosing, setChoosing] = useState(false);
+  const choose = async () => {
+    if (!alternative) return;
+    setChoosing(true);
+    try { await alternative.onChoose(); } finally { setChoosing(false); }
+  };
 
   return (
     <Modal title="Continue elsewhere" onClose={onClose}>
       <div className="flex flex-col gap-4 p-4 text-sm text-ink-100">
         {notice && <p role="note" className="m-0 rounded-lg bg-elev/[0.05] px-3 py-2 text-xs leading-relaxed text-ink-200">{notice}</p>}
+        {alternative && (
+          <div className="flex flex-col gap-1.5">
+            <button type="button" onClick={() => void choose()} disabled={choosing} className="cz-btn cz-btn-ghost h-10 w-full">
+              {choosing ? <Loader2 size={15} className="animate-spin" /> : <Monitor size={15} />} {alternative.label}
+            </button>
+            {alternative.detail && <p className="m-0 text-[11.5px] leading-snug text-ink-400">{alternative.detail}</p>}
+          </div>
+        )}
         <div className="flex gap-1 rounded-xl border border-elev/10 bg-elev/[0.03] p-1">
           <button type="button" className={tabBtn(tab === 'send')} onClick={() => setTab('send')}>
             <Send size={13} /> Send this chat
