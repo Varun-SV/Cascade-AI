@@ -674,11 +674,15 @@ describe('a run says which of your devices its browser is on', () => {
     agentUrl: (t: string) => `ws://127.0.0.1:1/agent/${t}`,
   }) as unknown as import('./browser-relay.js').BrowserRelay;
 
-  async function runWith(online: (ids: { ext: string; cli: string }) => string[], chosen?: (ids: { ext: string; cli: string }) => string) {
+  async function runWith(
+    online: (ids: { ext: string; cli: string }) => string[],
+    chosen?: (ids: { ext: string; cli: string }) => string,
+    opts: { removeChosen?: boolean; env?: NodeJS.ProcessEnv } = {},
+  ) {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-rb-device-'));
     store = new CloudStore(path.join(dir, 'cloud.db'));
     stub = await startStubOpenAIServer();
-    const env = loadEnv(baseEnv(dir));
+    const env = loadEnv({ ...baseEnv(dir), ...opts.env });
     const user = store.upsertUser({ provider: 'dev', providerId: 'tester', email: null, name: 'Tester', avatar: null });
     const ext = store.createRelayDevice(user.id, { name: 'Work Chrome', kind: 'extension', publicKey: 'k1' }, 10, 1)!;
     const cli = store.createRelayDevice(user.id, { name: 'Old laptop', kind: 'cli', publicKey: 'k2' }, 10, 2)!;
@@ -687,6 +691,7 @@ describe('a run says which of your devices its browser is on', () => {
     store.touchRelayDevice(cli.id, 200);
     const ids = { ext: ext.id, cli: cli.id };
     if (chosen) store.setBrowserDevice(user.id, chosen(ids));
+    if (chosen && opts.removeChosen) store.revokeRelayDevice(user.id, chosen(ids), 300);
     const socket = new FakeSocket();
     const payload = parseChatRunPayload({
       prompt: 'hello',
@@ -714,6 +719,21 @@ describe('a run says which of your devices its browser is on', () => {
   it('says the chosen device is offline rather than using another one', async () => {
     const said = await runWith(({ cli }) => [cli], ({ ext }) => ext);
     expect(said[0]).toMatchObject({ device: null, chosen: { name: 'Work Chrome' } });
+  }, 30_000);
+
+  it('forgets a chosen device once it is removed, and uses the most recent online one again', async () => {
+    const said = await runWith(({ cli }) => [cli], ({ ext }) => ext, { removeChosen: true });
+    expect(said[0]).toMatchObject({ device: { name: 'Old laptop', kind: 'cli' } });
+    // Removing it cleared it as a choice, too.
+    const me = store!.upsertUser({ provider: 'dev', providerId: 'tester', email: null, name: 'Tester', avatar: null });
+    expect(store!.getBrowserPrefs(me.id).deviceId).toBeNull();
+  }, 30_000);
+
+  it("says the run uses this server's browser when the deployment has one to fall back on", async () => {
+    const said = await runWith(() => [], undefined, {
+      env: { REMOTE_BROWSER_PROVIDER: 'cdp', REMOTE_BROWSER_URL: 'ws://127.0.0.1:9/devtools/browser/test' },
+    });
+    expect(said[0]).toMatchObject({ device: null, hosted: true });
   }, 30_000);
 
   it('says when none is online', async () => {

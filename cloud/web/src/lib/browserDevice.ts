@@ -18,9 +18,12 @@ export function browserDeviceNote(e: unknown): BrowserDeviceNote | null {
   }
   if (p.device === null) {
     const chosen = clip(p.chosen?.name);
+    // The server has a browser of its own, and the run uses it instead.
+    const hosted = (e as { hosted?: unknown }).hosted === true;
+    const outcome = hosted ? "this run uses this server's browser instead" : 'this run has no browser';
     return chosen
-      ? { text: `“${chosen}”, the device chosen in Settings → Browser, isn't online, so this run has no browser. Open it, or choose another there.`, warn: true }
-      : { text: 'None of your paired devices is online, so this run has no browser. Open the Chrome extension, the desktop app or `cascade relay serve`, and check Settings → Environments.', warn: true };
+      ? { text: `“${chosen}”, the device chosen in Settings → Browser, isn't online, so ${outcome}. Open it, or choose another there.`, warn: true }
+      : { text: `None of your paired devices is online, so ${outcome}. Open the Chrome extension, the desktop app or \`cascade relay serve\`, and check Settings → Environments.`, warn: true };
   }
   return null;
 }

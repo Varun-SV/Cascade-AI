@@ -215,4 +215,13 @@ describe('useChatSession — which device the browser is on', () => {
     act(() => { fake.fire('browser:device', { device: null, chosen: { name: 'Work Chrome' } }); });
     expect(view.result.current.browserDeviceNotice).toMatchObject({ warn: true });
   });
+
+  it("clears when the next run starts, so a run without the browser doesn't show the last one's device", () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general'));
+    act(() => { fake.fire('browser:device', { device: { name: 'Work Chrome', kind: 'extension' } }); });
+    expect(view.result.current.browserDeviceNotice).not.toBeNull();
+    act(() => { view.result.current.send({ prompt: 'no browser this time' }); });
+    expect(view.result.current.browserDeviceNotice).toBeNull();
+  });
 });

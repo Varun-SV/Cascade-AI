@@ -3008,6 +3008,13 @@ export function useChatSession(
       // Also "for this run": the next one may find the browser free. This
       // conversation's only; another chat's refusal is still true of its run.
       clearBrowserRefusal(activeConversationId() ?? '');
+      // And which device the browser was on: a run without the browser says nothing to replace it.
+      setBrowserDeviceNotes((prev) => {
+        const k = activeConversationId() ?? '';
+        if (!(k in prev)) return prev;
+        const { [k]: _gone, ...rest } = prev;
+        return rest;
+      });
       setActivity([]);
       // This run's answer starts empty (and an older server's, which names no run).
       streamingRef.current.delete('');

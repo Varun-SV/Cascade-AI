@@ -13,6 +13,11 @@ describe('which device a run\'s browser is on', () => {
     expect(browserDeviceNote({ device: null })).toMatchObject({ warn: true, text: expect.stringMatching(/^None of your paired devices is online/) });
   });
 
+  it("says when the run uses this server's own browser instead", () => {
+    expect(browserDeviceNote({ device: null, hosted: true })?.text).toMatch(/^None of your paired devices is online, so this run uses this server's browser instead\./);
+    expect(browserDeviceNote({ device: null, chosen: { name: 'Work Chrome' }, hosted: true })?.text).toContain("isn't online, so this run uses this server's browser instead.");
+  });
+
   it('ignores anything malformed', () => {
     expect(browserDeviceNote(null)).toBeNull();
     expect(browserDeviceNote({})).toBeNull();

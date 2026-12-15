@@ -2324,7 +2324,10 @@ export class CloudStore {
 
   /** Revokes one of this user's devices. False when it isn't theirs or is already revoked. */
   revokeRelayDevice(userId: string, id: string, now: number): boolean {
-    return this.db.prepare('UPDATE relay_devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').run(now, id, userId).changes === 1;
+    const ok = this.db.prepare('UPDATE relay_devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').run(now, id, userId).changes === 1;
+    // No longer a choice for browser runs either.
+    if (ok) this.db.prepare('UPDATE user_browser SET device_id = NULL WHERE user_id = ? AND device_id = ?').run(userId, id);
+    return ok;
   }
 
   /** Renames one of this user's live devices. False when it isn't theirs or is revoked. */
