@@ -86,4 +86,23 @@ describe('ContinueModal handing a browser message to the desktop (stage 6, D)', 
       messages: expect.arrayContaining([{ role: 'user', content: 'book the table' }]),
     })));
   });
+
+  it('offers another way on, and waits for it before letting it be pressed again', async () => {
+    let finish: () => void = () => {};
+    const onChoose = vi.fn(() => new Promise<void>((r) => { finish = r; }));
+    const withMessage = { ...transcript, messages: [...transcript.messages, { role: 'user', content: 'book the table' }] };
+    render(<ContinueModal transcript={withMessage} notice="Settings → Browser is set to Run on my desktop." alternative={{ label: 'Use my devices instead', detail: 'Switches to My devices.', onChoose }} onClose={() => {}} onRedeemed={() => {}} />);
+    const button = screen.getByRole('button', { name: /Use my devices instead/ });
+    expect(screen.getByText('Switches to My devices.')).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    finish();
+    await waitFor(() => expect(button).not.toBeDisabled());
+  });
+
+  it('shows no other way when none is given', () => {
+    render(<ContinueModal transcript={transcript} onClose={() => {}} onRedeemed={() => {}} />);
+    expect(screen.queryByRole('button', { name: /Use my devices instead/ })).not.toBeInTheDocument();
+  });
 });

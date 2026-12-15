@@ -32,7 +32,7 @@ export async function handoffFiles(
 
 /** What the desktop handoff says first: which files go with it, and any that couldn't. */
 export function desktopHandoffNotice(sent: string[], missed: string[] = []): string {
-  let out = 'Browser runs happen in your desktop app (Settings → Browser). Send this chat there to run it; the reply comes back here when the app syncs.';
+  let out = 'Settings → Browser is set to Run on my desktop, so browser runs happen in your desktop app. Send this chat there to run it; the reply comes back here when the app syncs.';
   if (sent.length) out += ` ${sent.join(', ')} ${sent.length === 1 ? 'goes' : 'go'} with it.`;
   if (missed.length) out += ` ${missed.join(', ')} couldn't be read: attach ${missed.length === 1 ? 'it' : 'them'} again in the app.`;
   return out;

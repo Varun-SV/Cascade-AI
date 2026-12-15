@@ -28,4 +28,8 @@ describe('handing a message to the desktop app', () => {
     ]);
     expect(out.missed).toEqual(['an image']);
   });
+
+  it('says it is the Browser setting that sends the chat to the desktop', () => {
+    expect(desktopHandoffNotice([])).toMatch(/^Settings → Browser is set to Run on my desktop/);
+  });
 });

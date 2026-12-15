@@ -44,7 +44,7 @@ import { initTheme, applyTheme, applyDensity } from './lib/theme.js';
 import {
   deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, getMessages, listConversations, logout, renameConversation,
   type CloudConfig,
-  fetchBrowserPrefs, type BrowserPrefs,
+  fetchBrowserPrefs, setBrowserSource, type BrowserPrefs,
 } from './lib/api.js';
 import { closeSocket, getSocket } from './lib/socket.js';
 import type { CloudConversation, CloudUser, ProviderConfig, Skill } from './lib/types.js';
@@ -220,13 +220,27 @@ export default function App() {
   const toDesktop = browserPrefs?.source === 'desktop';
   // A message that needs the browser, under "Run on my desktop": handed to the desktop app.
   // Its files go with it (images as bytes, documents as text); any that can't be read are named.
-  const [desktopHandoff, setDesktopHandoff] = useState<{ prompt: string; files: HandoffAttachment[]; missed: string[] } | null>(null);
+  const [desktopHandoff, setDesktopHandoff] = useState<{ prompt: string; files: HandoffAttachment[]; missed: string[]; input: Parameters<typeof chat.send>[0] } | null>(null);
   const send: typeof chat.send = (input) => {
     if (chat.browserMode && toDesktop) {
-      void handoffFiles(input.attachments ?? []).then(({ files, missed }) => setDesktopHandoff({ prompt: input.prompt, files, missed }));
+      void handoffFiles(input.attachments ?? []).then(({ files, missed }) => setDesktopHandoff({ prompt: input.prompt, files, missed, input }));
       return;
     }
     chat.send(input);
+  };
+  // "Use my devices instead": switch Settings → Browser back to My devices and send the same
+  // message here, so a paired extension, CLI or desktop app gets it through the relay.
+  const sendViaMyDevices = async () => {
+    const pending = desktopHandoff;
+    if (!pending) return;
+    try {
+      setBrowserPrefs(await setBrowserSource('device'));
+    } catch {
+      toast('Could not switch to your devices. Try Settings → Browser.');
+      return;
+    }
+    setDesktopHandoff(null);
+    chat.send(pending.input);
   };
   const browserAllowance = useBrowserAllowance(user?.id, hostedBrowser, chat.busy, chat.browserMode, chat.setBrowserMode);
   const [localModelOn, setLocalModelOn] = useState(() => localModelEnabled());
@@ -653,6 +667,13 @@ export default function App() {
               ],
             }}
             notice={desktopHandoffNotice(desktopHandoff.files.map(handoffFileName), desktopHandoff.missed)}
+            {...(browserPrefs?.offers.device ? {
+              alternative: {
+                label: 'Use my devices instead',
+                detail: 'Switches Settings → Browser to My devices and sends this message to your browser extension, CLI or desktop app, whichever is online.',
+                onChoose: sendViaMyDevices,
+              },
+            } : {})}
             onClose={() => setDesktopHandoff(null)}
             onRedeemed={handleRedeemed}
           />
