@@ -61,17 +61,25 @@ The aggregator takes the models both sources rate, fits a Theil–Sen line from 
 source's raw numbers to the anchor's (the median of pairwise slopes, so one model run
 under a broken config cannot tilt it), and normalizes through the anchor's band. A fit
 needs **≥ 5 shared models**, a positive slope and **Spearman ≥ 0.6**; otherwise the task
-is skipped for that source with a warning. Every fit is printed on every refresh:
+is skipped for that source with a warning.
+
+The target of a fit may itself be fitted. Terminal-Bench 4.1 regrades Terminal-Bench
+4.0's runs and shares only two first-party models with 2.1, so it fits onto 4.0, which
+fits onto 2.1. The Vals Index v2.2 archive fits onto v2.3. The aggregator resolves the
+target's own band first, so a chain always ends on a fixed-band anchor's scale. A chain
+that loops back on itself, or whose target's own fit failed, is skipped. Every fit is
+printed on every refresh:
 
 ```
 fit vals-terminal-bench-4.code → vals-terminal-bench-2-1: n=19, y = 0.233x + 72.2, spearman 0.70
-fit vals-swebench-verified.code → vals-terminal-bench-2-1: n=21, y = 1.417x + -50.6, spearman 0.89
+fit vals-terminal-bench-4-1.code → vals-terminal-bench-4: n=12, y = 0.902x + 5.1, spearman 0.88
+fit vals-index-v2-2.analysis → vals-index: n=17, y = 1.032x + -3.4, spearman 1.00
 ```
 
 | task              | anchor (fixed band)                          |
 | ----------------- | -------------------------------------------- |
 | `code`, `agentic` | Vals Terminal-Bench 2.1, `0 … 90`            |
-| `analysis`, `data`| Vals Index, `0 … 73`                         |
+| `analysis`, `data`| Vals Index v2.3, `0 … 73`                    |
 | `creative`        | LMArena creative writing, `1000 … 1550` Elo  |
 
 ## Conservative aggregation
@@ -116,17 +124,35 @@ claude-fable-5
 
 ## Sources
 
-One JSON file per board in `scripts/benchmarks/sources/` (text sources, as of 2026-11-19):
+One JSON file per board in `scripts/benchmarks/sources/` (text sources, as of 2026-12-19):
 
 | file | measures | tasks | provenance |
 | --- | --- | --- | --- |
 | `vals-terminal-bench-2-1` | 89 terminal tasks, one harness | code, agentic (**anchor**) | captured |
-| `vals-terminal-bench-4` | 66 long-horizon terminal tasks | code, agentic (fitted) | captured |
+| `vals-terminal-bench-4` | 66 long-horizon terminal tasks (archived 2026-12-09) | code, agentic (fitted) | captured |
+| `vals-terminal-bench-4-1` | the same tasks, 4.0's runs regraded | code, agentic (fallback, fitted to 4.0) | captured |
 | `vals-swebench-verified` | real GitHub issues, bash-only agent | code, agentic (fitted) | captured |
-| `vals-index` | finance/coding/legal/tax agent work | analysis, data (**anchor**) | captured |
-| `general-fallback-terminal-bench-4` | Terminal-Bench 4.0 fitted to the index | analysis, data (fallback) | derived |
+| `vals-index` | finance/coding/legal/tax agent work, v2.3 | analysis, data (**anchor**) | captured |
+| `vals-index-v2-2` | the same index, v2.2 (archived 2026-12-09) | analysis, data (fitted to v2.3) | captured |
+| `general-fallback-terminal-bench-4` | Terminal-Bench 4.0 fitted to the index (through v2.2) | analysis, data (fallback) | derived |
 | `lmarena-creative-writing` | human preference on writing | creative (**anchor**) | mirror-captured |
 | `openai-gpt-5.6-2026-08` | OpenAI's GPT-5.6 launch evals | all four | captured |
+
+**Two boards replaced on 2026-12-09, both kept.** Vals released Index v2.3 (Legal Research
+Bench v2, coding on Terminal-Bench 4.1) and archived Terminal-Bench 4.0 for 4.1.
+
+- v2.3 has not re-run every model v2.2 rated (Gemini 4 Argon, GPT-6 Astra/Luna, Qwen 4 Max,
+  GLM 5.3, Grok 4.7 and others), so the v2.2 capture stays as `vals-index-v2-2`, fitted onto
+  v2.3. As a primary source it also counts for the models both versions rate, so each
+  takes the lower of the two. The fit is close to the identity (slope 1.03, ρ = 1.00), so
+  that costs them about a point.
+- Terminal-Bench 4.1 did not re-run the models it migrated from 4.0; it regrades their
+  4.0 runs with a new verifier. Counting both boards for those models would weigh one run
+  twice, so 4.1 is a fallback that only scores a model 4.0 never ran: today, Gemini Helium.
+- The Terminal-Bench 4.0 fallback for analysis and data fits through the v2.2 archive.
+  v2.3 has not re-run the lower-end models (GPT-6 Luna, Gemini 3.8 Flash) that pin that
+  fit's slope, and fitting onto v2.3 alone would have moved every model the fallback
+  scores by up to ten points without any new measurement of them.
 
 **Retired 2026-11-19: `aa-tau2-bench-telecom`** (Artificial Analysis τ²-bench Telecom, via BenchLM), now in
 `scripts/benchmarks/retired/`, which the refresh does not read. Its fit onto Terminal-Bench 2.1 cleared the gate at

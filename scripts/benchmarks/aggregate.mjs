@@ -175,11 +175,17 @@ export function spearman(pairs) {
  * compares like with like. The fit is a straight line, so it is expressed as
  * an ordinary band and nothing downstream changes.
  *
- * Returns { bands, fits }; a task whose fit cannot be made (anchor missing,
- * anchored itself, or fewer than MIN_FIT_PAIRS shared models) is left out of
- * `bands`, so that task is simply not covered by this source.
+ * The target may itself be fitted (a board that regrades another, or an
+ * archived version of an index fitted onto the current one): its band is
+ * resolved first, so the chain ends on a fixed-band anchor's scale. A chain
+ * that loops back on itself is skipped.
+ *
+ * Returns { bands, fits }; a task whose fit cannot be made (target missing,
+ * a looping chain, a target whose own fit failed, or fewer than
+ * MIN_FIT_PAIRS shared models) is left out of `bands`, so that task is simply
+ * not covered by this source.
  */
-export function resolveBands(source, byName = {}) {
+export function resolveBands(source, byName = {}, chain = []) {
   const bands = bareMap();
   const fits = bareMap();
   for (const task of ALL_KEYS) {
@@ -190,8 +196,17 @@ export function resolveBands(source, byName = {}) {
     }
     const anchor = byName[spec.fitTo];
     const anchorSpec = anchor?.calibration?.[task];
-    if (!anchor || anchorSpec?.fitTo !== undefined) {
-      console.warn(`benchmark source ${source?.source}: cannot fit ${task} to "${spec.fitTo}" (missing or itself fitted) — task skipped.`);
+    const seen = [...chain, source?.source];
+    if (!anchor || seen.includes(spec.fitTo)) {
+      console.warn(`benchmark source ${source?.source}: cannot fit ${task} to "${spec.fitTo}" (missing, or the chain of fits loops) — task skipped.`);
+      continue;
+    }
+    // The target's band in its own raw units: fixed, or resolved through its own fit.
+    const target = anchorSpec?.fitTo === undefined
+      ? calibrationFor(anchor, task)
+      : resolveBands(anchor, byName, seen).bands[task];
+    if (!target) {
+      console.warn(`benchmark source ${source?.source}: cannot fit ${task} to "${spec.fitTo}" (its own fit failed) — task skipped.`);
       continue;
     }
     const pairs = [];
@@ -209,7 +224,6 @@ export function resolveBands(source, byName = {}) {
       );
       continue;
     }
-    const target = calibrationFor(anchor, task);
     // y = slope·x + intercept, normalized through the anchor's band, is the
     // same as normalizing x through this band:
     bands[task] = {

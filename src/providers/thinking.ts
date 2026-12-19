@@ -192,6 +192,12 @@ export interface GeminiThinkingConfig { thinkingLevel?: 'MINIMAL' | 'LOW' | 'MED
  */
 export function geminiThinkingConfig(modelId: string, level: ThinkingLevel | undefined): GeminiThinkingConfig | undefined {
   if (!level || level === 'auto') return undefined;
+  // Gemini Helium is a Gemini 4 model without a number in its id, and unlike
+  // the other Gemini 4 models it takes minimal.
+  if (/gemini-helium/i.test(modelId || '')) {
+    if (level === 'off') return { thinkingLevel: 'MINIMAL' };
+    return { thinkingLevel: level === 'low' ? 'LOW' : level === 'medium' ? 'MEDIUM' : 'HIGH' };
+  }
   const m = /gemini-(\d+(?:\.\d+)?)/i.exec(modelId || '');
   if (!m) return undefined;
   const version = Number(m[1]);

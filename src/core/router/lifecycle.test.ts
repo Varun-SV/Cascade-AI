@@ -21,14 +21,17 @@ describe('lifecycleOf', () => {
   });
 
   it('knows what each provider is shutting down, and when', () => {
-    expect(lifecycleOf(m('claude-sonnet-4-5-20250929', 'anthropic'))).toMatchObject({ status: 'deprecated', shutdown: '2026-11-30' });
+    expect(lifecycleOf(m('claude-sonnet-4-5-20250929', 'anthropic'))).toMatchObject({ status: 'retired', shutdown: '2026-11-30' });
+    expect(lifecycleOf(m('claude-opus-4-5-20251101', 'anthropic'))).toMatchObject({ status: 'deprecated', shutdown: '2027-01-22', replacement: 'claude-opus-5-5' });
     expect(lifecycleOf(m('gpt-4o', 'openai'))).toMatchObject({ status: 'deprecated', shutdown: '2027-01-14' });
-    expect(lifecycleOf(m('gpt-5-mini-2025-08-07', 'openai'))).toMatchObject({ status: 'deprecated', shutdown: '2026-12-11' });
+    expect(lifecycleOf(m('gpt-5-mini-2025-08-07', 'openai'))).toMatchObject({ status: 'retired', shutdown: '2026-12-11', replacement: 'gpt-6.1-terra' });
   });
 
   it('flags models that answer some accounts and refuse others', () => {
-    expect(lifecycleOf(m('gemini-2.5-flash', 'gemini'))?.status).toBe('restricted');
-    expect(lifecycleOf(m('models/gemini-2.5-pro', 'gemini'))?.status).toBe('restricted');
+    expect(lifecycleOf(m('gemini-2.5-flash-lite', 'gemini'))?.status).toBe('restricted');
+    expect(lifecycleOf(m('gemini-2.5-flash', 'gemini'))).toMatchObject({ status: 'superseded', replacement: 'gemini-3.5-flash-lite' });
+    expect(lifecycleOf(m('models/gemini-2.5-pro', 'gemini'))).toMatchObject({ status: 'superseded', replacement: 'gemini-3.8-flash' });
+    expect(lifecycleOf(m('gemini-4-argon', 'gemini'))).toMatchObject({ status: 'superseded', shutdown: '2026-12-15', replacement: 'gemini-4-carbon' });
   });
 
   it('flags ids the provider silently routes to a newer model', () => {
@@ -37,9 +40,10 @@ describe('lifecycleOf', () => {
 
   it('leaves current models alone, including ones whose names contain an old one', () => {
     for (const [id, provider] of [
-      ['claude-opus-5-5', 'anthropic'], ['claude-haiku-4-5-20251001', 'anthropic'], ['claude-opus-4-5-20251101', 'anthropic'],
+      ['claude-opus-5-5', 'anthropic'], ['claude-haiku-4-5-20251001', 'anthropic'],
       ['gpt-5.4', 'openai'], ['gpt-5.4-mini', 'openai'], ['gpt-5.5', 'openai'], ['gpt-6.1-sol', 'openai'], ['gpt-5.2', 'openai'],
       ['gemini-3.8-flash', 'gemini'], ['gemini-3.5-flash-lite', 'gemini'], ['gemini-3.6-flash', 'gemini'],
+      ['gemini-4-carbon', 'gemini'], ['gemini-4-neon', 'gemini'], ['gemini-helium', 'gemini'], ['gemini-4-hydrogen', 'gemini'],
     ] as const) {
       expect(lifecycleOf(m(id, provider)), id).toBeNull();
     }

@@ -1,21 +1,25 @@
 {
   "source": "general-fallback-terminal-bench-4",
-  "label": "Fallback: Terminal-Bench 4.0 fitted onto the analysis/data anchor (Vals Index)",
+  "label": "Fallback: Terminal-Bench 4.0 fitted onto the analysis/data anchor (Vals Index, through its v2.2 archive)",
   "url": "https://www.vals.ai/benchmarks/terminal-bench-4",
-  "capturedAt": "2026-11-19",
+  "capturedAt": "2026-12-19",
   "provenance": "derived",
   "role": "fallback",
   "scale": "percent",
   "calibration": {
     "analysis": {
-      "fitTo": "vals-index"
+      "fitTo": "vals-index-v2-2"
     },
     "data": {
-      "fitTo": "vals-index"
+      "fitTo": "vals-index-v2-2"
     }
   },
-  "note": "Not a measurement of analysis or data work. A FALLBACK (role \"fallback\") that fills a cell only when no primary source rates that model for that task, so a current model the Vals Index has not run (GPT-5.6, Opus 5, Fable 5, Gemini 3.x) is scored from a real single-harness board instead of a hand-typed seed. Terminal-Bench 4.0 is itself one of the Vals Index's coding components and tracks it closely (Spearman 0.97 over 9 shared models), so it is fitted onto the index. Terminal-Bench 2.1 was tried in this role and fails the aggregator's correlation gate against the index (0.43), and no agentic board predicts writing preference (0.23 against LMArena creative), so neither is used; a cell nothing measures is imputed from the model's own measured cells instead. Same raw numbers as vals-terminal-bench-4.json.",
+  "note": "Not a measurement of analysis or data work. A FALLBACK (role \"fallback\") that fills a cell only when no primary source rates that model for that task, so a current model the Vals Index has not run (GPT-5.6, Opus 5, Fable 5, Gemini 3.x) is scored from a real single-harness board instead of a hand-typed seed. Terminal-Bench 4.0 is itself one of the Vals Index's coding components and tracks it closely (Spearman 0.97 over 9 shared models), so it is fitted onto the index. The fit goes through vals-index-v2-2.json (itself fitted onto v2.3, Spearman 1.00): v2.3 has not re-run the lower-end models (GPT-6 Luna, Gemini 3.8 Flash) that pin the fit's slope, and fitting onto v2.3 alone would move every model this fallback scores by up to ten points without any new measurement of them. Terminal-Bench 2.1 was tried in this role and fails the aggregator's correlation gate against the index (0.43), and no agentic board predicts writing preference (0.23 against LMArena creative), so neither is used; a cell nothing measures is imputed from the model's own measured cells instead. Same raw numbers as vals-terminal-bench-4.json.",
   "models": {
+    "gpt-6.3-astra": {
+      "analysis": 68.69,
+      "data": 68.69
+    },
     "claude-fable-5.2": {
       "analysis": 65.15,
       "data": 65.15

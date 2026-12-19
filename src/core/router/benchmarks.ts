@@ -86,6 +86,7 @@ const FAMILY_MATCHERS: Array<[RegExp, string]> = [
 
   // OpenAI GPT-6. Point releases first: "gpt-6.2-astra" must not fall into
   // the bare "gpt-6 astra" rule.
+  [/gpt-?6[-.]3.*astra/i, 'gpt-6.3-astra'],
   [/gpt-?6[-.]2.*astra/i, 'gpt-6.2-astra'],
   [/gpt-?6[-.]2.*sol/i, 'gpt-6.2-sol'],
   [/gpt-?6[-.]1.*sol/i, 'gpt-6.1-sol'],
@@ -116,6 +117,9 @@ const FAMILY_MATCHERS: Array<[RegExp, string]> = [
   [/gemini-?4.*carbon/i, 'gemini-4-carbon'],
   [/gemini-?4.*neon/i, 'gemini-4-neon'],
   [/gemini-?4.*hydrogen/i, 'gemini-4-hydrogen'],
+  // Gemini Helium has no version number in its id ("gemini-helium"; the
+  // early-access build was "gemini-4-helium-eap").
+  [/gemini.*helium/i, 'gemini-helium'],
   [/gemini-?3\.8-flash(?!-lite)/i, 'gemini-3.8-flash'],
   [/gemini-?3\.7-flash(?!-lite)/i, 'gemini-3.7-flash'],
   [/gemini-?3\.6-flash(?!-lite)/i, 'gemini-3.6-flash'],
@@ -135,7 +139,7 @@ const FAMILY_MATCHERS: Array<[RegExp, string]> = [
   // A Gemini released after this table (discovered live from the provider)
   // scores as the newest measured model of its class.
   [/gemini.*flash.?lite/i, 'gemini-3.5-flash-lite'],
-  [/gemini.*(?:pro|argon|ultra)/i, 'gemini-4-argon'],
+  [/gemini.*(?:pro|argon|carbon|ultra)/i, 'gemini-4-carbon'],
   [/gemini.*flash/i, 'gemini-3.8-flash'],
 
   // Other providers' current models, as served by their own APIs or through an
@@ -145,6 +149,7 @@ const FAMILY_MATCHERS: Array<[RegExp, string]> = [
   // lines have moved a long way between releases.
   [/kimi[\s.-]?k3[-.]1/i, 'kimi-k3.1'],
   [/kimi[\s.-]?k3(?![-.]?\d)/i, 'kimi-k3'],
+  [/glm[\s.-]?5[-.]4(?![-.]?\d)/i, 'glm-5.4'],
   [/glm[\s.-]?5[-.]3[\s.-]?flash/i, 'glm-5.3-flash'],
   [/glm[\s.-]?5[-.]3(?![-.]?\d)/i, 'glm-5.3'],
   [/grok[\s.-]?4[-.]7(?!\d)/i, 'grok-4.7'],
@@ -153,6 +158,7 @@ const FAMILY_MATCHERS: Array<[RegExp, string]> = [
   [/deepseek[\s.-]?v4[\s.-]?pro/i, 'deepseek-v4-pro'],
   [/qwen[\s.-]?4[\s.-]?max/i, 'qwen-4-max'],
   [/qwen[\s.-]?3[-.]8[\s.-]?max/i, 'qwen-3.8-max'],
+  [/minimax[\s.-]?m4(?![-.]?\d)/i, 'minimax-m4'],
   [/minimax[\s.-]?m3[-.]1[\s.-]?flash/i, 'minimax-m3.1-flash'],
   [/minimax[\s.-]?m3(?![-.]?\d)/i, 'minimax-m3'],
   [/mistral[\s.-]?large[\s.-]?4(?!\d)/i, 'mistral-large-4'],

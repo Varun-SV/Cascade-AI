@@ -42,8 +42,21 @@ export const DEFAULT_RETENTION_DAYS = 90;
 // authoritative and overwrites it by MODEL × PROVIDER (× region where relevant).
 
 export const MODELS: Record<string, ModelInfo> = {
-  // Anthropic — Claude API models (lineup and prices read 2026-10-28 from
+  // Anthropic — Claude API models (lineup and prices read 2026-12-19 from
   // platform.claude.com/docs/en/models/overview and /about-claude/pricing).
+  // Claude Sonnet 4.5 is left out: Anthropic retired it on 2026-11-30.
+  'claude-fable-5-2': {
+    id: 'claude-fable-5-2',
+    name: 'Claude Fable 5.2',
+    provider: 'anthropic',
+    contextWindow: 1_000_000,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.008,
+    outputCostPer1kTokens: 0.04,
+    maxOutputTokens: 128_000,
+    supportsStreaming: true,
+    isLocal: false,
+  },
   'claude-fable-5-1': {
     id: 'claude-fable-5-1',
     name: 'Claude Fable 5.1',
@@ -190,18 +203,6 @@ export const MODELS: Record<string, ModelInfo> = {
     supportsStreaming: true,
     isLocal: false,
   },
-  'claude-sonnet-4-5': {
-    id: 'claude-sonnet-4-5-20250929',
-    name: 'Claude Sonnet 4.5',
-    provider: 'anthropic',
-    contextWindow: 200_000,
-    isVisionCapable: true,
-    inputCostPer1kTokens: 0.003,
-    outputCostPer1kTokens: 0.015,
-    maxOutputTokens: 64_000,
-    supportsStreaming: true,
-    isLocal: false,
-  },
   'claude-haiku-4-5': {
     id: 'claude-haiku-4-5-20251001',
     name: 'Claude Haiku 4.5',
@@ -217,11 +218,25 @@ export const MODELS: Record<string, ModelInfo> = {
 
   // OpenAI — chat-capable models used by Cascade's Chat Completions path
   // (developers.openai.com/api/docs/pricing, read 2026-12-01; GPT-6.2 context
-  // window and max output from each model's page the same day). GPT-6 Sol is
+  // window and max output from each model's page the same day; GPT-6.3 Astra
+  // read 2026-12-19). GPT-6 Sol is
   // left out: GPT-6.1 Sol replaced it and the pricing page no longer lists it.
   // Standard tier, short context; `cachedInputCostPer1kTokens` is the page's
   // "Cached input" column (Terra/Luna: half of the Flex rows, which are exactly
   // half of Standard). Long-context bands live in core/router/pricing-data.json.
+  'gpt-6.3-astra': {
+    id: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra',
+    provider: 'openai',
+    contextWindow: 1_050_000,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.008,
+    outputCostPer1kTokens: 0.04,
+    cachedInputCostPer1kTokens: 0.0004,
+    maxOutputTokens: 128_000,
+    supportsStreaming: true,
+    isLocal: false,
+  },
   'gpt-6.2-astra': {
     id: 'gpt-6.2-astra',
     name: 'GPT-6.2 Astra',
@@ -481,21 +496,70 @@ export const MODELS: Record<string, ModelInfo> = {
     isLocal: false,
   },
 
-  // Google Gemini — GA + preview chat models (ai.google.dev pricing and
-  // deprecations, read 2026-10-28). Gemini 2.0/1.5 are no longer advertised
-  // because the Gemini API shut those generations down; 2.5 is kept for pins
-  // but limited to existing customers (see router/lifecycle.ts).
-  // Gemini 4 Argon: introductory $2/$10 per 1M through 2026-11-30, then
-  // $4/$20. Google's post does not state the context window; 1M is the
-  // Gemini Pro-class window and is what discovery will confirm or correct.
+  // Google Gemini — GA + preview chat models (ai.google.dev models, pricing
+  // and deprecations, read 2026-12-19). Gemini 2.0/1.5 are no longer
+  // advertised because the Gemini API shut those generations down; 2.5 is
+  // kept for pins (2.5 Pro and Flash now route to newer models, see
+  // router/lifecycle.ts). Gemini 4 models: 1M context, 64K output by default
+  // (up to 1M with long decode).
+  'gemini-4-carbon': {
+    id: 'gemini-4-carbon',
+    name: 'Gemini 4 Carbon',
+    provider: 'gemini',
+    contextWindow: 1_048_576,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.004,
+    outputCostPer1kTokens: 0.02,
+    maxOutputTokens: 65_536,
+    supportsStreaming: true,
+    isLocal: false,
+  },
+  'gemini-4-neon': {
+    id: 'gemini-4-neon',
+    name: 'Gemini 4 Neon',
+    provider: 'gemini',
+    contextWindow: 1_048_576,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.003,
+    outputCostPer1kTokens: 0.015,
+    maxOutputTokens: 65_536,
+    supportsStreaming: true,
+    isLocal: false,
+  },
+  'gemini-helium': {
+    id: 'gemini-helium',
+    name: 'Gemini Helium',
+    provider: 'gemini',
+    contextWindow: 1_048_576,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.0015,
+    outputCostPer1kTokens: 0.0075,
+    maxOutputTokens: 65_536,
+    supportsStreaming: true,
+    isLocal: false,
+  },
+  'gemini-4-hydrogen': {
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
+    provider: 'gemini',
+    contextWindow: 1_048_576,
+    isVisionCapable: true,
+    inputCostPer1kTokens: 0.0015,
+    outputCostPer1kTokens: 0.0075,
+    maxOutputTokens: 65_536,
+    supportsStreaming: true,
+    isLocal: false,
+  },
+  // Gemini 4 Argon is deprecated: since 2026-12-15 Google routes its calls
+  // to Gemini 4 Carbon at Carbon's rates, and new projects cannot call it.
   'gemini-4-argon': {
     id: 'gemini-4-argon',
     name: 'Gemini 4 Argon',
     provider: 'gemini',
     contextWindow: 1_048_576,
     isVisionCapable: true,
-    inputCostPer1kTokens: 0.002,
-    outputCostPer1kTokens: 0.01,
+    inputCostPer1kTokens: 0.004,
+    outputCostPer1kTokens: 0.02,
     maxOutputTokens: 65_536,
     supportsStreaming: true,
     isLocal: false,
@@ -727,13 +791,16 @@ for (const _m of Object.values(MODELS)) {
 
 export const T1_MODEL_PRIORITY: string[] = [
   'claude-opus-5-5',
+  'gpt-6.3-astra',
   'gpt-6.2-astra',
   'gpt-6-astra',
   'gpt-6.2-sol',
   'gpt-6.1-sol',
+  'claude-fable-5-2',
   'claude-fable-5-1',
   'claude-sonnet-5-5',
-  'gemini-4-argon',
+  'gemini-4-carbon',
+  'gemini-4-neon',
   'gpt-5.6-sol',
   'claude-opus-5',
   'claude-fable-5',
@@ -748,6 +815,7 @@ export const T1_MODEL_PRIORITY: string[] = [
 export const T2_MODEL_PRIORITY: string[] = [
   'claude-sonnet-5-5',
   'gpt-6.1-terra',
+  'gemini-helium',
   'gemini-3.8-flash',
   'gpt-6.2-sol',
   'gpt-6.1-sol',

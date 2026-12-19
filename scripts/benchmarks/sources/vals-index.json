@@ -1,9 +1,9 @@
 {
   "source": "vals-index",
-  "label": "Vals AI \u00b7 Vals Index v2.2 (finance, coding, legal, tax agent tasks)",
+  "label": "Vals AI \u00b7 Vals Index v2.3 (finance, coding, legal, tax agent tasks)",
   "url": "https://www.vals.ai/benchmarks/vals_index",
-  "capturedAt": "2026-11-19",
-  "sourceUpdatedAt": "2026-11-18",
+  "capturedAt": "2026-12-19",
+  "sourceUpdatedAt": "2026-12-17",
   "provenance": "captured",
   "scale": "percent",
   "calibration": {
@@ -16,119 +16,91 @@
       "max": 73
     }
   },
-  "note": "ANCHOR for analysis and data. A GDP-weighted average of Finance Agent v2.1 + Excel Modeling (finance), Terminal-Bench 4.0 + Vibe Code + Code Migration (coding), Legal Research + HLAB (legal) and Tax Agent Bench: real multi-step knowledge work with tools, which is what a Cascade section actually asks of a model. One harness for every model. Band 0..73: the top (~71%) reads ~97. Only rates the current generation. Open and other providers' current versions are captured too (Kimi, GLM, Grok, DeepSeek, Qwen, MiniMax, Mistral Large 4, MiMo), so a model reached through an OpenAI-compatible endpoint is routed on its own scores. Where a board lists a model both undated and as a dated snapshot (DeepSeek V4 / V4 Pro 0813, DeepSeek V4.1 Flash / 1017, Qwen 3.8 Max / 0902), the newest dated snapshot is used: it is what the provider's alias serves. Only the board's own harness counts (Mini-SWE-agent or Terminus 2), never a vendor harness row such as Claude Code, Codex or Factory.",
+  "note": "ANCHOR for analysis and data. Vals Index v2.3 (released 2026-12-09): a GDP-weighted average (8.0 finance, 5.6 coding, 1.2 legal, 0.5 tax over 15.3) of Finance Agent v2.1 + Excel Modeling v1.1 (finance), Terminal-Bench 4.1 + Vibe Code + Code Migration (coding), Legal Research Bench v2 + HLAB-Vals-1.1 (legal) and Tax Agent Bench: real multi-step knowledge work with tools, which is what a Cascade section actually asks of a model. One harness for every model. Band 0..73: the top (~72%) reads ~98. Only rates the current generation; models v2.2 rated and v2.3 has not re-run are kept by vals-index-v2-2.json, fitted onto this scale. Open and other providers' current versions are captured too (Kimi, GLM, DeepSeek, MiniMax, Mistral Large 4), so a model reached through an OpenAI-compatible endpoint is routed on its own scores; Kimi K3.1 Pro is the kimi-k3.1 family. Labs Cascade has no route or family for (Meta Wonder/Muse, Amazon Ergo, Thinking Machines Inkling, StepFun, Reflection, Inception, NVIDIA Nemotron) are not captured. Where a board lists a model both undated and as a dated snapshot (DeepSeek V4.1 Flash 1017 / 1214, Ergo 1.0 / 12/11/26), the newest dated snapshot is used: it is what the provider's alias serves. Only the board's own harness counts (Mini-SWE-agent or Terminus 2), never a vendor harness row such as Claude Code, Codex or Factory.",
   "models": {
+    "gpt-6.3-astra": {
+      "analysis": 71.74,
+      "data": 71.74
+    },
     "claude-fable-5.2": {
-      "analysis": 71.31,
-      "data": 71.31
+      "analysis": 70.35,
+      "data": 70.35
     },
     "gemini-4-neon": {
-      "analysis": 70.87,
-      "data": 70.87
+      "analysis": 69.76,
+      "data": 69.76
     },
     "claude-sonnet-5.5": {
-      "analysis": 70.85,
-      "data": 70.85
+      "analysis": 69.67,
+      "data": 69.67
     },
     "gemini-4-carbon": {
-      "analysis": 70.45,
-      "data": 70.45
+      "analysis": 69.27,
+      "data": 69.27
     },
     "claude-opus-5.5": {
-      "analysis": 70.14,
-      "data": 70.14
-    },
-    "gemini-4-argon": {
-      "analysis": 69.39,
-      "data": 69.39
+      "analysis": 68.6,
+      "data": 68.6
     },
     "gemini-4-hydrogen": {
-      "analysis": 68.49,
-      "data": 68.49
+      "analysis": 67.3,
+      "data": 67.3
     },
     "gpt-6.2-astra": {
-      "analysis": 67.66,
-      "data": 67.66
+      "analysis": 66.91,
+      "data": 66.91
     },
     "gpt-6.2-sol": {
-      "analysis": 66.06,
-      "data": 66.06
+      "analysis": 65.0,
+      "data": 65.0
     },
-    "gpt-6-astra": {
-      "analysis": 65.02,
-      "data": 65.02
+    "gemini-helium": {
+      "analysis": 63.55,
+      "data": 63.55
     },
     "gpt-6.1-sol": {
-      "analysis": 63.94,
-      "data": 63.94
+      "analysis": 62.55,
+      "data": 62.55
     },
-    "qwen-4-max": {
-      "analysis": 63.2,
-      "data": 63.2
-    },
-    "kimi-k3.1": {
-      "analysis": 62.52,
-      "data": 62.52
+    "minimax-m4": {
+      "analysis": 61.9,
+      "data": 61.9
     },
     "deepseek-v4.1-flash": {
-      "analysis": 61.26,
-      "data": 61.26
+      "analysis": 61.46,
+      "data": 61.46
+    },
+    "kimi-k3.1": {
+      "analysis": 61.15,
+      "data": 61.15
     },
     "gpt-6.1-terra": {
-      "analysis": 60.54,
-      "data": 60.54
-    },
-    "glm-5.3": {
-      "analysis": 59.85,
-      "data": 59.85
-    },
-    "qwen-3.8-max": {
-      "analysis": 59.05,
-      "data": 59.05
+      "analysis": 59.84,
+      "data": 59.84
     },
     "claude-haiku-5.5": {
-      "analysis": 58.73,
-      "data": 58.73
+      "analysis": 57.18,
+      "data": 57.18
     },
-    "grok-4.7": {
-      "analysis": 58.62,
-      "data": 58.62
-    },
-    "mimo-v2.6-pro": {
-      "analysis": 57.81,
-      "data": 57.81
+    "glm-5.4": {
+      "analysis": 56.09,
+      "data": 56.09
     },
     "mistral-large-4": {
-      "analysis": 56.53,
-      "data": 56.53
-    },
-    "gemini-3.8-flash": {
-      "analysis": 55.95,
-      "data": 55.95
-    },
-    "mimo-v2.6-flash": {
-      "analysis": 54.83,
-      "data": 54.83
+      "analysis": 54.58,
+      "data": 54.58
     },
     "minimax-m3.1-flash": {
-      "analysis": 53.78,
-      "data": 53.78
-    },
-    "deepseek-v4-pro": {
-      "analysis": 52.97,
-      "data": 52.97
+      "analysis": 51.88,
+      "data": 51.88
     },
     "kimi-k3": {
-      "analysis": 52.95,
-      "data": 52.95
-    },
-    "gpt-6-luna": {
-      "analysis": 52.32,
-      "data": 52.32
+      "analysis": 51.15,
+      "data": 51.15
     },
     "glm-5.3-flash": {
-      "analysis": 50.86,
-      "data": 50.86
+      "analysis": 49.57,
+      "data": 49.57
     }
   }
 }
