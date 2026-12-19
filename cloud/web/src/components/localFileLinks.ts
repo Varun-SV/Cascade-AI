@@ -7,6 +7,7 @@ import { createContext } from 'react';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
+import { normalizeSandboxPath } from '../sandbox/paths.js';
 
 /** Opens a file from this chat's sandbox: true when it was found and saved. */
 export type OpenLocalFile = (path: string) => Promise<boolean>;
@@ -68,7 +69,8 @@ export function namedLocalFiles(markdown: string): string[] {
   const walk = (node: MdNode) => {
     if (node.type === 'inlineCode' && typeof node.value === 'string') {
       const v = node.value.trim();
-      const path = pathLike(v) ? localFilePath(v) : null;
+      // A literal path, not a URL: `#`, `?` and `%20` are part of the name, so no link handling.
+      const path = pathLike(v) ? normalizeSandboxPath(v) : null;
       if (path && !out.includes(path)) out.push(path);
     }
     for (const child of node.children ?? []) walk(child);

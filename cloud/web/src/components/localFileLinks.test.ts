@@ -69,6 +69,12 @@ describe('files a reply names in backticks', () => {
     expect(namedLocalFiles(md)).toEqual([]);
   });
 
+  it('keeps a name as written: # ? and %20 are part of a file name, not a URL', () => {
+    expect(namedLocalFiles('Saved `out/Q1#summary.pdf`, `what?.txt` and `out/100%20complete.pdf`.')).toEqual([
+      'out/Q1#summary.pdf', 'what?.txt', 'out/100%20complete.pdf',
+    ]);
+  });
+
   it('takes names with spaces and any letters: the sandbox decides whether they are files', () => {
     expect(namedLocalFiles('Saved `out/Annual Report.pdf` and `résumé.pdf`; ran `python3 make.py`.')).toEqual([
       'out/Annual Report.pdf', 'résumé.pdf', 'python3 make.py',
