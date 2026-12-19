@@ -626,7 +626,10 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
   // Files the finished reply names in backticks that really are in this chat's sandbox: the
   // deliverables (a zip, a picture, a report), each offered as a card like a linked one.
   const listLocal = useContext(LocalFilesListContext);
-  const namedHere = message.role === 'assistant' && !message.streaming && openLocal && listLocal ? namedLocalFiles(message.content) : [];
+  // From the visible answer only: a file the reasoning mentions on the way is not a deliverable.
+  const namedHere = message.role === 'assistant' && !message.streaming && openLocal && listLocal
+    ? namedLocalFiles(splitThinking(message.content).answer)
+    : [];
   const namedKey = namedHere.join('\n');
   const [deliveredNamed, setDeliveredNamed] = useState<string[]>([]);
   useEffect(() => {

@@ -68,4 +68,10 @@ describe('files a reply names in backticks', () => {
     ].join('\n');
     expect(namedLocalFiles(md)).toEqual([]);
   });
+
+  it('takes names with spaces and any letters: the sandbox decides whether they are files', () => {
+    expect(namedLocalFiles('Saved `out/Annual Report.pdf` and `résumé.pdf`; ran `python3 make.py`.')).toEqual([
+      'out/Annual Report.pdf', 'résumé.pdf', 'python3 make.py',
+    ]);
+  });
 });

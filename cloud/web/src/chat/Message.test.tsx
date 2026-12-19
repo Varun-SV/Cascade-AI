@@ -409,6 +409,35 @@ describe('Message — files the run made', () => {
     await waitFor(() => expect(open).toHaveBeenCalledWith('out/photos.zip'));
   });
 
+  it('offers only what the visible answer names, not what the reasoning mentioned', async () => {
+    const open = vi.fn().mockResolvedValue(true);
+    const list = vi.fn().mockResolvedValue(['scratch/tmp.csv', 'out/final.zip']);
+    const reasoned = base({
+      id: 'a4', role: 'assistant',
+      content: '<think>\nFirst I will clean `scratch/tmp.csv`, then zip it.\n</think>\nHere is `out/final.zip`.',
+    });
+    render(
+      <LocalFileContext.Provider value={open}>
+        <LocalFilesListContext.Provider value={list}><Message message={reasoned} /></LocalFilesListContext.Provider>
+      </LocalFileContext.Provider>,
+    );
+    const cards = await screen.findByTestId('sandbox-files');
+    await waitFor(() => expect(within(cards).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Download final.zip']));
+  });
+
+  it('offers a delivered file whose name has spaces or accents', async () => {
+    const open = vi.fn().mockResolvedValue(true);
+    const list = vi.fn().mockResolvedValue(['out/Annual Report.pdf', 'résumé.pdf']);
+    const spaced = base({ id: 'a5', role: 'assistant', content: 'Done: `out/Annual Report.pdf` and `résumé.pdf`.' });
+    render(
+      <LocalFileContext.Provider value={open}>
+        <LocalFilesListContext.Provider value={list}><Message message={spaced} /></LocalFilesListContext.Provider>
+      </LocalFileContext.Provider>,
+    );
+    const cards = await screen.findByTestId('sandbox-files');
+    await waitFor(() => expect(within(cards).getAllByRole('button')).toHaveLength(2));
+  });
+
   it('shows a linked file and the same file in backticks once', async () => {
     const open = vi.fn().mockResolvedValue(true);
     const list = vi.fn().mockResolvedValue(['report.pdf']);

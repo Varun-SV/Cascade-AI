@@ -46,8 +46,15 @@ export function localFilePath(href: string | undefined): string | null {
 /** A Markdown tree node, as far as the walk below reads one. */
 interface MdNode { type: string; url?: string; identifier?: string; value?: string; children?: MdNode[] }
 
-/** A file path as a reply writes one in backticks: no spaces or scheme, and a name with an extension. */
-const PATHLIKE = /^(?:\/home\/sandbox\/|\.\/)?(?:[\w.@+-]+\/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,10}$/;
+/**
+ * A file path as a reply writes one in backticks: one line, no scheme, ending in a name with an
+ * extension. Spaces and any letters are allowed (`out/Annual Report.pdf`, `résumé.pdf`): whether
+ * it is a file at all is the sandbox's to say, so a command like `python3 make.py` is only a
+ * candidate that the sandbox has no file for.
+ */
+function pathLike(v: string): boolean {
+  return v.length > 0 && v.length <= 300 && !/[\r\n`]/.test(v) && !SCHEME.test(v) && /[^/.\s]\.[\p{L}\p{N}]{1,10}$/u.test(v);
+}
 
 /**
  * The workspace paths a reply names in backticks (`` `photos.zip` ``, `` `out/report.pdf` ``),
@@ -61,7 +68,7 @@ export function namedLocalFiles(markdown: string): string[] {
   const walk = (node: MdNode) => {
     if (node.type === 'inlineCode' && typeof node.value === 'string') {
       const v = node.value.trim();
-      const path = PATHLIKE.test(v) ? localFilePath(v) : null;
+      const path = pathLike(v) ? localFilePath(v) : null;
       if (path && !out.includes(path)) out.push(path);
     }
     for (const child of node.children ?? []) walk(child);
