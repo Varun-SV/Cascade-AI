@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { linkedLocalFiles, localFilePath } from './localFileLinks.js';
+import { linkedLocalFiles, localFilePath, namedLocalFiles } from './localFileLinks.js';
 
 describe('localFilePath', () => {
   it('reads a relative link as a file in the run\'s workspace', () => {
@@ -49,5 +49,35 @@ describe('linkedLocalFiles', () => {
       '[r]: final.pdf',
     ].join('\n');
     expect(linkedLocalFiles(md)).toEqual(['final.pdf']);
+  });
+});
+
+describe('files a reply names in backticks', () => {
+  it('takes paths with a file name and extension, each once, in order', () => {
+    const md = 'Here is `out/photos.zip`, made from `make_zip.py`. Again: `out/photos.zip`, and `/home/sandbox/chart.png`, `./notes.md`.';
+    expect(namedLocalFiles(md)).toEqual(['out/photos.zip', 'make_zip.py', 'chart.png', 'notes.md']);
+  });
+
+  it('leaves out what is not a file path: words, commands, URLs and code blocks', () => {
+    const md = [
+      'Run `npm install`, set `x = 1`, open `https://example.com/a.pdf`, see `README` and `.env`.',
+      '',
+      '```',
+      'not-inline.zip',
+      '```',
+    ].join('\n');
+    expect(namedLocalFiles(md)).toEqual([]);
+  });
+
+  it('keeps a name as written: # ? and %20 are part of a file name, not a URL', () => {
+    expect(namedLocalFiles('Saved `out/Q1#summary.pdf`, `what?.txt` and `out/100%20complete.pdf`.')).toEqual([
+      'out/Q1#summary.pdf', 'what?.txt', 'out/100%20complete.pdf',
+    ]);
+  });
+
+  it('takes names with spaces and any letters: the sandbox decides whether they are files', () => {
+    expect(namedLocalFiles('Saved `out/Annual Report.pdf` and `résumé.pdf`; ran `python3 make.py`.')).toEqual([
+      'out/Annual Report.pdf', 'résumé.pdf', 'python3 make.py',
+    ]);
   });
 });

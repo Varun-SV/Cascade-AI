@@ -170,6 +170,10 @@ describe('a run started with sandbox: python', () => {
     await result;
     expect(prompts[0]).toContain(SANDBOX_FILE_DELIVERY);
     expect(SANDBOX_FILE_DELIVERY).toMatch(/Do not write a markdown link/);
+    // What gets a download button under the reply: the files it names in backticks, not every file.
+    expect(SANDBOX_FILE_DELIVERY).toMatch(/exact path in backticks/);
+    expect(SANDBOX_FILE_DELIVERY).not.toMatch(/Every file in the sandbox is listed under your reply/);
+    expect(SANDBOX_FILE_DELIVERY).toMatch(/one \.zip/);
     await vi.waitFor(() => expect(t.emitted.some((e) => e.event === 'sandbox:close')).toBe(true));
   }, 30_000);
 

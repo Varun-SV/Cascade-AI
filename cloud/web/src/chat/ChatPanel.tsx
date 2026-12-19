@@ -7,7 +7,7 @@ import { flyDrop } from './motion.js';
 import Message from './Message.js';
 import Composer, { type WorkspacePicker } from './Composer.js';
 import WorkspaceRunCard from './WorkspaceRunCard.js';
-import { LocalFileContext, type OpenLocalFile } from '../components/localFileLinks.js';
+import { LocalFileContext, LocalFilesListContext, type ListLocalFiles, type OpenLocalFile } from '../components/localFileLinks.js';
 import type { WorkspaceRunView } from '../lib/workspaceRun.js';
 import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import type { ThinkingLevel } from '../lib/prefs.js';
@@ -32,6 +32,8 @@ interface Props {
   workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null };
   /** Saves a file a reply links to from this chat's sandbox; absent when there is none. */
   openLocalFile?: OpenLocalFile;
+  /** Every file in this chat's sandboxes now: a reply's backticked paths that are there get a card. */
+  listLocalFiles?: ListLocalFiles;
   messages: ChatMessage[];
   /** A run is going in the chat on screen. */
   busy: boolean;
@@ -132,7 +134,7 @@ interface Props {
 }
 
 export default function ChatPanel({
-  workspace, workspaceRun, openLocalFile,
+  workspace, workspaceRun, openLocalFile, listLocalFiles,
   messages, busy, elsewhereBusy = false, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
   onEditMessage, onDeleteMessage, onSelectSibling,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
@@ -256,6 +258,7 @@ export default function ChatPanel({
 
   return (
     <LocalFileContext.Provider value={openLocalFile ?? null}>
+    <LocalFilesListContext.Provider value={listLocalFiles ?? null}>
       <div className="flex h-full min-h-0">
         <div className={`relative flex min-w-0 flex-1 flex-col ${empty ? 'justify-center' : ''}`}>
           {/* `relative`: the thread is the containing block for anything
@@ -461,6 +464,7 @@ export default function ChatPanel({
           </aside>
         )}
       </div>
+    </LocalFilesListContext.Provider>
     </LocalFileContext.Provider>
   );
 }

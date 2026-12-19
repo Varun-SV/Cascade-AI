@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { attachSandboxBridge } from './sandbox/bridge.js';
 import type { SandboxRuntime } from './sandbox/sandbox.js';
 import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox, setPythonRunnerOrigin } from './sandbox/tab.js';
-import { openSandboxFile } from './sandbox/openFile.js';
+import { listSandboxFiles, openSandboxFile } from './sandbox/openFile.js';
 import { saveBytes } from './chat/SandboxFiles.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
@@ -259,6 +259,14 @@ export default function App() {
       toast('Switched to My devices. Send your message again in the chat you want it in.');
     }
   };
+  // The files in this chat's sandboxes, for a reply's backticked paths (Message.tsx). Kept the
+  // same function while the chat and run are, so a reply doesn't read the sandbox every render.
+  const sandboxChat = chat.activeConversation;
+  const sandboxRun = workspace.view?.runId;
+  const listLocalFiles = useCallback(
+    () => listSandboxFiles((['python', 'linux'] as const).map((rt) => ownedSandbox(rt, { chat: sandboxChat, run: sandboxRun }, false))),
+    [sandboxChat, sandboxRun],
+  );
   const browserAllowance = useBrowserAllowance(user?.id, hostedBrowser, chat.busy, chat.browserMode, chat.setBrowserMode);
   const [localModelOn, setLocalModelOn] = useState(() => localModelEnabled());
 
@@ -521,6 +529,7 @@ export default function App() {
               devices: [], known: true, loading: false, selected: undefined, onSelect: () => {}, onOpen: () => {}, unavailable: true,
             } : undefined}
             openLocalFile={workspace.enabled ? (path: string) => openSandboxFile((['python', 'linux'] as const).map((rt) => ownedSandbox(rt, { chat: chat.activeConversation, run: workspace.view?.runId }, false)), path, saveBytes) : undefined}
+            listLocalFiles={workspace.enabled ? listLocalFiles : undefined}
             workspaceRun={workspace.enabled ? { view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName, sandboxFor: (runId: string, runtime: SandboxRuntime) => ownedSandbox(runtime, { chat: chat.activeConversation, run: runId }, false) } : undefined}
             skills={skills}
             skillId={skillId}

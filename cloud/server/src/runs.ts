@@ -1177,8 +1177,13 @@ export function buildRunPrompt(
  * resolved against the site and opened its home page, so the run is told to name files.
  */
 export const SANDBOX_FILE_DELIVERY =
-  'Every file in the sandbox is listed under your reply with a download button, so to give the user a file, '
-  + 'save it in the sandbox under a name that fits it and name it in your reply by its path. Do not write a '
+  'To give the user a file, save it in the sandbox under a name that fits it and name it in your reply by its '
+  + 'exact path in backticks, for example `report.pdf` or `out/photos.zip`: each file named that way gets a '
+  + 'download button under your reply. Name only what you deliver, the file or files the user asked for: '
+  + 'intermediate files (scripts, scratch data, the parts of a zip) stay in the sandbox\'s own file list, where '
+  + 'the user can still download them, so do not put their paths in backticks. When the user asks for several '
+  + 'files together, or for a zip, put them in one .zip (Python\'s zipfile or shutil.make_archive; in the Linux '
+  + 'VM also python3 -m zipfile -c) and deliver that. Do not write a '
   + 'markdown link to it: a sandbox path is not a web address. Save each file once, under one name: no copies '
   + 'under other names. Pictures you generate or find are also copied into the sandbox under images/ (the tool '
   + 'says where), so code there can put them in a PDF or a page. Look at what you made before you deliver it: '

@@ -21,3 +21,13 @@ export async function openSandboxFile(sandboxes: Array<Readable | null>, path: s
   }
   return false;
 }
+
+/** Every file path in these sandboxes now, each once (a chat can have a Python sandbox and a Linux VM). */
+export async function listSandboxFiles(sandboxes: Array<Pick<BrowserSandbox, 'files'> | null>): Promise<string[]> {
+  const out = new Set<string>();
+  for (const sandbox of sandboxes) {
+    if (!sandbox) continue;
+    for (const f of await sandbox.files().catch(() => [])) out.add(f.path);
+  }
+  return [...out];
+}
