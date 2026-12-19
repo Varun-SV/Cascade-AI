@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import Message from './Message.js';
-import { LocalFileContext } from '../components/localFileLinks.js';
+import { LocalFileContext, LocalFilesListContext } from '../components/localFileLinks.js';
 import { fetchPendingMedia, saveFile } from '../lib/api.js';
 import { _resetPendingMediaForTests } from '../lib/pendingMedia.js';
 import type { ChatMessage } from './useChatSession.js';
@@ -385,5 +385,40 @@ describe('Message — files the run made', () => {
     unmount();
     render(<Message message={reply} />);
     expect(screen.queryByTestId('sandbox-files')).not.toBeInTheDocument();
+  });
+
+  it('puts each file the reply names in backticks in a card, when the sandbox has it, and nothing else', async () => {
+    const open = vi.fn().mockResolvedValue(true);
+    const list = vi.fn().mockResolvedValue(['out/photos.zip', 'make_zip.py', 'scratch/a.csv']);
+    const named = base({
+      id: 'a2', role: 'assistant',
+      content: 'Your zip is `out/photos.zip`. I also used `make_zip.py`; `missing.png` was never made. Run `npm install` to rebuild.',
+    });
+    render(
+      <LocalFileContext.Provider value={open}>
+        <LocalFilesListContext.Provider value={list}><Message message={named} /></LocalFilesListContext.Provider>
+      </LocalFileContext.Provider>,
+    );
+    const cards = await screen.findByTestId('sandbox-files');
+    await waitFor(() => expect(within(cards).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Download photos.zip', 'Download make_zip.py',
+    ]));
+    // A file in the sandbox the reply doesn't name (an intermediate) gets no card.
+    expect(within(cards).queryByText('a.csv')).not.toBeInTheDocument();
+    fireEvent.click(within(cards).getByRole('button', { name: 'Download photos.zip' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('out/photos.zip'));
+  });
+
+  it('shows a linked file and the same file in backticks once', async () => {
+    const open = vi.fn().mockResolvedValue(true);
+    const list = vi.fn().mockResolvedValue(['report.pdf']);
+    const both = base({ id: 'a3', role: 'assistant', content: 'See [the report](report.pdf), saved as `report.pdf`.' });
+    render(
+      <LocalFileContext.Provider value={open}>
+        <LocalFilesListContext.Provider value={list}><Message message={both} /></LocalFilesListContext.Provider>
+      </LocalFileContext.Provider>,
+    );
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    expect(within(screen.getByTestId('sandbox-files')).getAllByRole('button')).toHaveLength(1);
   });
 });

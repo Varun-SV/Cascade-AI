@@ -156,7 +156,7 @@ cascade relay forget         # remove this machine, on the server and here`),
         '**Files.** The run reads, writes and edits files in the sandbox. **Images you attach** are put there too, at the path the request names, so Python can open them.',
       ),
       h2('Files in the sandbox'),
-      p('Under the reply, **Files in the sandbox** lists every file in it, with its size and a download button, so what the run made (a chart, a cleaned CSV) is yours to keep. **Files changed in the sandbox** shows what the run wrote or edited, with the changes. The files stay while the tab is open, so a follow-up message finds what the last one left. Closing or reloading the tab clears them.'),
+      p('What you asked for gets a card with a **Download** button right under the reply: the run names each file it delivers (a zip, a picture, a report) by its path, and every such file that is really in the sandbox gets one. Ask for several files together, or for a zip, and the run hands over one .zip. Below that, **Files in the sandbox** lists every file in it, intermediate ones too, with its size and a download button, so anything the run made (a chart, a cleaned CSV) is yours to keep. **Files changed in the sandbox** shows what the run wrote or edited, with the changes. The files stay while the tab is open, so a follow-up message finds what the last one left. Closing or reloading the tab clears them.'),
       h2('Safety'),
       ul(
         '**It reaches nothing of yours.** The sandbox has its own files, in the tab. It cannot see your computer\'s files, and it has no network: Python and its packages come only from the sandbox\'s own site.',

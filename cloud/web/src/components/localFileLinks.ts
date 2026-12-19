@@ -14,6 +14,12 @@ export type OpenLocalFile = (path: string) => Promise<boolean>;
 /** Set by the chat panel; null where no sandbox can answer (the file viewer, a test). */
 export const LocalFileContext = createContext<OpenLocalFile | null>(null);
 
+/** The paths of every file in this chat's sandboxes now, relative to the home folder. */
+export type ListLocalFiles = () => Promise<string[]>;
+
+/** Set by the chat panel beside LocalFileContext; null where no sandbox can answer. */
+export const LocalFilesListContext = createContext<ListLocalFiles | null>(null);
+
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const SANDBOX_HOME = '/home/sandbox/';
 
@@ -38,7 +44,31 @@ export function localFilePath(href: string | undefined): string | null {
 }
 
 /** A Markdown tree node, as far as the walk below reads one. */
-interface MdNode { type: string; url?: string; identifier?: string; children?: MdNode[] }
+interface MdNode { type: string; url?: string; identifier?: string; value?: string; children?: MdNode[] }
+
+/** A file path as a reply writes one in backticks: no spaces or scheme, and a name with an extension. */
+const PATHLIKE = /^(?:\/home\/sandbox\/|\.\/)?(?:[\w.@+-]+\/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,10}$/;
+
+/**
+ * The workspace paths a reply names in backticks (`` `photos.zip` ``, `` `out/report.pdf` ``),
+ * each once, in order. Only candidates: the card is offered for one that is really a file in
+ * the sandbox (see Message.tsx), so `` `npm.cmd` `` in an explanation shows nothing. Code
+ * blocks are not inline code, and links are linkedLocalFiles' business.
+ */
+export function namedLocalFiles(markdown: string): string[] {
+  const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }) as MdNode;
+  const out: string[] = [];
+  const walk = (node: MdNode) => {
+    if (node.type === 'inlineCode' && typeof node.value === 'string') {
+      const v = node.value.trim();
+      const path = PATHLIKE.test(v) ? localFilePath(v) : null;
+      if (path && !out.includes(path)) out.push(path);
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  return out;
+}
 
 /**
  * The workspace files a reply links to, each once, in order: the deliverables a card

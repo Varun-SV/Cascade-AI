@@ -4,7 +4,8 @@ import { Copy, Check, RotateCcw, ChevronDown, ChevronLeft, ChevronRight, Pencil,
 import { uploadUrl, saveFile, setFeedback, clearFeedback, fileDownloadUrl, type Verdict, type PendingMedia } from '../lib/api.js';
 import { usePendingMedia, markPendingMediaSaved } from '../lib/pendingMedia.js';
 import Markdown from '../components/Markdown.js';
-import { LocalFileContext, linkedLocalFiles, type OpenLocalFile } from '../components/localFileLinks.js';
+import { LocalFileContext, LocalFilesListContext, linkedLocalFiles, namedLocalFiles, type OpenLocalFile } from '../components/localFileLinks.js';
+import { normalizeSandboxPath } from '../sandbox/paths.js';
 import FileViewerModal from '../components/FileViewerModal.js';
 import { fileExt } from '../lib/fileKind.js';
 import { isExportableExt, renderExport, exportLabel, sourceHint } from '../lib/exporters.js';
@@ -622,6 +623,22 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
   const [actionsShown, setActionsShown] = useState(false);
   const actionsId = useId();
   const openLocal = useContext(LocalFileContext);
+  // Files the finished reply names in backticks that really are in this chat's sandbox: the
+  // deliverables (a zip, a picture, a report), each offered as a card like a linked one.
+  const listLocal = useContext(LocalFilesListContext);
+  const namedHere = message.role === 'assistant' && !message.streaming && openLocal && listLocal ? namedLocalFiles(message.content) : [];
+  const namedKey = namedHere.join('\n');
+  const [deliveredNamed, setDeliveredNamed] = useState<string[]>([]);
+  useEffect(() => {
+    if (!namedKey || !listLocal) { setDeliveredNamed([]); return; }
+    let live = true;
+    listLocal().then((paths) => {
+      if (!live) return;
+      const there = new Set(paths);
+      setDeliveredNamed(namedKey.split('\n').filter((p) => there.has(normalizeSandboxPath(p) ?? '')));
+    }, () => { if (live) setDeliveredNamed([]); });
+    return () => { live = false; };
+  }, [namedKey, listLocal]);
   const [draft, setDraft] = useState(message.content);
   // Only a reply that actually references generated media asks the server
   // which of it is still unsaved — an ordinary chat turn costs no request.
@@ -780,11 +797,17 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
                 <Markdown>{rest}</Markdown>
               </div>
             )}
-            {openLocal && !message.streaming && linkedLocalFiles(rest).length > 0 && (
-              <div className="mt-1 flex flex-col gap-2" data-testid="sandbox-files">
-                {linkedLocalFiles(rest).map((p) => <SandboxFileCard key={p} path={p} open={openLocal} />)}
-              </div>
-            )}
+            {openLocal && !message.streaming && (() => {
+              // Linked files, then the ones named in backticks that the sandbox has, each once.
+              const linked = linkedLocalFiles(rest);
+              const seen = new Set(linked.map((p) => normalizeSandboxPath(p) ?? p));
+              const delivered = [...linked, ...deliveredNamed.filter((p) => !seen.has(normalizeSandboxPath(p) ?? p))];
+              return delivered.length > 0 && (
+                <div className="mt-1 flex flex-col gap-2" data-testid="sandbox-files">
+                  {delivered.map((p) => <SandboxFileCard key={p} path={p} open={openLocal} />)}
+                </div>
+              );
+            })()}
             {(files.length > 0 || unsavedMedia.length > 0) && (
               <div className="mt-1 flex flex-col gap-2">
                 {files.map((f, i) => (
