@@ -3,39 +3,48 @@
   "label": "LMArena \u00b7 Creative Writing arena (style-controlled, via BenchLeader mirror)",
   "url": "https://www.benchleader.com/benchmarks/lmarena_text_creative",
   "primaryUrl": "https://lmarena.ai/leaderboard/text/creative-writing",
-  "capturedAt": "2026-11-19",
+  "capturedAt": "2026-12-19",
   "provenance": "mirror-captured",
   "scale": "elo",
   "eloFloor": 1000,
   "eloCeil": 1550,
-  "note": "ANCHOR for creative. Human pairwise preference on writing prompts (Bradley-Terry, Elo-like, style control on), result dated 2026-11-18. Read from a mirror because the arena page renders client-side; treat as lower confidence than the Vals captures. Where a model is listed at several reasoning efforts, the default row is used, else the lower of the listed rows. The mirror's leaderboard shows its top 60 rows; families below them are read from each model's own BenchLeader page (Claude Haiku 5.5, Claude Sonnet 5, GPT-6 Sol/Luna, GPT-5.6 Terra/Luna, Grok 4.7, GLM 5.3 Flash, DeepSeek V4.1 Flash, MiMo V2.6 Flash, Mistral Large 4). Not yet rated: Claude Fable 5.2, GPT-6.2, GPT-6.1 Terra, Qwen 4 Max, MiniMax M3.1 Flash. GPT-5.4 is left out: its page lists only rows whose reasoning effort is unstated (1292 and 1301), which can't be matched to the 1442 row this file used to carry. Ceiling 1550 because the top now exceeds the old 1500 default.",
+  "note": "ANCHOR for creative. Human pairwise preference on writing prompts (Bradley-Terry, Elo-like, style control on), result dated 2026-12-18. Read from a mirror because the arena page renders client-side; treat as lower confidence than the Vals captures. Where a model is listed at several reasoning efforts, the default row is used, else the lower of the listed rows. The mirror's leaderboard shows its top 60 rows; families below them are read from each model's own BenchLeader page (Claude Haiku 5.5, Claude Sonnet 5, GPT-6 Sol/Luna, GPT-6.2 Sol, GPT-5.6 Terra/Luna, Grok 4.6/4.7, GLM 5.3 Flash, Gemini 2.5 Pro, MiniMax M4, MiMo V2.6 Flash, Mistral Large 4). Not rated on the board: Qwen 4 Max, GLM 5.4, MiniMax M3.1 Flash, and DeepSeek V4.1 Flash, whose page no longer lists a creative-writing row (it carried 1440 in November). GPT-5.4 is left out: its page lists only rows whose reasoning effort is unstated, which can't be matched to a default. Grok 4.20 and 4.5 rows are not the 4.6/4.7 families and are not used. Ceiling 1550 because the top now exceeds the old 1500 default.",
   "models": {
+    "gemini-4-carbon": {
+      "creative": 1545
+    },
+    "gpt-6.3-astra": {
+      "creative": 1534
+    },
     "gemini-4-argon": {
-      "creative": 1521
+      "creative": 1526
+    },
+    "claude-fable-5.2": {
+      "creative": 1523
     },
     "claude-opus-5.5": {
       "creative": 1516
     },
-    "gemini-4-carbon": {
-      "creative": 1515
-    },
     "gemini-4-neon": {
-      "creative": 1514
+      "creative": 1513
     },
     "claude-fable-5": {
-      "creative": 1501
+      "creative": 1502
+    },
+    "gemini-4-hydrogen": {
+      "creative": 1500
+    },
+    "gemini-helium": {
+      "creative": 1497
     },
     "claude-fable-5.1": {
       "creative": 1492
     },
-    "gemini-4-hydrogen": {
+    "gemini-3.8-flash": {
       "creative": 1491
     },
-    "gemini-3.8-flash": {
-      "creative": 1489
-    },
     "gemini-3.7-flash": {
-      "creative": 1487
+      "creative": 1488
     },
     "gemini-3-pro": {
       "creative": 1484
@@ -44,40 +53,37 @@
       "creative": 1482
     },
     "gemini-3.1-pro": {
-      "creative": 1482
+      "creative": 1481
     },
     "claude-opus-4.6": {
-      "creative": 1478
+      "creative": 1477
     },
     "qwen-3.8-max": {
       "creative": 1473
     },
     "claude-opus-5": {
+      "creative": 1472
+    },
+    "gpt-5.6-sol": {
       "creative": 1471
     },
     "gemini-3.6-flash": {
       "creative": 1471
     },
-    "gpt-5.6-sol": {
-      "creative": 1471
-    },
     "gemini-3.5-flash": {
-      "creative": 1465
+      "creative": 1464
+    },
+    "kimi-k3": {
+      "creative": 1464
     },
     "claude-opus-4.8": {
       "creative": 1464
     },
-    "claude-opus-4.5": {
+    "claude-sonnet-5.5": {
       "creative": 1461
     },
-    "kimi-k3": {
-      "creative": 1460
-    },
-    "claude-sonnet-5.5": {
-      "creative": 1460
-    },
-    "glm-5.3": {
-      "creative": 1457
+    "claude-opus-4.5": {
+      "creative": 1461
     },
     "gemini-3-flash": {
       "creative": 1457
@@ -86,64 +92,76 @@
       "creative": 1456
     },
     "claude-sonnet-4.5": {
-      "creative": 1455
-    },
-    "gpt-6.1-sol": {
-      "creative": 1450
+      "creative": 1454
     },
     "gpt-6-astra": {
-      "creative": 1449
+      "creative": 1454
+    },
+    "gpt-6.1-terra": {
+      "creative": 1454
+    },
+    "glm-5.3": {
+      "creative": 1453
+    },
+    "gpt-6.2-astra": {
+      "creative": 1452
     },
     "mimo-v2.6-pro": {
-      "creative": 1449
+      "creative": 1450
     },
     "claude-sonnet-4.6": {
       "creative": 1449
     },
+    "gpt-6.1-sol": {
+      "creative": 1449
+    },
     "gpt-5.5": {
-      "creative": 1448
+      "creative": 1447
     },
     "deepseek-v4-pro": {
       "creative": 1446
     },
-    "gemini-2.5-pro": {
+    "grok-4.6": {
       "creative": 1444
     },
-    "grok-4.6": {
+    "gemini-2.5-pro": {
       "creative": 1443
     },
-    "deepseek-v4.1-flash": {
-      "creative": 1440
-    },
     "glm-5.3-flash": {
-      "creative": 1435
+      "creative": 1438
+    },
+    "gpt-6.2-sol": {
+      "creative": 1436
     },
     "claude-sonnet-5": {
+      "creative": 1434
+    },
+    "minimax-m4": {
       "creative": 1433
     },
     "gpt-5.6-terra": {
-      "creative": 1430
+      "creative": 1431
     },
     "gpt-6-sol": {
-      "creative": 1427
+      "creative": 1429
     },
     "grok-4.7": {
-      "creative": 1422
+      "creative": 1419
     },
     "gpt-5.6-luna": {
       "creative": 1411
     },
     "gpt-6-luna": {
-      "creative": 1408
+      "creative": 1407
     },
     "mimo-v2.6-flash": {
-      "creative": 1394
-    },
-    "claude-haiku-5.5": {
-      "creative": 1360
+      "creative": 1392
     },
     "mistral-large-4": {
-      "creative": 1360
+      "creative": 1364
+    },
+    "claude-haiku-5.5": {
+      "creative": 1362
     }
   }
 }

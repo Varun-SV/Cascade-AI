@@ -8,7 +8,7 @@
 // went, those orderings had nothing under them.
 
 import { describe, expect, it } from 'vitest';
-import { benchmarkBasis, benchmarkProfile, benchmarkScore01, resolveFamily } from './benchmarks.js';
+import { benchmarkBasis, benchmarkProfile, benchmarkScore01, measuredTasks, resolveFamily } from './benchmarks.js';
 import { MODELS } from '../../constants.js';
 import type { ModelInfo } from '../../types.js';
 import benchmarkData from './benchmark-data.json' with { type: 'json' };
@@ -171,6 +171,34 @@ describe('the committed snapshot', () => {
       for (const [task, v] of Object.entries(profile)) {
         expect(Number.isInteger(v) && v >= 0 && v <= 100, `${fam}.${task}=${v}`).toBe(true);
       }
+    }
+  });
+});
+
+describe('families added in the 2026-12-19 refresh', () => {
+  const fam = (id: string, name = id) => resolveFamily({ id, name, provider: 'openai-compatible' } as ModelInfo);
+
+  it('scores the new models as themselves, not as the release before', () => {
+    expect(fam('gpt-6.3-astra')).toBe('gpt-6.3-astra');
+    expect(fam('openai/gpt-6.3-astra')).toBe('gpt-6.3-astra');
+    expect(fam('gpt-6.2-astra')).toBe('gpt-6.2-astra');
+    expect(fam('gemini-helium')).toBe('gemini-helium');
+    expect(fam('gemini-4-helium-eap')).toBe('gemini-helium');
+    expect(fam('z-ai/glm-5.4')).toBe('glm-5.4');
+    expect(fam('glm-5.3')).toBe('glm-5.3');
+    expect(fam('MiniMax-M4')).toBe('minimax-m4');
+    expect(fam('minimax-m3')).toBe('minimax-m3');
+  });
+
+  it('does not score a later point release of those lines as the measured one', () => {
+    expect(fam('glm-5.45')).toBeNull();
+    expect(fam('minimax-m4.1')).toBeNull();
+  });
+
+  it('has a measured profile for each of them', () => {
+    for (const f of ['gpt-6.3-astra', 'gemini-helium', 'glm-5.4', 'minimax-m4']) {
+      expect(benchmarkProfile({ id: f, name: f, provider: 'openai-compatible' } as ModelInfo), f).not.toBeNull();
+      expect(measuredTasks(f).size, f).toBeGreaterThan(0);
     }
   });
 });

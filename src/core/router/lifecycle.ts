@@ -29,7 +29,7 @@
 //  OpenAI-compatible gateways publish their own schedules, so an entry names
 //  the providers it covers.
 //
-//  Sources (read 2026-10-28):
+//  Sources (read 2026-10-28; all three re-read 2026-12-19):
 //    Anthropic  https://platform.claude.com/docs/en/about-claude/model-deprecations
 //    OpenAI     https://developers.openai.com/api/docs/deprecations
 //    Google     https://ai.google.dev/gemini-api/docs/deprecations
@@ -62,7 +62,8 @@ export const MODEL_LIFECYCLE: readonly LifecycleEntry[] = [
   { match: /^claude-(?:[12]|instant|3)/i, providers: ['anthropic'], status: 'retired', replacement: 'claude-sonnet-5-5' },
   { match: exact('claude-opus-4', 'claude-sonnet-4'), providers: ['anthropic'], status: 'retired', shutdown: '2026-06-15' },
   { match: exact('claude-opus-4-1'), providers: ['anthropic'], status: 'retired', shutdown: '2026-08-05', replacement: 'claude-opus-4-8' },
-  { match: exact('claude-sonnet-4-5'), providers: ['anthropic'], status: 'deprecated', shutdown: '2026-11-30', replacement: 'claude-sonnet-5-5' },
+  { match: exact('claude-sonnet-4-5'), providers: ['anthropic'], status: 'retired', shutdown: '2026-11-30', replacement: 'claude-sonnet-5-5' },
+  { match: exact('claude-opus-4-5'), providers: ['anthropic'], status: 'deprecated', shutdown: '2027-01-22', replacement: 'claude-opus-5-5' },
   { match: exact('claude-mythos-preview'), providers: ['anthropic'], status: 'deprecated', replacement: 'claude-mythos-5-1' },
 
   // ── OpenAI ─────────────────────────────────────────────────────────────────
@@ -73,9 +74,12 @@ export const MODEL_LIFECYCLE: readonly LifecycleEntry[] = [
   },
   { match: /^gpt-5\.[23]-chat-latest$/i, providers: ['openai'], status: 'retired', shutdown: '2026-08-10', replacement: 'gpt-5.6-sol' },
   { match: /^gpt-4\.5/i, providers: ['openai'], status: 'retired', shutdown: '2025-07-14' },
-  { match: exact('o3', 'o3-pro', 'gpt-5', 'gpt-5-pro', 'gpt-5-mini', 'gpt-5-nano'), providers: ['openai'], status: 'deprecated', shutdown: '2026-12-11', replacement: 'gpt-5.6-sol' },
+  { match: exact('o3', 'o3-pro', 'gpt-5', 'gpt-5-pro'), providers: ['openai'], status: 'retired', shutdown: '2026-12-11', replacement: 'gpt-6.2-sol' },
+  { match: exact('gpt-5-mini'), providers: ['openai'], status: 'retired', shutdown: '2026-12-11', replacement: 'gpt-6.1-terra' },
+  { match: exact('gpt-5-nano'), providers: ['openai'], status: 'retired', shutdown: '2026-12-11', replacement: 'gpt-6-luna' },
   { match: exact('gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'), providers: ['openai'], status: 'deprecated', shutdown: '2027-01-14', replacement: 'gpt-6-luna' },
-  { match: exact('gpt-5.1', 'gpt-5.3-codex', 'gpt-5.4-nano'), providers: ['openai'], status: 'deprecated', shutdown: '2027-04-01', replacement: 'gpt-6-luna' },
+  { match: exact('gpt-5.1', 'gpt-5.3-codex'), providers: ['openai'], status: 'deprecated', shutdown: '2027-04-01', replacement: 'gpt-6.2-sol' },
+  { match: exact('gpt-5.4-nano'), providers: ['openai'], status: 'deprecated', shutdown: '2027-04-01', replacement: 'gpt-6-luna' },
 
   // ── Google Gemini (Gemini Developer API) ───────────────────────────────────
   { match: /^gemini-(?:1\.|2\.0-)/i, providers: ['gemini'], status: 'retired', shutdown: '2026-06-01', replacement: 'gemini-3.6-flash' },
@@ -84,7 +88,12 @@ export const MODEL_LIFECYCLE: readonly LifecycleEntry[] = [
   { match: /^gemini-3\.1-flash-lite-preview$/i, providers: ['gemini'], status: 'retired', shutdown: '2026-05-25', replacement: 'gemini-3.1-flash-lite' },
   // No shutdown date, but limited to existing customers and gone from AI
   // Studio: a new key gets "no longer available to new users".
-  { match: /^gemini-2\.5-(?:pro|flash|flash-lite)$/i, providers: ['gemini'], status: 'restricted', replacement: 'gemini-3.8-flash' },
+  { match: /^gemini-2\.5-flash-lite$/i, providers: ['gemini'], status: 'restricted', replacement: 'gemini-3.5-flash-lite' },
+  // Calls are auto-routed to the newer model, not served by the named one.
+  { match: /^gemini-2\.5-pro$/i, providers: ['gemini'], status: 'superseded', shutdown: '2026-12-01', replacement: 'gemini-3.8-flash' },
+  { match: /^gemini-2\.5-flash$/i, providers: ['gemini'], status: 'superseded', shutdown: '2026-12-01', replacement: 'gemini-3.5-flash-lite' },
+  // Existing projects are routed to Carbon at Carbon's rates; new ones cannot call it.
+  { match: /^gemini-4-argon$/i, providers: ['gemini'], status: 'superseded', shutdown: '2026-12-15', replacement: 'gemini-4-carbon' },
   // Calls are auto-routed to the newer model, not served by the named one.
   { match: /^gemini-3\.7-flash$/i, providers: ['gemini'], status: 'superseded', replacement: 'gemini-3.8-flash' },
   { match: /^gemini-3\.5-flash$/i, providers: ['gemini'], status: 'superseded', replacement: 'gemini-3.6-flash' },

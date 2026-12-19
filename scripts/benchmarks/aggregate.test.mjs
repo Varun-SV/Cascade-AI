@@ -244,6 +244,27 @@ describe('fitTo calibration', () => {
     expect(bands.code).toBeUndefined();
   });
 
+  it('fits through a source that is itself fitted, ending on the anchor scale', () => {
+    // A board that regrades `hard`: same models, raw numbers 5 points higher.
+    const regraded = {
+      source: 'regraded', scale: 'percent', calibration: { code: { fitTo: 'hard' } },
+      models: { m1: { code: 15 }, m2: { code: 25 }, m3: { code: 35 }, m4: { code: 45 }, m5: { code: 55 }, fresh: { code: 50 } },
+    };
+    const { bands, fits } = resolveBands(regraded, { anchor, hard });
+    expect(fits.code).toMatchObject({ fitTo: 'hard', n: 5 });
+    // 55 on this board = 50 on hard = 90 on the anchor.
+    expect(bands.code.max).toBeCloseTo(55);
+    const { families } = buildFamilies([anchor, hard, regraded], {});
+    expect(families.m5.code).toBe(100);
+    expect(families.fresh.code).toBe(94); // 50 here = 45 on hard = 85 on the anchor
+  });
+
+  it('skips a chain of fits that loops back on itself', () => {
+    const a = { source: 'a', scale: 'percent', calibration: { code: { fitTo: 'b' } }, models: hard.models };
+    const b = { source: 'b', scale: 'percent', calibration: { code: { fitTo: 'a' } }, models: hard.models };
+    expect(resolveBands(a, { a, b }).bands.code).toBeUndefined();
+  });
+
   it('skips a task when too few models are shared', () => {
     const few = { ...hard, models: { m1: { code: 10 }, m2: { code: 20 }, x: { code: 5 } } };
     expect(resolveBands(few, { anchor }).bands.code).toBeUndefined();

@@ -1,0 +1,73 @@
+{
+  "source": "vals-terminal-bench-4-1",
+  "label": "Vals AI \u00b7 Terminal-Bench 4.1 (mini-swe-agent, bash only, avg@3)",
+  "url": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+  "capturedAt": "2026-12-19",
+  "sourceUpdatedAt": "2026-12-17",
+  "provenance": "captured",
+  "role": "fallback",
+  "scale": "percent",
+  "calibration": {
+    "code": {
+      "fitTo": "vals-terminal-bench-4"
+    },
+    "agentic": {
+      "fitTo": "vals-terminal-bench-4"
+    }
+  },
+  "note": "The current Vals agentic board (4.0 was archived on 2026-12-09). Models migrated from 4.0 were NOT re-run: their 4.1 score regrades the same 4.0 agent runs with a new verifier, so for them it is the same evidence as vals-terminal-bench-4.json, and counting both would weigh one run twice. It is therefore a FALLBACK (role \"fallback\") for code and agentic: it scores a model only when no primary board rates it, which today means Gemini Helium. Fitted onto Terminal-Bench 4.0 over the models both rate (and through 4.0's own fit onto the 2.1 anchor), since it shares only two first-party models with 2.1. As on 4.0, the open and other providers' rows (Kimi, GLM, DeepSeek, Qwen, MiniMax, Mistral) are left out, and labs Cascade has no route for (Meta, Amazon, Tencent, StepFun, Thinking Machines, Fireworks, Reflection, Inception, NVIDIA) are not captured. Only the board's own harness (Mini-SWE-agent) counts.",
+  "models": {
+    "gpt-6.3-astra": {
+      "code": 71.72,
+      "agentic": 71.72
+    },
+    "claude-fable-5.2": {
+      "code": 66.16,
+      "agentic": 66.16
+    },
+    "gpt-6.2-astra": {
+      "code": 65.66,
+      "agentic": 65.66
+    },
+    "gemini-4-carbon": {
+      "code": 64.14,
+      "agentic": 64.14
+    },
+    "gemini-4-neon": {
+      "code": 63.64,
+      "agentic": 63.64
+    },
+    "claude-sonnet-5.5": {
+      "code": 63.64,
+      "agentic": 63.64
+    },
+    "claude-opus-5.5": {
+      "code": 62.12,
+      "agentic": 62.12
+    },
+    "gpt-6.2-sol": {
+      "code": 58.08,
+      "agentic": 58.08
+    },
+    "gpt-6.1-sol": {
+      "code": 55.56,
+      "agentic": 55.56
+    },
+    "gemini-4-hydrogen": {
+      "code": 53.53,
+      "agentic": 53.53
+    },
+    "gpt-6.1-terra": {
+      "code": 51.01,
+      "agentic": 51.01
+    },
+    "gemini-helium": {
+      "code": 46.97,
+      "agentic": 46.97
+    },
+    "claude-haiku-5.5": {
+      "code": 35.86,
+      "agentic": 35.86
+    }
+  }
+}

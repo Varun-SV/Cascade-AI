@@ -1,9 +1,9 @@
 {
   "source": "vals-terminal-bench-4",
-  "label": "Vals AI \u00b7 Terminal-Bench 4.0 (mini-swe-agent, bash only, avg@3)",
+  "label": "Vals AI \u00b7 Terminal-Bench 4.0 (mini-swe-agent, bash only, avg@3; archived 2026-12-09)",
   "url": "https://www.vals.ai/benchmarks/terminal-bench-4",
-  "capturedAt": "2026-11-19",
-  "sourceUpdatedAt": "2026-11-18",
+  "capturedAt": "2026-12-19",
+  "sourceUpdatedAt": "2026-12-09",
   "provenance": "captured",
   "scale": "percent",
   "calibration": {
@@ -14,8 +14,12 @@
       "fitTo": "vals-terminal-bench-2-1"
     }
   },
-  "note": "66 new long-horizon terminal tasks (software, science, ML, ops, hardware, security, media), 8-hour limit, no partial credit. Much harder than 2.1 (scores are not comparable raw), so it is FITTED onto Terminal-Bench 2.1 over the models both rate rather than given its own band. It is the current Vals agentic board and the only agentic board here that rates Claude Fable 5.2, GPT-6.2 Astra/Sol, GPT-6.1 Sol/Terra, Gemini 4 Carbon/Neon/Hydrogen and Claude Haiku 5.5. The open and other providers' models this board rates (Kimi, GLM, Grok, DeepSeek, Qwen, MiniMax, Mistral Large 4, MiMo) are left out ON PURPOSE. They score far lower here than first-party models with the same Terminal-Bench 2.1 score (Kimi K3: 80.9 on 2.1, 17.2 on 4.0), which takes the fit onto 2.1 below its 0.6 correlation gate (0.51 with them, 0.70 without) and would drop this board entirely. Their code and agentic scores therefore come from Terminal-Bench 2.1 and SWE-bench, which this board suggests flatter them on long-horizon work. Where a board lists a model both undated and as a dated snapshot (DeepSeek V4 / V4 Pro 0813, DeepSeek V4.1 Flash / 1017, Qwen 3.8 Max / 0902), the newest dated snapshot is used: it is what the provider's alias serves. Only the board's own harness counts (Mini-SWE-agent or Terminus 2), never a vendor harness row such as Claude Code, Codex or Factory.",
+  "note": "66 new long-horizon terminal tasks (software, science, ML, ops, hardware, security, media), 8-hour limit, no partial credit. Much harder than 2.1 (scores are not comparable raw), so it is FITTED onto Terminal-Bench 2.1 over the models both rate rather than given its own band. Archived by Vals on 2026-12-09 in favour of Terminal-Bench 4.1, which regrades these same agent runs with a new verifier; 4.1 is not used here because it shares only two first-party models with the 2.1 anchor (Opus 5.5, Sonnet 5.5), too few to fit, and its one new first-party model (Gemini Helium) is scored from the Vals Index. The final 4.0 table is the only agentic board here that rates GPT-6.3 Astra, Claude Fable 5.2, GPT-6.2 Astra/Sol, GPT-6.1 Sol/Terra, Gemini 4 Carbon/Neon/Hydrogen and Claude Haiku 5.5. The open and other providers' models this board rates (Kimi, GLM, Grok, DeepSeek, Qwen, MiniMax, Mistral Large 4, MiMo) are left out ON PURPOSE. They score far lower here than first-party models with the same Terminal-Bench 2.1 score (Kimi K3: 80.9 on 2.1, 17.2 on 4.0), which takes the fit onto 2.1 below its 0.6 correlation gate (0.51 with them, 0.70 without) and would drop this board entirely. Their code and agentic scores therefore come from Terminal-Bench 2.1 and SWE-bench, which this board suggests flatter them on long-horizon work. Where a board lists a model both undated and as a dated snapshot (DeepSeek V4 / V4 Pro 0813, DeepSeek V4.1 Flash / 1017, Qwen 3.8 Max / 0902), the newest dated snapshot is used: it is what the provider's alias serves. Only the board's own harness counts (Mini-SWE-agent or Terminus 2), never a vendor harness row such as Claude Code, Codex or Factory.",
   "models": {
+    "gpt-6.3-astra": {
+      "code": 68.69,
+      "agentic": 68.69
+    },
     "claude-fable-5.2": {
       "code": 65.15,
       "agentic": 65.15

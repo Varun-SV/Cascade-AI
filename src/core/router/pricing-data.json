@@ -10,6 +10,27 @@
   },
   "entries": [
     {
+      "model": "claude-fable-5-2",
+      "provider": "anthropic",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-19",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 8,
+          "outputPer1m": 40,
+          "cachedInputPer1m": 0.2,
+          "cacheWritePer1m": 10,
+          "reasoningOutputPer1m": 40
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1000000,
+      "notes": "Cache reads are 2.5% of input on Fable 5.2, as on Fable 5.1. The 5-minute cache write is listed; a 1-hour write is $16. Claude Mythos 5.2 is the same model at the same price for verified organizations."
+    },
+    {
       "model": "claude-fable-5-1",
       "provider": "anthropic",
       "modality": "text",
@@ -372,6 +393,33 @@
       ],
       "batchMultiplier": 0.5,
       "contextWindow": 200000
+    },
+    {
+      "model": "gpt-6.3-astra",
+      "provider": "openai",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-19",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 8,
+          "outputPer1m": 40,
+          "cachedInputPer1m": 0.4,
+          "cacheWritePer1m": 10
+        },
+        {
+          "inputPer1m": 16,
+          "outputPer1m": 60,
+          "cachedInputPer1m": 0.8,
+          "cacheWritePer1m": 20
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1050000,
+      "notes": "Standard tier, read 2026-12-19 from the model page (1.05M context, 922K max input, 128K max output) and the pricing page. Prompts over 272K input tokens are billed at 2x input and cache rates and 1.5x output for the whole request. The 30-minute cache write is listed; a 12-hour write is $20 ($40 over 272K)."
     },
     {
       "model": "gpt-6.2-astra",
@@ -1426,6 +1474,33 @@
       "contextWindow": 1050000
     },
     {
+      "model": "gpt-6.3-astra",
+      "provider": "azure",
+      "region": "global",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-19",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "provenance": "litellm-catalog",
+      "tiers": [
+        {
+          "maxInputTokens": 272000,
+          "inputPer1m": 8,
+          "outputPer1m": 40,
+          "cachedInputPer1m": 0.4,
+          "cacheWritePer1m": 10
+        },
+        {
+          "inputPer1m": 16,
+          "outputPer1m": 60,
+          "cachedInputPer1m": 0.8,
+          "cacheWritePer1m": 20
+        }
+      ],
+      "contextWindow": 1050000,
+      "notes": "Global deployment, from LiteLLM's azure/gpt-6.3-astra (citing Microsoft's 'GPT-6.3 Astra is broadly available in Microsoft Foundry' post). Azure's Retail Prices API listed no GPT-6.3 meters on 2026-12-19, so the US and EU Data Zone rates are left unpriced rather than guessed."
+    },
+    {
       "model": "gpt-6.2-astra",
       "provider": "azure",
       "region": "global",
@@ -1601,24 +1676,104 @@
       "notes": "Listed through 2026-12-31; rises to $1.50/$7.50 per 1M from 2027-01-01 — re-check this entry then."
     },
     {
-      "model": "gemini-4-argon",
+      "model": "gemini-4-carbon",
       "provider": "gemini",
       "modality": "text",
       "currency": "USD",
-      "asOf": "2026-10-28",
-      "source": "https://cloud.google.com/blog/products/ai-machine-learning/gemini-4-argon-available-on-google-cloud",
+      "asOf": "2026-12-19",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
       "provenance": "vendor-pricing-page",
       "tiers": [
         {
-          "inputPer1m": 2,
-          "outputPer1m": 10,
-          "cachedInputPer1m": 0.1,
-          "reasoningOutputPer1m": 10
+          "inputPer1m": 4,
+          "outputPer1m": 20,
+          "cachedInputPer1m": 0.2,
+          "reasoningOutputPer1m": 20
         }
       ],
       "batchMultiplier": 0.5,
       "contextWindow": 1048576,
-      "notes": "Introductory pricing through 2026-11-30 (cached input 95% off). Standard $4/$20 per 1M takes effect after that — re-check this entry then. Context window not stated in the launch post."
+      "notes": "Paid tier only (no Free tier). Implicit caching only. Output includes thinking tokens."
+    },
+    {
+      "model": "gemini-4-neon",
+      "provider": "gemini",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-19",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 3,
+          "outputPer1m": 15,
+          "cachedInputPer1m": 0.15,
+          "reasoningOutputPer1m": 15
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1048576,
+      "notes": "Paid tier only (no Free tier). Implicit caching only. Output includes thinking tokens."
+    },
+    {
+      "model": "gemini-helium",
+      "provider": "gemini",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-19",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 1.5,
+          "outputPer1m": 7.5,
+          "cachedInputPer1m": 0.075,
+          "reasoningOutputPer1m": 7.5
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1048576,
+      "notes": "Released 2026-12-18. Implicit caching only. Output includes thinking tokens."
+    },
+    {
+      "model": "gemini-4-hydrogen",
+      "provider": "gemini",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-19",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 1.5,
+          "outputPer1m": 7.5,
+          "cachedInputPer1m": 0.075,
+          "reasoningOutputPer1m": 7.5
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1048576,
+      "notes": "Implicit caching only. Output includes thinking tokens."
+    },
+    {
+      "model": "gemini-4-argon",
+      "provider": "gemini",
+      "modality": "text",
+      "currency": "USD",
+      "asOf": "2026-12-19",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "provenance": "vendor-pricing-page",
+      "tiers": [
+        {
+          "inputPer1m": 4,
+          "outputPer1m": 20,
+          "cachedInputPer1m": 0.2,
+          "reasoningOutputPer1m": 20
+        }
+      ],
+      "batchMultiplier": 0.5,
+      "contextWindow": 1048576,
+      "notes": "Deprecated: from 2026-12-15 Google routes gemini-4-argon calls from existing projects to gemini-4-carbon at Gemini Carbon rates, which these are; new projects cannot call it."
     },
     {
       "model": "gemini-3.1-pro",

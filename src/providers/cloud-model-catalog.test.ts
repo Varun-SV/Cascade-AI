@@ -18,6 +18,7 @@ describe('cloud model catalog', () => {
       'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
       'claude-fable-5', 'claude-opus-5', 'claude-sonnet-5',
       'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.1-pro-preview',
+      'gpt-6.3-astra', 'claude-fable-5-2',
     ]) expect(ids.has(id)).toBe(true);
   });
 
@@ -32,7 +33,14 @@ describe('cloud model catalog', () => {
       'gemini-2.0-flash-lite',
       'gemini-3-pro-preview',
       'claude-haiku-3-5-20251001',
+      'claude-sonnet-4-5-20250929',
     ]) expect(ids.has(id)).toBe(false);
+  });
+
+  it('lists a model OpenAI has shut down only for Azure, which keeps its own schedule', () => {
+    for (const id of ['gpt-5', 'gpt-5-mini', 'gpt-5-nano']) {
+      expect(models.find((m) => m.id === id)?.providers, id).toEqual(['azure']);
+    }
   });
 
   it('keeps pricing out of the model capability catalog', () => {

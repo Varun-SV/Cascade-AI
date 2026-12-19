@@ -134,6 +134,15 @@ describe('Gemini thinking config', () => {
     expect(geminiThinkingConfig('gemini-3.5-flash', 'auto')).toBeUndefined();
     expect(geminiThinkingConfig('gemini-1.5-pro', 'high')).toBeUndefined();
   });
+
+  it('takes a level on Gemini Helium, whose id has no version number', () => {
+    // Helium takes minimal, low, medium, high and xhigh, so 'off' is minimal.
+    expect(geminiThinkingConfig('gemini-helium', 'off')).toEqual({ thinkingLevel: 'MINIMAL' });
+    expect(geminiThinkingConfig('models/gemini-helium', 'low')).toEqual({ thinkingLevel: 'LOW' });
+    expect(geminiThinkingConfig('gemini-helium', 'medium')).toEqual({ thinkingLevel: 'MEDIUM' });
+    expect(geminiThinkingConfig('gemini-helium', 'high')).toEqual({ thinkingLevel: 'HIGH' });
+    expect(geminiThinkingConfig('gemini-helium', 'auto')).toBeUndefined();
+  });
 });
 
 describe('what each provider sends', () => {
