@@ -395,6 +395,21 @@ four text-to-speech models Artificial Analysis had replaced with newer versions.
 Carried forward, they would keep percentiles measured on a board that has since been
 re-anchored, and each would count as an absent source's component.
 
+The 2026-12-21 refresh re-read what could be read:
+
+- **Text-to-speech.** Both Artificial Analysis boards were read in full. They now rate
+  111 and 20 voices, eight of them new, among them Voxtral Mini TTS 3.1, Fish Audio S3 Pro,
+  MOSS-TTS 2.0 Pro Preview and StepAudio 3.
+- **Text-to-video.** Taken from the mirror's newest capture, a board dated 2026-09-21.
+  The mirror has captured no text-to-video board since, and arena.ai refuses automated
+  reads.
+- **Image generation.** Kept at its September capture. The mirror's only newer board
+  (dated 2026-10-06) lists just its top 20 rows. Percentiles over a cut-off list would
+  push every model in it down, with no new evidence about them.
+- **Speech-to-text.** Kept as well. The Open ASR leaderboard moved its results out of
+  its GitHub repository into private Hugging Face datasets, so nothing readable is
+  newer than the September capture.
+
 **Before `modalities` drives routing**, a consumer must require `components === 1`
 *and* enough `shared` anchors to mean it, or keep each source's percentiles separate
 rather than collapsing them onto one axis. Treating today's values as comparable
