@@ -46,7 +46,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
   };
 
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  const dictation = useDictation(prompt, setPrompt, boxRef);
+  const dictation = useDictation(prompt, setPrompt, boxRef, currentSessionId ?? '');
 
   const submit = () => {
     if (!prompt.trim() || !socket || dictation.pending) return;
