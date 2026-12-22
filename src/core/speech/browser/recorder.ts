@@ -3,10 +3,10 @@
 import { SAMPLE_RATE } from '../features.js';
 
 export interface Recording {
-  /** Ends it and gives back what was recorded. */
-  stop(): Promise<Float32Array>;
-  /** Ends it and throws the sound away. */
-  discard(): void;
+  /** The 16 kHz samples so far, from this position on. Works after stop() too. */
+  read(from: number): Promise<Float32Array>;
+  /** Turns the microphone off; read() has the very last of it once this is done. */
+  stop(): Promise<void>;
 }
 export interface RecorderEvents {
   /** How loud it is now, 0 to 1, about 20 times a second. */
@@ -19,7 +19,17 @@ export type StartRecording = (events: RecorderEvents) => Promise<Recording>;
 // The audio thread's half. Plain JavaScript in a string, because an audio worklet is
 // loaded from an address of its own, and bundlers do not agree on how to give it one.
 const CAPTURE = `registerProcessor('cascade-capture', class extends AudioWorkletProcessor {
-  constructor() { super(); this.block = new Float32Array(2048); this.at = 0; }
+  constructor() {
+    super();
+    this.block = new Float32Array(2048);
+    this.at = 0;
+    // Asked for what it holds: a block that is not full yet, then null.
+    this.port.onmessage = () => {
+      this.port.postMessage(this.block.slice(0, this.at));
+      this.port.postMessage(null);
+      this.at = 0;
+    };
+  }
   process([input]) {
     const channel = input[0];
     if (channel) for (const sample of channel) {
@@ -29,6 +39,9 @@ const CAPTURE = `registerProcessor('cascade-capture', class extends AudioWorklet
     return true;
   }
 });`;
+
+/** A stopped audio thread never answers; the microphone goes off all the same. */
+const FLUSH_MS = 250;
 
 export const startRecording: StartRecording = async ({ onLevel, onLost }) => {
   let stream: MediaStream;
@@ -41,6 +54,8 @@ export const startRecording: StartRecording = async ({ onLevel, onLost }) => {
   }
   const blocks: Float32Array[] = [];
   let context: AudioContext | null = null;
+  let capture: AudioWorkletNode;
+  let flushed: () => void = () => {};
   const close = () => {
     for (const track of stream.getTracks()) track.stop();
     if (context && context.state !== 'closed') void context.close();
@@ -50,8 +65,10 @@ export const startRecording: StartRecording = async ({ onLevel, onLost }) => {
     context = new AudioContext();
     const script = URL.createObjectURL(new Blob([CAPTURE], { type: 'text/javascript' }));
     try { await context.audioWorklet.addModule(script); } finally { URL.revokeObjectURL(script); }
-    const capture = new AudioWorkletNode(context, 'cascade-capture', { numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });
-    capture.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+    capture = new AudioWorkletNode(context, 'cascade-capture', { numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });
+    capture.port.onmessage = ({ data }: MessageEvent<Float32Array | null>) => {
+      if (!data) { flushed(); return; }
+      if (data.length === 0) return;
       blocks.push(data);
       onLevel(loudness(data));
     };
@@ -64,11 +81,16 @@ export const startRecording: StartRecording = async ({ onLevel, onLost }) => {
   stream.getAudioTracks()[0]!.addEventListener('ended', onLost);
   const rate = context.sampleRate;
   return {
+    read: (from) => resample(blocks, rate, Math.round((from * rate) / SAMPLE_RATE)),
     async stop() {
+      for (const track of stream.getTracks()) track.stop();
+      await new Promise<void>((resolve) => {
+        flushed = resolve;
+        setTimeout(resolve, FLUSH_MS);
+        capture.port.postMessage('flush');
+      });
       close();
-      return resample(blocks, rate);
     },
-    discard: close,
   };
 };
 
@@ -80,13 +102,18 @@ function loudness(block: Float32Array): number {
   return Math.min(1, Math.max(0, (db + 60) / 45));
 }
 
-async function resample(blocks: Float32Array[], rate: number): Promise<Float32Array> {
-  const length = blocks.reduce((n, b) => n + b.length, 0);
-  if (length === 0) return new Float32Array(0);
+/** The blocks from sample `from` on, at 16 kHz. */
+async function resample(blocks: readonly Float32Array[], rate: number, from: number): Promise<Float32Array> {
+  const length = blocks.reduce((n, b) => n + b.length, 0) - from;
+  if (length <= 0) return new Float32Array(0);
   const offline = new OfflineAudioContext(1, Math.ceil((length * SAMPLE_RATE) / rate), SAMPLE_RATE);
   const buffer = offline.createBuffer(1, length, rate);
-  let at = 0;
-  for (const b of blocks) { buffer.getChannelData(0).set(b, at); at += b.length; }
+  const channel = buffer.getChannelData(0);
+  let at = -from;
+  for (const b of blocks) {
+    if (at + b.length > 0) channel.set(at < 0 ? b.subarray(-at) : b, Math.max(0, at));
+    at += b.length;
+  }
   const source = offline.createBufferSource();
   source.buffer = buffer;
   source.connect(offline.destination);

@@ -1,22 +1,34 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Check, Loader2, Mic, X } from 'lucide-react';
-import { DOWNLOAD_QUESTION, clock, detectSpeechSupport, pageDictation, percent, type DictationState } from '@cascade/speech';
+import { DOWNLOAD_QUESTION, detectSpeechSupport, intoBox, pageDictation, percent, recordingClock, type DictationState } from '@cascade/speech';
 
 export interface DictationControl {
   supported: boolean;
   stage: DictationState['stage'];
-  /** Words are on their way into the box: sending now would leave them behind. */
+  /** Words are being written into the box: it can be neither edited nor sent until they are done. */
   pending: boolean;
   /** Enter finishes a recording and Escape drops it. True when the key was used up. */
   onKey: (key: string) => boolean;
 }
 
 /** Dictation for a message box. `owner` is what the box is showing: a recording ends when that changes. */
-export function useDictation(onText: (text: string) => void, owner = ''): DictationControl {
+export function useDictation(
+  value: string, setValue: (text: string) => void, box: RefObject<HTMLTextAreaElement | null>, owner = '',
+): DictationControl {
   const dictation = pageDictation();
-  const latest = useRef(onText);
-  useEffect(() => { latest.current = onText; });
-  useEffect(() => dictation.attach((text) => latest.current(text)), [dictation, owner]);
+  const latest = useRef({ value, setValue });
+  useEffect(() => { latest.current = { value, setValue }; });
+  useEffect(() => dictation.attach(intoBox({
+    read() {
+      const { value: text } = latest.current;
+      return { text, start: box.current?.selectionStart ?? text.length, end: box.current?.selectionEnd ?? text.length };
+    },
+    write(text, caret) {
+      latest.current.setValue(text);
+      if (caret === undefined) return;
+      requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(caret, caret); });
+    },
+  })), [dictation, box, owner]);
   // The stage alone: the level changes some twenty times a second.
   const stage = useSyncExternalStore(dictation.subscribe, () => dictation.state().stage);
   const [supported] = useState(() => detectSpeechSupport().supported);
@@ -83,14 +95,14 @@ export function DictationStatus() {
         <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--danger)', flexShrink: 0 }} />
         <span role="status">Listening</span>
         <Elapsed since={state.startedAt} />
-        <Bar share={state.level} />
+        <Wave levels={state.levels} />
       </Strip>
     );
   }
   const downloading = state.stage === 'downloading';
   return (
     <Strip onCancel={cancel} cancelLabel={downloading ? 'Cancel download' : 'Discard recording'}>
-      <span role="status">{downloading ? 'Downloading the speech model' : 'Writing down what you said'}</span>
+      <span role="status">{downloading ? 'Downloading the speech model' : 'Writing down the last words'}</span>
       {/* A short recording is one piece: 0% would stand there until it is done. */}
       {(downloading || state.share > 0) && <span style={mono}>{percent(state.share)}</span>}
       <Bar share={state.share} />
@@ -104,7 +116,18 @@ function Elapsed({ since }: { since: number }) {
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, []);
-  return <span aria-hidden="true" style={mono}>{clock(now - since)}</span>;
+  return <span aria-hidden="true" style={mono}>{recordingClock(now - since)}</span>;
+}
+
+/** The sound itself, moving along as it comes in: not a bar, which would look like progress. */
+function Wave({ levels }: { levels: readonly number[] }) {
+  return (
+    <span aria-hidden="true" style={{ display: 'flex', alignItems: 'center', gap: 2, height: 18, flexShrink: 1, overflow: 'hidden' }}>
+      {levels.map((level, i) => (
+        <span key={i} style={{ width: 2, flexShrink: 0, borderRadius: 1, background: 'var(--accent)', height: `${Math.max(12, Math.round(level * 100))}%` }} />
+      ))}
+    </span>
+  );
 }
 
 function Bar({ share }: { share: number }) {

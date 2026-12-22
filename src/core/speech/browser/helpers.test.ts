@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { SPEECH_MODEL, type SpeechModelFile } from '../model.js';
 import { createSpeechEngine } from './engine.js';
-import { insertSpoken } from './insert.js';
+import { insertSpoken, intoBox } from './insert.js';
+import { recordingClock } from './wording.js';
 import { downloadModel, isModelDownloaded } from './store.js';
 import { detectSpeechSupport } from './support.js';
 
@@ -148,4 +149,37 @@ describe('createSpeechEngine', () => {
     workers[0]!.onerror!();
     await expect(text).rejects.toThrow(/stopped working/);
   });
+});
+
+describe('intoBox', () => {
+  const setup = () => {
+    let text = 'Fix now';
+    let caret: number | undefined;
+    const target = intoBox({ read: () => ({ text, start: 3, end: 3 }), write: (t, c) => { text = t; caret = c; } });
+    target.begin();
+    return { target, text: () => text, caret: () => caret };
+  };
+
+  it('replaces the words it wrote before rather than adding to them', () => {
+    const t = setup();
+    t.target.words('the bag');
+    t.target.words('the bug');
+    expect(t.text()).toBe('Fix the bug now');
+    expect(t.caret()).toBeUndefined(); // the cursor is left alone until the words are final
+    t.target.end(true);
+    expect(t.caret()).toBe('Fix the bug'.length);
+  });
+
+  it('puts the box back as it was when dropped', () => {
+    const t = setup();
+    t.target.words('the bug');
+    t.target.end(false);
+    expect(t.text()).toBe('Fix now');
+  });
+});
+
+it('counts up while recording, and says how long is left near the limit', () => {
+  expect(recordingClock(65_000)).toBe('1:05');
+  expect(recordingClock(8 * 60_000)).toBe('8:00');
+  expect(recordingClock(9 * 60_000 + 15_000)).toBe('0:45 left');
 });

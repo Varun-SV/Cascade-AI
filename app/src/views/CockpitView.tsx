@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Send, Network, Eraser } from 'lucide-react';
-import { insertSpoken } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from '../components/Dictation.js';
 import { AgentGraph } from '../components/AgentGraph.js';
 import { NodeDetailPanel } from '../components/NodeDetailPanel.js';
@@ -47,12 +46,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
   };
 
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  const dictation = useDictation((spoken) => {
-    const box = boxRef.current;
-    const next = insertSpoken(prompt, box?.selectionStart ?? prompt.length, box?.selectionEnd ?? prompt.length, spoken);
-    setPrompt(next.text);
-    requestAnimationFrame(() => { box?.focus(); box?.setSelectionRange(next.caret, next.caret); });
-  });
+  const dictation = useDictation(prompt, setPrompt, boxRef);
 
   const submit = () => {
     if (!prompt.trim() || !socket || dictation.pending) return;
@@ -211,6 +205,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
         <textarea
           ref={boxRef}
           value={prompt}
+          readOnly={dictation.pending}
           onChange={(e) => setPrompt(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}

@@ -3,10 +3,12 @@
 // ─────────────────────────────────────────────
 //
 //  The microphone button's whole life, without any interface: download the model once,
-//  record, transcribe, hand over the text. The web and desktop apps each draw their own
+//  record, hand over the words as they are spoken. The web and desktop apps each draw their own
 //  button on top (React's useSyncExternalStore takes `subscribe` and `state` as they are).
 
+import { LiveTranscript } from '../live.js';
 import { createSpeechEngine, type SpeechEngine } from './engine.js';
+import type { DictationTarget } from './insert.js';
 import { startRecording, type Recording, type StartRecording } from './recorder.js';
 import { isModelDownloaded, removeModel } from './store.js';
 
@@ -16,12 +18,15 @@ export type DictationState =
   | { stage: 'needs-model' }
   | { stage: 'downloading'; share: number }
   | { stage: 'starting' }
-  | { stage: 'recording'; level: number; startedAt: number }
+  /** `levels`: how loud it was lately, 0 to 1 each, the newest last. */
+  | { stage: 'recording'; levels: readonly number[]; startedAt: number }
   | { stage: 'transcribing'; share: number }
   | { stage: 'failed'; message: string };
 
 /** A forgotten microphone does not record for ever. */
 export const MAX_RECORDING_MS = 10 * 60_000;
+/** About a second and a half of sound. */
+const WAVE_BARS = 32;
 export const NOTHING_HEARD = 'Nothing was heard. Check that the right microphone is chosen and not muted.';
 
 export interface DictationDeps {
@@ -39,7 +44,8 @@ export class Dictation {
   /** Goes up with every start and cancel, so what an abandoned step brings back is dropped. */
   private turn = 0;
   /** The message box the words go to. */
-  private onText: ((text: string) => void) | null = null;
+  private target: DictationTarget | null = null;
+  private live: LiveTranscript | null = null;
   private readonly engine: SpeechEngine;
   private readonly record: StartRecording;
   private readonly isDownloaded: () => Promise<boolean>;
@@ -62,12 +68,12 @@ export class Dictation {
    * Sends the words to a message box, until the returned function is called. A box that goes
    * away takes its recording with it, but not a download: that one is for every box.
    */
-  readonly attach = (onText: (text: string) => void): (() => void) => {
-    this.onText = onText;
+  readonly attach = (target: DictationTarget): (() => void) => {
+    this.target = target;
     return () => {
-      if (this.onText !== onText) return;
-      this.onText = null;
-      if (this.current.stage !== 'downloading') this.cancel();
+      if (this.target !== target) return;
+      this.leave();
+      this.target = null;
     };
   };
 
@@ -88,42 +94,61 @@ export class Dictation {
       return;
     }
     if (turn !== this.turn) return;
-    // Loading takes a few seconds; do it while the user talks. A failure shows on finishing.
-    this.engine.load().catch(() => {});
+    // Loading takes a few seconds; do it while the user talks.
+    const loading = this.engine.load();
+    loading.catch(() => {});
     try {
       const recording = await this.record({
         onLevel: (level) => {
-          if (turn === this.turn && this.current.stage === 'recording') this.set({ ...this.current, level });
+          if (turn === this.turn && this.current.stage === 'recording') {
+            this.set({ ...this.current, levels: [...this.current.levels.slice(1), level] });
+          }
         },
         onLost: () => { if (turn === this.turn) void this.finish(); },
       });
-      if (turn !== this.turn) { recording.discard(); return; }
+      if (turn !== this.turn) { void recording.stop(); return; }
       this.recording = recording;
       this.limit = setTimeout(() => void this.finish(), MAX_RECORDING_MS);
-      this.set({ stage: 'recording', level: 0, startedAt: this.now() });
+      this.target?.begin();
+      this.set({ stage: 'recording', levels: new Array<number>(WAVE_BARS).fill(0), startedAt: this.now() });
+      const live = new LiveTranscript({
+        read: (from) => recording.read(from),
+        transcribe: async (samples, last) => {
+          await loading;
+          return this.engine.transcribe(samples, (share) => {
+            if (last && turn === this.turn) this.set({ stage: 'transcribing', share });
+          });
+        },
+        onText: (text) => { if (turn === this.turn) this.target?.words(text); },
+      });
+      this.live = live;
+      await loading; // so that the first reading is not timed with the loading in it
+      if (turn !== this.turn || this.current.stage !== 'recording') return;
+      live.start().catch((e) => {
+        // Once it is finishing, finish() reports it.
+        if (turn === this.turn && this.current.stage === 'recording') this.fail(e);
+      });
     } catch (e) {
       if (turn === this.turn) this.fail(e);
     }
   }
 
-  /** Stops listening and turns what was said into text. */
+  /** Stops listening and settles the last words. */
   async finish(): Promise<void> {
-    const recording = this.recording;
-    if (!recording) return;
+    const { recording, live } = this;
+    if (!recording || !live) return;
     const turn = this.turn;
     this.recording = null;
     clearTimeout(this.limit);
     this.set({ stage: 'transcribing', share: 0 });
     try {
-      const samples = await recording.stop();
+      await recording.stop();
+      const text = await live.finish();
       if (turn !== this.turn) return;
-      const text = await this.engine.transcribe(samples, (share) => {
-        if (turn === this.turn) this.set({ stage: 'transcribing', share });
-      });
-      if (turn !== this.turn) return;
-      if (!text) { this.set({ stage: 'failed', message: NOTHING_HEARD }); return; }
+      if (!text) { this.fail(new Error(NOTHING_HEARD)); return; }
+      this.target?.words(text);
+      this.target?.end(true);
       this.set({ stage: 'idle' });
-      this.onText?.(text);
     } catch (e) {
       if (turn === this.turn) this.fail(e);
     }
@@ -149,14 +174,33 @@ export class Dictation {
     const { stage } = this.current;
     if (stage === 'idle') return;
     this.turn++;
-    clearTimeout(this.limit);
-    this.recording?.discard();
-    this.recording = null;
+    this.release();
+    this.target?.end(false);
+    // Reading a long rest would keep the processor busy for words nobody wants.
     if (stage === 'downloading' || stage === 'transcribing') this.engine.stop();
     this.set({ stage: 'idle' });
   }
 
+  /**
+   * The message box now belongs to something else (another chat, say): what was being said was
+   * not meant for that. A download is no one message's, so it goes on.
+   */
+  leave(): void {
+    if (this.current.stage !== 'downloading') this.cancel();
+  }
+
+  private release(): void {
+    clearTimeout(this.limit);
+    this.live?.stop();
+    this.live = null;
+    void this.recording?.stop();
+    this.recording = null;
+  }
+
+  /** The words that did arrive are kept: they are worth more than a tidy box. */
   private fail(e: unknown): void {
+    this.release();
+    this.target?.end(true);
     this.set({ stage: 'failed', message: e instanceof Error ? e.message : String(e) });
   }
 

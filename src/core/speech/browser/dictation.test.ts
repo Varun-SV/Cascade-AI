@@ -10,28 +10,57 @@ function setup(options: { downloaded?: boolean; text?: string } = {}) {
     transcribe: vi.fn<SpeechEngine['transcribe']>(async () => options.text ?? 'Hello there.'),
     stop: vi.fn(),
   };
-  const recording = { stop: vi.fn(async () => new Float32Array(16_000)), discard: vi.fn() };
+  let samples = new Float32Array(32_000).fill(0.3);
+  const recording = { read: vi.fn(async (from: number) => samples.slice(from)), stop: vi.fn(async () => {}) };
   let events!: RecorderEvents;
   const record = vi.fn(async (e: RecorderEvents) => { events = e; return recording; });
   const dictation = new Dictation({ engine, record, isDownloaded: async () => options.downloaded ?? true });
-  const onText = vi.fn();
-  const detach = dictation.attach(onText);
-  return { dictation, engine, recording, record, onText, detach, events: () => events, stage: () => dictation.state().stage };
+  const target = { begin: vi.fn(), words: vi.fn<(text: string) => void>(), end: vi.fn<(keep: boolean) => void>() };
+  const detach = dictation.attach(target);
+  return { dictation, engine, recording, record, target, detach, heard: (n: Float32Array) => { samples = n; }, events: () => events, stage: () => dictation.state().stage };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('Dictation', () => {
+  it('hands over the words while they are being spoken, then settles them', async () => {
+    const t = setup();
+    t.engine.transcribe.mockResolvedValueOnce('Hello').mockResolvedValueOnce('Hello their').mockResolvedValueOnce('Hello there.');
+    await t.dictation.start();
+    expect(t.target.begin).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(t.target.words).toHaveBeenLastCalledWith('Hello'));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(t.target.words).toHaveBeenLastCalledWith('Hello their');
+    expect(t.stage()).toBe('recording');
+    expect(t.target.end).not.toHaveBeenCalled();
+    await t.dictation.finish();
+    expect(t.target.words).toHaveBeenLastCalledWith('Hello there.');
+    expect(t.target.end).toHaveBeenCalledWith(true);
+    expect(t.stage()).toBe('idle');
+  });
+
+  it('says at once when the model stops working, and keeps the words it had', async () => {
+    const t = setup();
+    t.engine.transcribe.mockResolvedValueOnce('Hello').mockRejectedValueOnce(new Error('out of memory'));
+    await t.dictation.start();
+    await vi.waitFor(() => expect(t.target.words).toHaveBeenCalledWith('Hello'));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(t.dictation.state()).toEqual({ stage: 'failed', message: 'out of memory' });
+    expect(t.target.end).toHaveBeenCalledWith(true);
+    expect(t.recording.stop).toHaveBeenCalled();
+  });
+
   it('records, then hands over what was said', async () => {
     const t = setup();
     await t.dictation.start();
     expect(t.stage()).toBe('recording');
     expect(t.engine.load).toHaveBeenCalled(); // getting ready while the user talks
     t.events().onLevel(0.5);
-    expect(t.dictation.state()).toMatchObject({ level: 0.5 });
+    const state = t.dictation.state();
+    expect(state.stage === 'recording' && state.levels.at(-1)).toBe(0.5);
     await t.dictation.finish();
-    expect(t.onText).toHaveBeenCalledWith('Hello there.');
+    expect(t.target.words).toHaveBeenLastCalledWith('Hello there.');
     expect(t.stage()).toBe('idle');
   });
 
@@ -51,7 +80,7 @@ describe('Dictation', () => {
     await t.dictation.start();
     await t.dictation.finish();
     expect(t.dictation.state()).toEqual({ stage: 'failed', message: NOTHING_HEARD });
-    expect(t.onText).not.toHaveBeenCalled();
+    expect(t.target.words).not.toHaveBeenCalled();
   });
 
   it('shows why the microphone could not be used, and can try again', async () => {
@@ -63,12 +92,12 @@ describe('Dictation', () => {
     expect(t.stage()).toBe('recording');
   });
 
-  it('throws the recording away on cancel', async () => {
+  it('puts everything back on cancel', async () => {
     const t = setup();
     await t.dictation.start();
     t.dictation.cancel();
-    expect(t.recording.discard).toHaveBeenCalled();
-    expect(t.engine.transcribe).not.toHaveBeenCalled();
+    expect(t.recording.stop).toHaveBeenCalled();
+    expect(t.target.end).toHaveBeenCalledWith(false);
     expect(t.stage()).toBe('idle');
   });
 
@@ -81,21 +110,24 @@ describe('Dictation', () => {
     t.dictation.cancel();
     allow();
     await starting;
-    expect(t.recording.discard).toHaveBeenCalled();
+    expect(t.recording.stop).toHaveBeenCalled();
+    expect(t.target.begin).not.toHaveBeenCalled();
     expect(t.stage()).toBe('idle');
   });
 
   it('drops text that arrives after a cancel', async () => {
     const t = setup();
     let answer!: (text: string) => void;
-    t.engine.transcribe.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    t.heard(new Float32Array(0));
     await t.dictation.start();
+    t.heard(new Float32Array(32_000).fill(0.3));
+    t.engine.transcribe.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
     const finishing = t.dictation.finish();
     await vi.waitFor(() => expect(t.engine.transcribe).toHaveBeenCalled());
     t.dictation.cancel();
     answer('too late');
     await finishing;
-    expect(t.onText).not.toHaveBeenCalled();
+    expect(t.target.words).not.toHaveBeenCalled();
     expect(t.engine.stop).toHaveBeenCalled();
   });
 
@@ -103,19 +135,31 @@ describe('Dictation', () => {
     const t = setup();
     await t.dictation.start();
     t.events().onLost();
-    await vi.waitFor(() => expect(t.onText).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(t.target.end).toHaveBeenCalledTimes(1));
     await t.dictation.start();
     await vi.advanceTimersByTimeAsync(MAX_RECORDING_MS);
-    expect(t.onText).toHaveBeenCalledTimes(2);
+    expect(t.target.end).toHaveBeenCalledTimes(2);
+    expect(t.target.end).toHaveBeenLastCalledWith(true);
+  });
+
+  it('ends a recording when its message box goes to another chat', async () => {
+    const t = setup();
+    await t.dictation.start();
+    await vi.waitFor(() => expect(t.target.words).toHaveBeenCalled());
+    t.dictation.leave();
+    expect(t.stage()).toBe('idle');
+    expect(t.recording.stop).toHaveBeenCalled();
+    expect(t.target.end).toHaveBeenCalledWith(false);
   });
 
   it('ends a recording with its message box, but lets a download go on', async () => {
     const t = setup();
     await t.dictation.start();
     t.detach();
-    expect(t.recording.discard).toHaveBeenCalled();
+    expect(t.recording.stop).toHaveBeenCalled();
+    expect(t.target.end).toHaveBeenCalledWith(false); // not left for what the box shows next
 
-    const again = t.dictation.attach(vi.fn());
+    const again = t.dictation.attach(t.target);
     t.engine.download.mockImplementationOnce(() => new Promise(() => {}));
     void t.dictation.download();
     again();

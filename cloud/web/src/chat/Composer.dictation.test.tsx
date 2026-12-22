@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Dictation as DictationType } from '@cascade/speech';
 
@@ -13,7 +13,7 @@ import Composer from './Composer.js';
 
 const onSend = vi.fn();
 const engine = { download: vi.fn(async () => {}), load: async () => {}, transcribe: vi.fn(async () => 'the login bug.'), stop: vi.fn() };
-const recording = { stop: async () => new Float32Array(1), discard: vi.fn() };
+const recording = { read: async (from: number) => new Float32Array(32_000).fill(0.3).slice(from), stop: vi.fn(async () => {}) };
 let downloaded = true;
 
 beforeEach(() => {
@@ -39,10 +39,14 @@ describe('dictating a message', () => {
     box().setSelectionRange(3, 3);
     await press('Dictate');
     expect(screen.getByText('Listening')).toBeTruthy();
+    // Already there while still listening, and not to be typed into: more is coming.
+    await waitFor(() => expect(box().value).toBe('Fix the login bug.'));
+    expect(box().readOnly).toBe(true);
     // Enter ends the recording rather than sending half a message.
     await key('Enter');
     expect(onSend).not.toHaveBeenCalled();
     expect(box().value).toBe('Fix the login bug.');
+    expect(box().readOnly).toBe(false);
     await key('Enter');
     expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Fix the login bug.' }));
   });
@@ -56,8 +60,9 @@ describe('dictating a message', () => {
   it('drops the recording on Escape and leaves the text alone', async () => {
     fireEvent.change(box(), { target: { value: 'Fix' } });
     await press('Dictate');
+    await waitFor(() => expect(box().value).toBe('Fix the login bug.'));
     await key('Escape');
-    expect(recording.discard).toHaveBeenCalled();
+    expect(recording.stop).toHaveBeenCalled();
     expect(box().value).toBe('Fix');
     expect(screen.queryByText('Listening')).toBeNull();
   });

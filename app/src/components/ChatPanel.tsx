@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import type { Socket } from 'socket.io-client';
-import { insertSpoken } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from './Dictation';
 import { Send, Bot, User, ChevronRight, ChevronDown, Square, Paperclip, X, FileText } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -303,15 +302,10 @@ export function ChatPanel({ socket, compact }: Props) {
     draftShownFor.current = step.shownFor;
   }, [currentChat, waitingDraft]);
 
-  // Spoken words go in where the cursor is, to be read and edited before sending. The
+  // Words appear where the cursor is as they are spoken, to be edited before sending. The
   // recording belongs to this chat: opening another one drops it.
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  const dictation = useDictation((spoken) => {
-    const box = boxRef.current;
-    const next = insertSpoken(input, box?.selectionStart ?? input.length, box?.selectionEnd ?? input.length, spoken);
-    setInput(next.text);
-    requestAnimationFrame(() => { box?.focus(); box?.setSelectionRange(next.caret, next.caret); });
-  }, currentChat);
+  const dictation = useDictation(input, setInput, boxRef, currentChat);
 
   const addFiles = async (files: File[]) => {
     if (!files.length) return;
@@ -469,6 +463,7 @@ export function ChatPanel({ socket, compact }: Props) {
         <textarea
           ref={boxRef}
           value={input}
+          readOnly={dictation.pending}
           onPaste={(e) => {
             const images = Array.from(e.clipboardData.files).filter((f) => (IMAGE_TYPES as readonly string[]).includes(f.type));
             if (images.length) { e.preventDefault(); void addFiles(images); }

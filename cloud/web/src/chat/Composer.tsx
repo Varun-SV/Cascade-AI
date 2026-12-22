@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { insertSpoken, pageDictation } from '@cascade/speech';
+import { pageDictation } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from './Dictation.js';
 import { browserChip, CHECKING, type BrowserAllowanceView } from './browserAllowance.js';
 import clsx from 'clsx';
@@ -208,13 +208,8 @@ export default function Composer({
     textRef.current?.focus();
   }, [draftRequest]);
 
-  // Spoken words go in where the cursor is, to be read and edited before sending.
-  const dictation = useDictation((spoken) => {
-    const box = textRef.current;
-    const next = insertSpoken(input, box?.selectionStart ?? input.length, box?.selectionEnd ?? input.length, spoken);
-    setInput(next.text);
-    requestAnimationFrame(() => { box?.focus(); box?.setSelectionRange(next.caret, next.caret); });
-  });
+  // Words appear where the cursor is as they are spoken, to be read and edited before sending.
+  const dictation = useDictation(input, setInput, textRef);
 
   // A run takes its options when it starts, so they are locked until it ends:
   // a switch flipped mid-run would describe a run that never had it.
@@ -580,6 +575,7 @@ export default function Composer({
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         disabled={!hasProviders}
+        readOnly={dictation.pending}
         rows={1}
       />
       {dictation.supported && <DictationStatus />}

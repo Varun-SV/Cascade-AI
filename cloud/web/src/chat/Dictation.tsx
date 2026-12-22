@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import clsx from 'clsx';
 import { Check, Loader2, Mic, X } from 'lucide-react';
-import { DOWNLOAD_QUESTION, clock, detectSpeechSupport, pageDictation, percent, type DictationState } from '@cascade/speech';
+import { DOWNLOAD_QUESTION, detectSpeechSupport, intoBox, pageDictation, percent, recordingClock, type DictationState } from '@cascade/speech';
 
 export interface DictationControl {
   /** Whether this device can do it at all; without that there is no microphone button. */
   supported: boolean;
   stage: DictationState['stage'];
-  /** Words are on their way into the box: sending now would leave them behind. */
+  /** Words are being written into the box: it can be neither edited nor sent until they are done. */
   pending: boolean;
 }
 
@@ -15,11 +15,21 @@ export interface DictationControl {
  * Dictation for a message box. Follows only the stage, not the microphone's level, which
  * changes some twenty times a second and would redraw the whole composer each time.
  */
-export function useDictation(onText: (text: string) => void): DictationControl {
+export function useDictation(value: string, setValue: (text: string) => void, box: RefObject<HTMLTextAreaElement | null>): DictationControl {
   const dictation = pageDictation();
-  const latest = useRef(onText);
-  useEffect(() => { latest.current = onText; });
-  useEffect(() => dictation.attach((text) => latest.current(text)), [dictation]);
+  const latest = useRef({ value, setValue });
+  useEffect(() => { latest.current = { value, setValue }; });
+  useEffect(() => dictation.attach(intoBox({
+    read() {
+      const { value: text } = latest.current;
+      return { text, start: box.current?.selectionStart ?? text.length, end: box.current?.selectionEnd ?? text.length };
+    },
+    write(text, caret) {
+      latest.current.setValue(text);
+      if (caret === undefined) return;
+      requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(caret, caret); });
+    },
+  })), [dictation, box]);
   const stage = useSyncExternalStore(dictation.subscribe, () => dictation.state().stage);
   const [supported] = useState(() => detectSpeechSupport().supported);
   return { supported, stage, pending: stage === 'starting' || stage === 'recording' || stage === 'transcribing' };
@@ -72,14 +82,14 @@ export function DictationStatus() {
         <span className="h-2 w-2 shrink-0 rounded-full bg-danger-500" aria-hidden="true" />
         <span role="status">Listening</span>
         <Elapsed since={state.startedAt} />
-        <Bar share={state.level} />
+        <Wave levels={state.levels} />
       </Strip>
     );
   }
   const downloading = state.stage === 'downloading';
   return (
     <Strip onCancel={cancel} cancelLabel={downloading ? 'Cancel download' : 'Discard recording'}>
-      <span role="status">{downloading ? 'Downloading the speech model' : 'Writing down what you said'}</span>
+      <span role="status">{downloading ? 'Downloading the speech model' : 'Writing down the last words'}</span>
       {/* A short recording is one piece: 0% would stand there until it is done. */}
       {(downloading || state.share > 0) && <span className="font-mono text-[12px] text-ink-400">{percent(state.share)}</span>}
       <Bar share={state.share} />
@@ -93,7 +103,18 @@ function Elapsed({ since }: { since: number }) {
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, []);
-  return <span className="font-mono text-[12px] text-ink-400" aria-hidden="true">{clock(now - since)}</span>;
+  return <span className="font-mono text-[12px] text-ink-400" aria-hidden="true">{recordingClock(now - since)}</span>;
+}
+
+/** The sound itself, moving along as it comes in: not a bar, which would look like progress. */
+function Wave({ levels }: { levels: readonly number[] }) {
+  return (
+    <span className="flex h-5 shrink items-center gap-0.5 overflow-hidden" aria-hidden="true">
+      {levels.map((level, i) => (
+        <span key={i} className="w-0.5 shrink-0 rounded-full bg-accent-500" style={{ height: `${Math.max(12, Math.round(level * 100))}%` }} />
+      ))}
+    </span>
+  );
 }
 
 function Bar({ share }: { share: number }) {
