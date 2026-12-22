@@ -22,6 +22,8 @@ export interface PushMessage {
   title: string;
   body: string;
   conversationId?: string | undefined;
+  /** Shown even to someone looking at Cascade: the one that says they work. */
+  always?: boolean;
 }
 
 /**
@@ -154,7 +156,7 @@ export function registerPushRoutes(app: Express, env: CloudEnv, store: CloudStor
   });
 
   app.post('/api/push/test', auth, async (req: AuthedRequest, res: Response) => {
-    await notifier.notify(req.session!.userId, { title: 'Notifications are on', body: 'Cascade tells you here when a longer run is done.' });
+    await notifier.notify(req.session!.userId, { title: 'Notifications are on', body: 'Cascade tells you here when a longer run is done.', always: true });
     res.json({ ok: true });
   });
 }

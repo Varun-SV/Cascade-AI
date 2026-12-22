@@ -23,6 +23,10 @@ import ContinueModal from './chat/ContinueModal.js';
 import { desktopHandoffNotice, handoffFileName, handoffFiles, switchThenSend } from './lib/desktopHandoff.js';
 import { pageDictation } from '@cascade/speech';
 import type { HandoffAttachment } from './lib/api.js';
+import ProjectDialog from './components/ProjectDialog.js';
+import SchedulesModal from './components/SchedulesModal.js';
+import ShareDialog from './components/ShareDialog.js';
+import { onNotificationClick, turnOffNotifications } from './lib/notifications.js';
 import EscalationModal from './chat/EscalationModal.js';
 import ContextApprovalDialog from './chat/ContextApprovalDialog.js';
 import KeyVault from './keys/KeyVault.js';
@@ -46,6 +50,7 @@ import {
   deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, getMessages, listConversations, logout, renameConversation,
   type CloudConfig,
   fetchBrowserPrefs, setBrowserSource, type BrowserPrefs,
+  fetchProjectChats, fetchProjects, moveToProject, type Project,
 } from './lib/api.js';
 import { closeSocket, getSocket } from './lib/socket.js';
 import type { CloudConversation, CloudUser, ProviderConfig, Skill } from './lib/types.js';
@@ -76,6 +81,15 @@ export default function App() {
   const [showContinue, setShowContinue] = useState(false);
   const [showFiles, setShowFiles] = useState(false);
   const [showSpend, setShowSpend] = useState(false);
+  const [showSchedules, setShowSchedules] = useState(false);
+  const [taskRan, setTaskRan] = useState(0);
+  const [sharing, setSharing] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  // The project whose chats the sidebar lists; a chat started meanwhile goes in it.
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [projectChats, setProjectChats] = useState<{ id: string; chats: CloudConversation[] } | null>(null);
+  const [editingProject, setEditingProject] = useState<{ project: Project | null } | null>(null);
+  const project = projects.find((p) => p.id === projectId);
   const [reduceMotion, setReduceMotion] = useState(() => reduceMotionEnabled());
   const [theme, setTheme] = useState<ThemeMode>(() => themeMode());
   const [densityMode, setDensityMode] = useState<Density>(() => density());
@@ -90,7 +104,7 @@ export default function App() {
   const [whyRequest, setWhyRequest] = useState<{ messageId: string; seq: number } | null>(null);
   // The chat last opened, as the server named it — the recent list may not
   // hold it (an older chat opened from search).
-  const [opened, setOpened] = useState<{ id: string; title: string | null } | null>(null);
+  const [opened, setOpened] = useState<{ id: string; title: string | null; projectId?: string | null } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const stored = localStorage.getItem(SIDEBAR_OPEN_KEY);
     // No explicit preference yet: default open on desktop (today's always-visible
@@ -149,7 +163,15 @@ export default function App() {
 
   const refreshConversations = useCallback(() => {
     listConversations().then((r) => setConversations(r.conversations)).catch(() => {});
+    fetchProjects().then((r) => setProjects(r.projects)).catch(() => {});
   }, []);
+  // A project's chats, however old: the recent list may not hold them. Read again with it.
+  useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    fetchProjectChats(projectId).then((r) => { if (live) setProjectChats({ id: projectId, chats: r.conversations }); }, () => {});
+    return () => { live = false; };
+  }, [projectId, conversations]);
 
   useEffect(() => {
     if (user) refreshConversations();
@@ -184,6 +206,7 @@ export default function App() {
       // And the on-device model, when it is on, names it better meanwhile.
       setFreshChat(conversationId);
     },
+    () => project?.id,
   );
   // How many runs this account may have going at once (the plan's), read like the usage
   // meter reads it, so a chat waits with a reason at the limit rather than being refused.
@@ -306,10 +329,50 @@ export default function App() {
   async function selectConversation(id: string) {
     const { conversation, messages } = await getMessages(id);
     pageDictation().leave(); // the message box is the same one in every chat
-    setOpened(conversation ? { id: conversation.id, title: conversation.title } : null);
+    setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
+    setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
     chat.setConversationId(id);
     if (conversation?.skillId) setSkillId(conversation.skillId);
     chat.loadMessages(messages.map(toChatMessage));
+  }
+
+  // A chat to open from outside: a notification, or a shared chat just copied to this account.
+  const selectRef = useRef(selectConversation);
+  selectRef.current = selectConversation;
+  const openFromOutside = useCallback((id: string) => {
+    selectRef.current(id).catch(() => toast('That chat is not there any more.'));
+  }, []);
+  useEffect(() => onNotificationClick(openFromOutside), [openFromOutside]);
+  useEffect(() => {
+    if (!user) return;
+    const wanted = new URLSearchParams(window.location.search).get('chat');
+    if (!wanted) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    openFromOutside(wanted);
+  }, [user, openFromOutside]);
+
+  // A scheduled task ran, wherever the person is in the app.
+  const openChatRef = useRef<string | undefined>(undefined);
+  openChatRef.current = chat.conversationId;
+  useEffect(() => {
+    if (!socket) return;
+    const onDone = (e: { name: string; conversationId: string | null; error: string | null; paused: boolean }) => {
+      toast(e.error === null ? `“${e.name}” is done` : e.paused ? `“${e.name}” keeps failing and is paused` : `“${e.name}” failed`);
+      setTaskRan((n) => n + 1);
+      if (e.conversationId && e.conversationId === openChatRef.current) openFromOutside(e.conversationId);
+      refreshConversations();
+    };
+    socket.on('schedule:done', onDone);
+    return () => { socket.off('schedule:done', onDone); };
+  }, [socket, refreshConversations, openFromOutside]);
+
+  async function moveChat(id: string, to: string | null) {
+    try {
+      await moveToProject(id, to);
+      setOpened((o) => (o?.id === id ? { ...o, projectId: to } : o));
+      refreshConversations();
+      toast(to ? `Moved to ${projects.find((p) => p.id === to)?.name ?? 'the project'}` : 'Taken out of the project');
+    } catch { toast('Could not move that chat.'); }
   }
 
   function newChat() {
@@ -329,6 +392,8 @@ export default function App() {
   }
 
   async function handleLogout() {
+    // While still signed in: the next person at this browser is not to be told of these runs.
+    await turnOffNotifications().catch(() => {});
     await logout();
     closeSocket();
     setUser(null);
@@ -354,6 +419,8 @@ export default function App() {
   }
 
   // A first turn's chat is known by its adopted id until the run ends.
+  const activeId = chat.conversationId ?? chat.activeConversation;
+  const activeProjectId = conversations.find((c) => c.id === activeId)?.projectId ?? (opened?.id === activeId ? opened?.projectId : null);
   const activeTitle = titleOf(chat.conversationId ?? chat.activeConversation, conversations, opened);
   // What delegation saved across this chat, from each reply's stored /why
   // report — so the figure is the same after a reload, or on another day.
@@ -428,6 +495,12 @@ export default function App() {
       onImported={refreshConversations}
       onRename={renameChat}
       compact={!desktop}
+      projects={projects}
+      project={project}
+      projectChats={projectChats?.id === projectId ? projectChats?.chats ?? null : null}
+      onOpenProject={(id) => { setProjectId(id); newChat(); }}
+      onEditProject={(p) => setEditingProject({ project: p })}
+      onOpenSchedules={() => { setShowSchedules(true); if (narrow()) setSidebarOpen(false); }}
     />
   );
 
@@ -506,6 +579,10 @@ export default function App() {
           onOpenFiles={() => setShowFiles(true)}
           onDeleteChat={() => void deleteActive()}
           onNewChat={newChat}
+          project={activeId ? projects.find((p) => p.id === activeProjectId) : undefined}
+          projects={projects}
+          onMove={(to) => { if (chat.conversationId) void moveChat(chat.conversationId, to); }}
+          onShare={() => setSharing(true)}
         />
         <div className="min-h-0 flex-1">
           <ChatPanel
@@ -678,6 +755,34 @@ export default function App() {
             useLocked={chat.busy}
             socket={socket}
             providers={providers}
+          />
+        )}
+        {sharing && chat.conversationId && (
+          <ShareDialog
+            key={chat.conversationId}
+            conversationId={chat.conversationId}
+            messages={chat.messages.filter((m) => !m.streaming).length}
+            onClose={() => setSharing(false)}
+          />
+        )}
+        {editingProject && (
+          <ProjectDialog
+            project={editingProject.project}
+            onClose={() => setEditingProject(null)}
+            onSaved={(saved) => {
+              setEditingProject(null);
+              setProjects((prev) => [...prev.filter((p) => p.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)));
+              if (!editingProject.project) { setProjectId(saved.id); newChat(); }
+            }}
+            onDeleted={() => { setEditingProject(null); setProjectId(null); refreshConversations(); }}
+          />
+        )}
+        {showSchedules && (
+          <SchedulesModal
+            providers={providers}
+            refreshSignal={taskRan}
+            onOpenChat={(id) => { setShowSchedules(false); void selectConversation(id); }}
+            onClose={() => setShowSchedules(false)}
           />
         )}
         {showContinue && (

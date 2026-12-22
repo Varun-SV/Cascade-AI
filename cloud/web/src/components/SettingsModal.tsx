@@ -3,7 +3,8 @@ import { SlidersHorizontal } from 'lucide-react';
 import Modal from './Modal.js';
 import { deleteAllConversations } from '../lib/api.js';
 import { toast } from '../lib/toast.js';
-import { MODEL_SIZE, detectSpeechSupport, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
+import { notificationText, useNotifications } from './NotificationsRow.js';
+import { MODEL_SIZE, autoRead, pageVoice, setAutoRead, type AutoRead, detectSpeechSupport, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
 import { detectLocalModelCapability } from '../lib/localModel/capability.js';
 import {
   localModelEnabled, setLocalModelEnabled, reduceMotionEnabled, setReduceMotionEnabled,
@@ -132,6 +133,8 @@ export default function SettingsModal({
   useEffect(() => {
     void Promise.all([isModelDownloaded(), hasModelFiles()]).then(([all, some]) => setSpeechModel(all ? 'all' : some ? 'part' : 'none'));
   }, []);
+  const [aloud, setAloud] = useState<AutoRead>(() => autoRead());
+  const notifications = useNotifications();
   const [localOn, setLocalOn] = useState(localModelEnabled());
   const [reduceMotion, setReduceMotion] = useState(reduceMotionEnabled());
   const [fastModel, setFastModel] = useState(fastAnswerModel());
@@ -238,6 +241,12 @@ export default function SettingsModal({
               }
               right={<Toggle on={localOn && cap.supported} onChange={toggleLocal} disabled={!cap.supported} label="On-device assist" />}
             />
+            <Row
+              title="Notifications"
+              subtitle={<>{notificationText(notifications.state)}{notifications.error && <span role="alert" className="block text-danger-500">{notifications.error}</span>}</>}
+              right={(notifications.state === 'on' || notifications.state === 'off')
+                && <Toggle on={notifications.state === 'on'} onChange={(on) => void notifications.change(on)} disabled={notifications.busy} label="Notifications" />}
+            />
             <Row title="Skills" subtitle="Reusable personas for a chat" right={manage('Skills', onOpenSkills)} />
             <Row title="Memory" subtitle="Facts Cascade keeps across chats" right={manage('Memory', onOpenMemory)} />
             <Row title="Connectors & MCP" subtitle="Apps and MCP servers Cascade can use" right={manage('Connectors', onOpenConnectors)} />
@@ -334,6 +343,20 @@ export default function SettingsModal({
                 ? <button type="button" onClick={() => { void pageDictation().forgetModel().then(() => setSpeechModel('none')); }} className="cz-btn cz-btn-ghost cz-btn-sm">Remove model</button>
                 : null}
             />
+            {pageVoice().supported() && (
+              <Row
+                title="Read answers aloud"
+                subtitle="By themselves, once they are complete, in your device's own voice: the text is not sent anywhere for it. Every answer also has a button for it."
+                right={
+                  <Segmented
+                    label="Read answers aloud"
+                    value={aloud}
+                    onChange={(v) => { setAloud(v); setAutoRead(v); }}
+                    options={[{ value: 'never', label: 'Never' }, { value: 'dictated', label: 'If I spoke' }, { value: 'always', label: 'Always' }]}
+                  />
+                }
+              />
+            )}
             <Row
               title="Fast answer model"
               subtitle={

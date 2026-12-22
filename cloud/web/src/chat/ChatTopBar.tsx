@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { PanelLeft, ChevronDown, TrendingDown, Pencil, Folder, MonitorSmartphone, Trash2, ChartColumn, SquarePen } from 'lucide-react';
+import { PanelLeft, ChevronDown, TrendingDown, Pencil, Folder, MonitorSmartphone, Trash2, ChartColumn, SquarePen, Link2, FolderInput } from 'lucide-react';
+import type { Project } from '../lib/api.js';
 import Menu, { type MenuItem } from '../components/Menu.js';
 
 interface Props {
@@ -21,6 +22,11 @@ interface Props {
   onContinueElsewhere: () => void;
   onOpenFiles: () => void;
   onDeleteChat: () => void;
+  /** The project the chat is in, shown before its title, and those it can be moved to. */
+  project?: Project | undefined;
+  projects?: Project[];
+  onMove?: (projectId: string | null) => void;
+  onShare?: () => void;
   /** Starts a new chat; the header offers it whenever the sidebar (and its New chat) is hidden. */
   onNewChat?: () => void;
 }
@@ -31,9 +37,10 @@ function money(v: number): string {
 
 export default function ChatTopBar({
   title, conversationId, sidebarOpen, onOpenSidebar, savedUsd, spentUsd = 0, savedReplies = 0, onShowWhy, onOpenSpend,
-  onRename, onContinueElsewhere, onOpenFiles, onDeleteChat, onNewChat,
+  onRename, onContinueElsewhere, onOpenFiles, onDeleteChat, onNewChat, project, projects = [], onMove, onShare,
 }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [moveAnchor, setMoveAnchor] = useState<HTMLElement | null>(null);
   const [savedAnchor, setSavedAnchor] = useState<HTMLElement | null>(null);
   // The chat a rename began on: the draft is its title, and Save renames it.
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -46,6 +53,8 @@ export default function ChatTopBar({
 
   const items: MenuItem[] = [
     { kind: 'action', label: 'Rename', icon: <Pencil size={15} />, onSelect: () => { setDraft(title ?? ''); setRenaming(conversationId ?? null); } },
+    ...(onShare ? [{ kind: 'action' as const, label: 'Share by link', icon: <Link2 size={15} />, onSelect: onShare }] : []),
+    ...(onMove && projects.length ? [{ kind: 'action' as const, label: 'Move to a project', icon: <FolderInput size={15} />, onSelect: () => setMoveAnchor(anchor) }] : []),
     { kind: 'action', label: 'Files', icon: <Folder size={15} />, onSelect: onOpenFiles },
     { kind: 'action', label: 'Continue on another device', icon: <MonitorSmartphone size={15} />, onSelect: onContinueElsewhere },
     { kind: 'separator' },
@@ -124,6 +133,7 @@ export default function ChatTopBar({
           onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
           className="inline-flex min-w-0 max-w-[min(52vw,480px)] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[13.5px] text-ink-300 hover:bg-elev/[0.05] hover:text-ink-50"
         >
+          {project && <span className="max-w-[40%] shrink-0 truncate text-ink-500">{project.name} /</span>}
           <span className="truncate">{title ?? 'New chat'}</span>
           <ChevronDown size={14} className="shrink-0" />
         </button>
@@ -150,6 +160,16 @@ export default function ChatTopBar({
         </button>
       )}
       {anchor && <Menu label="Chat" anchor={anchor} items={items} onClose={() => setAnchor(null)} />}
+      {moveAnchor && onMove && (
+        <Menu
+          label="Move to a project"
+          anchor={moveAnchor}
+          onClose={() => setMoveAnchor(null)}
+          items={[{ id: null, name: 'No project' }, ...projects].map((p) => ({
+            kind: 'radio' as const, label: p.name, checked: (project?.id ?? null) === p.id, onSelect: () => { onMove(p.id); setMoveAnchor(null); },
+          }))}
+        />
+      )}
       {savedAnchor && <Menu label="What this chat saved" anchor={savedAnchor} items={savedItems} onClose={() => setSavedAnchor(null)} />}
     </header>
   );

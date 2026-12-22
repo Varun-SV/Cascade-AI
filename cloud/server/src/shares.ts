@@ -102,6 +102,9 @@ function savedOf(why: string | null): number {
   try { return Math.max(0, Number((JSON.parse(why ?? '{}') as { savedUsd?: unknown }).savedUsd) || 0); } catch { return 0; }
 }
 
+/** A model's reasoning, which some write into the answer: the chat folds it away, and it is not shared. */
+const withoutThinking = (content: string): string => content.replace(/<think>[\s\S]*?(<\/think>\s*|$)/g, '').trim();
+
 export function snapshotOf(title: string | null, messages: readonly CloudMessage[], attachmentsOf: (id: string) => number, receipts: boolean): Snapshot {
   return {
     title,
@@ -110,7 +113,7 @@ export function snapshotOf(title: string | null, messages: readonly CloudMessage
       const attachments = m.role === 'user' ? attachmentsOf(m.id) : 0;
       return [{
         role: m.role,
-        content: m.content,
+        content: m.role === 'assistant' ? withoutThinking(m.content) : m.content,
         ...(attachments ? { attachments } : {}),
         ...(receipts && m.role === 'assistant' ? { receipt: { model: m.model, costUsd: m.costUsd, savedUsd: savedOf(m.why) } } : {}),
       }];

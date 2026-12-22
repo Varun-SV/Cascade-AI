@@ -4,3 +4,4 @@ export { DOWNLOAD_QUESTION, MODEL_SIZE, percent, recordingClock } from '../wordi
 export { pageDictation } from './page.js';
 export { detectSpeechSupport, type SpeechSupport } from './support.js';
 export { hasModelFiles, isModelDownloaded } from './store.js';
+export { answerArrived, autoRead, messageSent, pageVoice, setAutoRead, type AutoRead } from './aloud.js';

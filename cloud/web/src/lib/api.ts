@@ -236,7 +236,7 @@ export function searchConversations(
 
 export function getMessages(
   conversationId: string,
-): Promise<{ conversation?: { id: string; title: string | null; skillId: string | null }; messages: CloudMessage[] }> {
+): Promise<{ conversation?: { id: string; title: string | null; skillId: string | null; projectId?: string | null }; messages: CloudMessage[] }> {
   return json(fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, { credentials: 'include' }));
 }
 
@@ -835,3 +835,68 @@ export function decideOAuthRequest(params: Record<string, string>, decision: 'al
     method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...params, decision }),
   }));
 }
+
+// ── Projects ──
+
+export interface Project { id: string; name: string; instructions: string; createdAt: number; chats: number }
+
+const send = (method: string, body?: unknown): RequestInit => ({
+  method, credentials: 'include', ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+});
+const at = (id: string) => encodeURIComponent(id);
+
+export const fetchProjects = (): Promise<{ projects: Project[] }> => json(fetch('/api/projects', { credentials: 'include' }));
+export const createProject = (p: { name: string; instructions: string }): Promise<{ project: Project }> => json(fetch('/api/projects', send('POST', p)));
+export const updateProject = (id: string, p: { name: string; instructions: string }): Promise<{ project: Project }> => json(fetch(`/api/projects/${at(id)}`, send('PUT', p)));
+export const deleteProject = (id: string): Promise<{ ok: boolean }> => json(fetch(`/api/projects/${at(id)}`, send('DELETE')));
+export const fetchProjectChats = (id: string): Promise<{ conversations: CloudConversation[] }> => json(fetch(`/api/projects/${at(id)}/conversations`, { credentials: 'include' }));
+export const moveToProject = (conversationId: string, projectId: string | null): Promise<{ ok: boolean }> => json(fetch(`/api/conversations/${at(conversationId)}/project`, send('PUT', { projectId })));
+
+// ── Shared chats ──
+
+export interface Share { token: string; conversationId: string; title: string | null; receipts: boolean; messages: number; createdAt: number; updatedAt: number }
+
+export const fetchShare = (conversationId: string): Promise<{ share: Share | null }> => json(fetch(`/api/conversations/${at(conversationId)}/share`, { credentials: 'include' }));
+export const fetchShares = (): Promise<{ shares: Share[] }> => json(fetch('/api/shares', { credentials: 'include' }));
+/** Shares the chat as it is now, behind the link it has or a new one. */
+export const shareChat = (conversationId: string, receipts: boolean): Promise<{ share: Share }> => json(fetch(`/api/conversations/${at(conversationId)}/share`, send('PUT', { receipts })));
+export const stopSharing = (conversationId: string): Promise<{ ok: boolean }> => json(fetch(`/api/conversations/${at(conversationId)}/share`, send('DELETE')));
+
+export interface SharedChat {
+  title: string | null;
+  updatedAt: number;
+  messages: Array<{ role: 'user' | 'assistant'; content: string; attachments?: number; receipt?: { model: string | null; costUsd: number | null; savedUsd: number } }>;
+}
+export const fetchSharedChat = (token: string): Promise<SharedChat> => json(fetch(`/api/shared/${at(token)}`));
+export const continueSharedChat = (token: string): Promise<{ conversationId: string }> => json(fetch(`/api/shared/${at(token)}/continue`, send('POST')));
+
+// ── Scheduled tasks ──
+
+export type ScheduleRule =
+  | { every: 'hour'; minute: number }
+  | { every: 'day' | 'weekday'; hour: number; minute: number }
+  | { every: 'week' | 'month'; day: number; hour: number; minute: number };
+export interface ScheduleInput { name: string; prompt: string; rule: ScheduleRule; timeZone: string; webSearch: boolean; connectors: boolean; enabled: boolean }
+export interface Schedule extends ScheduleInput {
+  id: string;
+  conversationId: string | null;
+  nextAt: number;
+  lastAt: number | null;
+  lastStatus: 'running' | 'done' | 'failed' | null;
+  lastError: string | null;
+}
+/** Whose model keys scheduled tasks run on: this server's, ones the person saved, none yet, or it can't keep any. */
+export type ScheduleKeys = 'server' | 'saved' | 'none' | 'unavailable';
+
+export const fetchSchedules = (): Promise<{ schedules: Schedule[]; keys: ScheduleKeys; limit: number }> => json(fetch('/api/schedules', { credentials: 'include' }));
+export const createSchedule = (s: ScheduleInput): Promise<{ schedule: Schedule }> => json(fetch('/api/schedules', send('POST', s)));
+export const updateSchedule = (id: string, s: ScheduleInput): Promise<{ schedule: Schedule }> => json(fetch(`/api/schedules/${at(id)}`, send('PUT', s)));
+export const deleteSchedule = (id: string): Promise<{ ok: boolean }> => json(fetch(`/api/schedules/${at(id)}`, send('DELETE')));
+export const runScheduleNow = (id: string): Promise<{ schedule: Schedule }> => json(fetch(`/api/schedules/${at(id)}/run`, send('POST')));
+
+// ── Notifications ──
+
+export const fetchPushKey = (): Promise<{ publicKey: string }> => json(fetch('/api/push/key', { credentials: 'include' }));
+export const savePushSubscription = (s: PushSubscriptionJSON): Promise<{ ok: boolean }> => json(fetch('/api/push/subscriptions', send('POST', { endpoint: s.endpoint, keys: s.keys })));
+export const removePushSubscription = (endpoint: string): Promise<{ ok: boolean }> => json(fetch('/api/push/subscriptions', send('DELETE', { endpoint })));
+export const sendTestNotification = (): Promise<{ ok: boolean }> => json(fetch('/api/push/test', send('POST')));

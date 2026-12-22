@@ -166,7 +166,7 @@ describe('a shared chat', () => {
     const ann = user('ann');
     const c = store.createConversation(ann.id, 'x');
     const q = store.addMessage({ conversationId: c.id, role: 'user', content: 'q' });
-    store.addMessage({ conversationId: c.id, role: 'assistant', content: 'a', parentId: q.id, model: 'openai:small', costUsd: 0.002, why: JSON.stringify({ savedUsd: 0.01, decisions: ['private'] }) });
+    store.addMessage({ conversationId: c.id, role: 'assistant', content: '<think>they seem unsure</think>\na', parentId: q.id, model: 'openai:small', costUsd: 0.002, why: JSON.stringify({ savedUsd: 0.01, decisions: ['private'] }) });
     const { share } = (await call(ann, 'PUT', `/api/conversations/${c.id}/share`, { receipts: true })).body;
     expect((await call(null, 'GET', `/api/shared/${share.token}`)).body.messages[1]).toEqual({ role: 'assistant', content: 'a', receipt: { model: 'openai:small', costUsd: 0.002, savedUsd: 0.01 } });
   });
