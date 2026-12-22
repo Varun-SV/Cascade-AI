@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { insertSpoken, pageDictation } from '@cascade/speech';
+import { DictationButton, DictationStatus, useDictation } from './Dictation.js';
 import { browserChip, CHECKING, type BrowserAllowanceView } from './browserAllowance.js';
 import clsx from 'clsx';
 import {
@@ -206,6 +208,14 @@ export default function Composer({
     textRef.current?.focus();
   }, [draftRequest]);
 
+  // Spoken words go in where the cursor is, to be read and edited before sending.
+  const dictation = useDictation((spoken) => {
+    const box = textRef.current;
+    const next = insertSpoken(input, box?.selectionStart ?? input.length, box?.selectionEnd ?? input.length, spoken);
+    setInput(next.text);
+    requestAnimationFrame(() => { box?.focus(); box?.setSelectionRange(next.caret, next.caret); });
+  });
+
   // A run takes its options when it starts, so they are locked until it ends:
   // a switch flipped mid-run would describe a run that never had it.
   useEffect(() => {
@@ -256,7 +266,7 @@ export default function Composer({
   }
 
   function submit() {
-    if (!input.trim() || busy || elsewhereBusy || uploading) return;
+    if (!input.trim() || busy || elsewhereBusy || uploading || dictation.pending) return;
     onSend({
       prompt: input,
       attachments: pending.map(({ id, mime, kind, filename, charCount }) => ({ id, mime, kind, filename, charCount })),
@@ -271,7 +281,11 @@ export default function Composer({
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      submit();
+      if (dictation.stage === 'recording') void pageDictation().finish();
+      else submit();
+    } else if (e.key === 'Escape' && dictation.pending) {
+      e.preventDefault();
+      pageDictation().cancel();
     }
   }
 
@@ -435,7 +449,7 @@ export default function Composer({
   // The thinking button names the level when it is not Auto, so it needs no chip of its own.
   const thinkingShown = thinkingUnavailable ? 'auto' : thinking;
   const routeLabel = ROUTING_MODES.find((m) => m.value === routingMode)?.label ?? 'Auto';
-  const canSend = hasProviders && !busy && !elsewhereBusy && !uploading && input.trim().length > 0;
+  const canSend = hasProviders && !busy && !elsewhereBusy && !uploading && !dictation.pending && input.trim().length > 0;
 
   // The phone's options chip names what is set, in place of the desktop's row of chips.
   const summary = [
@@ -488,7 +502,7 @@ export default function Composer({
     <button
       type="button" aria-label="Stop" title="Stop this run" onClick={onStop} data-composer-action=""
       className={compact
-        ? 'ml-auto inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-elev/10 text-ink-50 ring-[1.5px] ring-inset ring-elev/35'
+        ? 'inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-elev/10 text-ink-50 ring-[1.5px] ring-inset ring-elev/35'
         : 'inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-ink-50 text-paper'}
     >
       <Square size={14} fill="currentColor" />
@@ -502,7 +516,7 @@ export default function Composer({
       disabled={!canSend}
       className={clsx(
         'inline-flex shrink-0 items-center justify-center transition-colors',
-        compact ? 'ml-auto h-[38px] w-[38px] rounded-full' : 'h-[34px] w-[34px] rounded-[10px]',
+        compact ? 'h-[38px] w-[38px] rounded-full' : 'h-[34px] w-[34px] rounded-[10px]',
         canSend ? 'bg-accent-500 text-white hover:bg-accent-600' : 'cursor-not-allowed bg-sunk text-ink-500',
       )}
     >
@@ -568,6 +582,7 @@ export default function Composer({
         disabled={!hasProviders}
         rows={1}
       />
+      {dictation.supported && <DictationStatus />}
 
       {compact ? (
         <div className="flex items-center gap-2 px-0.5 pb-0.5">
@@ -590,6 +605,8 @@ export default function Composer({
             <span className="truncate" data-testid="options-summary">{summary.join(' · ')}</span>
             <ChevronDown size={14} className="shrink-0 text-ink-400" />
           </button>
+          <span className="ml-auto" />
+          <DictationButton control={dictation} disabled={!hasProviders} />
           {sendOrStop}
         </div>
       ) : (
@@ -667,6 +684,7 @@ export default function Composer({
             {forceTier !== 'auto' && <span>· {DEPTHS.find((d) => d.value === forceTier)?.label ?? forceTier}</span>}
             <ChevronDown size={14} />
           </button>
+          <DictationButton control={dictation} disabled={!hasProviders} />
           {sendOrStop}
         </div>
       )}

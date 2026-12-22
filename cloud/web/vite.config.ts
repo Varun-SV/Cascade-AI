@@ -90,11 +90,17 @@ function linuxVm(): Plugin {
   };
 }
 
+// Dictation (speech to text on this device), shared with the desktop renderer.
+const speech = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../src/core/speech/browser/index.ts',
+);
+
 export default defineConfig({
   plugins: [react(), linuxVm()],
   worker: { format: 'es' },
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech },
   },
   server: {
     port: 5173,

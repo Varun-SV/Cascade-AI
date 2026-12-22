@@ -10,8 +10,11 @@ export default defineConfig({
       '@': resolve(__dirname, 'src'),
       // Shared with cloud/web so both chats agree on what is maths.
       '@cascade/markdown': resolve(__dirname, '../src/core/markdown/index.ts'),
+      '@cascade/speech': resolve(__dirname, '../src/core/speech/browser/index.ts'),
     },
   },
+  // The speech worker finds its WebAssembly through import.meta, which only modules have.
+  worker: { format: 'es' },
   build: {
     outDir: 'dist-renderer',
     emptyOutDir: true,

@@ -1,0 +1,73 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Dictation as DictationType } from '@cascade/speech';
+
+const page = vi.hoisted(() => ({ dictation: null as unknown }));
+vi.mock('@cascade/speech', async (orig) => ({
+  ...(await orig<typeof import('@cascade/speech')>()),
+  pageDictation: () => page.dictation,
+  detectSpeechSupport: () => ({ supported: true, reason: '' }),
+}));
+import { Dictation } from '@cascade/speech';
+import Composer from './Composer.js';
+
+const onSend = vi.fn();
+const engine = { download: vi.fn(async () => {}), load: async () => {}, transcribe: vi.fn(async () => 'the login bug.'), stop: vi.fn() };
+const recording = { stop: async () => new Float32Array(1), discard: vi.fn() };
+let downloaded = true;
+
+beforeEach(() => {
+  downloaded = true;
+  page.dictation = new Dictation({ engine, record: async () => recording, isDownloaded: async () => downloaded }) satisfies DictationType;
+  render(
+    <Composer
+      skills={[]} skillId="general" onSkillChange={vi.fn()} hasProviders busy={false} onSend={onSend} onStop={vi.fn()}
+      routingMode="auto" onRoutingModeChange={vi.fn()} forceTier="auto" onForceTierChange={vi.fn()}
+      webSearch={false} onWebSearchChange={vi.fn()} browserMode={false} onBrowserModeChange={vi.fn()} browserAvailable={false}
+    />,
+  );
+});
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+const box = () => screen.getByRole('textbox', { name: 'Message Cascade' }) as HTMLTextAreaElement;
+const press = async (name: string) => { await act(async () => { fireEvent.click(screen.getByRole('button', { name })); }); };
+const key = async (k: string) => { await act(async () => { fireEvent.keyDown(box(), { key: k }); }); };
+
+describe('dictating a message', () => {
+  it('puts the words in the box, where they can be edited before sending', async () => {
+    fireEvent.change(box(), { target: { value: 'Fix' } });
+    box().setSelectionRange(3, 3);
+    await press('Dictate');
+    expect(screen.getByText('Listening')).toBeTruthy();
+    // Enter ends the recording rather than sending half a message.
+    await key('Enter');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box().value).toBe('Fix the login bug.');
+    await key('Enter');
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Fix the login bug.' }));
+  });
+
+  it('holds Send while words are on their way', async () => {
+    fireEvent.change(box(), { target: { value: 'Fix' } });
+    await press('Dictate');
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('drops the recording on Escape and leaves the text alone', async () => {
+    fireEvent.change(box(), { target: { value: 'Fix' } });
+    await press('Dictate');
+    await key('Escape');
+    expect(recording.discard).toHaveBeenCalled();
+    expect(box().value).toBe('Fix');
+    expect(screen.queryByText('Listening')).toBeNull();
+  });
+
+  it('asks before the first download', async () => {
+    downloaded = false;
+    await press('Dictate');
+    expect(screen.getByRole('group', { name: 'Download the speech model' }).textContent).toContain('never uploaded');
+    expect(engine.download).not.toHaveBeenCalled();
+    await press('Download');
+    expect(engine.download).toHaveBeenCalled();
+  });
+});

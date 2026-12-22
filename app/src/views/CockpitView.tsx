@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Send, Network, Eraser } from 'lucide-react';
+import { insertSpoken } from '@cascade/speech';
+import { DictationButton, DictationStatus, useDictation } from '../components/Dictation.js';
 import { AgentGraph } from '../components/AgentGraph.js';
 import { NodeDetailPanel } from '../components/NodeDetailPanel.js';
 import { HelpButton } from '../help/HelpButton.js';
@@ -44,8 +46,16 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
     setTimeout(() => setSteerAck(false), 3000);
   };
 
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation((spoken) => {
+    const box = boxRef.current;
+    const next = insertSpoken(prompt, box?.selectionStart ?? prompt.length, box?.selectionEnd ?? prompt.length, spoken);
+    setPrompt(next.text);
+    requestAnimationFrame(() => { box?.focus(); box?.setSelectionRange(next.caret, next.caret); });
+  });
+
   const submit = () => {
-    if (!prompt.trim() || !socket) return;
+    if (!prompt.trim() || !socket || dictation.pending) return;
     const text = prompt.trim();
     // Mirror the prompt into the shared transcript so it's visible here (inline
     // below) AND in the Chat view, instead of vanishing after send.
@@ -61,7 +71,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
     setPrompt('');
   };
 
-  const canSend = !!prompt.trim() && !!socket;
+  const canSend = !!prompt.trim() && !!socket && !dictation.pending;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -178,6 +188,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
         </div>
       )}
 
+      {dictation.supported && <DictationStatus />}
       {/* Task input bar */}
       <div className="task-input-bar" style={{
         height: 50, padding: '0 12px',
@@ -198,11 +209,16 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
           {DEPTHS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
         </select>
         <textarea
+          ref={boxRef}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }}
+          onKeyDown={(e) => {
+            if (e.shiftKey) return;
+            if (dictation.onKey(e.key)) e.preventDefault();
+            else if (e.key === 'Enter') { e.preventDefault(); submit(); }
+          }}
           placeholder="Describe the task for Cascade…  (Enter · Shift+Enter for newline)"
           rows={1}
           style={{
@@ -215,6 +231,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
             transition: 'border-color var(--dur), box-shadow var(--dur)',
           }}
         />
+        <DictationButton control={dictation} size={30} icon={13} />
         <button
           onClick={submit}
           disabled={!canSend}

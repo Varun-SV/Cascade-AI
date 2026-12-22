@@ -23,6 +23,7 @@ To stop: `cascade chatgpt signout` (or **Sign out** in the desktop app) revokes 
 
 - **Provider keys** you add are stored on your computer (`~/.cascade-ai`), sent only to the provider they belong to.
 - **Your files and prompts** go only to the model providers you configured, for the runs you start. Files under `privacy.paths` local-only rules, and those in `.cascadeignore`, are not sent to cloud models.
+- **Your voice**, when you dictate a message, is turned into text on your own device (desktop app and web app alike). The recording is never uploaded and never saved. The speech model is downloaded once from Hugging Face, which sees that download as any website would.
 - **Telemetry** is off unless you turn it on (`telemetry.enabled`).
 
 ## Cascade Cloud (the hosted web app)
@@ -33,4 +34,4 @@ If you use Cascade Cloud, its server keeps your account (email and sign-in), you
 
 Questions, or a request about your data: open an issue at https://github.com/Varun-SV/Cascade-AI/issues, or write to varunsv@therevprogamers.com. Security problems: see [SECURITY.md](SECURITY.md).
 
-*Last updated: 1 December 2026.*
+*Last updated: 22 December 2026.*
