@@ -38,6 +38,8 @@ describe('Dictation', () => {
     expect(t.target.words).toHaveBeenLastCalledWith('Hello there.');
     expect(t.target.end).toHaveBeenCalledWith(true);
     expect(t.stage()).toBe('idle');
+    // Nothing still holds the sound: ten minutes of it is 100 MB.
+    expect(t.dictation).toMatchObject({ live: null, recording: null });
   });
 
   it('says at once when the model stops working, and keeps the words it had', async () => {

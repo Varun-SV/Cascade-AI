@@ -94,6 +94,17 @@ describe('downloadModel', () => {
     expect(new Uint8Array(await kept.get(SPEECH_MODEL.baseUrl + 'vocab.txt')!.arrayBuffer())).toEqual(content.get(SPEECH_MODEL.baseUrl + 'vocab.txt'));
   });
 
+  it('gives up on a server that starts over and stops at the same place every time', async () => {
+    vi.useFakeTimers();
+    stub();
+    const fetching = vi.fn(async (url: string) => new Response(content.get(url)!.slice(0, 5)));
+    vi.stubGlobal('fetch', fetching);
+    const failed = expect(downloadModel(() => {})).rejects.toThrow(/could not be downloaded/);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetching.mock.calls.length).toBeLessThan(10);
+    await failed;
+  });
+
   it('never keeps a file that is not the one it asked for', async () => {
     const kept = stub();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(content.get(url)!.map((b) => b ^ 1) as Uint8Array<ArrayBuffer>)));
