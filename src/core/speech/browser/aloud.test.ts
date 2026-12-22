@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ReadAloud, answerArrived, languageOf, messageSent, pageVoice, sentences, setAutoRead, speakable, voiceFor } from './aloud.js';
+import { ReadAloud, answerArrived, chatLeft, languageOf, messageSent, pageVoice, sentences, setAutoRead, speakable, voiceFor } from './aloud.js';
 
 const voice = (lang: string, localService = true, isDefault = false) => ({ lang, localService, default: isDefault, name: lang, voiceURI: lang });
 
@@ -61,9 +61,9 @@ describe('ReadAloud', () => {
   it('reads piece by piece, each in its language, then says it is done', async () => {
     const t = fakeSynth();
     const aloud = new ReadAloud(t.synth, () => 'en-US');
-    const done = aloud.read('m1', 'Hello there. नमस्ते दोस्त।');
+    const done = aloud.read('Hello there. नमस्ते दोस्त।');
     await settle();
-    expect(aloud.state().reading).toBe('m1');
+    expect(aloud.state().reading).toBe('Hello there. नमस्ते दोस्त।');
     await t.next();
     await t.next();
     await done;
@@ -74,7 +74,7 @@ describe('ReadAloud', () => {
   it('stops at once, and says nothing after it', async () => {
     const t = fakeSynth();
     const aloud = new ReadAloud(t.synth, () => 'en');
-    void aloud.read('m1', 'One. Two.');
+    void aloud.read('One. Two.');
     await settle();
     aloud.stop();
     await settle();
@@ -86,19 +86,19 @@ describe('ReadAloud', () => {
   it('gives way to another answer', async () => {
     const t = fakeSynth();
     const aloud = new ReadAloud(t.synth, () => 'en');
-    void aloud.read('m1', 'One. Two.');
+    void aloud.read('One. Two.');
     await settle();
-    void aloud.read('m2', 'Three.');
+    void aloud.read('Three.');
     await settle();
-    expect(aloud.state().reading).toBe('m2');
+    expect(aloud.state().reading).toBe('Three.');
     expect(t.said.map(([, s]) => s)).toEqual(['One.', 'Three.']);
   });
 
   it('says so when the device has no voice for the language', async () => {
     const t = fakeSynth();
     const aloud = new ReadAloud(t.synth, () => 'en');
-    await aloud.read('m1', 'வணக்கம் நண்பரே.');
-    expect(aloud.state().problem).toEqual({ id: 'm1', message: 'This device has no voice for Tamil. You can add one in its system settings.' });
+    await aloud.read('வணக்கம் நண்பரே.');
+    expect(aloud.state().problem).toEqual({ answer: 'வணக்கம் நண்பரே.', message: 'This device has no voice for Tamil. You can add one in its system settings.' });
     expect(t.said).toEqual([]);
   });
 });
@@ -109,15 +109,18 @@ describe('reading by itself', () => {
     vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
     const read = vi.spyOn(pageVoice(), 'read').mockResolvedValue();
     messageSent(true);
-    answerArrived('m1', 'x');
+    answerArrived('m1');
     expect(read).not.toHaveBeenCalled(); // off until chosen
     setAutoRead('dictated');
     messageSent(false);
-    answerArrived('m2', 'x');
+    answerArrived('m2');
     expect(read).not.toHaveBeenCalled();
     messageSent(true);
-    answerArrived('m3', 'x');
-    answerArrived('m4', 'x');
-    expect(read.mock.calls).toEqual([['m3', 'x']]);
+    answerArrived('m3');
+    answerArrived('m4');
+    messageSent(true);
+    chatLeft(); // for another chat, whose answers are not the one that was awaited
+    answerArrived('m5');
+    expect(read.mock.calls).toEqual([['m3']]);
   });
 });

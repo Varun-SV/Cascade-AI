@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { answerArrived, pageVoice } from '@cascade/speech';
+import { pageVoice } from '@cascade/speech';
 import { toast } from '../lib/toast.js';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Copy, Check, RotateCcw, ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, FileText, Download, UploadCloud, Loader2, Eye, ThumbsUp, ThumbsDown, Image as ImageIcon, Film, Clock, Square, Volume2 } from 'lucide-react';
@@ -470,22 +470,20 @@ function CopyButton({ getText, className }: { getText: () => string; className?:
 }
 
 /** Reads the answer aloud with the device's own voice; the same button stops it. */
-export function ReadAloudButton({ id, getText }: { id: string; getText: () => string }) {
+export function ReadAloudButton({ getText }: { getText: () => string }) {
   const voice = pageVoice();
   const { reading, problem } = useSyncExternalStore(voice.subscribe, voice.state);
-  // Another chat, or the page, takes the answer away: its voice goes with it.
-  useEffect(() => () => { if (voice.state().reading === id) voice.stop(); }, [voice, id]);
-  const failed = problem?.id === id ? problem.message : null;
+  const failed = problem !== null && problem.answer === getText() ? problem.message : null;
   useEffect(() => { if (failed) toast(failed); }, [failed]);
   if (!voice.supported()) return null;
-  const mine = reading === id;
+  const mine = reading !== null && reading === getText();
   return (
     <button
       type="button"
       aria-label={mine ? 'Stop reading' : 'Read aloud'}
       title={mine ? 'Stop reading' : 'Read aloud'}
       aria-pressed={mine}
-      onClick={() => { if (mine) voice.stop(); else void voice.read(id, getText()); }}
+      onClick={() => { if (mine) voice.stop(); else void voice.read(getText()); }}
       className={`cz-ib cz-ib-sm ${mine ? 'text-accent-500' : ''}`}
     >
       {mine ? <Square size={13} /> : <Volume2 size={15} />}
@@ -635,11 +633,6 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
   const sawStreaming = useRef(!!message.streaming);
   if (message.streaming) sawStreaming.current = true;
   const justFinished = sawStreaming.current && !message.streaming;
-  useEffect(() => {
-    if (justFinished && message.role === 'assistant' && !message.cancelled) answerArrived(message.id, splitThinking(message.content).answer);
-    // Once, when it is complete.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [justFinished]);
   // Scroll once the panel has finished opening: before then it has no height,
   // and a long one would open below the viewport.
   const scrollToWhy = useRef(false);
@@ -886,7 +879,7 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
             <div className="ml-auto flex items-center gap-px opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
               <SiblingNav message={message} onSelect={onSelectSibling} />
               <CopyButton getText={() => splitThinking(message.content).answer || message.content} />
-              <ReadAloudButton id={message.id} getText={() => splitThinking(message.content).answer} />
+              <ReadAloudButton getText={() => splitThinking(message.content).answer} />
               {/* Only a persisted message can carry a verdict — an id is what the
                   server keys the vote on, and a still-streaming reply has none. */}
               {message.id && <FeedbackButtons messageId={message.id} initial={message.verdict} />}

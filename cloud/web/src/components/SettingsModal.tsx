@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import Modal from './Modal.js';
-import { deleteAllConversations } from '../lib/api.js';
+import { deleteAllConversations, fetchShares, stopSharing, type Share } from '../lib/api.js';
 import { toast } from '../lib/toast.js';
+import { shareUrl } from './ShareDialog.js';
 import { notificationText, useNotifications } from './NotificationsRow.js';
 import { MODEL_SIZE, autoRead, pageVoice, setAutoRead, type AutoRead, detectSpeechSupport, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
 import { detectLocalModelCapability } from '../lib/localModel/capability.js';
@@ -73,6 +74,38 @@ function Toggle({ on, onChange, disabled, label }: { on: boolean; onChange: (v: 
       onClick={() => onChange(!on)}
       data-on={on}
       className="cz-switch disabled:opacity-40"
+    />
+  );
+}
+
+/** Every chat that can be read by its link, and ending that. */
+function SharedLinks() {
+  const [shares, setShares] = useState<Share[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchShares().then((r) => { if (live) setShares(r.shares); }, () => {});
+    return () => { live = false; };
+  }, []);
+  if (!shares) return null;
+  const end = (s: Share) => stopSharing(s.conversationId).then(
+    () => { setShares((prev) => prev?.filter((x) => x.token !== s.token) ?? null); toast('The link no longer works'); },
+    () => toast('Could not stop sharing it.'),
+  );
+  return (
+    <Row
+      title="Shared chats"
+      subtitle={shares.length === 0
+        ? 'None. Share one from the menu at its title: anyone with the link can then read it.'
+        : (
+          <ul aria-label="Shared chats" className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+            {shares.map((s) => (
+              <li key={s.token} className="flex items-center gap-2.5">
+                <a href={shareUrl(s.token)} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 truncate text-ink-100">{s.title ?? 'Untitled chat'}</a>
+                <button type="button" aria-label={`Stop sharing ${s.title ?? 'this chat'}`} onClick={() => void end(s)} className="cz-btn cz-btn-ghost cz-btn-sm shrink-0">Stop sharing</button>
+              </li>
+            ))}
+          </ul>
+        )}
     />
   );
 }
@@ -478,6 +511,7 @@ export default function SettingsModal({
 
         {tab === 'privacy' && (
           <>
+            <SharedLinks />
             <Row
               title="Remember chats in Memory"
               subtitle="Opt-in: after a chat, Cascade distills durable facts (your preferences, project details) into Memory so future chats remember them. Off by default — you manage and delete these in the Memory panel."

@@ -78,11 +78,11 @@ describe('projects', () => {
     const [inside, outside] = [store.createConversation(ann.id, 'a'), store.createConversation(ann.id, 'b')];
     expect((await call(ann, 'PUT', `/api/conversations/${inside.id}/project`, { projectId: project.id })).status).toBe(200);
     expect((await call(ann, 'GET', `/api/projects/${project.id}/conversations`)).body.conversations.map((c: { id: string }) => c.id)).toEqual([inside.id]);
-    expect((await call(ann, 'GET', '/api/projects')).body.projects[0].chats).toBe(1);
+    expect((await call(ann, 'GET', '/api/conversations')).body.projects[0].chats).toBe(1);
 
     // Another account can neither see it, change it, nor put a chat in it.
     const bobs = store.createConversation(bob.id, 'c');
-    expect((await call(bob, 'GET', '/api/projects')).body.projects).toEqual([]);
+    expect((await call(bob, 'GET', '/api/conversations')).body.projects).toEqual([]);
     expect((await call(bob, 'GET', `/api/projects/${project.id}/conversations`)).status).toBe(404);
     expect((await call(bob, 'PUT', `/api/projects/${project.id}`, { name: 'x' })).status).toBe(404);
     expect((await call(bob, 'DELETE', `/api/projects/${project.id}`)).status).toBe(404);

@@ -21,7 +21,7 @@ import ChatPanel from './chat/ChatPanel.js';
 import ChatTopBar from './chat/ChatTopBar.js';
 import ContinueModal from './chat/ContinueModal.js';
 import { desktopHandoffNotice, handoffFileName, handoffFiles, switchThenSend } from './lib/desktopHandoff.js';
-import { pageDictation } from '@cascade/speech';
+import { chatLeft, pageDictation } from '@cascade/speech';
 import type { HandoffAttachment } from './lib/api.js';
 import ProjectDialog from './components/ProjectDialog.js';
 import SchedulesModal from './components/SchedulesModal.js';
@@ -50,7 +50,7 @@ import {
   deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, getMessages, listConversations, logout, renameConversation,
   type CloudConfig,
   fetchBrowserPrefs, setBrowserSource, type BrowserPrefs,
-  fetchProjectChats, fetchProjects, moveToProject, type Project,
+  fetchProjectChats, moveToProject, type Project,
 } from './lib/api.js';
 import { closeSocket, getSocket } from './lib/socket.js';
 import type { CloudConversation, CloudUser, ProviderConfig, Skill } from './lib/types.js';
@@ -162,8 +162,7 @@ export default function App() {
   }, [user]);
 
   const refreshConversations = useCallback(() => {
-    listConversations().then((r) => setConversations(r.conversations)).catch(() => {});
-    fetchProjects().then((r) => setProjects(r.projects)).catch(() => {});
+    listConversations().then((r) => { setConversations(r.conversations); setProjects(r.projects ?? []); }).catch(() => {});
   }, []);
   // A project's chats, however old: the recent list may not hold them. Read again with it.
   useEffect(() => {
@@ -328,6 +327,7 @@ export default function App() {
 
   async function selectConversation(id: string) {
     const { conversation, messages } = await getMessages(id);
+    chatLeft();
     pageDictation().leave(); // the message box is the same one in every chat
     setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
     setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
@@ -376,6 +376,7 @@ export default function App() {
   }
 
   function newChat() {
+    chatLeft();
     pageDictation().leave();
     setOpened(null);
     chat.setConversationId(undefined);

@@ -220,7 +220,7 @@ export function devLogin(name: string): Promise<{ user: CloudUser }> {
   );
 }
 
-export function listConversations(): Promise<{ conversations: CloudConversation[] }> {
+export function listConversations(): Promise<{ conversations: CloudConversation[]; projects?: Project[] }> {
   return json(fetch('/api/conversations', { credentials: 'include' }));
 }
 
@@ -845,7 +845,6 @@ const send = (method: string, body?: unknown): RequestInit => ({
 });
 const at = (id: string) => encodeURIComponent(id);
 
-export const fetchProjects = (): Promise<{ projects: Project[] }> => json(fetch('/api/projects', { credentials: 'include' }));
 export const createProject = (p: { name: string; instructions: string }): Promise<{ project: Project }> => json(fetch('/api/projects', send('POST', p)));
 export const updateProject = (id: string, p: { name: string; instructions: string }): Promise<{ project: Project }> => json(fetch(`/api/projects/${at(id)}`, send('PUT', p)));
 export const deleteProject = (id: string): Promise<{ ok: boolean }> => json(fetch(`/api/projects/${at(id)}`, send('DELETE')));

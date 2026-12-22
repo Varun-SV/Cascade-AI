@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Send, Network, Eraser } from 'lucide-react';
+import { messageSent } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from '../components/Dictation.js';
 import { AgentGraph } from '../components/AgentGraph.js';
 import { NodeDetailPanel } from '../components/NodeDetailPanel.js';
@@ -50,6 +51,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
 
   const submit = () => {
     if (!prompt.trim() || !socket || dictation.pending) return;
+    messageSent(dictation.takeDictated());
     const text = prompt.trim();
     // Mirror the prompt into the shared transcript so it's visible here (inline
     // below) AND in the Chat view, instead of vanishing after send.

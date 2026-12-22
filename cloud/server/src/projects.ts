@@ -100,10 +100,6 @@ export function registerProjectRoutes(app: Express, env: CloudEnv, store: CloudS
   const auth = sessionMiddleware(env.SESSION_SECRET);
   const gone = (res: Response) => { res.status(404).json({ error: 'That project is not there any more.' }); };
 
-  app.get('/api/projects', auth, (req: AuthedRequest, res: Response) => {
-    res.json({ projects: store.projects.list(req.session!.userId) });
-  });
-
   app.post('/api/projects', auth, (req: AuthedRequest, res: Response) => {
     const input = parseProject(req.body);
     if ('error' in input) { res.status(400).json(input); return; }

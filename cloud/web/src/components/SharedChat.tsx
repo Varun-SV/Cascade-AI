@@ -72,7 +72,7 @@ export default function SharedChat({ token, go = (url: string) => window.locatio
                 {!!m.attachments && <span className="flex items-center gap-1.5 text-[12.5px] text-ink-500"><FileText size={13} /> {m.attachments === 1 ? 'A file' : `${m.attachments} files`}, not shared</span>}
                 <div className="max-w-[min(82%,600px)] whitespace-pre-wrap rounded-[14px] bg-bubble px-[15px] py-2.5 text-[15px] text-ink-50 [overflow-wrap:anywhere]">{m.content}</div>
               </div>
-            ) : <Answer key={i} id={`shared-${i}`} content={m.content} receipt={m.receipt} />))}
+            ) : <Answer key={i} content={m.content} receipt={m.receipt} />))}
             <footer className="flex flex-wrap items-center gap-3 border-t border-elev/10 pt-5 text-[13.5px] text-ink-400">
               <span className="flex-1">Continuing makes a copy in your own account. Nothing you do changes the original.</span>
               {goOnButton}
@@ -85,7 +85,7 @@ export default function SharedChat({ token, go = (url: string) => window.locatio
   );
 }
 
-function Answer({ id, content, receipt }: { id: string; content: string; receipt: Chat['messages'][number]['receipt'] }) {
+function Answer({ content, receipt }: { content: string; receipt: Chat['messages'][number]['receipt'] }) {
   const { files, rest } = useMemo(() => extractGeneratedFiles(splitThinking(content).answer), [content]);
   const model = receipt?.model?.slice(receipt.model.indexOf(':') + 1);
   return (
@@ -98,7 +98,7 @@ function Answer({ id, content, receipt }: { id: string; content: string; receipt
             {[model, receipt.costUsd ? `$${receipt.costUsd.toFixed(4)}` : null, receipt.savedUsd > 0 ? `saved $${money(receipt.savedUsd)}` : null].filter(Boolean).join(' · ')}
           </span>
         )}
-        <ReadAloudButton id={id} getText={() => splitThinking(content).answer} />
+        <ReadAloudButton getText={() => splitThinking(content).answer} />
       </div>
     </div>
   );

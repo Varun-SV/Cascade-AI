@@ -71,9 +71,9 @@ export function voiceFor<V extends Voice>(voices: readonly V[], lang: string): V
 }
 
 export interface AloudState {
-  /** The answer being read, by whatever name the page gave it. */
+  /** The answer being read, as it was given: an answer's id can still change once it is complete. */
   reading: string | null;
-  problem: { id: string; message: string } | null;
+  problem: { answer: string; message: string } | null;
 }
 
 export class ReadAloud {
@@ -94,20 +94,20 @@ export class ReadAloud {
   };
 
   /** Reads an answer from its start; another one being read gives way. */
-  async read(id: string, markdown: string): Promise<void> {
+  async read(answer: string): Promise<void> {
     const { synth } = this;
     if (!synth) return;
     this.stop();
     const turn = this.turn;
-    const text = speakable(markdown);
+    const text = speakable(answer);
     const pieces = sentences(text);
-    if (pieces.length === 0) { this.set({ reading: null, problem: { id, message: 'There is nothing to read aloud in this answer.' } }); return; }
-    this.set({ reading: id, problem: null });
+    if (pieces.length === 0) { this.set({ reading: null, problem: { answer, message: 'There is nothing to read aloud in this answer.' } }); return; }
+    this.set({ reading: answer, problem: null });
     const voices = await loadVoices(synth);
     if (turn !== this.turn) return;
     const main = languageOf(text, this.own());
     if (!voiceFor(voices, main)) {
-      this.set({ reading: null, problem: { id, message: `This device has no voice for ${languageName(main)}. You can add one in its system settings.` } });
+      this.set({ reading: null, problem: { answer, message: `This device has no voice for ${languageName(main)}. You can add one in its system settings.` } });
       return;
     }
     for (const piece of pieces) {
@@ -124,7 +124,7 @@ export class ReadAloud {
         synth.speak(u);
       });
       if (turn !== this.turn) return;
-      if (!ok) { this.set({ reading: null, problem: { id, message: 'The voice stopped working. Try again.' } }); return; }
+      if (!ok) { this.set({ reading: null, problem: { answer, message: 'The voice stopped working. Try again.' } }); return; }
     }
     this.set({ reading: null, problem: null });
   }
@@ -186,9 +186,14 @@ export function messageSent(dictated: boolean): void {
   const when = autoRead();
   awaited = when === 'always' || (when === 'dictated' && dictated);
 }
+/** Another chat is opened: what is read, or was to be, belongs to the one left. */
+export function chatLeft(): void {
+  awaited = false;
+  pageVoice().stop();
+}
 /** An answer the person watched arrive is complete: read it if that was wanted. */
-export function answerArrived(id: string, markdown: string): void {
+export function answerArrived(answer: string): void {
   if (!awaited) return;
   awaited = false;
-  void pageVoice().read(id, markdown);
+  void pageVoice().read(answer);
 }
