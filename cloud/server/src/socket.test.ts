@@ -246,6 +246,37 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     expect(notify).toHaveBeenCalledExactlyOnceWith(user.id, { title: chat!.title, body: 'Your answer is ready.', conversationId: chat!.id });
   });
 
+  it('gives a run whose tab is gone for good to the person\'s next one, but not to another tab of theirs', async () => {
+    await start(20_000, { abandonedAfterMs: 300 });
+    stub = await startStubOpenAIServer({ delayMs: 2_500 });
+    const user = store.upsertUser({ provider: 'dev', providerId: 'back', email: null, name: 'B', avatar: null });
+    const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`;
+    const open = async (tab: string) => {
+      const c = connect(cookie, tab);
+      const resumed = new Promise<{ active: number; active_runs: Array<{ runId: string }> }>((r) => c.on('run:resumed', r));
+      await connected(c);
+      return { c, resumed: await resumed };
+    };
+    const first = await open('tab-a');
+    first.c.emit('chat:run', { runId: 'r1', prompt: 'Hello there', fastAnswer: true, providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'k', model: 'stub-model' }] });
+    await until(() => stub!.bodies.length > 0, 5_000);
+    first.c.close();
+    // At once it may only be a lost connection: another tab gets nothing.
+    const early = await open('tab-b');
+    expect(early.resumed.active).toBe(0);
+    await new Promise((r) => setTimeout(r, 400));
+    // With that tab open, still nothing: tab A could come back for it.
+    const beside = await open('tab-c');
+    expect(beside.resumed.active).toBe(0);
+    early.c.close();
+    beside.c.close();
+    await new Promise((r) => setTimeout(r, 100));
+    const next = await open('tab-d');
+    expect(next.resumed.active_runs).toMatchObject([{ runId: 'r1' }]);
+    const done = new Promise<{ runId: string }>((r) => next.c.on('session:complete', r));
+    expect(await done).toMatchObject({ runId: 'r1' });
+  });
+
   it('does not tell of a quick answer, nor of a run the person stopped', async () => {
     const notify = vi.fn(async () => {});
     await start(5_000, { notifier: { notify }, worthTellingMs: 200 });

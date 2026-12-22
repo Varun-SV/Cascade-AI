@@ -6,7 +6,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import type { BrowserRelay } from './browser-relay.js';
 import type { WorkspaceRelay } from './workspace-relay.js';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -172,6 +172,13 @@ export interface CreateAppOptions {
   /** Runs scheduled tasks and sends notifications; the server's own, so there is one of each. */
   scheduleRunner?: ScheduleRunner;
   notifier?: Notifier;
+}
+
+const readIfThere = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+
+/** What a script-src policy calls the scripts written into a page itself. */
+export function inlineScriptHashes(html: string): string {
+  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]!).digest('base64')}'`).join(' ');
 }
 
 export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOptions = {}) {
@@ -1799,6 +1806,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   // is built first and this serves it directly — no separate static host.
   const webDistDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
   if (fs.existsSync(webDistDir)) {
+    // The page's own inline script (the theme, before the first paint), by its hash.
+    const inlineScripts = inlineScriptHashes(readIfThere(path.join(webDistDir, 'index.html')));
     app.use(express.static(webDistDir, {
       // Vite content-hashes every JS/CSS chunk's filename, so a hashed asset
       // can be cached forever — a new deploy simply ships new hashes, never
@@ -1831,7 +1840,13 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       }
       // A shared chat is for those who have its link: not for search engines, nor for the
       // sites its messages link to, which would otherwise be told where they were found.
-      if (req.path.startsWith('/s/')) res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' });
+      // And its words are a stranger's: whatever they might get past the page, no script of theirs runs.
+      if (req.path.startsWith('/s/')) {
+        res.set({
+          'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': `script-src 'self' ${inlineScripts}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        });
+      }
       res.sendFile(path.join(webDistDir, 'index.html'));
     });
   }

@@ -681,6 +681,7 @@ export interface SocketOptions {
   notifier?: Pick<Notifier, 'notify'>;
   /** Overridable for tests, which cannot wait for a long run. */
   worthTellingMs?: number;
+  abandonedAfterMs?: number;
 }
 
 export function attachSocket(
@@ -712,7 +713,16 @@ export function attachSocket(
    * is the only identity that survives the gap. Scoped to this server instance
    * so tests attaching several do not share state.
    */
-  const orphanedRuns = new Map<string, { runs: Set<LiveRun>; timer: NodeJS.Timeout }>();
+  const orphanedRuns = new Map<string, { runs: Set<LiveRun>; timer: NodeJS.Timeout; since: number }>();
+  /**
+   * The runs of a tab that is not coming back, for a new one of the same person: held for longer
+   * than a lost connection takes (they have notifications on), with none of their tabs open. Left
+   * where they are, they would go on out of reach and count against how many the person may run.
+   */
+  const abandonedBy = (userId: string): string[] => {
+    const others = [...owners.keys()].some((k) => k.startsWith(`${userId}\u0000`));
+    return others ? [] : [...orphanedRuns].filter(([k, v]) => k.startsWith(`${userId}\u0000`) && Date.now() - v.since >= (options.abandonedAfterMs ?? RECONNECT_GRACE_MS)).map(([k]) => k);
+  };
   // Keys are `${userId}\u0000${clientId}` — see resumeKey() for why the tab has
   // to be part of it.
 
@@ -922,6 +932,7 @@ export function attachSocket(
       }
     }
 
+    const abandoned = abandonedBy(userId); // asked before this connection is one of theirs
     if (key) {
       owners.set(key, {
         socket,
@@ -940,13 +951,15 @@ export function attachSocket(
     // saying it still wants the result. Adopting is the whole point, and
     // clearing the timer is only half of it: the runs move INTO this
     // connection's `activeRuns` and their transports are re-pointed here.
-    const held = key ? orphanedRuns.get(key) : undefined;
-    if (held && key) {
-      clearTimeout(held.timer);
-      orphanedRuns.delete(key);
-      for (const run of held.runs) {
-        if (run.done) continue;
-        adopt(run);
+    const held: LiveRun[] = [];
+    for (const from of new Set(key ? [key, ...abandoned] : [])) {
+      const parked = orphanedRuns.get(from);
+      if (!parked) continue;
+      clearTimeout(parked.timer);
+      orphanedRuns.delete(from);
+      for (const run of parked.runs) {
+        held.push(run);
+        if (!run.done) adopt(run);
       }
     }
 
@@ -979,7 +992,7 @@ export function attachSocket(
           // so a reconnecting page could not claim it, and indistinguishable
           // from another chat's run when a keyed `chat:stop` arrived.
           if (p.conversationId) run.conversationId = p.conversationId;
-          if (NEEDS_ANSWER.has(event)) tell('Cascade needs an answer from you to go on.');
+          if (NEEDS_ANSWER.has(event)) tell('Cascade needs an answer from you to go on.', true);
           if (!TERMINAL_EVENTS.has(event)) return;
           run.terminal = { conversationId: p.conversationId, error: p.error };
         }, () => run.runId),
@@ -988,8 +1001,8 @@ export function attachSocket(
       activeRuns.add(run);
       const began = Date.now();
       // The browser shows it only where Cascade is not on screen (notifications-worker.js).
-      const tell = (body: string) => {
-        if (Date.now() - began < (options.worthTellingMs ?? WORTH_TELLING_MS)) return;
+      const tell = (body: string, atOnce = false) => {
+        if (!atOnce && Date.now() - began < (options.worthTellingMs ?? WORTH_TELLING_MS)) return;
         const chat = run.conversationId ? store.getConversation(run.conversationId, userId) : null;
         void options.notifier?.notify(userId, { title: chat?.title ?? 'Cascade', body, conversationId: chat?.id });
       };
@@ -1187,7 +1200,7 @@ export function attachSocket(
       // Never hold the process open for a grace window: a shutting-down server
       // should exit, and the abort is pointless once it has.
       timer.unref?.();
-      orphanedRuns.set(parkKey, { runs, timer });
+      orphanedRuns.set(parkKey, { runs, timer, since: existing?.since ?? Date.now() });
     });
 
     // Ownership was settled synchronously above, before any handler could run,
@@ -1213,7 +1226,7 @@ export function attachSocket(
     // on its next reload.
       resumeAndReplay(socket, {
         active: activeRuns.size,
-        finished: [...(held?.runs ?? [])]
+        finished: held
           .filter((r) => r.done)
           .map((r) => ({ conversationId: r.terminal?.conversationId ?? r.conversationId, error: r.terminal?.error })),
         // The conversations of the runs still going. A reloaded first-turn page

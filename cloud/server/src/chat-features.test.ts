@@ -7,7 +7,8 @@ import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createApp } from './app.js';
+import { createHash } from 'node:crypto';
+import { createApp, inlineScriptHashes } from './app.js';
 import { CloudStore } from './db.js';
 import { SESSION_COOKIE_NAME, createSessionToken } from './auth/session.js';
 import type { CloudEnv } from './env.js';
@@ -203,6 +204,12 @@ describe('a shared chat', () => {
     expect(store.getMessages(conversationId).map((m) => m.content)).toEqual(['draw', 'Here: *[Picture: a cat]*']);
     expect(store.getConversation(conversationId, bob.id)).not.toBeNull();
   });
+});
+
+it('names a page\'s own inline scripts for its policy, and no other', () => {
+  const hash = (s: string) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`;
+  expect(inlineScriptHashes('<script>\n a()\n</script><script type="module" src="/x.js"></script><script>b()</script>')).toBe(`${hash('\n a()\n')} ${hash('b()')}`);
+  expect(inlineScriptHashes('')).toBe('');
 });
 
 describe('scheduled tasks', () => {
