@@ -6,7 +6,7 @@ import { canHydrate, canSerialize, type SettingsSection } from '../lib/form-stat
 import { X, Monitor, Sun, Moon, Sparkles, RefreshCw, List } from 'lucide-react';
 import { useAppDispatch, useAppSelector, type ThemePref } from '../store/index.js';
 import { setShowSettings } from '../store/index.js';
-import { MODEL_SIZE, isModelDownloaded, pageDictation } from '@cascade/speech';
+import { MODEL_SIZE, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
 import { setThemePreference } from '../theme/useTheme.js';
 import { RelaySettingsPanel } from './RelaySettingsPanel.js';
 import { WorkspaceSettingsPanel } from './WorkspaceSettingsPanel.js';
@@ -1363,16 +1363,20 @@ function McpConnectorsPanel() {
 
 /** The dictation model's space on this computer, and a way to have it back. */
 function SpeechModelRow() {
-  const [here, setHere] = useState(false);
-  useEffect(() => { void isModelDownloaded().then(setHere); }, []);
-  if (!here) return null;
+  const [here, setHere] = useState<'none' | 'part' | 'all'>('none');
+  useEffect(() => {
+    void Promise.all([isModelDownloaded(), hasModelFiles()]).then(([all, some]) => setHere(all ? 'all' : some ? 'part' : 'none'));
+  }, []);
+  if (here === 'none') return null;
   return (
     <div style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
       <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5, flex: 1 }}>
-        <b>Dictation.</b> The speech model takes {MODEL_SIZE} on this computer. Removing it turns dictation off until you download it again.
+        <b>Dictation.</b> {here === 'all'
+          ? `The speech model takes ${MODEL_SIZE} on this computer. Removing it turns dictation off until you download it again.`
+          : 'Part of the speech model is on this computer, from a download that did not finish. The next one goes on from there; or remove it to have the space back.'}
       </p>
       <button
-        onClick={() => { void pageDictation().forgetModel().then(() => setHere(false)); }}
+        onClick={() => { void pageDictation().forgetModel().then(() => setHere('none')); }}
         style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 12px', fontSize: 12, cursor: 'pointer' }}
       >
         Remove

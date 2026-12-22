@@ -79,6 +79,7 @@ export class LiveTranscript {
   private async run(): Promise<void> {
     while (!this.stopped) {
       const samples = await this.source.read(this.from);
+      if (this.stopped) return;
       const cut = pauseToCutAt(samples);
       const tooLong = samples.length > MAX_SEGMENT_SECONDS * SAMPLE_RATE;
       if (cut > 0 && (tooLong || this.from + cut > this.tried + SAME_PAUSE)) {
