@@ -59,6 +59,7 @@ cascade "Refactor the auth module to use JWT, add tests, and open a PR"
   - [Local models](#local-models-ollama-and-openai-compatible-endpoints)
   - [Web search](#web-search)
   - [Dictation](#dictation)
+  - [Projects, sharing, scheduled tasks and notifications](#projects-sharing-scheduled-tasks-and-notifications)
   - [Attachments](#attachments)
   - [File generation](#file-generation)
   - [Images](#images)
@@ -311,7 +312,18 @@ cascade doctor                  # Cascade finds Ollama at localhost:11434
 
 Press the microphone in the message box (web and desktop), or Ctrl+T in the terminal, and speak instead of typing: the words appear as you say them (a phrase at a time on a computer without WebGPU). Your voice is turned into text on your own device by Parakeet Ultra, on the GPU where there is one, and is never uploaded. The model (about 500 MB) is downloaded once, after asking. It understands English and 24 other European languages. A server you host needs `https://` or `localhost`, because browsers allow no microphone otherwise. On macOS and Linux the terminal records through SoX, `arecord`, `parecord` or ffmpeg, whichever is installed; Windows needs nothing.
 
+Answers can be read aloud too, on the web and the desktop, with the voices already on your device: with the button under each, or by themselves after a message you dictated.
+
 More: [Docs: dictation](https://cascadeai.in/docs/dictation)
+
+### Projects, sharing, scheduled tasks and notifications
+
+All in the web app, hosted or self-hosted:
+
+- **[Projects](https://cascadeai.in/docs/projects)** group chats, with instructions every run in them follows.
+- **[Share a chat](https://cascadeai.in/docs/sharing)** by a link anyone can read, as it was when you shared it, with or without a receipt of which models answered and for how much. End it at any time.
+- **[Scheduled tasks](https://cascadeai.in/docs/scheduled-tasks)** run every hour, day, weekday, week or month with your computer off, and keep their answers in one chat. They use model keys you choose to save on the server, and your connectors only where you allow it.
+- **[Notifications](https://cascadeai.in/docs/notifications)** when a longer run is done or needs you, also with the tab closed. Encrypted for your browser, and never with the answer in them.
 
 ### Attachments
 
@@ -595,6 +607,7 @@ cascade index [path]                 Build or refresh the code index
 cascade export                       Export a session (markdown or json)
 cascade identity list|create|set-default
 cascade mcp connect <url>|list|remove <name>
+cascade hooks [list|add <when> <command>|remove <number>]   Your own commands around tools and tasks
 cascade login | logout | whoami      Cascade Cloud account (shared with desktop and web)
 cascade sync push | pull             Encrypted settings sync, with a passphrase
 cascade sessions [show|branch|rm|rename|delete]   Manage cloud chats
@@ -703,7 +716,15 @@ The file is strict JSON (no comments in the real file). Full reference: [Docs: c
 
 ### Hooks
 
-The `hooks` config (`preToolUse`, `postToolUse`, `preTask`, `postTask`) is validated and `HooksRunner` is exported from the SDK, but as far as the code shows runs do **not** call it yet, so these scripts don't fire today. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Your own commands, run around tools and tasks in the CLI, the desktop app and the SDK:
+
+```bash
+cascade hooks add postToolUse "npm run lint --silent" --tools file_write,file_edit
+cascade hooks add preToolUse "./guard.sh" --tools 'shell,mcp__github__*'
+cascade hooks list
+```
+
+A `preToolUse` or `preTask` hook that fails (any exit code but 0, or taking longer than its time limit) stops the tool or the task, and what it printed is given as the reason. A `postToolUse` hook that fails has what it printed added to the tool's result, so the agent can put it right. What a `preTask` hook prints is given to the task as context. Each gets the details as JSON on its input and as `CASCADE_*` variables (`CASCADE_TOOL`, `CASCADE_PATH`, `CASCADE_INPUT`…), and runs in the project folder. Hooks run as you, **outside** the sandbox: keep a script they call out of reach of agents that may edit the project. They are kept with the project's settings, outside the project, and never taken from a cloned one. More: [Docs: hooks](https://cascadeai.in/docs/hooks).
 
 ---
 
@@ -771,7 +792,7 @@ docker compose up                    # → http://localhost:8787
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `AZURE_OPENAI_*`, `OPENAI_COMPATIBLE_*`, `OLLAMA_BASE_URL` | Operator keys for the OpenAI-compatible API on a single-account instance |
 | `RAZORPAY_*` | Optional billing; disabled until set |
 | `PRO_MAX_CONCURRENT_RUNS` | How many runs a Pro account may have going at once (default 3; a whole number from 1 to 20). Raise it as you watch the server's memory |
-| `APP_PROVIDER_KEYS_SECRET` | Lets users save provider keys for outside apps' `/v1` runs (Settings → Connected apps), encrypted with a key derived from this. At least 32 random characters, different from `SESSION_SECRET`. Changing it makes saved keys unreadable (users save again). Unset: off |
+| `APP_PROVIDER_KEYS_SECRET` | Lets users save provider keys for outside apps' `/v1` runs and for their scheduled tasks (Settings → Connected apps), encrypted with a key derived from this. At least 32 random characters, different from `SESSION_SECRET`. Changing it makes saved keys unreadable (users save again). Unset: off |
 | `COMPLIMENTARY_PRO` | Gives accounts Pro without a subscription: `github:<GitHub user id>`, `google:<Google account id>` or Cascade user ids, separated by commas. The billed plan is left alone, so removing an entry ends it at once |
 | `CASCADE_DEPLOYMENT_MODE` | `self-hosted` (default) or `hosted` |
 

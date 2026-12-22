@@ -156,7 +156,7 @@ export const CONFIGURATION: DocPage[] = [
         ['`telemetry.enabled`', '`false`', 'Anonymous usage stats.'],
         ['`theme`', '`"midnight"`', 'Terminal theme.'],
         ['`altScreen`', '`false`', 'Use the alternate screen buffer.'],
-        ['`hooks`', 'none', '`preToolUse`, `postToolUse`, `preTask`, `postTask`. Validated, but not run yet.'],
+        ['`hooks`', 'none', '`preToolUse`, `postToolUse`, `preTask`, `postTask`. Your own commands around tools and tasks: see [Hooks](/docs/hooks).'],
       ),
       warn('The dashboard binds to loopback by default. If you set `dashboard.host` to a network address, keep `dashboard.auth` on and set `CASCADE_DASHBOARD_PASSWORD`, because the dashboard can run tasks.'),
       h3('Unknown keys'),
@@ -248,6 +248,32 @@ build/
         ['`CASCADE_DASHBOARD_SECRET`', 'The secret that signs dashboard sessions. One is generated and saved if you set none.'],
       ),
       note('Commands that a run starts get a clean environment: provider keys and credential-file hints are removed from it by the [process jail](/docs/process-jail) and by the `git` tool.'),
+    ],
+  },
+  {
+    slug: 'hooks',
+    section: S,
+    title: 'Hooks',
+    summary: 'Run your own commands before and after tools and tasks.',
+    blocks: [
+      p('A hook is a command of yours that Cascade runs at a set moment, in the CLI, the desktop app and the SDK: lint a file after an agent changes it, stop a command you never want run, tell a script when a task is done.'),
+      code(`cascade hooks add postToolUse "npm run lint --silent" --tools file_write,file_edit
+cascade hooks add preToolUse "./guard.sh" --tools 'shell,mcp__github__*'
+cascade hooks add postTask "notify-send Cascade done"
+cascade hooks list
+cascade hooks remove 2`),
+      table(
+        ['When', 'If it fails'],
+        ['`preToolUse`, before a tool', 'The tool is not run, and the agent is told what the hook printed.'],
+        ['`postToolUse`, after a tool', 'What it printed is added to the tool\'s result, so the agent can put it right.'],
+        ['`preTask`, before a task', 'The task does not start. If it succeeds, what it prints is given to the task as context.'],
+        ['`postTask`, after a task', 'Nothing changes; it is noted in the log.'],
+      ),
+      p('Failing is any exit code but 0, or taking longer than the time limit (10 seconds unless you set another).'),
+      h2('What a hook gets'),
+      p('The details as JSON on its standard input, and the same as variables, cut to 8,192 characters: `CASCADE_EVENT`, `CASCADE_TOOL`, `CASCADE_INPUT`, `CASCADE_PATH` (the file a call names), `CASCADE_OUTPUT`, `CASCADE_ERROR`, `CASCADE_PROMPT`, `CASCADE_DURATION_MS` and `CASCADE_STATUS` (`completed`, `cancelled` or `failed`). `CASCADE_LOCAL_ONLY` is `1` when the subtask works under a [local-only rule](/docs/privacy-paths): a hook that sends things elsewhere should then not. It runs in the project folder.'),
+      warn('Hooks run as you, outside the sandbox agents\' commands run in. If agents may change the project, an agent could change a script in it that a hook calls: keep such scripts somewhere else.', 'Outside the sandbox'),
+      p('Hooks belong to one project and are kept with its settings, outside the project folder. One that came with a cloned project is never run.'),
     ],
   },
 ];

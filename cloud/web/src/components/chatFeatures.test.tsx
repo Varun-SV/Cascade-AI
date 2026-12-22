@@ -148,7 +148,8 @@ describe('the page of a shared chat', () => {
     cleanup();
     answers['GET /api/me'] = { user: { id: 'u' } };
     render(<SharedChat token="tok1234567" go={go} />);
-    await act(async () => { fireEvent.click((await screen.findAllByRole('button', { name: 'Continue this chat' }))[0]!); });
+    const [again] = await screen.findAllByRole('button', { name: 'Continue this chat' });
+    await act(async () => { fireEvent.click(again!); });
     expect(go).toHaveBeenLastCalledWith('/?chat=new%2F1');
   });
 });
