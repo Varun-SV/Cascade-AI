@@ -18,7 +18,7 @@ let downloaded = true;
 
 beforeEach(() => {
   downloaded = true;
-  page.dictation = new Dictation({ engine, record: async () => recording, isDownloaded: async () => downloaded }) satisfies DictationType;
+  page.dictation = new Dictation({ engine, record: async () => recording, isDownloaded: async () => downloaded, removeModel: async () => {} }) satisfies DictationType;
   render(
     <Composer
       skills={[]} skillId="general" onSkillChange={vi.fn()} hasProviders busy={false} onSend={onSend} onStop={vi.fn()}

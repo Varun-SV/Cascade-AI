@@ -1,23 +1,17 @@
 // Records the microphone through a program the computer has: Node itself cannot.
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { SAMPLE_RATE } from '../../core/speech/features.js';
-
-export interface MicRecording {
-  /** Ends it and gives back 16 kHz mono samples. */
-  stop(): Promise<Float32Array>;
-  discard(): void;
-  /** Settles if the program ends by itself (the microphone was unplugged, say). */
-  ended: Promise<void>;
-}
+import type { Recording, RecorderEvents } from '../../core/speech/dictation.js';
+import { SAMPLE_RATE, loudness } from '../../core/speech/features.js';
 
 export interface Recorder {
   cmd: string;
   args: string[];
-  /** Writes a WAV file on being told to stop, rather than samples as they come. */
+  /** Writes a WAV file on being told to stop, rather than samples as they come: no words until then. */
   toFile?: true;
 }
 
@@ -64,24 +58,37 @@ const INSTALL: Partial<Record<NodeJS.Platform, string>> = {
 /** How long a program must keep running before it counts as recording: most refuse at once. */
 const SETTLE_MS = 400;
 
-export async function recordMicrophone(platform = process.platform, candidates?: Recorder[]): Promise<MicRecording> {
+/** One that does not stop when asked must not keep the user waiting. */
+const STOP_MS = 2000;
+/** Every redraw is the whole screen, so the loudness is reported only this often. */
+const LEVEL_MS = 200;
+
+export async function recordMicrophone(events: RecorderEvents, candidates = (file: string) => recorders(process.platform, file)): Promise<Recording> {
   const file = path.join(os.tmpdir(), `cascade-dictation-${process.pid}-${Date.now()}.wav`);
   let problem = '';
-  for (const recorder of candidates ?? recorders(platform, file)) {
-    const started = await tryRecorder(recorder, file);
+  for (const recorder of candidates(file)) {
+    const started = await tryRecorder(recorder, file, events);
     if (typeof started !== 'string') return started;
     problem ||= started;
   }
   if (problem) throw new Error(`The microphone could not be used: ${problem}`);
-  throw new Error(`No program that can record the microphone was found. ${INSTALL[platform] ?? ''}`.trim());
+  throw new Error(`No program that can record the microphone was found. ${INSTALL[process.platform] ?? ''}`.trim());
 }
 
 /** The recording, or why this program could not: '' when it is not installed. */
-async function tryRecorder({ cmd, args, toFile }: Recorder, file: string): Promise<MicRecording | string> {
+async function tryRecorder({ cmd, args, toFile }: Recorder, file: string, { onLevel, onLost }: RecorderEvents): Promise<Recording | string> {
   const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  const chunks: Buffer[] = [];
+  let pcm: Buffer = Buffer.alloc(0);
   let complaint = '';
-  child.stdout.on('data', (d: Buffer) => { chunks.push(d); });
+  let stopping = false;
+  let heardAt = 0;
+  const chunks: Buffer[] = [];
+  child.stdout.on('data', (d: Buffer) => {
+    chunks.push(d);
+    if (stopping || Date.now() - heardAt < LEVEL_MS) return;
+    heardAt = Date.now();
+    onLevel(loudness(fromPcm16(d)));
+  });
   child.stderr.on('data', (d: Buffer) => { complaint = (complaint + d.toString()).slice(-2000); });
   child.stdin.on('error', () => {}); // it may be gone already
   const closed = new Promise<{ code: number | null; missing: boolean }>((resolve) => {
@@ -91,32 +98,36 @@ async function tryRecorder({ cmd, args, toFile }: Recorder, file: string): Promi
   const early = await Promise.race([closed, new Promise<null>((r) => { setTimeout(() => r(null), SETTLE_MS); })]);
   if (early) return early.missing ? '' : (complaint.trim().split('\n').at(-1) || `${cmd} stopped at once.`);
 
+  // Cascade closing must neither leave the microphone on nor a recording on the disk.
+  const onExit = () => { child.kill('SIGKILL'); if (toFile) rmSync(file, { force: true }); };
+  process.once('exit', onExit);
+  void closed.then(() => {
+    process.off('exit', onExit);
+    if (!stopping) onLost();
+  });
+
   return {
-    ended: closed.then(() => {}),
-    async stop() {
-      if (!toFile) {
-        end(child);
-        await closed;
-        return fromPcm16(Buffer.concat(chunks));
-      }
-      child.stdin.end('\n');
-      const { code } = await closed;
-      if (code !== 0) throw new Error(complaint.trim() || 'The recording could not be saved.');
-      try { return fromPcm16(wavData(await fs.readFile(file))); }
-      finally { await fs.rm(file, { force: true }); }
+    async read(from) {
+      if (chunks.length > 0) pcm = Buffer.concat([pcm, ...chunks.splice(0)]);
+      return fromPcm16(pcm.subarray(from * 2));
     },
-    discard() {
-      child.kill('SIGKILL');
-      if (toFile) void closed.then(() => fs.rm(file, { force: true })).catch(() => {});
+    async stop() {
+      if (stopping) return;
+      stopping = true;
+      if (toFile) child.stdin.end('\n');
+      else child.kill('SIGTERM');
+      const forced = setTimeout(() => child.kill('SIGKILL'), STOP_MS);
+      const { code } = await closed;
+      clearTimeout(forced);
+      if (!toFile) return;
+      try {
+        if (code !== 0) throw new Error(complaint.trim() || 'The recording could not be saved.');
+        pcm = wavData(await fs.readFile(file));
+      } finally {
+        await fs.rm(file, { force: true });
+      }
     },
   };
-}
-
-function end(child: ChildProcess): void {
-  child.kill('SIGTERM');
-  // One that does not listen must not keep the user waiting.
-  const forced = setTimeout(() => child.kill('SIGKILL'), 2000);
-  child.once('close', () => clearTimeout(forced));
 }
 
 export function fromPcm16(pcm: Buffer): Float32Array {

@@ -2,75 +2,64 @@
 //  Cascade AI — dictation in the terminal
 // ─────────────────────────────────────────────
 
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SPEECH_MODEL, SPEECH_MODEL_BYTES } from '../../core/speech/model.js';
-import type { SpeechAnswer } from './speech-worker.js';
+import { Dictation } from '../../core/speech/dictation.js';
+import { createSpeechEngine, type SpeechEngine, type SpeechWorker } from '../../core/speech/engine.js';
+import type { WorkerReply } from '../../core/speech/serve.js';
+import { downloadSpeechModel, isSpeechModelHere, removeSpeechModel } from './model-files.js';
+import { recordMicrophone } from './record.js';
 
-export { downloadSpeechModel, isSpeechModelHere, removeSpeechModel } from './model-files.js';
-export { recordMicrophone, type MicRecording } from './record.js';
+/** The speech process, seen as the worker the engine expects. */
+function forkSpeechWorker(): SpeechWorker {
+  const file = fileURLToPath(new URL('./speech-worker.js', import.meta.url));
+  if (!existsSync(file)) throw new Error('This copy of Cascade was built without dictation.');
+  const child = fork(file, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: [] });
+  const worker: SpeechWorker = {
+    onmessage: null,
+    onerror: null,
+    postMessage: (request) => { child.send(request, (e) => { if (e) worker.onerror?.(); }); },
+    terminate() {
+      worker.onerror = null;
+      child.kill();
+    },
+  };
+  child.on('message', (data) => worker.onmessage?.({ data: data as WorkerReply }));
+  child.on('error', () => worker.onerror?.());
+  child.on('exit', () => worker.onerror?.());
+  // It must not keep Cascade open once everything else is done.
+  child.unref();
+  child.channel?.unref();
+  return worker;
+}
 
-export const MODEL_SIZE = `${Math.round(SPEECH_MODEL_BYTES / 1_000_000)} MB`;
-export const ABOUT_MODEL =
-  `Your voice is turned into text on this computer and never uploaded. That takes a speech model, ${SPEECH_MODEL.name}, `
-  + `downloaded once from Hugging Face (${MODEL_SIZE}). It understands English and 24 other European languages.`;
-export const NOTHING_HEARD = 'Nothing was heard. Check that the right microphone is chosen and not muted.';
-/** A forgotten microphone does not record for ever. */
-export const MAX_RECORDING_MS = 10 * 60_000;
-/** The loaded model holds about a gigabyte: let go of it when nobody has spoken for a while. */
-const IDLE_MS = 5 * 60_000;
+function terminalEngine(): SpeechEngine {
+  const engine = createSpeechEngine(forkSpeechWorker);
+  let downloading: AbortController | null = null;
+  return {
+    ...engine,
+    async download(onProgress) {
+      const abort = downloading = new AbortController();
+      let shown = -1;
+      await downloadSpeechModel((share) => {
+        // Every redraw is the whole screen: only when there is something new to read.
+        const percent = Math.floor(share * 100);
+        if (percent !== shown) { shown = percent; onProgress(share); }
+      }, abort.signal);
+    },
+    stop() {
+      downloading?.abort();
+      downloading = null;
+      engine.stop();
+    },
+  };
+}
 
-const workerPath = () => fileURLToPath(new URL('./speech-worker.js', import.meta.url));
-
-export class SpeechProcess {
-  private child: ChildProcess | null = null;
-  private idle: NodeJS.Timeout | undefined;
-
-  constructor(private readonly start: () => ChildProcess = () => {
-    if (!existsSync(workerPath())) throw new Error('This copy of Cascade was built without dictation.');
-    return fork(workerPath(), [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: [] });
-  }) {}
-
-  /** Starts loading the model, so that it is ready when the user stops talking. */
-  warm(): void {
-    if (!this.child) this.running().send('load');
-  }
-
-  async transcribe(samples: Float32Array): Promise<string> {
-    clearTimeout(this.idle);
-    const child = this.running();
-    const answer = await new Promise<SpeechAnswer>((resolve) => {
-      const settle = (a: SpeechAnswer) => {
-        child.off('message', settle);
-        child.off('exit', died);
-        resolve(a);
-      };
-      const died = () => settle({ error: 'The speech model stopped working. This computer may be out of memory.' });
-      child.on('message', settle);
-      child.on('exit', died);
-      child.send(samples, (e) => { if (e) died(); });
-    });
-    this.idle = setTimeout(() => this.stop(), IDLE_MS);
-    this.idle.unref();
-    if ('error' in answer) throw new Error(answer.error);
-    return answer.text;
-  }
-
-  stop(): void {
-    clearTimeout(this.idle);
-    this.child?.kill();
-    this.child = null;
-  }
-
-  private running(): ChildProcess {
-    if (this.child) return this.child;
-    const child = this.start();
-    this.child = child;
-    child.once('exit', () => { if (this.child === child) this.child = null; });
-    // It must not keep Cascade open once everything else is done.
-    child.unref();
-    child.channel?.unref();
-    return child;
-  }
+let shared: Dictation | null = null;
+export function terminalDictation(): Dictation {
+  shared ??= new Dictation({
+    engine: terminalEngine(), record: recordMicrophone, isDownloaded: isSpeechModelHere, removeModel: removeSpeechModel,
+  });
+  return shared;
 }

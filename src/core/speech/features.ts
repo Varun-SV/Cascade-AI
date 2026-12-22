@@ -114,3 +114,11 @@ export function melFeatures(samples: Float32Array): MelFeatures {
   }
   return { data, frames };
 }
+
+/** Speech sits between about -60 and -15 dBFS; spread that over 0 to 1. */
+export function loudness(block: Float32Array): number {
+  let sum = 0;
+  for (const s of block) sum += s * s;
+  const db = 10 * Math.log10(sum / block.length + 1e-10);
+  return Math.min(1, Math.max(0, (db + 60) / 45));
+}

@@ -6,15 +6,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import * as ort from 'onnxruntime-web';
 import { SPEECH_MODEL } from '../../core/speech/model.js';
-import { transcribe, type SpeechRuntime } from '../../core/speech/recognizer.js';
+import type { SpeechRuntime } from '../../core/speech/recognizer.js';
+import { serveSpeech, type WorkerRequest } from '../../core/speech/serve.js';
 import { parseVocab } from '../../core/speech/vocab.js';
 import { speechFilePath } from './model-files.js';
 
-export type SpeechAnswer = { text: string } | { error: string };
-
-let runtime: Promise<SpeechRuntime> | null = null;
-
-async function load(): Promise<SpeechRuntime> {
+async function create(): Promise<SpeechRuntime> {
   ort.env.logLevel = 'error';
   ort.env.wasm.wasmPaths = {
     mjs: new URL('./ort/ort-wasm-simd-threaded.mjs', import.meta.url).href,
@@ -32,14 +29,11 @@ async function load(): Promise<SpeechRuntime> {
   };
 }
 
-// The first message only says to get ready; each later one is a recording.
-process.on('message', (samples: Float32Array | 'load') => {
-  runtime ??= load();
-  if (samples === 'load') { runtime.catch(() => {}); return; }
-  void runtime
-    .then((r) => transcribe(r, samples))
-    .then((text): SpeechAnswer => ({ text }), (e: unknown): SpeechAnswer => ({ error: e instanceof Error ? e.message : String(e) }))
-    .then((answer) => process.send?.(answer));
+const handle = serveSpeech({
+  create,
+  download: async () => { throw new Error('Cascade downloads the model itself, through its own proxy settings.'); },
+  reply: (message) => { process.send?.(message); },
 });
+process.on('message', (request: WorkerRequest) => handle(request));
 // Cascade closed: nobody is left to answer.
 process.on('disconnect', () => process.exit(0));

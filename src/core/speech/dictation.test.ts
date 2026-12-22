@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dictation, MAX_RECORDING_MS, NOTHING_HEARD } from './dictation.js';
+import { Dictation, MAX_RECORDING_MS, NOTHING_HEARD, type RecorderEvents } from './dictation.js';
 import type { SpeechEngine } from './engine.js';
-import type { RecorderEvents } from './recorder.js';
 
 function setup(options: { downloaded?: boolean; text?: string } = {}) {
   const engine = {
@@ -14,7 +13,7 @@ function setup(options: { downloaded?: boolean; text?: string } = {}) {
   const recording = { read: vi.fn(async (from: number) => samples.slice(from)), stop: vi.fn(async () => {}) };
   let events!: RecorderEvents;
   const record = vi.fn(async (e: RecorderEvents) => { events = e; return recording; });
-  const dictation = new Dictation({ engine, record, isDownloaded: async () => options.downloaded ?? true });
+  const dictation = new Dictation({ engine, record, isDownloaded: async () => options.downloaded ?? true, removeModel: async () => {} });
   const target = { begin: vi.fn(), words: vi.fn<(text: string) => void>(), end: vi.fn<(keep: boolean) => void>() };
   const detach = dictation.attach(target);
   return { dictation, engine, recording, record, target, detach, heard: (n: Float32Array) => { samples = n; }, events: () => events, stage: () => dictation.state().stage };

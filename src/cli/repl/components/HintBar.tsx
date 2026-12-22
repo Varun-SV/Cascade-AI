@@ -18,7 +18,7 @@ interface HintBarProps {
 function HintBarInternal({ theme, isExecuting, picked = false, comms = false }: HintBarProps): React.ReactElement | null {
   const hint = isExecuting
     ? `↑↓ pick a node${picked ? ' · ↵ follow the busiest' : ''} · Tab ${comms ? 'hide' : 'show'} comms · Esc stop · type to queue the next ask`
-    : '/ commands · /settings · /undo · ↑↓ history · Ctrl+C exit';
+    : '/ commands · /settings · /undo · Ctrl+T dictate · ↑↓ history · Ctrl+C exit';
   return (
     <Box paddingLeft={1}>
       <Text color={theme.colors.muted} wrap="truncate-end">{hint}</Text>

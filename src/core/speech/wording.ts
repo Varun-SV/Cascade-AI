@@ -1,7 +1,7 @@
-// What dictation says, shared so the web and desktop apps say the same.
+// What dictation says, shared so that every app says the same.
 
 import { MAX_RECORDING_MS } from './dictation.js';
-import { SPEECH_MODEL, SPEECH_MODEL_BYTES } from '../model.js';
+import { SPEECH_MODEL, SPEECH_MODEL_BYTES } from './model.js';
 
 export const MODEL_SIZE = `${Math.round(SPEECH_MODEL_BYTES / 1_000_000)} MB`;
 export const DOWNLOAD_QUESTION =
