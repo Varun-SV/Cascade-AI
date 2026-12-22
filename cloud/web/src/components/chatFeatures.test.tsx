@@ -12,6 +12,7 @@ import { takeOAuthReturn } from '../lib/oauthReturn.js';
 let answers: Record<string, unknown>;
 const asked: Array<{ method: string; path: string; body: unknown }> = [];
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   asked.length = 0;
   answers = {};
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -66,6 +67,7 @@ describe('scheduled tasks', () => {
     answers['GET /api/schedules'] = { schedules: [], keys: 'saved', limit: 20 };
     answers['POST /api/schedules'] = { schedule: task };
     open();
+    await screen.findByText('New task');
     await click('New task');
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Round-up' } });
     fireEvent.change(screen.getByLabelText('What should Cascade do?'), { target: { value: 'Find what is new' } });
