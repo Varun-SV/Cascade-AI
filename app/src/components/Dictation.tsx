@@ -91,7 +91,8 @@ export function DictationStatus() {
   return (
     <Strip onCancel={cancel} cancelLabel={downloading ? 'Cancel download' : 'Discard recording'}>
       <span role="status">{downloading ? 'Downloading the speech model' : 'Writing down what you said'}</span>
-      <span style={mono}>{percent(state.share)}</span>
+      {/* A short recording is one piece: 0% would stand there until it is done. */}
+      {(downloading || state.share > 0) && <span style={mono}>{percent(state.share)}</span>}
       <Bar share={state.share} />
     </Strip>
   );
