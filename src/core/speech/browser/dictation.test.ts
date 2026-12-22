@@ -117,6 +117,20 @@ describe('Dictation', () => {
     expect(t.stage()).toBe('idle');
   });
 
+  it('does not start reading once it was dropped while the microphone was being turned off', async () => {
+    const t = setup();
+    t.heard(new Float32Array(0));
+    await t.dictation.start();
+    let off!: () => void;
+    t.recording.stop.mockImplementationOnce(() => new Promise((r) => { off = r; }));
+    t.heard(new Float32Array(32_000).fill(0.3));
+    const finishing = t.dictation.finish();
+    t.dictation.cancel();
+    off();
+    await finishing;
+    expect(t.engine.transcribe).not.toHaveBeenCalled();
+  });
+
   it('drops text that arrives after a cancel', async () => {
     const t = setup();
     let answer!: (text: string) => void;
