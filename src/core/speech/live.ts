@@ -40,6 +40,7 @@ export class LiveTranscript {
   /** The last pause the piece was read up to. */
   private tried = 0;
   private fast = true;
+  private reading = false;
   private stopped = false;
   private wake: () => void = () => {};
   private loop: Promise<void> | null = null;
@@ -48,6 +49,11 @@ export class LiveTranscript {
 
   get text(): string {
     return [...this.closed, this.open].filter(Boolean).join(' ');
+  }
+
+  /** A reading is going on that will take a while yet: it cannot be interrupted, only ended with the model. */
+  get busy(): boolean {
+    return this.reading && !this.fast;
   }
 
   /** Settles when it is stopped, or fails when a piece could not be read. */
@@ -105,7 +111,8 @@ export class LiveTranscript {
 
   private async read(samples: Float32Array): Promise<string> {
     const began = this.now();
-    const text = await this.source.transcribe(samples, false);
+    this.reading = true;
+    const text = await this.source.transcribe(samples, false).finally(() => { this.reading = false; });
     // Very short pieces say more about the fixed costs than about the speed.
     const seconds = Math.max(2, samples.length / SAMPLE_RATE);
     this.fast = (this.now() - began) / 1000 < seconds * FAST_ENOUGH;

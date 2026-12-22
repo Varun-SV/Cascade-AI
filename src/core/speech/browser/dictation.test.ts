@@ -103,6 +103,27 @@ describe('Dictation', () => {
     expect(t.stage()).toBe('idle');
   });
 
+  it('stops a slow reading when the recording is dropped, but not the model for nothing', async () => {
+    const t = setup();
+    t.engine.transcribe.mockImplementation(async () => { await new Promise((r) => { setTimeout(r, 5000); }); return 'One.'; });
+    // Six seconds of speech and one of quiet, twice: a piece is read at each pause.
+    const spoken = Float32Array.from({ length: 14 * 16_000 }, (_, i) => (i % (7 * 16_000) < 6 * 16_000 ? 0.3 : 0));
+    t.heard(spoken.subarray(0, 7 * 16_000));
+    await t.dictation.start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.target.words).toHaveBeenLastCalledWith('One.');
+    t.dictation.cancel(); // nothing is being read
+    expect(t.engine.stop).not.toHaveBeenCalled();
+
+    await t.dictation.start();
+    await vi.advanceTimersByTimeAsync(4000);
+    t.heard(spoken);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(t.engine.transcribe).toHaveBeenCalledTimes(3); // the second piece is being read
+    t.dictation.cancel();
+    expect(t.engine.stop).toHaveBeenCalledTimes(1);
+  });
+
   it('turns the microphone off when cancelled while permission was still being asked for', async () => {
     const t = setup();
     let allow!: () => void;

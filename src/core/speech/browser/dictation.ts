@@ -176,10 +176,12 @@ export class Dictation {
     const { stage } = this.current;
     if (stage === 'idle') return;
     this.turn++;
+    const busy = this.live?.busy;
     this.release();
     this.target?.end(false);
-    // Reading a long rest would keep the processor busy for words nobody wants.
-    if (stage === 'downloading' || stage === 'transcribing') this.engine.stop();
+    // A slow reading would keep the processor busy for words nobody wants, and the next
+    // dictation waiting. A quick one is not worth loading the model again.
+    if (stage === 'downloading' || stage === 'transcribing' || busy) this.engine.stop();
     this.set({ stage: 'idle' });
   }
 
