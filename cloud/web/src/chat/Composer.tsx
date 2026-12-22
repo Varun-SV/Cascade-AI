@@ -204,6 +204,7 @@ export default function Composer({
 
   useEffect(() => {
     if (!draftRequest) return;
+    pageDictation().leave(); // or its next words would be written over this
     setInput(draftRequest.text);
     textRef.current?.focus();
   }, [draftRequest]);
