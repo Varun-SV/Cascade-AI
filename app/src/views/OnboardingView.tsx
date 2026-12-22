@@ -172,7 +172,9 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
     setVerifyError('');
     try {
       if (window.cascade?.setConfig) {
-        const r = await window.cascade.setConfig({ provider: selectedProvider.id, apiKey, workspace: workspace || '', baseUrl: baseUrl || undefined, endpointOffered });
+        const r = await window.cascade.setConfig({ provider: selectedProvider.id, apiKey, workspace: '', baseUrl: baseUrl || undefined, endpointOffered });
+        // The folder is its own step, after this one: sent from here, a wrong one could not be put right.
+        //
         // A refusal is not a verification failure to shrug off: nothing was
         // stored, and advancing here presented a key that had been declined as
         // though it were saved. The explanation names what to do about it, so

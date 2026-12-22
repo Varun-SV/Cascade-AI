@@ -148,6 +148,13 @@ async function syncChromiumProxy(): Promise<void> {
 }
 
 async function startBackend(): Promise<void> {
+  if (dashboardServer) {
+    // One at a time: the last one's schedules and connections end with it. Its port closes only
+    // once every idle connection has gone, which the next one, on a port of its own, need not await.
+    const last = dashboardServer;
+    dashboardServer = null;
+    await Promise.race([last.stop().catch(() => {}), new Promise((r) => setTimeout(r, 500))]);
+  }
   backendPort = await findFreePort();
   // Generate a random session token for auto-login
   authToken = require('node:crypto').randomBytes(24).toString('hex');
@@ -618,9 +625,10 @@ function registerIPC(): void {
       const chosen = cfg.workspace?.trim();
       const problem = chosen ? folderProblem(chosen) : null;
       if (problem) return { ok: false, onboardingDone: false, field: 'workspace', error: problem };
-      // The settings did not load at start. With another folder chosen, or whatever was wrong put
-      // right since, they may now: whichever provider was picked, nothing works without them.
-      if (!cascadeConfig || !configManager) {
+      // Settings belong to a folder. Another one was chosen: start over in it, with its own, before
+      // anything is written, or this folder's would be saved over them. The same when none loaded
+      // at start: in another folder, or with whatever was wrong put right since, they may now.
+      if (!cascadeConfig || !configManager || (chosen && chosen !== workspaceInUse)) {
         if (chosen) saveDesktopMeta({ workspace: chosen });
         await startBackend();
         if (!cascadeConfig || !configManager) {
@@ -717,12 +725,6 @@ function registerIPC(): void {
         ...(chosen ? { workspace: chosen } : {}),
         onboarding_done: onboardingDone,
       });
-      // From now on, not only from the next start: the backend came up in another folder.
-      if (chosen && chosen !== workspaceInUse) {
-        workspaceInUse = chosen;
-        dashboardServer?.setWorkspacePath(chosen);
-      }
-      if (chosen) workspaceNotice = null;
       // RETURNED, not just persisted. The renderer holds onboarding state in
       // its own Redux store and was closing the wizard regardless — so this
       // guard previously took effect only after an app restart, and the
