@@ -139,6 +139,32 @@ describe('Dictation', () => {
     expect(t.stage()).toBe('idle');
   });
 
+  it.each(['while listening', 'while starting'])('drops a recording quietly even when its recorder fails to stop: %s', async (when) => {
+    const t = setup();
+    // Not a mock: those handle the rejection themselves.
+    let stops = 0;
+    const failing = { ...t.recording, stop: async () => { stops++; throw new Error('the recording could not be saved'); } };
+    let opened = () => {};
+    t.record.mockImplementation(() => new Promise((r) => { opened = () => r(failing as unknown as typeof t.recording); }));
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const starting = t.dictation.start();
+      await vi.advanceTimersByTimeAsync(0);
+      if (when === 'while listening') { opened(); await vi.advanceTimersByTimeAsync(0); expect(t.stage()).toBe('recording'); }
+      t.dictation.cancel();
+      opened();
+      await starting;
+      vi.useRealTimers();
+      await new Promise((r) => { setTimeout(r, 20); });
+      expect(stops).toBe(1);
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(t.stage()).toBe('idle');
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
   it('turns the microphone off when cancelled while permission was still being asked for', async () => {
     const t = setup();
     let allow!: () => void;

@@ -43,10 +43,8 @@ describe('a recorder that writes a file', () => {
 
   it('is asked to stop on its input, then read, and its file is deleted', async () => {
     const wav = Buffer.concat([Buffer.from('RIFF....WAVE'), Buffer.from('LIST\x02\0\0\0ab'), Buffer.from('data\x04\0\0\0'), Buffer.from([0, 64, 0, 192])]);
-    const recording = await recordMicrophone(events(), (file) => [program(
-      `process.stdin.once('data', () => { require('fs').writeFileSync(${JSON.stringify(file)}, Buffer.from('${wav.toString('base64')}', 'base64')); process.exit(0); })`,
-      { toFile: true },
-    )]);
+    const save = "process.stdin.once('data', () => { require('fs').writeFileSync(process.argv[1], Buffer.from(process.argv[2], 'base64')); process.exit(0); })";
+    const recording = await recordMicrophone(events(), (file) => [program('', { args: ['-e', save, file, wav.toString('base64')], toFile: true })]);
     expect(await recording.read(0)).toHaveLength(0);
     await recording.stop();
     expect(Array.from(await recording.read(0))).toEqual([0.5, -0.5]);
