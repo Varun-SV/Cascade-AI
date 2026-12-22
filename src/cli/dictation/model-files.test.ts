@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SPEECH_MODEL, type SpeechModelFile } from '../../core/speech/model.js';
+import { ownerToken } from '../../utils/file-lock.js';
 import { downloadSpeechModel, isSpeechModelHere, removeSpeechModel, speechFilePath, speechModelDir } from './model-files.js';
 
 const files = Object.values(SPEECH_MODEL.files) as SpeechModelFile[];
@@ -49,6 +50,22 @@ it('carries on from what an interrupted download left', async () => {
   await downloadSpeechModel(() => {});
   expect(ranges[0]).toBe('bytes=5-');
   expect(await isSpeechModelHere()).toBe(true);
+});
+
+it('leaves a download another Cascade is making alone, and takes over from one that ended', async () => {
+  const lock = path.join(path.dirname(speechModelDir()), 'download.lock');
+  await mkdir(speechModelDir(), { recursive: true });
+  const part = `${speechFilePath(files[0]!)}.part`;
+  await writeFile(part, content(files[0]!).subarray(0, 5));
+  await writeFile(lock, ownerToken(process.ppid)); // someone else, and running
+  await expect(downloadSpeechModel(() => {})).rejects.toThrow('Another Cascade');
+  await expect(removeSpeechModel()).rejects.toThrow('Another Cascade');
+  expect(ranges).toEqual([]);
+  expect(await readFile(part)).toHaveLength(5);
+  await writeFile(lock, ownerToken(2 ** 22 + 1)); // no such process
+  await downloadSpeechModel(() => {});
+  expect(await isSpeechModelHere()).toBe(true);
+  expect(await readdir(path.dirname(speechModelDir()))).toEqual([path.basename(speechModelDir())]);
 });
 
 it('does not keep a file that is not the one it asked for', async () => {
