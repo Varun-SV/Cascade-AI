@@ -1,6 +1,15 @@
-// The page's side of the speech worker.
+// The app's side of the speech worker, which keeps the model off the thread that draws.
 
-import type { WorkerReply, WorkerRequest } from './worker.js';
+import type { WorkerReply, WorkerRequest } from './serve.js';
+
+/** A web worker, or a process standing in for one. */
+export interface SpeechWorker {
+  postMessage(request: WorkerRequest): void;
+  terminate(): void;
+  onmessage: ((event: { data: WorkerReply }) => void) | null;
+  /** It died. */
+  onerror: (() => void) | null;
+}
 
 /** What dictation needs of the model; the tests stand in for it. */
 export interface SpeechEngine {
@@ -17,8 +26,8 @@ const IDLE_MS = 5 * 60_000;
 type Request = WorkerRequest extends infer R ? R extends { id: number } ? Omit<R, 'id'> : never : never;
 interface Waiting { resolve: (text?: string) => void; reject: (e: Error) => void; onProgress?: (share: number) => void }
 
-export function createSpeechEngine(spawn = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })): SpeechEngine {
-  let worker: Worker | null = null;
+export function createSpeechEngine(spawn: () => SpeechWorker): SpeechEngine {
+  let worker: SpeechWorker | null = null;
   let nextId = 1;
   let idle: ReturnType<typeof setTimeout> | undefined;
   const waiting = new Map<number, Waiting>();
@@ -36,12 +45,16 @@ export function createSpeechEngine(spawn = () => new Worker(new URL('./worker.ts
     clearTimeout(idle);
     if (!worker) {
       worker = spawn();
-      worker.onmessage = ({ data }: MessageEvent<WorkerReply>) => {
+      worker.onmessage = ({ data }) => {
         const w = waiting.get(data.id);
         if (!w) return;
         if (data.type === 'progress') { w.onProgress?.(data.share); return; }
         waiting.delete(data.id);
-        if (waiting.size === 0) idle = setTimeout(() => stop(), IDLE_MS);
+        if (waiting.size === 0) {
+          idle = setTimeout(() => stop(), IDLE_MS);
+          // In the terminal, it must not keep Cascade open.
+          (idle as { unref?: () => void }).unref?.();
+        }
         if (data.type === 'done') w.resolve(data.text);
         else w.reject(new Error(data.message));
       };

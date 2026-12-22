@@ -3,25 +3,10 @@
 
 import * as ort from 'onnxruntime-web/webgpu';
 import { SPEECH_MODEL } from '../model.js';
-import { transcribe, type SpeechRuntime } from '../recognizer.js';
+import type { SpeechRuntime } from '../recognizer.js';
+import { serveSpeech, type WorkerRequest } from '../serve.js';
 import { parseVocab } from '../vocab.js';
 import { downloadModel, readModelFile } from './store.js';
-
-export type WorkerRequest =
-  | { id: number; type: 'download' }
-  | { id: number; type: 'load' }
-  | { id: number; type: 'transcribe'; samples: Float32Array };
-export type WorkerReply =
-  | { id: number; type: 'progress'; share: number }
-  | { id: number; type: 'done'; text?: string }
-  | { id: number; type: 'failed'; message: string };
-
-let runtime: Promise<SpeechRuntime> | null = null;
-
-function load(): Promise<SpeechRuntime> {
-  runtime ??= create().catch((e: unknown) => { runtime = null; throw e; });
-  return runtime;
-}
 
 async function create(): Promise<SpeechRuntime> {
   ort.env.logLevel = 'error';
@@ -44,28 +29,5 @@ async function create(): Promise<SpeechRuntime> {
   };
 }
 
-const reply = (message: WorkerReply) => self.postMessage(message);
-
-// One at a time: a session cannot run twice at once, and a dictation that was cancelled may
-// still be read when the next one starts.
-let queue = Promise.resolve();
-self.onmessage = ({ data }: MessageEvent<WorkerRequest>) => { queue = queue.then(() => handle(data)); };
-
-async function handle(request: WorkerRequest): Promise<void> {
-  const { id } = request;
-  const progress = (share: number) => reply({ id, type: 'progress', share });
-  try {
-    if (request.type === 'download') {
-      await downloadModel(progress);
-      reply({ id, type: 'done' });
-    } else if (request.type === 'load') {
-      await load();
-      reply({ id, type: 'done' });
-    } else {
-      const text = await transcribe(await load(), request.samples, { onProgress: (_text, share) => progress(share) });
-      reply({ id, type: 'done', text });
-    }
-  } catch (e) {
-    reply({ id, type: 'failed', message: e instanceof Error ? e.message : String(e) });
-  }
-}
+const handle = serveSpeech({ create, download: downloadModel, reply: (message) => self.postMessage(message) });
+self.onmessage = ({ data }: MessageEvent<WorkerRequest>) => handle(data);

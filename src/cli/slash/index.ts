@@ -56,6 +56,8 @@ export interface SlashCommandContext {
   onMcpList: () => string | Promise<string>;
   /** Copies the last (or nth-last) assistant response to the clipboard. */
   onCopy: (args: string[]) => string | Promise<string>;
+  /** Speak the next message instead of typing it: /dictate [remove]. */
+  onDictate: (args: string[]) => Promise<string> | string;
   /** Toggles the agent-to-agent comms feed. */
   onComms: () => string;
   /** Explains the routing & delegation decisions of the last run. */
@@ -398,6 +400,13 @@ export class SlashCommandRegistry {
       command: '/identity',
       description: 'Switch active identity',
       handler: async (args, ctx) => ({ output: await ctx.onIdentity(args), handled: true }),
+    });
+
+    this.register({
+      command: '/dictate',
+      description: 'Speak instead of typing (Ctrl+T)  /dictate [remove]',
+      args: ['remove'],
+      handler: async (args, ctx) => ({ output: await ctx.onDictate(args), handled: true }),
     });
 
     this.register({

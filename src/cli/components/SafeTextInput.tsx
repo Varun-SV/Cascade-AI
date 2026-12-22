@@ -88,10 +88,15 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
   const onSubmitRef = useRef(onSubmit);
   onSubmitRef.current = onSubmit;
 
-  // Keep cursor within bounds when value shrinks externally.
+  // Text put there from outside (history, dictation, a restored prompt) leaves the cursor at
+  // its end, ready to go on typing; what was typed here has moved it already.
+  const typedRef = useRef<string[]>([]);
   useEffect(() => {
-    if (cursorOffset > value.length) setCursorOffset(value.length);
-  }, [value, cursorOffset]);
+    // Quick typing can be drawn a letter or two behind, so an earlier one of these is typed too.
+    const at = typedRef.current.lastIndexOf(value);
+    typedRef.current = at < 0 ? [] : typedRef.current.slice(at);
+    if (at < 0 || cursorRef.current > value.length) setCursorOffset(value.length);
+  }, [value]);
 
   // Insert text at the current cursor position.
   const insertAtCursor = useCallback((text: string) => {
@@ -102,6 +107,7 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
     const nextCursor = c + text.length;
     cursorRef.current = nextCursor;
     setCursorOffset(nextCursor);
+    typedRef.current.push(next);
     onChangeRef.current(next);
   }, []);
 
@@ -190,6 +196,7 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
         if (c < v.length) {
           const next = v.slice(0, c) + v.slice(c + 1);
           valueRef.current = next;
+          typedRef.current.push(next);
           onChangeRef.current(next);
           // Cursor stays where it is for forward-delete.
         }
@@ -249,6 +256,7 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
       const nextCursor = c - 1;
       cursorRef.current = nextCursor;
       setCursorOffset(nextCursor);
+      typedRef.current.push(next);
       onChangeRef.current(next);
       return;
     }
