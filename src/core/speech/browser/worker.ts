@@ -46,7 +46,12 @@ async function create(): Promise<SpeechRuntime> {
 
 const reply = (message: WorkerReply) => self.postMessage(message);
 
-self.onmessage = async ({ data: request }: MessageEvent<WorkerRequest>) => {
+// One at a time: a session cannot run twice at once, and a dictation that was cancelled may
+// still be read when the next one starts.
+let queue = Promise.resolve();
+self.onmessage = ({ data }: MessageEvent<WorkerRequest>) => { queue = queue.then(() => handle(data)); };
+
+async function handle(request: WorkerRequest): Promise<void> {
   const { id } = request;
   const progress = (share: number) => reply({ id, type: 'progress', share });
   try {
@@ -63,4 +68,4 @@ self.onmessage = async ({ data: request }: MessageEvent<WorkerRequest>) => {
   } catch (e) {
     reply({ id, type: 'failed', message: e instanceof Error ? e.message : String(e) });
   }
-};
+}

@@ -29,6 +29,11 @@ export function isSilent(samples: Float32Array): boolean {
   return levels(samples).every((l) => l < SILENCE_RMS);
 }
 
+/** How many seconds of it are not silence. */
+export function audibleSeconds(samples: Float32Array): number {
+  return (levels(samples).filter((l) => l >= SILENCE_RMS).length * WINDOW) / SAMPLE_RATE;
+}
+
 /** Cuts samples into pieces of at most MAX_SEGMENT_SECONDS, at the quietest pause near each end. */
 export function splitAtPauses(samples: Float32Array, maxSeconds = MAX_SEGMENT_SECONDS): Float32Array[] {
   const max = Math.floor((maxSeconds * SAMPLE_RATE) / WINDOW);
@@ -50,4 +55,32 @@ export function splitAtPauses(samples: Float32Array, maxSeconds = MAX_SEGMENT_SE
   }
   pieces.push(samples.subarray(from * WINDOW));
   return pieces;
+}
+
+/** A piece shorter than this is left open at a pause: the model does better with some context. */
+const MIN_CLOSED_SECONDS = 5;
+/** A piece is closed at a pause at least this long: a breath between words is shorter. */
+const CLOSING_PAUSE_WINDOWS = 25; // 500 ms
+/** This much quieter than the speech around it is a pause, whatever the room's own noise. */
+const PAUSE_SHARE = 0.15;
+
+/**
+ * Where the piece now being spoken could be closed: just inside its last real pause, or 0
+ * when there is none yet. The place does not move while that pause goes on. A piece over the
+ * limit always has one: failing a pause, the quietest place there is.
+ */
+export function pauseToCutAt(samples: Float32Array): number {
+  const min = Math.floor((MIN_CLOSED_SECONDS * SAMPLE_RATE) / WINDOW);
+  const loud = levels(samples);
+  if (loud.length < min) return 0;
+  const speech = Float32Array.from(loud).sort()[Math.floor(loud.length * 0.9)]!;
+  const quiet = Math.max(SILENCE_RMS, speech * PAUSE_SHARE);
+  const inside = Math.floor(CLOSING_PAUSE_WINDOWS / 2);
+  for (let end = loud.length; end >= min;) {
+    let start = end;
+    while (start > 0 && loud[start - 1]! < quiet) start--;
+    if (end - start >= CLOSING_PAUSE_WINDOWS) return Math.max(start + inside, min - inside) * WINDOW;
+    end = Math.min(start, end - 1);
+  }
+  return samples.length > MAX_SEGMENT_SECONDS * SAMPLE_RATE ? splitAtPauses(samples)[0]!.length : 0;
 }

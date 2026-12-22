@@ -309,7 +309,7 @@ cascade doctor                  # Cascade finds Ollama at localhost:11434
 
 ### Dictation
 
-Press the microphone in the message box (web and desktop) and speak instead of typing. Your voice is turned into text on your own device by Parakeet Ultra, on the GPU where there is one, and is never uploaded. The model (about 500 MB) is downloaded once, after asking. It understands English and 24 other European languages. A server you host needs `https://` or `localhost`, because browsers allow no microphone otherwise.
+Press the microphone in the message box (web and desktop) and speak instead of typing: the words appear as you say them (a phrase at a time on a computer without WebGPU). Your voice is turned into text on your own device by Parakeet Ultra, on the GPU where there is one, and is never uploaded. The model (about 500 MB) is downloaded once, after asking. It understands English and 24 other European languages. A server you host needs `https://` or `localhost`, because browsers allow no microphone otherwise.
 
 More: [Docs: dictation](https://cascadeai.in/docs/dictation)
 

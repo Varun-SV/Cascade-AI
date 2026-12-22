@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_RATE } from './features.js';
-import { isSilent, splitAtPauses } from './segments.js';
+import { isSilent, pauseToCutAt, splitAtPauses } from './segments.js';
 
 /** A tone, quiet (but not silent) in the given stretches of seconds. */
 function speech(seconds: number, pauses: Array<[number, number]>): Float32Array {
@@ -29,6 +29,32 @@ describe('splitAtPauses', () => {
 
   it('keeps every piece within the limit when nobody pauses', () => {
     for (const piece of splitAtPauses(speech(100, []))) expect(piece.length).toBeLessThanOrEqual(30 * SAMPLE_RATE);
+  });
+});
+
+describe('pauseToCutAt', () => {
+  it('leaves a piece open while someone is speaking, and when it is short', () => {
+    expect(pauseToCutAt(speech(12, []))).toBe(0);
+    expect(pauseToCutAt(speech(12, [[8, 8.3]]))).toBe(0); // a breath
+    expect(pauseToCutAt(speech(4, [[3, 4]]))).toBe(0);
+  });
+
+  it('closes it inside the last real pause', () => {
+    const at = pauseToCutAt(speech(12, [[6, 7], [9, 10]])) / SAMPLE_RATE;
+    expect(at).toBeGreaterThan(9);
+    expect(at).toBeLessThan(10);
+  });
+
+  it('stays at the same place while the pause goes on', () => {
+    const at = pauseToCutAt(speech(12, [[8, 12]]));
+    expect(pauseToCutAt(speech(10, [[8, 12]]))).toBe(at);
+    expect(at / SAMPLE_RATE).toBeGreaterThan(8);
+  });
+
+  it('closes it all the same when nobody ever pauses', () => {
+    const at = pauseToCutAt(speech(31, [])) / SAMPLE_RATE;
+    expect(at).toBeGreaterThan(15);
+    expect(at).toBeLessThanOrEqual(30);
   });
 });
 

@@ -184,11 +184,11 @@ export const USING: DocPage[] = [
     title: 'Dictation',
     summary: 'Speak instead of typing. Your voice is turned into text on your own device.',
     blocks: [
-      p('The microphone in the message box, on the web and in the desktop app, writes down what you say. Nothing is sent until you press Send, so you can read and correct the text first.'),
+      p('The microphone in the message box, on the web and in the desktop app, writes down what you say while you speak. Nothing is sent until you press Send, so you can read and correct the text first.'),
       ol(
         '**Press the microphone.** The first time, Cascade asks to download the speech model (about 500 MB, once per browser or computer). After that it works without downloading anything.',
-        '**Speak.** Pause as long as you like. A recording can run for ten minutes.',
-        '**Press the microphone again, or Enter.** The words go in where your cursor is, with punctuation and capitals. Escape throws the recording away.',
+        '**Speak.** The words appear where your cursor is. The last few may still change as the model hears more, so the box cannot be edited until you are done. Pause as long as you like, for up to ten minutes in all.',
+        '**Press the microphone again, or Enter.** The last words settle, and the text is yours to edit and send. Escape puts the box back as it was.',
       ),
       h2('Your voice stays on your device'),
       p('The recording is held in memory, turned into text by the model running in your browser or desktop app, and then dropped. It is not saved, and it is never sent to Cascade, to a provider or to anyone else. The model\'s files come from Hugging Face, which sees that download as any website would.'),
@@ -197,8 +197,8 @@ export const USING: DocPage[] = [
       h2('What it needs'),
       table(
         ['Where', 'What happens'],
-        ['**A computer with WebGPU** (recent Chrome, Edge, Safari, and the desktop app)', 'Runs on the graphics chip: seconds, even for a long recording.'],
-        ['**A computer without WebGPU**', 'Runs on the processor: allow about as long as you spoke.'],
+        ['**A computer with WebGPU** (recent Chrome, Edge, Safari, and the desktop app)', 'Runs on the graphics chip. Words appear as you say them.'],
+        ['**A computer without WebGPU**', 'Runs on the processor. Words usually appear a phrase at a time, when you pause.'],
         ['**A phone or tablet**', 'No microphone button: the model is too big. Use the microphone on the keyboard.'],
         ['**A server you host**', 'Nothing to set up, but browsers only allow the microphone on `https://` pages and on `localhost`. Opened at a plain `http://` address, there is no button.'],
       ),

@@ -21,6 +21,7 @@ import ChatPanel from './chat/ChatPanel.js';
 import ChatTopBar from './chat/ChatTopBar.js';
 import ContinueModal from './chat/ContinueModal.js';
 import { desktopHandoffNotice, handoffFileName, handoffFiles, switchThenSend } from './lib/desktopHandoff.js';
+import { pageDictation } from '@cascade/speech';
 import type { HandoffAttachment } from './lib/api.js';
 import EscalationModal from './chat/EscalationModal.js';
 import ContextApprovalDialog from './chat/ContextApprovalDialog.js';
@@ -304,6 +305,7 @@ export default function App() {
 
   async function selectConversation(id: string) {
     const { conversation, messages } = await getMessages(id);
+    pageDictation().leave(); // the message box is the same one in every chat
     setOpened(conversation ? { id: conversation.id, title: conversation.title } : null);
     chat.setConversationId(id);
     if (conversation?.skillId) setSkillId(conversation.skillId);
@@ -311,6 +313,7 @@ export default function App() {
   }
 
   function newChat() {
+    pageDictation().leave();
     setOpened(null);
     chat.setConversationId(undefined);
     chat.loadMessages([]);
