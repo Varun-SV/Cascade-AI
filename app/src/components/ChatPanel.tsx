@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import type { Socket } from 'socket.io-client';
+import { pageDictation } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from './Dictation';
 import { Send, Bot, User, ChevronRight, ChevronDown, Square, Paperclip, X, FileText } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -296,6 +297,7 @@ export function ChatPanel({ socket, compact }: Props) {
   useEffect(() => {
     const step = composerStep(draftShownFor.current, currentChat, waitingDraft);
     if (step.kind === 'keep') return;
+    pageDictation().leave(); // or its next words would be written over this
     setInput(step.input);
     setPending(step.pending);
     setFileError(null);

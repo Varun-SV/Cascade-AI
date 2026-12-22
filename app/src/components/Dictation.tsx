@@ -26,7 +26,12 @@ export function useDictation(
     write(text, caret) {
       latest.current.setValue(text);
       if (caret === undefined) return;
-      requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(caret, caret); });
+      requestAnimationFrame(() => {
+        // Something else may have been put there in the meantime, with a cursor of its own.
+        if (box.current?.value !== text) return;
+        box.current.focus();
+        box.current.setSelectionRange(caret, caret);
+      });
     },
   })), [dictation, box, owner]);
   // The stage alone: the level changes some twenty times a second.

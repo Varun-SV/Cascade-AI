@@ -16,18 +16,22 @@ const engine = { download: vi.fn(async () => {}), load: async () => {}, transcri
 const recording = { read: async (from: number) => new Float32Array(32_000).fill(0.3).slice(from), stop: vi.fn(async () => {}) };
 let downloaded = true;
 
+const composer = (draft: { text: string; seq: number } | null = null) => (
+  <Composer
+    skills={[]} skillId="general" onSkillChange={vi.fn()} hasProviders busy={false} onSend={onSend} onStop={vi.fn()}
+    routingMode="auto" onRoutingModeChange={vi.fn()} forceTier="auto" onForceTierChange={vi.fn()}
+    webSearch={false} onWebSearchChange={vi.fn()} browserMode={false} onBrowserModeChange={vi.fn()} browserAvailable={false}
+    draftRequest={draft}
+  />
+);
+let rerender: ReturnType<typeof render>['rerender'];
+
 beforeEach(() => {
   downloaded = true;
   page.dictation = new Dictation({ engine, record: async () => recording, isDownloaded: async () => downloaded }) satisfies DictationType;
-  render(
-    <Composer
-      skills={[]} skillId="general" onSkillChange={vi.fn()} hasProviders busy={false} onSend={onSend} onStop={vi.fn()}
-      routingMode="auto" onRoutingModeChange={vi.fn()} forceTier="auto" onForceTierChange={vi.fn()}
-      webSearch={false} onWebSearchChange={vi.fn()} browserMode={false} onBrowserModeChange={vi.fn()} browserAvailable={false}
-    />,
-  );
+  ({ rerender } = render(composer()));
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); engine.transcribe.mockResolvedValue('the login bug.'); });
 
 const box = () => screen.getByRole('textbox', { name: 'Message Cascade' }) as HTMLTextAreaElement;
 const press = async (name: string) => { await act(async () => { fireEvent.click(screen.getByRole('button', { name })); }); };
@@ -65,6 +69,30 @@ describe('dictating a message', () => {
     expect(recording.stop).toHaveBeenCalled();
     expect(box().value).toBe('Fix');
     expect(screen.queryByText('Listening')).toBeNull();
+  });
+
+  it('gives way to a starter prompt picked while listening', async () => {
+    await press('Dictate');
+    await waitFor(() => expect(box().value).toBe('the login bug.'));
+    await act(async () => { rerender(composer({ text: 'Research: ', seq: 1 })); });
+    expect(screen.queryByText('Listening')).toBeNull();
+    expect(recording.stop).toHaveBeenCalled();
+    engine.transcribe.mockResolvedValue('more words.');
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    expect(box().value).toBe('Research: ');
+    expect(box().selectionStart).toBe('Research: '.length);
+  });
+
+  it('gives way to a starter prompt picked while the last words are on their way', async () => {
+    let answer!: (text: string) => void;
+    await press('Dictate');
+    await waitFor(() => expect(box().value).toBe('the login bug.'));
+    engine.transcribe.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    await key('Enter');
+    await waitFor(() => expect(answer).toBeTruthy());
+    await act(async () => { rerender(composer({ text: 'Research: ', seq: 1 })); });
+    await act(async () => { answer('too late'); });
+    expect(box().value).toBe('Research: ');
   });
 
   it('asks before the first download', async () => {
