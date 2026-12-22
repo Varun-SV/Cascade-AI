@@ -95,16 +95,15 @@ async function tryRecorder({ cmd, args, toFile }: Recorder, file: string, { onLe
     child.once('error', (e: NodeJS.ErrnoException) => resolve({ code: null, missing: e.code === 'ENOENT' }));
     child.once('close', (code) => resolve({ code, missing: false }));
   });
+  // Cascade closing, at any time from here on, must neither leave the microphone on nor a
+  // recording on the disk.
+  const onExit = () => { child.kill('SIGKILL'); if (toFile) rmSync(file, { force: true }); };
+  process.once('exit', onExit);
+  void closed.then(() => process.off('exit', onExit));
   const early = await Promise.race([closed, new Promise<null>((r) => { setTimeout(() => r(null), SETTLE_MS); })]);
   if (early) return early.missing ? '' : (complaint.trim().split('\n').at(-1) || `${cmd} stopped at once.`);
 
-  // Cascade closing must neither leave the microphone on nor a recording on the disk.
-  const onExit = () => { child.kill('SIGKILL'); if (toFile) rmSync(file, { force: true }); };
-  process.once('exit', onExit);
-  void closed.then(() => {
-    process.off('exit', onExit);
-    if (!stopping) onLost();
-  });
+  void closed.then(() => { if (!stopping) onLost(); });
 
   return {
     async read(from) {

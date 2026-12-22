@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,21 @@ describe('recordMicrophone', () => {
   it('says why when none works, and what to install when there is none', async () => {
     await expect(recordMicrophone(events(), () => [missing, program('console.error("no such device"); process.exit(1)')])).rejects.toThrow('no such device');
     await expect(recordMicrophone(events(), () => [missing])).rejects.toThrow('No program that can record');
+  });
+
+  it('would be stopped with Cascade from the moment it is started, and only while it runs', async () => {
+    const before = process.listeners('exit');
+    const pid = path.join(os.tmpdir(), `cascade-rec-${process.pid}.pid`);
+    const starting = recordMicrophone(events(), () => [program('process.exit(1)'), program('', { args: ['-e', `require('fs').writeFileSync(process.argv[1], String(process.pid)); ${TALKING}`, pid] })]);
+    try {
+      const started = await vi.waitFor(async () => Number(await readFile(pid, 'utf8')) || Promise.reject(new Error('not yet')), { timeout: 3000 });
+      const added = process.listeners('exit').filter((l) => !before.includes(l));
+      expect(added).toHaveLength(1); // still in its startup check, and the one before it is let go
+      added[0]!.call(process, 0);
+      await vi.waitFor(() => expect(() => process.kill(started, 0)).toThrow(), { timeout: 3000 });
+      await expect(starting).rejects.toThrow();
+      expect(process.listeners('exit')).toEqual(before);
+    } finally { await rm(pid, { force: true }); }
   });
 
   it('tells when the program ends by itself', async () => {
