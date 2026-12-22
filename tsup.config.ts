@@ -1,5 +1,7 @@
 import { defineConfig } from 'tsup';
-import { readFileSync } from 'node:fs';
+import { cpSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 
 // Read the published version once, at build time, and bake it into the bundle so
 // CASCADE_VERSION (src/constants.ts) always matches package.json — no more drift.
@@ -114,6 +116,29 @@ export default defineConfig([
     noExternal: [/.*/],
     banner: {
       js: '// Cascade AI — the WebAssembly sandbox for agent-written tools (worker)',
+    },
+  },
+
+  // ── Dictation's speech worker ───────────────────────────────────────────────
+  // Forked by path (src/cli/dictation/index.ts). The ONNX runtime is bundled in and
+  // only the one WebAssembly build it uses is copied beside it: the npm package
+  // carries every variant, 150 MB of them.
+  {
+    entry: { 'speech-worker': 'src/cli/dictation/speech-worker.ts' },
+    format: ['esm'],
+    dts: false,
+    clean: false,
+    sourcemap: false,
+    splitting: false,
+    treeshake: true,
+    target: 'node20',
+    noExternal: [/.*/],
+    onSuccess: async () => {
+      const from = path.dirname(createRequire(import.meta.url).resolve('onnxruntime-web'));
+      for (const name of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) cpSync(path.join(from, name), path.join('dist/ort', name));
+    },
+    banner: {
+      js: '// Cascade AI — dictation: the speech model (worker)',
     },
   },
 ]);
