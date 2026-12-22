@@ -52,6 +52,10 @@ import {
   brokerAuthorizeUrl, brokerExchangeCode,
 } from './connect-broker.js';
 import { registerOpenAiCompatRoutes, OPENAI_COMPAT_JSON_ROUTES } from './openai-compat.js';
+import { registerProjectRoutes } from './projects.js';
+import { registerShareRoutes } from './shares.js';
+import { registerScheduleRoutes, type ScheduleRunner } from './schedules.js';
+import { Notifier, registerPushRoutes } from './push.js';
 import { registerAppAccessRoutes } from './app-access.js';
 import { registerAppOAuthRoutes } from './app-oauth.js';
 
@@ -165,6 +169,9 @@ export interface CreateAppOptions {
   browserRelay?: BrowserRelay;
   /** The workspace relay, when this deployment has it on: its desktop-device listing. */
   workspaceRelay?: WorkspaceRelay;
+  /** Runs scheduled tasks and sends notifications; the server's own, so there is one of each. */
+  scheduleRunner?: ScheduleRunner;
+  notifier?: Notifier;
 }
 
 export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOptions = {}) {
@@ -720,8 +727,9 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     if (typeof id !== 'string') { res.status(400).json({ error: 'Invalid conversation id' }); return; }
     const conversation = store.getConversation(id, req.session!.userId);
     if (!conversation) { res.status(404).json({ error: 'Not found' }); return; }
+    if (conversation.unseen) store.setUnseen(conversation.id, false);
     res.json({
-      conversation: { id: conversation.id, title: conversation.title, skillId: conversation.skillId },
+      conversation: { id: conversation.id, title: conversation.title, skillId: conversation.skillId, projectId: conversation.projectId },
       messages: serializeActivePath(conversation.id),
     });
   });
@@ -1778,6 +1786,10 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   registerAppAccessRoutes(app, env, store);
   // Sign in with Cascade: OAuth for outside apps. See app-oauth.ts.
   registerAppOAuthRoutes(app, env, store);
+  registerProjectRoutes(app, env, store);
+  registerShareRoutes(app, env, store);
+  registerScheduleRoutes(app, env, store, options.scheduleRunner);
+  registerPushRoutes(app, env, store, options.notifier ?? new Notifier(env, store));
 
   // ── Serve the built SPA ──────────────────────
   // In dev, cloud/web runs its own Vite server (proxying /api, /auth,
@@ -1800,7 +1812,10 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       // no error and no visible sign anything is wrong.
       index: false,
       setHeaders: (res, filePath) => {
-        if (path.basename(filePath) !== 'index.html') {
+        // The notification worker keeps one name for good, so the browser must ask for it afresh.
+        if (path.basename(filePath) === 'notifications-worker.js') {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else if (path.basename(filePath) !== 'index.html') {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
       },
@@ -1813,6 +1828,9 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
         res.set('Content-Security-Policy', "frame-ancestors 'none'");
         res.set('X-Frame-Options', 'DENY');
       }
+      // A shared chat is for those who have its link: not for search engines, nor for the
+      // sites its messages link to, which would otherwise be told where they were found.
+      if (req.path.startsWith('/s/')) res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' });
       res.sendFile(path.join(webDistDir, 'index.html'));
     });
   }

@@ -7,6 +7,10 @@
 // machine-global and single-tenant by design (see src/config/global-credentials.ts);
 // a hosted multi-tenant server must never read or write it.
 
+import { ProjectStore } from './projects.js';
+import { PushStore } from './push.js';
+import { ScheduleStore } from './schedules.js';
+import { ShareStore } from './shares.js';
 import Database from 'better-sqlite3';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -116,6 +120,9 @@ export interface CloudConversation {
   skillId: string | null;
   /** Branching: leaf of the currently-selected path (null for an empty chat). */
   activeLeafId: string | null;
+  projectId: string | null;
+  /** Something was added while its owner was not there (a scheduled task), and it was not opened since. */
+  unseen: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -228,6 +235,8 @@ interface DbConversationRow {
   title: string | null;
   skill_id: string | null;
   active_leaf_id: string | null;
+  project_id?: string | null;
+  unseen?: number;
   created_at: number;
   updated_at: number;
 }
@@ -362,6 +371,10 @@ interface DbMessageRow {
 
 export class CloudStore {
   private db: Database.Database;
+  readonly projects: ProjectStore;
+  readonly shares: ShareStore;
+  readonly schedules: ScheduleStore;
+  readonly push: PushStore;
   private _vectorStore: SqliteVectorStore | undefined;
 
   /** Accounts on complimentary Pro (COMPLIMENTARY_PRO): see complimentaryProAccounts. */
@@ -382,6 +395,10 @@ export class CloudStore {
     // script ("Überblick", "Обзор") the way the browser's toLowerCase() does.
     this.db.function('fold_case', { deterministic: true }, (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : null));
     this.migrate();
+    this.projects = new ProjectStore(this.db);
+    this.shares = new ShareStore(this.db);
+    this.schedules = new ScheduleStore(this.db);
+    this.push = new PushStore(this.db);
   }
 
   /** Hybrid vector store over this tenant DB (document RAG). Chunks are
@@ -670,6 +687,7 @@ export class CloudStore {
     const hasCol = (table: string, col: string) =>
       (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
     if (!hasCol('conversations', 'skill_id')) this.db.exec('ALTER TABLE conversations ADD COLUMN skill_id TEXT');
+    if (!hasCol('conversations', 'unseen')) this.db.exec('ALTER TABLE conversations ADD COLUMN unseen INTEGER NOT NULL DEFAULT 0');
     // The registered app a signed-in grant belongs to (null for an API key).
     if (!hasCol('app_grants', 'client_id')) this.db.exec('ALTER TABLE app_grants ADD COLUMN client_id TEXT');
     // Browser sessions opened per day, beside the runs counted on the same row.
@@ -1037,13 +1055,19 @@ export class CloudStore {
     return info.changes > 0;
   }
 
-  listConversations(userId: string, limit = 50): CloudConversation[] {
+  /** Marks a chat as having something its owner has not seen, or as seen. */
+  setUnseen(id: string, unseen: boolean): void {
+    this.db.prepare('UPDATE conversations SET unseen = ? WHERE id = ?').run(unseen ? 1 : 0, id);
+  }
+
+  /** The most recent chats: all of them, or a project's. */
+  listConversations(userId: string, limit = 50, projectId?: string): CloudConversation[] {
     // Tie-break on rowid: two conversations created in the same millisecond
     // otherwise sort in an unspecified (SQLite-internal) order instead of
     // most-recently-created-first.
     const rows = this.db
-      .prepare('SELECT * FROM conversations WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?')
-      .all(userId, limit) as DbConversationRow[];
+      .prepare(`SELECT * FROM conversations WHERE user_id = ? ${projectId ? 'AND project_id = ?' : ''} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
+      .all(userId, ...(projectId ? [projectId] : []), limit) as DbConversationRow[];
     return rows.map((r) => this.deserializeConversation(r));
   }
 
@@ -2466,6 +2490,8 @@ export class CloudStore {
       title: row.title,
       skillId: row.skill_id ?? null,
       activeLeafId: row.active_leaf_id ?? null,
+      projectId: row.project_id ?? null,
+      unseen: row.unseen === 1,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
