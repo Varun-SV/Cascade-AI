@@ -120,7 +120,7 @@ declare global {
       // `ok`/`error` are part of this contract: the main process can DECLINE to
       // store a key whose host it cannot determine, and a renderer typed to see
       // only `onboardingDone` advanced the wizard as though it had been saved.
-      setConfig(cfg: { provider: string; apiKey: string; workspace: string; baseUrl?: string; endpointOffered?: boolean }): Promise<{ onboardingDone?: boolean; ok?: boolean; error?: string }>;
+      setConfig(cfg: { provider: string; apiKey: string; workspace: string; baseUrl?: string; endpointOffered?: boolean }): Promise<{ onboardingDone?: boolean; ok?: boolean; error?: string; field?: 'workspace' }>;
       getSettings(): Promise<{ models: Record<string, string>; budget: { maxCostPerRun?: number; autoBias?: string; dailyBudgetUsd?: number; sessionBudgetUsd?: number; maxTokensPerRun?: number; warnAtPct?: number }; providersWithKey: string[]; endpoints: Record<string, string>; azureDeployments?: Array<{ label?: string; baseUrl?: string; deploymentName?: string; apiVersion?: string; hasKey: boolean }>; webSearch?: { searxngUrl?: string; hasBraveKey: boolean; hasTavilyKey: boolean }; advanced?: Record<string, unknown> }>;
       updateSettings(data: { keys?: Record<string, string | undefined>; models?: Record<string, string | undefined>; budget?: { maxCostPerRun?: number; autoBias?: string; dailyBudgetUsd?: number; sessionBudgetUsd?: number; maxTokensPerRun?: number; warnAtPct?: number }; endpoints?: Record<string, string | undefined>; azureDeployments?: Array<{ label?: string; apiKey?: string; baseUrl?: string; deploymentName?: string; apiVersion?: string }>; webSearch?: { searxngUrl?: string; braveApiKey?: string; tavilyApiKey?: string }; advanced?: Record<string, unknown> }): Promise<{ ok: boolean; error?: string; models?: Record<string, string>; budget?: { maxCostPerRun?: number; autoBias?: string; dailyBudgetUsd?: number; sessionBudgetUsd?: number; maxTokensPerRun?: number; warnAtPct?: number }; providersWithKey?: string[]; advanced?: Record<string, unknown> }>;
       selectDirectory(): Promise<string | null>;
@@ -541,7 +541,7 @@ export function App() {
     // The notice rides into onboarding rather than a toast: this is the screen
     // the user has been sent to BECAUSE their provider was removed, so the
     // explanation belongs next to the thing they are being asked to redo.
-    return <OnboardingView notice={migrationNotice} initialWorkspace={savedWorkspace} />;
+    return <OnboardingView notice={migrationNotice} initialWorkspace={savedWorkspace} onSetUp={() => setMigrationNotice(undefined)} />;
   }
 
   return (
