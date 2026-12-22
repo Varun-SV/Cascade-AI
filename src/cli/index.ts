@@ -24,6 +24,7 @@ import {
 } from './commands/cloud.js';
 import { workspaceServeCommand, workspaceStatusCommand } from './commands/workspace.js';
 import { relayDevicesCommand, relayForgetCommand, relayPairCommand, relayServeCommand } from './commands/relay.js';
+import { hooksAddCommand, hooksListCommand, hooksRemoveCommand } from './commands/hooks.js';
 import { mcpConnectCommand, mcpListCommand, mcpRemoveCommand } from './commands/mcp.js';
 import { updateCommand } from './commands/update.js';
 import { dashboardCommand } from './commands/dashboard.js';
@@ -444,6 +445,25 @@ mcp
   .command('remove <name>')
   .description('Remove an MCP server (and its stored OAuth tokens)')
   .action(async (name: string) => { await mcpRemoveCommand(name, workspaceOrExit()); });
+
+const hooks = program
+  .command('hooks')
+  .description('Run your own commands before and after tools and tasks');
+hooks
+  .command('list', { isDefault: true })
+  .description('List this project\'s hooks')
+  .action(async () => { await hooksListCommand(workspaceOrExit()); });
+hooks
+  .command('add <when> <command>')
+  .description('Add a hook: preToolUse, postToolUse, preTask or postTask, then the command')
+  .option('--tools <names>', 'Only for these tools, comma-separated (mcp__github__* for all of a server\'s)')
+  .option('--name <name>', 'A name to show instead of the command')
+  .option('--timeout <seconds>', 'Stop it after this long (default: 10)')
+  .action(async (when: string, command: string, opts: { tools?: string; name?: string; timeout?: string }) => { await hooksAddCommand(when, command, opts, workspaceOrExit()); });
+hooks
+  .command('remove <number>')
+  .description('Remove a hook, by its number in the list')
+  .action(async (number: string) => { await hooksRemoveCommand(number, workspaceOrExit()); });
 
 program
   .command('link [provider]')

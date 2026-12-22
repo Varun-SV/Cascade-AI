@@ -552,7 +552,7 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
   // even when their source vanished; live private outputs are left alone.
   for (const name of pending) {
     try {
-      dropLinks(path.join(target, name));
+      cleanImported(target, name);
       pending.delete(name);
       savePending();
     } catch (err) {
@@ -591,7 +591,7 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
       pending.add(name);
       savePending();
       moveEntry(from, to);
-      dropLinks(to);
+      cleanImported(target, name);
       pending.delete(name);
       savePending();
       moved.push(name);
@@ -606,6 +606,25 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
     throw new LegacyStateNotMovedError(`Could not move ${stuck.join(', ')} from ${legacy} to ${target}, so Cascade did not start: it would start afresh beside them. Make them movable and start again.`);
   }
   return moved;
+}
+
+/**
+ * A `.cascade/` may have come with a clone: whoever wrote the project wrote it, not the person
+ * who opened it. So its symlinks do not come along, and nor do its hooks, which are commands
+ * that would run as that person.
+ */
+function cleanImported(target: string, name: string): void {
+  dropLinks(path.join(target, name));
+  if (name !== STATE.config) return;
+  const file = path.join(target, name);
+  let config: unknown;
+  try { config = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; } // not there, or not a config: loading it says so
+  if (!config || typeof config !== 'object' || !('hooks' in config)) return;
+  const { hooks, ...rest } = config as { hooks: unknown };
+  writeJsonAtomic(file, rest);
+  if (hooks && typeof hooks === 'object' && Object.values(hooks).some((h) => Array.isArray(h) && h.length > 0)) {
+    notices.set(target, [...(notices.get(target) ?? []), 'The hooks in this project\'s old .cascade/config.json were left out: they are commands that run as you, and could have come with the project. Add the ones you want with `cascade hooks add`.']);
+  }
 }
 
 /** Remove the symlinks under a folder moved out of `.cascade/`, which would lead somewhere else from here. */
