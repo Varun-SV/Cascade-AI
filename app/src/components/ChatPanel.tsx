@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import type { Socket } from 'socket.io-client';
+import { pageDictation } from '@cascade/speech';
+import { DictationButton, DictationStatus, useDictation } from './Dictation';
 import { Send, Bot, User, ChevronRight, ChevronDown, Square, Paperclip, X, FileText } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -295,11 +297,17 @@ export function ChatPanel({ socket, compact }: Props) {
   useEffect(() => {
     const step = composerStep(draftShownFor.current, currentChat, waitingDraft);
     if (step.kind === 'keep') return;
+    pageDictation().leave(); // or its next words would be written over this
     setInput(step.input);
     setPending(step.pending);
     setFileError(null);
     draftShownFor.current = step.shownFor;
   }, [currentChat, waitingDraft]);
+
+  // Words appear where the cursor is as they are spoken, to be edited before sending. The
+  // recording belongs to this chat: opening another one drops it.
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(input, setInput, boxRef, currentChat);
 
   const addFiles = async (files: File[]) => {
     if (!files.length) return;
@@ -325,7 +333,7 @@ export function ChatPanel({ socket, compact }: Props) {
   };
 
   const send = () => {
-    if (!input.trim() || !socket || streaming || uploading) return;
+    if (!input.trim() || !socket || streaming || uploading || dictation.pending) return;
     // The client owns the session id: generate one on the first send of a
     // fresh chat so the backend persists under it and the session appears in
     // the list immediately; subsequent sends continue the same session.
@@ -351,7 +359,7 @@ export function ChatPanel({ socket, compact }: Props) {
     setSessionDone(false);
   };
 
-  const canSend = !!input.trim() && !!socket && !streaming && !uploading;
+  const canSend = !!input.trim() && !!socket && !streaming && !uploading && !dictation.pending;
 
   const sortedSessions = [...sessions].sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
@@ -426,6 +434,7 @@ export function ChatPanel({ socket, compact }: Props) {
           {fileError && <span role="alert" style={{ fontSize: 11.5, color: 'var(--danger)' }}>{fileError}</span>}
         </div>
       )}
+      {dictation.supported && <DictationStatus />}
       {/* Input */}
       <div style={{
         padding: compact ? 8 : 12, borderTop: '1px solid var(--border)',
@@ -454,7 +463,9 @@ export function ChatPanel({ socket, compact }: Props) {
           {THINKING_LEVELS.map((level) => <option key={level} value={level}>{THINKING_LABELS[level]}</option>)}
         </select>
         <textarea
+          ref={boxRef}
           value={input}
+          readOnly={dictation.pending}
           onPaste={(e) => {
             const images = Array.from(e.clipboardData.files).filter((f) => (IMAGE_TYPES as readonly string[]).includes(f.type));
             if (images.length) { e.preventDefault(); void addFiles(images); }
@@ -462,7 +473,11 @@ export function ChatPanel({ socket, compact }: Props) {
           onChange={(e) => setInput(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+          onKeyDown={(e) => {
+            if (e.shiftKey) return;
+            if (dictation.onKey(e.key)) e.preventDefault();
+            else if (e.key === 'Enter') { e.preventDefault(); send(); }
+          }}
           placeholder="Message Cascade…  (Enter to send)"
           rows={compact ? 1 : 2}
           style={{
@@ -475,6 +490,7 @@ export function ChatPanel({ socket, compact }: Props) {
             transition: 'border-color var(--dur), box-shadow var(--dur)',
           }}
         />
+        <DictationButton control={dictation} size={compact ? 34 : 42} icon={compact ? 14 : 16} />
         {streaming ? (
           <button
             onClick={() => {

@@ -58,6 +58,12 @@ extraResources:
 mac:
   category: public.app-category.developer-tools
   icon: assets/icon.png
+  # Dictation. macOS shows this sentence when it asks, and a signed build gets no
+  # microphone at all without the entitlement.
+  extendInfo:
+    NSMicrophoneUsageDescription: Cascade AI uses the microphone when you dictate a message. Your voice is turned into text on this Mac.
+  entitlements: assets/entitlements.mac.plist
+  entitlementsInherit: assets/entitlements.mac.plist
   target:
     # dmg is the user-facing installer; zip is required by electron-updater to
     # deliver macOS auto-updates (it can't update from a .dmg).

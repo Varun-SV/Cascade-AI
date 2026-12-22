@@ -14,10 +14,16 @@ const markdown = path.resolve(
   '../../src/core/markdown/index.ts',
 );
 
+// Dictation (speech to text on this device), shared with the desktop renderer.
+const speech = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../src/core/speech/browser/index.ts',
+);
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech },
   },
   test: {
     globals: true,

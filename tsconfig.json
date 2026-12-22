@@ -20,5 +20,5 @@
     "exactOptionalPropertyTypes": false
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "web", "**/*.test.ts", "**/*.spec.ts"]
+  "exclude": ["node_modules", "dist", "web", "src/core/speech/browser", "**/*.test.ts", "**/*.spec.ts"]
 }

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import Modal from './Modal.js';
 import { deleteAllConversations } from '../lib/api.js';
 import { toast } from '../lib/toast.js';
+import { MODEL_SIZE, detectSpeechSupport, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
 import { detectLocalModelCapability } from '../lib/localModel/capability.js';
 import {
   localModelEnabled, setLocalModelEnabled, reduceMotionEnabled, setReduceMotionEnabled,
@@ -126,6 +127,11 @@ export default function SettingsModal({
   browserRelay = false, workspaceRelay = false, onBrowserPrefsChange, providers = [],
 }: Props) {
   const cap = detectLocalModelCapability();
+  const speech = detectSpeechSupport();
+  const [speechModel, setSpeechModel] = useState<'none' | 'part' | 'all'>('none');
+  useEffect(() => {
+    void Promise.all([isModelDownloaded(), hasModelFiles()]).then(([all, some]) => setSpeechModel(all ? 'all' : some ? 'part' : 'none'));
+  }, []);
   const [localOn, setLocalOn] = useState(localModelEnabled());
   const [reduceMotion, setReduceMotion] = useState(reduceMotionEnabled());
   const [fastModel, setFastModel] = useState(fastAnswerModel());
@@ -312,6 +318,21 @@ export default function SettingsModal({
               title="Web search by default"
               subtitle="Start new chats with web search & fetch enabled. Off keeps chat as pure conversation until you toggle it on."
               right={<Toggle on={webDefault} onChange={(v) => { setWebDefault(v); setDefaultWebSearch(v); }} label="Web search by default" />}
+            />
+            <Row
+              title="Dictation"
+              subtitle={
+                !speech.supported
+                  ? `Unavailable on this device: ${speech.reason}.`
+                  : speechModel === 'all'
+                    ? `The microphone in the message box. Your voice becomes text on this device and is never uploaded. The speech model takes ${MODEL_SIZE} here.`
+                    : `The microphone in the message box. Your voice becomes text on this device and is never uploaded. ${speechModel === 'part'
+                      ? 'Part of the speech model is here, from a download that did not finish: the next use goes on from there.'
+                      : `The first use asks to download the speech model (${MODEL_SIZE}).`}`
+              }
+              right={speechModel !== 'none'
+                ? <button type="button" onClick={() => { void pageDictation().forgetModel().then(() => setSpeechModel('none')); }} className="cz-btn cz-btn-ghost cz-btn-sm">Remove model</button>
+                : null}
             />
             <Row
               title="Fast answer model"

@@ -11,7 +11,8 @@
     "outDir": "dist",
     "paths": {
       "@/*": ["./src/*"],
-      "@cascade/markdown": ["../src/core/markdown/index.ts"]
+      "@cascade/markdown": ["../src/core/markdown/index.ts"],
+      "@cascade/speech": ["../src/core/speech/browser/index.ts"]
     }
   },
   "include": ["src"],

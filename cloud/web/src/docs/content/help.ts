@@ -144,7 +144,7 @@ export const HELP: DocPage[] = [
         ['Synced settings', 'One encrypted blob it cannot read', 'Replace it by pushing again.'],
         ['Paired devices', 'A public key and a name', 'Remove a device in Settings.'],
       ),
-      p('Your prompts and any files in them go to the model providers you chose, through your keys, because that is how the answer is made. Cascade does not send them anywhere else. Document and Office file building happens in your browser.'),
+      p('Your prompts and any files in them go to the model providers you chose, through your keys, because that is how the answer is made. Cascade does not send them anywhere else. Document and Office file building happens in your browser, and so does [dictation](/docs/dictation): your voice is never uploaded.'),
       h2('Routing statistics'),
       p('Cascade Cloud learns which models do well on which kinds of task. A run contributes **anonymous outcome statistics**: the model, the task type, success or failure, and a size. No prompt or content is stored for this. On the Free plan this is always on, and a Pro user can turn it off in **Settings**, then **Privacy**. In the CLI, `routing.learnFromOutcomes` controls whether a run records its outcomes, and anonymous usage stats (counts of features and errors) are off unless you turn them on.'),
       h2('Your files and your computer'),

@@ -58,6 +58,7 @@ cascade "Refactor the auth module to use JWT, add tests, and open a PR"
   - [Providers and your own keys](#providers-and-your-own-keys)
   - [Local models](#local-models-ollama-and-openai-compatible-endpoints)
   - [Web search](#web-search)
+  - [Dictation](#dictation)
   - [Attachments](#attachments)
   - [File generation](#file-generation)
   - [Images](#images)
@@ -305,6 +306,12 @@ cascade doctor                  # Cascade finds Ollama at localhost:11434
 ### Web search
 
 `web_search` and an SSRF-guarded `web_fetch` are built in. With **no key at all**, **Open Web** searches several free sources at once and merges the results, and it recognises bot checks and empty pages rather than reporting "nothing found". For better results add a backend: **SearXNG** (`SEARXNG_URL`), **Brave** (`BRAVE_SEARCH_API_KEY`) or **Tavily** (`TAVILY_API_KEY`); in the web and desktop apps add them in Settings. `web_search` with `read: true` searches and reads in one call, and `web_fetch` returns a page's main content the way a reader would. Turn it on per chat from the composer's Web toggle.
+
+### Dictation
+
+Press the microphone in the message box (web and desktop) and speak instead of typing: the words appear as you say them (a phrase at a time on a computer without WebGPU). Your voice is turned into text on your own device by Parakeet Ultra, on the GPU where there is one, and is never uploaded. The model (about 500 MB) is downloaded once, after asking. It understands English and 24 other European languages. A server you host needs `https://` or `localhost`, because browsers allow no microphone otherwise.
+
+More: [Docs: dictation](https://cascadeai.in/docs/dictation)
 
 ### Attachments
 
