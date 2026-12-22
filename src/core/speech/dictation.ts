@@ -50,6 +50,11 @@ export interface DictationDeps {
   now?: () => number;
 }
 
+/** Turns the microphone off for a recording nobody wants: how well it was saved is of no matter then. */
+function discard(recording: Recording): void {
+  recording.stop().catch(() => {});
+}
+
 export class Dictation {
   private current: DictationState = { stage: 'idle' };
   private readonly listeners = new Set<() => void>();
@@ -122,7 +127,7 @@ export class Dictation {
         },
         onLost: () => { if (turn === this.turn) void this.finish(); },
       });
-      if (turn !== this.turn) { void recording.stop(); return; }
+      if (turn !== this.turn) { discard(recording); return; }
       this.recording = recording;
       this.limit = setTimeout(() => void this.finish(), MAX_RECORDING_MS);
       this.target?.begin();
@@ -213,7 +218,7 @@ export class Dictation {
     clearTimeout(this.limit);
     this.live?.stop();
     this.live = null;
-    void this.recording?.stop();
+    if (this.recording) discard(this.recording);
     this.recording = null;
   }
 
