@@ -159,6 +159,7 @@ export class Dictation {
     this.set({ stage: 'transcribing', share: 0 });
     try {
       await recording.stop();
+      if (turn !== this.turn) return;
       const text = await live.finish();
       if (turn !== this.turn) return;
       if (!text) { this.fail(new Error(NOTHING_HEARD)); return; }
