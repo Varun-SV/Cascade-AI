@@ -33,13 +33,14 @@ describe('recordMicrophone', () => {
     const before = process.listeners('exit');
     const pid = path.join(os.tmpdir(), `cascade-rec-${process.pid}.pid`);
     const starting = recordMicrophone(events(), () => [program('process.exit(1)'), program('', { args: ['-e', `require('fs').writeFileSync(process.argv[1], String(process.pid)); ${TALKING}`, pid] })]);
+    const refused = expect(starting).rejects.toThrow('stopped at once'); // awaited below; it may come sooner
     try {
       const started = await vi.waitFor(async () => Number(await readFile(pid, 'utf8')) || Promise.reject(new Error('not yet')), { timeout: 3000 });
       const added = process.listeners('exit').filter((l) => !before.includes(l));
       expect(added).toHaveLength(1); // still in its startup check, and the one before it is let go
       added[0]!.call(process, 0);
       await vi.waitFor(() => expect(() => process.kill(started, 0)).toThrow(), { timeout: 3000 });
-      await expect(starting).rejects.toThrow();
+      await refused;
       expect(process.listeners('exit')).toEqual(before);
     } finally { await rm(pid, { force: true }); }
   });
