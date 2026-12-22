@@ -123,6 +123,22 @@ describe('Dictation', () => {
     expect(t.engine.stop).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['while listening', 'while settling the last words'])('reads nothing once dropped, even with the sound still on its way: %s', async (when) => {
+    const t = setup();
+    await t.dictation.start();
+    await vi.waitFor(() => expect(t.engine.transcribe).toHaveBeenCalledTimes(1));
+    let arrive!: (samples: Float32Array<ArrayBuffer>) => void;
+    t.recording.read.mockImplementation(() => new Promise((r) => { arrive = r; }));
+    if (when === 'while listening') await vi.advanceTimersByTimeAsync(600);
+    else { void t.dictation.finish(); await vi.advanceTimersByTimeAsync(0); }
+    expect(arrive).toBeTruthy();
+    t.dictation.cancel();
+    arrive(new Float32Array(64_000).fill(0.3));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.engine.transcribe).toHaveBeenCalledTimes(1);
+    expect(t.stage()).toBe('idle');
+  });
+
   it('turns the microphone off when cancelled while permission was still being asked for', async () => {
     const t = setup();
     let allow!: () => void;

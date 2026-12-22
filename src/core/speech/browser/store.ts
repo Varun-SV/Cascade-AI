@@ -20,6 +20,15 @@ export async function isModelDownloaded(): Promise<boolean> {
   }
 }
 
+/** Whether any of it is here and takes up space: a download given up on leaves what it had. */
+export async function hasModelFiles(): Promise<boolean> {
+  try {
+    return (await caches.has(CACHE)) && (await (await caches.open(CACHE)).keys()).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function removeModel(): Promise<void> {
   await caches.delete(CACHE);
 }

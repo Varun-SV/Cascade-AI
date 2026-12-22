@@ -4,7 +4,7 @@ import { SPEECH_MODEL, type SpeechModelFile } from '../model.js';
 import { createSpeechEngine } from '../engine.js';
 import { insertSpoken, intoBox } from '../insert.js';
 import { recordingClock } from '../wording.js';
-import { downloadModel, isModelDownloaded } from './store.js';
+import { downloadModel, hasModelFiles, isModelDownloaded } from './store.js';
 import { detectSpeechSupport } from './support.js';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -58,7 +58,7 @@ describe('downloadModel', () => {
       keys: async () => [...kept.keys()].map((url) => ({ url })),
       delete: async (req: { url: string }) => kept.delete(req.url),
     };
-    vi.stubGlobal('caches', { open: async () => cache });
+    vi.stubGlobal('caches', { open: async () => cache, has: async () => kept.size > 0 });
     return kept;
   }
 
@@ -78,6 +78,16 @@ describe('downloadModel', () => {
     await downloadModel(() => {});
     expect(await isModelDownloaded()).toBe(true);
     expect([...kept.keys()].sort()).toEqual([...content.keys()].sort());
+  });
+
+  it('knows of the part that came before a download was given up', async () => {
+    stub();
+    expect(await hasModelFiles()).toBe(false);
+    const last = Object.values(SPEECH_MODEL.files).at(-1)!;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(url.endsWith(last.path) ? content.get(url)!.map(() => 0) : content.get(url))));
+    await expect(downloadModel(() => {})).rejects.toThrow('damaged');
+    expect(await isModelDownloaded()).toBe(false);
+    expect(await hasModelFiles()).toBe(true);
   });
 
   it('goes on from where a dropped connection left off', async () => {

@@ -131,6 +131,8 @@ export class Dictation {
         read: (from) => recording.read(from),
         transcribe: async (samples, last) => {
           await loading;
+          // Dropped while the sound or the model was on its way: starting now would be for nobody.
+          if (turn !== this.turn) throw new Error('Stopped.');
           return this.engine.transcribe(samples, (share) => {
             if (last && turn === this.turn) this.set({ stage: 'transcribing', share });
           });
