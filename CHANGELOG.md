@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.3.1 - 2026-12-22
 
 ### Added
 - **Dictation: speak instead of typing.** A microphone in the message box on the web (hosted or self-hosted) and in the desktop app (Chat, Code and Mission Control) writes down what you say as you say it, where the cursor is, for you to check before sending. The speech runs on your own device with Parakeet Ultra, on the graphics chip through WebGPU or on the processor without it: no recording is ever uploaded, and no API key is needed. The model (about 500 MB) is downloaded once, after asking, and can be removed in Settings. It understands English and 24 other European languages. Phones and tablets are left to their keyboard's own microphone, and a self-hosted server needs `https://` (or `localhost`) for browsers to allow one. See [Docs: dictation](https://cascadeai.in/docs/dictation).
