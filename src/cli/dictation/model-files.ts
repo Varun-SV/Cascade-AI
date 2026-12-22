@@ -5,6 +5,8 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { ChatGptAuthError } from '../../auth/chatgpt/errors.js';
+import { withAsyncLock } from '../../auth/chatgpt/lock.js';
 import { GLOBAL_CONFIG_DIR } from '../../constants.js';
 import { SPEECH_MODEL, SPEECH_MODEL_BYTES, type SpeechModelFile } from '../../core/speech/model.js';
 
@@ -25,11 +27,38 @@ export async function isSpeechModelHere(): Promise<boolean> {
   return sizes.every((size, i) => size === files[i]!.bytes);
 }
 
+const lockFile = () => path.join(root(), 'download.lock');
+
+/**
+ * Runs with these files to itself: every Cascade on this computer shares them, and two downloads
+ * would write into each other's parts. A download that was going on in this one has a moment to end.
+ */
+async function alone<T>(work: () => Promise<T>, waitMs: number): Promise<T> {
+  await fs.mkdir(root(), { recursive: true });
+  let begun = false;
+  // Not every system can tell that a lock's owner still runs: there, one not touched for a while is taken over.
+  const alive = setInterval(() => { if (begun) { const now = new Date(); fs.utimes(lockFile(), now, now).catch(() => {}); } }, 20_000);
+  alive.unref();
+  try {
+    return await withAsyncLock(lockFile(), () => { begun = true; return work(); }, { waitMs });
+  } catch (e) {
+    if (begun || !(e instanceof ChatGptAuthError)) throw e; // the lock's own way of saying it waited long enough
+    throw new Error('Another Cascade on this computer is downloading the speech model. Wait for it to finish, then try again.');
+  } finally {
+    clearInterval(alive);
+  }
+}
+
 export async function removeSpeechModel(): Promise<void> {
-  await fs.rm(root(), { recursive: true, force: true });
+  if (!(await fs.stat(root()).catch(() => null))) return;
+  await alone(() => fs.rm(root(), { recursive: true, force: true }), 3000);
 }
 
 export async function downloadSpeechModel(onProgress: (share: number) => void, signal?: AbortSignal): Promise<void> {
+  await alone(() => downloadAll(onProgress, signal), 1000);
+}
+
+async function downloadAll(onProgress: (share: number) => void, signal?: AbortSignal): Promise<void> {
   const dir = speechModelDir();
   await fs.mkdir(dir, { recursive: true });
   let before = 0;
@@ -42,7 +71,7 @@ export async function downloadSpeechModel(onProgress: (share: number) => void, s
   }
   // An older version of the model is of no more use, and it is big.
   for (const name of await fs.readdir(root())) {
-    if (path.join(root(), name) !== dir) await fs.rm(path.join(root(), name), { recursive: true, force: true });
+    if (path.join(root(), name) !== dir && name !== path.basename(lockFile())) await fs.rm(path.join(root(), name), { recursive: true, force: true });
   }
 }
 

@@ -1033,7 +1033,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       onDictate: async (args) => {
         const dictation = terminalDictation();
         if (args[0] === 'remove') {
-          await dictation.forgetModel();
+          try { await dictation.forgetModel(); } catch (e) { return e instanceof Error ? e.message : String(e); }
           return '✔ The speech model is off this computer.';
         }
         if (args.length > 0) return 'Usage: /dictate [remove]';
