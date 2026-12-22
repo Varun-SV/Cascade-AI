@@ -164,6 +164,7 @@ export class Dictation {
       if (!text) { this.fail(new Error(NOTHING_HEARD)); return; }
       this.target?.words(text);
       this.target?.end(true);
+      this.live = null; // and the sound with it
       this.set({ stage: 'idle' });
     } catch (e) {
       if (turn === this.turn) this.fail(e);

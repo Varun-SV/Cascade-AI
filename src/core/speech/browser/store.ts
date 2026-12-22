@@ -52,6 +52,7 @@ export async function downloadModel(onProgress: (share: number) => void): Promis
 async function fetchFile(file: SpeechModelFile, onBytes: (got: number) => void): Promise<Uint8Array<ArrayBuffer>> {
   const bytes = new Uint8Array(file.bytes);
   let got = 0;
+  let furthest = 0;
   for (let attempt = 0; got < file.bytes; attempt++) {
     try {
       const res = await fetch(urlOf(file), got > 0 ? { headers: { Range: `bytes=${got}-` } } : {});
@@ -64,7 +65,8 @@ async function fetchFile(file: SpeechModelFile, onBytes: (got: number) => void):
         if (got + value.length > file.bytes) throw new Error('more arrived than the file holds');
         bytes.set(value, got);
         got += value.length;
-        attempt = 0; // it is moving: only stalls in a row count
+        // It is moving: only stalls in a row count. The same bytes over again are one.
+        if (got > furthest) { furthest = got; attempt = 0; }
         onBytes(got);
       }
       if (got < file.bytes) throw new Error('the connection closed early');
