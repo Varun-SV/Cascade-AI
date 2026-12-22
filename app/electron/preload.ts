@@ -90,7 +90,7 @@ contextBridge.exposeInMainWorld('cascade', {
     // process can DECLINE to store a key whose host it cannot determine, and a
     // renderer typed to see only `onboardingDone` advanced the wizard as though
     // the key had been saved.
-    ipcRenderer.invoke('cascade:setConfig', cfg) as Promise<{ onboardingDone?: boolean; ok?: boolean; error?: string }>,
+    ipcRenderer.invoke('cascade:setConfig', cfg) as Promise<{ onboardingDone?: boolean; ok?: boolean; error?: string; field?: 'workspace' }>,
 
   // Settings panel: backend-independent read/write of keys, per-tier models,
   // budget (incl. daily/session caps), and the allowlisted "advanced" knobs.
