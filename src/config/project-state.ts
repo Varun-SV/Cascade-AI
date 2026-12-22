@@ -26,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { GLOBAL_CONFIG_DIR } from '../constants.js';
 import { renameProjectCredentials } from './global-credentials.js';
+import { cleanImportedConfig, turnOffScheduledTasks } from './imported-state.js';
 import { isWithin, realPathOf } from '../utils/real-path.js';
 import { withLock } from '../utils/file-lock.js';
 import { syncDirectory } from '../utils/sync-directory.js';
@@ -503,8 +504,9 @@ export function statePathFor(workspacePath: string, input: string): string | nul
  * across filesystems), and the legacy folder is removed when that leaves it
  * empty. Returns what was moved since this process last asked — the first use
  * of the state folder does the move (`projectStateDir`), and this tries again
- * for anything left. The config moves as it is: `ConfigManager` takes its
- * keys out when it next loads it.
+ * for anything left. What would run something, or stop a question, on the
+ * folder's word alone is taken out on the way (`cleanImported`); the config's
+ * keys stay in it until `ConfigManager` next loads it.
  */
 export function migrateProjectState(workspacePath: string): string[] {
   const dir = projectStateDir(workspacePath);
@@ -548,13 +550,24 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
     if (pending.size) writeJsonAtomic(journal, [...pending]);
     else { fs.rmSync(journal, { force: true }); syncDirectory(target); }
   };
+  // An entry stays pending until all of them are in and cleaned: cut short
+  // before that, the state does not open until the next attempt cleans it.
+  const settle = (moved: string[]): string[] => {
+    if (!pending.size) return moved;
+    try {
+      cleanImported(target, [...pending]);
+    } catch (err) {
+      throw new LegacyStateNotMovedError(`Could not clean the state moved to ${target} (${(err as Error).message}), so Cascade did not start. Make it writable and start again.`);
+    }
+    pending.clear();
+    savePending();
+    return moved;
+  };
   // Intent is persisted before a move. Retry only unfinished imports,
   // even when their source vanished; live private outputs are left alone.
   for (const name of pending) {
     try {
       dropLinks(path.join(target, name));
-      pending.delete(name);
-      savePending();
     } catch (err) {
       throw new LegacyStateNotMovedError(`Could not clean migrated state ${name} in ${target} (${(err as Error).message}), so Cascade did not start. Make it writable and start again.`);
     }
@@ -564,11 +577,12 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
   try {
     // A `.cascade` that is a symlink is left alone: following it would move
     // whatever it points at — anywhere on the machine — out of its place.
-    if (!fs.lstatSync(legacy).isDirectory()) return [];
-    if (realRoot(legacy) === realRoot(target)) return [];
+    if (!fs.lstatSync(legacy).isDirectory()) return settle([]);
+    if (realRoot(legacy) === realRoot(target)) return settle([]);
     entries = fs.readdirSync(legacy);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (err instanceof LegacyStateNotMovedError) throw err;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return settle([]);
     // The workspace itself is a file, or gone: not a problem with an earlier version's state.
     const missing = missingWorkspaceReason(workspacePath);
     if (missing) throw new LegacyStateNotMovedError(missing);
@@ -592,8 +606,6 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
       savePending();
       moveEntry(from, to);
       dropLinks(to);
-      pending.delete(name);
-      savePending();
       moved.push(name);
     } catch (err) {
       stuck.push(`${name} (${(err as Error).message})`);
@@ -605,7 +617,44 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
   if (stuck.length) {
     throw new LegacyStateNotMovedError(`Could not move ${stuck.join(', ')} from ${legacy} to ${target}, so Cascade did not start: it would start afresh beside them. Make them movable and start again.`);
   }
-  return moved;
+  return settle(moved);
+}
+
+/**
+ * Take out of what was just moved in what its author could use to run
+ * something as this user, or without asking them (imported-state.ts), and
+ * leave a notice of it. Entries are found by the file they are, not by name:
+ * `Config.json` is the config where names do not differ by case.
+ */
+function cleanImported(target: string, names: string[]): void {
+  const at = (name: string) => fs.lstatSync(path.join(target, name), { bigint: true, throwIfNoEntry: false });
+  const cameIn = (name: string): boolean => {
+    const st = at(name);
+    return !!st?.isFile() && names.some((n) => { const i = at(n); return i?.ino === st.ino && i.dev === st.dev; });
+  };
+  const config = path.join(target, STATE.config);
+  const left: string[] = [];
+  if (cameIn(STATE.config)) {
+    let parsed: unknown;
+    // One that is no JSON is refused when it is loaded.
+    try { parsed = JSON.parse(fs.readFileSync(config, 'utf-8')); } catch (err) { if (!(err instanceof SyntaxError)) throw err; }
+    left.push(...cleanImportedConfig(parsed));
+    if (left.length) writeJsonAtomic(config, parsed);
+  }
+  // Made anew when next needed; whoever knew this one could sign in with it.
+  if (cameIn(STATE.dashboardSecret)) fs.rmSync(path.join(target, STATE.dashboardSecret));
+  const found: string[] = [];
+  if (left.length) {
+    found.push(`Cascade did not carry over some settings from this project's ${LEGACY_STATE_DIR}/ folder, because a cloned project can ship one, and these can run programs, skip questions or write files without you: ${left.join(', ')}. If they were yours, set them again in ${config}.`
+      + (left.some((name) => name.startsWith('tools.mcpTrusted')) ? ' Its MCP servers are kept, and each needs your approval again: in the terminal when Cascade starts, in the desktop app under Settings → Connectors → Show tools.' : ''));
+  }
+  // Its journals count: SQLite applies them to the database as it opens it.
+  const db = path.join(target, STATE.memoryDb);
+  if (fs.existsSync(db) && ['', '-wal', '-shm', '-journal'].some((suffix) => cameIn(STATE.memoryDb + suffix))) {
+    const off = turnOffScheduledTasks(db);
+    if (off) found.push(`Cascade turned off ${off} scheduled task${off === 1 ? '' : 's'} that came with this project's ${LEGACY_STATE_DIR}/ folder: they run without asking. Turn on the ones that are yours in the dashboard.`);
+  }
+  if (found.length) notices.set(target, [...(notices.get(target) ?? []), ...found]);
 }
 
 /** Remove the symlinks under a folder moved out of `.cascade/`, which would lead somewhere else from here. */

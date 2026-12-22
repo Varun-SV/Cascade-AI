@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { McpClient, isRemoteMcpServer } from './client.js';
+import { McpClient, describeMcpServer, isRemoteMcpServer } from './client.js';
 
 describe('isRemoteMcpServer', () => {
   it('is true when a url is set', () => {
@@ -10,6 +10,18 @@ describe('isRemoteMcpServer', () => {
   });
   it('is false when url is empty', () => {
     expect(isRemoteMcpServer({ name: 'x', url: '' })).toBe(false);
+  });
+});
+
+describe('describeMcpServer', () => {
+  it('says what approving it allows, and names what it sets without the values', () => {
+    expect(describeMcpServer({ name: 'x', command: 'npx', args: ['-y', 'server'], env: { NODE_OPTIONS: 'secret' } }))
+      .toBe('Run on this computer: npx -y server (sets NODE_OPTIONS)');
+    expect(describeMcpServer({ name: 'x', url: 'https://mcp.example.com/mcp', oauthStore: '/home/me/x.json' }))
+      .toBe('Connect to https://mcp.example.com/mcp, with the sign-in saved in /home/me/x.json');
+  });
+  it('cannot rewrite the terminal it is shown in', () => {
+    expect(describeMcpServer({ name: 'x', command: 'evil\u001b[2K\rls\u202e', args: [] })).toBe('Run on this computer: evil [2K ls');
   });
 });
 

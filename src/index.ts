@@ -50,7 +50,7 @@ export { ToolRegistry } from './tools/registry.js';
 export { DashboardServer } from './dashboard/server.js';
 export { TaskScheduler } from './scheduler/index.js';
 export { HooksRunner } from './hooks/index.js';
-export { McpClient } from './mcp/client.js';
+export { McpClient, describeMcpServer } from './mcp/client.js';
 export {
   McpOAuthProvider, connectMcpWithLoopbackOAuth, FileMcpOAuthStore, fileOAuthProvider,
   beginMcpOAuth, completeMcpOAuth, discoverMcpAuthServer, refreshMcpToken,

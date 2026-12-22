@@ -28,6 +28,7 @@ import type {
 import { CASCADE_VERSION, GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../../constants.js';
 import { statePath, STATE } from '../../config/project-state.js';
 import { writeProjectConfig } from '../../config/write-config.js';
+import { describeMcpServer, type McpServerConfig } from '../../mcp/client.js';
 import { applyProxyConfig } from '../../utils/proxy.js';
 import { Cascade, type DecisionLogEntry } from '../../core/cascade.js';
 import { Checkpoints, type Checkpoint } from '../../core/checkpoints.js';
@@ -633,6 +634,32 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     });
   }, [config, workspacePath, cachedModels]);
 
+  /**
+   * Ask about an MCP server in the approval dialog before it is connected to:
+   * the riskiest thing asked here, as a local one is a program to run.
+   * "Always" is kept in the project's config, so it is asked once.
+   */
+  const askForMcpServer = (cascade: Cascade) => ({ server }: { server: McpServerConfig }): void => {
+    dispatch({
+      type: 'SET_APPROVAL',
+      request: {
+        id: `mcp-${server.name}`,
+        tierId: 'MCP',
+        toolName: `mcp::${server.name}`,
+        input: server.url ? { url: server.url } : { command: server.command, args: server.args ?? [] },
+        description: describeMcpServer(server),
+        isDangerous: true,
+      },
+    });
+    approvalResolverRef.current = ({ approved, always }) => {
+      cascade.resolveMcpApproval(server.name, approved);
+      if (!approved || !always) return;
+      config.tools.mcpTrusted = [...new Set([...(config.tools.mcpTrusted ?? []), server.name])];
+      const written = writeProjectConfig(workspacePath, config as never, undefined, config.providers);
+      if (!written.ok) dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'error', content: `Failed to save the approval of ${server.name}: ${written.error}`, timestamp: new Date().toISOString() } });
+    };
+  };
+
   const globalStoreRef = useRef<MemoryStore | null>(null);
 
   const persistRuntimeSession = useCallback((status: 'ACTIVE' | 'COMPLETED' | 'FAILED', latestPrompt?: string) => {
@@ -737,6 +764,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     cascadeRef.current = new Cascade(config, workspacePath);
     // Before anything can call a model: /plan, the session's title and runs alike.
     attachCostNotice(cascadeRef.current.getRouter(), config, dispatch);
+    // Servers connect here, before any run has put its listeners on: with
+    // nobody listening, one not yet trusted is refused without being asked about.
+    cascadeRef.current.on('mcp:approval-required', askForMcpServer(cascadeRef.current));
     cascadeRef.current.init().catch(async (err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       setStartupWarning(`Init failed: ${await explainStartupError(message, config.providers).catch(() => message)}`);
@@ -1389,23 +1419,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     cascade.on('plan:approval-required', (payload: PlanApprovalRequest) => {
       setPlanApprovalRequest(payload);
     });
-    // Re-use the approval dialog for MCP server spawn requests. These are the
-    // riskiest events we expose — an arbitrary subprocess.
-    cascade.on('mcp:approval-required', (payload: { server: { name: string; command: string; args?: string[] } }) => {
-      const server = payload.server;
-      dispatch({
-        type: 'SET_APPROVAL',
-        request: {
-          id: `mcp-${server.name}`,
-          tierId: 'MCP',
-          toolName: `mcp::${server.name}`,
-          input: { command: server.command, args: server.args ?? [] },
-          description: `Spawn MCP server "${server.name}" via command: ${server.command} ${server.args?.join(' ') ?? ''}`,
-          isDangerous: true,
-        },
-      });
-      approvalResolverRef.current = ({ approved }) => cascade.resolveMcpApproval(server.name, approved);
-    });
+    cascade.on('mcp:approval-required', askForMcpServer(cascade));
     // The router serves the whole session. Its generation moves on when the
     // run begins, and that run's own stats are kept under it: a call from the
     // previous run that settles late stays with that run.

@@ -38,19 +38,21 @@ export interface McpDiscoveryResult {
 /**
  * Connect to each server, list its tools, disconnect.
  *
- * Servers are pre-trusted here because the caller has already added them —
- * discovery reads a list, it never invokes anything. A server that fails is
+ * Listing connects, which starts a local server's command: a host whose
+ * servers can come from a project's config passes `trusted`, and any other
+ * server is reported as not trusted rather than started. Without it every
+ * server is connected to, for a host whose user added each one. A server that fails is
  * reported with its error rather than throwing, so one dead connector cannot
  * blank out the Settings panel for the working ones.
  */
-export async function discoverMcpTools(servers: McpServerConfig[]): Promise<McpDiscoveryResult[]> {
+export async function discoverMcpTools(servers: McpServerConfig[], opts: { trusted?: string[] } = {}): Promise<McpDiscoveryResult[]> {
   const results: McpDiscoveryResult[] = [];
 
   for (const server of servers) {
     // A fresh client per server: `getToolDefinitions()` is client-wide, so a
     // shared client would attribute every server's tools to whichever one
     // happened to connect, and one failure would poison the rest.
-    const client = new McpClient({ trustedServers: [server.name] });
+    const client = new McpClient({ trustedServers: opts.trusted ?? [server.name] });
     try {
       const authProvider = server.oauthStore ? fileOAuthProvider(server.oauthStore) : undefined;
       const connect = () => client.connect(server, authProvider ? { authProvider } : {});

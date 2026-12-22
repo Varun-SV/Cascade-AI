@@ -188,6 +188,8 @@ export class ConfigManager {
   private providersBase?: ProviderConfig[];
   /** Tier pins cleared by the revoked-credential migration this load. */
   private revokedPins: ClearedPin[] = [];
+  /** What THIS load found when it opened the project's state folder. */
+  private stateNotices: string[] = [];
   /** This load's revoked-credential explanation, joined with any retirement one. */
   private revokedNotice?: string;
   /**
@@ -226,7 +228,7 @@ export class ConfigManager {
    * loaded, its keys to the global credential store on the way.
    */
   private migrateLegacyState(): void {
-    // The config moves as it is; loadConfig() takes its keys out, after the
+    // The config's keys move with it; loadConfig() takes them out, after the
     // clean-up of retired and revoked ones.
     const moved = migrateProjectState(this.workspacePath);
     const legacy = path.join(this.workspacePath, LEGACY_STATE_DIR);
@@ -235,7 +237,8 @@ export class ConfigManager {
     } else if (legacyStateIsLink(this.workspacePath)) {
       console.warn(`Cascade left ${legacy} where it is: it is a symlink, and is not followed. Move what it holds to ${projectStateDir(this.workspacePath)} to keep using it.`);
     }
-    for (const notice of stateNotices(this.workspacePath)) console.warn(notice);
+    this.stateNotices = stateNotices(this.workspacePath);
+    for (const notice of this.stateNotices) console.warn(notice);
   }
 
   /**
@@ -394,10 +397,10 @@ export class ConfigManager {
     // console.warn alone is not enough — startRepl() clears the TTY right
     // after load() returns, and the desktop main process has no UI at all.
     // Keep the notice so each surface can show it once it has somewhere to
-    // draw; the log line stays for headless runs. Both migrations can fire in
-    // one load, so the notices are JOINED — assigning either one on its own
-    // dropped the other's explanation.
-    const notices: string[] = [];
+    // draw; the log line stays for headless runs. Several can fire in one load,
+    // so the notices are JOINED — assigning either one on its own dropped the
+    // other's explanation.
+    const notices: string[] = [...this.stateNotices];
     if (this.retiredCleanup) {
       const retired = describeCleanup(this.retiredCleanup);
       console.warn(retired);

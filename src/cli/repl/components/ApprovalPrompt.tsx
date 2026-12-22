@@ -57,7 +57,9 @@ export function summarizeApproval(request: ApprovalRequest): ApprovalSummary {
     case 'git': verb = 'wants to run'; what = `git ${str(i['operation'])} ${Array.isArray(i['args']) ? (i['args'] as unknown[]).map(String).join(' ') : ''}`.trim(); break;
     case 'github': verb = 'wants to'; what = `${str(i['operation']).replace(/_/g, ' ')} on GitHub${i['repo'] ? ` (${str(i['repo'])})` : ''}`; break;
     case 'browser': verb = 'wants to'; what = `${str(i['action'])} ${str(i['url'] ?? i['selector'] ?? '')}`.trim() + ' in the browser'; break;
-    default: what = `${request.toolName} ${oneLine(JSON.stringify(i), 80)}`;
+    default:
+      if (request.tierId === 'MCP') { verb = 'server'; what = request.toolName.replace(/^mcp::/, ''); break; }
+      what = `${request.toolName} ${oneLine(JSON.stringify(i), 80)}`;
   }
   const risk = request.risk;
   // "deletes build/" says it already; "sends something off this computer: git push…" needs both.
@@ -72,7 +74,7 @@ export function summarizeApproval(request: ApprovalRequest): ApprovalSummary {
       : risk.category === 'delete' ? '/undo can put back what the project\'s checkpoint holds (not files .gitignore leaves out)'
         : undoable(risk) ? '/undo can take it back'
           : '/undo can\'t take this back';
-  const always = risk?.level === 'risky' && risk.category ? `allow "${RISK_LABELS[risk.category]}" for this run` : 'allow for this run';
+  const always = request.tierId === 'MCP' ? 'always allow in this project' : risk?.level === 'risky' && risk.category ? `allow "${RISK_LABELS[risk.category]}" for this run` : 'allow for this run';
   return { who, verb, what, why, undo, always };
 }
 
