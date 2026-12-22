@@ -208,7 +208,7 @@ describe('a shared chat', () => {
 
 it('names a page\'s own inline scripts for its policy, and no other', () => {
   const hash = (s: string) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`;
-  expect(inlineScriptHashes('<script>\n a()\n</script><script type="module" src="/x.js"></script><script>b()</script>')).toBe(`${hash('\n a()\n')} ${hash('b()')}`);
+  expect(inlineScriptHashes('<script>\n a()\n</script><script type="module" src="/x.js"></script><SCRIPT defer>b()</SCRIPT >')).toBe(`${hash('\n a()\n')} ${hash('b()')}`);
   expect(inlineScriptHashes('')).toBe('');
 });
 

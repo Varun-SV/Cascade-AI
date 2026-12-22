@@ -178,7 +178,7 @@ const readIfThere = (file: string): string => { try { return fs.readFileSync(fil
 
 /** What a script-src policy calls the scripts written into a page itself. */
 export function inlineScriptHashes(html: string): string {
-  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]!).digest('base64')}'`).join(' ');
+  return [...html.matchAll(/<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].map((m) => `'sha256-${createHash('sha256').update(m[1]!).digest('base64')}'`).join(' ');
 }
 
 export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOptions = {}) {

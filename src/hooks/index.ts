@@ -95,9 +95,9 @@ function runHook(hook: HookDefinition, env: Record<string, string>, stdin: strin
   const limit = hook.timeout ?? DEFAULT_TIMEOUT_MS;
   return new Promise((resolve) => {
     if (signal?.aborted) { resolve({ ok: false, output: '', why: 'was not run: the run was cancelled' }); return; }
-    const child = spawn(windows ? 'cmd.exe' : '/bin/sh', windows ? ['/d', '/s', '/c', `"${hook.command}"`] : ['-c', hook.command], {
-      cwd, env: { ...process.env, ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      windowsVerbatimArguments: windows,
+    // The command is the user's own, for a shell to read; what it is about is only in `env` and `stdin`.
+    const child = spawn(hook.command, {
+      shell: true, cwd, env: { ...process.env, ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       // A group of its own, so that what the command started can be stopped with it.
       detached: !windows,
     });
