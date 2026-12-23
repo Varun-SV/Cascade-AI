@@ -311,6 +311,8 @@ export interface EscalationRequest {
    * does not send it.
    */
   goal?: string;
+  /** What only the person can answer, where that is why it stopped. */
+  question?: string;
   issues: string[];
   /** What the section has produced so far: what "Skip" keeps, and what a
    *  retry throws away. Shown, because it is half of the decision. */

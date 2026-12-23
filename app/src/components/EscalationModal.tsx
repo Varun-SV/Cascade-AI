@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { ChevronDown, ChevronRight, MessageSquareText, RotateCcw, SkipForward } from 'lucide-react';
 import { useAppDispatch, useAppSelector, dequeueEscalation } from '../store/index.js';
-import { CHOICES, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from '../lib/escalation-view.js';
+import { choicesFor, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from '../lib/escalation-view.js';
 
 /**
  * A section stopped and asked a question, shown as a card on the cascade:
@@ -28,7 +28,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
   const [now, setNow] = useState(() => Date.now());
 
   // A different section asking starts from nothing: guidance never carries across.
-  useEffect(() => { setChoice(null); setNote(''); setShowDraft(false); setShowGoal(false); }, [pending?.sectionId, pending?.taskId, pending?.requestId]);
+  useEffect(() => { setChoice(pending?.question ? 'guidance' : null); setNote(''); setShowDraft(false); setShowGoal(false); }, [pending?.sectionId, pending?.taskId, pending?.requestId]);
 
   useEffect(() => {
     if (!pending) return;
@@ -63,7 +63,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      const hit = CHOICES.find((c) => c.key.toLowerCase() === e.key.toLowerCase());
+      const hit = choicesFor(pending.question).find((c) => c.key.toLowerCase() === e.key.toLowerCase());
       if (hit) { e.preventDefault(); setChoice(hit.id); }
       // Enter on a focused button or link is that control's own (View, a card, the goal):
       // it confirms only when nothing interactive has the focus.
@@ -83,7 +83,8 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
   const urgent = seconds <= 60;
   const { checks, notes } = readIssues(pending.issues);
   const draft = draftPreview(pending.summary ?? '');
-  const chosen = CHOICES.find((c) => c.id === choice);
+  const choices = choicesFor(pending.question);
+  const chosen = choices.find((c) => c.id === choice);
   const icon = (id: EscalationChoice) => (id === 'guidance' ? <MessageSquareText size={15} /> : id === 'retry' ? <RotateCcw size={15} /> : <SkipForward size={15} />);
 
   const label: React.CSSProperties = { fontSize: 11.5, fontWeight: 500, color: 'var(--text-dim)', paddingTop: 1 };
@@ -112,7 +113,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
             <div style={{ height: '100%', width: `${left * 100}%`, borderRadius: 999, background: urgent ? 'var(--danger)' : 'var(--t2)', transition: 'width 1s linear' }} />
           </div>
           <span style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 11, color: urgent ? 'var(--danger)' : 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
-            {seconds > 0 ? `auto-fails in ${clock(seconds)}` : 'timed out'}
+            {seconds > 0 ? `moves on in ${clock(seconds)}` : 'timed out'}
           </span>
         </div>
 
@@ -132,6 +133,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
               Paused
             </span>
           </div>
+          {pending.question && <p style={{ margin: '2px 0', fontSize: 14, lineHeight: 1.5, color: 'var(--text)' }}>{pending.question}</p>}
           {pending.goal && (
             <button
               type="button"
@@ -149,7 +151,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
 
         {/* What failed, and what it has so far. */}
         <div style={{ margin: '0 18px', display: 'grid', gridTemplateColumns: '72px 1fr', columnGap: 12, rowGap: 10, padding: '10px 12px', borderRadius: 9, border: '1px solid var(--border)', background: 'var(--bg-base)', fontSize: 12 }}>
-          {(checks.length > 0 || notes.length > 0) && (
+          {!pending.question && (checks.length > 0 || notes.length > 0) && (
             <>
               <span style={label}>Checks</span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -193,8 +195,8 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
 
         {/* The three ways on. */}
         <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div role="radiogroup" aria-label={`What to do with ${pending.sectionTitle}`} style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-            {CHOICES.map((c) => {
+          <div role="radiogroup" aria-label={`What to do with ${pending.sectionTitle}`} style={{ display: 'grid', gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))`, gap: 8 }}>
+            {choices.map((c) => {
               const on = choice === c.id;
               return (
                 <button
@@ -233,15 +235,15 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); decide(); }
               }}
               rows={3}
-              aria-label={`Notes for ${pending.sectionTitle}`}
-              placeholder="What should it do differently? e.g. finish the stylesheet and keep it under one file"
+              aria-label={`${pending.question ? 'Answer' : 'Notes'} for ${pending.sectionTitle}`}
+              placeholder={pending.question ? 'Your answer' : 'What should it do differently? e.g. finish the stylesheet and keep it under one file'}
               style={{ width: '100%', boxSizing: 'border-box', resize: 'none', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', padding: '9px 12px', fontSize: 12.5, outline: 'none', fontFamily: 'inherit' }}
             />
           )}
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <span style={{ fontSize: 11, lineHeight: 1.4, color: 'var(--text-dim)' }}>
-              No answer in time fails this section; the rest of the run carries on.
+              With no answer in time, the run keeps what is done here and carries on.
             </span>
             <button
               type="button"

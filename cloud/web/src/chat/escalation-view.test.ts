@@ -7,6 +7,10 @@ describe('escalation view', () => {
       .toEqual({ checks: ['completeness', 'compliance', 'tests', 'lint'], notes: ['Ran out of time'] });
   });
 
+  it('keeps what a check found apart from its name', () => {
+    expect(readIssues(['Check failed: completeness, compliance — No prices, and no dates.'])).toEqual({ checks: ['completeness', 'compliance'], notes: ['No prices, and no dates.'] });
+  });
+
   it('gives the draft in one line, with its size', () => {
     expect(draftPreview('First line.\nSecond line.')).toEqual({ line: 'First line.', words: 4 });
     expect(draftPreview('x'.repeat(200), 20).line).toHaveLength(20);
