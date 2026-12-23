@@ -35,6 +35,7 @@ import type { CloudAttachment, CloudStore } from './db.js';
 import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { getSkill } from './skills.js';
+import { projectGuidance } from './projects.js';
 import { tenantScratchDir, tenantStateDir } from './paths.js';
 import { pendingMediaDir, sweepPendingMedia } from './pending-media.js';
 import { spendEntryFromRun, type SpendEntry } from './spend.js';
@@ -156,6 +157,8 @@ const ChatRunPayloadSchema = z.object({
   // after it (router/index.ts enforcePreflightBudget), so a request whose input
   // alone cannot fit the remaining allowance is declined rather than paid for.
   prompt: z.string().min(1),
+  /** The project a chat this run starts goes in. A chat there is keeps its own. */
+  projectId: optionalNonEmptyString,
   // Prior turns to persist as this conversation's history AT CREATION TIME.
   // Only read when no conversationId is given.
   //
@@ -1602,6 +1605,8 @@ export interface ChatRunDeps {
    * connectors. Default true.
    */
   accountContext?: boolean;
+  /** Whether the run may use the account's connected MCP servers. Default: as accountContext says. */
+  connectors?: boolean;
   /**
    * The browser relay, when this server has it on. A browser-mode run then uses the
    * user's own browser on one of their devices that is online, ahead of any browser
@@ -1770,7 +1775,11 @@ export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): P
  */
 function seedConversation(store: CloudStore, userId: string, payload: ChatRunPayload) {
   const history = payload.seedHistory;
-  if (!history?.length) return store.createConversation(userId, defaultChatTitle(payload.prompt));
+  if (!history?.length) {
+    const { id } = store.createConversation(userId, defaultChatTitle(payload.prompt));
+    if (payload.projectId) store.projects.assign(id, userId, payload.projectId);
+    return store.getConversation(id, userId);
+  }
   // The first turn names the thread better than the latest one does.
   const title = history[0]!.content.slice(0, 80);
   const seeded = store.importConversation(userId, title, null, history);
@@ -2164,7 +2173,10 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     : payload.sandbox
     ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, scipy, matplotlib, Pillow and scikit-learn load when imported. It cannot reach the user's computer and has no internet: no other package can be installed, so use those or the standard library. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
     : `You are working in a folder on the user's own computer ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no. Change or create only the files the request calls for.`;
-  const systemGuidance = [fileGuidance, workspaceGuidance, skillSystemPrompt].filter(Boolean).join('\n\n');
+  // The project's before the skill's: a skill picked for this message is the nearer word.
+  // Not for an outside app, like the rest of what the account holds.
+  const project = accountContext && conversation.projectId ? store.projects.get(conversation.projectId, userId) : null;
+  const systemGuidance = [fileGuidance, workspaceGuidance, projectGuidance(project), skillSystemPrompt].filter(Boolean).join('\n\n');
   const runPrompt = buildRunPrompt(payload.prompt, systemGuidance, memories, documents);
 
   const scratchDir = tenantScratchDir(env, userId);
@@ -2182,7 +2194,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // tool sources for this run. A fast answer is a single direct model call with
   // no orchestration/tools, so skip MCP there.
   // Never for an outside app's run: its sign-ins are the user's, not the app's.
-  const mcpServers = payload.fastAnswer || !accountContext ? [] : await resolveRunMcpServers(store, userId, env.SESSION_SECRET);
+  const mcpServers = payload.fastAnswer || !accountContext || deps.connectors === false ? [] : await resolveRunMcpServers(store, userId, env.SESSION_SECRET);
 
   // The user can raise/lower the per-run cost cap (their own keys pay); fall
   // back to the server's safety-rail default when they haven't set one.

@@ -24,11 +24,15 @@ To stop: `cascade chatgpt signout` (or **Sign out** in the desktop app) revokes 
 - **Provider keys** you add are stored on your computer (`~/.cascade-ai`), sent only to the provider they belong to.
 - **Your files and prompts** go only to the model providers you configured, for the runs you start. Files under `privacy.paths` local-only rules, and those in `.cascadeignore`, are not sent to cloud models.
 - **Your voice**, when you dictate a message, is turned into text on your own device (desktop app, web app and terminal alike). The recording is never uploaded, and it is not saved: only in the Windows terminal does it pass through a temporary file on your computer, deleted as soon as it has been read. The speech model is downloaded once from Hugging Face, which sees that download as any website would.
+- **Answers read aloud** use your device's own voices. Voices that would send the text to an online service are not used.
 - **Telemetry** is off unless you turn it on (`telemetry.enabled`).
 
 ## Cascade Cloud (the hosted web app)
 
-If you use Cascade Cloud, its server keeps your account (email and sign-in), your chats and runs, and the provider keys you save there. Cascade Cloud never uses a ChatGPT sign-in: the ChatGPT plan works only in the CLI and the desktop app.
+If you use Cascade Cloud, its server keeps your account (email and sign-in), your chats and runs, and the provider keys you save there for your apps and scheduled tasks (encrypted). Cascade Cloud never uses a ChatGPT sign-in: the ChatGPT plan works only in the CLI and the desktop app.
+
+- **A chat you share by link** can be read by anyone who has the link, until you stop sharing it. The page does not say whose it is.
+- **Notifications**, if you turn them on in a browser, go through that browser's own service (Google, Mozilla, Microsoft or Apple). They are encrypted for your browser and carry a chat's title and a short line, not the answer.
 
 ## Contact
 

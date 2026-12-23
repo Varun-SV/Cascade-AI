@@ -78,6 +78,13 @@ cascade -p "<prompt>"        # the same, as an option`),
         ['`cascade mcp list`', 'List configured MCP servers.'],
         ['`cascade mcp remove <name>`', 'Remove a server and its stored tokens.'],
       ),
+      h2('Hooks'),
+      table(
+        ['Command', 'What it does'],
+        ['`cascade hooks`', 'List this project\'s [hooks](/docs/hooks), numbered.'],
+        ['`cascade hooks add <when> <command>`', 'Run a command at `preToolUse`, `postToolUse`, `preTask` or `postTask`. `--tools <names>` limits it to some tools, `--name <name>` names it, `--timeout <seconds>` (default 10).'],
+        ['`cascade hooks remove <number>`', 'Remove one.'],
+      ),
       h2('Your browser, for Cloud runs'),
       table(
         ['Command', 'What it does'],

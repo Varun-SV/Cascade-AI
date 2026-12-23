@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import App from './App.js';
 import { NAVIGATE_EVENT, currentWhere, navigateTo, type Where } from './lib/nav.js';
 import { isDocsPath } from './docs/route.js';
+import SharedChat from './components/SharedChat.js';
 import OAuthConsent from './components/OAuthConsent.js';
 import { OAUTH_AUTHORIZE_PATH } from './lib/oauthReturn.js';
 
@@ -34,5 +35,8 @@ export default function Root() {
   }
   // Sign in with Cascade: an outside app's consent page. Its own surface, not the chat app.
   if (where.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthConsent />;
+  // A chat someone shared: read without signing in, and without starting the chat app.
+  const shared = /^\/s\/([\w-]{10,64})\/?$/.exec(where.pathname);
+  if (shared) return <SharedChat token={shared[1]!} />;
   return <App />;
 }

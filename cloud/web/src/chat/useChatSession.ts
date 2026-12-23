@@ -476,7 +476,11 @@ export function useChatSession(
    * run, from this pane's own adoption of the id, never from navigation.
    */
   onFirstTurnConversation?: (conversationId: string, workspaceDeviceId: string | undefined, runId: string) => void,
+  /** The project a chat started now goes in, read when its first message is sent. */
+  getProjectId?: () => string | undefined,
 ) {
+  const projectGetterRef = useRef(getProjectId);
+  projectGetterRef.current = getProjectId;
   const workspaceDeviceGetterRef = useRef(getWorkspaceDeviceId);
   workspaceDeviceGetterRef.current = getWorkspaceDeviceId;
   const firstTurnCallbackRef = useRef(onFirstTurnConversation);
@@ -2966,6 +2970,7 @@ export function useChatSession(
       // the user has switched to a chat that works somewhere else.
       // The conversation's environment as chosen: a computer's id, or a sandbox in this tab.
       const environment = workspaceDeviceGetterRef.current?.() || undefined;
+      const projectId = conversationIdRef.current ? undefined : projectGetterRef.current?.();
       const { workspaceDeviceId, sandbox } = environmentForRun(environment);
       // Only a first turn takes the slot: a send in a chat with an id must not wipe the record
       // of a first turn still waiting to be named in another chat.
@@ -3034,6 +3039,7 @@ export function useChatSession(
         if (pendingSendRef.current?.token !== thisSend) return;
         const payload = {
             conversationId,
+            projectId,
             runId: thisRunId,
             prompt: text,
             providers,

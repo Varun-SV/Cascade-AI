@@ -141,6 +141,7 @@ describe('what else a .cascade/ that came with the project could do unasked', ()
       expect(notice).toContain(name);
     }
     expect(notice).not.toContain('known-to-the-author');
+    expect(notice).toContain('cascade hooks add');
   });
 
   it('leaves a config that asks for nothing of the kind as it is, without a notice', async () => {

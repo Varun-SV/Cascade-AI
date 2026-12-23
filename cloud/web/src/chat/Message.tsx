@@ -1,6 +1,8 @@
-import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { pageVoice } from '@cascade/speech';
+import { toast } from '../lib/toast.js';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Copy, Check, RotateCcw, ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, FileText, Download, UploadCloud, Loader2, Eye, ThumbsUp, ThumbsDown, Image as ImageIcon, Film, Clock } from 'lucide-react';
+import { Copy, Check, RotateCcw, ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, FileText, Download, UploadCloud, Loader2, Eye, ThumbsUp, ThumbsDown, Image as ImageIcon, Film, Clock, Square, Volume2 } from 'lucide-react';
 import { uploadUrl, saveFile, setFeedback, clearFeedback, fileDownloadUrl, type Verdict, type PendingMedia } from '../lib/api.js';
 import { usePendingMedia, markPendingMediaSaved } from '../lib/pendingMedia.js';
 import Markdown from '../components/Markdown.js';
@@ -28,7 +30,7 @@ interface GeneratedFile { name: string; content: string }
 
 // A hosted run delivers files as ```file:<name>``` fenced blocks (it has no disk
 // tools). Pull them out so we can render download/save cards instead of raw code.
-function extractGeneratedFiles(md: string): { files: GeneratedFile[]; rest: string } {
+export function extractGeneratedFiles(md: string): { files: GeneratedFile[]; rest: string } {
   const files: GeneratedFile[] = [];
   const rest = md.replace(/```file:([^\n`]+)\n([\s\S]*?)```/g, (_m, name: string, content: string) => {
     files.push({ name: name.trim().slice(0, 200), content: content.replace(/\n$/, '') });
@@ -102,7 +104,8 @@ function SandboxFileCard({ path, open }: { path: string; open: OpenLocalFile }) 
   );
 }
 
-function GeneratedFileCard({ file }: { file: GeneratedFile }) {
+/** `canSave`: false for a reader of a shared chat, who may have no account to save to. */
+export function GeneratedFileCard({ file, canSave = true }: { file: GeneratedFile; canSave?: boolean }) {
   const [busy, setBusy] = useState(false);     // metered save
   const [saved, setSaved] = useState(false);
   const [dl, setDl] = useState(false);          // binary render + download
@@ -181,7 +184,7 @@ function GeneratedFileCard({ file }: { file: GeneratedFile }) {
       <button type="button" onClick={download} disabled={dl} aria-label="Download" title="Download" className="cz-btn cz-btn-ghost cz-btn-sm">
         {dl ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
       </button>
-      {saveButton(false)}
+      {canSave && saveButton(false)}
       {viewing && (
         <FileViewerModal
           name={file.name}
@@ -190,7 +193,7 @@ function GeneratedFileCard({ file }: { file: GeneratedFile }) {
           src={ext === 'pdf' ? (pdfUrl ?? undefined) : undefined}
           kindOverride={exportable ? (ext === 'pdf' ? 'pdf' : sourceKind) : undefined}
           onClose={closeView}
-          actions={saveButton(true)}
+          {...(canSave ? { actions: saveButton(true) } : {})}
         />
       )}
     </div>
@@ -466,6 +469,28 @@ function CopyButton({ getText, className }: { getText: () => string; className?:
   );
 }
 
+/** Reads the answer aloud with the device's own voice; the same button stops it. */
+export function ReadAloudButton({ getText }: { getText: () => string }) {
+  const voice = pageVoice();
+  const { reading, problem } = useSyncExternalStore(voice.subscribe, voice.state);
+  const failed = problem !== null && problem.answer === getText() ? problem.message : null;
+  useEffect(() => { if (failed) toast(failed); }, [failed]);
+  if (!voice.supported()) return null;
+  const mine = reading !== null && reading === getText();
+  return (
+    <button
+      type="button"
+      aria-label={mine ? 'Stop reading' : 'Read aloud'}
+      title={mine ? 'Stop reading' : 'Read aloud'}
+      aria-pressed={mine}
+      onClick={() => { if (mine) voice.stop(); else void voice.read(getText()); }}
+      className={`cz-ib cz-ib-sm ${mine ? 'text-accent-500' : ''}`}
+    >
+      {mine ? <Square size={13} /> : <Volume2 size={15} />}
+    </button>
+  );
+}
+
 // The < n/m > branch navigator — shown on any message that has siblings (an
 // edited prompt or a regenerated reply), stepping the active path between them.
 function SiblingNav({ message, onSelect }: { message: ChatMessage; onSelect?: (id: string) => void }) {
@@ -507,7 +532,7 @@ function SiblingNav({ message, onSelect }: { message: ChatMessage; onSelect?: (i
 // instead of leaking into the answer. An unterminated trailing `<think>` means
 // the model is still thinking — everything after it is in-progress reasoning,
 // not answer text. Mirrors the desktop app's ChatPanel.
-function splitThinking(content: string): { thinking: string; answer: string; thinkingOpen: boolean } {
+export function splitThinking(content: string): { thinking: string; answer: string; thinkingOpen: boolean } {
   let thinking = '';
   let answer = content.replace(/<think>([\s\S]*?)<\/think>\s*/g, (_m, inner: string) => {
     thinking += (thinking ? '\n\n' : '') + inner.trim();
@@ -854,6 +879,7 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
             <div className="ml-auto flex items-center gap-px opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
               <SiblingNav message={message} onSelect={onSelectSibling} />
               <CopyButton getText={() => splitThinking(message.content).answer || message.content} />
+              <ReadAloudButton getText={() => splitThinking(message.content).answer} />
               {/* Only a persisted message can carry a verdict — an id is what the
                   server keys the vote on, and a still-streaming reply has none. */}
               {message.id && <FeedbackButtons messageId={message.id} initial={message.verdict} />}

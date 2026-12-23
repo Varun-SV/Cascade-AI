@@ -113,7 +113,7 @@ export default function ConnectedAppsSettings({ providers = [], origin = window.
 
   async function saveProviders() {
     const n = providers.length;
-    if (!window.confirm(`Save the ${n} provider key${n === 1 ? '' : 's'} in this browser for your apps? They are kept encrypted on the server and used only for calls made with your API keys.`)) return;
+    if (!window.confirm(`Save the ${n} provider key${n === 1 ? '' : 's'} in this browser for your apps and scheduled tasks? They are kept encrypted on the server and used only for calls made with your API keys and for your scheduled tasks.`)) return;
     setBusy('providers');
     try {
       setSaved(await saveAppProviderKeys(providers));
@@ -126,7 +126,7 @@ export default function ConnectedAppsSettings({ providers = [], origin = window.
   }
 
   async function removeProviders() {
-    if (!window.confirm('Remove the provider keys saved for apps? Apps then have to send their own.')) return;
+    if (!window.confirm('Remove the provider keys saved on the server? Apps then have to send their own, and your scheduled tasks stop working.')) return;
     setBusy('providers');
     try {
       setSaved(await removeAppProviderKeys());
@@ -222,10 +222,10 @@ export default function ConnectedAppsSettings({ providers = [], origin = window.
 
       {saved?.enabled && (
         <section aria-labelledby="apps-providers-heading">
-          <h3 id="apps-providers-heading" className="mb-1 text-[13px] font-semibold text-ink-100">Provider keys for apps</h3>
+          <h3 id="apps-providers-heading" className="mb-1 text-[13px] font-semibold text-ink-100">Provider keys for apps and scheduled tasks</h3>
           <p className="text-[12.5px] leading-snug text-ink-300">
-            An app&apos;s runs need model keys too. Your keys normally stay in this browser, so save them here for your apps to use.
-            They are kept encrypted on the server, used only for calls made with your API keys, and never shown again.
+            An app&apos;s runs need model keys too, and so do your scheduled tasks. Your keys normally stay in this browser, so save them here for those to use.
+            They are kept encrypted on the server, used only for calls made with your API keys and for your scheduled tasks, and never shown again.
           </p>
           {saved.saved ? (
             <>

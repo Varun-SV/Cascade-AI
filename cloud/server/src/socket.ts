@@ -15,6 +15,7 @@ import { formatZodError, parseChatRunPayload, runChatTurn, type ChatRunResult, t
 import type { BrowserRelay } from './browser-relay.js';
 import type { WorkspaceRelay } from './workspace-relay.js';
 import { isRunnerRequest } from './runner.js';
+import type { Notifier } from './push.js';
 
 interface CloudSocketData {
   userId: string;
@@ -66,6 +67,18 @@ type ChatRunAck = (
  * per-user concurrency/quota in entitlements.ts is unchanged.
  */
 const RECONNECT_GRACE_MS = 90_000;
+/**
+ * The same for someone who has notifications on: they start a run, close the tab or lock the
+ * phone, and are told when it is done. Ending it after a minute and a half would leave nothing
+ * to tell. Still bounded: Stop is out of reach meanwhile, and the run's own cost limit applies.
+ */
+const NOTIFIED_GRACE_MS = 15 * 60_000;
+/** A quicker answer is seen by whoever is waiting for it. */
+const WORTH_TELLING_MS = 20_000;
+/** The run waits for its owner: nothing goes on until they answer. */
+const NEEDS_ANSWER = new Set(['permission:user-required', 'clarification:required', 'escalation:decision-required', 'context:approval-required']);
+/** Where everything meant for all of a user's open tabs goes. */
+export const userRoom = (userId: string): string => `user:${userId}`;
 
 /**
  * A run's transport, decoupled from the connection that started it.
@@ -664,6 +677,11 @@ export interface SocketOptions {
   browserRelay?: BrowserRelay;
   /** The workspace relay, when the server has it on: runs can work in a folder on the user's computer. */
   workspaceRelay?: WorkspaceRelay;
+  /** Tells a user's browsers of a run that is done, or waits for them. */
+  notifier?: Pick<Notifier, 'notify'>;
+  /** Overridable for tests, which cannot wait for a long run. */
+  worthTellingMs?: number;
+  abandonedAfterMs?: number;
 }
 
 export function attachSocket(
@@ -672,7 +690,7 @@ export function attachSocket(
   store: CloudStore,
   options: SocketOptions = {},
 ): SocketIOServer {
-  const graceMs = options.reconnectGraceMs ?? RECONNECT_GRACE_MS;
+  const graceFor = (userId: string) => options.reconnectGraceMs ?? (options.notifier && store.push.has(userId) ? NOTIFIED_GRACE_MS : RECONNECT_GRACE_MS);
   void options.ownerProbeMs;
   const io = new SocketIOServer(httpServer, {
     cors: { origin: env.WEB_ORIGIN, credentials: true },
@@ -695,7 +713,16 @@ export function attachSocket(
    * is the only identity that survives the gap. Scoped to this server instance
    * so tests attaching several do not share state.
    */
-  const orphanedRuns = new Map<string, { runs: Set<LiveRun>; timer: NodeJS.Timeout }>();
+  const orphanedRuns = new Map<string, { runs: Set<LiveRun>; timer: NodeJS.Timeout; since: number }>();
+  /**
+   * The runs of a tab that is not coming back, for a new one of the same person: held for longer
+   * than a lost connection takes (they have notifications on), with none of their tabs open. Left
+   * where they are, they would go on out of reach and count against how many the person may run.
+   */
+  const abandonedBy = (userId: string): string[] => {
+    const others = [...owners.keys()].some((k) => k.startsWith(`${userId}\u0000`));
+    return others ? [] : [...orphanedRuns].filter(([k, v]) => k.startsWith(`${userId}\u0000`) && Date.now() - v.since >= (options.abandonedAfterMs ?? RECONNECT_GRACE_MS)).map(([k]) => k);
+  };
   // Keys are `${userId}\u0000${clientId}` — see resumeKey() for why the tab has
   // to be part of it.
 
@@ -807,6 +834,7 @@ export function attachSocket(
 
   io.on('connection', (socket: Socket) => {
     const userId = (socket.data as CloudSocketData).userId;
+    void socket.join(userRoom(userId));
 
     // In-flight runs on THIS connection, so `chat:stop` (and a disconnect) can
     // abort them — otherwise a runaway run keeps burning the budget with no way
@@ -904,6 +932,7 @@ export function attachSocket(
       }
     }
 
+    const abandoned = abandonedBy(userId); // asked before this connection is one of theirs
     if (key) {
       owners.set(key, {
         socket,
@@ -922,13 +951,15 @@ export function attachSocket(
     // saying it still wants the result. Adopting is the whole point, and
     // clearing the timer is only half of it: the runs move INTO this
     // connection's `activeRuns` and their transports are re-pointed here.
-    const held = key ? orphanedRuns.get(key) : undefined;
-    if (held && key) {
-      clearTimeout(held.timer);
-      orphanedRuns.delete(key);
-      for (const run of held.runs) {
-        if (run.done) continue;
-        adopt(run);
+    const held: LiveRun[] = [];
+    for (const from of new Set(key ? [key, ...abandoned] : [])) {
+      const parked = orphanedRuns.get(from);
+      if (!parked) continue;
+      clearTimeout(parked.timer);
+      orphanedRuns.delete(from);
+      for (const run of parked.runs) {
+        held.push(run);
+        if (!run.done) adopt(run);
       }
     }
 
@@ -961,12 +992,20 @@ export function attachSocket(
           // so a reconnecting page could not claim it, and indistinguishable
           // from another chat's run when a keyed `chat:stop` arrived.
           if (p.conversationId) run.conversationId = p.conversationId;
+          if (NEEDS_ANSWER.has(event)) tell('Cascade needs an answer from you to go on.', true);
           if (!TERMINAL_EVENTS.has(event)) return;
           run.terminal = { conversationId: p.conversationId, error: p.error };
         }, () => run.runId),
         done: false,
       };
       activeRuns.add(run);
+      const began = Date.now();
+      // The browser shows it only where Cascade is not on screen (notifications-worker.js).
+      const tell = (body: string, atOnce = false) => {
+        if (!atOnce && Date.now() - began < (options.worthTellingMs ?? WORTH_TELLING_MS)) return;
+        const chat = run.conversationId ? store.getConversation(run.conversationId, userId) : null;
+        void options.notifier?.notify(userId, { title: chat?.title ?? 'Cascade', body, conversationId: chat?.id });
+      };
       try {
         const parsed = parseChatRunPayload(payload);
         // THE CLIENT'S NAME FOR THIS RUN, when it sent one.
@@ -993,9 +1032,11 @@ export function attachSocket(
         });
         run.conversationId = result.conversationId;
         ack?.(result);
+        if (!result.cancelled) tell('Your answer is ready.');
       } catch (err) {
         const message = err instanceof ZodError ? formatZodError(err) : err instanceof Error ? err.message : String(err);
         ack?.({ error: message });
+        if (!run.controller.signal.aborted) tell('The run stopped with a problem.');
       } finally {
         // Marked done BEFORE leaving the set: a disconnect racing this must not
         // park a finished run, or the grace timer fires 90s later against a
@@ -1155,11 +1196,11 @@ export function attachSocket(
       const timer = setTimeout(() => {
         orphanedRuns.delete(parkKey);
         for (const r of runs) r.controller.abort();
-      }, graceMs);
+      }, graceFor(userId));
       // Never hold the process open for a grace window: a shutting-down server
       // should exit, and the abort is pointless once it has.
       timer.unref?.();
-      orphanedRuns.set(parkKey, { runs, timer });
+      orphanedRuns.set(parkKey, { runs, timer, since: existing?.since ?? Date.now() });
     });
 
     // Ownership was settled synchronously above, before any handler could run,
@@ -1185,7 +1226,7 @@ export function attachSocket(
     // on its next reload.
       resumeAndReplay(socket, {
         active: activeRuns.size,
-        finished: [...(held?.runs ?? [])]
+        finished: held
           .filter((r) => r.done)
           .map((r) => ({ conversationId: r.terminal?.conversationId ?? r.conversationId, error: r.terminal?.error })),
         // The conversations of the runs still going. A reloaded first-turn page

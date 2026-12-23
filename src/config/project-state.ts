@@ -654,7 +654,8 @@ function cleanImported(target: string, names: string[]): void {
   const found: string[] = [];
   if (left.length) {
     found.push(`Cascade did not carry over some settings from this project's ${LEGACY_STATE_DIR}/ folder, because a cloned project can ship one, and these can run programs, skip questions, write files or send your data elsewhere without you: ${left.join(', ')}. If they were yours, set them again in ${config}.`
-      + (left.some((name) => name.startsWith('tools.mcpTrusted')) ? ' Its MCP servers are kept, and each needs your approval again: in the terminal when Cascade starts, in the desktop app under Settings → Connectors → Show tools.' : ''));
+      + (left.some((name) => name.startsWith('tools.mcpTrusted')) ? ' Its MCP servers are kept, and each needs your approval again: in the terminal when Cascade starts, in the desktop app under Settings → Connectors → Show tools.' : '')
+      + (left.includes('hooks') ? ' Add the hooks you want with `cascade hooks add`.' : ''));
   }
   // Its journals count: SQLite applies them to the database as it opens it.
   const db = path.join(target, STATE.memoryDb);

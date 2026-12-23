@@ -65,6 +65,7 @@ import { RunBreaker } from './run-breaker.js';
 import { T3Worker } from './tiers/t3-worker.js';
 import { depthForTier, depthLabel } from './depth.js';
 import { ToolRegistry } from '../tools/registry.js';
+import { HooksRunner } from '../hooks/index.js';
 import { McpClient } from '../mcp/client.js';
 import { fileOAuthProvider, withOAuthStoreLock } from '../mcp/oauth.js';
 import { distillSessionFacts, buildSessionTranscript, sessionWorthRemembering } from './knowledge/session-memory.js';
@@ -144,6 +145,7 @@ ${prompt}`;
 export class Cascade extends EventEmitter {
   private router: CascadeRouter;
   private toolRegistry: ToolRegistry;
+  private readonly hooks: HooksRunner;
   private multimodal: MultimodalRegistry;
   private mediaSink?: AssetSink;
   /**
@@ -221,6 +223,8 @@ export class Cascade extends EventEmitter {
       },
     });
     this.toolRegistry = new ToolRegistry(this.config.tools, workspacePath);
+    this.hooks = new HooksRunner(this.config.hooks ?? {}, workspacePath);
+    this.toolRegistry.setHooks(this.hooks);
     // Generation models (image / speech / transcription) were filtered out of
     // the CHAT pool because a text turn routed to them fails — but that left
     // them unreachable entirely, even with the key already configured. The
@@ -2311,7 +2315,38 @@ ${prompt}`
     }
   }
 
+  /**
+   * Runs a task, with the user's hooks around it. One before it that fails stops the task;
+   * what it prints otherwise is given to the task as context. One after it is told how it
+   * ended, and changes nothing about it.
+   */
   async run(options: CascadeRunOptions): Promise<CascadeRunResult> {
+    if (!this.hooks.has('preTask', 'postTask')) return this.runTask(options);
+    const before = await this.hooks.runPreTask(options.routingPrompt ?? options.prompt, { signal: options.signal });
+    if (!before.success) throw new Error(`This task was not started: your preTask hook ${before.error}`);
+    if (before.output) {
+      options = {
+        ...options,
+        routingPrompt: options.routingPrompt ?? options.prompt,
+        prompt: `${options.prompt}\n\n[Added by the user's preTask hook]\n${before.output}`,
+      };
+    }
+    const began = Date.now();
+    const after = async (output: string, status: 'completed' | 'cancelled' | 'failed') => {
+      const done = await this.hooks.runPostTask(output, Date.now() - began, status);
+      if (!done.success && this.listenerCount('log') > 0) this.emit('log', { level: 'warn', message: `Your postTask hook ${done.error}` });
+    };
+    try {
+      const result = await this.runTask(options);
+      await after(result.output, options.signal?.aborted ? 'cancelled' : 'completed');
+      return result;
+    } catch (err) {
+      await after('', options.signal?.aborted ? 'cancelled' : 'failed');
+      throw err;
+    }
+  }
+
+  private async runTask(options: CascadeRunOptions): Promise<CascadeRunResult> {
     await this.init();
     // Reset the per-task budget allowance so this run starts with a fresh ceiling.
     this.router.beginRun();
