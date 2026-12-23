@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, MessageSquareText, RotateCcw, SkipForward, ChevronDown } from 'lucide-react';
 import Modal from '../components/Modal.js';
 import { escalationKey, type EscalationRequest } from './useChatSession.js';
-import { CHOICES, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from './escalation-view.js';
+import { choicesFor, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from './escalation-view.js';
 
 /**
  * Every section that has stopped and asked a question.
@@ -118,7 +118,8 @@ function ParkedSection({
   const { checks, notes } = readIssues(request.issues);
   const draft = draftPreview(request.summary ?? '');
   const ready = choice !== null && (choice !== 'guidance' || note.trim().length > 0);
-  const chosen = CHOICES.find((c) => c.id === choice);
+  const choices = choicesFor(request.question);
+  const chosen = choices.find((c) => c.id === choice);
 
   const pick = (id: EscalationChoice) => setChoice(id);
   const confirm = () => {
@@ -133,7 +134,7 @@ function ParkedSection({
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      const hit = CHOICES.find((c) => c.key.toLowerCase() === e.key.toLowerCase());
+      const hit = choices.find((c) => c.key.toLowerCase() === e.key.toLowerCase());
       if (hit) { e.preventDefault(); pick(hit.id); }
       // Enter on a focused button or link is that control's own (View, a card, the goal):
       // it confirms only when nothing interactive has the focus.
@@ -169,13 +170,15 @@ function ParkedSection({
 
       {/* Where in the cascade it stopped. */}
       <div className="flex flex-col gap-1.5 px-4 pb-3 pt-2.5">
-        <nav aria-label="Where in the run" className="flex flex-wrap items-center gap-1 text-[11px] text-ink-400">
-          <Crumb dot="bg-t1">Plan</Crumb>
-          <ChevronRight size={11} className="text-ink-500" />
-          <Crumb dot="bg-t2">{request.position ? `Section ${request.position.index} of ${request.position.of}` : 'Section'}</Crumb>
-          <ChevronRight size={11} className="text-ink-500" />
-          <Crumb dot="bg-t3">Review</Crumb>
-        </nav>
+        {!request.question && (
+          <nav aria-label="Where in the run" className="flex flex-wrap items-center gap-1 text-[11px] text-ink-400">
+            <Crumb dot="bg-t1">Plan</Crumb>
+            <ChevronRight size={11} className="text-ink-500" />
+            <Crumb dot="bg-t2">{request.position ? `Section ${request.position.index} of ${request.position.of}` : 'Section'}</Crumb>
+            <ChevronRight size={11} className="text-ink-500" />
+            <Crumb dot="bg-t3">Review</Crumb>
+          </nav>
+        )}
         <div className="flex items-start justify-between gap-3">
           <h3 className="text-[15px] font-semibold leading-snug text-ink-50">{request.sectionTitle}</h3>
           <span className="mt-0.5 shrink-0 rounded-full border border-warning-500/40 bg-warning-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-warning-300">
@@ -197,8 +200,8 @@ function ParkedSection({
       </div>
 
       {/* What failed, and what it has so far. */}
-      <dl className="mx-4 grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-2.5 rounded-lg border border-elev/10 bg-elev/[0.04] px-3 py-2.5 text-xs">
-        {(checks.length > 0 || notes.length > 0) && (
+      {(!request.question || draft.words > 0) && <dl className="mx-4 grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-2.5 rounded-lg border border-elev/10 bg-elev/[0.04] px-3 py-2.5 text-xs">
+        {!request.question && (checks.length > 0 || notes.length > 0) && (
           <>
             <dt className="pt-0.5 font-medium text-ink-400">Checks</dt>
             <dd className="flex flex-col gap-1.5">
@@ -241,12 +244,12 @@ function ParkedSection({
             </dd>
           </>
         )}
-      </dl>
+      </dl>}
 
       {/* The three ways on. */}
       <div className="flex flex-col gap-3 p-4">
-        <div role="radiogroup" aria-label={`What to do with ${request.sectionTitle}`} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {CHOICES.map((c) => {
+        <div role="radiogroup" aria-label={`What to do with ${request.sectionTitle}`} className={`grid grid-cols-1 gap-2 ${choices.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+          {choices.map((c) => {
             const on = choice === c.id;
             return (
               <button
@@ -303,7 +306,7 @@ function ParkedSection({
             disabled={!ready}
             className="shrink-0 rounded-md bg-accent-500 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-accent-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {chosen ? (request.question && chosen.id === 'guidance' ? 'Send answer' : chosen.confirm) : 'Choose how to continue'}
+            {chosen ? chosen.confirm : 'Choose how to continue'}
           </button>
         </div>
       </div>

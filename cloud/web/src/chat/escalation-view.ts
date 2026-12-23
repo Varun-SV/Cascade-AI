@@ -55,3 +55,11 @@ export const CHOICES: ReadonlyArray<{ id: EscalationChoice; key: string; label: 
   { id: 'retry', key: 'R', label: 'Retry', detail: 'Redo it the same way. Replaces the draft.', confirm: 'Retry as-is' },
   { id: 'skip', key: 'S', label: 'Skip', detail: 'Keep the draft and move on.', confirm: 'Skip and keep draft' },
 ];
+
+const ANSWERS: typeof CHOICES = [
+  { ...CHOICES[0]!, key: 'A', label: 'Answer', detail: 'Cascade goes on with what you say.', confirm: 'Send answer' },
+  { ...CHOICES[2]!, label: 'Go on without it', detail: 'Keep what there is, as it is.', confirm: 'Go on without it' },
+];
+
+/** The ways on: for a question, answering it or not; doing it the same way again would only ask again. */
+export const choicesFor = (question?: string): typeof CHOICES => (question ? ANSWERS : CHOICES);

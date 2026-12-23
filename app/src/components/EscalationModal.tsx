@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { ChevronDown, ChevronRight, MessageSquareText, RotateCcw, SkipForward } from 'lucide-react';
 import { useAppDispatch, useAppSelector, dequeueEscalation } from '../store/index.js';
-import { CHOICES, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from '../lib/escalation-view.js';
+import { choicesFor, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from '../lib/escalation-view.js';
 
 /**
  * A section stopped and asked a question, shown as a card on the cascade:
@@ -63,7 +63,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      const hit = CHOICES.find((c) => c.key.toLowerCase() === e.key.toLowerCase());
+      const hit = choicesFor(pending.question).find((c) => c.key.toLowerCase() === e.key.toLowerCase());
       if (hit) { e.preventDefault(); setChoice(hit.id); }
       // Enter on a focused button or link is that control's own (View, a card, the goal):
       // it confirms only when nothing interactive has the focus.
@@ -83,7 +83,8 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
   const urgent = seconds <= 60;
   const { checks, notes } = readIssues(pending.issues);
   const draft = draftPreview(pending.summary ?? '');
-  const chosen = CHOICES.find((c) => c.id === choice);
+  const choices = choicesFor(pending.question);
+  const chosen = choices.find((c) => c.id === choice);
   const icon = (id: EscalationChoice) => (id === 'guidance' ? <MessageSquareText size={15} /> : id === 'retry' ? <RotateCcw size={15} /> : <SkipForward size={15} />);
 
   const label: React.CSSProperties = { fontSize: 11.5, fontWeight: 500, color: 'var(--text-dim)', paddingTop: 1 };
@@ -150,7 +151,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
 
         {/* What failed, and what it has so far. */}
         <div style={{ margin: '0 18px', display: 'grid', gridTemplateColumns: '72px 1fr', columnGap: 12, rowGap: 10, padding: '10px 12px', borderRadius: 9, border: '1px solid var(--border)', background: 'var(--bg-base)', fontSize: 12 }}>
-          {(checks.length > 0 || notes.length > 0) && (
+          {!pending.question && (checks.length > 0 || notes.length > 0) && (
             <>
               <span style={label}>Checks</span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -194,8 +195,8 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
 
         {/* The three ways on. */}
         <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div role="radiogroup" aria-label={`What to do with ${pending.sectionTitle}`} style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-            {CHOICES.map((c) => {
+          <div role="radiogroup" aria-label={`What to do with ${pending.sectionTitle}`} style={{ display: 'grid', gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))`, gap: 8 }}>
+            {choices.map((c) => {
               const on = choice === c.id;
               return (
                 <button
@@ -254,7 +255,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
                 opacity: ready ? 1 : 0.45, cursor: ready ? 'pointer' : 'not-allowed',
               }}
             >
-              {chosen ? (pending.question && chosen.id === 'guidance' ? 'Send answer' : chosen.confirm) : 'Choose how to continue'}
+              {chosen ? chosen.confirm : 'Choose how to continue'}
             </button>
           </div>
         </div>

@@ -71,6 +71,7 @@ describe('EscalationModal', () => {
     render(<EscalationModal requests={[parked({ question: 'Which budget should it fit?' })]} onResolve={onResolve} onDismiss={noop} onExpire={noop} />);
     expect(screen.getByText('Cascade needs an answer from you')).toBeInTheDocument();
     expect(screen.getByText('Which budget should it fit?')).toBeInTheDocument();
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual([expect.stringContaining('Answer'), expect.stringContaining('Go on without it')]);
     fireEvent.change(screen.getByLabelText('Answer for Section alpha'), { target: { value: 'Under 5 lakh' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
     expect(onResolve).toHaveBeenCalledWith('guidance', 'Under 5 lakh', 'req-1');
