@@ -42,6 +42,7 @@ import { GrepTool } from './grep.js';
 import { WebFetchTool } from './web-fetch.js';
 import { McpClient } from '../mcp/client.js';
 import { McpToolWrapper } from './mcp.js';
+import type { HooksRunner } from '../hooks/index.js';
 
 // ── Plugin System (Roadmap Stub) ──────────────────────────────────────────
 //
@@ -152,6 +153,8 @@ export class ToolRegistry extends EventEmitter {
   private readonly builtIns = new WeakSet<BaseTool>();
   /** The workspace's privacy policies, for the jail to hide local-only paths by. */
   private privacyPaths?: PrivacyPaths;
+  /** The user's own commands around each tool call, when they set any. */
+  private hooks: HooksRunner | undefined;
   /** Every configured secret value, for the jail to keep out of a command's environment. */
   private secretValues: () => string[] = () => [];
   /** Where shell, run_code and git launch what they run. */
@@ -427,7 +430,38 @@ export class ToolRegistry extends EventEmitter {
     throw new Error(`The workspace folder ${this.workspaceRoot} is no longer the folder this run started in — it was moved, removed or replaced — so no tool runs.`);
   }
 
+  setHooks(hooks: HooksRunner | undefined): void {
+    this.hooks = hooks?.has('preToolUse', 'postToolUse') ? hooks : undefined;
+  }
+
+  /**
+   * Runs a tool, with the user's hooks around it. Here rather than where a worker calls a
+   * tool, so that nothing goes past them: a tool an agent wrote calls others through this too.
+   * A hook before it that fails, for whatever reason, stops the call; one after it that fails
+   * has what it said added to the result, for the model to act on.
+   */
   async execute(
+    toolName: string,
+    input: Record<string, unknown>,
+    options: ToolExecuteOptions,
+  ): Promise<string> {
+    const { hooks } = this;
+    if (!hooks || !this.tools.has(toolName)) return this.executeTool(toolName, input, options);
+    const context = () => ({ signal: options.signal, localOnly: options.isOffline?.() === true });
+    const before = await hooks.runPreToolUse(toolName, input, context());
+    if (!before.success) throw new Error(`${toolName} was not run: the user's hook ${before.error}`);
+    let output: string;
+    try {
+      output = await this.executeTool(toolName, input, options);
+    } catch (err) {
+      await hooks.runPostToolUse(toolName, '', input, err instanceof Error ? err.message : String(err), context());
+      throw err;
+    }
+    const after = await hooks.runPostToolUse(toolName, output, input, undefined, context());
+    return after.success ? output : `${output}\n\n[The user's hook after this call ${after.error}]`;
+  }
+
+  private async executeTool(
     toolName: string,
     input: Record<string, unknown>,
     options: ToolExecuteOptions,

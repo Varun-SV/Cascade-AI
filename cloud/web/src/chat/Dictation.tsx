@@ -9,6 +9,8 @@ export interface DictationControl {
   stage: DictationState['stage'];
   /** Words are being written into the box: it can be neither edited nor sent until they are done. */
   pending: boolean;
+  /** Whether any of the message was dictated; asking starts it afresh, for the next message. */
+  takeDictated: () => boolean;
 }
 
 /**
@@ -19,25 +21,29 @@ export function useDictation(value: string, setValue: (text: string) => void, bo
   const dictation = pageDictation();
   const latest = useRef({ value, setValue });
   useEffect(() => { latest.current = { value, setValue }; });
-  useEffect(() => dictation.attach(intoBox({
-    read() {
-      const { value: text } = latest.current;
-      return { text, start: box.current?.selectionStart ?? text.length, end: box.current?.selectionEnd ?? text.length };
-    },
-    write(text, caret) {
-      latest.current.setValue(text);
-      if (caret === undefined) return;
-      requestAnimationFrame(() => {
-        // Something else may have been put there in the meantime, with a cursor of its own.
-        if (box.current?.value !== text) return;
-        box.current.focus();
-        box.current.setSelectionRange(caret, caret);
-      });
-    },
-  })), [dictation, box]);
+  const dictated = useRef(false);
+  useEffect(() => {
+    const target = intoBox({
+      read() {
+        const { value: text } = latest.current;
+        return { text, start: box.current?.selectionStart ?? text.length, end: box.current?.selectionEnd ?? text.length };
+      },
+      write(text, caret) {
+        latest.current.setValue(text);
+        if (caret === undefined) return;
+        requestAnimationFrame(() => {
+          // Something else may have been put there in the meantime, with a cursor of its own.
+          if (box.current?.value !== text) return;
+          box.current.focus();
+          box.current.setSelectionRange(caret, caret);
+        });
+      },
+    });
+    return dictation.attach({ ...target, end(keep) { target.end(keep); if (keep) dictated.current = true; } });
+  }, [dictation, box]);
   const stage = useSyncExternalStore(dictation.subscribe, () => dictation.state().stage);
   const [supported] = useState(() => detectSpeechSupport().supported);
-  return { supported, stage, pending: stage === 'starting' || stage === 'recording' || stage === 'transcribing' };
+  return { supported, stage, takeDictated: () => { const was = dictated.current; dictated.current = false; return was; }, pending: stage === 'starting' || stage === 'recording' || stage === 'transcribing' };
 }
 
 export function DictationButton({ control, disabled }: { control: DictationControl; disabled?: boolean }) {

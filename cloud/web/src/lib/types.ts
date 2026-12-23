@@ -34,6 +34,10 @@ export interface CloudConversation {
   id: string;
   userId: string;
   title: string | null;
+  /** The project it is in, if any. */
+  projectId?: string | null;
+  /** A scheduled task answered here and it was not opened since. */
+  unseen?: boolean;
   createdAt: number;
   updatedAt: number;
 }

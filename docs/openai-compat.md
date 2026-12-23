@@ -38,7 +38,7 @@ is listening:
 | `escalation:decision-required` | `{ action: 'skip', automatic: true }` | 5 min → `timeout` |
 | `context:approval-required` | `true` (proceed) | 120 s → proceed |
 | `plan:approval-required` | `{ approved: true }` | 120 s → proceed |
-| `mcp:approval-required` | `false` (reject) | 30 s → reject |
+| `mcp:approval-required` | `false` (reject) | 30 s → reject, unless the listener calls the event's `keepWaiting()` |
 
 So an unattended caller does **not** need a new "autonomous mode" flag. It needs
 to **not attach the listeners** — the SDK already spells "nobody is watching" as

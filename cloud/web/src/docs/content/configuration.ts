@@ -24,7 +24,7 @@ export const CONFIGURATION: DocPage[] = [
         '`cascade doctor` prints where a project\'s config is.',
         'Set `CASCADE_GLOBAL_DIR` to move the whole `~/.cascade-ai` folder (for tests, or a portable install).',
         'Rename or move a project on the same disk and its state follows it. A copy, or a move to another disk, starts afresh, and Cascade says where the old state is.',
-        'A project that still has a `.cascade/` folder from an older version has it moved into the new place the first time Cascade opens it. A cloned project can ship such a folder too, so settings in it that could run programs or skip questions are left behind, with a notice: `tools.mcpTrusted`, `hooks`, `plugins`, `autonomy: "auto"`, `tools.processJail: "off"`, an open or unlocked `dashboard`, files to write to, and a `proxy`, `tools.remoteBrowser`, `tools.webSearch.searxngUrl` or `telemetry` that sends data elsewhere. Model providers with their own endpoint or key are not used until you allow them, unless you already have them on this computer, or they run on it and need no key. Where nobody can be asked, such as `cascade run`, Cascade stops until you answer with `cascade providers allow` or `cascade providers remove`. Scheduled tasks are turned off. MCP servers are kept, and each asks for your approval again.',
+        'A project that still has a `.cascade/` folder from an older version has it moved into the new place the first time Cascade opens it. A cloned project can ship such a folder too, so settings in it that could run programs or skip questions are left behind, with a notice: `tools.mcpTrusted`, `hooks`, `plugins`, `autonomy: "auto"`, `tools.processJail: "off"`, an open or unlocked `dashboard`, files to write to (`codeIndex.dbPath` among them), `benchmarks.sourceUrl`, and a `proxy`, `tools.remoteBrowser`, `tools.webSearch.searxngUrl` or `telemetry` that sends data elsewhere. Model providers with their own endpoint or key are not used until you allow them, unless you already have them on this computer, or they run on it and need no key. Where nobody can be asked, such as `cascade run`, Cascade stops until you answer with `cascade providers allow` or `cascade providers remove`. Scheduled tasks are turned off. MCP servers are kept, and each asks for your approval again.',
         'The config file is strict JSON, with no comments.',
       ),
       tip('You rarely need to edit the file. `/model` picks models, `/settings` changes most things, and both write the file for you.'),
@@ -156,7 +156,7 @@ export const CONFIGURATION: DocPage[] = [
         ['`telemetry.enabled`', '`false`', 'Anonymous usage stats.'],
         ['`theme`', '`"midnight"`', 'Terminal theme.'],
         ['`altScreen`', '`false`', 'Use the alternate screen buffer.'],
-        ['`hooks`', 'none', '`preToolUse`, `postToolUse`, `preTask`, `postTask`. Validated, but not run yet.'],
+        ['`hooks`', 'none', '`preToolUse`, `postToolUse`, `preTask`, `postTask`. Your own commands around tools and tasks: see [Hooks](/docs/hooks).'],
       ),
       warn('The dashboard binds to loopback by default. If you set `dashboard.host` to a network address, keep `dashboard.auth` on and set `CASCADE_DASHBOARD_PASSWORD`, because the dashboard can run tasks.'),
       h3('Unknown keys'),
@@ -248,6 +248,32 @@ build/
         ['`CASCADE_DASHBOARD_SECRET`', 'The secret that signs dashboard sessions. One is generated and saved if you set none.'],
       ),
       note('Commands that a run starts get a clean environment: provider keys and credential-file hints are removed from it by the [process jail](/docs/process-jail) and by the `git` tool.'),
+    ],
+  },
+  {
+    slug: 'hooks',
+    section: S,
+    title: 'Hooks',
+    summary: 'Run your own commands before and after tools and tasks.',
+    blocks: [
+      p('A hook is a command of yours that Cascade runs at a set moment, in the CLI, the desktop app and the SDK: lint a file after an agent changes it, stop a command you never want run, tell a script when a task is done.'),
+      code(`cascade hooks add postToolUse "npm run lint --silent" --tools file_write,file_edit
+cascade hooks add preToolUse "./guard.sh" --tools 'shell,mcp__github__*'
+cascade hooks add postTask "notify-send Cascade done"
+cascade hooks list
+cascade hooks remove 2`),
+      table(
+        ['When', 'If it fails'],
+        ['`preToolUse`, before a tool', 'The tool is not run, and the agent is told what the hook printed.'],
+        ['`postToolUse`, after a tool', 'What it printed is added to the tool\'s result, so the agent can put it right.'],
+        ['`preTask`, before a task', 'The task does not start. If it succeeds, what it prints is given to the task as context.'],
+        ['`postTask`, after a task', 'Nothing changes; it is noted in the log.'],
+      ),
+      p('Failing is any exit code but 0, or taking longer than the time limit (10 seconds unless you set another).'),
+      h2('What a hook gets'),
+      p('The details as JSON on its standard input, and the same as variables, cut to 8,192 characters: `CASCADE_EVENT`, `CASCADE_TOOL`, `CASCADE_INPUT`, `CASCADE_PATH` (the file a call names), `CASCADE_OUTPUT`, `CASCADE_ERROR`, `CASCADE_PROMPT`, `CASCADE_DURATION_MS` and `CASCADE_STATUS` (`completed`, `cancelled` or `failed`). `CASCADE_LOCAL_ONLY` is `1` when the subtask works under a [local-only rule](/docs/privacy-paths): a hook that sends things elsewhere should then not. It runs in the project folder.'),
+      warn('Hooks run as you, outside the sandbox agents\' commands run in. If agents may change the project, an agent could change a script in it that a hook calls: keep such scripts somewhere else.', 'Outside the sandbox'),
+      p('Hooks belong to one project and are kept with its settings, outside the project folder. One that came with a cloned project is never run.'),
     ],
   },
 ];

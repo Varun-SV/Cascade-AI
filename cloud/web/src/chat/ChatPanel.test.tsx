@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ChatPanel from './ChatPanel.js';
+import { messageSent, pageVoice, setAutoRead } from '@cascade/speech';
 import type { ActivityNode, PlanApproval } from './useChatSession.js';
 
 vi.mock('../lib/api.js', () => ({
@@ -19,7 +20,7 @@ const activity: ActivityNode[] = [{ tierId: 'T3-1', role: 'T3', label: 'fetch pr
 
 function renderPanel(over: Partial<React.ComponentProps<typeof ChatPanel>>) {
   const noop = () => {};
-  render(
+  const panel = (more: Partial<React.ComponentProps<typeof ChatPanel>> = {}) => (
     <ChatPanel
       messages={[{ id: 'u1', role: 'user', content: 'Build a competitor report' }]}
       busy
@@ -53,9 +54,29 @@ function renderPanel(over: Partial<React.ComponentProps<typeof ChatPanel>>) {
       knowledgeNotice={null}
       activity={activity}
       {...over}
-    />,
+      {...more}
+    />
   );
+  const { rerender } = render(panel());
+  return (more: Partial<React.ComponentProps<typeof ChatPanel>>) => rerender(panel(more));
 }
+
+describe('ChatPanel — an answer read by itself', () => {
+  it('is the one watched here, once complete, whatever id it ends up with', () => {
+    const read = vi.spyOn(pageVoice(), 'read').mockResolvedValue();
+    setAutoRead('always');
+    try {
+      const user = { id: 'u1', role: 'user' as const, content: 'Hi' };
+      const update = renderPanel({ messages: [user] });
+      messageSent(false);
+      update({ messages: [user, { id: 'streaming', role: 'assistant', content: 'Hel', streaming: true }] });
+      expect(read).not.toHaveBeenCalled();
+      update({ messages: [user, { id: 'a1', role: 'assistant', content: '<think>greet</think>Hello.' }] });
+      update({ messages: [user, { id: 'a1-stored', role: 'assistant', content: '<think>greet</think>Hello.' }] });
+      expect(read.mock.calls).toEqual([['Hello.']]);
+    } finally { setAutoRead('never'); read.mockRestore(); }
+  });
+});
 
 describe('ChatPanel — a live run', () => {
   it('keeps the plan and the tree once the answer starts streaming and the status line clears', () => {

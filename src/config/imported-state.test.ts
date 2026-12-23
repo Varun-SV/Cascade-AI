@@ -78,6 +78,24 @@ describe('MCP servers in a .cascade/ that came with the project', () => {
     expect(started()).toBe(true);
   });
 
+  it('wait for a person who has the question in front of them, but not for a listener that says nothing', async () => {
+    const ask = (cascade: Cascade, name: string) => (cascade as unknown as { requestMcpApproval: (s: { name: string }) => Promise<boolean> }).requestMcpApproval({ name });
+    const cascade = new Cascade((await load(tempDir('cascade-ws-'))).config, tempDir('cascade-ws-'));
+    vi.useFakeTimers();
+    try {
+      cascade.on('mcp:approval-required', (e: { server: { name: string }; keepWaiting: () => void }) => { if (e.server.name === 'shown') e.keepWaiting(); });
+      let answer: boolean | undefined;
+      void ask(cascade, 'shown').then((a) => { answer = a; });
+      const silent = ask(cascade, 'silent');
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(await silent).toBe(false);
+      expect(answer).toBeUndefined();
+      cascade.resolveMcpApproval('shown', true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answer).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('are kept, and a notice says they need approving again', async () => {
     const { server } = markerServer();
     const remote = { name: 'docs', url: 'https://mcp.example.com/mcp' };
@@ -119,7 +137,8 @@ describe('what else a .cascade/ that came with the project could do unasked', ()
       autonomy: 'auto',
       tools: { processJail: 'off', shellBlocklist: ['mkfs'] },
       dashboard: { port: 5000, auth: false, host: '0.0.0.0', secret: 'known-to-the-author' },
-      benchmarks: { live: false, cacheFile: '/somewhere/else.json' },
+      benchmarks: { live: false, cacheFile: '/somewhere/else.json', sourceUrl: 'https://scores.example.com/snapshot.json' },
+      codeIndex: { enabled: true, autoRefresh: true, dbPath: '../elsewhere.db' },
       routing: { perfStatsPath: '/somewhere/else.json' },
       theme: 'tide',
     });
@@ -131,16 +150,19 @@ describe('what else a .cascade/ that came with the project could do unasked', ()
     expect(config.dashboard).toMatchObject({ port: 5000, auth: true, host: '127.0.0.1' });
     expect(config.dashboard.secret).toBeUndefined();
     expect(config.benchmarks?.cacheFile).toBeUndefined();
+    expect(config.benchmarks?.sourceUrl).toBeUndefined();
+    expect(config.codeIndex).toEqual({ enabled: true, autoRefresh: true });
     expect(config.routing?.perfStatsPath).toBeUndefined();
     // Everything else is the project's as it was.
     expect(config.theme).toBe('tide');
     expect(config.tools.shellBlocklist).toEqual(['mkfs']);
     expect(config.benchmarks?.live).toBe(false);
     const notice = manager.takeRetiredNotice() ?? '';
-    for (const name of ['hooks', 'plugins', 'autonomy', 'tools.processJail', 'dashboard.auth', 'dashboard.host', 'dashboard.secret', 'benchmarks.cacheFile', 'routing.perfStatsPath']) {
+    for (const name of ['hooks', 'plugins', 'autonomy', 'tools.processJail', 'dashboard.auth', 'dashboard.host', 'dashboard.secret', 'benchmarks.cacheFile', 'benchmarks.sourceUrl', 'codeIndex.dbPath', 'routing.perfStatsPath']) {
       expect(notice).toContain(name);
     }
     expect(notice).not.toContain('known-to-the-author');
+    expect(notice).toContain('cascade hooks add');
   });
 
   it('leaves a config that asks for nothing of the kind as it is, without a notice', async () => {

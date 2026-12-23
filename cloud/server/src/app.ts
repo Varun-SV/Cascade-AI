@@ -6,7 +6,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import type { BrowserRelay } from './browser-relay.js';
 import type { WorkspaceRelay } from './workspace-relay.js';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +52,10 @@ import {
   brokerAuthorizeUrl, brokerExchangeCode,
 } from './connect-broker.js';
 import { registerOpenAiCompatRoutes, OPENAI_COMPAT_JSON_ROUTES } from './openai-compat.js';
+import { registerProjectRoutes } from './projects.js';
+import { registerShareRoutes } from './shares.js';
+import { registerScheduleRoutes, type ScheduleRunner } from './schedules.js';
+import { Notifier, registerPushRoutes } from './push.js';
 import { registerAppAccessRoutes } from './app-access.js';
 import { registerAppOAuthRoutes } from './app-oauth.js';
 
@@ -165,6 +169,16 @@ export interface CreateAppOptions {
   browserRelay?: BrowserRelay;
   /** The workspace relay, when this deployment has it on: its desktop-device listing. */
   workspaceRelay?: WorkspaceRelay;
+  /** Runs scheduled tasks and sends notifications; the server's own, so there is one of each. */
+  scheduleRunner?: ScheduleRunner;
+  notifier?: Notifier;
+}
+
+const readIfThere = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+
+/** What a script-src policy calls the scripts written into a page itself. */
+export function inlineScriptHashes(html: string): string {
+  return [...html.matchAll(/<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].map((m) => `'sha256-${createHash('sha256').update(m[1]!).digest('base64')}'`).join(' ');
 }
 
 export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOptions = {}) {
@@ -589,7 +603,17 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     // `?q=` searches every chat by title, a page at a time (`&before=` the last
     // result's `updatedAt:id` for the next); without it, the most recent page.
     const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().slice(0, MAX_TITLE_LEN) : '';
-    if (!q) { res.json({ conversations: store.listConversations(req.session!.userId) }); return; }
+    // The projects come along: the sidebar shows both, and asks again after every run.
+    if (!q) {
+      const userId = req.session!.userId;
+      const newest = store.listConversations(userId);
+      // Chats in projects are listed there: however many are newer, the others still fill the
+      // sidebar. The ones added are all older than the newest page, so the order holds.
+      const have = new Set(newest.map((c) => c.id));
+      const others = store.listConversations(userId, undefined, null).filter((c) => !have.has(c.id));
+      res.json({ conversations: [...newest, ...others], projects: store.projects.list(userId) });
+      return;
+    }
     const before = parseSearchCursor(req.query['before']);
     if (before === null) { res.status(400).json({ error: 'Invalid cursor' }); return; }
     // One past the page says whether there is another.
@@ -720,8 +744,9 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     if (typeof id !== 'string') { res.status(400).json({ error: 'Invalid conversation id' }); return; }
     const conversation = store.getConversation(id, req.session!.userId);
     if (!conversation) { res.status(404).json({ error: 'Not found' }); return; }
+    if (conversation.unseen) store.setUnseen(conversation.id, false);
     res.json({
-      conversation: { id: conversation.id, title: conversation.title, skillId: conversation.skillId },
+      conversation: { id: conversation.id, title: conversation.title, skillId: conversation.skillId, projectId: conversation.projectId },
       messages: serializeActivePath(conversation.id),
     });
   });
@@ -1778,6 +1803,10 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   registerAppAccessRoutes(app, env, store);
   // Sign in with Cascade: OAuth for outside apps. See app-oauth.ts.
   registerAppOAuthRoutes(app, env, store);
+  registerProjectRoutes(app, env, store);
+  registerShareRoutes(app, env, store);
+  registerScheduleRoutes(app, env, store, options.scheduleRunner);
+  registerPushRoutes(app, env, store, options.notifier ?? new Notifier(env, store));
 
   // ── Serve the built SPA ──────────────────────
   // In dev, cloud/web runs its own Vite server (proxying /api, /auth,
@@ -1786,6 +1815,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   // is built first and this serves it directly — no separate static host.
   const webDistDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
   if (fs.existsSync(webDistDir)) {
+    // The page's own inline script (the theme, before the first paint), by its hash.
+    const inlineScripts = inlineScriptHashes(readIfThere(path.join(webDistDir, 'index.html')));
     app.use(express.static(webDistDir, {
       // Vite content-hashes every JS/CSS chunk's filename, so a hashed asset
       // can be cached forever — a new deploy simply ships new hashes, never
@@ -1800,7 +1831,10 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       // no error and no visible sign anything is wrong.
       index: false,
       setHeaders: (res, filePath) => {
-        if (path.basename(filePath) !== 'index.html') {
+        // The notification worker keeps one name for good, so the browser must ask for it afresh.
+        if (path.basename(filePath) === 'notifications-worker.js') {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else if (path.basename(filePath) !== 'index.html') {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
       },
@@ -1812,6 +1846,15 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       if (req.path === '/oauth/authorize') {
         res.set('Content-Security-Policy', "frame-ancestors 'none'");
         res.set('X-Frame-Options', 'DENY');
+      }
+      // A shared chat is for those who have its link: not for search engines, nor for the
+      // sites its messages link to, which would otherwise be told where they were found.
+      // And its words are a stranger's: whatever they might get past the page, no script of theirs runs.
+      if (req.path.startsWith('/s/')) {
+        res.set({
+          'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': `script-src 'self' ${inlineScripts}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        });
       }
       res.sendFile(path.join(webDistDir, 'index.html'));
     });

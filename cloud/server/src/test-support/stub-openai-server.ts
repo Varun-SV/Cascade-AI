@@ -9,6 +9,8 @@ import type { AddressInfo } from 'node:net';
 export interface StubOpenAIServer {
   url: string;
   requestLog: string[];
+  /** What each completion was asked, as it arrived. */
+  bodies: string[];
   close: () => Promise<void>;
 }
 
@@ -35,8 +37,14 @@ export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<
   const delayMs = options.delayMs ?? 0;
   const failCompletion = options.failCompletion ?? false;
   const requestLog: string[] = [];
+  const bodies: string[] = [];
   const server = http.createServer((req, res) => {
     requestLog.push(`${req.method} ${req.url}`);
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+      req.on('end', () => bodies.push(body));
+    }
 
     if (req.method === 'GET' && req.url?.endsWith('/models')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -108,6 +116,7 @@ export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<
       resolve({
         url: `http://127.0.0.1:${port}/v1`,
         requestLog,
+        bodies,
         close: () => new Promise((r) => server.close(() => r())),
       });
     });

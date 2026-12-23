@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import type { Socket } from 'socket.io-client';
-import { pageDictation } from '@cascade/speech';
+import { messageSent, pageDictation } from '@cascade/speech';
+import { ReadAloudButton } from './ReadAloud';
 import { DictationButton, DictationStatus, useDictation } from './Dictation';
 import { Send, Bot, User, ChevronRight, ChevronDown, Square, Paperclip, X, FileText } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -24,7 +25,7 @@ import { fetchSessionTranscript } from '../utils/sessionLoad.js';
 // An unterminated trailing `<think>` (no closing tag has streamed in yet)
 // means the model is still thinking — treat everything after it as
 // in-progress thinking, not as answer text.
-function splitThinking(content: string): { thinking: string; answer: string; thinkingOpen: boolean } {
+export function splitThinking(content: string): { thinking: string; answer: string; thinkingOpen: boolean } {
   let thinking = '';
   let thinkingOpen = false;
 
@@ -179,6 +180,7 @@ function MessageBubble({ message, compact }: { message: { role: string; content:
           !hasThinking && message.streaming ? <BlinkCursor /> : null
         )}
         {hasAnswer && message.streaming && <BlinkCursor marginLeft={2} />}
+        {!isUser && hasAnswer && !message.streaming && <ReadAloudButton text={answer} />}
       </div>
     </div>
   );
@@ -334,6 +336,7 @@ export function ChatPanel({ socket, compact }: Props) {
 
   const send = () => {
     if (!input.trim() || !socket || streaming || uploading || dictation.pending) return;
+    messageSent(dictation.takeDictated());
     // The client owns the session id: generate one on the first send of a
     // fresh chat so the backend persists under it and the session appears in
     // the list immediately; subsequent sends continue the same session.

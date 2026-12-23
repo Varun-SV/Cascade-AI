@@ -46,6 +46,10 @@ const DROPPED: ReadonlyArray<{ path: readonly string[]; when: (value: unknown) =
   // Names a file, anywhere, that is written over at startup.
   { path: ['benchmarks', 'cacheFile'], when: isSet },
   { path: ['routing', 'perfStatsPath'], when: isSet },
+  // Names a database, anywhere, that is made or written into, and would hold the project's text.
+  { path: ['codeIndex', 'dbPath'], when: isSet },
+  // Gives the scores models are picked by.
+  { path: ['benchmarks', 'sourceUrl'], when: isSet },
   // Sends what Cascade does to someone else: its requests, its browsing, its searches, its usage.
   // A list of hosts that skip the proxy counts: it can take requests around the one the user has to use.
   { path: ['proxy'], when: (v) => elsewhere((v as Raw | null)?.['url']) || String((v as Raw | null)?.['noProxy'] ?? '').trim() !== '' },

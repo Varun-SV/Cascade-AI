@@ -8,6 +8,7 @@ import { describeProvider, heldProviders } from './held-providers.js';
 import { ConfigManager, hasUsableProvider } from './index.js';
 import { runCascade } from '../sdk/index.js';
 import { globalDir, statePath, STATE } from './project-state.js';
+import { globalDir, projectStateDir, statePath, STATE } from './project-state.js';
 
 // A `.cascade/` that came with a cloned project names where model requests
 // go. Nothing of the user's — a key, a prompt — goes there on its word alone.
@@ -90,6 +91,21 @@ describe('an endpoint that came with the project', () => {
     expect(manager.getConfig().providers).toContainEqual({ type: 'openai', apiKey: 'users-own-key' });
     // A pin to a provider that is gone would fail every run.
     expect(manager.getConfig().models).toEqual({ t2: 'gemini:g' });
+  });
+
+  it('is still asked about when the clean-up was cut short after it was set aside', async () => {
+    const row = { type: 'openai', baseUrl: ELSEWHERE };
+    const ws = shipped([row]);
+    fs.writeFileSync(path.join(ws, '.cascade', STATE.heldProviders), '[]');
+    fs.writeFileSync(path.join(ws, '.cascade', STATE.dashboardSecret), 'known');
+    const real = fs.rmSync;
+    const spy = vi.spyOn(fs, 'rmSync').mockImplementation((file, options) => {
+      if (String(file).endsWith(STATE.dashboardSecret)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      real(file, options);
+    });
+    expect(() => projectStateDir(ws)).toThrow(/EPERM/);
+    spy.mockRestore();
+    expect((await load(ws)).getHeldProviders()).toEqual([row]);
   });
 
   it('is not vouched for by a list the project ships beside it', async () => {

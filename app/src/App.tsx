@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { answerArrived, chatLeft } from '@cascade/speech';
+import { splitThinking } from './components/ChatPanel.js';
+import { tellIfAway } from './lib/away.js';
 // The embedded backend's Socket.IO server encodes packets with the msgpack
 // parser (see src/dashboard/websocket.ts). The client MUST use the same parser
 // or the handshake never completes and the app is stuck "offline" forever.
@@ -275,7 +278,11 @@ export function App() {
   // session ids, so track them in refs rather than closing over stale state.
   const sessionIdRef = useRef(sessionId);
   const runSessionIdRef = useRef(runSessionId);
-  useEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
+  useEffect(() => {
+    // Another chat was opened (not a new one's first message giving it its id).
+    if (sessionIdRef.current && sessionIdRef.current !== sessionId) chatLeft();
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
   useEffect(() => { runSessionIdRef.current = runSessionId; }, [runSessionId]);
 
   // Resolve + apply the System/Light/Dark appearance preference.
@@ -498,6 +505,7 @@ export function App() {
       // DIFFERENT session the user had since switched to.
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
       if (!data?.sessionId || data.sessionId === sessionIdRef.current) dispatch(finalizeLastMessage({}));
+      tellIfAway('A run stopped with a problem.');
     });
     socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string } } | undefined) => {
       dispatch(setBackendError(null));
@@ -509,7 +517,11 @@ export function App() {
       // waited out its full timeout and failed.
       dispatch(clearEscalationForSession(data?.sessionId));
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
-      if (!data?.sessionId || data.sessionId === sessionIdRef.current) dispatch(finalizeLastMessage({ finalOutput: data?.result?.output }));
+      if (!data?.sessionId || data.sessionId === sessionIdRef.current) {
+        dispatch(finalizeLastMessage({ finalOutput: data?.result?.output }));
+        if (data?.result?.output) answerArrived(splitThinking(data.result.output).answer);
+      }
+      tellIfAway('Your run is done.');
     });
 
     // A dangerous tool escalated to the user — show the approval modal. The
@@ -520,6 +532,7 @@ export function App() {
       trail?: Array<{ tier: 'T2' | 'T1'; verdict: 'approve' | 'deny' | 'unsure'; reason?: string }>;
     }) => {
       if (!data?.id || !data?.toolName) return;
+      tellIfAway('A run needs your approval to go on.');
       dispatch(enqueueApproval({
         id: data.id, sessionId: data.sessionId, toolName: data.toolName, input: data.input,
         requestedBy: data.requestedBy, subtaskContext: data.subtaskContext,

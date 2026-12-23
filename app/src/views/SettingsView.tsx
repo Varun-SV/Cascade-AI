@@ -6,6 +6,7 @@ import { canHydrate, canSerialize, type SettingsSection } from '../lib/form-stat
 import { X, Monitor, Sun, Moon, Sparkles, RefreshCw, List } from 'lucide-react';
 import { useAppDispatch, useAppSelector, type ThemePref } from '../store/index.js';
 import { setShowSettings } from '../store/index.js';
+import { ReadAloudRow } from '../components/ReadAloud.js';
 import { MODEL_SIZE, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
 import { setThemePreference } from '../theme/useTheme.js';
 import { RelaySettingsPanel } from './RelaySettingsPanel.js';
@@ -1012,6 +1013,7 @@ export function SettingsView({ socket }: Props) {
               {dataStatus && <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, wordBreak: 'break-all' }}>{dataStatus}</p>}
 
               <SpeechModelRow />
+              <ReadAloudRow />
 
               <div style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 12 }}>
                 <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.5 }}>
