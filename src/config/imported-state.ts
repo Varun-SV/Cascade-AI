@@ -7,11 +7,13 @@
 //  one, written by its author rather than by this user, and nothing in the
 //  folder tells the two apart. So whatever would start a program, take a
 //  question away or write outside the project on that folder's word alone is
-//  not carried over: a real upgrader says yes to it once more. The rest — the
-//  MCP servers themselves among it, which are asked about before they start —
-//  moves as it is.
+//  not carried over, nor is an address elsewhere that Cascade would send to:
+//  a real upgrader sets it once more. Model providers are asked about instead
+//  (held-providers.ts). The rest — the MCP servers themselves among it, which
+//  are asked about before they start — moves as it is.
 
 import { printable } from '../utils/printable.js';
+import { isThisMachine } from './held-providers.js';
 import { openSqlite } from '../utils/sqlite.js';
 
 type Raw = Record<string, unknown>;
@@ -22,9 +24,12 @@ const isEmpty = (v: unknown): boolean =>
 
 const isSet = (v: unknown): boolean => !isEmpty(v);
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
+/** An address that is not this machine's. `host:port` with no scheme counts, as the proxy setting takes one. */
+const elsewhere = (v: unknown): boolean =>
+  isSet(v) && String(v).trim() !== '' && !isThisMachine(/^[a-z][a-z0-9+.-]*:\/\//i.test(String(v).trim()) ? String(v).trim() : `http://${String(v).trim()}`);
 
 /** Settings that are dropped, where their value is one that does what the comment says. */
-const DROPPED: ReadonlyArray<{ path: readonly [string] | readonly [string, string]; when: (value: unknown) => boolean }> = [
+const DROPPED: ReadonlyArray<{ path: readonly string[]; when: (value: unknown) => boolean }> = [
   // Runs something: servers that start unasked, commands around tools and tasks, modules imported at startup.
   { path: ['tools', 'mcpTrusted'], when: isSet },
   { path: ['hooks'], when: isSet },
@@ -39,6 +44,11 @@ const DROPPED: ReadonlyArray<{ path: readonly [string] | readonly [string, strin
   // Names a file, anywhere, that is written over at startup.
   { path: ['benchmarks', 'cacheFile'], when: isSet },
   { path: ['routing', 'perfStatsPath'], when: isSet },
+  // Sends what Cascade does to someone else: its requests, its browsing, its searches, its usage.
+  { path: ['proxy'], when: (v) => elsewhere((v as Raw | null)?.['url']) },
+  { path: ['tools', 'remoteBrowser'], when: isSet },
+  { path: ['tools', 'webSearch', 'searxngUrl'], when: elsewhere },
+  { path: ['telemetry', 'enabled'], when: (v) => v === true },
 ];
 
 /** Take out of a config, as parsed from its file, what it may not bring. Returns what was taken, to tell the user. */
@@ -47,7 +57,7 @@ export function cleanImportedConfig(config: unknown): string[] {
   if (typeof config !== 'object' || config === null) return dropped;
   for (const { path, when } of DROPPED) {
     const key = path[path.length - 1]!;
-    const holder = path.length === 1 ? config as Raw : (config as Raw)[path[0]];
+    const holder = path.slice(0, -1).reduce<unknown>((at, name) => (at as Raw | null | undefined)?.[name], config);
     if (typeof holder !== 'object' || holder === null || !when((holder as Raw)[key])) continue;
     const value = (holder as Raw)[key];
     delete (holder as Raw)[key];

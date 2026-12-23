@@ -17,6 +17,8 @@ import {
   adoptProjectCredentials, loadGlobalCredentials, loadProjectCredentials, mergeGlobalCredentials,
   saveGlobalCredentials, saveProjectCredentials, withoutCredentials,
 } from './global-credentials.js';
+import { acceptProviders, describeProvider, dropPinsOf, heldProviders } from './held-providers.js';
+import { writeConfigFile } from './write-config.js';
 import { globalDir, LEGACY_STATE_DIR, legacyStateIsLink, migrateProjectState, projectStateDir, stateNotices, statePath, STATE } from './project-state.js';
 import { normalizeAzureEndpoint, sameAzureEndpoint } from './azure-endpoint.js';
 import { resolveAzureRouting } from './azure-routing.js';
@@ -188,6 +190,8 @@ export class ConfigManager {
   private providersBase?: ProviderConfig[];
   /** Tier pins cleared by the revoked-credential migration this load. */
   private revokedPins: ClearedPin[] = [];
+  /** Providers that came with the project and wait for the user, as of THIS load. */
+  private held: ProviderConfig[] = [];
   /** What THIS load found when it opened the project's state folder. */
   private stateNotices: string[] = [];
   /** This load's revoked-credential explanation, joined with any retirement one. */
@@ -198,6 +202,8 @@ export class ConfigManager {
    * the desktop emits from the main process where nothing is rendered.
    */
   private pendingRetiredNotice?: string;
+  /** The last load's notice without the question about held providers, which an answer settles. */
+  private otherNotice?: string;
 
   /** Returns the pending migration notice once, then forgets it. */
   takeRetiredNotice(): string | undefined {
@@ -407,7 +413,35 @@ export class ConfigManager {
       notices.push(retired);
     }
     if (this.revokedNotice) notices.push(this.revokedNotice);
+    this.otherNotice = notices.join(' ') || undefined;
+    if (this.held.length) {
+      const waiting = `This project's ${LEGACY_STATE_DIR}/ folder came with model providers that are not used until you allow them, because a cloned project can ship them: ${this.held.map(describeProvider).join('; ')}. `
+        + 'Answer when Cascade asks as it starts, or with: cascade providers allow (or remove).';
+      console.warn(waiting);
+      notices.push(waiting);
+    }
     if (notices.length > 0) this.pendingRetiredNotice = notices.join(' ');
+  }
+
+  /** Providers that came with the project, which are not used until `answerHeldProviders`. */
+  getHeldProviders(): ProviderConfig[] {
+    return this.held;
+  }
+
+  /** Use the providers that came with the project, or drop them; the config is loaded again with the answer. */
+  async answerHeldProviders(accept: boolean): Promise<void> {
+    const configPath = statePath(this.workspacePath, STATE.config);
+    const raw = JSON.parse(await fs.readFile(configPath, 'utf-8')) as Record<string, unknown>;
+    if (accept) acceptProviders(raw, this.held);
+    else dropPinsOf(raw, this.held);
+    const written = writeConfigFile(configPath, raw);
+    if (!written.ok) throw new Error(`Your answer could not be saved in ${configPath}: ${written.error}`);
+    // Last: until it is gone, the question is asked again.
+    await fs.rm(statePath(this.workspacePath, STATE.heldProviders), { force: true });
+    // What the load before this one had to tell is still to be shown.
+    const earlier = this.otherNotice;
+    await this.load();
+    this.pendingRetiredNotice = [earlier, this.pendingRetiredNotice].filter(Boolean).join(' ') || undefined;
   }
 
   getConfig(): CascadeConfig {
@@ -521,6 +555,7 @@ export class ConfigManager {
     this.revokedCredentials = 0;
     this.revokedPins = [];
     this.revokedNotice = undefined;
+    this.held = heldProviders(statePath(this.workspacePath, STATE.heldProviders));
     const configPath = statePath(this.workspacePath, STATE.config);
     try {
       const raw = await fs.readFile(configPath, 'utf-8');
@@ -748,7 +783,11 @@ export class ConfigManager {
     // when the retired provider lived only in ~/.cascade-ai, computing this
     // any earlier saw an unset flag, called it a fresh install, and appended
     // the keyless Ollama entry this branch exists to prevent.
-    const wasEmpty = this.config.providers.length === 0;
+    // Nor is a list whose providers wait for the user's yes (held-providers.ts).
+    const wasEmpty = this.config.providers.length === 0 && this.held.length === 0;
+    // An environment key of a type that waits is not used at all: it may be
+    // for the endpoint in question, and then belongs nowhere else either.
+    const waits = (type: string): boolean => this.held.some((p) => p.type === type);
     // A list emptied by EITHER migration is not a fresh install. Without the
     // revoked-credential half, removing a dead subscription token left an empty
     // list, the keyless Ollama fallback below filled it, hasUsableProvider()
@@ -782,7 +821,7 @@ export class ConfigManager {
 
     for (const { env, type } of envProviders) {
       const key = process.env[env];
-      if (!key) continue;
+      if (!key || waits(type)) continue;
       // The same value check the bearer branch below applies, on the API-key
       // path it was missing from. `ANTHROPIC_API_KEY=sk-ant-oat…` was written
       // straight into `apiKey` on every load — surviving the migration that had
@@ -938,7 +977,7 @@ export class ConfigManager {
     // it had just been removed from — every load, with the removal notice
     // printed alongside it. Anthropic refuses the token whatever header carries
     // it, so calling it a gateway bearer does not make it one.
-    if (authToken && !isSubscriptionToken(authToken)) {
+    if (authToken && !waits('anthropic') && !isSubscriptionToken(authToken)) {
       const existing = this.config.providers.find((p) => p.type === 'anthropic');
       // The gateway is looked for in the GLOBAL store too, not just the
       // workspace list. This runs before mergeGlobalCredentials() — deliberately,

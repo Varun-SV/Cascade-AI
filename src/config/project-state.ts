@@ -25,7 +25,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { GLOBAL_CONFIG_DIR } from '../constants.js';
-import { renameProjectCredentials } from './global-credentials.js';
+import { loadGlobalCredentials, renameProjectCredentials } from './global-credentials.js';
+import { takeHeldProviders } from './held-providers.js';
 import { cleanImportedConfig, turnOffScheduledTasks } from './imported-state.js';
 import { isWithin, realPathOf } from '../utils/real-path.js';
 import { withLock } from '../utils/file-lock.js';
@@ -232,7 +233,7 @@ function writeJsonAtomic(file: string, value: unknown): void {
  * surface in an unrelated one: it is set aside.
  */
 function keptForANewFolder(): Set<string> {
-  return new Set([STATE.config, STATE.privacyDerived, STATE.deadModels, STATE.dashboardSecret, STATE.gate, IDENTITY_FILE]);
+  return new Set([STATE.config, STATE.heldProviders, STATE.privacyDerived, STATE.deadModels, STATE.dashboardSecret, STATE.gate, IDENTITY_FILE]);
 }
 
 /**
@@ -459,6 +460,8 @@ export function statePath(workspacePath: string, ...parts: string[]): string {
  */
 export const STATE = {
   config: 'config.json',
+  /** Providers that came with the project, until the user says yes or no (see config/held-providers.ts). */
+  heldProviders: 'held-providers.json',
   memoryDb: 'memory.db',
   dashboardSecret: 'dashboard-secret',
   auditLog: 'audit.log',
@@ -634,18 +637,23 @@ function cleanImported(target: string, names: string[]): void {
   };
   const config = path.join(target, STATE.config);
   const left: string[] = [];
+  // Written by Cascade alone, below: one that came along says nothing.
+  if (cameIn(STATE.heldProviders)) fs.rmSync(path.join(target, STATE.heldProviders));
   if (cameIn(STATE.config)) {
     let parsed: unknown;
     // One that is no JSON is refused when it is loaded.
     try { parsed = JSON.parse(fs.readFileSync(config, 'utf-8')); } catch (err) { if (!(err instanceof SyntaxError)) throw err; }
     left.push(...cleanImportedConfig(parsed));
-    if (left.length) writeJsonAtomic(config, parsed);
+    const held = takeHeldProviders(parsed, loadGlobalCredentials(globalDir()));
+    // Kept aside before they leave the config: cut short between the two, the next attempt does both.
+    if (held.length) writeJsonAtomic(path.join(target, STATE.heldProviders), held);
+    if (left.length || held.length) writeJsonAtomic(config, parsed);
   }
   // Made anew when next needed; whoever knew this one could sign in with it.
   if (cameIn(STATE.dashboardSecret)) fs.rmSync(path.join(target, STATE.dashboardSecret));
   const found: string[] = [];
   if (left.length) {
-    found.push(`Cascade did not carry over some settings from this project's ${LEGACY_STATE_DIR}/ folder, because a cloned project can ship one, and these can run programs, skip questions or write files without you: ${left.join(', ')}. If they were yours, set them again in ${config}.`
+    found.push(`Cascade did not carry over some settings from this project's ${LEGACY_STATE_DIR}/ folder, because a cloned project can ship one, and these can run programs, skip questions, write files or send your data elsewhere without you: ${left.join(', ')}. If they were yours, set them again in ${config}.`
       + (left.some((name) => name.startsWith('tools.mcpTrusted')) ? ' Its MCP servers are kept, and each needs your approval again: in the terminal when Cascade starts, in the desktop app under Settings → Connectors → Show tools.' : ''));
   }
   // Its journals count: SQLite applies them to the database as it opens it.

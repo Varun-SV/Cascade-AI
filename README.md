@@ -594,6 +594,7 @@ cascade stats                        What Auto-routing has learned
 cascade index [path]                 Build or refresh the code index
 cascade export                       Export a session (markdown or json)
 cascade identity list|create|set-default
+cascade providers [action]           list|allow|remove model providers that came with a cloned project
 cascade mcp connect <url>|list|remove <name>
 cascade login | logout | whoami      Cascade Cloud account (shared with desktop and web)
 cascade sync push | pull             Encrypted settings sync, with a passphrase

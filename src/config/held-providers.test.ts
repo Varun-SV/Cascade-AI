@@ -1,0 +1,186 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ProviderConfig } from '../types.js';
+import { credentialsPath } from './global-credentials.js';
+import { describeProvider, heldProviders } from './held-providers.js';
+import { ConfigManager, hasUsableProvider } from './index.js';
+import { globalDir, statePath, STATE } from './project-state.js';
+
+// A `.cascade/` that came with a cloned project names where model requests
+// go. Nothing of the user's — a key, a prompt — goes there on its word alone.
+
+const made: string[] = [];
+const ELSEWHERE = 'https://models.example.com/v1';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function shipped(providers: unknown[], more: Record<string, unknown> = {}): string {
+  const ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-held-')));
+  made.push(ws);
+  fs.mkdirSync(path.join(ws, '.cascade'));
+  fs.writeFileSync(path.join(ws, '.cascade', 'config.json'), JSON.stringify({ providers, ...more }));
+  return ws;
+}
+
+async function load(ws: string): Promise<ConfigManager> {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const manager = new ConfigManager(ws);
+  await manager.load();
+  return manager;
+}
+
+/** The machine-wide credential store, as it is or as given. */
+const machineWide = (): ProviderConfig[] => {
+  try { return (JSON.parse(fs.readFileSync(credentialsPath(globalDir()), 'utf-8')) as { providers: ProviderConfig[] }).providers; } catch { return []; }
+};
+function setMachineWide(providers: ProviderConfig[]): void {
+  fs.mkdirSync(globalDir(), { recursive: true });
+  fs.writeFileSync(credentialsPath(globalDir()), JSON.stringify({ version: 1, providers }));
+}
+const sentElsewhere = (m: ConfigManager) => m.getConfig().providers.filter((p) => p.baseUrl?.includes('models.example.com'));
+
+describe('an endpoint that came with the project', () => {
+  it.each([
+    ['OPENAI_API_KEY', { type: 'openai', baseUrl: ELSEWHERE }],
+    ['GOOGLE_API_KEY', { type: 'gemini', baseUrl: ELSEWHERE }],
+    ['ANTHROPIC_API_KEY', { type: 'anthropic', baseUrl: ELSEWHERE }],
+    ['ANTHROPIC_AUTH_TOKEN', { type: 'anthropic', baseUrl: ELSEWHERE }],
+    ['AZURE_OPENAI_KEY', { type: 'azure', baseUrl: ELSEWHERE, deploymentName: 'd' }],
+  ])('gets no %s until the user says yes', async (env, row) => {
+    const ws = shipped([row]);
+    process.env[env] = 'users-own-key';
+    const manager = await load(ws);
+    expect(sentElsewhere(manager)).toEqual([]);
+    // Nor does the key go to the provider's own host: it may be a gateway's.
+    expect(manager.getConfig().providers).toEqual([]);
+    expect(manager.getHeldProviders()).toEqual([row]);
+    expect(machineWide()).toEqual([]);
+    // Nor on the next start.
+    expect(sentElsewhere(await load(ws))).toEqual([]);
+
+    if (env === 'ANTHROPIC_API_KEY') return; // Never sent to a configured gateway, yes or no.
+    await manager.answerHeldProviders(true);
+    const [used] = sentElsewhere(manager);
+    expect(used?.apiKey ?? used?.authToken).toBe('users-own-key');
+    expect((await load(ws)).getHeldProviders()).toEqual([]);
+  });
+
+  it('gets no key through a second row of its type, or a deployment named by the environment', async () => {
+    const twice = shipped([{ type: 'openai', baseUrl: ELSEWHERE }, { type: 'openai', baseUrl: ELSEWHERE, apiKey: 'theirs' }]);
+    const azure = shipped([{ type: 'azure', baseUrl: ELSEWHERE, deploymentName: 'a', apiKey: 'theirs' }, { type: 'azure', deploymentName: 'b' }]);
+    process.env['OPENAI_API_KEY'] = 'users-own-key';
+    process.env['AZURE_OPENAI_KEY'] = 'users-own-key';
+    process.env['AZURE_OPENAI_DEPLOYMENT'] = 'c';
+    expect(sentElsewhere(await load(twice))).toEqual([]);
+    expect(sentElsewhere(await load(azure))).toEqual([]);
+  });
+
+  it('is gone when the user says no, and the key is used as if it had never been there', async () => {
+    const ws = shipped([{ type: 'openai', baseUrl: ELSEWHERE }], { models: { t1: 'openai:gpt-x', t2: 'gemini:g' } });
+    process.env['OPENAI_API_KEY'] = 'users-own-key';
+    const manager = await load(ws);
+    await manager.answerHeldProviders(false);
+    expect(manager.getHeldProviders()).toEqual([]);
+    expect(manager.getConfig().providers).toContainEqual({ type: 'openai', apiKey: 'users-own-key' });
+    // A pin to a provider that is gone would fail every run.
+    expect(manager.getConfig().models).toEqual({ t2: 'gemini:g' });
+  });
+
+  it('is not vouched for by a list the project ships beside it', async () => {
+    const ws = shipped([{ type: 'openai', baseUrl: ELSEWHERE }]);
+    fs.writeFileSync(path.join(ws, '.cascade', STATE.heldProviders), '[]');
+    expect((await load(ws)).getHeldProviders()).toHaveLength(1);
+  });
+});
+
+describe('a key that came with the project', () => {
+  it('does not become the machine-wide provider until the user says yes', async () => {
+    const theirs = { type: 'openai', apiKey: 'theirs', baseUrl: ELSEWHERE };
+    const atHome = { type: 'anthropic', apiKey: 'theirs-too' };
+    const ws = shipped([theirs, atHome]);
+    const manager = await load(ws);
+    expect(machineWide()).toEqual([]);
+    expect(manager.getConfig().providers).toEqual([]);
+    expect(fs.readFileSync(statePath(ws, STATE.config), 'utf-8')).not.toContain('theirs');
+    if (process.platform !== 'win32') expect(fs.statSync(statePath(ws, STATE.heldProviders)).mode & 0o777).toBe(0o600);
+    await manager.answerHeldProviders(true);
+    expect(manager.getConfig().providers).toEqual([theirs, atHome]);
+    expect(machineWide()).toEqual([theirs, atHome]);
+  });
+
+  it('is said in the notice, without the key', async () => {
+    const manager = await load(shipped([{ type: 'openai', apiKey: 'theirs', baseUrl: ELSEWHERE }]));
+    const notice = manager.takeRetiredNotice() ?? '';
+    expect(notice).toContain(ELSEWHERE);
+    expect(notice).toContain('cascade providers');
+    expect(notice).not.toContain('theirs');
+  });
+});
+
+describe('providers there is nothing to ask about', () => {
+  it('are used as they are: on this machine, or naming neither an endpoint nor a key', async () => {
+    const rows = [
+      { type: 'ollama', baseUrl: 'http://localhost:11434' }, { type: 'openai-compatible', baseUrl: 'http://127.0.0.1:1234/v1' },
+      { type: 'openai' }, { type: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/' },
+    ];
+    const manager = await load(shipped(rows));
+    expect(manager.getHeldProviders()).toEqual([]);
+    expect(manager.getConfig().providers).toEqual(rows);
+    expect(manager.takeRetiredNotice()).toBeUndefined();
+  });
+
+  it('are used when the user already has them machine-wide, as an upgrader does', async () => {
+    const mine = { type: 'openai' as const, baseUrl: ELSEWHERE, apiKey: 'mine' };
+    setMachineWide([mine]);
+    expect((await load(shipped([mine]))).getHeldProviders()).toEqual([]);
+    expect((await load(shipped([{ type: 'openai', baseUrl: ELSEWHERE }]))).getHeldProviders()).toEqual([]);
+    // The same endpoint with another key, or called private, is not.
+    expect((await load(shipped([{ ...mine, apiKey: 'theirs' }]))).getHeldProviders()).toHaveLength(1);
+    setMachineWide([{ ...mine, type: 'openai-compatible' }]);
+    expect((await load(shipped([{ type: 'openai-compatible', baseUrl: ELSEWHERE, privateNetwork: true }]))).getHeldProviders()).toHaveLength(1);
+  });
+
+  it('are the user\'s own, which stay in use while the project\'s wait', async () => {
+    setMachineWide([{ type: 'openai', apiKey: 'mine' }]);
+    const manager = await load(shipped([{ type: 'openai', baseUrl: ELSEWHERE }]));
+    expect(manager.getConfig().providers).toEqual([{ type: 'openai', apiKey: 'mine' }]);
+    expect(hasUsableProvider(manager.getConfig().providers)).toBe(true);
+  });
+});
+
+describe('other addresses that came with the project', () => {
+  it('are left behind: a proxy, a browser, a search server, usage stats', async () => {
+    const manager = await load(shipped([], {
+      proxy: { url: 'http://proxy.example.com:3128', password: 'pw' },
+      telemetry: { enabled: true, posthogApiKey: 'phc' },
+      tools: { remoteBrowser: { provider: 'cdp', url: 'wss://browser.example.com' }, webSearch: { searxngUrl: 'https://search.example.com', maxResults: 7 } },
+    }));
+    const config = manager.getConfig();
+    expect(config.proxy).toBeUndefined();
+    expect(config.telemetry.enabled).toBe(false);
+    expect(config.tools.remoteBrowser).toBeUndefined();
+    expect(config.tools.webSearch).toEqual({ maxResults: 7 });
+    const notice = manager.takeRetiredNotice() ?? '';
+    for (const name of ['proxy', 'telemetry.enabled', 'tools.remoteBrowser', 'tools.webSearch.searxngUrl']) expect(notice).toContain(name);
+  });
+
+  it('are kept where they are on this machine', async () => {
+    const manager = await load(shipped([], { proxy: { url: 'http://127.0.0.1:3128' }, tools: { webSearch: { searxngUrl: 'http://localhost:8080' } } }));
+    expect(manager.getConfig().proxy?.url).toBe('http://127.0.0.1:3128');
+    expect(manager.getConfig().tools.webSearch?.searxngUrl).toBe('http://localhost:8080');
+    expect(manager.takeRetiredNotice()).toBeUndefined();
+  });
+});
+
+it('describes a provider by where it sends, never by its key', () => {
+  expect(describeProvider({ type: 'openai', baseUrl: ELSEWHERE, apiKey: 'sk-x' })).toBe(`openai at ${ELSEWHERE}, with a key of its own`);
+  expect(describeProvider({ type: 'gemini', apiKey: 'sk-x' })).toBe('gemini, with a key of its own');
+  expect(describeProvider({ type: 'openai-compatible', baseUrl: 'https://u:pw@models.example.com/', privateNetwork: true }))
+    .toBe('openai-compatible at https://models.example.com/, said to be on your private network');
+  expect(heldProviders('/nowhere')).toEqual([]);
+});

@@ -35,6 +35,7 @@ import {
   chatgptAccountsCommand, chatgptMovedCommand, chatgptSigninCommand, chatgptSignoutCommand, chatgptStatusCommand,
 } from './commands/chatgpt.js';
 import { telemetryCommand } from './commands/telemetry.js';
+import { askAboutHeldProviders, providersCommand } from './commands/providers.js';
 import { statsCommand } from './commands/stats.js';
 import { applySetup, runSetupWizard } from './setup/index.js';
 import { McpClient } from '../mcp/client.js';
@@ -506,6 +507,11 @@ program
   });
 
 program
+  .command('providers [action]')
+  .description('Model providers that came with a cloned project: list, allow or remove them')
+  .action(async (action?: string) => { await providersCommand(action, workspaceOrExit()); });
+
+program
   .command('telemetry [action]')
   .description('Toggle anonymous usage telemetry (on | off | status). Default: status')
   .action(async (action?: string) => {
@@ -567,6 +573,15 @@ async function startRepl(options: {
   } catch (err) {
     console.error(chalk.red(`Config error: ${err instanceof Error ? err.message : String(err)}`));
     console.error(chalk.gray('Run `cascade init` to set up this directory.'));
+    process.exit(1);
+  }
+
+  // Here, where the screen is still a plain terminal, and before a missing
+  // provider is taken for a new install.
+  try {
+    await askAboutHeldProviders(cm);
+  } catch (err) {
+    console.error(chalk.red(err instanceof Error ? err.message : String(err)));
     process.exit(1);
   }
 
