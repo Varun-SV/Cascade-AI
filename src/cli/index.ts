@@ -493,7 +493,14 @@ program
   .action(async (opts) => {
     const workspace = workspaceOrExit();
     const cm = new ConfigManager(workspace);
-    await cm.load();
+    try {
+      // Its runs start from the browser, where nothing asks.
+      await cm.load({ refuseHeld: !hasTerminal() });
+      await askAboutHeldProviders(cm);
+    } catch (err) {
+      console.error(chalk.red(err instanceof Error ? err.message : String(err)));
+      return exitWhenFlushed(EXIT.failed);
+    }
     const config = cm.getConfig();
     config.dashboard.port = parseInt(opts.port, 10);
     await dashboardCommand(config, workspace);

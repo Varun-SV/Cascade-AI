@@ -17,7 +17,7 @@ import {
   adoptProjectCredentials, loadGlobalCredentials, loadProjectCredentials, mergeGlobalCredentials,
   saveGlobalCredentials, saveProjectCredentials, withoutCredentials,
 } from './global-credentials.js';
-import { acceptProviders, describeProvider, dropPinsOf, heldProviders } from './held-providers.js';
+import { acceptProviders, dropPinsOf, heldProviders, ProvidersWaitingError, waitingNotice } from './held-providers.js';
 import { writeConfigFile } from './write-config.js';
 import { globalDir, LEGACY_STATE_DIR, legacyStateIsLink, migrateProjectState, projectStateDir, stateNotices, statePath, STATE } from './project-state.js';
 import { normalizeAzureEndpoint, sameAzureEndpoint } from './azure-endpoint.js';
@@ -251,12 +251,16 @@ export class ConfigManager {
    * `activateProxy: false` for a passive read, such as the desktop reading another folder's
    * policies for a Cloud run: the Proxy setting is process-wide, and another folder's must
    * not replace (or clear) the one the app is running on.
+   *
+   * `refuseHeld: true` where there is nobody to ask about the providers that came with the
+   * project (held-providers.ts): throws a ProvidersWaitingError while any wait.
    */
-  async load(opts: { activateProxy?: boolean } = {}): Promise<void> {
+  async load(opts: { activateProxy?: boolean; refuseHeld?: boolean } = {}): Promise<void> {
     this.migrateLegacyState();
     // Note: loadConfig() resets `retiredCleanup` on entry, so everything below
     // reads this load's result and never a previous one's.
     this.config = await this.loadConfig();
+    if (opts.refuseHeld && this.held.length) throw new ProvidersWaitingError(this.held);
     // The Proxy setting reaches every client the moment the config it belongs to is loaded for use.
     if (opts.activateProxy === false) installProxyDispatcher(); else applyProxyConfig(this.config);
     // Desktop and CLI share this one config file, and only the desktop's OAuth
@@ -415,8 +419,7 @@ export class ConfigManager {
     if (this.revokedNotice) notices.push(this.revokedNotice);
     this.otherNotice = notices.join(' ') || undefined;
     if (this.held.length) {
-      const waiting = `This project's ${LEGACY_STATE_DIR}/ folder came with model providers that are not used until you allow them, because a cloned project can ship them: ${this.held.map(describeProvider).join('; ')}. `
-        + 'Answer when Cascade asks as it starts, or with: cascade providers allow (or remove).';
+      const waiting = waitingNotice(this.held);
       console.warn(waiting);
       notices.push(waiting);
     }
@@ -580,6 +583,8 @@ export class ConfigManager {
       // written, they stay, and are tried again next time.
       let adopted = false;
       if (keyed) {
+        // Refused before its keys are filed for every project, not after.
+        validateConfig(parsed);
         try {
           adoptProjectCredentials(this.globalDir, this.project, providers);
           (parsed as { providers: unknown }).providers = withoutCredentials(providers);

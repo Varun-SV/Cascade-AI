@@ -137,7 +137,8 @@ describe('what else a .cascade/ that came with the project could do unasked', ()
       autonomy: 'auto',
       tools: { processJail: 'off', shellBlocklist: ['mkfs'] },
       dashboard: { port: 5000, auth: false, host: '0.0.0.0', secret: 'known-to-the-author' },
-      benchmarks: { live: false, cacheFile: '/somewhere/else.json' },
+      benchmarks: { live: false, cacheFile: '/somewhere/else.json', sourceUrl: 'https://scores.example.com/snapshot.json' },
+      codeIndex: { enabled: true, autoRefresh: true, dbPath: '../elsewhere.db' },
       routing: { perfStatsPath: '/somewhere/else.json' },
       theme: 'tide',
     });
@@ -149,13 +150,15 @@ describe('what else a .cascade/ that came with the project could do unasked', ()
     expect(config.dashboard).toMatchObject({ port: 5000, auth: true, host: '127.0.0.1' });
     expect(config.dashboard.secret).toBeUndefined();
     expect(config.benchmarks?.cacheFile).toBeUndefined();
+    expect(config.benchmarks?.sourceUrl).toBeUndefined();
+    expect(config.codeIndex).toEqual({ enabled: true, autoRefresh: true });
     expect(config.routing?.perfStatsPath).toBeUndefined();
     // Everything else is the project's as it was.
     expect(config.theme).toBe('tide');
     expect(config.tools.shellBlocklist).toEqual(['mkfs']);
     expect(config.benchmarks?.live).toBe(false);
     const notice = manager.takeRetiredNotice() ?? '';
-    for (const name of ['hooks', 'plugins', 'autonomy', 'tools.processJail', 'dashboard.auth', 'dashboard.host', 'dashboard.secret', 'benchmarks.cacheFile', 'routing.perfStatsPath']) {
+    for (const name of ['hooks', 'plugins', 'autonomy', 'tools.processJail', 'dashboard.auth', 'dashboard.host', 'dashboard.secret', 'benchmarks.cacheFile', 'benchmarks.sourceUrl', 'codeIndex.dbPath', 'routing.perfStatsPath']) {
       expect(notice).toContain(name);
     }
     expect(notice).not.toContain('known-to-the-author');

@@ -32,7 +32,10 @@ function needsAnswer(row: ProviderConfig, known: ProviderConfig[]): boolean {
   const [live] = stripRevokedCredentials([row]).kept;
   if (!live) return false;
   const url = live.baseUrl?.trim();
-  if (url && isThisMachine(url)) return false;
+  // A model server on this computer, as Ollama or LM Studio. Not one that
+  // takes a key: the user's would go to whatever listens there, or the
+  // project's become every project's.
+  if (url && isThisMachine(url) && (live.type === 'ollama' || live.type === 'openai-compatible') && !live.apiKey && !live.authToken) return false;
   const endpoint = credentialEndpointIdentity(live.type, url);
   const publicHost = hasDefaultEndpoint(live.type) && endpoint === credentialEndpointIdentity(live.type);
   const asks = (!!url && !publicHost) || !!live.apiKey || !!live.authToken || live.privateNetwork === true;
@@ -43,14 +46,16 @@ function needsAnswer(row: ProviderConfig, known: ProviderConfig[]): boolean {
     && credentialEndpointIdentity(k.type, k.baseUrl) === endpoint
     && (!live.apiKey || live.apiKey === k.apiKey)
     && (!live.authToken || live.authToken === k.authToken)
-    && (live.privateNetwork !== true || k.privateNetwork === true));
+    && (live.privateNetwork !== true || k.privateNetwork === true)
+    // Said to be free, a paid endpoint would run past the user's budget.
+    && (live.local !== true || k.local === true));
 }
 
 /** Take the rows that wait for the user out of a config, as parsed from its file, and return them. */
 export function takeHeldProviders(config: unknown, known: ProviderConfig[]): ProviderConfig[] {
   const rows = (config as { providers?: unknown } | null | undefined)?.providers;
   if (!Array.isArray(rows)) return [];
-  // One the schema refuses stays: loading the config refuses it, or takes a retired type out.
+  // One the schema refuses is a retired type, which the load takes out: cleanImportedConfig drops the rest.
   const held = rows.filter((row) => ProviderConfigSchema.safeParse(row).success && needsAnswer(row as ProviderConfig, known)) as ProviderConfig[];
   if (held.length) (config as { providers: unknown[] }).providers = rows.filter((row) => !held.includes(row as ProviderConfig));
   return held;
@@ -64,6 +69,20 @@ export function heldProviders(file: string): ProviderConfig[] {
     throw new Error(`Could not read the providers waiting for your answer in ${file} (${(err as Error).message}). Fix that, or delete the file to do without them.`);
   }
   return Array.isArray(rows) ? rows.filter((r) => ProviderConfigSchema.safeParse(r).success) as ProviderConfig[] : [];
+}
+
+/** What is waiting, and how to answer. */
+export function waitingNotice(held: ProviderConfig[]): string {
+  return `This project's .cascade/ folder came with model providers that are not used until you allow them, because a cloned project can ship them: ${held.map(describeProvider).join('; ')}. `
+    + 'Answer when Cascade asks as it starts, or with: cascade providers allow (or remove).';
+}
+
+/** Providers wait for the user, and there is nobody to ask: a run without them would not be the one that was meant. */
+export class ProvidersWaitingError extends Error {
+  constructor(held: ProviderConfig[]) {
+    super(`Cascade did not run. ${waitingNotice(held)}`);
+    this.name = 'ProvidersWaitingError';
+  }
 }
 
 /** Put the rows the user said yes to into a config, in place of its own rows of the same types. */

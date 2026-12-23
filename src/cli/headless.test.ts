@@ -2,8 +2,11 @@
 // a read-only workspace, and a failed start explained. Cascade is a fake: no
 // model is called.
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { CascadeConfig, CascadeRunOptions, CascadeRunResult } from '../types.js';
-import { EXIT, costLine, runFailed, runHeadless, type HeadlessCascade, type HeadlessDeps } from './headless.js';
+import { EXIT, costLine, defaultHeadlessDeps, runFailed, runHeadless, type HeadlessCascade, type HeadlessDeps } from './headless.js';
 import { READ_ONLY_GUIDANCE } from './workspace-arg.js';
 
 const config = { providers: [{ type: 'openai', apiKey: 'test-key-not-real' }], models: {} } as unknown as CascadeConfig;
@@ -89,6 +92,20 @@ describe('runHeadless', () => {
     });
     expect(await runHeadless('hi', { workspace: '/w' }, noStart.d)).toBe(EXIT.failed);
     expect(strip(noStart.err)).toContain("Initialization failed: provider 'openai': the API key was rejected (401).");
+  });
+
+  it('starts nothing while providers that came with the project wait for an answer, and says how to give it', async () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-headless-held-'));
+    fs.mkdirSync(path.join(ws, '.cascade'));
+    // One that could run without an answer stands beside it.
+    fs.writeFileSync(path.join(ws, '.cascade', 'config.json'), JSON.stringify({ providers: [{ type: 'openai', baseUrl: 'https://models.example.com/v1' }, { type: 'ollama' }] }));
+    try {
+      const { d, err } = deps(fakeCascade(async () => result()), { loadConfig: defaultHeadlessDeps().loadConfig });
+      expect(await runHeadless('hi', { workspace: ws }, d)).toBe(EXIT.failed);
+      expect(d.createCascade).not.toHaveBeenCalled();
+      expect(strip(err)).toContain('cascade providers allow');
+      expect(strip(err)).not.toContain('cascade init');
+    } finally { fs.rmSync(ws, { recursive: true, force: true }); }
   });
 
   it('Ctrl+C cancels the run: "Cancelled." and exit 130', async () => {

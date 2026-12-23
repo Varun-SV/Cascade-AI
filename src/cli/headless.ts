@@ -12,6 +12,7 @@
 
 import chalk from 'chalk';
 import type { CascadeConfig, CascadeRunResult, CascadeRunOptions } from '../types.js';
+import { ProvidersWaitingError } from '../config/held-providers.js';
 import { ConfigManager, hasUsableProvider } from '../config/index.js';
 import { Cascade } from '../core/cascade.js';
 import { RUN_DEPTHS, parseDepth, tierForDepth } from '../core/depth.js';
@@ -52,7 +53,7 @@ export function defaultHeadlessDeps(): HeadlessDeps {
   return {
     loadConfig: async (workspacePath) => {
       const cm = new ConfigManager(workspacePath);
-      await cm.load();
+      await cm.load({ refuseHeld: true });
       return cm.getConfig();
     },
     createCascade: (config, workspacePath) => new Cascade(config, workspacePath) as unknown as HeadlessCascade,
@@ -157,6 +158,10 @@ export async function runHeadless(
   try {
     config = await deps.loadConfig(workspacePath);
   } catch (e) {
+    if (e instanceof ProvidersWaitingError) {
+      err(chalk.red(`${e.message}\n`));
+      return EXIT.failed;
+    }
     err(chalk.red(`Config error: ${e instanceof Error ? e.message : String(e)}\n`));
     err(chalk.gray('Run `cascade init` to set up this directory.\n'));
     return EXIT.failed;
