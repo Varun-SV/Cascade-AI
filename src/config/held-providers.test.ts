@@ -42,7 +42,7 @@ function setMachineWide(providers: ProviderConfig[]): void {
   fs.mkdirSync(globalDir(), { recursive: true });
   fs.writeFileSync(credentialsPath(globalDir()), JSON.stringify({ version: 1, providers }));
 }
-const sentElsewhere = (m: ConfigManager) => m.getConfig().providers.filter((p) => p.baseUrl?.includes('models.example.com'));
+const sentElsewhere = (m: ConfigManager) => m.getConfig().providers.filter((p) => p.baseUrl === ELSEWHERE);
 
 describe('an endpoint that came with the project', () => {
   it.each([
