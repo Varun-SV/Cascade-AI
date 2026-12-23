@@ -309,7 +309,7 @@ cascade doctor                  # Cascade finds Ollama at localhost:11434
 
 ### Dictation
 
-Press the microphone in the message box (web and desktop) and speak instead of typing: the words appear as you say them (a phrase at a time on a computer without WebGPU). Your voice is turned into text on your own device by Parakeet Ultra, on the GPU where there is one, and is never uploaded. The model (about 500 MB) is downloaded once, after asking. It understands English and 24 other European languages. A server you host needs `https://` or `localhost`, because browsers allow no microphone otherwise.
+Press the microphone in the message box (web and desktop), or Ctrl+T in the terminal, and speak instead of typing: the words appear as you say them (a phrase at a time on a computer without WebGPU). Your voice is turned into text on your own device by Parakeet Ultra, on the GPU where there is one, and is never uploaded. The model (about 500 MB) is downloaded once, after asking. It understands English and 24 other European languages. A server you host needs `https://` or `localhost`, because browsers allow no microphone otherwise. On macOS and Linux the terminal records through SoX, `arecord`, `parecord` or ffmpeg, whichever is installed; Windows needs nothing.
 
 More: [Docs: dictation](https://cascadeai.in/docs/dictation)
 
@@ -616,6 +616,7 @@ Options: `-p, --prompt`, `-t, --theme`, `-w, --workspace <path>`, `-i, --identit
 | `/sessions` · `/resume <id>` · `/search` | List, resume and search past sessions |
 | `/branch` · `/compact` · `/retry` | Fork the session; compress context now; retry the last prompt |
 | `/export [markdown\|json]` · `/copy [n]` | Export the session; copy a response |
+| `/dictate` (or Ctrl+T) · `/dictate remove` | Speak instead of typing; delete the speech model |
 | `/undo [n] [--force]` · `/checkpoints` · `/rollback` | Take back runs; list checkpoints; take back every run of this session |
 | **Running work** | |
 | `/plan <prompt>` · `/replan [guidance]` | Preview a plan; one corrective re-plan |

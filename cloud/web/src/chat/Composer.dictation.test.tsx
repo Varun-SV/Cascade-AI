@@ -28,7 +28,7 @@ let rerender: ReturnType<typeof render>['rerender'];
 
 beforeEach(() => {
   downloaded = true;
-  page.dictation = new Dictation({ engine, record: async () => recording, isDownloaded: async () => downloaded }) satisfies DictationType;
+  page.dictation = new Dictation({ engine, record: async () => recording, isDownloaded: async () => downloaded, removeModel: async () => {} }) satisfies DictationType;
   ({ rerender } = render(composer()));
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); engine.transcribe.mockResolvedValue('the login bug.'); });

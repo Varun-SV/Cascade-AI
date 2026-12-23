@@ -1,20 +1,7 @@
 // Records the microphone as 16 kHz mono samples, the only form the model takes.
 
-import { SAMPLE_RATE } from '../features.js';
-
-export interface Recording {
-  /** The 16 kHz samples so far, from this position on. Works after stop() too. */
-  read(from: number): Promise<Float32Array>;
-  /** Turns the microphone off; read() has the very last of it once this is done. */
-  stop(): Promise<void>;
-}
-export interface RecorderEvents {
-  /** How loud it is now, 0 to 1, about 20 times a second. */
-  onLevel: (level: number) => void;
-  /** The microphone went away (unplugged, or its permission was taken back). */
-  onLost: () => void;
-}
-export type StartRecording = (events: RecorderEvents) => Promise<Recording>;
+import type { StartRecording } from '../dictation.js';
+import { SAMPLE_RATE, loudness } from '../features.js';
 
 // The audio thread's half. Plain JavaScript in a string, because an audio worklet is
 // loaded from an address of its own, and bundlers do not agree on how to give it one.
@@ -93,14 +80,6 @@ export const startRecording: StartRecording = async ({ onLevel, onLost }) => {
     },
   };
 };
-
-/** Speech sits between about -60 and -15 dBFS; spread that over 0 to 1. */
-function loudness(block: Float32Array): number {
-  let sum = 0;
-  for (const s of block) sum += s * s;
-  const db = 10 * Math.log10(sum / block.length + 1e-10);
-  return Math.min(1, Math.max(0, (db + 60) / 45));
-}
 
 /** The blocks from sample `from` on, at 16 kHz. */
 async function resample(blocks: readonly Float32Array[], rate: number, from: number): Promise<Float32Array> {

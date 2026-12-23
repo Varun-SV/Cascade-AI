@@ -21,6 +21,7 @@ import { registerWorkspaceIpc } from './workspace-ipc';
 import { registerChatGptIpc } from './chatgpt-ipc';
 import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
+import { folderProblem, startingFolder } from './workspace-folder';
 import { insideWorkspace, isRunnable } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
@@ -46,6 +47,10 @@ let authToken = '';
 // the renderer (status bar) so "offline" can explain itself and offer a retry.
 // null = healthy/connected-capable; a string = the dashboard failed to start.
 let backendError: string | null = null;
+/** The folder runs work in now: the saved one, or home when that one could not be used at start. */
+let workspaceInUse: string | null = null;
+/** Why the saved folder is not the one in use, for the window to say. */
+let workspaceNotice: string | null = null;
 
 // Live references to the running Cascade backend so the config IPC handlers can
 // mutate the SAME config object the DashboardServer holds (no restart needed):
@@ -143,12 +148,22 @@ async function syncChromiumProxy(): Promise<void> {
 }
 
 async function startBackend(): Promise<void> {
+  if (dashboardServer) {
+    // One at a time: the last one's schedules and connections end with it. Its port closes only
+    // once every idle connection has gone, which the next one, on a port of its own, need not await.
+    const last = dashboardServer;
+    dashboardServer = null;
+    await Promise.race([last.stop().catch(() => {}), new Promise((r) => setTimeout(r, 500))]);
+  }
   backendPort = await findFreePort();
   // Generate a random session token for auto-login
   authToken = require('node:crypto').randomBytes(24).toString('hex');
   backendError = null;
 
-  const workspace = getWorkspacePath();
+  const starting = startingFolder(loadDesktopMeta().workspace, app.getPath('home'));
+  const workspace = starting.folder;
+  workspaceInUse = workspace;
+  workspaceNotice = starting.notice;
 
   // STEP 1 — Load the shared Cascade config FIRST, in its own guard. This is the
   // same project config the `cascade` CLI uses (kept outside the project, in
@@ -400,6 +415,7 @@ function registerIPC(): void {
   ipcMain.handle('cascade:setWorkspace', (_e, dir: string) => {
     if (typeof dir !== 'string' || !dir.trim()) return { ok: false };
     saveDesktopMeta({ workspace: dir });
+    workspaceInUse = dir;
     dashboardServer?.setWorkspacePath(dir);
     return { ok: true };
   });
@@ -557,7 +573,7 @@ function registerIPC(): void {
     try {
       const meta = loadDesktopMeta();
       const provider = (meta.provider as string) ?? '';
-      const workspace = (meta.workspace as string) ?? '';
+      const workspace = workspaceNotice ? '' : (meta.workspace as string) ?? '';
       // Derived, not just read back. The stored flag records that onboarding
       // was COMPLETED once; it says nothing about whether the provider chosen
       // then still exists. A retirement migration can empty the list under a
@@ -566,12 +582,15 @@ function registerIPC(): void {
       // CLI asks (hasUsableProvider) reopens onboarding exactly when there is
       // nothing to run with, whatever emptied it.
       const { hasUsableProvider } = loadCore();
+      // With the settings not loaded, whether there is a provider is not known: the app opens and
+      // says why (backendError), rather than asking for everything again as if there were none.
       const onboardingDone = Boolean(meta.onboarding_done)
-        && hasUsableProvider(cascadeConfig?.providers);
+        && (!cascadeConfig || hasUsableProvider(cascadeConfig.providers));
       // Surfaced here because the Electron main process has no UI of its own:
       // ConfigManager only logs the migration to a console nobody reads, so
       // the renderer has to be told why the provider vanished.
-      const migrationNotice = configManager?.takeRetiredNotice?.() ?? undefined;
+      const notices = [workspaceNotice, configManager?.takeRetiredNotice?.()].filter(Boolean);
+      const migrationNotice = notices.length ? notices.join(' ') : undefined;
       // Whether a credential exists — never the credential. The renderer reads
       // only onboardingDone, migrationNotice and workspace from this; the secret
       // was passed across the bridge for nothing, where any renderer script or
@@ -603,9 +622,22 @@ function registerIPC(): void {
       // immediately with no backend restart.
       const mapped = mapProvider(cfg.provider);
       const type = mapped.type;
+      const chosen = cfg.workspace?.trim();
+      const problem = chosen ? folderProblem(chosen) : null;
+      if (problem) return { ok: false, onboardingDone: false, field: 'workspace', error: problem };
+      // Settings belong to a folder. Another one was chosen: start over in it, with its own, before
+      // anything is written, or this folder's would be saved over them. The same when none loaded
+      // at start: in another folder, or with whatever was wrong put right since, they may now.
+      if (!cascadeConfig || !configManager || (chosen && chosen !== workspaceInUse)) {
+        if (chosen) saveDesktopMeta({ workspace: chosen });
+        await startBackend();
+        if (!cascadeConfig || !configManager) {
+          return { ok: false, onboardingDone: false, field: 'workspace', error: `Cascade's settings could not be loaded, so nothing was saved${backendError ? `: ${backendError}` : '.'} Try another folder, or restart the app; if it happens again, reinstall it.` };
+        }
+      }
       // Onboarding with the ChatGPT plan: the sign-in already happened, and IS the provider. Take it
       // into the live config so the usable-provider check below sees it, and so the wizard can finish.
-      if (cfg.provider === 'chatgpt' && cascadeConfig) syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
+      if (cfg.provider === 'chatgpt') syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
       // Prefer a user-supplied base URL (Azure / OpenAI-compatible endpoint) over
       // the provider's built-in default — onboarding used to drop it entirely.
       const baseUrl = cfg.baseUrl?.trim() || mapped.baseUrl;
@@ -615,14 +647,7 @@ function registerIPC(): void {
       // user with no keys can make. This mirrors the SDK's own
       // KEY_OPTIONAL_PROVIDER_TYPES.
       const keyOptional = type === 'ollama' || type === 'openai-compatible';
-      // Nowhere to save: Cascade's settings did not load (backendError says
-      // why, e.g. a native module that would not load). Saying so beats the
-      // wizard's "that choice did not leave a usable provider", which blamed
-      // the provider for a key that had nowhere to go.
-      if (type && (cfg.apiKey || keyOptional) && (!cascadeConfig || !configManager)) {
-        return { ok: false, onboardingDone: false, error: `Cascade's settings could not be loaded, so the key was not saved${backendError ? `: ${backendError}` : '.'} Restart the app; if it happens again, reinstall it.` };
-      }
-      if (type && (cfg.apiKey || keyOptional) && cascadeConfig && configManager) {
+      if (type && (cfg.apiKey || keyOptional)) {
         if (!Array.isArray(cascadeConfig.providers)) cascadeConfig.providers = [];
         const existing = cascadeConfig.providers.find((p: { type: string }) => p.type === type);
         const { applyProviderCredential, applyEndpointEdit, explainRefusal } = loadCore();
@@ -695,10 +720,9 @@ function registerIPC(): void {
       // step is even shown — so an unconditional write erased the existing
       // directory the moment a reopened setup verified a key, and the next
       // launch silently fell back to the home directory.
-      const workspace = cfg.workspace?.trim();
       saveDesktopMeta({
         provider: cfg.provider,
-        ...(workspace ? { workspace } : {}),
+        ...(chosen ? { workspace: chosen } : {}),
         onboarding_done: onboardingDone,
       });
       // RETURNED, not just persisted. The renderer holds onboarding state in
@@ -948,6 +972,7 @@ function saveDesktopMeta(patch: Record<string, unknown>): void {
 // The Cascade workspace for the embedded backend: the directory chosen during
 // onboarding, or the user's home directory as a sensible default.
 function getWorkspacePath(): string {
+  if (workspaceInUse) return workspaceInUse;
   const ws = loadDesktopMeta().workspace;
   return typeof ws === 'string' && ws.trim() ? ws : app.getPath('home');
 }

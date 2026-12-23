@@ -77,7 +77,12 @@ const PROVIDERS: Provider[] = [
   },
 ];
 
-export function OnboardingView({ notice, initialWorkspace }: { notice?: string; initialWorkspace?: string } = {}) {
+export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
+  notice?: string;
+  initialWorkspace?: string;
+  /** Setup is complete: what `notice` was about is settled. */
+  onSetUp?: () => void;
+} = {}) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const dispatch = useAppDispatch();
   const [step, setStep] = useState<Step>('welcome');
@@ -167,7 +172,9 @@ export function OnboardingView({ notice, initialWorkspace }: { notice?: string; 
     setVerifyError('');
     try {
       if (window.cascade?.setConfig) {
-        const r = await window.cascade.setConfig({ provider: selectedProvider.id, apiKey, workspace: workspace || '', baseUrl: baseUrl || undefined, endpointOffered });
+        const r = await window.cascade.setConfig({ provider: selectedProvider.id, apiKey, workspace: '', baseUrl: baseUrl || undefined, endpointOffered });
+        // The folder is its own step, after this one: sent from here, a wrong one could not be put right.
+        //
         // A refusal is not a verification failure to shrug off: nothing was
         // stored, and advancing here presented a key that had been declined as
         // though it were saved. The explanation names what to do about it, so
@@ -204,7 +211,8 @@ export function OnboardingView({ notice, initialWorkspace }: { notice?: string; 
         if (!r?.ok) {
           setSaveError(r?.error ?? 'That key could not be saved.');
           setSaving(false);
-          setStep('apikey');
+          // Back to the step it is about.
+          setStep(r?.field === 'workspace' ? 'workspace' : 'apikey');
           return;
         }
         done = Boolean(r.onboardingDone);
@@ -222,6 +230,7 @@ export function OnboardingView({ notice, initialWorkspace }: { notice?: string; 
       return;
     }
     setSaveError(null);
+    onSetUp?.();
     setStep('done');
     setTimeout(() => dispatch(setOnboardingDone(true)), 1200);
   };

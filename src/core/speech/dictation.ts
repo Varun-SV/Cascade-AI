@@ -3,14 +3,27 @@
 // ─────────────────────────────────────────────
 //
 //  The microphone button's whole life, without any interface: download the model once,
-//  record, hand over the words as they are spoken. The web and desktop apps each draw their own
-//  button on top (React's useSyncExternalStore takes `subscribe` and `state` as they are).
+//  record, hand over the words as they are spoken. The web and desktop apps and the
+//  terminal each bring their own microphone and draw their own button on top (React's
+//  useSyncExternalStore takes `subscribe` and `state` as they are).
 
-import { LiveTranscript } from '../live.js';
-import { createSpeechEngine, type SpeechEngine } from './engine.js';
+import type { SpeechEngine } from './engine.js';
 import type { DictationTarget } from './insert.js';
-import { startRecording, type Recording, type StartRecording } from './recorder.js';
-import { isModelDownloaded, removeModel } from './store.js';
+import { LiveTranscript } from './live.js';
+
+export interface Recording {
+  /** The 16 kHz samples so far, from this position on. Works after stop() too. */
+  read(from: number): Promise<Float32Array>;
+  /** Turns the microphone off; read() has the very last of it once this is done. */
+  stop(): Promise<void>;
+}
+export interface RecorderEvents {
+  /** How loud it is now, 0 to 1, several times a second. */
+  onLevel: (level: number) => void;
+  /** The microphone went away (unplugged, or its permission was taken back). */
+  onLost: () => void;
+}
+export type StartRecording = (events: RecorderEvents) => Promise<Recording>;
 
 export type DictationState =
   | { stage: 'idle' }
@@ -25,15 +38,21 @@ export type DictationState =
 
 /** A forgotten microphone does not record for ever. */
 export const MAX_RECORDING_MS = 10 * 60_000;
-/** About a second and a half of sound. */
 const WAVE_BARS = 32;
 export const NOTHING_HEARD = 'Nothing was heard. Check that the right microphone is chosen and not muted.';
 
 export interface DictationDeps {
-  engine?: SpeechEngine;
-  record?: StartRecording;
-  isDownloaded?: () => Promise<boolean>;
+  engine: SpeechEngine;
+  record: StartRecording;
+  isDownloaded: () => Promise<boolean>;
+  /** Deletes the model from this device. */
+  removeModel: () => Promise<void>;
   now?: () => number;
+}
+
+/** Turns the microphone off for a recording nobody wants: how well it was saved is of no matter then. */
+function discard(recording: Recording): void {
+  recording.stop().catch(() => {});
 }
 
 export class Dictation {
@@ -49,12 +68,14 @@ export class Dictation {
   private readonly engine: SpeechEngine;
   private readonly record: StartRecording;
   private readonly isDownloaded: () => Promise<boolean>;
+  private readonly removeModel: () => Promise<void>;
   private readonly now: () => number;
 
-  constructor(deps: DictationDeps = {}) {
-    this.engine = deps.engine ?? createSpeechEngine();
-    this.record = deps.record ?? startRecording;
-    this.isDownloaded = deps.isDownloaded ?? isModelDownloaded;
+  constructor(deps: DictationDeps) {
+    this.engine = deps.engine;
+    this.record = deps.record;
+    this.isDownloaded = deps.isDownloaded;
+    this.removeModel = deps.removeModel;
     this.now = deps.now ?? Date.now;
   }
 
@@ -81,7 +102,7 @@ export class Dictation {
   async forgetModel(): Promise<void> {
     this.cancel();
     this.engine.stop();
-    await removeModel();
+    await this.removeModel();
   }
 
   /** Starts listening, or asks for the model first when it is not here yet. */
@@ -106,7 +127,7 @@ export class Dictation {
         },
         onLost: () => { if (turn === this.turn) void this.finish(); },
       });
-      if (turn !== this.turn) { void recording.stop(); return; }
+      if (turn !== this.turn) { discard(recording); return; }
       this.recording = recording;
       this.limit = setTimeout(() => void this.finish(), MAX_RECORDING_MS);
       this.target?.begin();
@@ -163,8 +184,6 @@ export class Dictation {
     if (this.current.stage === 'downloading') return;
     const turn = ++this.turn;
     this.set({ stage: 'downloading', share: 0 });
-    // Ask the browser not to clear it out when space runs low. It may say no.
-    void globalThis.navigator?.storage?.persist?.().catch(() => false);
     try {
       await this.engine.download((share) => { if (turn === this.turn) this.set({ stage: 'downloading', share }); });
       if (turn === this.turn) this.set({ stage: 'idle' });
@@ -199,7 +218,7 @@ export class Dictation {
     clearTimeout(this.limit);
     this.live?.stop();
     this.live = null;
-    void this.recording?.stop();
+    if (this.recording) discard(this.recording);
     this.recording = null;
   }
 
@@ -214,11 +233,4 @@ export class Dictation {
     this.current = next;
     for (const listener of this.listeners) listener();
   }
-}
-
-let shared: Dictation | null = null;
-/** The page's dictation: there is one microphone, one download and one loaded model. */
-export function pageDictation(): Dictation {
-  shared ??= new Dictation();
-  return shared;
 }

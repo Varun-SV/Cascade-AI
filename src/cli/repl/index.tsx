@@ -2,7 +2,7 @@
 //  Cascade AI — Interactive REPL (ink)
 // ─────────────────────────────────────────────
 
-import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { mcpServersIn } from '../../tools/mcp.js';
 import { Box, Static, Text, useApp, useInput, useStdout } from 'ink';
 import { ExitGuard, currentGuard, guardEvents, markQuitByUser, noteActivity, noteStep } from '../exit-guard.js';
@@ -64,6 +64,9 @@ import { writeClipboardSync } from '../utils/clipboard.js';
 import type { TierNode } from './components/AgentTree.js';
 import { TimelinePanel } from './components/TimelinePanel.js';
 import { StatusBar } from './components/StatusBar.js';
+import { DictationLine } from './components/DictationLine.js';
+import { terminalDictation } from '../dictation/index.js';
+import { intoBox } from '../../core/speech/insert.js';
 import { HintBar } from './components/HintBar.js';
 import { ApprovalPrompt } from './components/ApprovalPrompt.js';
 import { ModelsDisplay, type ModelPickerSelection } from './components/ModelsDisplay.js';
@@ -1057,6 +1060,16 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
           ? `✔ Copied ${which} (${msg.content.length} chars) via terminal escape — works over SSH if your terminal supports OSC 52.`
           : `✔ Copied ${which} (${msg.content.length} chars) to clipboard.`;
       },
+      onDictate: async (args) => {
+        const dictation = terminalDictation();
+        if (args[0] === 'remove') {
+          try { await dictation.forgetModel(); } catch (e) { return e instanceof Error ? e.message : String(e); }
+          return '✔ The speech model is off this computer.';
+        }
+        if (args.length > 0) return 'Usage: /dictate [remove]';
+        void dictation.start();
+        return '';
+      },
       onWhy: () => formatDecisionTrail(decisionLogRef.current),
       onRate: (args) => {
         const cascade = cascadeRef.current;
@@ -1584,7 +1597,38 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     }
   }, [handleSlashCommand, persistMessage, state.messages, workspacePath, rebuildTree, recordNodeEvent, slashCompletions, slashIndex, state.isExecuting]);
 
+  // ── Dictation: words appear at the end of the line as they are spoken ──
+  const dictation = terminalDictation();
+  const dictationStage = useSyncExternalStore(dictation.subscribe, () => dictation.state().stage);
+  /** Words are being written into the line, or a question is waiting: the keyboard is dictation's. */
+  const dictating = dictationStage !== 'idle' && dictationStage !== 'downloading' && dictationStage !== 'failed';
+  /** Something else is asking: Enter must answer that alone. */
+  const asking = Boolean(state.approvalRequest || planApprovalRequest || isShowingModels || settingsView);
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  useEffect(() => dictation.attach(intoBox({
+    read: () => ({ text: inputRef.current, start: inputRef.current.length, end: inputRef.current.length }),
+    write: (text) => setInput(sanitizeTerminalInput(text)),
+  })), [dictation]);
+  useEffect(() => {
+    if (!asking || !dictating) return;
+    if (dictationStage === 'recording') void dictation.finish();
+    else if (dictationStage !== 'transcribing') dictation.cancel();
+  }, [asking, dictating, dictationStage, dictation]);
+
   useInput((_input, key) => {
+    if (!asking) {
+      const talk = key.ctrl && _input === 't';
+      if (dictating && !(key.ctrl && _input === 'c')) {
+        if (key.escape) dictation.cancel();
+        else if (key.return && dictationStage === 'needs-model') void dictation.download();
+        else if ((key.return || talk) && dictationStage === 'recording') void dictation.finish();
+        return;
+      }
+      if (talk) { void dictation.start(); return; }
+      if (dictationStage === 'downloading' && key.escape && !state.isExecuting) { dictation.cancel(); return; }
+      if (dictationStage === 'failed') dictation.cancel(); // it was read: put it away
+    }
     // When the interactive model picker is open it owns the keyboard.
     // Let Ctrl+C still exit, but route every other key (incl. arrows, Enter,
     // Tab, number keys, Esc) to the picker's own useInput so navigation
@@ -1959,6 +2003,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       {/* ── Hint bar — keyboard shortcuts, hidden during execution ── */}
       <HintBar theme={theme} isExecuting={state.isExecuting} picked={selectedNodeId !== null} comms={state.showComms} />
 
+      <DictationLine theme={theme} />
       <Box borderStyle="round" borderColor={(quitAttempted || cancelAttempted || cancelling) ? 'red' : (state.isStreaming ? theme.colors.accent : theme.colors.border)} paddingX={2} flexDirection="column">
         {cancelling ? (
           <Box marginBottom={0}>
@@ -1980,7 +2025,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         <Box flexDirection="row">
           <Text color={theme.colors.primary} bold>› {queuedMessages.length > 0 ? <Text color={theme.colors.accent}>[QUEUED] </Text> : ''}</Text>
           <SafeTextInput
-            focus={!state.approvalRequest && !planApprovalRequest && !isShowingModels && !settingsView}
+            focus={!asking && !dictating}
             value={input}
             manageMouseReporting={false}
             onChange={(val) => {

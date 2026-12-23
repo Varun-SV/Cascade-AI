@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { SPEECH_MODEL, type SpeechModelFile } from '../model.js';
-import { createSpeechEngine } from './engine.js';
-import { insertSpoken, intoBox } from './insert.js';
-import { recordingClock } from './wording.js';
+import { createSpeechEngine } from '../engine.js';
+import { insertSpoken, intoBox } from '../insert.js';
+import { recordingClock } from '../wording.js';
 import { downloadModel, hasModelFiles, isModelDownloaded } from './store.js';
 import { detectSpeechSupport } from './support.js';
 
