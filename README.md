@@ -378,7 +378,7 @@ Cascade is an MCP ([Model Context Protocol](https://modelcontextprotocol.io)) cl
 - **Web app:** a **Connectors** directory of hosted servers (GitHub, Notion, Linear, Sentry, Atlassian, Stripe and Cloudflare Docs), plus **Custom MCP server** for any remote endpoint. Servers that support **OAuth** sign in with one click (OAuth 2.1 with PKCE; tokens are encrypted at rest and refreshed before runs). GitHub uses a personal access token. Remote servers are https-only with an SSRF guard.
 - **CLI:** `cascade mcp connect <url>` runs the OAuth login in your browser; `cascade mcp list`, `cascade mcp remove <name>`. Tokens are stored locally (mode 0600) and refreshed at run time.
 - **Desktop:** a Connectors tab in Settings.
-- **Local (stdio) servers** go in config under `tools.mcpServers`, and each must also be named in `tools.mcpTrusted` or it won't start.
+- **Local (stdio) servers** go in config under `tools.mcpServers`, and each must also be named in `tools.mcpTrusted`, or approved when Cascade asks: in the terminal as it starts, in the desktop app under Settings → Connectors → **Show tools**.
 
 More: [docs/mcp-oauth.md](docs/mcp-oauth.md), [docs/connectors-broker.md](docs/connectors-broker.md).
 
@@ -606,6 +606,7 @@ cascade stats                        What Auto-routing has learned
 cascade index [path]                 Build or refresh the code index
 cascade export                       Export a session (markdown or json)
 cascade identity list|create|set-default
+cascade providers [action]           list|allow|remove model providers that came with a cloned project
 cascade mcp connect <url>|list|remove <name>
 cascade hooks [list|add <when> <command>|remove <number>]   Your own commands around tools and tasks
 cascade login | logout | whoami      Cascade Cloud account (shared with desktop and web)

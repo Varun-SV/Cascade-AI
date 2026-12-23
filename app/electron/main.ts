@@ -4,6 +4,7 @@ import {
   Tray,
   Menu,
   Notification,
+  dialog,
   ipcMain,
   nativeImage,
   nativeTheme,
@@ -86,7 +87,7 @@ function mapProvider(id: string): { type: string | null; baseUrl?: string } {
 // ─── Backend ─────────────────────────────────────────────────────────────────
 // Resolve the cascade-ai core package (built CommonJS output). In dev it lives at
 // the repo's ../dist; in a packaged app it's bundled under resources/cascade-core.
-function loadCore(): { DashboardServer: any; ConfigManager: any; CascadeRouter: any; hasUsableProvider: (providers: Array<{ type: string; apiKey?: string; authToken?: string }> | undefined) => boolean; hasProviderCredential: (p: { apiKey?: string; authToken?: string } | undefined | null) => boolean; applyProviderApiKey: (providers: Array<{ type: string; apiKey?: string; authToken?: string; baseUrl?: string }>, type: string, apiKey: string, extra?: { baseUrl?: string }) => void; applyProviderCredential: (providers: Array<Record<string, unknown>>, type: string, apiKey: string, endpoint: { kind: 'at'; baseUrl: string } | { kind: 'cleared' } | { kind: 'preserve' }) => { written: boolean; reason: 'ambiguous-scope' | 'unroutable' }; applyEndpointEdit: (existing: Record<string, unknown>, nextBaseUrl: string | undefined, replacementKey: string | undefined) => void; commitSettings: (live: Record<string, unknown>, data: Record<string, unknown>, write: (config: never) => Promise<{ ok: true } | { ok: false; error: string }>) => Promise<{ ok: boolean; refused: Array<{ type: string; reason: 'ambiguous-scope' | 'unroutable' }>; error?: string }>; settingsSnapshot: (config: Record<string, unknown>) => { models: Record<string, string>; budget: Record<string, unknown>; providersWithKey: string[]; endpoints: Record<string, string>; azureDeployments: Array<Record<string, unknown>>; webSearch: Record<string, unknown>; advanced: Record<string, unknown> }; explainRefusal: (type: string, reason: 'ambiguous-scope' | 'unroutable') => string; nodeHttpFetch: (input: string | URL, init?: RequestInit) => Promise<Response>; sameEndpoint: (a: string | undefined | null, b: string | undefined | null) => boolean; sameCredentialEndpoint: (type: string, a?: string, b?: string) => boolean; hasDefaultEndpoint: (type: string) => boolean; sameAzureEndpoint: (a: string | undefined | null, b: string | undefined | null) => boolean } {
+function loadCore(): { DashboardServer: any; ConfigManager: any; describeProvider: (p: unknown) => string; CascadeRouter: any; hasUsableProvider: (providers: Array<{ type: string; apiKey?: string; authToken?: string }> | undefined) => boolean; hasProviderCredential: (p: { apiKey?: string; authToken?: string } | undefined | null) => boolean; applyProviderApiKey: (providers: Array<{ type: string; apiKey?: string; authToken?: string; baseUrl?: string }>, type: string, apiKey: string, extra?: { baseUrl?: string }) => void; applyProviderCredential: (providers: Array<Record<string, unknown>>, type: string, apiKey: string, endpoint: { kind: 'at'; baseUrl: string } | { kind: 'cleared' } | { kind: 'preserve' }) => { written: boolean; reason: 'ambiguous-scope' | 'unroutable' }; applyEndpointEdit: (existing: Record<string, unknown>, nextBaseUrl: string | undefined, replacementKey: string | undefined) => void; commitSettings: (live: Record<string, unknown>, data: Record<string, unknown>, write: (config: never) => Promise<{ ok: true } | { ok: false; error: string }>) => Promise<{ ok: boolean; refused: Array<{ type: string; reason: 'ambiguous-scope' | 'unroutable' }>; error?: string }>; settingsSnapshot: (config: Record<string, unknown>) => { models: Record<string, string>; budget: Record<string, unknown>; providersWithKey: string[]; endpoints: Record<string, string>; azureDeployments: Array<Record<string, unknown>>; webSearch: Record<string, unknown>; advanced: Record<string, unknown> }; explainRefusal: (type: string, reason: 'ambiguous-scope' | 'unroutable') => string; nodeHttpFetch: (input: string | URL, init?: RequestInit) => Promise<Response>; sameEndpoint: (a: string | undefined | null, b: string | undefined | null) => boolean; sameCredentialEndpoint: (type: string, a?: string, b?: string) => boolean; hasDefaultEndpoint: (type: string) => boolean; sameAzureEndpoint: (a: string | undefined | null, b: string | undefined | null) => boolean } {
   // Dev: the repo's external-deps build (node_modules resolves the requires).
   // Packaged: the self-contained `desktop-core.cjs` bundle (no node_modules to
   // resolve from — every JS dep is bundled in; SQLite is Electron's own
@@ -173,9 +174,20 @@ async function startBackend(): Promise<void> {
   // `cascade:updateSettings` IPC only needs configManager/cascadeConfig), even
   // when the socket backend itself fails to come up.
   try {
-    const { ConfigManager } = loadCore();
+    const { ConfigManager, describeProvider } = loadCore();
     configManager = new ConfigManager(workspace);
     await configManager.load();
+    // Asked before anything here calls a model: until then none of them is used.
+    const held = configManager.getHeldProviders();
+    if (held.length) {
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        message: 'This project came with its own model providers. Use them?',
+        detail: `${held.map((p: unknown) => `• ${describeProvider(p)}`).join('\n')}\n\nA cloned project can ship these. If you use them, your prompts and files go to them, and so does an API key for that provider from your environment.`,
+        buttons: ['Ask me next time', 'Remove them', 'Use them'], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      if (response !== 0) await configManager.answerHeldProviders(response === 2);
+    }
     cascadeConfig = configManager.getConfig();
     await syncChromiumProxy();
   } catch (err) {

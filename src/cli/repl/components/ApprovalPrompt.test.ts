@@ -35,5 +35,8 @@ describe('the approval card says who, what, why, and what /undo can do', () => {
     const s = summarizeApproval({ id: 'r', tierId: 'MCP', toolName: 'mcp::x', input: { command: 'npx x' }, description: 'Spawn MCP server', isDangerous: true });
     expect(s.why).toBe('Spawn MCP server');
     expect(s.undo).toBe('');
+    // An approval of a server is kept, unlike a tool's.
+    expect(s.what).toBe('x');
+    expect(s.always).toBe('always allow in this project');
   });
 });

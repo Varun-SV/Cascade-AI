@@ -73,6 +73,7 @@ cascade -p "<prompt>"        # the same, as an option`),
       h2('MCP servers'),
       table(
         ['Command', 'What it does'],
+        ['`cascade providers [list|allow|remove]`', 'Model providers that came with a cloned project\'s `.cascade/` folder and wait for your answer. Cascade also asks as it starts; use this in scripts.'],
         ['`cascade mcp connect <url>`', 'Connect a remote MCP server over OAuth. `--name <name>` (default: its hostname).'],
         ['`cascade mcp list`', 'List configured MCP servers.'],
         ['`cascade mcp remove <name>`', 'Remove a server and its stored tokens.'],

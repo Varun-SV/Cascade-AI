@@ -25,7 +25,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { GLOBAL_CONFIG_DIR } from '../constants.js';
-import { renameProjectCredentials } from './global-credentials.js';
+import { loadGlobalCredentials, renameProjectCredentials } from './global-credentials.js';
+import { takeHeldProviders } from './held-providers.js';
+import { cleanImportedConfig, turnOffScheduledTasks } from './imported-state.js';
 import { isWithin, realPathOf } from '../utils/real-path.js';
 import { withLock } from '../utils/file-lock.js';
 import { syncDirectory } from '../utils/sync-directory.js';
@@ -231,7 +233,7 @@ function writeJsonAtomic(file: string, value: unknown): void {
  * surface in an unrelated one: it is set aside.
  */
 function keptForANewFolder(): Set<string> {
-  return new Set([STATE.config, STATE.privacyDerived, STATE.deadModels, STATE.dashboardSecret, STATE.gate, IDENTITY_FILE]);
+  return new Set([STATE.config, STATE.heldProviders, STATE.privacyDerived, STATE.deadModels, STATE.dashboardSecret, STATE.gate, IDENTITY_FILE]);
 }
 
 /**
@@ -458,6 +460,8 @@ export function statePath(workspacePath: string, ...parts: string[]): string {
  */
 export const STATE = {
   config: 'config.json',
+  /** Providers that came with the project, until the user says yes or no (see config/held-providers.ts). */
+  heldProviders: 'held-providers.json',
   memoryDb: 'memory.db',
   dashboardSecret: 'dashboard-secret',
   auditLog: 'audit.log',
@@ -503,8 +507,9 @@ export function statePathFor(workspacePath: string, input: string): string | nul
  * across filesystems), and the legacy folder is removed when that leaves it
  * empty. Returns what was moved since this process last asked — the first use
  * of the state folder does the move (`projectStateDir`), and this tries again
- * for anything left. The config moves as it is: `ConfigManager` takes its
- * keys out when it next loads it.
+ * for anything left. What would run something, or stop a question, on the
+ * folder's word alone is taken out on the way (`cleanImported`); the config's
+ * keys stay in it until `ConfigManager` next loads it.
  */
 export function migrateProjectState(workspacePath: string): string[] {
   const dir = projectStateDir(workspacePath);
@@ -548,13 +553,24 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
     if (pending.size) writeJsonAtomic(journal, [...pending]);
     else { fs.rmSync(journal, { force: true }); syncDirectory(target); }
   };
+  // An entry stays pending until all of them are in and cleaned: cut short
+  // before that, the state does not open until the next attempt cleans it.
+  const settle = (moved: string[]): string[] => {
+    if (!pending.size) return moved;
+    try {
+      cleanImported(target, pending, savePending);
+    } catch (err) {
+      throw new LegacyStateNotMovedError(`Could not clean the state moved to ${target} (${(err as Error).message}), so Cascade did not start. Make it writable and start again.`);
+    }
+    pending.clear();
+    savePending();
+    return moved;
+  };
   // Intent is persisted before a move. Retry only unfinished imports,
   // even when their source vanished; live private outputs are left alone.
   for (const name of pending) {
     try {
-      cleanImported(target, name);
-      pending.delete(name);
-      savePending();
+      dropLinks(path.join(target, name));
     } catch (err) {
       throw new LegacyStateNotMovedError(`Could not clean migrated state ${name} in ${target} (${(err as Error).message}), so Cascade did not start. Make it writable and start again.`);
     }
@@ -564,11 +580,12 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
   try {
     // A `.cascade` that is a symlink is left alone: following it would move
     // whatever it points at — anywhere on the machine — out of its place.
-    if (!fs.lstatSync(legacy).isDirectory()) return [];
-    if (realRoot(legacy) === realRoot(target)) return [];
+    if (!fs.lstatSync(legacy).isDirectory()) return settle([]);
+    if (realRoot(legacy) === realRoot(target)) return settle([]);
     entries = fs.readdirSync(legacy);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (err instanceof LegacyStateNotMovedError) throw err;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return settle([]);
     // The workspace itself is a file, or gone: not a problem with an earlier version's state.
     const missing = missingWorkspaceReason(workspacePath);
     if (missing) throw new LegacyStateNotMovedError(missing);
@@ -591,9 +608,7 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
       pending.add(name);
       savePending();
       moveEntry(from, to);
-      cleanImported(target, name);
-      pending.delete(name);
-      savePending();
+      dropLinks(to);
       moved.push(name);
     } catch (err) {
       stuck.push(`${name} (${(err as Error).message})`);
@@ -605,26 +620,55 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
   if (stuck.length) {
     throw new LegacyStateNotMovedError(`Could not move ${stuck.join(', ')} from ${legacy} to ${target}, so Cascade did not start: it would start afresh beside them. Make them movable and start again.`);
   }
-  return moved;
+  return settle(moved);
 }
 
 /**
- * A `.cascade/` may have come with a clone: whoever wrote the project wrote it, not the person
- * who opened it. So its symlinks do not come along, and nor do its hooks, which are commands
- * that would run as that person.
+ * Take out of what was just moved in what its author could use to run
+ * something as this user, or without asking them (imported-state.ts), and
+ * leave a notice of it. Entries are found by the file they are, not by name:
+ * `Config.json` is the config where names do not differ by case.
+ * `pending` holds the entries that came in, as the migration journal has them.
  */
-function cleanImported(target: string, name: string): void {
-  dropLinks(path.join(target, name));
-  if (name !== STATE.config) return;
-  const file = path.join(target, name);
-  let config: unknown;
-  try { config = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; } // not there, or not a config: loading it says so
-  if (!config || typeof config !== 'object' || !('hooks' in config)) return;
-  const { hooks, ...rest } = config as { hooks: unknown };
-  writeJsonAtomic(file, rest);
-  if (hooks && typeof hooks === 'object' && Object.values(hooks).some((h) => Array.isArray(h) && h.length > 0)) {
-    notices.set(target, [...(notices.get(target) ?? []), 'The hooks in this project\'s old .cascade/config.json were left out: they are commands that run as you, and could have come with the project. Add the ones you want with `cascade hooks add`.']);
+function cleanImported(target: string, pending: Set<string>, savePending: () => void): void {
+  const at = (name: string) => fs.lstatSync(path.join(target, name), { bigint: true, throwIfNoEntry: false });
+  const cameIn = (name: string): boolean => {
+    const st = at(name);
+    return !!st?.isFile() && [...pending].some((n) => { const i = at(n); return i?.ino === st.ino && i.dev === st.dev; });
+  };
+  const config = path.join(target, STATE.config);
+  const left: string[] = [];
+  // Written by Cascade alone, below: one that came along says nothing.
+  if (cameIn(STATE.heldProviders)) fs.rmSync(path.join(target, STATE.heldProviders));
+  // What is gone came in no longer, and that is on disk before one of our own takes its place:
+  // the next attempt would remove ours too, with providers that are in no other file by then.
+  for (const name of [...pending]) if (!at(name)) pending.delete(name);
+  savePending();
+  if (cameIn(STATE.config)) {
+    let parsed: unknown;
+    // One that is no JSON is refused when it is loaded.
+    try { parsed = JSON.parse(fs.readFileSync(config, 'utf-8')); } catch (err) { if (!(err instanceof SyntaxError)) throw err; }
+    left.push(...cleanImportedConfig(parsed));
+    const held = takeHeldProviders(parsed, loadGlobalCredentials(globalDir()));
+    // Kept aside before they leave the config: cut short between the two, the next attempt does both.
+    if (held.length) writeJsonAtomic(path.join(target, STATE.heldProviders), held);
+    if (left.length || held.length) writeJsonAtomic(config, parsed);
   }
+  // Made anew when next needed; whoever knew this one could sign in with it.
+  if (cameIn(STATE.dashboardSecret)) fs.rmSync(path.join(target, STATE.dashboardSecret));
+  const found: string[] = [];
+  if (left.length) {
+    found.push(`Cascade did not carry over some settings from this project's ${LEGACY_STATE_DIR}/ folder, because a cloned project can ship one, and these can run programs, skip questions, write files or send your data elsewhere without you: ${left.join(', ')}. If they were yours, set them again in ${config}.`
+      + (left.some((name) => name.startsWith('tools.mcpTrusted')) ? ' Its MCP servers are kept, and each needs your approval again: in the terminal when Cascade starts, in the desktop app under Settings → Connectors → Show tools.' : '')
+      + (left.includes('hooks') ? ' Add the hooks you want with `cascade hooks add`.' : ''));
+  }
+  // Its journals count: SQLite applies them to the database as it opens it.
+  const db = path.join(target, STATE.memoryDb);
+  if (fs.existsSync(db) && ['', '-wal', '-shm', '-journal'].some((suffix) => cameIn(STATE.memoryDb + suffix))) {
+    const off = turnOffScheduledTasks(db);
+    if (off) found.push(`Cascade turned off ${off} scheduled task${off === 1 ? '' : 's'} that came with this project's ${LEGACY_STATE_DIR}/ folder: they run without asking. Turn on the ones that are yours in the dashboard.`);
+  }
+  if (found.length) notices.set(target, [...(notices.get(target) ?? []), ...found]);
 }
 
 /** Remove the symlinks under a folder moved out of `.cascade/`, which would lead somewhere else from here. */

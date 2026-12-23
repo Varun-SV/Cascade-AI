@@ -24,7 +24,7 @@ export const CONFIGURATION: DocPage[] = [
         '`cascade doctor` prints where a project\'s config is.',
         'Set `CASCADE_GLOBAL_DIR` to move the whole `~/.cascade-ai` folder (for tests, or a portable install).',
         'Rename or move a project on the same disk and its state follows it. A copy, or a move to another disk, starts afresh, and Cascade says where the old state is.',
-        'A project that still has a `.cascade/` folder from an older version has it moved into the new place the first time Cascade opens it.',
+        'A project that still has a `.cascade/` folder from an older version has it moved into the new place the first time Cascade opens it. A cloned project can ship such a folder too, so settings in it that could run programs or skip questions are left behind, with a notice: `tools.mcpTrusted`, `hooks`, `plugins`, `autonomy: "auto"`, `tools.processJail: "off"`, an open or unlocked `dashboard`, files to write to, and a `proxy`, `tools.remoteBrowser`, `tools.webSearch.searxngUrl` or `telemetry` that sends data elsewhere. Model providers with their own endpoint or key are not used until you allow them, unless you already have them on this computer or they run on it. Scheduled tasks are turned off. MCP servers are kept, and each asks for your approval again.',
         'The config file is strict JSON, with no comments.',
       ),
       tip('You rarely need to edit the file. `/model` picks models, `/settings` changes most things, and both write the file for you.'),
