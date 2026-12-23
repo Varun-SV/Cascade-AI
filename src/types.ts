@@ -667,6 +667,8 @@ export interface T3ResultPayload {
   localOnly?: boolean;
   /** `output` holds no answer, only why there is none. */
   noDraft?: boolean;
+  /** A tool failed for good: another go could repeat what it did, or was billed for. */
+  final?: boolean;
   /** The subtask it waited for, which did not finish: this one never started. */
   blockedBy?: string;
   /** Sibling workers this T3 asked its T2 to spawn (T3→T2 reinforcement request). */

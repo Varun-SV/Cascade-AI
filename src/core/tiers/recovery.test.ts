@@ -5,7 +5,7 @@ import type { EscalationContext, EscalationDecision, GenerateResult, T1ToT2Assig
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { T2Manager } from './t2-manager.js';
-import { describeFailedCheck, readVerdict } from './t3-worker.js';
+import { CriticalToolError, T3Worker, describeFailedCheck, readVerdict } from './t3-worker.js';
 import { betterOf, readPlans, reasonForPerson, type StuckWork } from './recovery.js';
 
 const reply = (content: string): GenerateResult => ({
@@ -21,17 +21,19 @@ interface Script {
   review?: (prompt: string, nth: number) => string;
   /** The worker's answer to its last message. */
   work?: (message: string, all: string) => string;
+  /** The combined answer's prompt, and its reply. */
+  compose?: (prompt: string) => string;
   another?: { model: { provider: string; id: string }; taskType: string } | null;
 }
 
-async function run(script: Script, subtasks: Array<{ id: string; needs?: string[] }> = [{ id: 'list' }], decide: EscalationDecision = { action: 'skip' }) {
+async function run(script: Script, subtasks: Array<{ id: string; needs?: string[] }> = [{ id: 'list' }], decide: EscalationDecision = { action: 'skip' }, presenter = false) {
   const seen = { work: [] as string[], models: [] as Array<string | undefined>, graded: 0, reviews: [] as string[], checked: [] as unknown[][], avoided: [] as string[][] };
   const router = {
     generate: vi.fn(async (tier: string, options: { messages: Array<{ role: string; content: unknown }>; model?: { id: string } }) => {
       const message = String(options.messages.at(-1)?.content ?? '');
       if (message.startsWith('Self-test this output')) return reply(script.grade(/Output to test:\n([\s\S]*?)\n\nTool calls/.exec(message)?.[1] ?? '', ++seen.graded, `${tier}\n${message}`));
       if (message.startsWith('These pieces of work')) { seen.reviews.push(message); return reply(script.review?.(message, seen.reviews.length) ?? 'no idea'); }
-      if (message.startsWith('Write the final answer') || message.startsWith('Summarize these')) return reply('SUMMARY');
+      if (message.startsWith('Write the final answer') || message.startsWith('Summarize these')) return reply(script.compose?.(message) ?? 'SUMMARY');
       seen.work.push(message);
       seen.models.push(options.model?.id);
       return reply(script.work?.(message, options.messages.map((m) => String(m.content)).join('\n')) ?? `answer ${seen.work.length}`);
@@ -43,6 +45,7 @@ async function run(script: Script, subtasks: Array<{ id: string; needs?: string[
   } as unknown as CascadeRouter;
   const tools = { getToolDefinitions: () => [], requiresApproval: () => false, isDangerous: () => false, hasTool: () => false, execute: vi.fn() } as unknown as ToolRegistry;
   const manager = new T2Manager(router, tools, 'root');
+  manager.setPresenter(presenter);
   const asked: EscalationContext[] = [];
   manager.setEscalationCallback(async (ctx) => { asked.push(ctx); return decide; });
   const assignment: T1ToT2Assignment = {
@@ -129,6 +132,46 @@ describe('work that does not pass its check', () => {
     expect(invented.asked).toEqual([]);
   });
 
+  it('is accepted as the draft the manager read, not a later go that was worse', async () => {
+    const { result } = await run({
+      // The first two lack something; the go after that also makes something up.
+      grade: (answer) => (answer === 'answer 3' ? JSON.stringify({ completeness: 'fail', correctness: 'fail', compliance: 'pass', notes: 'Invented.' }) : fail()),
+      review: (prompt, nth) => (nth === 1 ? '[{"id":"list","action":"redo","instructions":"Again."}]' : prompt.includes('answer 2') ? '[{"id":"list","action":"accept"}]' : 'no'),
+    });
+    expect(result.status).toBe('COMPLETED');
+    expect(result.t3Results[0]!.output).toBe('answer 2');
+  });
+
+  it('is not gone at again once a tool failed for good, though the earlier draft is the one kept', async () => {
+    let paid = 0;
+    const execute = vi.spyOn(T3Worker.prototype as unknown as { runAgentLoop: (...a: unknown[]) => Promise<unknown> }, 'runAgentLoop');
+    execute.mockImplementation(async function () {
+      if (execute.mock.calls.length <= 2) return { output: 'the draft', toolCalls: [] };
+      paid++;
+      throw new CriticalToolError('refused after billing', 'generate_image');
+    });
+    try {
+      const { result, seen } = await run({ grade: () => fail(), review: () => '[{"id":"list","action":"redo","instructions":"Draw it."}]' });
+      expect(paid).toBe(1);
+      expect(seen.reviews).toHaveLength(1);
+      expect(result.status).toBe('PARTIAL');
+      expect(result.t3Results[0]!.output).toBe('the draft');
+      expect(result.issues.join(' ')).toContain('refused after billing');
+    } finally { execute.mockRestore(); }
+  });
+
+  it('keeps its reasons beside finished work, so the answer can say what is missing', async () => {
+    const prompts: string[] = [];
+    const script: Script = {
+      grade: (_a, _n, prompt) => (prompt.includes('Assignment: Do phones') ? fail() : PASS),
+      review: () => '[{"id":"phones","action":"redo"}]',
+      compose: (prompt) => { prompts.push(prompt); return 'SUMMARY'; },
+    };
+    for (const presenter of [true, false]) await run(script, [{ id: 'list' }, { id: 'phones' }], { action: 'skip' }, presenter);
+    expect(prompts.at(-1)).toContain('No phone numbers');
+    expect(prompts.filter((p) => p.startsWith('Write the final answer')).at(-1)).toContain('No phone numbers');
+  });
+
   it('lets what waited for it start once it is right', async () => {
     let listed = 0;
     const { result, asked } = await run({
@@ -183,11 +226,14 @@ describe('the rules', () => {
     expect(betterOf(one, result({ output: 'two', testResults: { checksRun: [], passed: [], failed: [] } })).output).toBe('one');
     expect(betterOf(one, result({ output: 'socket hang up', noDraft: true })).output).toBe('one');
     expect(betterOf(result({ noDraft: true }), result({ output: 'two' })).output).toBe('two');
+    // Whichever is kept: that there is no going again, and what broke the later one off.
+    const broke = betterOf(one, result({ output: 'x', final: true, issues: ['Check failed: completeness', 'refused'], testResults: { checksRun: [], passed: [], failed: [] } }));
+    expect(broke).toMatchObject({ output: 'one', final: true, issues: ['Check failed: completeness', 'refused'] });
   });
 
   it('do not do again what a tool may already have done or billed', async () => {
     const { canRevise } = await import('./recovery.js');
-    expect(canRevise(result({ issues: ['[CRITICAL_TOOL_ERROR] generate_image: refused'] }))).toBe(false);
+    expect(canRevise(result({ final: true }))).toBe(false);
     expect(canRevise(result({ issues: ['Check failed: completeness'] }))).toBe(true);
     expect(canRevise(result({ blockedBy: 'b' }))).toBe(false);
   });

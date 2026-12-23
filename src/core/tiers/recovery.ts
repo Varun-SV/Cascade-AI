@@ -34,7 +34,7 @@ export const hasAnswer = (r: T3Result): boolean => r.status === 'COMPLETED' || (
  * billed, or have acted, and another go would do it again.
  */
 export const canRevise = (r: T3Result): boolean =>
-  r.status === 'ESCALATED' && !r.blockedBy && !r.issues.some((i) => i.startsWith('[CRITICAL_TOOL_ERROR]'));
+  r.status === 'ESCALATED' && !r.blockedBy && !r.final;
 
 /** The better of two goes at one subtask: the one that passed, else the one with fewer failed checks, else the later. */
 export function betterOf(before: T3Result, after: T3Result): T3Result {
@@ -42,12 +42,15 @@ export function betterOf(before: T3Result, after: T3Result): T3Result {
   const commandRuns = after.commandRuns ?? before.commandRuns;
   const keep = (r: T3Result): T3Result => ({
     ...r, correctionAttempts: before.correctionAttempts + after.correctionAttempts + 1, ...(commandRuns ? { commandRuns } : {}),
+    ...(before.final || after.final ? { final: true } : {}),
   });
   if (after.status === 'COMPLETED' || !hasAnswer(before)) return keep(after);
   if (!hasAnswer(after)) return keep(before);
   // A go that broke off before its check has no failed checks to count, and is no better for it.
   const failures = (r: T3Result) => (r.testResults.checksRun.length ? new Set(r.testResults.failed).size : Number.POSITIVE_INFINITY);
-  return keep(failures(after) <= failures(before) ? after : before);
+  if (failures(after) <= failures(before)) return keep(after);
+  // What broke the later go off is said with the draft that is kept: a refused key, say, settles what comes next.
+  return keep(after.testResults.checksRun.length ? before : { ...before, issues: [...new Set([...before.issues, ...after.issues])] });
 }
 
 export interface StuckWork {

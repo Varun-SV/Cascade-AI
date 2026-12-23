@@ -29,7 +29,7 @@ import type { ToolCreator } from '../../tools/tool-creator.js';
 import { RunBreaker } from '../run-breaker.js';
 import type { EscalationDecision, TaskType } from '../../types.js';
 import { RedactionLayer } from '../audit/redaction.js';
-import { MAX_RECOVERY_ROUNDS, betterOf, canRevise, hasAnswer, readPlans, reasonForPerson, reviewPrompt, type RecoveryPlan, type StuckWork } from './recovery.js';
+import { MAX_RECOVERY_ROUNDS, canRevise, hasAnswer, readPlans, reasonForPerson, reviewPrompt, type RecoveryPlan, type StuckWork } from './recovery.js';
 import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs, escalationCannotRecover, unrecoverableIssue } from './escalation-policy.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
@@ -71,6 +71,14 @@ export function buildT2SystemPrompt(has: (toolName: string) => boolean): string 
   ]
     .filter((l): l is string => l !== false && l !== '')
     .join('\n');
+}
+
+/** What was held against work that is kept although it did not pass its check, one line a piece. */
+function shortOf(kept: readonly T3Result[]): string[] {
+  return kept.filter((r) => r.status !== 'COMPLETED').map((r) => {
+    const why = r.issues.map(reasonForPerson).join('; ').replace(/\s+/g, ' ').trim() || 'it could not be confirmed';
+    return `- ${why.length > 400 ? `${why.slice(0, 400)}…` : why}`;
+  });
 }
 
 export class T2Manager extends BaseTier {
@@ -656,11 +664,11 @@ Return ONLY the JSON array.`;
         if (plan.action === 'ask') { questions.set(id, plan.question); return; }
         if (plan.action === 'accept') {
           this.log(`${id}: accepted on review${plan.why ? `: ${plan.why}` : ''}`);
-          results.set(id, betterOf(result, this.atBoundary(worker.acceptDraft())));
+          results.set(id, this.atBoundary(worker.acceptDraft()));
           return;
         }
         this.log(`${id}: going again (${round} of ${MAX_RECOVERY_ROUNDS})${plan.instructions ? ' with new instructions' : ''}`);
-        results.set(id, betterOf(result, this.atBoundary(await worker.revise(plan, this.signal))));
+        results.set(id, this.atBoundary(await worker.revise(plan, this.signal)));
       };
       await this.each(stuck, again);
       await this.startUnblocked(results, taskId);
@@ -1261,9 +1269,11 @@ Return ONLY the JSON array.`;
         const why = (r.issues ?? []).join('; ').replace(/\s+/g, ' ').trim() || 'no reason given';
         return `[${r.subtaskId} — ${r.status}]: ${why.length > 300 ? `${why.slice(0, 300)}…` : why}`;
       });
-    const unfinishedText = unfinished.length
+    const unfinishedText = (unfinished.length
       ? `\n\nNOT COMPLETED — these subtasks did not finish. Say so in the summary, and what is missing as a result:\n${unfinished.join('\n')}`
-      : '';
+      : '') + (shortOf(completed).length
+      ? `\n\nKEPT, BUT IT FELL SHORT — part of the work above did not pass its check. Say in the summary what is missing or not confirmed:\n${shortOf(completed).join('\n')}`
+      : '');
 
     const peerOutputs = this.peerSyncBuffer
       .filter(p => (p.content as any)?.type === 'T2_SECTION_OUTPUT')
@@ -1366,13 +1376,14 @@ Return ONLY the JSON array.`;
       const why = (r.issues ?? []).map(reasonForPerson).join('; ').replace(/\s+/g, ' ').trim() || 'no reason given';
       return `- ${why.length > 300 ? `${why.slice(0, 300)}…` : why}`;
     });
+    const short = shortOf(included);
     const request = assignment.description?.trim();
     const parts = included.map((r) => `---\n${text(r)}`).join('\n\n');
     const prompt = `Write the final answer to the user's request from the work below.${request ? `\n\nTHE USER'S REQUEST:\n${request}` : ''}
 
 WORK DONE:
 ${parts}
----${missing.length ? `\n\nNOT FINISHED — say plainly, once, what is missing from the answer as a result:\n${missing.join('\n')}` : ''}
+---${missing.length ? `\n\nNOT FINISHED — say plainly, once, what is missing from the answer as a result:\n${missing.join('\n')}` : ''}${short.length ? `\n\nPART OF THE WORK ABOVE FELL SHORT — say plainly, once, what is missing or not confirmed in it, and state nothing as fact that is named here as unsupported:\n${short.join('\n')}` : ''}
 
 Write it for the user, as the answer itself:
 - Keep every substantive detail the user needs — facts, figures, code, file names, steps. Do not shorten code or data.
@@ -1401,7 +1412,8 @@ Write it for the user, as the answer itself:
       this.log(`composeAnswer: the combining pass failed — returning the outputs joined. Error: ${err instanceof Error ? err.message : String(err)}`);
     }
     const joined = joinWorkerOutputs(included.map(text));
-    const fallback = missing.length ? `${joined}\n\n_(not finished: ${missing.map((m) => m.slice(2)).join('; ')})_` : joined;
+    const gaps = [...missing, ...short];
+    const fallback = gaps.length ? `${joined}\n\n_(not finished: ${gaps.map((m) => m.slice(2)).join('; ')})_` : joined;
     const tail = streamed ? `\n\n_(The combined answer was cut off; here is the work it was written from.)_\n\n${fallback}` : fallback;
     emit(tail);
     return `${streamed}${tail}`;

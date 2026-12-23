@@ -59,6 +59,7 @@ import { mayTakeScreenshots } from '../router/screenshots.js';
 import { statePath, STATE } from '../../config/project-state.js';
 import { onTrustedPath, ownTsc } from '../../utils/trusted-exec.js';
 import { parseModelJson } from '../../utils/json-extract.js';
+import { betterOf } from './recovery.js';
 import { isInternalTaskLabel } from './escalation-policy.js';
 import { dropNullOptionals } from '../../providers/strict-schema.js';
 import { noteRunCommand } from '../checkpoints-authorship.js';
@@ -559,6 +560,8 @@ export class T3Worker extends BaseTier {
   /** The last answer written, passed or not, and what was held against it. */
   private draft = '';
   private unresolved: string[] = [];
+  /** The result that says so, as it was before its manager's privacy boundary. */
+  private last?: T3Result;
   /** The model that wrote it, and those whose answers here did not pass. */
   private answeredBy?: { provider: string; id: string; taskType?: TaskType };
   private fellShort = new Set<string>();
@@ -849,9 +852,10 @@ export class T3Worker extends BaseTier {
     if (this.answeredBy) this.fellShort.add(`${this.answeredBy.provider}:${this.answeredBy.id}`);
     this.acceptedLimits.push(...(plan.limits ?? []));
     const draft = this.draft;
+    const before = this.last;
     this.setStatus('ACTIVE');
     this.sendStatusUpdate({ progressPct: 50, currentAction: 'Not right yet, so trying another way', status: 'IN_PROGRESS' });
-    return this.attempt(assignment, async () => {
+    const after = await this.attempt(assignment, async () => {
       await this.context.addMessage({ role: 'user', content: revisionPrompt(this.unresolved, plan, draft) });
       const result = await this.runAgentLoop(
         `You are finishing a subtask whose last answer did not pass its check. Follow the new instructions, using your tools.\n\n${ACTING_INTEGRITY_RULE}`
@@ -860,14 +864,18 @@ export class T3Worker extends BaseTier {
       );
       return result.output.trim() ? result : { ...result, output: draft };
     }, draft);
+    // The better one stands, here as for the manager: what it reads is what it accepts, and what
+    // the next go builds on.
+    return this.remember(before ? betterOf(before, after) : after);
   }
 
   /** Its manager judged the draft good as it is, where the check had not: it stands as the answer. */
   acceptDraft(): T3Result {
     const output = this.draft;
+    const goes = this.last?.correctionAttempts ?? 0;
     this.setStatus('COMPLETED', this.shareable(output, 'COMPLETED'));
     this.publishOutcome(this.assignment?.subtaskId ?? '', output, 'COMPLETED');
-    return this.buildResult('COMPLETED', output, { checksRun: [], passed: [], failed: [] }, [], 0);
+    return this.buildResult('COMPLETED', output, { checksRun: [], passed: [], failed: [] }, [], goes);
   }
 
   getAssignment(): T2ToT3Assignment | undefined { return this.assignment; }
@@ -1114,7 +1122,7 @@ export class T3Worker extends BaseTier {
         const finalOutput = output || `Tool "${err.toolName}" failed unrecoverably: ${errMsg}`;
         this.setStatus('FAILED', this.shareable(finalOutput, 'FAILED'));
         this.publishOutcome(assignment.subtaskId, finalOutput, 'FAILED');
-        return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts, !output);
+        return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts, !output, undefined, true);
       }
       // Wrapping up (router/run-budget.ts): the rest of the budget writes the
       // answer from what is done. A draft this worker finished is kept — its
@@ -2922,6 +2930,14 @@ Begin execution now.`;
       : 'No valid reinforcement subtasks (each needs a title and description), or the per-section limit was reached.';
   }
 
+  /** Keep `result` as where this subtask stands. A copy: the manager redacts the one it is given. */
+  private remember(result: T3Result): T3Result {
+    this.last = { ...result };
+    this.draft = !result.noDraft && typeof result.output === 'string' ? result.output : '';
+    this.unresolved = result.status === 'COMPLETED' ? [] : [...result.issues];
+    return result;
+  }
+
   private buildResult(
     status: T3Result['status'],
     output: string,
@@ -2931,10 +2947,9 @@ Begin execution now.`;
     /** There is no answer in `output`, only words about why. */
     noDraft = false,
     blockedBy?: string,
+    final = false,
   ): T3Result {
-    this.draft = !noDraft && typeof output === 'string' ? output : '';
-    this.unresolved = status === 'COMPLETED' ? [] : [...issues];
-    return {
+    return this.remember({
       subtaskId: this.assignment?.subtaskId ?? '',
       status,
       output,
@@ -2945,9 +2960,10 @@ Begin execution now.`;
       localOnly: this.localOnlyMatch || undefined,
       ...(noDraft ? { noDraft: true } : {}),
       ...(blockedBy ? { blockedBy } : {}),
+      ...(final ? { final: true } : {}),
       reinforcements: this.pendingReinforcements.length ? this.pendingReinforcements : undefined,
       commandRuns: this.commandRuns.length ? [...this.commandRuns] : undefined,
-    };
+    });
   }
 
   /** The file a call writes whole (a rewrite, not an edit), absolute; undefined for any other call. */
