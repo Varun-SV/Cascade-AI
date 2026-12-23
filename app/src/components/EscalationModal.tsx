@@ -77,7 +77,8 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
 
   // Counting from receivedAt rather than mount keeps the deadline honest if the
   // user switches views and comes back.
-  const remaining = pending.timeoutMs - (now - pending.receivedAt);
+  // The clock last ticked before this one came: never more than all of its time.
+  const remaining = Math.min(pending.timeoutMs, pending.timeoutMs - (now - pending.receivedAt));
   const seconds = Math.max(0, Math.ceil(remaining / 1000));
   const left = Math.max(0, Math.min(1, remaining / pending.timeoutMs));
   const urgent = seconds <= 60;
@@ -119,7 +120,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
 
         {/* Where in the cascade it stopped. */}
         <div style={{ padding: '10px 18px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div aria-label="Where in the run" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, fontSize: 11 }}>
+          <div aria-label="Where in the run" style={{ display: pending.question && queued < 2 ? 'none' : 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, fontSize: 11 }}>
             <Crumb tier="var(--t1)">Plan</Crumb>
             <ChevronRight size={11} style={{ color: 'var(--text-dim)' }} />
             <Crumb tier="var(--t2)">{pending.position ? `Section ${pending.position.index} of ${pending.position.of}` : 'Section'}</Crumb>

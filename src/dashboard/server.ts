@@ -437,6 +437,7 @@ export class DashboardServer {
       try {
         const result = await cascade.run({
           prompt: runPrompt,
+          shownPrompt: prompt,
           sessionId,
           ...(files.images.length ? { images: files.images } : {}),
           ...checkpoint.options,
@@ -1896,6 +1897,7 @@ export class DashboardServer {
         try {
           const result = await cascade.run({
             prompt: runPrompt,
+            shownPrompt: prompt,
             sessionId,
             ...(files.images.length ? { images: files.images } : {}),
             ...checkpoint.options,

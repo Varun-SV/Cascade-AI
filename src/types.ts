@@ -1514,6 +1514,11 @@ export interface CascadeRunOptions {
    */
   routingPrompt?: string;
   /**
+   * The person's own message, for a card that asks them something. Only shown, never routed by:
+   * for a host whose `prompt` carries the conversation too. Defaults to `routingPrompt`, then `prompt`.
+   */
+  shownPrompt?: string;
+  /**
    * Optional model id to use for a fast answer (e.g. 'gpt-4o-mini'). When unset,
    * a validated mid-tier model is auto-selected. Ignored unless `fastAnswer`.
    */
