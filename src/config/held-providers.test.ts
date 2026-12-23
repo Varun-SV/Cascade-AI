@@ -7,7 +7,6 @@ import { credentialsPath } from './global-credentials.js';
 import { describeProvider, heldProviders } from './held-providers.js';
 import { ConfigManager, hasUsableProvider } from './index.js';
 import { runCascade } from '../sdk/index.js';
-import { globalDir, statePath, STATE } from './project-state.js';
 import { globalDir, projectStateDir, statePath, STATE } from './project-state.js';
 
 // A `.cascade/` that came with a cloned project names where model requests
