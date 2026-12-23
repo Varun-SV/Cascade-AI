@@ -83,6 +83,15 @@ export const USING: DocPage[] = [
         ['`autoBias`', 'CLI config or `/settings`', '`balanced`, `quality` or `cost`: what Auto weighs most.'],
       ),
       p('If a model fails, Cascade can fail over to another. A provider that is out of quota or has a dead key is not retried on a timer, because waiting does not fix it. See [Troubleshooting](/docs/troubleshooting).'),
+      h2('When work falls short'),
+      p('Every worker\'s answer is checked before it is used. When one does not pass, Cascade puts it right by itself:'),
+      ul(
+        'the worker is told exactly what was found, and corrects it;',
+        'if that is not enough, its manager looks at what went wrong, rewrites the instructions, and the worker goes on from where it was with a stronger model if there is one. This happens twice at most;',
+        'if it still falls short, the work is kept and the answer says what is missing.',
+      ),
+      p('It stops to ask you only for something nobody else has, such as a file or a choice that is yours, or when it has nothing at all to show. With no answer in five minutes it carries on with what it has. The extra goes count towards the run\'s cost and stay within its budget.'),
+      p('Cascade also learns from the checks: models are ranked by how often their work passes, and a worker is told beforehand about a check that work of its kind often fails. See [Privacy and data](/docs/privacy) for what is kept.'),
       h2('"Why?" and the receipt'),
       p('Open **Why?** under a reply. It shows:'),
       ul(

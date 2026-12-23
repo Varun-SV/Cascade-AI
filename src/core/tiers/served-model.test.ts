@@ -108,7 +108,7 @@ describe('a tier reports the model that actually answered', () => {
     // rewrite PRODUCE it and must keep attribution.
     const src = readFileSync(new URL('./t3-worker.ts', import.meta.url), 'utf-8');
     expect(src).toMatch(/const verdictResult = await this\.generateAuxiliary\(/);
-    expect(src).toMatch(/const testResult = await this\.generateAuxiliary\(/);
+    expect(src).toMatch(/const reply = await this\.generateAuxiliary\(/);
     // …while the answer and its rewrite stay tracked.
     expect(src).toMatch(/const improved = await this\.generateTracked\(/);
   });

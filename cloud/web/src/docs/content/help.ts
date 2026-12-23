@@ -146,7 +146,7 @@ export const HELP: DocPage[] = [
       ),
       p('Your prompts and any files in them go to the model providers you chose, through your keys, because that is how the answer is made. Cascade does not send them anywhere else. Document and Office file building happens in your browser, and so does [dictation](/docs/dictation): your voice is never uploaded.'),
       h2('Routing statistics'),
-      p('Cascade Cloud learns which models do well on which kinds of task. A run contributes **anonymous outcome statistics**: the model, the task type, success or failure, and a size. No prompt or content is stored for this. On the Free plan this is always on, and a Pro user can turn it off in **Settings**, then **Privacy**. In the CLI, `routing.learnFromOutcomes` controls whether a run records its outcomes, and anonymous usage stats (counts of features and errors) are off unless you turn them on.'),
+      p('Cascade Cloud learns which models do well on which kinds of task. A run contributes **anonymous outcome statistics**: the model, the task type, success or failure, which of the three checks (complete, correct, to the brief) its work passed, and a size. No prompt or content is stored for this. On the Free plan this is always on, and a Pro user can turn it off in **Settings**, then **Privacy**. In the CLI, `routing.learnFromOutcomes` controls whether a run records its outcomes, and anonymous usage stats (counts of features and errors) are off unless you turn them on.'),
       h2('Your files and your computer'),
       ul(
         'A **workspace** serves one folder you chose, for one run, with your yes each time, and the folder\'s location is never sent. See [Workspaces](/docs/workspaces).',

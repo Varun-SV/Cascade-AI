@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, MessageSquareText, RotateCcw, SkipForward, ChevronDown } from 'lucide-react';
 import Modal from '../components/Modal.js';
 import { escalationKey, type EscalationRequest } from './useChatSession.js';
-import { CHOICES, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from './escalation-view.js';
+import { choicesFor, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from './escalation-view.js';
 
 /**
  * Every section that has stopped and asked a question.
@@ -35,8 +35,8 @@ export default function EscalationModal({
   /** The user deliberately closed the window — that IS an answer ('skip'), for
    *  every section in it. */
   onDismiss: () => void;
-  /** The local deadline passed. NOT an answer: the server has already failed
-   *  the section, so this only clears the stale prompt. */
+  /** The local deadline passed. NOT an answer: the server has already moved
+   *  on, so this only clears the stale prompt. */
   onExpire: (key: string) => void;
 }) {
   if (requests.length === 0) return null;
@@ -48,7 +48,7 @@ export default function EscalationModal({
     // answered, so it must win no matter what else happens to be open, not
     // just whichever one happened to mount last.
     <Modal
-      title={many ? `${requests.length} sections paused for your decision` : 'Section paused for your decision'}
+      title={many ? `${requests.length} sections paused for your decision` : requests[0]!.question ? 'Cascade needs an answer from you' : 'Section paused for your decision'}
       onClose={onDismiss}
       zIndexClassName="z-[60]"
     >
@@ -89,7 +89,7 @@ function ParkedSection({
   onResolve: (action: 'retry' | 'skip' | 'guidance', note: string | undefined, key: string) => void;
   onExpire: (key: string) => void;
 }) {
-  const [choice, setChoice] = useState<EscalationChoice | null>(null);
+  const [choice, setChoice] = useState<EscalationChoice | null>(request.question ? 'guidance' : null);
   const [note, setNote] = useState('');
   const [showDraft, setShowDraft] = useState(false);
   const [showGoal, setShowGoal] = useState(false);
@@ -118,7 +118,8 @@ function ParkedSection({
   const { checks, notes } = readIssues(request.issues);
   const draft = draftPreview(request.summary ?? '');
   const ready = choice !== null && (choice !== 'guidance' || note.trim().length > 0);
-  const chosen = CHOICES.find((c) => c.id === choice);
+  const choices = choicesFor(request.question);
+  const chosen = choices.find((c) => c.id === choice);
 
   const pick = (id: EscalationChoice) => setChoice(id);
   const confirm = () => {
@@ -133,7 +134,7 @@ function ParkedSection({
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      const hit = CHOICES.find((c) => c.key.toLowerCase() === e.key.toLowerCase());
+      const hit = choices.find((c) => c.key.toLowerCase() === e.key.toLowerCase());
       if (hit) { e.preventDefault(); pick(hit.id); }
       // Enter on a focused button or link is that control's own (View, a card, the goal):
       // it confirms only when nothing interactive has the focus.
@@ -163,25 +164,28 @@ function ParkedSection({
           <div className={`h-full rounded-full transition-[width] duration-1000 ease-linear ${urgent ? 'bg-danger-500' : 'bg-t2'}`} style={{ width: `${left * 100}%` }} />
         </div>
         <span className={`shrink-0 font-mono text-[11px] tabular-nums ${urgent ? 'text-danger-300' : 'text-ink-400'}`}>
-          {seconds > 0 ? `auto-fails in ${clock(seconds)}` : 'timed out'}
+          {seconds > 0 ? `moves on in ${clock(seconds)}` : 'timed out'}
         </span>
       </div>
 
       {/* Where in the cascade it stopped. */}
       <div className="flex flex-col gap-1.5 px-4 pb-3 pt-2.5">
-        <nav aria-label="Where in the run" className="flex flex-wrap items-center gap-1 text-[11px] text-ink-400">
-          <Crumb dot="bg-t1">Plan</Crumb>
-          <ChevronRight size={11} className="text-ink-500" />
-          <Crumb dot="bg-t2">{request.position ? `Section ${request.position.index} of ${request.position.of}` : 'Section'}</Crumb>
-          <ChevronRight size={11} className="text-ink-500" />
-          <Crumb dot="bg-t3">Review</Crumb>
-        </nav>
+        {!request.question && (
+          <nav aria-label="Where in the run" className="flex flex-wrap items-center gap-1 text-[11px] text-ink-400">
+            <Crumb dot="bg-t1">Plan</Crumb>
+            <ChevronRight size={11} className="text-ink-500" />
+            <Crumb dot="bg-t2">{request.position ? `Section ${request.position.index} of ${request.position.of}` : 'Section'}</Crumb>
+            <ChevronRight size={11} className="text-ink-500" />
+            <Crumb dot="bg-t3">Review</Crumb>
+          </nav>
+        )}
         <div className="flex items-start justify-between gap-3">
           <h3 className="text-[15px] font-semibold leading-snug text-ink-50">{request.sectionTitle}</h3>
           <span className="mt-0.5 shrink-0 rounded-full border border-warning-500/40 bg-warning-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-warning-300">
             Paused
           </span>
         </div>
+        {request.question && <p className="my-1 text-[14px] leading-relaxed text-ink-50">{request.question}</p>}
         {request.goal && (
           <button
             type="button"
@@ -196,8 +200,8 @@ function ParkedSection({
       </div>
 
       {/* What failed, and what it has so far. */}
-      <dl className="mx-4 grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-2.5 rounded-lg border border-elev/10 bg-elev/[0.04] px-3 py-2.5 text-xs">
-        {(checks.length > 0 || notes.length > 0) && (
+      {(!request.question || draft.words > 0) && <dl className="mx-4 grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-2.5 rounded-lg border border-elev/10 bg-elev/[0.04] px-3 py-2.5 text-xs">
+        {!request.question && (checks.length > 0 || notes.length > 0) && (
           <>
             <dt className="pt-0.5 font-medium text-ink-400">Checks</dt>
             <dd className="flex flex-col gap-1.5">
@@ -240,12 +244,12 @@ function ParkedSection({
             </dd>
           </>
         )}
-      </dl>
+      </dl>}
 
       {/* The three ways on. */}
       <div className="flex flex-col gap-3 p-4">
-        <div role="radiogroup" aria-label={`What to do with ${request.sectionTitle}`} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {CHOICES.map((c) => {
+        <div role="radiogroup" aria-label={`What to do with ${request.sectionTitle}`} className={`grid grid-cols-1 gap-2 ${choices.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+          {choices.map((c) => {
             const on = choice === c.id;
             return (
               <button
@@ -280,21 +284,21 @@ function ParkedSection({
             autoFocus
             className="resize-none rounded-lg border border-elev/15 bg-elev/[0.04] px-3 py-2 text-sm text-ink-100 outline-none placeholder:text-ink-500 focus:border-t2/60"
             rows={3}
-            placeholder="What should it do differently? e.g. finish the stylesheet and keep it under one file"
+            placeholder={request.question ? 'Your answer' : 'What should it do differently? e.g. finish the stylesheet and keep it under one file'}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); confirm(); }
             }}
-            aria-label={`Notes for ${request.sectionTitle}`}
+            aria-label={`${request.question ? 'Answer' : 'Notes'} for ${request.sectionTitle}`}
           />
         )}
 
         <div className="flex items-center justify-between gap-3">
           <p className="text-[11px] leading-snug text-ink-500">
             {seconds > 0
-              ? 'No answer in time fails this section; the rest of the run carries on.'
-              : 'Timed out: this section has been failed.'}
+              ? 'With no answer in time, the run keeps what is done here and carries on.'
+              : 'Timed out: the run kept what was done and carried on.'}
           </p>
           <button
             type="button"

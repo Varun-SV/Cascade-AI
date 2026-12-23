@@ -175,7 +175,8 @@ Workers on one run share a board so they don't each pay to find out the same thi
 - **Boardroom plan review** (`planApproval: "always"`): Complex runs pause so you can approve or edit T1's sections, worker counts and estimated cost before anything spawns.
 - **Steering** (`/steer`, or the desktop Steer bar): send a correction to running workers.
 - **Resume** (`/continue`): pick a run back up after a token budget stop, a crash or Ctrl-C. Finished sections are restored and only the rest is re-planned.
-- **Paused sections** ask for your decision on one card: Guide (redo with your notes), Retry or Skip.
+- **Work that falls short is put right by the run itself.** When an answer doesn't pass its check, the worker is told what was found; if that isn't enough, its manager rewrites the instructions and it goes on with a stronger model, twice at most. If it still falls short, the work is kept and the answer says what is missing.
+- **Paused sections** are the exception: a run stops for you only when it needs something nobody else has, such as a file or a choice that is yours, or when it has nothing at all to show. One card, with the question: answer it, Retry or Skip. With no answer in five minutes the run carries on with what it has.
 - **Asks instead of guessing** (web and self-hosted web): when a request is genuinely ambiguous, Cascade asks one structured question.
 - **Verification**: acceptance criteria that can be checked mechanically ("file exists", "contains X") are settled by looking, before a model is asked to grade them.
 - **Cancellation**: stop any run mid-flight; every tier halts at the next safe checkpoint and the partial output is kept.

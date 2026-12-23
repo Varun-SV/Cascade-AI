@@ -23,6 +23,7 @@ import { CascadeRouter } from './router/index.js';
 import { budgetNote, directAnswerPrompt, plannedCallUsd, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK } from './router/run-budget.js';
 import { T1Administrator, type PlanApprovalDecision, type TaskPlan } from './tiers/t1-administrator.js';
 import { T2Manager } from './tiers/t2-manager.js';
+import { reasonForPerson } from './tiers/recovery.js';
 import { composeRootSectionOutput, summaryLeadsRootAnswer } from './tiers/escalation-policy.js';
 import { ACTING_INTEGRITY_RULE, REPORTING_INTEGRITY_RULE } from './tiers/integrity.js';
 import { BROWSER_ROUTING_RULE, BROWSER_TOOL } from './tiers/browser-planning.js';
@@ -752,6 +753,7 @@ export class Cascade extends EventEmitter {
           ...(ctx.goal ? { goal: ctx.goal } : {}),
           issues: ctx.issues,
           summary: ctx.summary,
+          ...(ctx.question ? { question: ctx.question } : {}),
           ...(ctx.position ? { position: ctx.position } : {}),
           timeoutMs: ESCALATION_DECISION_TIMEOUT_MS,
         },
@@ -2694,7 +2696,8 @@ ${prompt}`
     } else if (complexity === 'Moderate') {
       const t2 = new T2Manager(this.router, this.toolRegistry, 'root');
       t2.setRunBreaker(runBreaker);
-      t2.setEscalationCallback((ctx) => this.requestEscalationDecision(ctx, taskId, options.signal));
+      // In the person's own words: the section's are the prompt's, with everything a host put around it.
+      t2.setEscalationCallback((ctx) => this.requestEscalationDecision({ ...ctx, sectionTitle: 'Your request', goal: asked }, taskId, options.signal));
       t2.setPresenter(true); // Moderate run: T2's aggregated synthesis is the answer — stream it.
       t2.setHierarchyContext('You are the ROOT Manager for this task. There is no T1 Administrator involved in this run. You are responsible for decomposing the task and managing T3 workers directly.');
       if (identityPrompt) {
@@ -2768,7 +2771,7 @@ ${prompt}`
           new Set([
             ...(t2Result.issues ?? []),
             ...t2Result.t3Results.flatMap((r: T3Result) => r.issues ?? []),
-          ].filter(Boolean)),
+          ].filter(Boolean).map(reasonForPerson)),
         );
         // Nothing to show because the budget ran down to the answer's reserve:
         // that reserve answers the request directly instead.
