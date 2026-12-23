@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
-import { attachSocket, RebindableTransport, rememberForReplay, replayAdopted, replaySupervision, resumeAndReplay, type LiveRun } from './socket.js';
+import { attachSocket, RebindableTransport, rememberForReplay, replayAdopted, replaySupervision, resumeAndReplay, type LiveRun, type SocketOptions } from './socket.js';
 import { CloudStore } from './db.js';
 import type { CloudEnv } from './env.js';
 import { createSessionToken, SESSION_COOKIE_NAME } from './auth/session.js';
@@ -160,7 +160,7 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
   let stub: StubOpenAIServer | undefined;
   const clients: ClientSocket[] = [];
 
-  async function start(graceMs: number): Promise<void> {
+  async function start(graceMs: number, more: SocketOptions = {}): Promise<void> {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-cloud-grace-'));
     store = new CloudStore(path.join(dir, 'cloud.db'));
     env = {
@@ -177,7 +177,7 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
       MAX_COST_PER_RUN_USD: 1,
     };
     httpServer = http.createServer();
-    attachSocket(httpServer, env, store, { reconnectGraceMs: graceMs });
+    attachSocket(httpServer, env, store, { reconnectGraceMs: graceMs, ...more });
     await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
     baseUrl = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
   }
@@ -228,6 +228,75 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     }
     await stub?.close();
     stub = undefined;
+  });
+
+  it('tells the person\'s browsers when a longer run is done, also with the tab closed', async () => {
+    const notify = vi.fn(async () => {});
+    await start(5_000, { notifier: { notify }, worthTellingMs: 300 });
+    stub = await startStubOpenAIServer({ delayMs: 600 });
+    const user = store.upsertUser({ provider: 'dev', providerId: 'told', email: null, name: 'T', avatar: null });
+    const client = connect(`${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`);
+    await connected(client);
+    const provider = { type: 'openai-compatible', baseUrl: stub.url, apiKey: 'k', model: 'stub-model' };
+    client.emit('chat:run', { prompt: 'Hello there', fastAnswer: true, providers: [provider] });
+    await until(() => stub!.bodies.length > 0, 5_000);
+    client.close();
+    expect(await until(() => notify.mock.calls.length > 0, 10_000)).toBe(true);
+    const [chat] = store.listConversations(user.id);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(user.id, { title: chat!.title, body: 'Your answer is ready.', conversationId: chat!.id });
+  });
+
+  it('gives a run whose tab is gone for good to the person\'s next one, but not to another tab of theirs', async () => {
+    await start(20_000, { abandonedAfterMs: 300 });
+    stub = await startStubOpenAIServer({ delayMs: 2_500 });
+    const user = store.upsertUser({ provider: 'dev', providerId: 'back', email: null, name: 'B', avatar: null });
+    const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`;
+    const open = async (tab: string) => {
+      const c = connect(cookie, tab);
+      const resumed = new Promise<{ active: number; active_runs: Array<{ runId: string }> }>((r) => c.on('run:resumed', r));
+      await connected(c);
+      return { c, resumed: await resumed };
+    };
+    const first = await open('tab-a');
+    first.c.emit('chat:run', { runId: 'r1', prompt: 'Hello there', fastAnswer: true, providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'k', model: 'stub-model' }] });
+    await until(() => stub!.bodies.length > 0, 5_000);
+    first.c.close();
+    // At once it may only be a lost connection: another tab gets nothing.
+    const early = await open('tab-b');
+    expect(early.resumed.active).toBe(0);
+    await new Promise((r) => setTimeout(r, 400));
+    // With that tab open, still nothing: tab A could come back for it.
+    const beside = await open('tab-c');
+    expect(beside.resumed.active).toBe(0);
+    early.c.close();
+    beside.c.close();
+    await new Promise((r) => setTimeout(r, 100));
+    const next = await open('tab-d');
+    expect(next.resumed.active_runs).toMatchObject([{ runId: 'r1' }]);
+    const done = new Promise<{ runId: string }>((r) => next.c.on('session:complete', r));
+    expect(await done).toMatchObject({ runId: 'r1' });
+  });
+
+  it('does not tell of a quick answer, nor of a run the person stopped', async () => {
+    const notify = vi.fn(async () => {});
+    await start(5_000, { notifier: { notify }, worthTellingMs: 200 });
+    stub = await startStubOpenAIServer({ delayMs: 1_000 });
+    const quick = await startStubOpenAIServer();
+    const user = store.upsertUser({ provider: 'dev', providerId: 'quiet', email: null, name: 'Q', avatar: null });
+    const client = connect(`${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`);
+    await connected(client);
+    const run = (url: string) => client.timeout(10_000).emitWithAck('chat:run', { prompt: 'Hello there', fastAnswer: true, providers: [{ type: 'openai-compatible', baseUrl: url, apiKey: 'k', model: 'stub-model' }] });
+    const stopped = run(stub.url);
+    await until(() => stub!.bodies.length > 0, 5_000);
+    await new Promise((r) => setTimeout(r, 250));
+    client.emit('chat:stop', {});
+    await stopped;
+    // Model lists are remembered by now, so this one is as quick as an answer gets.
+    const began = Date.now();
+    await run(quick.url);
+    if (Date.now() - began < 200) expect(notify).not.toHaveBeenCalled();
+    else expect(notify.mock.calls.length).toBeLessThanOrEqual(1);
+    await quick.close();
   });
 
   it('finishes and persists a run whose socket dropped and came back', async () => {

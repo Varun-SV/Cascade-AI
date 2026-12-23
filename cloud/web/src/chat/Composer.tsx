@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { pageDictation } from '@cascade/speech';
+import { messageSent, pageDictation } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from './Dictation.js';
 import { browserChip, CHECKING, type BrowserAllowanceView } from './browserAllowance.js';
 import clsx from 'clsx';
@@ -263,6 +263,7 @@ export default function Composer({
 
   function submit() {
     if (!input.trim() || busy || elsewhereBusy || uploading || dictation.pending) return;
+    messageSent(dictation.takeDictated());
     onSend({
       prompt: input,
       attachments: pending.map(({ id, mime, kind, filename, charCount }) => ({ id, mime, kind, filename, charCount })),

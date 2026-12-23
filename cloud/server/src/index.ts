@@ -10,7 +10,9 @@ import { loadEnv, dataDirIsRailwayVolume } from './env.js';
 import { CloudStore, complimentaryProAccounts } from './db.js';
 import { DEFAULT_PRO_MAX_CONCURRENT_RUNS, setProMaxConcurrentRuns } from './entitlements.js';
 import { createApp } from './app.js';
-import { attachSocket } from './socket.js';
+import { attachSocket, userRoom } from './socket.js';
+import { Notifier } from './push.js';
+import { FAILURES_BEFORE_PAUSE, ScheduleRunner } from './schedules.js';
 import { startPendingMediaSweeper } from './pending-media.js';
 import { createBrowserRelay } from './browser-relay.js';
 import { createWorkspaceRelay } from './workspace-relay.js';
@@ -52,11 +54,18 @@ export function bootstrap() {
   if (!env.HOSTED_BROWSER && !env.BROWSER_RELAY) {
     console.warn('[browser] HOSTED_BROWSER=off and BROWSER_RELAY is not on: runs have no browser at all.');
   }
-  const app = createApp(env, store, { ...(browserRelay ? { browserRelay } : {}), ...(workspaceRelay ? { workspaceRelay } : {}) });
+  const notifier = new Notifier(env, store);
+  const scheduleRunner = new ScheduleRunner(env, store, ({ schedule, conversationId, error, paused }) => {
+    const body = error === null ? 'The scheduled task is done.'
+      : paused ? `Failed ${FAILURES_BEFORE_PAUSE} times in a row, so it is paused: ${error}` : `The scheduled task failed: ${error}`;
+    void notifier.notify(schedule.userId, { title: schedule.name, body, ...(conversationId ? { conversationId } : {}) });
+    io.to(userRoom(schedule.userId)).emit('schedule:done', { name: schedule.name, conversationId, error, paused });
+  });
+  const app = createApp(env, store, { notifier, scheduleRunner, ...(browserRelay ? { browserRelay } : {}), ...(workspaceRelay ? { workspaceRelay } : {}) });
   const httpServer = http.createServer(app);
   browserRelay?.attach(httpServer);
   workspaceRelay?.attach(httpServer);
-  const io = attachSocket(httpServer, env, store, { ...(browserRelay ? { browserRelay } : {}), ...(workspaceRelay ? { workspaceRelay } : {}) });
+  const io = attachSocket(httpServer, env, store, { notifier, ...(browserRelay ? { browserRelay } : {}), ...(workspaceRelay ? { workspaceRelay } : {}) });
   // Unsaved generated media expires. Request paths sweep opportunistically,
   // but an asset nobody ever opens again is exactly the one that would
   // otherwise sit on the volume forever — so the process sweeps on a timer too.
@@ -65,11 +74,12 @@ export function bootstrap() {
   // One line per free web search: which sources answered, never what was asked.
   logOpenWebSearches();
 
+  scheduleRunner.start();
   httpServer.listen(env.PORT, () => {
     console.log(`Cascade Cloud server listening on :${env.PORT}`);
   });
 
-  const shutdown = gracefulShutdown({ httpServer, io, store, stopMediaSweeper, browserRelay, workspaceRelay });
+  const shutdown = gracefulShutdown({ httpServer, io, store, stopMediaSweeper, scheduleRunner, browserRelay, workspaceRelay });
   return { httpServer, app, io, store, env, stopMediaSweeper, browserRelay, workspaceRelay, shutdown };
 }
 
@@ -92,6 +102,7 @@ export function gracefulShutdown(parts: {
   io: { close(cb?: () => void): unknown };
   store: { close(): void };
   stopMediaSweeper: () => void;
+  scheduleRunner?: { stop(): void };
   browserRelay?: { close(): Promise<void> };
   workspaceRelay?: { close(): Promise<void> };
 }): (signal: string) => Promise<void> {
@@ -101,6 +112,7 @@ export function gracefulShutdown(parts: {
     started = (async () => {
       console.log(`[shutdown] ${signal}: closing connections`);
       parts.stopMediaSweeper();
+      parts.scheduleRunner?.stop();
       await parts.browserRelay?.close().catch(() => {});
       await parts.workspaceRelay?.close().catch(() => {});
       // Socket.IO's close also closes the HTTP server and waits for every request

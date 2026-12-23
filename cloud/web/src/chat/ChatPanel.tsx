@@ -4,7 +4,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, KeyRound, Layers, ChevronDown, Search, BookOpen, Calendar, Globe, GitBranch, MonitorPlay } from 'lucide-react';
 import CascadeMark from '../components/CascadeMark.js';
 import { flyDrop } from './motion.js';
-import Message from './Message.js';
+import { answerArrived, messageSent } from '@cascade/speech';
+import Message, { splitThinking } from './Message.js';
 import Composer, { type WorkspacePicker } from './Composer.js';
 import WorkspaceRunCard from './WorkspaceRunCard.js';
 import { LocalFileContext, LocalFilesListContext, type ListLocalFiles, type OpenLocalFile } from '../components/localFileLinks.js';
@@ -207,6 +208,15 @@ export default function ChatPanel({
     undefined,
   );
 
+  // The answer watched here is complete: the finished reply has taken the streaming one's place.
+  const last = messages.at(-1);
+  const wasStreaming = useRef(false);
+  useEffect(() => {
+    if (wasStreaming.current && last?.role === 'assistant' && !last.streaming && !last.cancelled) {
+      answerArrived(splitThinking(last.content).answer);
+    }
+    wasStreaming.current = last?.streaming === true;
+  }, [last]);
   const empty = messages.length === 0 && !busy;
   // The status line clears when the answer starts streaming, but the run is
   // still working until it ends: its plan and tree stay for the whole of it.
@@ -293,8 +303,8 @@ export default function ChatPanel({
                         message={m}
                         busy={busy}
                         whyRequest={whyRequest?.messageId === m.id ? whyRequest.seq : undefined}
-                        onRegenerate={m.role === 'assistant' && !m.streaming ? () => onRegenerate(m.id) : undefined}
-                        onEdit={m.role === 'user' ? (text) => onEditMessage(m.id, text) : undefined}
+                        onRegenerate={m.role === 'assistant' && !m.streaming ? () => { messageSent(false); onRegenerate(m.id); } : undefined}
+                        onEdit={m.role === 'user' ? (text) => { messageSent(false); onEditMessage(m.id, text); } : undefined}
                         onDelete={!m.streaming ? () => onDeleteMessage(m.id) : undefined}
                         onSelectSibling={onSelectSibling}
                         onOpenSpend={onOpenSpend}

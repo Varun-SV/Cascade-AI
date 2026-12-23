@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   SquarePen, Search, Folder, Sparkles, Trash2, PanelLeftClose, ChevronsUpDown,
-  Settings, Brain, Plug, KeyRound, Upload, MonitorSmartphone, Gem, BookOpen, LogOut, ChartColumn, X, Plus,
+  Settings, Brain, Plug, KeyRound, Upload, MonitorSmartphone, Gem, BookOpen, LogOut, ChartColumn, X, Plus, CalendarClock, ChevronLeft,
 } from 'lucide-react';
 import UsageMeter from './UsageMeter.js';
 import CascadeMark from '../components/CascadeMark.js';
@@ -11,7 +11,7 @@ import Menu, { type MenuItem } from '../components/Menu.js';
 import TierMix from './TierMix.js';
 import PhoneChatRow from './PhoneChatRow.js';
 import AccountSheet, { Avatar } from './AccountSheet.js';
-import { deleteConversation, fetchUsage, importConversation, importMemories, searchConversations, type UsageInfo } from '../lib/api.js';
+import { deleteConversation, fetchUsage, importConversation, importMemories, searchConversations, type Project, type UsageInfo } from '../lib/api.js';
 import { groupByDay } from '../lib/chatGroups.js';
 import { toast } from '../lib/toast.js';
 import type { CloudConversation, CloudUser } from '../lib/types.js';
@@ -48,6 +48,15 @@ interface Props {
   onImported: () => void;
   /** Renames a chat; a phone row offers it on a swipe or a long press. */
   onRename?: (id: string, title: string) => void | Promise<void>;
+  projects?: Project[];
+  /** The project whose chats are listed, in place of all of them; New chat starts one in it. */
+  project?: Project | undefined;
+  /** That project's chats, once they are here. */
+  projectChats?: CloudConversation[] | null;
+  onOpenProject?: (id: string | null) => void;
+  /** Opens a project's settings, or those of a new one. */
+  onEditProject?: (project: Project | null) => void;
+  onOpenSchedules?: () => void;
   /**
    * The phone layout: a New chat button, a search box that is always there, chats that
    * swipe for Rename and Delete, and the account in a bottom sheet instead of a menu.
@@ -60,7 +69,7 @@ export default function ConversationSidebar({
   contextTokens, contextWindow, lastTokens, usageRefreshSignal, searchRequest,
   onSelect, onNewChat, onClose, onOpenSettings, onOpenFiles, onOpenSkills, onOpenMemory,
   onOpenConnectors, onOpenKeys, onOpenContinue, onOpenUpgrade, onOpenSpend, onLogout, onDeleted, onImported,
-  onRename, compact = false,
+  onRename, compact = false, projects = [], project, projectChats, onOpenProject, onEditProject, onOpenSchedules,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -188,7 +197,8 @@ export default function ConversationSidebar({
   }, []);
 
   const shown = !q
-    ? conversations
+    // A chat in a project is listed there, not among the others.
+    ? project ? projectChats ?? [] : conversations.filter((c) => !c.projectId || !projects.some((p) => p.id === c.projectId))
     : answered
       ? answered.conversations
       : conversations.filter((c) => (c.title ?? '').toLowerCase().includes(q));
@@ -225,7 +235,7 @@ export default function ConversationSidebar({
   const nav = 'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[14px] text-ink-50 hover:bg-elev/[0.05]';
 
   // The running dot, or the check a just-finished run draws, at the end of a row.
-  function markFor(id: string) {
+  function markFor({ id, unseen }: CloudConversation) {
     return (
       <AnimatePresence initial={false} mode="popLayout">
         {runningConversationIds.includes(id) ? (
@@ -237,6 +247,8 @@ export default function ConversationSidebar({
             animate={{ scale: 1 }}
             exit={{ scale: 0 }}
           />
+        ) : unseen && id !== activeConversationId ? (
+          <motion.span key="unseen" role="img" aria-label="New answer" title="New answer" className="mr-1.5 h-[7px] w-[7px] shrink-0 rounded-full bg-accent-500" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} />
         ) : justDone.includes(id) ? (
           <motion.svg
             key="done"
@@ -286,7 +298,7 @@ export default function ConversationSidebar({
             onSelect={() => onSelect(c.id)}
             onRename={(next) => onRename?.(c.id, next)}
             onDelete={() => void remove(c.id)}
-            mark={markFor(c.id)}
+            mark={markFor(c)}
           />
         </motion.div>
       );
@@ -312,7 +324,7 @@ export default function ConversationSidebar({
         >
           {title}
         </button>
-        {markFor(c.id)}
+        {markFor(c)}
         <button
           type="button"
           aria-label="Delete chat"
@@ -399,6 +411,15 @@ export default function ConversationSidebar({
             >
               <Sparkles size={16} /> Skills
             </button>
+            {onOpenSchedules && (
+              <button
+                type="button"
+                onClick={onOpenSchedules}
+                className="flex h-[38px] flex-1 items-center justify-center gap-2 rounded-[11px] text-[14px] text-ink-200 ring-1 ring-inset ring-elev/[0.17] active:bg-elev/[0.05]"
+              >
+                <CalendarClock size={16} /> Tasks
+              </button>
+            )}
           </div>
         </>
       ) : (
@@ -417,10 +438,40 @@ export default function ConversationSidebar({
           <button type="button" onClick={onOpenSkills} className={nav}>
             <Sparkles size={17} className="text-ink-300" /> Skills
           </button>
+          {onOpenSchedules && (
+            <button type="button" onClick={onOpenSchedules} className={nav}>
+              <CalendarClock size={17} className="text-ink-300" /> Scheduled tasks
+            </button>
+          )}
         </>
       )}
 
       <div className={clsx('flex min-h-10 flex-1 flex-col overflow-y-auto', compact ? 'gap-0.5' : 'gap-px')}>
+        {project && !q && (
+          <div className="flex items-center gap-0.5 pt-3">
+            <button type="button" onClick={() => onOpenProject?.(null)} aria-label="Back to all chats" title="All chats" className="cz-ib cz-ib-sm"><ChevronLeft size={16} /></button>
+            <b className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink-50">{project.name}</b>
+            <button type="button" onClick={() => onEditProject?.(project)} aria-label="Project settings" title="Project settings" className="cz-ib cz-ib-sm"><Settings size={15} /></button>
+          </div>
+        )}
+        {!project && !q && onEditProject && (
+          <div role="group" aria-label="Projects" className={clsx('flex flex-col', compact ? 'gap-0.5' : 'gap-px')}>
+            <div className="flex items-end">
+              <span className="flex-1">{heading('Projects')}</span>
+              <button type="button" onClick={() => onEditProject(null)} aria-label="New project" title="New project" className="cz-ib cz-ib-sm"><Plus size={15} /></button>
+            </div>
+            {projects.map((p) => (
+              <button
+                key={p.id} type="button" onClick={() => onOpenProject?.(p.id)}
+                className={clsx('flex items-center gap-2.5 rounded-lg px-2.5 text-left text-ink-300 hover:bg-elev/[0.05] hover:text-ink-50', compact ? 'min-h-[44px] text-[15px]' : 'py-[7px] text-[13.5px]')}
+              >
+                <Folder size={15} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                {p.chats > 0 && <span className="text-[12px] text-ink-500">{p.chats}</span>}
+              </button>
+            ))}
+          </div>
+        )}
         {groups.map((g) => (
           <div key={g.label} role="group" aria-label={g.label} className={clsx('flex flex-col', compact ? 'gap-0.5' : 'gap-px')}>
             {heading(g.label)}
@@ -429,8 +480,10 @@ export default function ConversationSidebar({
         ))}
         {shown.length === 0 && (
           <>
-            {!q && heading('Recents')}
-            <p className="m-0 px-2.5 py-1.5 text-[13px] text-ink-500">{q ? 'No matches' : 'No chats yet'}</p>
+            {!q && !project && heading('Recents')}
+            <p className="m-0 px-2.5 py-1.5 text-[13px] text-ink-500">
+              {q ? 'No matches' : !project ? 'No chats yet' : projectChats ? 'No chats in this project yet. New chat starts one here.' : 'Loading…'}
+            </p>
           </>
         )}
         {answered?.hasMore && (

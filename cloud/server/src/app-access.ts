@@ -76,9 +76,9 @@ export function authenticateV1(token: string, env: CloudEnv, store: CloudStore, 
 //
 // An app's run needs model keys like any other. On a shared server the web app
 // keeps them in the user's browser, so a /v1 call from an app has none. A user
-// may choose to save them here for apps: encrypted with a key derived from
+// may choose to save them here for apps and scheduled tasks: encrypted with a key derived from
 // APP_PROVIDER_KEYS_SECRET (a Railway-only secret, apart from SESSION_SECRET),
-// decrypted only for a /v1 run from one of their app keys, and never returned.
+// decrypted only for a /v1 run from one of their app keys or a scheduled run, and never returned.
 
 /** What the list shows of a saved provider: never the key, only its last four characters. */
 export interface SavedProviderSummary {
@@ -111,13 +111,18 @@ export function providerKeysEnabled(env: CloudEnv): boolean {
  * client sends its own, as before.
  */
 export function savedProvidersFor(caller: V1Caller, env: CloudEnv, store: CloudStore): ProviderConfig[] | null {
-  if (!isOutsideApp(caller) || !env.APP_PROVIDER_KEYS_SECRET) return null;
+  return isOutsideApp(caller) ? readSavedProviders(caller.userId, env, store) : null;
+}
+
+/** The keys a user keeps on the server, for a run nobody's browser sends its own with: an app's, or a scheduled task's. */
+export function readSavedProviders(userId: string, env: CloudEnv, store: CloudStore): ProviderConfig[] | null {
+  if (!env.APP_PROVIDER_KEYS_SECRET) return null;
   const secret = env.APP_PROVIDER_KEYS_SECRET;
-  const row = store.getAppProviderKeys(caller.userId);
+  const row = store.getAppProviderKeys(userId);
   if (!row) return null;
   let plain: string;
   try {
-    plain = decryptAtRest(row.blob, secret, PROVIDER_KEYS_PURPOSE, providerKeysContext(caller.userId));
+    plain = decryptAtRest(row.blob, secret, PROVIDER_KEYS_PURPOSE, providerKeysContext(userId));
   } catch {
     // A changed secret, or a record that isn't this user's (copied from another
     // account's row): it can't be read, and the user saves their keys again.

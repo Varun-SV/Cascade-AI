@@ -71,6 +71,33 @@ describe('ConversationSidebar', () => {
     expect(vi.mocked(searchConversations)).toHaveBeenCalledWith('offsite');
   });
 
+  it('lists a project\'s chats in the project, and the others outside it', () => {
+    const projects = [{ id: 'p1', name: 'Thesis', instructions: '', createdAt: 1, chats: 1 }];
+    const onOpenProject = vi.fn();
+    const props = { projects, onOpenProject, onEditProject: vi.fn(), conversations: [recent[0], { ...recent[1], projectId: 'p1' }] as never };
+    const rerender = renderSidebar(props);
+    expect(screen.getByText('Postgres vs SQLite')).toBeInTheDocument();
+    expect(screen.queryByText('Team offsite plan')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Thesis'));
+    expect(onOpenProject).toHaveBeenCalledWith('p1');
+    rerender({ ...props, project: projects[0], projectChats: [{ ...recent[1], projectId: 'p1' }] as never });
+    expect(screen.getByText('Team offsite plan')).toBeInTheDocument();
+    expect(screen.queryByText('Postgres vs SQLite')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to all chats' }));
+    expect(onOpenProject).toHaveBeenLastCalledWith(null);
+  });
+
+  it('never loses a chat whose project it does not know', () => {
+    renderSidebar({ projects: [], conversations: [{ ...recent[0], projectId: 'gone' }] as never });
+    expect(screen.getByText('Postgres vs SQLite')).toBeInTheDocument();
+  });
+
+  it('marks a chat a scheduled task answered in, until it is open', () => {
+    const conversations = [{ ...recent[0], unseen: true }, { id: 'c3', title: 'News', unseen: true }] as never;
+    renderSidebar({ conversations });
+    expect(screen.getAllByLabelText('New answer')).toHaveLength(1);
+  });
+
   it('drops a deleted chat from the search results too', async () => {
     renderSidebar();
     search('offsite');

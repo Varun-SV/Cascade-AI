@@ -45,7 +45,7 @@ export const OTHER_APPS: DocPage = {
       '**A self-hosted server with one account.** The server uses the provider keys in its own `.env`. Once a second account is created, it stops, so the operator\'s keys never pay for anyone else.',
     ),
     p('With none of these, a call fails with `400 no_provider_keys`.'),
-    note('Keys saved for apps are kept on the server, encrypted with a secret only the server holds, and used only for calls made with one of your API keys. The list shows each provider and its last four characters, never the key. **Update from this browser** replaces them and **Remove** deletes them. A server offers this only when its operator sets `APP_PROVIDER_KEYS_SECRET`.', 'How saved keys are kept'),
+    note('Keys saved for apps are kept on the server, encrypted with a secret only the server holds, and used only for calls made with one of your API keys and for your [scheduled tasks](/docs/scheduled-tasks). The list shows each provider and its last four characters, never the key. **Update from this browser** replaces them and **Remove** deletes them. A server offers this only when its operator sets `APP_PROVIDER_KEYS_SECRET`.', 'How saved keys are kept'),
 
     h2('What these apps may send'),
     p('Cascade rejects settings it cannot honour instead of ignoring them. These matter when you set up an app:'),

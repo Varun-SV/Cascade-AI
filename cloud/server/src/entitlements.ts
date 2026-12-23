@@ -166,6 +166,8 @@ export function checkPendingMediaCap(usedBytes: number, incomingBytes: number, p
 }
 
 export class EntitlementError extends Error {}
+/** Every run the plan allows at once is going: waiting helps, unlike with the day's limit. */
+export class RunSlotsTaken extends EntitlementError {}
 
 export function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
@@ -249,7 +251,7 @@ export function beginRun(userId: string, plan: string): () => void {
   const limits = limitsForPlan(plan);
   const current = activeRuns.get(userId) ?? 0;
   if (current >= limits.maxConcurrentRuns) {
-    throw new EntitlementError(
+    throw new RunSlotsTaken(
       `You already have ${current} run(s) in progress (limit: ${limits.maxConcurrentRuns} for the ${plan} plan).`,
     );
   }

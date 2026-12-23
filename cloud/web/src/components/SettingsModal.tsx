@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import Modal from './Modal.js';
-import { deleteAllConversations } from '../lib/api.js';
+import { deleteAllConversations, fetchShares, stopSharing, type Share } from '../lib/api.js';
 import { toast } from '../lib/toast.js';
-import { MODEL_SIZE, detectSpeechSupport, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
+import { shareUrl } from './ShareDialog.js';
+import { notificationText, useNotifications } from './NotificationsRow.js';
+import { MODEL_SIZE, autoRead, pageVoice, setAutoRead, type AutoRead, detectSpeechSupport, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
 import { detectLocalModelCapability } from '../lib/localModel/capability.js';
 import {
   localModelEnabled, setLocalModelEnabled, reduceMotionEnabled, setReduceMotionEnabled,
@@ -76,6 +78,38 @@ function Toggle({ on, onChange, disabled, label }: { on: boolean; onChange: (v: 
   );
 }
 
+/** Every chat that can be read by its link, and ending that. */
+function SharedLinks() {
+  const [shares, setShares] = useState<Share[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchShares().then((r) => { if (live) setShares(r.shares); }, () => {});
+    return () => { live = false; };
+  }, []);
+  if (!shares) return null;
+  const end = (s: Share) => stopSharing(s.conversationId).then(
+    () => { setShares((prev) => prev?.filter((x) => x.token !== s.token) ?? null); toast('The link no longer works'); },
+    () => toast('Could not stop sharing it.'),
+  );
+  return (
+    <Row
+      title="Shared chats"
+      subtitle={shares.length === 0
+        ? 'None. Share one from the menu at its title: anyone with the link can then read it.'
+        : (
+          <ul aria-label="Shared chats" className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+            {shares.map((s) => (
+              <li key={s.token} className="flex items-center gap-2.5">
+                <a href={shareUrl(s.token)} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 truncate text-ink-100">{s.title ?? 'Untitled chat'}</a>
+                <button type="button" aria-label={`Stop sharing ${s.title ?? 'this chat'}`} onClick={() => void end(s)} className="cz-btn cz-btn-ghost cz-btn-sm shrink-0">Stop sharing</button>
+              </li>
+            ))}
+          </ul>
+        )}
+    />
+  );
+}
+
 function Row({ title, subtitle, right }: { title: React.ReactNode; subtitle?: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3.5 border-b border-elev/10 py-[11px] last:border-0 max-[520px]:flex-wrap">
@@ -132,6 +166,8 @@ export default function SettingsModal({
   useEffect(() => {
     void Promise.all([isModelDownloaded(), hasModelFiles()]).then(([all, some]) => setSpeechModel(all ? 'all' : some ? 'part' : 'none'));
   }, []);
+  const [aloud, setAloud] = useState<AutoRead>(() => autoRead());
+  const notifications = useNotifications();
   const [localOn, setLocalOn] = useState(localModelEnabled());
   const [reduceMotion, setReduceMotion] = useState(reduceMotionEnabled());
   const [fastModel, setFastModel] = useState(fastAnswerModel());
@@ -238,6 +274,12 @@ export default function SettingsModal({
               }
               right={<Toggle on={localOn && cap.supported} onChange={toggleLocal} disabled={!cap.supported} label="On-device assist" />}
             />
+            <Row
+              title="Notifications"
+              subtitle={<>{notificationText(notifications.state)}{notifications.error && <span role="alert" className="block text-danger-500">{notifications.error}</span>}</>}
+              right={(notifications.state === 'on' || notifications.state === 'off')
+                && <Toggle on={notifications.state === 'on'} onChange={(on) => void notifications.change(on)} disabled={notifications.busy} label="Notifications" />}
+            />
             <Row title="Skills" subtitle="Reusable personas for a chat" right={manage('Skills', onOpenSkills)} />
             <Row title="Memory" subtitle="Facts Cascade keeps across chats" right={manage('Memory', onOpenMemory)} />
             <Row title="Connectors & MCP" subtitle="Apps and MCP servers Cascade can use" right={manage('Connectors', onOpenConnectors)} />
@@ -334,6 +376,20 @@ export default function SettingsModal({
                 ? <button type="button" onClick={() => { void pageDictation().forgetModel().then(() => setSpeechModel('none')); }} className="cz-btn cz-btn-ghost cz-btn-sm">Remove model</button>
                 : null}
             />
+            {pageVoice().supported() && (
+              <Row
+                title="Read answers aloud"
+                subtitle="By themselves, once they are complete, in your device's own voice: the text is not sent anywhere for it. Every answer also has a button for it."
+                right={
+                  <Segmented
+                    label="Read answers aloud"
+                    value={aloud}
+                    onChange={(v) => { setAloud(v); setAutoRead(v); }}
+                    options={[{ value: 'never', label: 'Never' }, { value: 'dictated', label: 'If I spoke' }, { value: 'always', label: 'Always' }]}
+                  />
+                }
+              />
+            )}
             <Row
               title="Fast answer model"
               subtitle={
@@ -455,6 +511,7 @@ export default function SettingsModal({
 
         {tab === 'privacy' && (
           <>
+            <SharedLinks />
             <Row
               title="Remember chats in Memory"
               subtitle="Opt-in: after a chat, Cascade distills durable facts (your preferences, project details) into Memory so future chats remember them. Off by default — you manage and delete these in the Memory panel."
