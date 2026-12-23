@@ -186,7 +186,7 @@ function ScheduleForm({ initial, onSave, onCancel }: { initial: Partial<Schedule
         e.preventDefault();
         setBusy(true);
         setError(null);
-        onSave({ name, prompt, rule, timeZone, webSearch, connectors, enabled: true })
+        onSave({ name, prompt, rule, timeZone, webSearch, connectors, enabled: initial.enabled ?? true })
           .catch((err: unknown) => { setError(err instanceof Error ? err.message : 'Could not save it. Try again.'); setBusy(false); });
       }}
     >

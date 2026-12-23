@@ -1061,12 +1061,13 @@ export class CloudStore {
   }
 
   /** The most recent chats: all of them, or a project's. */
-  listConversations(userId: string, limit = 50, projectId?: string): CloudConversation[] {
+  /** The newest chats: of every kind, of one project, or (`null`) of none. */
+  listConversations(userId: string, limit = 50, projectId?: string | null): CloudConversation[] {
     // Tie-break on rowid: two conversations created in the same millisecond
     // otherwise sort in an unspecified (SQLite-internal) order instead of
     // most-recently-created-first.
     const rows = this.db
-      .prepare(`SELECT * FROM conversations WHERE user_id = ? ${projectId ? 'AND project_id = ?' : ''} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
+      .prepare(`SELECT * FROM conversations WHERE user_id = ? ${projectId ? 'AND project_id = ?' : projectId === null ? 'AND project_id IS NULL' : ''} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
       .all(userId, ...(projectId ? [projectId] : []), limit) as DbConversationRow[];
     return rows.map((r) => this.deserializeConversation(r));
   }

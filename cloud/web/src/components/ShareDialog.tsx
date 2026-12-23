@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Link2, Loader2 } from 'lucide-react';
 import Modal from './Modal.js';
-import { fetchShare, shareChat, stopSharing, type Share } from '../lib/api.js';
+import { fetchShare, setShareReceipts, shareChat, stopSharing, type Share } from '../lib/api.js';
 import { toast } from '../lib/toast.js';
 
 export const shareUrl = (token: string, origin = window.location.origin): string => `${origin}/s/${token}`;
@@ -24,7 +24,6 @@ export default function ShareDialog({ conversationId, messages, onClose }: {
     fetchShare(conversationId).then(({ share: s }) => {
       if (!live) return;
       setShare(s);
-      if (s) setReceipts(s.receipts);
     }, (e: unknown) => { if (live) setError(e instanceof Error ? e.message : 'Could not look up this chat.'); });
     return () => { live = false; };
   }, [conversationId]);
@@ -48,8 +47,12 @@ export default function ShareDialog({ conversationId, messages, onClose }: {
         {share !== undefined && (
           <label className="flex items-center gap-2.5 text-ink-100">
             <input
-              type="checkbox" checked={receipts} disabled={busy}
-              onChange={(e) => { setReceipts(e.target.checked); if (share) void put(e.target.checked); }}
+              type="checkbox" checked={share?.receipts ?? receipts} disabled={busy}
+              onChange={(e) => {
+                const show = e.target.checked;
+                if (share) void act(async () => (await setShareReceipts(conversationId, show)).share);
+                else setReceipts(show);
+              }}
             />
             Show which model gave each answer, its cost and what Cascade saved
           </label>
@@ -74,7 +77,7 @@ export default function ShareDialog({ conversationId, messages, onClose }: {
             </div>
             {messages > share.messages && <p className="m-0">This chat has gone on since. The link still shows its first {share.messages} messages.</p>}
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy} onClick={() => void put(receipts, 'The link shows the chat as it is now')} className="cz-btn cz-btn-ghost cz-btn-sm">Update what it shows</button>
+              <button type="button" disabled={busy} onClick={() => void put(share.receipts, 'The link shows the chat as it is now')} className="cz-btn cz-btn-ghost cz-btn-sm">Update what it shows</button>
               <button type="button" disabled={busy} onClick={() => void act(async () => { await stopSharing(conversationId); return null; }, 'The link no longer works')} className="cz-btn cz-btn-danger cz-btn-sm">Stop sharing</button>
             </div>
           </>

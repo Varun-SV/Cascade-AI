@@ -63,6 +63,17 @@ describe('scheduled tasks', () => {
     expect(asked.find((a) => a.method === 'PUT')!.body).toEqual({ ...input, enabled: false });
   });
 
+  it('leaves a paused task paused when it is changed', async () => {
+    answers['GET /api/schedules'] = { schedules: [{ ...task, enabled: false }], keys: 'saved', limit: 20 };
+    answers['PUT /api/schedules/s1'] = { schedule: task };
+    open();
+    await screen.findByText('News');
+    await click('Change');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Morning news' } });
+    await click('Save');
+    expect(asked.find((a) => a.method === 'PUT')!.body).toMatchObject({ name: 'Morning news', enabled: false });
+  });
+
   it('makes one, with connectors off unless they are chosen', async () => {
     answers['GET /api/schedules'] = { schedules: [], keys: 'saved', limit: 20 };
     answers['POST /api/schedules'] = { schedule: task };
@@ -95,6 +106,26 @@ describe('sharing a chat', () => {
     expect(asked[1]).toMatchObject({ method: 'PUT', body: { receipts: false } });
     expect(screen.getByLabelText('Link to this chat')).toHaveValue(`${window.location.origin}/s/tok`);
     expect(screen.getByText(/still shows its first 2 messages/)).toBeInTheDocument();
+  });
+
+  it('shows or hides receipts without bringing the shared copy up to date', async () => {
+    answers['GET /api/conversations/c1/share'] = { share };
+    answers['PATCH /api/conversations/c1/share'] = { share: { ...share, receipts: true } };
+    render(<ShareDialog conversationId="c1" messages={4} onClose={vi.fn()} />);
+    const box = await screen.findByRole('checkbox');
+    await act(async () => { fireEvent.click(box); });
+    expect(asked.slice(1)).toEqual([{ method: 'PATCH', path: '/api/conversations/c1/share', body: { receipts: true } }]);
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.getByText(/still shows its first 2 messages/)).toBeInTheDocument();
+  });
+
+  it('puts the box back when that did not work', async () => {
+    answers['GET /api/conversations/c1/share'] = { share };
+    render(<ShareDialog conversationId="c1" messages={2} onClose={vi.fn()} />);
+    const box = await screen.findByRole('checkbox');
+    await act(async () => { fireEvent.click(box); });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
   });
 
   it('ends the link', async () => {

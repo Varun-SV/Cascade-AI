@@ -72,6 +72,18 @@ afterEach(async () => {
 });
 
 describe('projects', () => {
+  it('do not push the chats outside them off the list', async () => {
+    const ann = user('ann');
+    const outside = store.createConversation(ann.id, 'Outside');
+    const { project } = (await call(ann, 'POST', '/api/projects', { name: 'P', instructions: '' })).body;
+    for (let i = 0; i < 55; i++) {
+      store.projects.assign(store.createConversation(ann.id, `In ${i}`).id, ann.id, project.id);
+    }
+    const ids = (await call(ann, 'GET', '/api/conversations')).body.conversations.map((c: { id: string }) => c.id);
+    expect(ids.at(-1)).toBe(outside.id);
+    expect(new Set(ids).size).toBe(51);
+  });
+
   it('group a person\'s own chats, and let go of them when deleted', async () => {
     const [ann, bob] = [user('ann'), user('bob')];
     const { project } = (await call(ann, 'POST', '/api/projects', { name: ' Thesis ', instructions: 'Answer in German.' })).body;
@@ -170,6 +182,24 @@ describe('a shared chat', () => {
     store.addMessage({ conversationId: c.id, role: 'assistant', content: '<think>they seem unsure</think>\na', parentId: q.id, model: 'openai:small', costUsd: 0.002, why: JSON.stringify({ savedUsd: 0.01, decisions: ['private'] }) });
     const { share } = (await call(ann, 'PUT', `/api/conversations/${c.id}/share`, { receipts: true })).body;
     expect((await call(null, 'GET', `/api/shared/${share.token}`)).body.messages[1]).toEqual({ role: 'assistant', content: 'a', receipt: { model: 'openai:small', costUsd: 0.002, savedUsd: 0.01 } });
+  });
+
+  it('shows or hides them later without sharing what was written since', async () => {
+    const [ann, bob] = [user('ann'), user('bob')];
+    const c = store.createConversation(ann.id, 'x');
+    const q = store.addMessage({ conversationId: c.id, role: 'user', content: 'q' });
+    const a = store.addMessage({ conversationId: c.id, role: 'assistant', content: 'a', parentId: q.id, model: 'openai:small', costUsd: 0.002 });
+    expect((await call(ann, 'PATCH', `/api/conversations/${c.id}/share`, { receipts: true })).status).toBe(404); // makes no link
+    const { share } = (await call(ann, 'PUT', `/api/conversations/${c.id}/share`, {})).body;
+    store.addMessage({ conversationId: c.id, role: 'assistant', content: 'Private, later.', parentId: a.id });
+    const read = async () => (await call(null, 'GET', `/api/shared/${share.token}`)).body.messages;
+
+    expect((await call(bob, 'PATCH', `/api/conversations/${c.id}/share`, { receipts: true })).status).toBe(404);
+    expect(await read()).toEqual([{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a' }]);
+    expect((await call(ann, 'PATCH', `/api/conversations/${c.id}/share`, { receipts: true })).body.share).toMatchObject({ token: share.token, receipts: true, messages: 2 });
+    expect(await read()).toEqual([{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a', receipt: { model: 'openai:small', costUsd: 0.002, savedUsd: 0 } }]);
+    await call(ann, 'PATCH', `/api/conversations/${c.id}/share`, { receipts: false });
+    expect(await read()).toEqual([{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a' }]);
   });
 
   it('gives out the pictures its answers show, and no other file', async () => {

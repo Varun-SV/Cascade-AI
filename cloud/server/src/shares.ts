@@ -23,7 +23,7 @@ export interface SharedMessage {
   content: string;
   /** How many files the message had: they are not shared, and the page says so. */
   attachments?: number;
-  /** Only when the owner chose to show it. */
+  /** Always kept in the copy; readers get it only while the owner shows it (`open`). */
   receipt?: { model: string | null; costUsd: number | null; savedUsd: number };
 }
 
@@ -79,6 +79,12 @@ export class ShareStore {
     return this.forConversation(conversationId, userId)!;
   }
 
+  /** Shows or hides receipts in the copy as it stands: nothing written since gets into it. */
+  setReceipts(conversationId: string, userId: string, receipts: boolean): Share | null {
+    this.db.prepare('UPDATE shares SET receipts = ? WHERE conversation_id = ? AND user_id = ?').run(receipts ? 1 : 0, conversationId, userId);
+    return this.forConversation(conversationId, userId);
+  }
+
   end(conversationId: string, userId: string): boolean {
     return this.db.prepare('DELETE FROM shares WHERE conversation_id = ? AND user_id = ?').run(conversationId, userId).changes > 0;
   }
@@ -86,7 +92,12 @@ export class ShareStore {
   /** What the link shows, and whose it is (which the page is not told). */
   open(token: string): { ownerId: string; updatedAt: number; snapshot: Snapshot } | null {
     const row = this.db.prepare('SELECT * FROM shares WHERE token = ?').get(token) as ShareRow | undefined;
-    return row ? { ownerId: row.user_id, updatedAt: row.updated_at, snapshot: JSON.parse(row.snapshot) as Snapshot } : null;
+    if (!row) return null;
+    const { title, messages } = JSON.parse(row.snapshot) as Snapshot;
+    return {
+      ownerId: row.user_id, updatedAt: row.updated_at,
+      snapshot: { title, messages: row.receipts === 1 ? messages : messages.map(({ receipt: _hidden, ...m }) => m) },
+    };
   }
 }
 
@@ -105,7 +116,7 @@ function savedOf(why: string | null): number {
 /** A model's reasoning, which some write into the answer: the chat folds it away, and it is not shared. */
 const withoutThinking = (content: string): string => content.replace(/<think>[\s\S]*?(<\/think>\s*|$)/g, '').trim();
 
-export function snapshotOf(title: string | null, messages: readonly CloudMessage[], attachmentsOf: (id: string) => number, receipts: boolean): Snapshot {
+export function snapshotOf(title: string | null, messages: readonly CloudMessage[], attachmentsOf: (id: string) => number): Snapshot {
   return {
     title,
     messages: messages.flatMap((m): SharedMessage[] => {
@@ -115,7 +126,7 @@ export function snapshotOf(title: string | null, messages: readonly CloudMessage
         role: m.role,
         content: m.role === 'assistant' ? withoutThinking(m.content) : m.content,
         ...(attachments ? { attachments } : {}),
-        ...(receipts && m.role === 'assistant' ? { receipt: { model: m.model, costUsd: m.costUsd, savedUsd: savedOf(m.why) } } : {}),
+        ...(m.role === 'assistant' ? { receipt: { model: m.model, costUsd: m.costUsd, savedUsd: savedOf(m.why) } } : {}),
       }];
     }),
   };
@@ -149,9 +160,16 @@ export function registerShareRoutes(app: Express, env: CloudEnv, store: CloudSto
     const conversation = store.getConversation(String(req.params['id']), userId);
     if (!conversation) { res.status(404).json({ error: 'Not found' }); return; }
     const receipts = (req.body as { receipts?: unknown } | undefined)?.receipts === true;
-    const snapshot = snapshotOf(conversation.title, store.getActivePath(conversation.id), (id) => store.getAttachmentsForMessage(id).length, receipts);
+    const snapshot = snapshotOf(conversation.title, store.getActivePath(conversation.id), (id) => store.getAttachmentsForMessage(id).length);
     if (!snapshot.messages.some((m) => m.role === 'assistant')) { res.status(409).json({ error: 'There is no answer in this chat to share yet.' }); return; }
     res.json({ share: store.shares.put(userId, conversation.id, snapshot, receipts) });
+  });
+
+  app.patch('/api/conversations/:id/share', auth, (req: AuthedRequest, res: Response) => {
+    const receipts = (req.body as { receipts?: unknown } | undefined)?.receipts === true;
+    const share = store.shares.setReceipts(String(req.params['id']), req.session!.userId, receipts);
+    if (!share) { res.status(404).json({ error: 'This chat is not shared.' }); return; }
+    res.json({ share });
   });
 
   app.delete('/api/conversations/:id/share', auth, (req: AuthedRequest, res: Response) => {

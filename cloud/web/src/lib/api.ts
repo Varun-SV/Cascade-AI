@@ -859,6 +859,8 @@ export const fetchShare = (conversationId: string): Promise<{ share: Share | nul
 export const fetchShares = (): Promise<{ shares: Share[] }> => json(fetch('/api/shares', { credentials: 'include' }));
 /** Shares the chat as it is now, behind the link it has or a new one. */
 export const shareChat = (conversationId: string, receipts: boolean): Promise<{ share: Share }> => json(fetch(`/api/conversations/${at(conversationId)}/share`, send('PUT', { receipts })));
+/** Shows or hides receipts behind the link, leaving the shared copy as it is. */
+export const setShareReceipts = (conversationId: string, receipts: boolean): Promise<{ share: Share }> => json(fetch(`/api/conversations/${at(conversationId)}/share`, send('PATCH', { receipts })));
 export const stopSharing = (conversationId: string): Promise<{ ok: boolean }> => json(fetch(`/api/conversations/${at(conversationId)}/share`, send('DELETE')));
 
 export interface SharedChat {

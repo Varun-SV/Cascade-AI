@@ -604,7 +604,16 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     // result's `updatedAt:id` for the next); without it, the most recent page.
     const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().slice(0, MAX_TITLE_LEN) : '';
     // The projects come along: the sidebar shows both, and asks again after every run.
-    if (!q) { res.json({ conversations: store.listConversations(req.session!.userId), projects: store.projects.list(req.session!.userId) }); return; }
+    if (!q) {
+      const userId = req.session!.userId;
+      const newest = store.listConversations(userId);
+      // Chats in projects are listed there: however many are newer, the others still fill the
+      // sidebar. The ones added are all older than the newest page, so the order holds.
+      const have = new Set(newest.map((c) => c.id));
+      const others = store.listConversations(userId, undefined, null).filter((c) => !have.has(c.id));
+      res.json({ conversations: [...newest, ...others], projects: store.projects.list(userId) });
+      return;
+    }
     const before = parseSearchCursor(req.query['before']);
     if (before === null) { res.status(400).json({ error: 'Invalid cursor' }); return; }
     // One past the page says whether there is another.
