@@ -44,7 +44,8 @@ export async function runCascade(
   const workspacePath = options.workspacePath ?? process.cwd();
 
   const cm = new ConfigManager(workspacePath);
-  await cm.load();
+  // Nobody to ask about providers that came with the project.
+  await cm.load({ refuseHeld: true });
   const config = options.config
     ? CascadeConfigSchema.parse({ ...cm.getConfig(), ...options.config })
     : cm.getConfig();

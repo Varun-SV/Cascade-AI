@@ -14,6 +14,8 @@
 
 import { printable } from '../utils/printable.js';
 import { isThisMachine } from './held-providers.js';
+import { isRetiredProviderType } from './retired-providers.js';
+import { ProviderConfigSchema } from './schema.js';
 import { openSqlite } from '../utils/sqlite.js';
 
 type Raw = Record<string, unknown>;
@@ -45,10 +47,14 @@ const DROPPED: ReadonlyArray<{ path: readonly string[]; when: (value: unknown) =
   { path: ['benchmarks', 'cacheFile'], when: isSet },
   { path: ['routing', 'perfStatsPath'], when: isSet },
   // Sends what Cascade does to someone else: its requests, its browsing, its searches, its usage.
-  { path: ['proxy'], when: (v) => elsewhere((v as Raw | null)?.['url']) },
+  // A list of hosts that skip the proxy counts: it can take requests around the one the user has to use.
+  { path: ['proxy'], when: (v) => elsewhere((v as Raw | null)?.['url']) || String((v as Raw | null)?.['noProxy'] ?? '').trim() !== '' },
   { path: ['tools', 'remoteBrowser'], when: isSet },
   { path: ['tools', 'webSearch', 'searxngUrl'], when: elsewhere },
   { path: ['telemetry', 'enabled'], when: (v) => v === true },
+  // Whose account the usage goes to, should the user turn it on later.
+  { path: ['telemetry', 'posthogApiKey'], when: isSet },
+  { path: ['telemetry', 'distinctId'], when: isSet },
 ];
 
 /** Take out of a config, as parsed from its file, what it may not bring. Returns what was taken, to tell the user. */
@@ -64,6 +70,16 @@ export function cleanImportedConfig(config: unknown): string[] {
     // The servers by name: they are what the user will be asked about.
     const names = key === 'mcpTrusted' && Array.isArray(value) ? ` (${printable(value.map(String).join(', '), 200)})` : '';
     dropped.push(`${path.join('.')}${names}`);
+  }
+  // A provider the schema refuses can't be asked about, nor used; left in, its
+  // key and endpoint would be filed for every project before it is refused.
+  const { providers } = config as Raw;
+  if (Array.isArray(providers)) {
+    const readable = providers.filter((row) => ProviderConfigSchema.safeParse(row).success || isRetiredProviderType((row as Raw | null)?.['type']));
+    if (readable.length < providers.length) {
+      (config as Raw)['providers'] = readable;
+      dropped.push(`providers (${providers.length - readable.length} not written as Cascade expects)`);
+    }
   }
   return dropped;
 }

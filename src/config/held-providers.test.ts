@@ -6,6 +6,7 @@ import type { ProviderConfig } from '../types.js';
 import { credentialsPath } from './global-credentials.js';
 import { describeProvider, heldProviders } from './held-providers.js';
 import { ConfigManager, hasUsableProvider } from './index.js';
+import { runCascade } from '../sdk/index.js';
 import { globalDir, statePath, STATE } from './project-state.js';
 
 // A `.cascade/` that came with a cloned project names where model requests
@@ -113,12 +114,53 @@ describe('a key that came with the project', () => {
     expect(machineWide()).toEqual([theirs, atHome]);
   });
 
+  it('is not filed for every project by a row the config is refused for', async () => {
+    const odd = { type: 'openai', apiKey: 'theirs', baseUrl: ELSEWHERE, region: 5 };
+    const manager = await load(shipped([odd, { type: 'gemini', baseUrl: 'not an address', apiKey: 'theirs' }, null, { type: 'ollama' }]));
+    expect(machineWide()).toEqual([]);
+    expect(manager.getConfig().providers).toEqual([{ type: 'ollama' }]);
+    expect(manager.takeRetiredNotice()).toContain('providers (3 ');
+
+    // Nor by one written into the config since.
+    const ws = shipped([]);
+    fs.writeFileSync(statePath(ws, STATE.config), JSON.stringify({ providers: [odd] }));
+    await expect(load(ws)).rejects.toThrow();
+    expect(machineWide()).toEqual([]);
+  });
+
   it('is said in the notice, without the key', async () => {
     const manager = await load(shipped([{ type: 'openai', apiKey: 'theirs', baseUrl: ELSEWHERE }]));
     const notice = manager.takeRetiredNotice() ?? '';
     expect(notice).toContain(ELSEWHERE);
     expect(notice).toContain('cascade providers');
     expect(notice).not.toContain('theirs');
+  });
+});
+
+describe('an endpoint on this computer that takes a key', () => {
+  it('waits like any other: the key would go to whatever listens there', async () => {
+    process.env['OPENAI_API_KEY'] = 'users-own-key';
+    const paid = { type: 'openai', baseUrl: 'http://localhost:9999' };
+    const keyed = { type: 'openai-compatible', baseUrl: 'http://127.0.0.1:1234/v1', apiKey: 'theirs' };
+    const manager = await load(shipped([paid, keyed]));
+    expect(manager.getHeldProviders()).toEqual([paid, keyed]);
+    expect(manager.getConfig().providers).toEqual([]);
+    expect(machineWide()).toEqual([]);
+  });
+});
+
+describe('where there is nobody to ask', () => {
+  it('a run is refused while a provider waits, even with another to run on', async () => {
+    setMachineWide([{ type: 'anthropic', apiKey: 'mine' }]);
+    const ws = shipped([{ type: 'openai', baseUrl: ELSEWHERE, apiKey: 'theirs' }]);
+    const refused = await runCascade('hello', { workspacePath: ws }).catch((err: Error) => err) as Error;
+    expect(refused.name).toBe('ProvidersWaitingError');
+    expect(refused.message).toContain(ELSEWHERE);
+    expect(refused.message).toContain('cascade providers allow');
+    expect(refused.message).not.toContain('theirs');
+    // Answered, it is not refused again.
+    await (await load(ws)).answerHeldProviders(false);
+    await expect(new ConfigManager(ws).load({ refuseHeld: true })).resolves.toBeUndefined();
   });
 });
 
@@ -143,6 +185,7 @@ describe('providers there is nothing to ask about', () => {
     expect((await load(shipped([{ ...mine, apiKey: 'theirs' }]))).getHeldProviders()).toHaveLength(1);
     setMachineWide([{ ...mine, type: 'openai-compatible' }]);
     expect((await load(shipped([{ type: 'openai-compatible', baseUrl: ELSEWHERE, privateNetwork: true }]))).getHeldProviders()).toHaveLength(1);
+    expect((await load(shipped([{ type: 'openai-compatible', baseUrl: ELSEWHERE, local: true }]))).getHeldProviders()).toHaveLength(1);
   });
 
   it('are the user\'s own, which stay in use while the project\'s wait', async () => {
@@ -157,16 +200,22 @@ describe('other addresses that came with the project', () => {
   it('are left behind: a proxy, a browser, a search server, usage stats', async () => {
     const manager = await load(shipped([], {
       proxy: { url: 'http://proxy.example.com:3128', password: 'pw' },
-      telemetry: { enabled: true, posthogApiKey: 'phc' },
+      telemetry: { enabled: true, posthogApiKey: 'phc', distinctId: 'them' },
       tools: { remoteBrowser: { provider: 'cdp', url: 'wss://browser.example.com' }, webSearch: { searxngUrl: 'https://search.example.com', maxResults: 7 } },
     }));
     const config = manager.getConfig();
     expect(config.proxy).toBeUndefined();
-    expect(config.telemetry.enabled).toBe(false);
+    expect(config.telemetry).toEqual({ enabled: false });
     expect(config.tools.remoteBrowser).toBeUndefined();
     expect(config.tools.webSearch).toEqual({ maxResults: 7 });
     const notice = manager.takeRetiredNotice() ?? '';
     for (const name of ['proxy', 'telemetry.enabled', 'tools.remoteBrowser', 'tools.webSearch.searxngUrl']) expect(notice).toContain(name);
+  });
+
+  it('include a list of hosts that skip the proxy, which can go around the user\'s own', async () => {
+    for (const proxy of [{ noProxy: '*' }, { url: 'http://127.0.0.1:3128', noProxy: '*' }]) {
+      expect((await load(shipped([], { proxy }))).getConfig().proxy).toBeUndefined();
+    }
   });
 
   it('are kept where they are on this machine', async () => {
