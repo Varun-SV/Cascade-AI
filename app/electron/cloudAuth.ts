@@ -14,7 +14,7 @@
 // AES-256-GCM key file (0600) as a fallback on machines without a keyring
 // (e.g. Linux without libsecret). See docs/native-auth.md.
 
-import { app, ipcMain, safeStorage, shell } from 'electron';
+import { app, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync, rmSync, mkdirSync, chmodSync } from 'node:fs';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
@@ -105,7 +105,8 @@ interface CoreExports {
   uniqueMcpServerName: (desired: string, existingNames: string[]) => string;
   disambiguateMcpServerNames: <T extends { name: string }>(servers: T[]) => { servers: T[]; renames: Array<{ from: string; to: string }> };
   removeMcpServerDenials: (disabledTools: string[] | undefined, serverName: string) => string[] | undefined;
-  discoverMcpTools: (servers: unknown[]) => Promise<Array<{
+  describeMcpServer: (server: unknown) => string;
+  discoverMcpTools: (servers: unknown[], opts: { trusted: string[] }) => Promise<Array<{
     server: string;
     tools: Array<{ server: string; tool: string; name: string; description: string }>;
     error?: string;
@@ -539,10 +540,26 @@ export function registerCloudAuthIpc(loadCore: () => unknown, hooks: ConfigHooks
   // endpoints, and a stale list would hide tools the user does have.
   ipcMain.handle('mcp:tools', async () => {
     const cfg = hooks.getConfig();
-    const servers = (cfg?.tools?.mcpServers ?? []) as unknown[];
-    if (!servers.length) return { servers: [], disabled: [] };
+    const servers = (cfg?.tools?.mcpServers ?? []) as Array<{ name: string }>;
+    if (!cfg || !servers.length) return { servers: [], disabled: [] };
     try {
-      const results = await core().discoverMcpTools(servers);
+      // Listing a server's tools connects to it, which for a local one runs
+      // its command: one not approved yet is asked about first, and left out
+      // on a no. This is also where the desktop approves one for its runs.
+      const trusted = new Set<string>(cfg.tools.mcpTrusted ?? []);
+      for (const server of servers.filter((s) => !trusted.has(s.name))) {
+        const { response } = await dialog.showMessageBox({
+          type: 'warning',
+          message: `Allow the MCP server “${server.name.replace(/\s+/g, ' ').slice(0, 80)}” in this project?`,
+          detail: `${core().describeMcpServer(server)}\n\nIt was in this project's settings but has not been approved. Allow it only if you know where it came from.`,
+          buttons: ['Don\'t allow', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
+        });
+        if (response !== 1) continue;
+        trusted.add(server.name);
+        cfg.tools.mcpTrusted = [...trusted];
+        await hooks.persistConfig();
+      }
+      const results = await core().discoverMcpTools(servers, { trusted: [...trusted] });
       return { servers: results, disabled: (cfg?.tools?.disabledTools ?? []) as string[] };
     } catch (err) {
       return { servers: [], disabled: [], error: err instanceof Error ? err.message : 'Could not list tools.' };

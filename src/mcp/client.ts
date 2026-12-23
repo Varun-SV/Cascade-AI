@@ -9,6 +9,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { ToolDefinition } from '../types.js';
+import { printable } from '../utils/printable.js';
 
 export interface McpServerConfig {
   name: string;
@@ -19,12 +20,26 @@ export interface McpServerConfig {
   // Remote transport — hosted MCP server over Streamable HTTP (SSE fallback).
   url?: string;
   headers?: Record<string, string>;
+  /** Where this server's OAuth sign-in is kept (set by `cascade mcp connect`). */
+  oauthStore?: string;
 }
 
 /** True when the config targets a remote (hosted) MCP server rather than a
  *  local subprocess. Remote configs are the only ones safe to run hosted. */
 export function isRemoteMcpServer(server: McpServerConfig): boolean {
   return typeof server.url === 'string' && server.url.length > 0;
+}
+
+/**
+ * What approving a server allows, in one line for the question. Everything in
+ * it may come from the project rather than the user, so it is made printable;
+ * variables are named, since one can change what a command does, but their
+ * values are not shown: they are where a server's own key is kept.
+ */
+export function describeMcpServer(server: McpServerConfig): string {
+  if (isRemoteMcpServer(server)) return `Connect to ${printable(server.url!, 300)}${server.oauthStore ? `, with the sign-in saved in ${printable(server.oauthStore, 200)}` : ''}`;
+  const env = Object.keys(server.env ?? {});
+  return `Run on this computer: ${printable([server.command ?? '', ...(server.args ?? [])].join(' '), 2000)}${env.length ? ` (sets ${printable(env.join(', '), 200)})` : ''}`;
 }
 
 export interface McpTool {
@@ -42,7 +57,7 @@ export interface McpTool {
 export type McpApprovalCallback = (server: McpServerConfig) => Promise<boolean> | boolean;
 
 export interface McpClientOptions {
-  /** Names of servers the user has already trusted (config.mcp.trusted). */
+  /** Names of servers the user has already trusted (`tools.mcpTrusted`). */
   trustedServers?: string[];
   /** Approval gate invoked when a server is NOT in the trusted list. */
   approvalCallback?: McpApprovalCallback;
@@ -99,7 +114,7 @@ export class McpClient {
         : false;
       if (!approved) {
         throw new Error(
-          `MCP server "${server.name}" is not trusted. Add it to config.mcp.trusted or approve interactively before connecting.`,
+          `MCP server "${server.name}" is not trusted. Add it to tools.mcpTrusted in the project's config, or approve interactively before connecting.`,
         );
       }
       this.trustedServers.add(server.name);

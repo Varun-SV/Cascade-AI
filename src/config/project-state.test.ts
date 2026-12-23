@@ -12,6 +12,13 @@ function tempDir(prefix: string): string {
   made.push(dir);
   return dir;
 }
+/** Open a project whose config came with a key, and say yes to it (held-providers.ts). */
+async function loadAllowed(ws: string): Promise<ConfigManager> {
+  const mgr = new ConfigManager(ws);
+  await mgr.load();
+  await mgr.answerHeldProviders(true);
+  return mgr;
+}
 afterEach(() => { for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 const credentials = () => JSON.parse(fs.readFileSync(path.join(globalDir(), 'credentials.json'), 'utf-8')) as {
@@ -389,8 +396,7 @@ describe('moving a project\'s state out of its .cascade/', () => {
     fs.writeFileSync(path.join(legacy, 'resume', 'run-1.json'), '{}');
     fs.writeFileSync(path.join(legacy, 'privacy-derived.json'), JSON.stringify({ version: 1, paths: ['summary.md'] }));
 
-    const mgr = new ConfigManager(ws);
-    await mgr.load();
+    const mgr = await loadAllowed(ws);
 
     expect(fs.existsSync(legacy)).toBe(false);
     expect(fs.existsSync(statePath(ws, 'resume', 'run-1.json'))).toBe(true);
@@ -429,8 +435,7 @@ describe('moving a project\'s state out of its .cascade/', () => {
     fs.mkdirSync(path.join(ws, '.cascade'));
     fs.writeFileSync(path.join(ws, '.cascade', 'config.json'), JSON.stringify({ providers: [{ type: 'anthropic', apiKey: 'sk-own' }] }));
 
-    const mine = new ConfigManager(ws);
-    await mine.load();
+    const mine = await loadAllowed(ws);
     const elsewhere = new ConfigManager(other);
     await elsewhere.load();
 
@@ -566,7 +571,7 @@ describe('a project that moves', () => {
     fs.writeFileSync(statePath(before, STATE.privacyDerived), JSON.stringify({ version: 1, paths: ['notes.md'] }));
     fs.mkdirSync(path.join(before, '.cascade'));
     fs.writeFileSync(path.join(before, '.cascade', 'config.json'), JSON.stringify({ providers: [{ type: 'anthropic', apiKey: 'sk-own' }] }));
-    await new ConfigManager(before).load();
+    await loadAllowed(before);
     const oldDir = projectStateDir(before);
     const after = `${before}-renamed`;
     fs.renameSync(before, after);
@@ -614,7 +619,7 @@ describe('a project that moves', () => {
     const before = tempDir('cascade-moving-keys-');
     fs.mkdirSync(path.join(before, '.cascade'));
     fs.writeFileSync(path.join(before, '.cascade', 'config.json'), JSON.stringify({ providers: [{ type: 'anthropic', apiKey: 'sk-own' }] }));
-    await new ConfigManager(before).load();
+    await loadAllowed(before);
     const oldName = path.basename(projectStateDir(before));
     const store = path.join(globalDir(), 'credentials.json');
     const good = fs.readFileSync(store, 'utf-8');
@@ -729,8 +734,7 @@ describe('saving a project\'s config', () => {
     const ws = tempDir('cascade-own-save-');
     fs.mkdirSync(path.join(ws, '.cascade'));
     fs.writeFileSync(path.join(ws, '.cascade', 'config.json'), JSON.stringify({ providers: [{ type: 'anthropic', apiKey: 'sk-own' }] }));
-    const mgr = new ConfigManager(ws);
-    await mgr.load();
+    const mgr = await loadAllowed(ws);
     const id = path.basename(projectStateDir(ws));
 
     await mgr.save({ ...mgr.getConfig(), providers: [{ type: 'anthropic', apiKey: 'sk-own-2' }] });
@@ -789,8 +793,7 @@ describe('saving a project\'s config', () => {
     fs.rmSync(store, { force: true });
     fs.mkdirSync(store, { recursive: true });
     try {
-      const mgr = new ConfigManager(ws);
-      await mgr.load();
+      const mgr = await loadAllowed(ws);
       expect(mgr.getConfig().providers.find((p) => p.type === 'anthropic')?.apiKey).toBe('sk-kept');
       expect(fs.readFileSync(statePath(ws, STATE.config), 'utf-8')).toContain('sk-kept');
     } finally {

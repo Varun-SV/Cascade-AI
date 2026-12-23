@@ -364,7 +364,9 @@ export class Cascade extends EventEmitter {
         resolve(approved);
       };
       this.pendingMcpApprovals.set(server.name, wrap);
-      this.emit('mcp:approval-required', { server });
+      // For a listener with the question in front of a person: it stands until they answer, or a
+      // yes after the 30 s would connect nothing, for the rest of the session.
+      this.emit('mcp:approval-required', { server, keepWaiting: () => { clearTimeout(timeout); } });
     });
   }
 
