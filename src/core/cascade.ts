@@ -2697,7 +2697,7 @@ ${prompt}`
       const t2 = new T2Manager(this.router, this.toolRegistry, 'root');
       t2.setRunBreaker(runBreaker);
       // In the person's own words: the section's are the prompt's, with everything a host put around it.
-      t2.setEscalationCallback((ctx) => this.requestEscalationDecision({ ...ctx, sectionTitle: 'Your request', goal: asked }, taskId, options.signal));
+      t2.setEscalationCallback((ctx) => this.requestEscalationDecision({ ...ctx, sectionTitle: 'Your request', goal: options.shownPrompt ?? asked }, taskId, options.signal));
       t2.setPresenter(true); // Moderate run: T2's aggregated synthesis is the answer — stream it.
       t2.setHierarchyContext('You are the ROOT Manager for this task. There is no T1 Administrator involved in this run. You are responsible for decomposing the task and managing T3 workers directly.');
       if (identityPrompt) {

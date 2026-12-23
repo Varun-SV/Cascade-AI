@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.4.0 - 2026-12-23
 
 ### Changed
 - **A run puts its own work right instead of stopping to ask you.** An answer that didn't pass its check used to stop the section on "Guide, Retry or Skip?" after one blind correction: the worker was told "completeness" and nothing more, although the check had said in words what was missing. Now it is told. If that isn't enough, its manager works out what went wrong and rewrites the instructions, and the same worker goes on from where it was with a stronger model, twice at most. If it still falls short, the work is kept and the answer says what is missing. You are asked only for something nobody else has, with the question itself on the card, or when there is nothing at all to show. With no answer in time the work is kept, where the section used to fail.
