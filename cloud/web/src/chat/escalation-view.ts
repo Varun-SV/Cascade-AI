@@ -10,8 +10,11 @@ export function readIssues(issues: readonly string[]): { checks: string[]; notes
     const issue = raw.trim();
     if (!issue) continue;
     // "Initial check failed: completeness, compliance", "Review checks failed - tests and lint"
-    const m = /\bchecks?\s+failed\s*[:\-–]\s*(.+)$/i.exec(issue);
+    // "Check failed: completeness — No prices.": the checks, then what was found.
+    const m = /\bchecks?\s+failed\s*[:\-–]\s*([^—]+)(?:—\s*(.+))?$/is.exec(issue);
     if (m) {
+      const found = m[2]?.trim();
+      if (found && !notes.includes(found)) notes.push(found);
       for (const name of m[1]!.split(/,|\band\b/i)) {
         const n = name.trim().replace(/[.;]+$/, '');
         if (n && !checks.includes(n.toLowerCase())) checks.push(n.toLowerCase());
@@ -48,7 +51,7 @@ export type EscalationChoice = 'guidance' | 'retry' | 'skip';
 
 /** The three answers, as the cards show them. Same words on every surface. */
 export const CHOICES: ReadonlyArray<{ id: EscalationChoice; key: string; label: string; detail: string; confirm: string }> = [
-  { id: 'guidance', key: 'G', label: 'Guide', detail: 'Redo it with your notes. Replaces the draft.', confirm: 'Retry with notes' },
+  { id: 'guidance', key: 'G', label: 'Guide', detail: 'Redo it with what you say here. Replaces the draft.', confirm: 'Retry with notes' },
   { id: 'retry', key: 'R', label: 'Retry', detail: 'Redo it the same way. Replaces the draft.', confirm: 'Retry as-is' },
   { id: 'skip', key: 'S', label: 'Skip', detail: 'Keep the draft and move on.', confirm: 'Skip and keep draft' },
 ];

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- **A run puts its own work right instead of stopping to ask you.** An answer that didn't pass its check used to stop the section on "Guide, Retry or Skip?" after one blind correction: the worker was told "completeness" and nothing more, although the check had said in words what was missing. Now it is told. If that isn't enough, its manager works out what went wrong and rewrites the instructions, and the same worker goes on from where it was with a stronger model, twice at most. If it still falls short, the work is kept and the answer says what is missing. You are asked only for something nobody else has, with the question itself on the card, or when there is nothing at all to show. With no answer in time the work is kept, where the section used to fail.
+- **Models are ranked by whether their work passes.** Every model in a run was credited when the run ended, one whose work was sent back included. Each is now rated by the checks on its own work, and a worker is told beforehand about a check that work of its kind often fails. Only counts are kept, under the same setting as before (`routing.learnFromOutcomes`).
+
 ### Added
 - **Scheduled tasks on the web.** Cascade does something every hour, day, weekday, week or month with your computer off, and keeps the answers in one chat. They run on model keys you choose to save on the server, count as your runs, and use your connectors only where you allow it for that task. A task that fails three times in a row is paused.
 - **Share a chat by link.** Anyone with the link can read the chat as it was when you shared it, and continue a copy in their own account. Your name, attached files and the model's reasoning are left out; which models answered and what it cost is in it only if you say so. Settings → Privacy lists every shared chat.
@@ -14,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Notifications.** A browser you turn them on in tells you when a run of more than 20 seconds is done or needs an answer, and when a scheduled task ran, also with the tab closed. A run then goes on for up to 15 minutes without the tab. The desktop app tells you when a run ends while you are in another window.
 - **Answers read aloud,** on the web and in the desktop app, with your device's own voices: from the button under each answer, or by themselves after a message you dictated.
 - **Hooks run.** Commands set for `preToolUse`, `postToolUse`, `preTask` and `postTask` were checked but never run. They do now, in the CLI, the desktop app and the SDK: one that fails before a tool or task stops it, one that fails after a tool tells the agent why. `cascade hooks` lists, adds and removes them. Hooks in a cloned project's old `.cascade/config.json` are not taken over.
+
+### Fixed
+- **A check whose verdict couldn't be read counted as failed work.** A thinking model could run out of room before its verdict, and the worker was sent to correct a fault nobody had found. The check is now asked again with more room, of the tier above.
 
 ## 1.3.1 - 2026-12-22
 

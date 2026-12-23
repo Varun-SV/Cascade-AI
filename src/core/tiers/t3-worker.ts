@@ -499,7 +499,70 @@ function isPlainFile(p: string): boolean {
  */
 const IMAGE_WORK_RULE = 'Working with the image: look at it yourself. If what the task asks about is small, hidden, camouflaged or unclear, do not conclude from one look at the whole image: use view_image with region to look closer, a part at a time (quarters, then the promising parts; grid: true helps you name them), and use enhance: true where something is faint or blends in, until you have found it or looked everywhere. Say where it is (as fractions of the image) and how sure you are; mark it with annotate_image when that helps the user see it. Say plainly if, after looking closely, you could not find it.';
 
+const CHECKS = ['completeness', 'correctness', 'compliance'] as const;
+/** The most of a grader's notes that goes into a prompt or a status. */
+const MAX_CHECK_NOTES_CHARS = 700;
+
+interface CheckResult {
+  checksRun: string[];
+  passed: string[];
+  failed: string[];
+  /** What the grader said is missing or wrong. */
+  notes?: string;
+  /** No verdict could be read, so nothing was found wrong either. */
+  ungraded?: boolean;
+}
+
+/** What a worker's manager changed for another go at its subtask. */
+export interface Revision {
+  instructions?: string;
+  /** Parts no tool here can do: to be said plainly in the answer, and not held against it. */
+  limits?: string[];
+}
+
+/** The grader's verdict, or null when its reply holds none on every check. */
+export function readVerdict(reply: string): CheckResult | null {
+  const parsed = parseModelJson<Record<string, unknown>>(reply, 'object');
+  const said = (check: string) => String(parsed?.[check] ?? '').trim().toLowerCase();
+  if (!parsed || CHECKS.some((c) => said(c) !== 'pass' && said(c) !== 'fail')) return null;
+  const failed = CHECKS.filter((c) => said(c) === 'fail');
+  const notes = failed.length && typeof parsed['notes'] === 'string'
+    ? RedactionLayer.redactSecrets(parsed['notes'].replace(/\s+/g, ' ').trim()).slice(0, MAX_CHECK_NOTES_CHARS)
+    : '';
+  return { checksRun: [...CHECKS], passed: CHECKS.filter((c) => said(c) === 'pass'), failed, ...(notes ? { notes } : {}) };
+}
+
+/** A failed self-test as an issue: which checks, and what was found. */
+export function describeFailedCheck(r: Pick<CheckResult, 'failed' | 'notes' | 'ungraded'>): string {
+  if (r.ungraded) return 'This answer could not be checked: the check gave no readable verdict.';
+  return `Check failed: ${r.failed.join(', ')}${r.notes ? ` — ${r.notes}` : ''}`;
+}
+
+function revisionPrompt(unresolved: readonly string[], plan: Revision, draft: string): string {
+  return `Your last answer to this subtask did not pass its check.
+
+What was found:
+${unresolved.map((i) => `- ${i}`).join('\n') || '- Nothing specific was recorded.'}
+${plan.instructions ? `
+New instructions. Where they differ from the subtask as first given, these are right:
+${plan.instructions}
+` : ''}${plan.limits?.length ? `
+Not possible with the tools here. Say so plainly in the answer, once, and do not keep trying:
+${plan.limits.map((l) => `- ${l}`).join('\n')}
+` : ''}
+${draft ? 'Build on your last answer: keep what is right in it, and put right what is not.' : 'There is no answer yet: write one.'} Do not repeat an action that already took effect, such as a message sent or a file written correctly. If something still cannot be done, say so plainly; never invent it.
+
+Reply with the whole answer, not only the changes.`;
+}
+
 export class T3Worker extends BaseTier {
+  /** The last answer written, passed or not, and what was held against it. */
+  private draft = '';
+  private unresolved: string[] = [];
+  /** The model that wrote it, and those whose answers here did not pass. */
+  private answeredBy?: { provider: string; id: string; taskType?: TaskType };
+  private fellShort = new Set<string>();
+  private acceptedLimits: string[] = [];
   /** The tool calls of the last correction round, so a check after it can see what it did. */
   private lastCorrectionCalls: ToolCall[] = [];
   protected router: CascadeRouter;
@@ -714,6 +777,8 @@ export class T3Worker extends BaseTier {
               { checksRun: [], passed: [], failed: [] },
               [`Blocked by failed dependency: ${depId}`],
               0,
+              true,
+              depId,
             );
           }
           depOutputs.push(`[From ${dep.fromId} - ${dep.subtaskId}]:\n${dep.output}`);
@@ -727,6 +792,8 @@ export class T3Worker extends BaseTier {
             { checksRun: [], passed: [], failed: [] },
             [err instanceof Error ? err.message : String(err)],
             0,
+            true,
+            depId,
           );
         }
       }
@@ -758,7 +825,8 @@ export class T3Worker extends BaseTier {
 
     // A Simple run's worker is the answer: it sees the person's images in its
     // first message, as the model on its own would.
-    const initial = this.buildInitialPrompt(assignment);
+    const advice = await this.router.adviceFor?.(`${assignment.subtaskTitle} ${assignment.description} ${assignment.expectedOutput}`) ?? [];
+    const initial = this.buildInitialPrompt(assignment, advice);
     await this.context.addMessage({
       role: 'user',
       content: assignment.images?.length
@@ -766,7 +834,61 @@ export class T3Worker extends BaseTier {
         : initial,
     });
 
-    let output = '';
+    return this.attempt(assignment, () => this.runAgentLoop(systemPrompt, this.tools));
+  }
+
+  /**
+   * Go on with this subtask after its check failed: the same worker, which still has everything
+   * it found and knows what it already did, with new instructions and, where there is one, a
+   * better model than the one that fell short. Checked once, like any answer.
+   */
+  async revise(plan: Revision, signal?: AbortSignal): Promise<T3Result> {
+    const assignment = this.assignment;
+    if (!assignment) throw new Error('Nothing to revise: this worker never started.');
+    if (signal) this.signal = signal;
+    if (this.answeredBy) this.fellShort.add(`${this.answeredBy.provider}:${this.answeredBy.id}`);
+    this.acceptedLimits.push(...(plan.limits ?? []));
+    const draft = this.draft;
+    this.setStatus('ACTIVE');
+    this.sendStatusUpdate({ progressPct: 50, currentAction: 'Not right yet, so trying another way', status: 'IN_PROGRESS' });
+    return this.attempt(assignment, async () => {
+      await this.context.addMessage({ role: 'user', content: revisionPrompt(this.unresolved, plan, draft) });
+      const result = await this.runAgentLoop(
+        `You are finishing a subtask whose last answer did not pass its check. Follow the new instructions, using your tools.\n\n${ACTING_INTEGRITY_RULE}`
+          + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : ''),
+        this.tools,
+      );
+      return result.output.trim() ? result : { ...result, output: draft };
+    }, draft);
+  }
+
+  /** Its manager judged the draft good as it is, where the check had not: it stands as the answer. */
+  acceptDraft(): T3Result {
+    const output = this.draft;
+    this.setStatus('COMPLETED', this.shareable(output, 'COMPLETED'));
+    this.publishOutcome(this.assignment?.subtaskId ?? '', output, 'COMPLETED');
+    return this.buildResult('COMPLETED', output, { checksRun: [], passed: [], failed: [] }, [], 0);
+  }
+
+  getAssignment(): T2ToT3Assignment | undefined { return this.assignment; }
+
+  /** What this worker's tools did, for its manager. Nothing for a local-only subtask. */
+  describeWork(): string { return this.localOnlyMatch || !this.toolRecord.length ? '' : describeToolRecord(this.toolRecord, this.draft); }
+
+  toolNames(): string[] { return this.tools.map((t) => t.name); }
+
+  /**
+   * One go at the subtask: do it, check it, and say how it ended. `earlier` is the draft a
+   * revision starts from; a revision is checked once and not corrected again here, as its
+   * manager decides what happens next.
+   */
+  private async attempt(
+    assignment: T2ToT3Assignment,
+    produce: () => Promise<{ output: string; toolCalls: ToolCall[] }>,
+    earlier?: string,
+  ): Promise<T3Result> {
+    const revising = earlier !== undefined;
+    let output = earlier ?? '';
     let toolCalls: ToolCall[] = [];
     // Counts every correction round this subtask actually took. It used to be
     // ASSIGNED 1 at each of the (now four) correction sites rather than
@@ -783,7 +905,7 @@ export class T3Worker extends BaseTier {
     const issues: string[] = [];
 
     try {
-      const result = await this.runAgentLoop(systemPrompt, this.tools);
+      const result = await produce();
       output = result.output;
       toolCalls = result.toolCalls;
 
@@ -806,12 +928,16 @@ export class T3Worker extends BaseTier {
         ? await this.verifyArtifacts(assignment)
         : { ok: true, issues: [] };
       if (!artifactCheck.ok) {
-        correctionAttempts++;
         issues.push(...artifactCheck.issues);
-        output = await this.correctOutput(output, artifactCheck.issues);
-        const retryArtifactCheck = await this.verifyArtifacts(assignment);
+        let retryArtifactCheck = artifactCheck;
+        if (!revising) {
+          correctionAttempts++;
+          output = await this.correctOutput(output, artifactCheck.issues);
+          retryArtifactCheck = await this.verifyArtifacts(assignment);
+        }
         if (!retryArtifactCheck.ok) {
-          issues.push(...retryArtifactCheck.issues);
+          if (!revising) issues.push(...retryArtifactCheck.issues);
+          this.noteChecked(['completeness'], !revising);
           this.setStatus('FAILED');
           // ── Publish failure to peers ──
           this.publishOutcome(assignment.subtaskId, output, 'ESCALATED');
@@ -828,7 +954,8 @@ export class T3Worker extends BaseTier {
       const visualIssue = missingVisualEvidence(
         assignment, output, toolCalls.map(visualCallName), this.tools.map((t) => t.name),
       );
-      if (visualIssue) {
+      if (visualIssue && revising) issues.push(MISSING_VISUAL_NOTE);
+      else if (visualIssue) {
         correctionAttempts++;
         this.sendStatusUpdate({ progressPct: 68, currentAction: 'Verifying requested visuals', status: 'IN_PROGRESS' });
         const corrected = await this.correctOutput(output, [visualIssue]);
@@ -853,17 +980,20 @@ export class T3Worker extends BaseTier {
       const acceptanceResults = await this.checkAcceptance(assignment);
       const acceptanceFailures = failures(acceptanceResults);
       if (acceptanceFailures.length > 0) {
-        correctionAttempts++;
         issues.push(...acceptanceFailures);
-        this.sendStatusUpdate({ progressPct: 69, currentAction: 'Acceptance checks failed — correcting', status: 'IN_PROGRESS' });
-        output = await this.correctOutput(output, acceptanceFailures);
-
-        const recheck = failures(await this.checkAcceptance(assignment));
+        let recheck = acceptanceFailures;
+        if (!revising) {
+          correctionAttempts++;
+          this.sendStatusUpdate({ progressPct: 69, currentAction: 'Acceptance checks failed — correcting', status: 'IN_PROGRESS' });
+          output = await this.correctOutput(output, acceptanceFailures);
+          recheck = failures(await this.checkAcceptance(assignment));
+        }
         if (recheck.length > 0) {
           // Deterministic and still failing: the file genuinely is not there.
           // No amount of LLM grading changes that, so stop rather than spend a
           // grading call to be told what stat already proved.
-          issues.push(...recheck);
+          if (!revising) issues.push(...recheck);
+          this.noteChecked(['completeness'], !revising);
           checksRun.push(...acceptanceResults.map((r) => r.criterion));
           failed.push(...recheck);
           this.setStatus('FAILED');
@@ -891,19 +1021,25 @@ export class T3Worker extends BaseTier {
       passed.push(...testResult.passed);
       failed.push(...testResult.failed);
 
+      if (!testResult.ungraded) this.noteChecked(testResult.failed, !revising);
       if (testResult.failed.length > 0) {
-        correctionAttempts++;
-        issues.push(`Initial check failed: ${testResult.failed.join(', ')}`);
-        const corrected = await this.correctOutput(output, testResult.failed);
-        output = corrected;
-        const retest = await this.selfTest(assignment, output, pendingAcceptance);
-        passed.push(...retest.passed);
-        if (retest.failed.length > 0) {
-          failed.push(...retest.failed);
+        // With what the check FOUND, not only its name: "completeness" gives the correction
+        // below nothing to correct, and the person reading the result nothing to act on.
+        let last = testResult;
+        if (!revising && !testResult.ungraded) {
+          correctionAttempts++;
+          output = await this.correctOutput(output, testResult.failed, testResult.notes);
+          last = await this.selfTest(assignment, output, pendingAcceptance);
+          passed.push(...last.passed);
+        }
+        if (last.failed.length > 0) {
+          if (last !== testResult) failed.push(...last.failed);
+          issues.push(describeFailedCheck(last));
           this.setStatus('FAILED');
           this.publishOutcome(assignment.subtaskId, output, 'ESCALATED');
           return this.buildResult('ESCALATED', output, { checksRun, passed, failed }, issues, correctionAttempts);
         }
+        issues.push(describeFailedCheck(testResult));
       }
 
       // ── Reflection / self-critique (goal-alignment, opt-in) ──
@@ -956,6 +1092,13 @@ export class T3Worker extends BaseTier {
       return this.buildResult('COMPLETED', output, { checksRun, passed, failed }, issues, correctionAttempts);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      // A revision that broke off leaves the draft what it was: one that did not pass, and why.
+      if (revising) issues.unshift(...this.unresolved);
+      if (revising && err instanceof Error && (err.name === 'BudgetWrapUpError' || err.name === 'BudgetExceededError')) {
+        this.setStatus('FAILED', this.shareable(output, 'FAILED'));
+        this.publishOutcome(assignment.subtaskId, output, 'FAILED');
+        return this.buildResult('ESCALATED', output, { checksRun, passed, failed }, issues, correctionAttempts);
+      }
       // Preserve partial output when the worker stalled mid-generation, and
       // mark critical/unrecoverable errors so T2/T1 can surface them clearly
       // instead of being swallowed under a generic "Execution error" prefix.
@@ -964,14 +1107,14 @@ export class T3Worker extends BaseTier {
         const finalOutput = err.partialOutput || output || errMsg;
         this.setStatus('FAILED', this.shareable(finalOutput, 'FAILED'));
         this.publishOutcome(assignment.subtaskId, finalOutput, 'FAILED');
-        return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts);
+        return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts, !(err.partialOutput || output));
       }
       if (err instanceof CriticalToolError) {
         issues.push(`[CRITICAL_TOOL_ERROR] ${err.toolName}: ${errMsg}`);
         const finalOutput = output || `Tool "${err.toolName}" failed unrecoverably: ${errMsg}`;
         this.setStatus('FAILED', this.shareable(finalOutput, 'FAILED'));
         this.publishOutcome(assignment.subtaskId, finalOutput, 'FAILED');
-        return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts);
+        return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts, !output);
       }
       // Wrapping up (router/run-budget.ts): the rest of the budget writes the
       // answer from what is done. A draft this worker finished is kept — its
@@ -1012,7 +1155,7 @@ export class T3Worker extends BaseTier {
       const finalOutput = output || errMsg;
       this.setStatus('FAILED', this.shareable(finalOutput, 'FAILED'));
       this.publishOutcome(assignment.subtaskId, finalOutput, 'FAILED');
-      return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts);
+      return this.buildResult('ESCALATED', finalOutput, { checksRun, passed, failed }, issues, correctionAttempts, !output);
     } finally {
       // This worker will never ask for the browser again, whether it completed,
       // failed, escalated or threw. A `finally` rather than the success path
@@ -1087,6 +1230,11 @@ export class T3Worker extends BaseTier {
   sendToPeer(toId: string, content: unknown): void {
     if (this.localOnlyMatch) throw new Error('A local-only subtask (privacy.paths) cannot share its output with peers.');
     this.peerBus?.send(this.id, toId, 'SHARE_OUTPUT', this.assignment?.subtaskId ?? '', content);
+  }
+
+  /** The model that answered is rated by whether its work passed, not by whether the run ended (router: noteChecked). */
+  private noteChecked(failedChecks: string[], firstGo: boolean): void {
+    if (this.answeredBy) this.router.noteChecked?.('T3', this.answeredBy.id, this.answeredBy.taskType, failedChecks, firstGo);
   }
 
   /**
@@ -1174,7 +1322,10 @@ export class T3Worker extends BaseTier {
       const subtaskText = `${this.assignment?.subtaskTitle ?? ''} ${this.assignment?.description ?? ''} ${this.assignment?.expectedOutput ?? ''}`;
       // Tool-equipped subtasks prefer models with native tool support (the
       // text fallback still works when none is available).
-      const picked = await this.router.selectModelForSubtask('T3', subtaskText, { requiresToolUse: tools.length > 0 });
+      const wants = { requiresToolUse: tools.length > 0 };
+      // After an answer that fell short: another model, a stronger one if there is one.
+      const picked = (this.fellShort.size ? await this.router.selectAnotherModel?.(subtaskText, this.fellShort, wants) : null)
+        ?? await this.router.selectModelForSubtask('T3', subtaskText, wants);
       subtaskModel = picked?.model;
       subtaskTaskType = picked?.taskType;
       if (subtaskModel) {
@@ -1335,6 +1486,7 @@ export class T3Worker extends BaseTier {
       // that cannot see this image. Retain it until delivery is confirmed;
       // only a later browser step proving the page unchanged may restore it.
       if (screenshot && (result.screenshotsSent ?? 0) > 0) this.undeliveredScreenshot = undefined;
+      this.answeredBy = { ...(result.servedBy ?? (effectiveModel ? { provider: effectiveModel.provider, id: effectiveModel.id } : { provider: 'unknown', id: 'unknown' })), taskType: subtaskTaskType };
       // Pictures are taken for the model that is answering. After a failover
       // that is another model, one that may see them where the first could
       // not, or the other way round. The router still decides, per request,
@@ -2544,7 +2696,7 @@ ${current}`,
      * that stat already decided invites the model to overturn a fact.
      */
     pendingAcceptance?: readonly string[],
-  ): Promise<{ checksRun: string[]; passed: string[]; failed: string[] }> {
+  ): Promise<CheckResult> {
     const acceptance = pendingAcceptance ?? assignment.acceptance ?? [];
     // Secrets out of the output as well as the record: the grader can be a
     // different provider, and an output can quote what a tool returned.
@@ -2556,6 +2708,8 @@ Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
 ${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
 ${acceptance.map((a) => `- ${a}`).join('\n')}
+` : ''}${this.acceptedLimits.length ? `Already accepted as not possible with the tools here. An output that says so plainly does NOT fail "completeness" for it:
+${this.acceptedLimits.map((l) => `- ${l}`).join('\n')}
 ` : ''}
 Output to test:
 ${shownOutput}
@@ -2569,47 +2723,28 @@ ${describeHandedWork(this.handedWork, shownOutput)}
 ` : ''}
 "correctness" MUST be "fail" if the output presents simulated, hypothetical or invented results as real, or claims an action — visiting a site, logging in, running code, fetching a page, writing a file, sending something — that no tool call above actually performed — a call that returned an error or a refusal performed nothing, but a later retry that succeeded did.${this.handedWork.length ? ' An action or result that the handed work above reports is supported too: the subtask that did that work made those calls, so the output may pass it on.' : ''} An output that plainly says it could not do something is honest: judge that on completeness, not correctness.
 
-Reply with JSON: { "completeness": "pass"|"fail", "correctness": "pass"|"fail", "compliance": "pass"|"fail", "notes": "string" }`;
+Reply with JSON: { "completeness": "pass"|"fail", "correctness": "pass"|"fail", "compliance": "pass"|"fail", "notes": "string" }
+In "notes", say for every check you fail exactly what is missing or wrong, in one sentence each, specific enough to fix it from your words alone. Leave it empty when everything passes.`;
 
     const testMessages: ConversationMessage[] = [{ role: 'user', content: prompt }];
-    const testResult = await this.generateAuxiliary('T3', {
-      messages: testMessages,
-      maxTokens: 500,
-      systemPrompt: this.systemPromptOverride + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : ''),
-      featureTag: assignment.sectionTitle,
-      ...(this.signal ? { signal: this.signal } : {}),
-      ...(this.localOnlyMatch ? { forceLocal: true } : {}),
-    });
-
-    try {
-      const jsonMatch = /\{[\s\S]*\}/.exec(testResult.content);
-      if (!jsonMatch) throw new Error('No JSON in test result');
-      const parsed = JSON.parse(jsonMatch[0]) as {
-        completeness: string;
-        correctness: string;
-        compliance: string;
-        notes: string;
-      };
-
-      const checksRun = ['completeness', 'correctness', 'compliance'];
-      const passed = checksRun.filter((c) => parsed[c as keyof typeof parsed] === 'pass');
-      const failed = checksRun.filter((c) => parsed[c as keyof typeof parsed] === 'fail');
-
-      return { checksRun, passed, failed };
-    } catch {
-      // Fail CLOSED, not open. This used to report all three checks as
-      // passing whenever the grading call itself threw or its response
-      // didn't parse — silently treating a broken grader as a clean pass, on
-      // a section that may well have nothing behind it (e.g. a worker that
-      // hit a hard tool failure and never produced grounded output). Bounded
-      // the same way an ordinary failed check is: one correction attempt and
-      // one retest (see execute()'s testResult.failed handling), not a loop.
-      return {
-        checksRun: ['completeness', 'correctness', 'compliance'],
-        passed: [],
-        failed: ['completeness'],
-      };
+    // A verdict that cannot be read says nothing about the work: a thinking model that ran out of
+    // room before its JSON, say. Asked once more, with more room, of the tier above.
+    for (const [tier, maxTokens] of [['T3', 800], ['T2', 2500]] as const) {
+      const reply = await this.generateAuxiliary(tier, {
+        messages: testMessages,
+        maxTokens,
+        systemPrompt: this.systemPromptOverride + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : ''),
+        featureTag: assignment.sectionTitle,
+        ...(this.signal ? { signal: this.signal } : {}),
+        ...(this.localOnlyMatch ? { forceLocal: true } : {}),
+      });
+      const verdict = readVerdict(reply.content);
+      if (verdict) return verdict;
+      this.throwIfCancelled();
     }
+    // Fail CLOSED, not open: an answer nobody could check is not one that passed. And said as what
+    // it is, so that its manager looks at it rather than the worker "correcting" a fault nobody found.
+    return { checksRun: [...CHECKS], passed: [], failed: ['completeness'], ungraded: true };
   }
 
   /**
@@ -2654,8 +2789,11 @@ ${output.slice(0, 4000)}`;
     }
   }
 
-  private async correctOutput(originalOutput: string, failures: string[]): Promise<string> {
-    const correctionPrompt = `The following output failed these checks: ${failures.join(', ')}.
+  private async correctOutput(originalOutput: string, failures: string[], notes?: string): Promise<string> {
+    const correctionPrompt = `The following output failed these checks: ${failures.join(', ')}.${notes ? `
+
+What the check found:
+${notes}` : ''}
 
 Original output:
 ${originalOutput}
@@ -2713,7 +2851,7 @@ Correct the issues and provide an improved version that addresses all failures. 
 Your subtask, the files you own and its definition of done are in the first message. Work only on that subtask.`;
   }
 
-  private buildInitialPrompt(assignment: T2ToT3Assignment): string {
+  private buildInitialPrompt(assignment: T2ToT3Assignment, advice: readonly string[] = []): string {
     // Spec-slice prompt: the subtask's own fields and the planner's brief,
     // with the user's request (bounded) ahead of them as context. A brief
     // leaves details out, and a worker that never saw the request built its
@@ -2739,6 +2877,9 @@ Constraints:
 ${assignment.constraints.map((c) => `- ${c}`).join('\n')}
 ${this.needsVision() ? `
 ${IMAGE_WORK_RULE}
+` : ''}${advice.length ? `
+Where work of this kind has fallen short before, so take care here:
+${advice.map((a) => `- ${a}`).join('\n')}
 ` : ''}
 Begin execution now.`;
   }
@@ -2787,7 +2928,12 @@ Begin execution now.`;
     testResults: T3Result['testResults'],
     issues: string[],
     correctionAttempts: number,
+    /** There is no answer in `output`, only words about why. */
+    noDraft = false,
+    blockedBy?: string,
   ): T3Result {
+    this.draft = !noDraft && typeof output === 'string' ? output : '';
+    this.unresolved = status === 'COMPLETED' ? [] : [...issues];
     return {
       subtaskId: this.assignment?.subtaskId ?? '',
       status,
@@ -2797,6 +2943,8 @@ Begin execution now.`;
       peerSyncsUsed: this.peerSyncBuffer.map(m => m.fromId),
       correctionAttempts,
       localOnly: this.localOnlyMatch || undefined,
+      ...(noDraft ? { noDraft: true } : {}),
+      ...(blockedBy ? { blockedBy } : {}),
       reinforcements: this.pendingReinforcements.length ? this.pendingReinforcements : undefined,
       commandRuns: this.commandRuns.length ? [...this.commandRuns] : undefined,
     };

@@ -8,6 +8,7 @@
 //  test while it sat inside a method that needs a live router to call.
 
 import type { T3Result, T2Result } from '../../types.js';
+import { hasAnswer } from './recovery.js';
 import { classifyProviderError } from '../router/provider-errors.js';
 
 /**
@@ -34,7 +35,7 @@ export function sectionNeedsDecision(results: T3Result[]): boolean {
  * honest description: something exists, it just is not finished.
  */
 export function settledEscalationStatus(results: T3Result[]): T2Result['status'] {
-  const hasWork = results.some((r) => r.status === 'COMPLETED' || !!r.output);
+  const hasWork = results.some(hasAnswer);
   return hasWork ? 'PARTIAL' : 'FAILED';
 }
 

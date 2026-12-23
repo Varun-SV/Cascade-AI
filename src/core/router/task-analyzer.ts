@@ -68,7 +68,18 @@ export interface RunSelection {
   model: ModelInfo;
   taskType: TaskType;
   attempted: boolean;
+  /** How its work fared when it was checked, where it was. */
+  checked?: { passed: number; failed: number };
 }
+
+export const WORK_CHECKS = ['completeness', 'correctness', 'compliance'] as const;
+
+/** What a worker is told beforehand about a check its kind of work often fails. */
+const CHECK_ADVICE: Record<string, string> = {
+  completeness: 'Cover every part of the request and of the definition of done. Go through them one by one before you finish, and where something could not be done, say so plainly and why.',
+  correctness: 'State as fact only what a tool result or the given material supports. Check figures, names and links against it before you finish.',
+  compliance: 'Keep to every constraint given: format, length, language, files, and what to leave out. Read them again before you finish.',
+};
 
 /** A routing choice, plus why it might not be the obvious one. */
 export interface Selection {
@@ -376,7 +387,6 @@ export class TaskAnalyzer {
     // feedback that is supposed to teach the router which models work.
     const recordSelection = (model: ModelInfo | null, note: string | null = null): Selection => {
       if (model) {
-        const used = this.currentRunSelections.get(tier) ?? [];
         // ACCUMULATE. This was `set(tier, model)`, harmless while selection was
         // a deterministic argmax — every subtask in a tier picked the same
         // model, so the overwrite replaced a model with itself. A sampled
@@ -388,10 +398,7 @@ export class TaskAnalyzer {
         //
         // Selecting is not running, so these arrive unattempted;
         // noteAttempted() marks the ones that reach a provider.
-        if (!used.some((sel) => sel.model.id === model.id && sel.taskType === profile.type)) {
-          used.push({ model, taskType: profile.type, attempted: false });
-        }
-        this.currentRunSelections.set(tier, used);
+        this.remember(tier, model, profile.type);
       }
       return { model, note, taskType: profile.type };
     };
@@ -485,6 +492,48 @@ export class TaskAnalyzer {
     return recordSelection(chosen?.model ?? selector.selectForTier(tier), note);
   }
 
+  private remember(tier: TierRole, model: ModelInfo, taskType: TaskType): void {
+    const used = this.currentRunSelections.get(tier) ?? [];
+    if (!used.some((sel) => sel.model.id === model.id && sel.taskType === taskType)) used.push({ model, taskType, attempted: false });
+    this.currentRunSelections.set(tier, used);
+  }
+
+  /**
+   * A worker's model for another go, after those in `avoid` (`provider:id`) fell short: the best by
+   * the evidence, without a gamble, among the managers' models first and then the workers' own.
+   * Null when there is no other that a call can afford.
+   */
+  async selectAnother(prompt: string, selector: ModelSelector, avoid: ReadonlySet<string>, opts?: SelectOptions): Promise<Selection | null> {
+    const { type: taskType } = await this.analyze(prompt);
+    for (const tier of ['T2', 'T3'] as const) {
+      const model = (await this.rankByBelief(prompt, tier, selector, opts)).find((m) => !avoid.has(`${m.provider}:${m.id}`)
+        && (opts?.maxCallUsd == null || plannedCallUsd(m) <= opts.maxCallUsd));
+      if (!model) continue;
+      this.remember('T3', model, taskType);
+      return { model, taskType, note: null };
+    }
+    return null;
+  }
+
+  /**
+   * What the check of a piece of work said of the model that did it. A run that ends says only
+   * that it ended: every model in it was credited, one whose work was sent back included.
+   */
+  noteChecked(tier: TierRole, modelId: string, taskType: TaskType | undefined, failed: readonly string[], firstGo = true): void {
+    if (taskType === undefined) return;
+    if (firstGo) this.tracker?.recordChecks(taskType, WORK_CHECKS, failed);
+    const sel = this.currentRunSelections.get(tier)?.find((s) => s.model.id === modelId && s.taskType === taskType);
+    if (!sel) return;
+    sel.checked ??= { passed: 0, failed: 0 };
+    sel.checked[failed.length ? 'failed' : 'passed']++;
+  }
+
+  /** What to tell a worker before it starts, from where work like this fell short before. */
+  async adviceFor(prompt: string): Promise<string[]> {
+    if (!this.tracker) return [];
+    return this.tracker.weakChecks((await this.analyze(prompt)).type).flatMap((c) => CHECK_ADVICE[c] ?? []);
+  }
+
   /**
    * The tier's candidates for this prompt, best first by what the evidence
    * says (the posterior mean, no sampling), with tool-less models dropped when
@@ -565,7 +614,12 @@ export class TaskAnalyzer {
         // all the same type, and crediting a coding model under `creative`
         // because the closing section was prose teaches the router something
         // no observation ever said.
-        this.tracker.record(sel.model.id, sel.taskType, outcome, 0, cost, contextTokens);
+        const { passed, failed } = sel.checked ?? { passed: 0, failed: 0 };
+        if (passed + failed === 0) { this.tracker.record(sel.model.id, sel.taskType, outcome, 0, cost, contextTokens); continue; }
+        // Its work was checked, which says more of the model than how the run ended.
+        for (const [result, times] of [['success', passed], ['failure', failed]] as const) {
+          for (let i = 0; i < times; i++) this.tracker.record(sel.model.id, sel.taskType, result, 0, cost / (passed + failed), contextTokens);
+        }
       }
     }
     // Hand the selections to the completed-run snapshot rather than dropping

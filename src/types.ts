@@ -665,6 +665,10 @@ export interface T3ResultPayload {
   correctionAttempts: number;
   /** True when the subtask matched a privacy.paths local-only pattern — its raw output must be withheld from upper tiers. */
   localOnly?: boolean;
+  /** `output` holds no answer, only why there is none. */
+  noDraft?: boolean;
+  /** The subtask it waited for, which did not finish: this one never started. */
+  blockedBy?: string;
   /** Sibling workers this T3 asked its T2 to spawn (T3→T2 reinforcement request). */
   reinforcements?: T2ToT3Assignment[];
   /**
@@ -693,6 +697,8 @@ export interface EscalationContext {
   goal?: string;
   /** Where it stopped — the failing workers' own reasons. */
   issues: string[];
+  /** What only the person can answer, where that is why the section stopped. */
+  question?: string;
   /** What it has produced so far, which "Skip" keeps and "Retry" discards. */
   summary: string;
   /** Where the section sits in T1's plan (1-based), when a plan split the run into sections. */

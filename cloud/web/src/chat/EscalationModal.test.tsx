@@ -66,6 +66,16 @@ describe('EscalationModal', () => {
     expect(screen.getByText(/2 sections paused for your decision/i)).toBeInTheDocument();
   });
 
+  it('leads with the question when only the person can answer it, ready for the answer', () => {
+    const onResolve = vi.fn();
+    render(<EscalationModal requests={[parked({ question: 'Which budget should it fit?' })]} onResolve={onResolve} onDismiss={noop} onExpire={noop} />);
+    expect(screen.getByText('Cascade needs an answer from you')).toBeInTheDocument();
+    expect(screen.getByText('Which budget should it fit?')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Answer for Section alpha'), { target: { value: 'Under 5 lakh' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+    expect(onResolve).toHaveBeenCalledWith('guidance', 'Under 5 lakh', 'req-1');
+  });
+
   it('answers the section whose button was pressed, not the first on screen', () => {
     // Routing by position would apply one section's decision to another. The
     // key is what makes the answer land where it was aimed.
@@ -260,7 +270,7 @@ describe('EscalationModal', () => {
       const bar = screen.getByRole('progressbar', { name: 'Time left for Section alpha' });
       expect(Number(bar.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(49);
       expect(Number(bar.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(51);
-      expect(screen.getByText(/auto-fails in 2:30/)).toBeInTheDocument();
+      expect(screen.getByText(/moves on in 2:30/)).toBeInTheDocument();
     });
   });
 

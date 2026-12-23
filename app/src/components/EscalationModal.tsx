@@ -28,7 +28,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
   const [now, setNow] = useState(() => Date.now());
 
   // A different section asking starts from nothing: guidance never carries across.
-  useEffect(() => { setChoice(null); setNote(''); setShowDraft(false); setShowGoal(false); }, [pending?.sectionId, pending?.taskId, pending?.requestId]);
+  useEffect(() => { setChoice(pending?.question ? 'guidance' : null); setNote(''); setShowDraft(false); setShowGoal(false); }, [pending?.sectionId, pending?.taskId, pending?.requestId]);
 
   useEffect(() => {
     if (!pending) return;
@@ -112,7 +112,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
             <div style={{ height: '100%', width: `${left * 100}%`, borderRadius: 999, background: urgent ? 'var(--danger)' : 'var(--t2)', transition: 'width 1s linear' }} />
           </div>
           <span style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 11, color: urgent ? 'var(--danger)' : 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
-            {seconds > 0 ? `auto-fails in ${clock(seconds)}` : 'timed out'}
+            {seconds > 0 ? `moves on in ${clock(seconds)}` : 'timed out'}
           </span>
         </div>
 
@@ -132,6 +132,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
               Paused
             </span>
           </div>
+          {pending.question && <p style={{ margin: '2px 0', fontSize: 14, lineHeight: 1.5, color: 'var(--text)' }}>{pending.question}</p>}
           {pending.goal && (
             <button
               type="button"
@@ -233,15 +234,15 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); decide(); }
               }}
               rows={3}
-              aria-label={`Notes for ${pending.sectionTitle}`}
-              placeholder="What should it do differently? e.g. finish the stylesheet and keep it under one file"
+              aria-label={`${pending.question ? 'Answer' : 'Notes'} for ${pending.sectionTitle}`}
+              placeholder={pending.question ? 'Your answer' : 'What should it do differently? e.g. finish the stylesheet and keep it under one file'}
               style={{ width: '100%', boxSizing: 'border-box', resize: 'none', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', padding: '9px 12px', fontSize: 12.5, outline: 'none', fontFamily: 'inherit' }}
             />
           )}
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <span style={{ fontSize: 11, lineHeight: 1.4, color: 'var(--text-dim)' }}>
-              No answer in time fails this section; the rest of the run carries on.
+              With no answer in time, the run keeps what is done here and carries on.
             </span>
             <button
               type="button"
@@ -253,7 +254,7 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
                 opacity: ready ? 1 : 0.45, cursor: ready ? 'pointer' : 'not-allowed',
               }}
             >
-              {chosen ? chosen.confirm : 'Choose how to continue'}
+              {chosen ? (pending.question && chosen.id === 'guidance' ? 'Send answer' : chosen.confirm) : 'Choose how to continue'}
             </button>
           </div>
         </div>

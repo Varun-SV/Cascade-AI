@@ -2233,6 +2233,25 @@ export class CascadeRouter extends EventEmitter {
     }
   }
 
+  /** Another model for a subtask whose answers so far did not pass; null when pinned, or there is none. */
+  async selectAnotherModel(text: string, avoid: ReadonlySet<string>, opts?: { requiresToolUse?: boolean }): Promise<{ model: ModelInfo; taskType?: TaskType } | null> {
+    if (this.explicitTierModels.has('T3') || !this.config?.cascadeAuto || !this.taskAnalyzer || !text.trim()) return null;
+    try {
+      const picked = await this.taskAnalyzer.selectAnother(text, this.selector, avoid, { ...opts, ...this.affordableCall('T3') });
+      return picked?.model ? { model: picked.model, taskType: picked.taskType } : null;
+    } catch { return null; }
+  }
+
+  /** How a worker's answer fared at its check: what later runs choose models and word instructions by. */
+  noteChecked(tier: TierRole, modelId: string, taskType: TaskType | undefined, failed: readonly string[], firstGo = true): void {
+    this.taskAnalyzer?.noteChecked(tier, modelId, taskType, failed, firstGo);
+  }
+
+  /** What to tell a worker before it starts, from where work like this fell short before. */
+  async adviceFor(text: string): Promise<string[]> {
+    try { return await this.taskAnalyzer?.adviceFor(text) ?? []; } catch { return []; }
+  }
+
   /**
    * The two models a Thorough run plans with: a cheaper one drafts the plan
    * and the strongest one checks and corrects it (T1Administrator). The

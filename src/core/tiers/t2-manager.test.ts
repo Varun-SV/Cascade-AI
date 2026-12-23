@@ -62,6 +62,10 @@ function makeToolRegistry(): ToolRegistry {
   } as unknown as ToolRegistry;
 }
 
+/** How the manager's look at work that did not pass begins, and a reply that leaves it to the person. */
+const REVIEW = 'These pieces of work did not pass their check';
+const ONLY_THEY_KNOW = JSON.stringify(['draft', 'finalize'].map((id) => ({ id, action: 'ask', question: 'Which version is this for?' })));
+
 describe('T2Manager', () => {
   it('executes dependent subtasks in dependency order and aggregates the result', async () => {
     const executionOrder: string[] = [];
@@ -350,6 +354,7 @@ describe('T2Manager', () => {
         generate: vi.fn(async (_tier, options) => {
           const latest = options.messages[options.messages.length - 1];
           const content = typeof latest?.content === 'string' ? latest.content : '';
+          if (content.startsWith(REVIEW)) return makeResult(ONLY_THEY_KNOW);
           if (content.startsWith('Self-test this output')) {
             return makeResult('{"completeness":"fail","correctness":"fail","compliance":"fail","notes":"needs more"}');
           }
@@ -415,6 +420,7 @@ describe('T2Manager', () => {
           const latest = options.messages[options.messages.length - 1];
           const content = typeof latest?.content === 'string' ? latest.content : '';
           if (all.includes('Draft the initial notes')) throw new Error(quota);
+          if (content.startsWith(REVIEW)) return makeResult(ONLY_THEY_KNOW);
           if (content.startsWith('Self-test this output')) {
             return makeResult('{"completeness":"fail","correctness":"fail","compliance":"fail","notes":"needs the changelog dates"}');
           }
@@ -441,6 +447,7 @@ describe('T2Manager', () => {
         generate: vi.fn(async (_tier, options) => {
           const latest = options.messages[options.messages.length - 1];
           const content = typeof latest?.content === 'string' ? latest.content : '';
+          if (content.startsWith(REVIEW)) return makeResult(ONLY_THEY_KNOW);
           if (content.startsWith('Self-test this output')) {
             return makeResult('{"completeness":"fail","correctness":"fail","compliance":"fail","notes":"needs more"}');
           }
@@ -483,6 +490,7 @@ describe('T2Manager', () => {
         generate: vi.fn(async (_tier: unknown, options: { messages: Array<{ content: unknown }> }, onChunk?: (c: { text: string }) => void) => {
           const latest = options.messages[options.messages.length - 1];
           const content = typeof latest?.content === 'string' ? latest.content : '';
+          if (content.startsWith(REVIEW)) return makeResult(ONLY_THEY_KNOW);
           if (content.startsWith('Self-test this output')) {
             return makeResult('{"completeness":"fail","correctness":"fail","compliance":"fail","notes":"needs more"}');
           }
@@ -507,6 +515,7 @@ describe('T2Manager', () => {
           const all = [options.systemPrompt ?? '', ...options.messages.map((m) => (typeof m.content === 'string' ? m.content : ''))].join('\n');
           const latest = options.messages[options.messages.length - 1];
           const content = typeof latest?.content === 'string' ? latest.content : '';
+          if (content.startsWith(REVIEW)) return makeResult(ONLY_THEY_KNOW);
           if (content.startsWith('Self-test this output')) {
             return makeResult(content.includes('OUTPUT-FINALIZE')
               ? '{"completeness":"fail","correctness":"fail","compliance":"fail","notes":"needs more"}'
@@ -561,7 +570,7 @@ describe('T2Manager', () => {
         it('streams the finished work\u2019s summary when nobody answers', async () => {
           const { result, answer } = await presenting('mixed', 'timeout');
           expect(answer, 'the silent first aggregation, said once').toEqual(['SECTION-SUMMARY']);
-          expect(result.status).toBe('FAILED');
+          expect(result.status, 'what was done is kept, not failed').toBe('PARTIAL');
         });
       });
 
@@ -572,7 +581,7 @@ describe('T2Manager', () => {
         it('streams no placeholder when nobody answers', async () => {
           const { result, answer } = await presenting('one worker', 'timeout');
           expect(answer, 'nothing streamed, so the returned work and reason fill the answer').toEqual([]);
-          expect(result.issues).toContain('Escalated, but no decision was received in time.');
+          expect(result.issues).toContain('This needed an answer from you, and none came in time: Which version is this for?');
         });
 
         it('streams no summary on a skip', async () => {

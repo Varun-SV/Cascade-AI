@@ -29,7 +29,8 @@ import type { ToolCreator } from '../../tools/tool-creator.js';
 import { RunBreaker } from '../run-breaker.js';
 import type { EscalationDecision, TaskType } from '../../types.js';
 import { RedactionLayer } from '../audit/redaction.js';
-import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs, escalationCannotRecover } from './escalation-policy.js';
+import { MAX_RECOVERY_ROUNDS, betterOf, canRevise, hasAnswer, readPlans, reasonForPerson, reviewPrompt, type RecoveryPlan, type StuckWork } from './recovery.js';
+import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs, escalationCannotRecover, unrecoverableIssue } from './escalation-policy.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
 import { describeGenerationForPlanner } from '../multimodal/registry.js';
@@ -316,7 +317,7 @@ export class T2Manager extends BaseTier {
       // ── Cancellation checkpoint: before T3 dispatch ──
       this.throwIfCancelled();
 
-      const t3Results = await this.executeSubtasks(subtasks, taskId);
+      const { results: t3Results, question } = await this.recover(assignment, await this.executeSubtasks(subtasks, taskId), taskId);
 
       this.sendStatusUpdate({
         progressPct: 90,
@@ -380,6 +381,10 @@ export class T2Manager extends BaseTier {
         overallStatus = settledEscalationStatus(t3Results);
       };
 
+      // The person is asked only for something nobody else has, or when every go left nothing
+      // to show. Work that exists but falls short is kept, and the answer says what is missing.
+      const askPerson = question !== undefined || !t3Results.some(hasAnswer);
+
       // An escalated section means a worker hit something it could not decide.
       // Until now that was the end of the line — the status said "needs a
       // decision" and nobody was ever asked for one. Ask, and act on the answer.
@@ -398,10 +403,12 @@ export class T2Manager extends BaseTier {
         // Nothing can ask (a bare T2Manager, or a host that never wired the
         // gate). Settle rather than leaking ESCALATED past T1's filter.
         await settleEscalated();
+      } else if (hasEscalated && !askPerson) {
+        await settleEscalated();
       } else if (hasEscalated && this.escalationCallback) {
         this.sendStatusUpdate({
           progressPct: 95,
-          currentAction: 'Escalated — waiting for your decision',
+          currentAction: question ? 'Waiting for your answer' : 'Waiting for your decision',
           status: 'ESCALATING',
         });
         // What the person is deciding ABOUT, so it has to be the work Skip
@@ -426,6 +433,7 @@ export class T2Manager extends BaseTier {
           ...(assignment.description?.trim() ? { goal: assignment.description.trim() } : {}),
           issues,
           summary: decisionSummary,
+          ...(question ? { question } : {}),
         });
         this.log(`Escalation decision for "${assignment.sectionTitle}": ${decision.action}`);
 
@@ -462,7 +470,7 @@ export class T2Manager extends BaseTier {
           const guided = decision.action === 'guidance' && decision.note?.trim()
             ? {
                 ...assignment,
-                description: `${assignment.description}\n\nGuidance (must be followed): ${decision.note.trim()}`,
+                description: `${assignment.description}\n\n${question ? `Asked: ${question}\nThe person answered` : 'Guidance (must be followed)'}: ${decision.note.trim()}`,
                 // Drop T1's preplanned subtasks so the retry re-decomposes with
                 // the guidance in hand. The workers execute from their subtask
                 // slices, not from this description — leaving the slices in
@@ -476,16 +484,11 @@ export class T2Manager extends BaseTier {
           // above instead of slipping through as an unasked ESCALATED.
           return await this.execute(guided, taskId, signal);
         } else {
-          // 'timeout' — nobody answered. Fail with the reason attached rather
-          // than hanging: in cloud the run is holding server resources, and a
-          // silent stall is indistinguishable from a crash.
-          issues.push('Escalated, but no decision was received in time.');
-          overallStatus = 'FAILED';
-          // The silent first aggregation is this section's output after all —
-          // when it summarises finished work. With none, it is the "no T3
-          // workers completed" placeholder, and `present` keeps it off the
-          // transcript so the worker's work and this reason fill the answer.
-          present(summary);
+          // 'timeout' — nobody answered. Go on rather than hang: in cloud the
+          // run is holding server resources, and a silent stall is
+          // indistinguishable from a crash. What there is, is kept: being away
+          // for five minutes is no reason to throw work out.
+          await settleEscalated(question ? `This needed an answer from you, and none came in time: ${question}` : 'No decision was received in time.');
         }
       }
 
@@ -623,6 +626,88 @@ Return ONLY the JSON array.`;
       ...(request ? { originalRequest: request } : {}),
       ...(implied?.length ? { impliedRequirements: implied } : {}),
     };
+  }
+
+  /**
+   * Put right what did not pass, without asking the person (recovery.ts): look at what was found,
+   * change the instructions, and let the same workers go on with them. What waited for one of them
+   * starts once it is done. `question` is set when only the person can answer what is left.
+   */
+  private async recover(assignment: T1ToT2Assignment, first: T3Result[], taskId: string): Promise<{ results: T3Result[]; question?: string }> {
+    const results = new Map(first.map((r) => [r.subtaskId, r]));
+    const questions = new Map<string, string>();
+    const stop = () => this.runBreaker?.isOpen() || this.router.isWrappingUp?.() || escalationCannotRecover([...results.values()]) !== undefined;
+    for (let round = 1; round <= MAX_RECOVERY_ROUNDS && !stop(); round++) {
+      const stuck = [...results.values()].flatMap((result) => {
+        const worker = this.t3Workers.get(result.subtaskId);
+        const own = worker?.getAssignment?.();
+        return canRevise(result) && !unrecoverableIssue(result.issues) && !questions.has(result.subtaskId) && worker && own
+          ? [{ worker, result, assignment: own, work: worker.describeWork(), tools: worker.toolNames() }] : [];
+      });
+      if (!stuck.length) break;
+      this.throwIfCancelled();
+      this.sendStatusUpdate({ progressPct: 85, currentAction: 'Not right yet, so working out what to change', status: 'IN_PROGRESS' });
+      // A local-only subtask's words stay below this tier: its worker goes on from what it knows itself.
+      const plans = await this.planRecovery(assignment, stuck.filter((s) => !s.result.localOnly));
+
+      const again = async ({ worker, result }: typeof stuck[number]): Promise<void> => {
+        const id = result.subtaskId;
+        const plan = plans.get(id) ?? { action: 'redo' as const };
+        if (plan.action === 'ask') { questions.set(id, plan.question); return; }
+        if (plan.action === 'accept') {
+          this.log(`${id}: accepted on review${plan.why ? `: ${plan.why}` : ''}`);
+          results.set(id, betterOf(result, this.atBoundary(worker.acceptDraft())));
+          return;
+        }
+        this.log(`${id}: going again (${round} of ${MAX_RECOVERY_ROUNDS})${plan.instructions ? ' with new instructions' : ''}`);
+        results.set(id, betterOf(result, this.atBoundary(await worker.revise(plan, this.signal))));
+      };
+      await this.each(stuck, again);
+      await this.startUnblocked(results, taskId);
+    }
+    const left = [...questions].filter(([id]) => results.get(id)?.status === 'ESCALATED').map(([, q]) => q);
+    return { results: [...results.values()], ...(left.length ? { question: [...new Set(left)].join(' ') } : {}) };
+  }
+
+  /** The manager's look at the stuck work. Without one (the call failed), each is done again from what the check found. */
+  private async planRecovery(assignment: T1ToT2Assignment, stuck: StuckWork[]): Promise<Map<string, RecoveryPlan>> {
+    if (!stuck.length) return new Map();
+    try {
+      const reply = await this.generateAuxiliary('T2', {
+        messages: [{ role: 'user', content: reviewPrompt(assignment.originalRequest ?? assignment.description, stuck) }],
+        systemPrompt: `${this.systemPromptOverride}You manage workers and put their work right. You change what you ask of them when it did not work.`,
+        maxTokens: 3000,
+        ...(this.sectionModel ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType } : {}),
+        ...(this.signal ? { signal: this.signal } : {}),
+      });
+      return readPlans(reply.content, stuck);
+    } catch (err) {
+      this.throwIfCancelled();
+      this.log(`Could not review the work that did not pass (${err instanceof Error ? err.message : String(err)}); going again from what the check found.`);
+      return new Map();
+    }
+  }
+
+  /** Subtasks that never started because one they need had failed: started once all they need is done. */
+  private async startUnblocked(results: Map<string, T3Result>, taskId: string): Promise<void> {
+    for (;;) {
+      const ready = [...results.values()].flatMap((r) => {
+        const own = r.blockedBy ? this.t3Workers.get(r.subtaskId)?.getAssignment?.() : undefined;
+        return own && (own.dependsOn ?? []).every((d) => results.get(d)?.status === 'COMPLETED') ? [own] : [];
+      });
+      if (!ready.length) return;
+      this.throwIfCancelled();
+      const workers = this.buildWorkerMap(ready, taskId);
+      await this.each(ready, async (own) => {
+        results.set(own.subtaskId, this.atBoundary(await workers.get(own.subtaskId)!.execute(own, taskId, this.signal)));
+      });
+    }
+  }
+
+  /** Side by side, or one after another where the workers share one local model. */
+  private async each<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
+    if (this.router.getT3ExecutionMode?.() !== 'sequential') { await Promise.all(items.map(work)); return; }
+    for (const item of items) await work(item);
   }
 
   /** Workers this section's share of the budget pays for; unlimited without a cost cap. */
@@ -1278,7 +1363,7 @@ Return ONLY the JSON array.`;
     }
 
     const missing = unfinished.map((r) => {
-      const why = (r.issues ?? []).join('; ').replace(/\s+/g, ' ').trim() || 'no reason given';
+      const why = (r.issues ?? []).map(reasonForPerson).join('; ').replace(/\s+/g, ' ').trim() || 'no reason given';
       return `- ${why.length > 300 ? `${why.slice(0, 300)}…` : why}`;
     });
     const request = assignment.description?.trim();

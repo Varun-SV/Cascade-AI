@@ -62,8 +62,23 @@ const LOCK_STALE_MS = 30_000;
  */
 const saveQueues = new Map<string, Promise<unknown>>();
 
-type Pool = { models: Map<string, ModelStat>; features: Map<string, FeatureStat> };
-const emptyPool = (): Pool => ({ models: new Map(), features: new Map() });
+/** How often work of one kind failed one check on its first go. Counts only: nothing of what the work was. */
+interface CheckStat {
+  runs: number;
+  failed: number;
+}
+
+type Pool = { models: Map<string, ModelStat>; features: Map<string, FeatureStat>; checks: Map<string, CheckStat> };
+const emptyPool = (): Pool => ({ models: new Map(), features: new Map(), checks: new Map() });
+
+function addCheck(a: CheckStat | undefined, b: CheckStat): CheckStat {
+  return { runs: (a?.runs ?? 0) + b.runs, failed: (a?.failed ?? 0) + b.failed };
+}
+
+/** Fewer goes than this say too little about a kind of work. */
+const CHECK_MIN_RUNS = 8;
+/** A check that fails at least this share of first goes is worth a word before the next one. */
+const CHECK_WEAK_SHARE = 0.25;
 
 /** a + b, field by field. Either may be missing fields an older pool never kept. */
 function addStat(a: ModelStat | undefined, b: ModelStat): ModelStat {
@@ -86,9 +101,10 @@ function addFeature(a: FeatureStat | undefined, b: FeatureStat): FeatureStat {
 
 /** base plus every delta, as a new pool. */
 function merged(base: Pool, delta: Pool): Pool {
-  const out: Pool = { models: new Map(base.models), features: new Map(base.features) };
+  const out: Pool = { models: new Map(base.models), features: new Map(base.features), checks: new Map(base.checks) };
   for (const [k, d] of delta.models) out.models.set(k, addStat(out.models.get(k), d));
   for (const [k, d] of delta.features) out.features.set(k, addFeature(out.features.get(k), d));
+  for (const [k, d] of delta.checks) out.checks.set(k, addCheck(out.checks.get(k), d));
   return out;
 }
 
@@ -96,7 +112,7 @@ function merged(base: Pool, delta: Pool): Pool {
 function poolFrom(parsed: unknown): Pool {
   const pool = emptyPool();
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a pool');
-  const p = parsed as Record<string, unknown> & { models?: Record<string, ModelStat>; features?: Record<string, FeatureStat> };
+  const p = parsed as Record<string, unknown> & { models?: Record<string, ModelStat>; features?: Record<string, FeatureStat>; checks?: Record<string, CheckStat> };
   const isStat = (v: unknown): v is ModelStat => !!v && typeof v === 'object' && typeof (v as ModelStat).successCount === 'number';
   if (p.models && typeof p.models === 'object') {
     for (const [key, stat] of Object.entries(p.models)) if (isStat(stat)) pool.models.set(key, stat);
@@ -106,6 +122,11 @@ function poolFrom(parsed: unknown): Pool {
   if (p.features && typeof p.features === 'object') {
     for (const [key, stat] of Object.entries(p.features)) {
       if (stat && typeof stat === 'object' && typeof stat.totalCostUsd === 'number') pool.features.set(key, stat);
+    }
+  }
+  if (p.checks && typeof p.checks === 'object') {
+    for (const [key, stat] of Object.entries(p.checks)) {
+      if (stat && typeof stat === 'object' && typeof stat.runs === 'number' && typeof stat.failed === 'number') pool.checks.set(key, stat);
     }
   }
   return pool;
@@ -198,6 +219,7 @@ export class ModelPerformanceTracker {
    */
   private stats = new Map<string, ModelStat>();
   private featureStats = new Map<string, FeatureStat>();
+  private checkStats = new Map<string, CheckStat>();
   /** The pool as last read from (or written to) disk. */
   private base: Pool = emptyPool();
   /** What this tracker recorded since its last save: the only thing a save adds to the file. */
@@ -252,14 +274,14 @@ export class ModelPerformanceTracker {
 
   private async saveNow(): Promise<void> {
     await this.load();
-    if (this.pending.models.size === 0 && this.pending.features.size === 0) return;
+    if (this.pending.models.size === 0 && this.pending.features.size === 0 && this.pending.checks.size === 0) return;
     const sent = this.pending;
     this.pending = emptyPool();
     try {
       await fs.mkdir(path.dirname(this.statsFile), { recursive: true });
       const written = await withFileLock(this.statsFile, async () => {
         const next = merged(await readPool(this.statsFile, true), sent);
-        const json = JSON.stringify({ models: Object.fromEntries(next.models), features: Object.fromEntries(next.features) }, null, 2);
+        const json = JSON.stringify({ models: Object.fromEntries(next.models), features: Object.fromEntries(next.features), checks: Object.fromEntries(next.checks) }, null, 2);
         // A per-process temp name, renamed over the file: a reader never sees half a pool.
         const tmp = `${this.statsFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
         try {
@@ -283,6 +305,7 @@ export class ModelPerformanceTracker {
     const view = merged(this.base, this.pending);
     this.stats = view.models;
     this.featureStats = view.features;
+    this.checkStats = view.checks;
   }
 
   /** Adds one increment to what is pending and to what scores are read from. */
@@ -319,6 +342,24 @@ export class ModelPerformanceTracker {
       failureContextTokens: outcome === 'failure' ? tokens : 0,
       ...(explicit ? { explicitCount: 1 } : {}),
     });
+  }
+
+  /** What the first check of a piece of work of this kind said, one count per check. */
+  recordChecks(taskType: TaskType, checks: readonly string[], failed: readonly string[]): void {
+    if (this.readOnly) return;
+    for (const check of checks) {
+      const key = `${taskType}:${check}`;
+      const delta = { runs: 1, failed: failed.includes(check) ? 1 : 0 };
+      this.pending.checks.set(key, addCheck(this.pending.checks.get(key), delta));
+      this.checkStats.set(key, addCheck(this.checkStats.get(key), delta));
+    }
+  }
+
+  /** The checks work of this kind often fails at first. */
+  weakChecks(taskType: TaskType): string[] {
+    return [...this.checkStats]
+      .filter(([key, s]) => key.startsWith(`${taskType}:`) && s.runs >= CHECK_MIN_RUNS && s.failed / s.runs >= CHECK_WEAK_SHARE)
+      .map(([key]) => key.slice(taskType.length + 1));
   }
 
   recordFeatureCost(featureTag: string, costUsd: number): void {

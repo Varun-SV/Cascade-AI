@@ -238,6 +238,8 @@ export interface PendingEscalation {
   /** What this section was asked to do. A title alone ("Main Task") names the
    *  work no better than its id does. Optional — an older server omits it. */
   goal?: string;
+  /** What only the person can answer, where that is why it stopped. */
+  question?: string;
   issues: string[];
   summary: string;
   /** Where the section sits in T1's plan (1-based). Absent on a run with no plan, or from an older server. */

@@ -35,8 +35,8 @@ export default function EscalationModal({
   /** The user deliberately closed the window — that IS an answer ('skip'), for
    *  every section in it. */
   onDismiss: () => void;
-  /** The local deadline passed. NOT an answer: the server has already failed
-   *  the section, so this only clears the stale prompt. */
+  /** The local deadline passed. NOT an answer: the server has already moved
+   *  on, so this only clears the stale prompt. */
   onExpire: (key: string) => void;
 }) {
   if (requests.length === 0) return null;
@@ -48,7 +48,7 @@ export default function EscalationModal({
     // answered, so it must win no matter what else happens to be open, not
     // just whichever one happened to mount last.
     <Modal
-      title={many ? `${requests.length} sections paused for your decision` : 'Section paused for your decision'}
+      title={many ? `${requests.length} sections paused for your decision` : requests[0]!.question ? 'Cascade needs an answer from you' : 'Section paused for your decision'}
       onClose={onDismiss}
       zIndexClassName="z-[60]"
     >
@@ -89,7 +89,7 @@ function ParkedSection({
   onResolve: (action: 'retry' | 'skip' | 'guidance', note: string | undefined, key: string) => void;
   onExpire: (key: string) => void;
 }) {
-  const [choice, setChoice] = useState<EscalationChoice | null>(null);
+  const [choice, setChoice] = useState<EscalationChoice | null>(request.question ? 'guidance' : null);
   const [note, setNote] = useState('');
   const [showDraft, setShowDraft] = useState(false);
   const [showGoal, setShowGoal] = useState(false);
@@ -163,7 +163,7 @@ function ParkedSection({
           <div className={`h-full rounded-full transition-[width] duration-1000 ease-linear ${urgent ? 'bg-danger-500' : 'bg-t2'}`} style={{ width: `${left * 100}%` }} />
         </div>
         <span className={`shrink-0 font-mono text-[11px] tabular-nums ${urgent ? 'text-danger-300' : 'text-ink-400'}`}>
-          {seconds > 0 ? `auto-fails in ${clock(seconds)}` : 'timed out'}
+          {seconds > 0 ? `moves on in ${clock(seconds)}` : 'timed out'}
         </span>
       </div>
 
@@ -182,6 +182,7 @@ function ParkedSection({
             Paused
           </span>
         </div>
+        {request.question && <p className="my-1 text-[14px] leading-relaxed text-ink-50">{request.question}</p>}
         {request.goal && (
           <button
             type="button"
@@ -280,21 +281,21 @@ function ParkedSection({
             autoFocus
             className="resize-none rounded-lg border border-elev/15 bg-elev/[0.04] px-3 py-2 text-sm text-ink-100 outline-none placeholder:text-ink-500 focus:border-t2/60"
             rows={3}
-            placeholder="What should it do differently? e.g. finish the stylesheet and keep it under one file"
+            placeholder={request.question ? 'Your answer' : 'What should it do differently? e.g. finish the stylesheet and keep it under one file'}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); confirm(); }
             }}
-            aria-label={`Notes for ${request.sectionTitle}`}
+            aria-label={`${request.question ? 'Answer' : 'Notes'} for ${request.sectionTitle}`}
           />
         )}
 
         <div className="flex items-center justify-between gap-3">
           <p className="text-[11px] leading-snug text-ink-500">
             {seconds > 0
-              ? 'No answer in time fails this section; the rest of the run carries on.'
-              : 'Timed out: this section has been failed.'}
+              ? 'With no answer in time, the run keeps what is done here and carries on.'
+              : 'Timed out: the run kept what was done and carried on.'}
           </p>
           <button
             type="button"
@@ -302,7 +303,7 @@ function ParkedSection({
             disabled={!ready}
             className="shrink-0 rounded-md bg-accent-500 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-accent-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {chosen ? chosen.confirm : 'Choose how to continue'}
+            {chosen ? (request.question && chosen.id === 'guidance' ? 'Send answer' : chosen.confirm) : 'Choose how to continue'}
           </button>
         </div>
       </div>
