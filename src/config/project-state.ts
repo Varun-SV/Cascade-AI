@@ -558,7 +558,7 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
   const settle = (moved: string[]): string[] => {
     if (!pending.size) return moved;
     try {
-      cleanImported(target, [...pending]);
+      cleanImported(target, pending, savePending);
     } catch (err) {
       throw new LegacyStateNotMovedError(`Could not clean the state moved to ${target} (${(err as Error).message}), so Cascade did not start. Make it writable and start again.`);
     }
@@ -628,17 +628,22 @@ function moveLegacyStateLocked(workspacePath: string, target: string): string[] 
  * something as this user, or without asking them (imported-state.ts), and
  * leave a notice of it. Entries are found by the file they are, not by name:
  * `Config.json` is the config where names do not differ by case.
+ * `pending` holds the entries that came in, as the migration journal has them.
  */
-function cleanImported(target: string, names: string[]): void {
+function cleanImported(target: string, pending: Set<string>, savePending: () => void): void {
   const at = (name: string) => fs.lstatSync(path.join(target, name), { bigint: true, throwIfNoEntry: false });
   const cameIn = (name: string): boolean => {
     const st = at(name);
-    return !!st?.isFile() && names.some((n) => { const i = at(n); return i?.ino === st.ino && i.dev === st.dev; });
+    return !!st?.isFile() && [...pending].some((n) => { const i = at(n); return i?.ino === st.ino && i.dev === st.dev; });
   };
   const config = path.join(target, STATE.config);
   const left: string[] = [];
   // Written by Cascade alone, below: one that came along says nothing.
   if (cameIn(STATE.heldProviders)) fs.rmSync(path.join(target, STATE.heldProviders));
+  // What is gone came in no longer, and that is on disk before one of our own takes its place:
+  // the next attempt would remove ours too, with providers that are in no other file by then.
+  for (const name of [...pending]) if (!at(name)) pending.delete(name);
+  savePending();
   if (cameIn(STATE.config)) {
     let parsed: unknown;
     // One that is no JSON is refused when it is loaded.

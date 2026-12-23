@@ -78,6 +78,24 @@ describe('MCP servers in a .cascade/ that came with the project', () => {
     expect(started()).toBe(true);
   });
 
+  it('wait for a person who has the question in front of them, but not for a listener that says nothing', async () => {
+    const ask = (cascade: Cascade, name: string) => (cascade as unknown as { requestMcpApproval: (s: { name: string }) => Promise<boolean> }).requestMcpApproval({ name });
+    const cascade = new Cascade((await load(tempDir('cascade-ws-'))).config, tempDir('cascade-ws-'));
+    vi.useFakeTimers();
+    try {
+      cascade.on('mcp:approval-required', (e: { server: { name: string }; keepWaiting: () => void }) => { if (e.server.name === 'shown') e.keepWaiting(); });
+      let answer: boolean | undefined;
+      void ask(cascade, 'shown').then((a) => { answer = a; });
+      const silent = ask(cascade, 'silent');
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(await silent).toBe(false);
+      expect(answer).toBeUndefined();
+      cascade.resolveMcpApproval('shown', true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answer).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('are kept, and a notice says they need approving again', async () => {
     const { server } = markerServer();
     const remote = { name: 'docs', url: 'https://mcp.example.com/mcp' };

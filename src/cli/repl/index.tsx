@@ -642,7 +642,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
    * the riskiest thing asked here, as a local one is a program to run.
    * "Always" is kept in the project's config, so it is asked once.
    */
-  const askForMcpServer = (cascade: Cascade) => ({ server }: { server: McpServerConfig }): void => {
+  const askForMcpServer = (cascade: Cascade) => ({ server, keepWaiting }: { server: McpServerConfig; keepWaiting: () => void }): void => {
+    keepWaiting();
     dispatch({
       type: 'SET_APPROVAL',
       request: {
