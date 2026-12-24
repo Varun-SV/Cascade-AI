@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,6 +56,21 @@ describe('old run records', () => {
       expect(fs.readdirSync(outside).sort()).toEqual(['audit_log.db', 'inputs']);
       expect(fs.readdirSync(path.join(outside, 'inputs'))).toEqual(['mine.png']);
     } finally { fs.rmSync(outside, { recursive: true, force: true }); }
+  });
+
+  it('are not said to be gone from a folder that cannot be opened', () => {
+    for (const user of ['u1', 'u2']) put(`tenant-state/${user}/audit_log.db`);
+    const read = fs.readdirSync;
+    const spy = vi.spyOn(fs, 'readdirSync').mockImplementation(((at: string, ...rest: never[]) => {
+      if (at.endsWith('u1') || at.endsWith('tenants')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return read(at, ...rest);
+    }) as never);
+    fs.mkdirSync(path.join(dir, 'tenants'));
+    try {
+      const r = oldRunRecords(dir, { remove: true });
+      expect(r).toMatchObject({ files: { 'audit logs': 1 }, failed: 2 });
+      expect(describeOldRunRecords(r, true)).toMatch(/; 2 could not be opened or deleted$/);
+    } finally { spy.mockRestore(); }
   });
 
   it('are nothing on a new server, and the log line names no one', () => {
