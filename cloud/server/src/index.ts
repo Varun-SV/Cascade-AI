@@ -16,6 +16,7 @@ import { FAILURES_BEFORE_PAUSE, ScheduleRunner } from './schedules.js';
 import { startPendingMediaSweeper } from './pending-media.js';
 import { createBrowserRelay } from './browser-relay.js';
 import { createWorkspaceRelay } from './workspace-relay.js';
+import { describeOldRunRecords, oldRunRecords } from './old-run-records.js';
 import { logOpenWebSearches } from './open-web-log.js';
 
 export function bootstrap() {
@@ -34,6 +35,10 @@ export function bootstrap() {
     );
   } else {
     console.log(`[storage] DATA_DIR=${path.resolve(env.DATA_DIR)} · db=${dbPath}`);
+  }
+  if (env.OLD_RUN_RECORDS) {
+    const remove = env.OLD_RUN_RECORDS === 'delete';
+    console.log(describeOldRunRecords(oldRunRecords(path.resolve(env.DATA_DIR), { remove }), remove));
   }
   const store = new CloudStore(dbPath);
   // Pro's runs-at-once limit, when the operator has set one.

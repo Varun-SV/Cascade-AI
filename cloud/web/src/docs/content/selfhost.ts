@@ -120,6 +120,7 @@ docker compose up
         ['`REMOTE_BROWSER_MAX_SESSIONS`', '`1`', 'Concurrent browser sessions across the whole deployment, 1 to 16. Each is billed by the provider. A bare CDP endpoint is one browser, so it is capped at 1.'],
         ['`REMOTE_BROWSER_VISION`', '`list`', 'What the model sees of a page: `off`, `list`, `image` or `marked`. The image modes cost tokens on each browsing step.'],
         ['`REMOTE_BROWSER_CDP_HOST_HEADER`', 'unset', 'Advanced. `localhost` only. For a Chromium behind a proxy that forwards the Host header unchanged.'],
+        ['`OLD_RUN_RECORDS`', 'not set', 'Runs once left an audit log, a work record, resume files and copies of attached pictures in the data folder. `count` logs how many are there as the server starts; `delete` removes them, for good. Take the setting out again afterwards.'],
         ['`HOSTED_BROWSER`', 'on', '`off`, `0`, `false` or `no` retires the hosted browser: `REMOTE_BROWSER_*` are ignored, the daily browser-session allowance goes with them, and every run\'s browser is the user\'s own through the relay. Turn `BROWSER_RELAY` on first, or runs have no browser at all. The server warns at start if you have neither.'],
       ),
       h2('Billing'),

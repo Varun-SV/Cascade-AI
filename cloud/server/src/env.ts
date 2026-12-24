@@ -172,6 +172,9 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => !['0', 'false', 'off', 'no'].includes((v ?? '').trim().toLowerCase())),
+  // What runs once left on disk (see old-run-records.ts): counted, or deleted, as the
+  // server starts. Unset, they are left alone.
+  OLD_RUN_RECORDS: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['count', 'delete']).optional()),
   LINUX_SANDBOX: z
     .string()
     .optional()
