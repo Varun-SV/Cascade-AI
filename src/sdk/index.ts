@@ -77,6 +77,8 @@ export async function runCascade(
  *
  * @param config - Partial config; missing fields use schema defaults.
  * @param workspacePath - Workspace root (default: `process.cwd()`).
+ * @param options.keepRecord - `false` for a host that serves other people: runs leave no audit log,
+ *   resume checkpoint or world state on its disk.
  *
  * @example
  * const cascade = createCascade({
@@ -89,10 +91,11 @@ export async function runCascade(
 export function createCascade(
   config: Partial<CascadeConfig>,
   workspacePath: string = process.cwd(),
+  options: { keepRecord?: boolean } = {},
 ): Cascade {
   const parsed = CascadeConfigSchema.parse(config);
   applyProxyConfig(parsed);
-  return new Cascade(parsed, workspacePath);
+  return new Cascade(parsed, workspacePath, undefined, options);
 }
 
 /**

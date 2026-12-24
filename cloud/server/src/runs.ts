@@ -1175,6 +1175,24 @@ export function buildRunPrompt(
 }
 
 /**
+ * An event of a run's own log as a line of the server's, or null for one that is not for it. The
+ * agents' lines name what they work on, which is what the person asked for; the engine's own
+ * diagnostics, which say how serious they are, don't.
+ */
+export function describeRunLog(e: unknown): string | null {
+  const ev = e as { level?: unknown; message?: unknown; tierId?: unknown } | null;
+  if (typeof ev?.level !== 'string' || ev.tierId !== undefined || typeof ev.message !== 'string') return null;
+  return `${ev.level}: ${ev.message}`;
+}
+
+/** A failure's reason and where it happened. Not the error as it is: some carry the work done so far. */
+export function describeRunFailure(err: unknown): string {
+  if (!(err instanceof Error)) return String(err).slice(0, 300);
+  const frames = (err.stack ?? '').split('\n').filter((l) => /^\s+at /.test(l)).slice(0, 12).join('\n');
+  return `${err.name}: ${err.message.slice(0, 300)}${frames ? `\n${frames}` : ''}`;
+}
+
+/**
  * How a file made in the browser sandbox reaches the user: the web lists every file there
  * under the reply, with a download button. A markdown link to one (`[stories](stories.pdf)`)
  * resolved against the site and opened its home page, so the run is told to name files.
@@ -2255,7 +2273,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // otherwise goes (see db.ts).
   const releaseState = useProjectStateDir(scratchDir, tenantStateDir(env, userId));
   holds.push(releaseState);
-  const cascade: Cascade = createCascade(config, scratchDir);
+  const cascade: Cascade = createCascade(config, scratchDir, { keepRecord: false });
 
   cascade.setMediaSink(buildMediaSink({ env, store, userId, conversationId: conversation.id, socket }));
 
@@ -2499,8 +2517,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const onProviderExhausted = (e: unknown) =>
     socket.emit('provider:exhausted', { conversationId: conversation.id, ...(e as object) });
   const onLog = (e: unknown) => {
-    const ev = e as { level?: string; message?: string };
-    console.warn(`[run ${conversation.id}] ${ev.level ?? 'info'}: ${ev.message ?? ''}`);
+    const line = describeRunLog(e);
+    if (line) console.warn(`[run ${conversation.id}] ${line}`);
   };
   // Extended context: forward the confirm request to the client and resolve the
   // SDK gate from the client's decision (context:decision). Also surface the
@@ -2811,7 +2829,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     const message = err instanceof Error ? err.message : String(err);
     // Log the full error (with stack) server-side — the client only gets the
     // message, but the stack is what pins a crash like the FK violation.
-    console.error(`[run ${conversation.id}] failed:`, err);
+    console.error(`[run ${conversation.id}] failed: ${describeRunFailure(err)}`);
     // A run that failed part-way leaves no reply, but its calls were billed —
     // and what its cheaper tiers saved is as real as on an answered run.
     // A call with no price and no usage reported still happened, and may

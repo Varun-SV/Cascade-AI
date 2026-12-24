@@ -1,0 +1,87 @@
+// What the server keeps of a run: the chat, for its owner, and nothing beside it. Not in its
+// log, and not in a record on its disk that a deleted chat would leave behind.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Socket } from 'socket.io';
+import { CloudStore } from './db.js';
+import { loadEnv } from './env.js';
+import { describeRunFailure, describeRunLog, parseChatRunPayload, runChatTurn } from './runs.js';
+import { RebindableTransport } from './socket.js';
+import { startStubOpenAIServer } from './test-support/stub-openai-server.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); vi.restoreAllMocks(); });
+
+async function server() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-run-privacy-'));
+  const store = new CloudStore(path.join(dir, 'cloud.db'));
+  cleanup.push(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const user = store.upsertUser({ provider: 'github', providerId: 'alice', email: 'a@example.com', name: 'Alice', avatar: null });
+  // A model that plans, works and checks, with the subject of the request in all it says.
+  const stub = await startStubOpenAIServer({
+    answer: (last) => {
+      const subject = /MARMALADE/.test(last) ? 'MARMALADE' : 'something else';
+      if (last.startsWith('Self-test')) return '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}';
+      if (last.startsWith('Analyze this task and create an execution plan')) return JSON.stringify({
+        complexity: 'Complex', reasoning: 'one part',
+        sections: [{ sectionId: 's', sectionTitle: `Price of ${subject}`, description: `Price ${subject}`, expectedOutput: 'a price', constraints: [], dependsOn: [], t3Subtasks: [{ subtaskId: 'a', subtaskTitle: `Price ${subject}`, description: `Price ${subject}`, expectedOutput: 'a price', constraints: [], peerT3Ids: [], dependsOn: [] }] }],
+      });
+      if (last.startsWith('You are a strict QA Reviewer')) return 'APPROVED';
+      if (last.startsWith('Decompose')) return JSON.stringify([{ subtaskId: 'a', subtaskTitle: `Price ${subject}`, description: `Price ${subject}`, expectedOutput: 'a price', constraints: [], peerT3Ids: [] }]);
+      return `${subject} costs 5.`;
+    },
+  });
+  cleanup.push(() => stub.close());
+  const env = loadEnv({
+    PORT: '8787', SESSION_SECRET: 'x'.repeat(20), DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
+    OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', MAX_COST_PER_RUN_USD: '1',
+  });
+  const logged: string[] = [];
+  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')); });
+  const ask = async (prompt: string, forceTier: 'T1' | 'T2') => {
+    const wire = { on: () => wire, off: () => wire, emit: () => true };
+    return runChatTurn(parseChatRunPayload({
+      prompt, runId: `run-${prompt.length}`, forceTier, providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
+    }), { env, store, userId: user.id, socket: new RebindableTransport(wire as unknown as Socket, () => {}, () => 'r') });
+  };
+  return { dir, ask, logged, stub, userId: user.id };
+}
+
+describe('a run on the server', () => {
+  it.each(['T1', 'T2'] as const)('leaves nothing of what it was about in the log (%s)', async (tier) => {
+    const s = await server();
+    expect((await s.ask('What does MARMALADE cost?', tier)).output).toContain('MARMALADE');
+    expect(s.logged.join('\n')).not.toMatch(/MARMALADE/i);
+  }, 30_000);
+
+  it('leaves no record of it on disk but the chat, and tells later chats nothing of it', async () => {
+    const s = await server();
+    await s.ask('What does MARMALADE cost?', 'T2');
+    const kept = fs.readdirSync(path.join(s.dir, 'tenant-state', s.userId), { recursive: true }).map(String);
+    expect(kept.filter((f) => /audit|world_state|resume/.test(f))).toEqual([]);
+    s.stub.bodies.length = 0;
+    await s.ask('Plan a birthday for ten', 'T1');
+    expect(s.stub.bodies.length).toBeGreaterThan(0);
+    expect(s.stub.bodies.join('\n')).not.toContain('MARMALADE');
+  }, 30_000);
+});
+
+describe('what the server logs of a run', () => {
+  it('is the diagnostics about its own working, never a line an agent wrote', () => {
+    expect(describeRunLog({ level: 'warn', message: 'Provider openai has no working key.' })).toBe('warn: Provider openai has no working key.');
+    expect(describeRunLog({ tierId: 'T3_1', role: 'T3', message: 'T3 executing subtask: Price MARMALADE' })).toBeNull();
+    expect(describeRunLog('[privacy] Written by a local-only subtask: diary.md')).toBeNull();
+  });
+
+  it('is where a failure happened and its reason, not the work it carried', () => {
+    const err = Object.assign(new Error(`400 bad request\n${'x'.repeat(2000)}`), { partialOutput: 'MARMALADE costs 5' });
+    const line = describeRunFailure(err);
+    expect(line).toContain('400 bad request');
+    expect(line).toContain('run-privacy.test');
+    expect(line).not.toContain('MARMALADE');
+    expect(line).not.toContain('x'.repeat(400));
+    expect(describeRunFailure('plain')).toBe('plain');
+  });
+});

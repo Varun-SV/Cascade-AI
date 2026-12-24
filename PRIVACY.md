@@ -31,6 +31,10 @@ To stop: `cascade chatgpt signout` (or **Sign out** in the desktop app) revokes 
 
 If you use Cascade Cloud, its server keeps your account (email and sign-in), your chats and runs, and the provider keys you save there for your apps and scheduled tasks (encrypted). Cascade Cloud never uses a ChatGPT sign-in: the ChatGPT plan works only in the CLI and the desktop app.
 
+- **What the people who run the server can read:** your chats (messages, answers, and the steps and thinking shown under them), memories and saved files, because they are stored so that you find them again. They are not end-to-end encrypted. Deleting a chat removes it from the server.
+- **What they can't:** the settings you sync, which are encrypted on your device with a passphrase only you have.
+- **A run in your browser's Linux VM or Python sandbox** keeps its files in your tab. Its commands and their output pass through the server to the model provider you chose, and are neither stored nor logged there; what you see of them in an answer or its steps is part of the chat.
+- **The server's log** says how the engine is doing, never what you asked, searched for or got.
 - **A chat you share by link** can be read by anyone who has the link, until you stop sharing it. The page does not say whose it is.
 - **Notifications**, if you turn them on in a browser, go through that browser's own service (Google, Mozilla, Microsoft or Apple). They are encrypted for your browser and carry a chat's title and a short line, not the answer.
 
@@ -38,4 +42,4 @@ If you use Cascade Cloud, its server keeps your account (email and sign-in), you
 
 Questions, or a request about your data: open an issue at https://github.com/Varun-SV/Cascade-AI/issues, or write to varunsv@therevprogamers.com. Security problems: see [SECURITY.md](SECURITY.md).
 
-*Last updated: 22 December 2026.*
+*Last updated: 24 December 2026.*

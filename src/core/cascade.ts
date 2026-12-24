@@ -202,7 +202,12 @@ export class Cascade extends EventEmitter {
   private guidanceQueue!: GuidanceQueue;
   private workspacePath: string;
 
-  constructor(config: CascadeConfig, workspacePath: string, store?: MemoryStore) {
+  /**
+   * @param options.keepRecord `false` for a host that serves other people: no audit log, no
+   *   resume checkpoints, and what a run notes for its own planner is gone with it. Those records
+   *   are for whoever owns the machine, and hold what each run was asked and what it answered.
+   */
+  constructor(config: CascadeConfig, workspacePath: string, store?: MemoryStore, options: { keepRecord?: boolean } = {}) {
     super();
     // Validate config eagerly so users get a clear error at startup, not at run time
     this.config = validateConfig(config) as CascadeConfig;
@@ -252,7 +257,8 @@ export class Cascade extends EventEmitter {
     // Durable resume checkpoints live beside the other per-project state. Same
     // reasoning as dead-models above: this is a property of THIS workspace's
     // run history, not of the machine.
-    try {
+    const keepRecord = options.keepRecord !== false;
+    if (keepRecord) try {
       this.resumeStore = new ResumeStore({
         dir: statePath(workspacePath, STATE.resume),
       });
@@ -268,11 +274,11 @@ export class Cascade extends EventEmitter {
       : noopTelemetry;
     
     // Phase 4: Project World State
-    this.worldStateDB = new WorldStateDB(this.workspacePath, this.config.workspace?.debugWorldState ?? false);
+    this.worldStateDB = new WorldStateDB(this.workspacePath, this.config.workspace?.debugWorldState ?? false, { inMemory: !keepRecord });
     this.router.setWorldStateDB(this.worldStateDB);
 
     // Phase 3: Privacy & Governance - AuditLogger
-    this.encryptedAuditLogger = new EncryptedAuditLogger(this.workspacePath, this.config.workspace?.debugWorldState ?? false);
+    if (keepRecord) this.encryptedAuditLogger = new EncryptedAuditLogger(this.workspacePath, this.config.workspace?.debugWorldState ?? false);
 
     // Per-path privacy tiers: subtasks touching local-only paths are forced
     // onto private models and their raw output is withheld from upper tiers.

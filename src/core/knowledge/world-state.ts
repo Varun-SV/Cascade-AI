@@ -81,16 +81,17 @@ export class WorldStateDB {
   private dbPath: string;
   private encryptionKey!: Buffer;
   
-  constructor(readonly workspacePath: string, private debugMode = false) {
+  constructor(readonly workspacePath: string, private debugMode = false, options: { inMemory?: boolean } = {}) {
+    const inMemory = options.inMemory === true;
     // In the project's state folder, outside the project (config/project-state.ts).
     const cascadeDir = projectStateDir(workspacePath);
-    if (!fs.existsSync(cascadeDir)) {
+    if (!inMemory && !fs.existsSync(cascadeDir)) {
       fs.mkdirSync(cascadeDir, { recursive: true, mode: 0o700 });
     }
     this.keyPath = path.join(cascadeDir, 'world_state.key');
-    this.dbPath = path.join(cascadeDir, 'world_state.db');
+    this.dbPath = inMemory ? ':memory:' : path.join(cascadeDir, 'world_state.db');
     
-    this.initEncryptionKey();
+    if (inMemory) this.encryptionKey = crypto.randomBytes(32); else this.initEncryptionKey();
     
     this.db = openSqlite(this.dbPath);
     this.db.pragma('journal_mode = WAL');
