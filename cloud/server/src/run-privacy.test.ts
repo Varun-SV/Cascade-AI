@@ -40,13 +40,13 @@ async function server() {
   });
   const logged: string[] = [];
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')); });
-  const ask = async (prompt: string, forceTier: 'T1' | 'T2') => {
+  const ask = async (prompt: string, forceTier: 'T1' | 'T2', more: Record<string, unknown> = {}) => {
     const wire = { on: () => wire, off: () => wire, emit: () => true };
     return runChatTurn(parseChatRunPayload({
-      prompt, runId: `run-${prompt.length}`, forceTier, providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
+      prompt, runId: `run-${prompt.length}`, forceTier, ...more, providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
     }), { env, store, userId: user.id, socket: new RebindableTransport(wire as unknown as Socket, () => {}, () => 'r') });
   };
-  return { dir, ask, logged, stub, userId: user.id };
+  return { dir, ask, logged, stub, store, userId: user.id };
 }
 
 describe('a run on the server', () => {
@@ -56,11 +56,24 @@ describe('a run on the server', () => {
     expect(s.logged.join('\n')).not.toMatch(/MARMALADE/i);
   }, 30_000);
 
+  it('leaves no copy of a picture given to it but the chat\'s own, which goes with the chat', async () => {
+    const s = await server();
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const own = path.join(s.dir, 'uploaded.png');
+    fs.writeFileSync(own, png);
+    const { id } = s.store.addAttachment({ userId: s.userId, messageId: null, kind: 'image', mime: 'image/png', path: own });
+    await s.ask('What is in this?', 'T2', { attachmentIds: [id] });
+    expect(s.stub.bodies.join('\n')).toContain('.cascade/inputs/'); // it was there for the run to look at
+    const files = fs.readdirSync(s.dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name));
+    expect(files.filter((f) => fs.readFileSync(f).includes(png))).toEqual([own]);
+  }, 30_000);
+
   it('leaves no record of it on disk but the chat, and tells later chats nothing of it', async () => {
     const s = await server();
     await s.ask('What does MARMALADE cost?', 'T2');
     const kept = fs.readdirSync(path.join(s.dir, 'tenant-state', s.userId), { recursive: true }).map(String);
-    expect(kept.filter((f) => /audit|world_state|resume/.test(f))).toEqual([]);
+    // Which models no longer answer, which says nothing of the run, is all it may leave.
+    expect(kept.filter((f) => !/^dead-models/.test(f))).toEqual([]);
     s.stub.bodies.length = 0;
     await s.ask('Plan a birthday for ten', 'T1');
     expect(s.stub.bodies.length).toBeGreaterThan(0);

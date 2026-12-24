@@ -492,7 +492,7 @@ export class WorldStateDB {
   }
 
   private dumpDebugIfNeeded(): void {
-    if (!this.debugMode) return;
+    if (!this.debugMode || this.dbPath === ':memory:') return;
     
     try {
       const dumpPath = path.join(os.tmpdir(), 'cascade_world_state_debug.json');

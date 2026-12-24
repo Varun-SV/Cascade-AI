@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Security
-- **A hosted server keeps no record of a run but the chat.** Its log named the subtasks a run worked on, which says what was asked, and a record of every step, with what it produced, was kept on its disk for each user: encrypted, but with the key beside it, and still there after the chat was deleted. The titles of past work also reached the planner of later, unrelated chats. The server's log now holds only the engine's own diagnostics, and its runs leave no audit log, work record or resume file. The CLI and the desktop app keep theirs, on your computer. For hosts: `createCascade(config, folder, { keepRecord: false })`.
+- **A hosted server keeps no record of a run but the chat.** Its log named the subtasks a run worked on, which says what was asked, and a record of every step, with what it produced, was kept on its disk for each user: encrypted, but with the key beside it, and still there after the chat was deleted. The titles of past work also reached the planner of later, unrelated chats, and the run's copy of each picture attached to a message was never removed. The server's log now holds only the engine's own diagnostics, and its runs leave no audit log, work record, resume file or copy of a picture. The CLI and the desktop app keep theirs, on your computer. For hosts: `createCascade(config, folder, { keepRecord: false })`.
 
 ## 1.4.0 - 2026-12-23
 
