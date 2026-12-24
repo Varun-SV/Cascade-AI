@@ -23,7 +23,17 @@ npm install -g cascade-ai
 cascade "Refactor the auth module to use JWT, add tests, and open a PR"
 ```
 
+**A computer for any model, with nothing to install.** In the web app a run can work in a real Linux machine **inside your browser tab**: bash, Python 3, files. There is no VM to install, none rented on someone's cloud, and no Docker. It works with any model you bring, including ones with no tool support of their own. [How it works, and what stays private](#a-computer-for-any-model-in-your-browser-tab)
+
 **Links:** [cascadeai.in](https://cascadeai.in) (web app) · [Docs](https://cascadeai.in/docs) · [Download the desktop app](https://cascadeai.in/download) · [npm](https://www.npmjs.com/package/cascade-ai) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+### What's new in 1.4
+
+- **Runs put their own work right.** When an answer doesn't pass its check, the instructions are rewritten and the same worker goes on with a stronger model. You are asked only for what nobody else has.
+- **On the web:** scheduled tasks that run with your computer off, chats shared by link, projects with their own instructions, and notifications when a run is done.
+- **Speak and listen.** Dictation on your own device (web, desktop and terminal), and answers read aloud (web and desktop).
+- **Hooks:** your own commands around tools and tasks, in the CLI, the desktop app and the SDK.
+- **A cloned project can't act for you.** What its old `.cascade/` folder brings can't start programs, skip questions or choose where your keys go without your yes.
 
 ### What's new in 1.0
 
@@ -69,6 +79,7 @@ cascade "Refactor the auth module to use JWT, add tests, and open a PR"
   - [Spend tracking and budgets](#spend-tracking-and-budgets)
   - [Conversation branches](#conversation-branches)
   - [The live model leaderboard](#the-live-model-leaderboard)
+  - [A computer for any model, in your browser tab](#a-computer-for-any-model-in-your-browser-tab)
   - [Workspaces](#workspaces-a-cloud-run-in-your-own-folder)
   - [Browser relay](#browser-relay-your-own-chrome)
   - [Checkpoints, `/undo` and `/checkpoints`](#checkpoints-undo-and-checkpoints)
@@ -406,6 +417,28 @@ In the REPL, `/branch` forks the local session.
 ### The live model leaderboard
 
 How each model has actually done on each kind of task across Cascade's runs is public on the landing page ([cascadeai.in](https://cascadeai.in)) and at `GET /api/leaderboard` on a server. It is built from counts in the shared learning pool only, never what a run said or whose it was. The same pool drives Auto routing.
+
+### A computer for any model, in your browser tab
+
+Agents that can run commands usually need a machine: one you install, or one on somebody's cloud. Cascade's web app starts one in your browser tab instead. Pick it under **Environment** next to the message box:
+
+- **Linux VM:** a small Alpine Linux in a virtual machine (v86, in WebAssembly), with real bash, the usual command-line tools and Python 3.
+- **Python sandbox:** Python 3 with numpy, pandas, matplotlib and more, and a small shell. Lighter, and it works on most devices.
+
+Any model you bring can use it: one from a provider, or one behind any OpenAI-compatible address. A model that has no tool support of its own gets the tools described in text, and Cascade runs what it writes. The files it makes appear under the answer for you to download.
+
+**What stays private, exactly**
+
+| | Where it is | Can whoever runs the server read it? |
+|---|---|---|
+| The machine and its files | In your tab only. Gone when you close it | Only what a command prints or the model reads, as it passes |
+| Commands and their output | The model's loop runs on the server, so they pass through it and go to the model provider you chose | Not kept and not logged. They could be seen in passing by a server changed to do so |
+| Your messages, the answers, and the steps and thinking shown under them | Saved in your account, so that your chats are there next time | **Yes,** until you delete the chat |
+| Your computer's files | Out of the machine's reach. It has no network either | No |
+
+So the machine is yours and nothing about it is stored, but a hosted chat is not hidden from its host. If that matters, run Cascade where there is no such host: the [desktop app or CLI](#install-and-quick-start) sends your prompts straight to your provider, [self-hosting](#self-hosting) makes the server yours, and with a [local model](#local-models-ollama-and-openai-compatible-endpoints) on either nothing has to leave your computer.
+
+Its limits: no internet inside, so nothing more can be installed; one slow 32-bit processor's worth of speed; about 600 MB of memory for the Linux VM, 24 MB downloaded and half a minute the first time. For real projects use a [workspace](#workspaces-a-cloud-run-in-your-own-folder), a folder on your own computer.
 
 ### Workspaces: a Cloud run in your own folder
 
@@ -803,10 +836,11 @@ docker compose up                    # → http://localhost:8787
 ## Privacy and security
 
 - **Your keys are yours.** Bring-your-own-key only. Synced settings are end-to-end encrypted; the server holds ciphertext it cannot read. On the CLI and desktop, provider keys are written as **plain JSON** to `~/.cascade-ai/credentials.json` (mode `0600`). An encrypted keystore exists in the code but runs don't use it yet.
+- **On a hosted server** (cascadeai.in, or one you run for others): your chats, memories and saved files are kept in your account, and whoever runs the server can read them. A run leaves nothing else: its log says how the engine is doing, never what you asked, searched for or got, and there is no audit log or work record beside the chat. [What stays private, exactly](#a-computer-for-any-model-in-your-browser-tab).
 - **Your files stay yours.** Cascade's own state lives outside your project. `.cascadeignore` protects files from every file and search tool, the code index and symlinked paths. `privacy.paths` keeps sensitive folders on private models.
 - **Workspaces and browser relay** work on your device, after you say yes there: nothing runs without it, the folder's path never leaves your computer, and Stop ends access immediately.
 - **Containment.** Process jail for `shell`, `run_code` and `git`; SSRF-guarded fetching (checked again at connect time); secret and PII redaction before a worker's output travels up the hierarchy; sandboxed agent-written tools; permission escalation T3 → T2 → T1 → you; a budget kill-switch.
-- **Audit log.** Every tool call, file change and agent decision, encrypted and SHA-256 hash-chained; `/audit` checks the chain. It catches an edited or removed entry in the middle, but not a removed tail or a chain recomputed by someone with write access.
+- **Audit log** (CLI and desktop). Every tool call, file change and agent decision, encrypted and SHA-256 hash-chained; `/audit` checks the chain. It catches an edited or removed entry in the middle, but not a removed tail or a chain recomputed by someone with write access.
 - **Telemetry is off by default** (`cascade telemetry`).
 - **Reporting a vulnerability:** see [SECURITY.md](SECURITY.md).
 

@@ -31,6 +31,8 @@ export interface StubOpenAIOptions {
    * nothing about why its answer never came.
    */
   failCompletion?: boolean;
+  /** What to answer, from the request's last message. Default: one fixed greeting. */
+  answer?: (lastMessage: string) => string;
 }
 
 export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<StubOpenAIServer> {
@@ -87,8 +89,14 @@ export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<
         // The client may already be gone (an aborted run destroys the socket);
         // writing to a closed response would throw out of a timer callback.
         if (res.writableEnded || res.destroyed) return;
-        res.write(chunk({ role: 'assistant', content: 'Hello ' }));
-        res.write(chunk({ content: 'from the stub model.' }));
+        if (options.answer) {
+          const { messages } = JSON.parse(bodies.at(-1) ?? '{}') as { messages?: Array<{ content?: unknown }> };
+          const last = messages?.at(-1)?.content;
+          res.write(chunk({ role: 'assistant', content: options.answer(typeof last === 'string' ? last : JSON.stringify(last ?? '')) }));
+        } else {
+          res.write(chunk({ role: 'assistant', content: 'Hello ' }));
+          res.write(chunk({ content: 'from the stub model.' }));
+        }
         res.write(chunk({}, 'stop'));
         res.write(`data: ${JSON.stringify({
           id, object: 'chat.completion.chunk', created, model: 'stub-model',
@@ -100,6 +108,9 @@ export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<
       if (delayMs > 0) {
         const timer = setTimeout(finish, delayMs);
         res.on('close', () => clearTimeout(timer));
+      } else if (options.answer) {
+        // It answers what it was asked, so only once that is all here.
+        req.on('end', finish);
       } else {
         finish();
       }

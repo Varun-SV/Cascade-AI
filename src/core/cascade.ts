@@ -57,7 +57,7 @@ const CLARIFICATION_TIMEOUT_MS = 2 * 60_000;
 import { buildMediaTools, type AssetSink, type MediaMirror } from '../tools/generate-media.js';
 import { buildReportImageTools, type ImageSink } from '../tools/report-images.js';
 import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.js';
-import { attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
+import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
 import { craftNotes, looksLikeBuildRequest } from './tiers/domain-checklists.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
@@ -199,10 +199,17 @@ export class Cascade extends EventEmitter {
   private toolCreator?: ToolCreator;
   private worldStateDB?: WorldStateDB;
   private encryptedAuditLogger?: EncryptedAuditLogger;
+  private readonly keepRecord: boolean;
   private guidanceQueue!: GuidanceQueue;
   private workspacePath: string;
 
-  constructor(config: CascadeConfig, workspacePath: string, store?: MemoryStore) {
+  /**
+   * @param options.keepRecord `false` for a host that serves other people: no audit log, no
+   *   resume checkpoints, and what a run notes for its own planner, and its copy of the pictures it
+   *   was given, are gone with it. Those records
+   *   are for whoever owns the machine, and hold what each run was asked and what it answered.
+   */
+  constructor(config: CascadeConfig, workspacePath: string, store?: MemoryStore, options: { keepRecord?: boolean } = {}) {
     super();
     // Validate config eagerly so users get a clear error at startup, not at run time
     this.config = validateConfig(config) as CascadeConfig;
@@ -252,7 +259,9 @@ export class Cascade extends EventEmitter {
     // Durable resume checkpoints live beside the other per-project state. Same
     // reasoning as dead-models above: this is a property of THIS workspace's
     // run history, not of the machine.
-    try {
+    const keepRecord = options.keepRecord !== false;
+    this.keepRecord = keepRecord;
+    if (keepRecord) try {
       this.resumeStore = new ResumeStore({
         dir: statePath(workspacePath, STATE.resume),
       });
@@ -268,11 +277,11 @@ export class Cascade extends EventEmitter {
       : noopTelemetry;
     
     // Phase 4: Project World State
-    this.worldStateDB = new WorldStateDB(this.workspacePath, this.config.workspace?.debugWorldState ?? false);
+    this.worldStateDB = new WorldStateDB(this.workspacePath, this.config.workspace?.debugWorldState ?? false, { inMemory: !keepRecord });
     this.router.setWorldStateDB(this.worldStateDB);
 
     // Phase 3: Privacy & Governance - AuditLogger
-    this.encryptedAuditLogger = new EncryptedAuditLogger(this.workspacePath, this.config.workspace?.debugWorldState ?? false);
+    if (keepRecord) this.encryptedAuditLogger = new EncryptedAuditLogger(this.workspacePath, this.config.workspace?.debugWorldState ?? false);
 
     // Per-path privacy tiers: subtasks touching local-only paths are forced
     // onto private models and their raw output is withheld from upper tiers.
@@ -2928,6 +2937,11 @@ ${prompt}`
       // across runs — even on error paths. cancelAllPending is safe to call
       // when there are no pending requests.
       try { escalator.cancelAllPending(); } catch { /* non-critical */ }
+
+      // The run's own copy of the pictures it was given: the host has them, with the chat.
+      if (!this.keepRecord) {
+        try { fs.rmSync(path.join(this.workspacePath, attachedDirFor(taskId)), { recursive: true, force: true }); } catch { /* non-critical */ }
+      }
 
       // The resumed run has now either checkpointed its own progress or finished,
       // so the claim it was resuming from is safe to discard.

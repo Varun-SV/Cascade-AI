@@ -83,7 +83,7 @@ function trimTrailingPunctuation(text: string): string {
 }
 
 /** This run's folder for its images: its id, kept to safe characters. */
-function dirFor(taskId: string): string {
+export function attachedDirFor(taskId: string): string {
   const id = taskId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'run';
   return `${ATTACHED_DIR}/${id}`;
 }
@@ -114,7 +114,7 @@ export async function keepAttachedImages(
   const kept: AttachedImage[] = [];
   const fetched: ImageAttachment[] = [];
   const failed: string[] = [];
-  const dir = dirFor(opts.taskId);
+  const dir = attachedDirFor(opts.taskId);
   let n = 0;
 
   const keep = async (bytes: Buffer, mime: string, url?: string): Promise<void> => {

@@ -358,3 +358,17 @@ describe('WorldStateDB — where a fact came from', () => {
     expect(await plan(undefined)).toContain('summarized secret/runbook.md');
   });
 });
+
+describe('a world state kept in memory', () => {
+  it('writes nothing, the debug dump included', async () => {
+    const dump = path.join(os.tmpdir(), 'cascade_world_state_debug.json');
+    await fs.rm(dump, { force: true });
+    const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-ws-memory-'));
+    const db = new WorldStateDB(ws, true, { inMemory: true });
+    try {
+      db.addEntry('w', 'Completed: something private');
+      await expect(fs.access(dump)).rejects.toThrow();
+      expect(await fs.readdir(ws)).toEqual([]);
+    } finally { db.close(); await fs.rm(ws, { recursive: true, force: true }); }
+  });
+});
