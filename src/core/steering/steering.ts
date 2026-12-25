@@ -63,7 +63,7 @@ export interface Steerable {
 interface Entry extends SteerUpdate {
   /** The parts it went to that have not said it is in. */
   waitingOn: Set<string>;
-  /** The run's tests hold the work to it: it stays, though nobody may have started on it yet. */
+  /** Something was made from it already, such as the run's tests: it stays, though nobody may have started on it yet. */
   held?: boolean;
 }
 
@@ -175,19 +175,22 @@ export class Steering {
     }
   }
 
-  /**
-   * Write the run's tests with these. They then hold the work to them, so from here on none can be
-   * taken back, unless no tests come of it. Whose part each is, is still to be said: see `planned`.
-   */
-  async testWith<T>(ids: readonly string[], write: () => Promise<T | null>): Promise<T | null> {
+  /** Something was made from these that none of them can be taken out of again: they stay. Undone by what this returns. */
+  hold(ids: readonly string[]): () => void {
     const fresh = this.entries.filter((e) => ids.includes(e.id) && !e.held);
-    const hold = (held: boolean) => { for (const entry of fresh) { entry.held = held; this.say(shown(entry)); } };
-    hold(true);
+    const set = (held: boolean) => { for (const entry of fresh) { entry.held = held; this.say(shown(entry)); } };
+    set(true);
+    return () => set(false);
+  }
+
+  /** Write the run's tests with these, unless none come of it. Whose part each is, is still to be said: see `planned`. */
+  async testWith<T>(ids: readonly string[], write: () => Promise<T | null>): Promise<T | null> {
+    const letGo = this.hold(ids);
     let tests: T | null = null;
     try {
       return tests = await write();
     } finally {
-      if (!tests) hold(false);
+      if (!tests) letGo();
     }
   }
 

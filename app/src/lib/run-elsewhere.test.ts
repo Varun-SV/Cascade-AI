@@ -2,9 +2,9 @@
 // while the window's line to its server was down.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io-client';
-import { nextToGo } from '@cascade/steering';
 import { answerGrew, loadTranscript, runEnded, runShown, runStarted, saidChanged, store, type ChatMessage } from '../store/index.js';
 import { leaveSession, openSession, runOver, runWasOver } from '../utils/sessionLoad.js';
+import { goesNow } from './goes-now.js';
 
 const app = () => store.getState().app;
 const question: ChatMessage = { id: 'q', role: 'user', content: 'Write a novel', timestamp: 1 };
@@ -12,7 +12,7 @@ let saved: Record<string, Array<{ role: string; content: string }>> = {};
 let sent: string[] = [];
 const socket = { emit: (event: string, d: { sessionId: string }) => { sent.push(`${event} ${d.sessionId}`); } } as unknown as Socket;
 const say = (id: string, text: string) => store.dispatch(saidChanged({ type: 'say', said: { id, text, sessionId: 'novel', status: 'next' } }));
-const goes = () => nextToGo(app().said, app().activeSessionId, app().runActive)?.id;
+const goes = () => goesNow(app())?.id;
 
 beforeEach(() => {
   store.dispatch(runEnded());
@@ -42,6 +42,18 @@ describe('a run going on in a session that is not on screen', () => {
     store.dispatch(runStarted({ sessionId: 'other' }));
     leaveSession(socket, 'other'); // New chat, during it
     expect(sent).toEqual([]);
+  });
+});
+
+describe('what waits in a session that is not on screen', () => {
+  it('goes when that one is opened, once its own messages are there, and never into the one shown before', async () => {
+    store.dispatch(loadTranscript({ sessionId: 'other', messages: [] }));
+    store.dispatch(saidChanged({ type: 'say', said: { id: 'm1', text: 'Then a sequel', sessionId: 'novel', status: 'next', waiting: 'goes' } }));
+    expect(goes()).toBeUndefined();
+    const opening = openSession(socket, 'novel');
+    expect([app().activeSessionId, app().sessionId, goes()]).toEqual(['novel', 'other', undefined]);
+    await opening;
+    expect([app().sessionId, goesNow(app())]).toEqual(['novel', expect.objectContaining({ id: 'm1', sessionId: 'novel' })]);
   });
 });
 

@@ -52,7 +52,7 @@ export function useAsk(socket: Socket | null) {
   /** One that waited goes now, as a run of its own. */
   const sendWaiting = (id: string): void => {
     const one = said.find((s) => s.id === id);
-    if (!one || runActive) return;
+    if (!one || runActive || one.sessionId !== sessionId) return; // a session still being opened: not in the one shown before
     dispatch(saidChanged({ type: 'gone', id }));
     ask(one.text, { waited: id });
   };

@@ -681,6 +681,9 @@ export class T2Manager extends BaseTier {
       changes = left;
     }
     const { tell, add } = means;
+    // Worked out together, they are in each other's words: none can be taken out again. One by
+    // itself can, until its worker reads it: its note goes with it, and so does work added for it.
+    if (changes.length > 1 && (add.length || [...tell.values()].some(Boolean))) this.router.getSteering?.()?.hold(changes.map((c) => c.id));
     for (const [id, means] of tell) {
       const notes = changes.map((c) => ({ ...c }));
       if (means) notes.at(-1)!.means = means;

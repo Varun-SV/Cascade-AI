@@ -930,6 +930,31 @@ describe('a change the user has let go of, before the piece it was for began', (
     expect(result.t2Results[0]!.t3Results).toHaveLength(2);
   });
 
+  it('can no longer be taken out of work that was made from it and another one together', async () => {
+    const meaning = gate<string>();
+    const slow = gate<string>();
+    const r = await start('T1', {
+      plan: () => plan([section('api', 'Backend', [piece('store'), piece('routes')])]), work: (a) => (a.all.includes('Do routes') && !a.all.includes('Measure it') ? slow.passed : 'done'),
+      adjust: (a) => (a.nth === 1 ? meaning.passed : '{"pieces":[],"add":[{"title":"Load test","description":"Measure it under load, in Rust","expectedOutput":"numbers","dependsOn":["routes"]}]}'),
+    });
+    await r.when('work', about('Do routes'));
+    r.cascade.steer('Add a health check');
+    await r.when('adjust');
+    const { id } = r.cascade.steer(RUST);
+    const { id: load } = r.cascade.steer('Also tell me how much load it takes');
+    await r.when('sort', (a) => a.nth === 3);
+    await new Promise((s) => setTimeout(s, 20));
+    expect(r.states(id).at(-1)).toBe('passed'); // until its manager has made something of it
+    meaning.open('{"pieces":[{"id":"store"}]}');
+    await r.when('adjust', (a) => a.nth === 2);
+    await new Promise((s) => setTimeout(s, 20));
+    expect([r.states(id).at(-1), r.cascade.unsteer(id), r.cascade.unsteer(load)]).toEqual(['working', false, false]);
+    slow.open('routes done');
+    const result = await r.run;
+    expect(r.of('work', about('Measure it'))).not.toEqual([]);
+    expect(result.steered!.map((u) => u.status)).toEqual(['done', 'done', 'done']);
+  });
+
   it('is left out of what the changes beside it mean, which is worked out again', async () => {
     const meaning = [gate<string>(), gate<string>()];
     const slow = gate<string>();

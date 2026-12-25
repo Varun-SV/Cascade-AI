@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { answerArrived, chatLeft } from '@cascade/speech';
 import { splitThinking } from './components/ChatPanel.js';
-import { nextToGo, type Said, type SaidHere } from '@cascade/steering';
+import type { Said, SaidHere } from '@cascade/steering';
 import { useAsk } from './lib/useAsk.js';
 import { tellIfAway } from './lib/away.js';
 // The embedded backend's Socket.IO server encodes packets with the msgpack
@@ -42,6 +42,7 @@ import { ChangesModal } from './components/ChangesModal.js';
 import { ContinueModal } from './components/ContinueModal.js';
 import { useThemeSync } from './theme/useTheme.js';
 import { runOver, runWasOver, type RunEnd } from './utils/sessionLoad.js';
+import { goesNow } from './lib/goes-now.js';
 import { cloudBridge, cloudMirror, migrateSyncOptOut, mirrorAndConfirm, storedSyncOptOut, type AccountedRun } from './lib/cloud-mirror.js';
 
 /** A message on a cloud conversation's active path (with branching data). */
@@ -574,8 +575,8 @@ export function App() {
 
   // What the user said to go next goes by itself once its run is over, whichever view is open.
   const { sendWaiting } = useAsk(socketRef.current);
-  const goesNow = useAppSelector((s) => nextToGo(s.app.said, s.app.activeSessionId ?? s.app.sessionId, s.app.runActive)?.id);
-  useEffect(() => { if (goesNow && socketRef.current) sendWaiting(goesNow); }, [goesNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const next = useAppSelector((s) => goesNow(s.app)?.id);
+  useEffect(() => { if (next && socketRef.current) sendWaiting(next); }, [next]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Age out transient peer-communication edges (~2.5s lifetime).
   useEffect(() => {
