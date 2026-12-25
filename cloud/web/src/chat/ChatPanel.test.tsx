@@ -63,7 +63,7 @@ function renderPanel(over: Partial<React.ComponentProps<typeof ChatPanel>>) {
 
 describe('ChatPanel — what the user said while a run was going on', () => {
   const user = { id: 'u1', role: 'user' as const, content: 'Build it in Go' };
-  const order = () => ['Build it in Go', 'Use Rust', 'Here it is'].map((t) => screen.getByText(t)).every((el, i, all) => i === 0 || !!(all[i - 1]!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+  const order = () => ['Build it in Go', 'Use Rust', 'Here it is'].map((t) => screen.getByText((_, el) => el!.textContent === t && [...el!.children].every((c) => c.textContent !== t))).every((el, i, all) => i === 0 || !!(all[i - 1]!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
 
   it('stands between the request and the answer, while it is written and after', () => {
     const update = renderPanel({ messages: [user], said: [{ id: 's', text: 'Use Rust', status: 'working', to: ['Backend'] }] });

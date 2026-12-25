@@ -108,11 +108,14 @@ const steering = path.resolve(
   '../../src/core/steering/standing.ts',
 );
 
+// Staying at the end of an answer while it is written, shared with the desktop app.
+const follow = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/core/markdown/browser/follow.ts');
+
 export default defineConfig({
   plugins: [react(), linuxVm()],
   worker: { format: 'es' },
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/steering': steering },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/follow': follow, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/steering': steering },
   },
   server: {
     port: 5173,
