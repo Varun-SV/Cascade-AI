@@ -2083,6 +2083,22 @@ export class Cascade extends EventEmitter {
   }
 
   /**
+   * One short piece of writing: "Write a polite email to my landlord about a broken heater",
+   * "Write a regex that matches…". One agent's work whichever model is asked, so none is.
+   * Narrow on purpose: a writing verb and the kind of thing written, in one short request that
+   * names nothing bigger (research, an app, several documents) and nothing of this project.
+   */
+  private looksLikeShortWriting(prompt: string): boolean {
+    const p = prompt.trim();
+    if (p.length > 300 || /\n/.test(p)) return false;
+    const WRITING = /^(?:(?:please|can you|could you|would you|help me(?: to)?|i need you to|i want you to)\s+)*(?:write|draft|compose|rewrite|rephrase|reword|proofread|shorten)\s+(?:me\s+|us\s+)?(?:an?|this|the following|my|one)\s+(?:[\w'’-]+,?\s+){0,4}?(?:e-?mail|message|text|sms|reply|response|letter|note|poem|haiku|limerick|verse|joke|caption|tweet|toast|greeting|invitation|invite|apology|bio|headline|title|slogan|tagline|paragraph|sentence|regex|query|formula|function)\b(?!\s+(?:campaign|sequence|series|queue|template|system|service|app|server|bot|platform|library|client|parser|builder|engine)s?\b)/i;
+    if (!WRITING.test(p)) return false;
+    const BIGGER = /\b(?:research|investigate|reports?|sources?|cite|plus|separate(?:ly)?|each of|every|all|whole|entire|campaign|calendar|series|guides?|blog|essays?|articles?|books?|chapters?|slides?|decks?|presentations?|websites?|pages?|apps?|applications?|platforms?|dashboards?|services?|backends?|frontends?|databases?|deploy|build|develop|implement|refactor|migrate|codebase|repo(?:sitory)?|projects?|files?|folders?|tests?|docs|documentation)\b/i;
+    // A path, a file name or an address: something of this project, or somewhere to go.
+    return !BIGGER.test(p) && !/[/\\`]|https?:|www\.|\.[a-z][a-z0-9]{0,4}\b/i.test(p);
+  }
+
+  /**
    * Read-only inquiries about existing content ("read / review / explain /
    * summarize / analyze this file or codebase and tell me …") are single-agent
    * work — one worker with file/grep tools answers directly, no T1→T2→T3 fan-out.
@@ -2189,6 +2205,10 @@ export class Cascade extends EventEmitter {
       this.recordDecision('complexity', 'Simple — heuristic: short conversational message (no classifier call)');
       return 'Simple';
     }
+    if (this.looksLikeShortWriting(prompt)) {
+      this.recordDecision('complexity', 'Simple — heuristic: one short piece of writing (no classifier call)');
+      return 'Simple';
+    }
     if (this.looksLikeReadOnlyInquiry(prompt)) {
       this.recordDecision('complexity', 'Simple — heuristic: read-only inquiry over existing content (single agent, no classifier call)');
       return 'Simple';
@@ -2267,8 +2287,8 @@ ${contextBlock}\n\nLatest user message:
 ${prompt}`
       : prompt;
 
-    try {
-      const result = await this.router.generate('T1', {
+    const ask = async (tier: TierRole) => {
+      const result = await this.router.generate(tier, {
         messages: [{ role: 'user', content: routedPrompt }],
         systemPrompt: sysPrompt,
         // One word is the answer, but a reasoning model spends its thinking from
@@ -2286,7 +2306,22 @@ ${prompt}`
       // trivial prompt into the full T1→T2→T3 build. First-occurrence ordering
       // still ignores a reason that merely *mentions* a higher level later
       // ("Moderate — not complex enough …" → Moderate).
-      const match = content.toLowerCase().match(/\b(simple|moderate|complex)\b/);
+      return { content, match: content.toLowerCase().match(/\b(simple|moderate|complex)\b/) };
+    };
+
+    try {
+      const quick = this.router.quickTier();
+      let { content, match } = await ask(quick).catch((err: unknown) => {
+        const stopped = err instanceof CascadeCancelledError
+          || (err instanceof Error && (err.name === 'BudgetExceededError' || err.name === 'BudgetWrapUpError'));
+        // What the ChatGPT plan refuses isn't passed to a model the user pays for by the call.
+        const plan = (err as { servedBy?: { provider?: string } } | null)?.servedBy?.provider === 'chatgpt'
+          && this.router.getTierModel('T1')?.provider !== 'chatgpt';
+        if (quick === 'T1' || stopped || plan) throw err;
+        // A small model fails where the strong one need not: a long conversation doesn't fit it.
+        return { content: '', match: null };
+      });
+      if (!match && quick !== 'T1') ({ content, match } = await ask('T1'));
       const reason = content.replace(/^\S+\s*[—–-]*\s*/, '').trim();
       let verdict: TaskComplexity;
       if (match) {

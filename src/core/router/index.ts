@@ -44,6 +44,7 @@ import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
 import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
 import { hasProviderCredential } from '../../config/index.js';
+import { isLocalEndpoint } from './pricing.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
 import { withTimeout, withTimeoutAbort, withIdleTimeoutAbort, CallTimeoutError, anySignal, CascadeCancelledError } from '../../utils/retry.js';
 import { wireProfileFor, geminiImageCopies } from './wire-profile.js';
@@ -335,6 +336,21 @@ const DISCOVERY_TTL_MS = 15 * 60 * 1000;
 const DISCOVERY_TIMEOUT_MS = 4_000;
 interface DiscoveryEntry { ids: string[]; models: ModelInfo[]; at: number }
 const cloudDiscoveryCache = new Map<string, DiscoveryEntry>();
+/**
+ * When each provider last answered that it is there and takes this credential. The hosted server
+ * makes a router for every message, and a message waited for its provider to say so again (on
+ * Azure, with a paid call to the model). Only a yes is kept: one that refused is asked again.
+ */
+const provenProviders = new Map<string, number>();
+const provenKey = (cfg: ProviderConfig): string =>
+  [discoveryCacheKey(cfg.type, cfg), cfg.deploymentName ?? '', cfg.apiVersion ?? ''].join('|');
+/**
+ * Whether an answer holds for a while. Not for a server on the user's own network, which is
+ * stopped, or started with another model, at any time; nor for the ChatGPT plan, whose answer is
+ * whether an account is signed in on this machine. Asking either again takes no time.
+ */
+const answersKeep = (cfg: ProviderConfig): boolean =>
+  cfg.type !== 'chatgpt' && cfg.privateNetwork !== true && !isLocalEndpoint(cfg);
 
 /**
  * Random stand-ins for credentials seen this process, so the discovery cache
@@ -416,6 +432,9 @@ function sweepExpired(now: number): void {
   // hosted server it grew for the life of the process.
   for (const [key, entry] of cloudDiscoveryCache) {
     if (now - entry.at > DISCOVERY_TTL_MS) cloudDiscoveryCache.delete(key);
+  }
+  for (const [key, at] of provenProviders) {
+    if (now - at > DISCOVERY_TTL_MS) provenProviders.delete(key);
   }
 }
 
@@ -1084,36 +1103,47 @@ export class CascadeRouter extends EventEmitter {
       // account, and its model list is per account, so it is never served from
       // the per-process cache (an account switch must show the new list).
       if (!cfg || (type !== 'chatgpt' && !hasProviderCredential(cfg))) return;
-      const cacheKey = discoveryCacheKey(type, cfg);
-      let entry = type === 'chatgpt' ? undefined : cloudDiscoveryCache.get(cacheKey);
-      if (!entry || Date.now() - entry.at > DISCOVERY_TTL_MS) {
-        const seed = this.getAnyModelForProvider(type);
-        if (!seed) return;
-        try {
-          const provider = this.createProvider(cfg, seed);
-          if (typeof provider.listModels !== 'function') return;
-          // `staticFallback: false`: this call decides what Auto is allowed to
-          // route to, so it must hear "the endpoint confirmed these" and not
-          // "here is the bundled list because discovery failed". A provider
-          // that answered the second way had a gateway's 401, cross-origin
-          // redirect refusal or outage recorded as confirmation of the PUBLIC
-          // catalogue — and setValidatedModels then pinned Auto to ids that
-          // gateway may not serve.
-          const models = await withTimeout(
-            provider.listModels({ staticFallback: false }),
-            DISCOVERY_TIMEOUT_MS,
-            `${type} model discovery timed out`,
-          );
-          if (!models.length) return; // empty/unreachable → keep the static catalog
-          entry = { models, ids: models.map((m) => m.id), at: Date.now() };
-          if (type !== 'chatgpt') cloudDiscoveryCache.set(cacheKey, entry);
-        } catch {
-          return; // best-effort — offline/error leaves today's behaviour intact
-        }
-      }
+      const entry = await withTimeout(this.listedModels(cfg), DISCOVERY_TIMEOUT_MS, `${type} model discovery timed out`)
+        .catch(() => undefined); // best-effort — offline/error leaves today's behaviour intact
+      if (!entry) return; // empty/unreachable → keep the static catalog
       for (const m of entry.models) this.selector.addDynamicModel(m);
       this.selector.setValidatedModels(type, entry.ids);
     }));
+  }
+
+  /** Lists this router is fetching. Not another's: a request that never comes back is its own to wait for. */
+  private listingsInFlight = new Map<string, Promise<DiscoveryEntry | undefined>>();
+
+  /**
+   * The models an endpoint says it serves, or undefined when it names none. Kept for a while where
+   * the answer holds (an Azure deployment's is its own setting, and takes no request).
+   */
+  private listedModels(cfg: ProviderConfig): Promise<DiscoveryEntry | undefined> {
+    const key = discoveryCacheKey(cfg.type, cfg);
+    const keep = answersKeep(cfg) && cfg.type !== 'azure';
+    const kept = keep ? cloudDiscoveryCache.get(key) : undefined;
+    if (kept && Date.now() - kept.at <= DISCOVERY_TTL_MS) return Promise.resolve(kept);
+    const asked = keep ? this.listingsInFlight.get(key) : undefined;
+    if (asked) return asked;
+    const listing = (async () => {
+      const seed = this.getAnyModelForProvider(cfg.type);
+      const provider = seed && this.createProvider(cfg, seed);
+      if (typeof provider?.listModels !== 'function') return undefined;
+      // `staticFallback: false`: this call decides what Auto is allowed to
+      // route to, so it must hear "the endpoint confirmed these" and not
+      // "here is the bundled list because discovery failed". A provider
+      // that answered the second way had a gateway's 401, cross-origin
+      // redirect refusal or outage recorded as confirmation of the PUBLIC
+      // catalogue — and setValidatedModels then pinned Auto to ids that
+      // gateway may not serve.
+      const models = await provider.listModels({ staticFallback: false });
+      if (!models.length) return undefined;
+      const entry = { models, ids: models.map((m) => m.id), at: Date.now() };
+      if (keep) cloudDiscoveryCache.set(key, entry);
+      return entry;
+    })().finally(() => { this.listingsInFlight.delete(key); });
+    if (keep) this.listingsInFlight.set(key, listing);
+    return listing;
   }
 
   /**
@@ -1125,14 +1155,9 @@ export class CascadeRouter extends EventEmitter {
     const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'chatgpt'];
     const tasks = cloud.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
-      const seed = this.getAnyModelForProvider(type);
-      if (!seed) return;
       const cfg = this.config.providers.find((p) => p.type === type) ?? { type };
       try {
-        const provider = this.createProvider(cfg, seed);
-        if (typeof provider.listModels !== 'function') return;
-        const models = await provider.listModels();
-        for (const m of models) this.selector.addDynamicModel(m);
+        for (const m of (await this.listedModels(cfg))?.models ?? []) this.selector.addDynamicModel(m);
       } catch { /* provider listing unavailable — non-fatal */ }
     });
     await Promise.allSettled(tasks);
@@ -1780,6 +1805,12 @@ export class CascadeRouter extends EventEmitter {
       // "another provider can serve this" remedy, and the old code failed over
       // on neither — an auth failure fell straight through to `throw`.
       const doesNotEase = classified.kind === 'quota_exhausted' || classified.kind === 'auth';
+      // It may no longer be there, or no longer take this key: the next run asks it again.
+      if (classified.kind === 'auth' || classified.kind === 'network' || classified.kind === 'unknown') {
+        const cfg = providerConfigFor(model, this.config?.providers ?? []);
+        provenProviders.delete(provenKey(cfg));
+        cloudDiscoveryCache.delete(discoveryCacheKey(cfg.type, cfg));
+      }
       /**
        * Is this failure still about the run that is happening?
        *
@@ -2021,6 +2052,20 @@ export class CascadeRouter extends EventEmitter {
 
   getKnowledgeConfig(): { factsExtraction: boolean } {
     return { factsExtraction: this.config?.knowledge?.factsExtraction !== false };
+  }
+
+  /**
+   * The tier to ask a small question about a run, such as how much of the hierarchy it needs: T3,
+   * whose model is small and quick, when Cascade picked it. One the user pinned was chosen for
+   * other work and may be too small to judge, and one on their own machine may ramble. Nor is a
+   * strong model on the user's own network passed over: what they ask would leave it.
+   */
+  quickTier(): TierRole {
+    const strong = this.tierModels.get('T1');
+    const small = this.tierModels.get('T3');
+    if (!strong || !small || this.pinnedTiers.has('T3')) return 'T1';
+    if (strong.id === small.id && strong.provider === small.provider) return 'T1';
+    return [strong, small].some((m) => m.isLocal || this.isPrivateModel(m)) ? 'T1' : 'T3';
   }
 
   /**
@@ -2540,13 +2585,22 @@ export class CascadeRouter extends EventEmitter {
     this.probeFailures.clear();
 
     const checks = configs.map(async (cfg) => {
+      const proof = answersKeep(cfg) ? provenKey(cfg) : undefined;
+      if (proof && Date.now() - (provenProviders.get(proof) ?? -Infinity) <= DISCOVERY_TTL_MS) {
+        available.add(cfg.type);
+        return;
+      }
       try {
         const testModel = this.getAnyModelForProvider(cfg.type);
         if (!testModel) return;
         const provider = this.createProvider(cfg, testModel);
+        // Its models are wanted next. Asked for now, they arrive with the answer, not after it.
+        if (proof && cfg.type !== 'azure' && cfg.type !== 'ollama') void this.listedModels(cfg).catch(() => undefined);
         const ok = await provider.isAvailable();
-        if (ok) available.add(cfg.type);
-        else this.emitProbeFailure(cfg, configs, 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
+        if (ok) {
+          available.add(cfg.type);
+          if (proof) provenProviders.set(proof, Date.now());
+        } else this.emitProbeFailure(cfg, configs, 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         // A failure that says nothing about the credentials — a rate limit, a
@@ -2589,16 +2643,7 @@ export class CascadeRouter extends EventEmitter {
   /** Returns true when at least one real model was discovered from the endpoint. */
   private async discoverOpenAICompatibleModels(cfg: ProviderConfig): Promise<boolean> {
     try {
-      // Minimal seed ModelInfo just to construct the provider client; listModels
-      // returns the endpoint's real models tagged provider: 'openai-compatible'.
-      const seed: ModelInfo = {
-        id: 'openai-compatible', name: 'openai-compatible', provider: 'openai-compatible',
-        contextWindow: 32_000, isVisionCapable: false,
-        inputCostPer1kTokens: 0, outputCostPer1kTokens: 0,
-        maxOutputTokens: 4_000, supportsStreaming: true, isLocal: false,
-      };
-      const provider = new OpenAICompatibleProvider(cfg, seed);
-      const models = await provider.listModels();
+      const models = (await this.listedModels(cfg))?.models ?? [];
       for (const m of models) {
         this.selector.addDynamicModel(m);
       }
