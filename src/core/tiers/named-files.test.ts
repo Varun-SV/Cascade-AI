@@ -30,6 +30,17 @@ describe('a file the request names, and nobody planned', () => {
   });
 });
 
+it('a file that was made and is broken is still demanded, whatever the worker says of it', async () => {
+  const r = await start('T3', {
+    work: (a) => (a.nth === 1 ? write('report.docx', 'Just text.') : 'The report is ready.'),
+    check: () => '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}',
+  }, { prompt: 'Write our report and save it as report.docx', config: files });
+  const result = await r.run;
+  expect(r.of('work', (a) => /not a valid Office file/.test(a.text)).length).toBeGreaterThan(0);
+  expect(r.of('work').every((a) => !a.text.includes('only mentioned'))).toBe(true);
+  expect(result.t2Results.flatMap((t) => t.t3Results).every((t) => t.status === 'COMPLETED') && result.t2Results.length > 0).toBe(false);
+});
+
 describe('a web search that cannot be reached', () => {
   it('does not end the work: it goes on without, says so where it matters, and is not offered it again', async () => {
     const real = ToolRegistry.prototype.execute;

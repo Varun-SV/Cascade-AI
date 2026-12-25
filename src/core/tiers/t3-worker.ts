@@ -70,6 +70,9 @@ import { dropNullOptionals } from '../../providers/strict-schema.js';
 import { noteRunCommand } from '../checkpoints-authorship.js';
 import { MAX_VIEWS_PER_STEP, mentionsAttachedImage, withViews } from '../attached-images.js';
 
+/** How a check says that a file is not there at all. */
+const NOT_CREATED = 'Required artifact was not created';
+
 /**
  * Thrown by executeTool() when the underlying tool error indicates a condition
  * this worker must not keep paying to rediscover — a systemic provider failure
@@ -1706,9 +1709,11 @@ export class T3Worker extends BaseTier implements Steerable {
           // that are there to explain something. Demanded all the same, a worker that had fixed a
           // bug went on to make the files of its steps to reproduce, builds and all. So it is asked,
           // once, and what it says then stands; its check still judges whether the work is complete.
-          const guessed = !this.declaredFiles(this.assignment!).length;
+          // Only of files that are not there at all: one it did make has to be sound.
+          const missing = artifactCheck.issues.filter((issue) => issue.startsWith(NOT_CREATED));
+          const guessed = !this.declaredFiles(this.assignment!).length && missing.length === artifactCheck.issues.length;
           if (guessed && stalledArtifactIterations >= 2) {
-            for (const file of this.extractArtifactPaths(this.assignment!)) this.onlyMentioned.add(file);
+            for (const file of this.extractArtifactPaths(this.assignment!)) if (missing.some((issue) => issue.endsWith(`: ${file}`))) this.onlyMentioned.add(file);
             return { output: result.content, toolCalls: allToolCalls };
           }
           if (stalledArtifactIterations >= 2) {
@@ -2582,7 +2587,7 @@ ${assignment.expectedOutput}`;
       const got = await this.readRemote(artifactPath);
       // Refused on the machine (protected, or local-only): not this check's to judge.
       if (got === null) continue;
-      if (got === MISSING) issues.push(`Expected artifact not found in the workspace: ${artifactPath}`);
+      if (got === MISSING) issues.push(`${NOT_CREATED}: ${artifactPath}`);
       else if (!got.cut && !got.text.trim()) issues.push(`Artifact is empty: ${artifactPath}`);
     }
     return { ok: issues.length === 0, issues };
@@ -2725,7 +2730,7 @@ ${assignment.expectedOutput}`;
           }
         }
       } catch {
-        issues.push(`Required artifact was not created: ${artifactPath}`);
+        issues.push(`${NOT_CREATED}: ${artifactPath}`);
       }
     }
 
