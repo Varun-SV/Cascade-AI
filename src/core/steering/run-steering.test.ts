@@ -2,100 +2,15 @@
 // workers take it in; and the administrator knows of it, from the user and again from the manager,
 // so that its review does not call it a mistake. The whole engine, with a stand-in for the models.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Cascade } from '../cascade.js';
-import type { CascadeConfig, CascadeRunResult, ModelInfo, ToolCall } from '../../types.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { Cascade } from '../cascade.js';
+import { FAIL, PASS, about, gate, model, piece, plan, section, start, type Say, type Script } from '../test-support/engine.js';
 import { withAdded } from './changes.js';
 import { leftToSay } from './standing.js';
 import type { SteerUpdate } from './steering.js';
 
-const model = (id: string): ModelInfo => ({
-  id, name: id, provider: 'openai', contextWindow: 200_000, maxOutputTokens: 8_000, inputCostPer1kTokens: 0.001,
-  outputCostPer1kTokens: 0.001, isVisionCapable: false, supportsStreaming: false, supportsToolUse: true, isLocal: false,
-} as ModelInfo);
-
-const KINDS = {
-  sort: 'A team is working on a request', plan: 'Analyze this task and create an execution plan', review: 'You are a strict QA Reviewer',
-  compile: 'Compile a final, coherent response', compose: 'Write the final answer', check: 'Self-test this output', adjust: 'While your team works on this section',
-  recover: 'These pieces of work', tests: 'Before anyone builds this, write the acceptance tests', split: 'Decompose this section', summary: 'Summarize these T3', facts: 'Extract durable project facts',
-} as const;
-type Kind = keyof typeof KINDS | 'work';
-interface Ask { kind: Kind; text: string; all: string; model: string; nth: number }
-type Say = string | { content?: string; toolCalls: ToolCall[] };
-type Script = Partial<Record<Kind, (ask: Ask) => Say | Promise<Say>>>;
-
-const PASS = '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}';
-const FAIL = (notes: string) => `{"completeness":"fail","correctness":"pass","compliance":"pass","notes":"${notes}"}`;
-const USUAL: Record<Kind, (ask: Ask) => Say> = {
-  sort: () => '{"kind":"change","for":["api"]}', plan: () => plan(), review: () => 'APPROVED', compile: () => 'THE ANSWER', compose: () => 'THE ANSWER',
-  check: () => PASS, adjust: () => 'no idea', recover: () => 'no idea', split: () => '[]', summary: (a) => `Summary of ${/section "([^"]+)"/.exec(a.text)?.[1]}`, facts: () => '[]', tests: () => '{"skip":true}',
-  work: (a) => `draft ${a.nth}`,
-};
-
-const piece = (id: string, more: Record<string, unknown> = {}) => ({ subtaskId: id, subtaskTitle: `Do ${id}`, description: `Do ${id}`, expectedOutput: 'x', constraints: [], peerT3Ids: [], dependsOn: [], ...more });
-const section = (id: string, title: string, pieces = [piece(`${id}-work`)], more: Record<string, unknown> = {}) =>
-  ({ sectionId: id, sectionTitle: title, description: `Do the ${title}`, expectedOutput: 'x', constraints: [], dependsOn: [], t3Subtasks: pieces, ...more });
-const plan = (sections = [section('api', 'Backend'), section('docs', 'Docs')]) => JSON.stringify({ complexity: 'Complex', reasoning: 'two parts', sections });
-/** A promise the test settles when it likes. */
-function gate<T = void>() {
-  let open!: (v: T) => void;
-  const passed = new Promise<T>((r) => { open = r; });
-  return { passed, open };
-}
-
-const dirs: string[] = [];
-afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
-
-async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-steer-'));
-  dirs.push(dir);
-  const cascade = new Cascade({
-    version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, routing: { forceTier }, impliedRequirements: false, acceptanceChecks: false,
-    tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: [] },
-    telemetry: { enabled: false }, memory: { maxSessionMessages: 1000, autoSummarizeAt: 150000, retentionDays: 90 }, workspace: {}, rateLimits: { providerTpm: { openai: 1e9 } }, ...more.config,
-  } as unknown as CascadeConfig, dir);
-  await cascade.init();
-  const router = (cascade as unknown as { router: Record<string, unknown> }).router;
-  const tiers = router['tierModels'] as Map<string, ModelInfo>;
-  tiers.set('T1', model('strong')); tiers.set('T2', model('middle')); tiers.set('T3', model('small'));
-  // A model on the user's own machine beside the others, for files that may not leave it.
-  if (more.local) Object.assign(router, { getPrivateModel: () => ({ ...model('own'), isLocal: true }), isPrivateModel: (m: ModelInfo) => m.isLocal, ensureProvider: () => {} });
-  const asked: Ask[] = [];
-  const waiting: Array<{ fits: (a: Ask) => boolean; seen: (a: Ask) => void }> = [];
-  router['getProvider'] = (m: ModelInfo) => ({
-    generate: async (options: { messages: Array<{ role: string; content: unknown }> }) => {
-      const texts = options.messages.map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content)));
-      const text = texts.at(-1)!;
-      const kind = (Object.keys(KINDS) as Array<keyof typeof KINDS>).find((k) => text.startsWith(KINDS[k])) ?? 'work';
-      const ask: Ask = { kind, text, all: texts.join('\n---\n'), model: m.id, nth: asked.filter((a) => a.kind === kind).length + 1 };
-      asked.push(ask);
-      for (const w of [...waiting]) if (w.fits(ask)) { waiting.splice(waiting.indexOf(w), 1); w.seen(ask); }
-      const said = await (script[kind] ?? USUAL[kind])(ask);
-      const { content = '', toolCalls = [] } = typeof said === 'string' ? { content: said } : said;
-      return { content, toolCalls, finishReason: toolCalls.length ? 'tool_use' : 'stop', usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 } };
-    },
-  });
-  const updates: SteerUpdate[] = [];
-  cascade.on('steer', (u: SteerUpdate) => updates.push(u));
-  const actions: string[] = [];
-  cascade.on('tier:status', (e: { role?: string; currentAction?: string }) => { if (e.role === 'T1' && e.currentAction) actions.push(e.currentAction); });
-  const run: Promise<CascadeRunResult> = more.hold ? new Promise(() => {}) : cascade.run({ prompt: more.prompt ?? 'Build me a small web service in Go, with documentation', approvalCallback: async () => ({ approved: true, always: true }), ...(more.signal ? { signal: more.signal } : {}) });
-  run.catch(() => undefined);
-  return {
-    cascade, dir, run, asked, updates, actions, router,
-    /** The next call like this, once it is made (or the one already made). */
-    when: (kind: Kind, fits: (a: Ask) => boolean = () => true): Promise<Ask> => {
-      const already = asked.find((a) => a.kind === kind && fits(a));
-      return already ? Promise.resolve(already) : new Promise((seen) => waiting.push({ fits: (a) => a.kind === kind && fits(a), seen }));
-    },
-    of: (kind: Kind, fits: (a: Ask) => boolean = () => true) => asked.filter((a) => a.kind === kind && fits(a)),
-    states: (id?: string) => updates.filter((u) => !id || u.id === id).map((u) => u.status),
-  };
-}
 const RUST = 'Use Rust instead of Go';
-const about = (what: string) => (a: Ask) => a.all.includes(what);
 
 describe('a change sent while the work is going on', () => {
   it('goes to the manager whose part it touches, and to no one else', async () => {
@@ -132,7 +47,7 @@ describe('a change sent while the work is going on', () => {
     await r.run;
     const review = r.of('review')[0]!.text;
     // Part of the request, above the rest, and in the section that did it.
-    expect(review).toMatch(/Original Request:[\s\S]*Since then[\s\S]*wins[\s\S]*Use Rust instead of Go[\s\S]*T2 Manager Summaries/);
+    expect(review).toMatch(/<request>[\s\S]*Since then[\s\S]*wins[\s\S]*Use Rust instead of Go[\s\S]*<\/request>[\s\S]*WHAT WAS MADE/);
     expect(review).toMatch(/\*\*Backend\*\*[\s\S]*asked for[\s\S]*Use Rust instead of Go[\s\S]*has worked it in[\s\S]*\*\*Docs\*\*/);
     expect(r.of('compile')[0]!.text).toContain(RUST);
   });

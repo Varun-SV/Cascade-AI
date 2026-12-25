@@ -39,6 +39,7 @@ import { describeBrowserForPlanner } from './browser-planning.js';
 import { describeGenerationForPlanner } from '../multimodal/registry.js';
 import { compileSubtaskGraph } from '../orchestration/adapters.js';
 import { planSpecShape, typedFieldRules } from './plan-spec.js';
+import { handoverBlock, handoverRoom, withinRoom } from './handover.js';
 import { keepFirst, workersWithin } from '../router/run-budget.js';
 import { parseModelJson } from '../../utils/json-extract.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
@@ -146,6 +147,8 @@ export class T2Manager extends BaseTier {
   private additions = 0;
   /** Pieces gone back to, or added, while the others are still being worked on. */
   private again = new Map<string, Promise<void>>();
+  /** Pieces that have been gone back to: what was built on them may be out of date. */
+  private goneOver = new Set<string>();
   /** What did not pass is being put right (recover): its workers go again there, and read what is new. */
   private puttingRight = false;
   /** Its work is done and being summed up: a change from now on takes it up again (workIn). */
@@ -280,6 +283,7 @@ export class T2Manager extends BaseTier {
     this.partial = false;
     this.pieces.clear();
     this.results.clear();
+    this.goneOver.clear();
     this.added = [];
     this.untold = [...this.changes];
     this.handedIn = false;
@@ -641,7 +645,7 @@ export class T2Manager extends BaseTier {
   private changesReport(): Pick<T2Result, 'changes'> {
     const report = this.standing(this.changes).map(({ id, text }) => {
       const told = [...this.pieces.values()].filter((p) => p.changes?.some((n) => n.id === id));
-      const isIn = (p: T2ToT3Assignment) => this.results.get(p.subtaskId)?.status === 'COMPLETED' && !this.t3Workers.get(p.subtaskId)?.hasUnreadChanges?.();
+      const isIn = (p: T2ToT3Assignment) => this.results.get(p.subtaskId)?.status === 'COMPLETED' && !this.t3Workers.get(p.subtaskId)?.hasUnreadChanges?.(this.goneOver);
       // Nobody was told of one the pieces were planned with: then it is in when they are done.
       const concerned = told.length ? told : [...this.pieces.values()];
       return { id, text, in: !this.untold.some((c) => c.id === id) && concerned.length > 0 && concerned.every(isIn) };
@@ -695,7 +699,7 @@ export class T2Manager extends BaseTier {
     for (const work of add) {
       const piece: T2ToT3Assignment = {
         ...work, subtaskId: `added-${this.id}-${++this.additions}`, constraints: [], peerT3Ids: [], parentT2: this.id,
-        ...(this.assignment ? { sectionTitle: this.assignment.sectionTitle } : {}), ...this.originalRequestFor({}), changes: changes.map((c) => ({ ...c })),
+        ...(this.assignment ? { sectionTitle: this.assignment.sectionTitle } : {}), ...this.contextFor({}), changes: changes.map((c) => ({ ...c })),
       };
       this.pieces.set(piece.subtaskId, piece);
       this.added.push(piece);
@@ -735,9 +739,14 @@ export class T2Manager extends BaseTier {
     return !this.router.isWrappingUp?.() && !this.runBreaker?.isOpen() && !this.signal?.aborted;
   }
 
+  /** Whether something came that its workers have not read, as while they were being summed up. */
+  isBehind(): boolean {
+    return this.outOfDate().length > 0;
+  }
+
   /** Finished pieces whose worker has not read all the user has asked for, each after what it builds on. */
   private outOfDate(): string[] {
-    const stale = [...this.results].filter(([id, r]) => !r.blockedBy && !r.final && !this.again.has(id) && this.t3Workers.get(id)?.hasUnreadChanges?.()).map(([id]) => id);
+    const stale = [...this.results].filter(([id, r]) => !r.blockedBy && !r.final && !this.again.has(id) && this.t3Workers.get(id)?.hasUnreadChanges?.(this.goneOver)).map(([id]) => id);
     return baseFirst(stale, (id) => id, (id) => this.pieces.get(id)?.dependsOn ?? []);
   }
 
@@ -756,6 +765,8 @@ export class T2Manager extends BaseTier {
     return this.meanwhile(id, async () => {
       await Promise.allSettled((this.pieces.get(id)?.dependsOn ?? []).map((d) => this.again.get(d)));
       this.results.set(id, this.atBoundary(await this.t3Workers.get(id)!.workIn(this.signal)));
+      // What builds on it is out of date with it, also where that had read the change itself by then.
+      this.goneOver.add(id);
     });
   }
 
@@ -833,7 +844,7 @@ export class T2Manager extends BaseTier {
 ${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager', assignment.impliedRequirements)}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
+${handoverBlock(withinRoom(assignment.handover, handoverRoom(this.router.getModelForTier?.('T2')?.contextWindow)), 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
 Return a JSON array of subtask objects, each with:
 - subtaskId: string (unique)
 - subtaskTitle: string
@@ -886,16 +897,18 @@ Return ONLY the JSON array.`;
   }
 
   /**
-   * The user's request and the planner's unstated requirements for a worker's
-   * assignment: what it already carries, else this section's. Spread into an
-   * assignment, so nothing is added when neither has them.
+   * What a worker's assignment gets of its section's: the user's request and the
+   * planner's unstated requirements, unless it carries its own, and the work the
+   * section builds on, always the section's one list (T1 keeps that up to date).
+   * Spread into an assignment, so nothing is added where there is none.
    */
-  private originalRequestFor(subtask: { originalRequest?: string; impliedRequirements?: string[] }): { originalRequest?: string; impliedRequirements?: string[] } {
+  private contextFor(subtask: { originalRequest?: string; impliedRequirements?: string[] }): Pick<T2ToT3Assignment, 'originalRequest' | 'impliedRequirements' | 'handover'> {
     const request = subtask.originalRequest ?? this.assignment?.originalRequest;
     const implied = subtask.impliedRequirements ?? this.assignment?.impliedRequirements;
     return {
       ...(request ? { originalRequest: request } : {}),
       ...(implied?.length ? { impliedRequirements: implied } : {}),
+      ...(this.assignment?.handover ? { handover: this.assignment.handover } : {}),
     };
   }
 
@@ -922,7 +935,7 @@ Return ONLY the JSON array.`;
         const worker = this.t3Workers.get(result.subtaskId);
         const own = worker?.getAssignment?.();
         return canRevise(result) && !unrecoverableIssue(result.issues) && !questions.has(result.subtaskId) && worker && own
-          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames() }] : [];
+          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded() }] : [];
       });
       if (!stuck.length) break;
       this.throwIfCancelled();
@@ -1035,7 +1048,7 @@ Return ONLY the JSON array.`;
     const assignments: T2ToT3Assignment[] = subtasks.map((s) => ({
       ...s,
       parentT2: this.id,
-      ...this.originalRequestFor(s),
+      ...this.contextFor(s),
       // One list per piece, kept through every copy of it: a worker finds a new change there. Never
       // what a plan says it holds: only the user's own words go in.
       changes: [],
@@ -1435,7 +1448,7 @@ Return ONLY the JSON array.`;
             addedThisWave++;
             const assignment: T2ToT3Assignment = {
               ...req,
-              ...this.originalRequestFor(req),
+              ...this.contextFor(req),
               subtaskId: `reinf-${this.id}-${reinforcementsAdded}`,
               dependsOn: [],
               peerT3Ids: [],

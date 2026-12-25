@@ -30,7 +30,7 @@ async function server(say?: (last: string) => string | undefined) {
         complexity: 'Complex', reasoning: 'one part',
         sections: [{ sectionId: 's', sectionTitle: `Price of ${subject}`, description: `Price ${subject}`, expectedOutput: 'a price', constraints: [], dependsOn: [], t3Subtasks: [{ subtaskId: 'a', subtaskTitle: `Price ${subject}`, description: `Price ${subject}`, expectedOutput: 'a price', constraints: [], peerT3Ids: [], dependsOn: [] }] }],
       });
-      if (last.startsWith('You are a strict QA Reviewer')) return 'APPROVED';
+      if (last.startsWith('You check finished work against')) return 'APPROVED';
       if (last.startsWith('Decompose')) return JSON.stringify([{ subtaskId: 'a', subtaskTitle: `Price ${subject}`, description: `Price ${subject}`, expectedOutput: 'a price', constraints: [], peerT3Ids: [] }]);
       return `${subject} costs 5.`;
     },

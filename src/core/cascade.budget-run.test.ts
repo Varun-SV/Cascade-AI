@@ -42,7 +42,7 @@ function respond(content: string): string {
   if (content.startsWith('Execute the following subtask completely:')) return `Findings: ${/\*\*(.+?)\*\*/.exec(content)?.[1] ?? 'topic'} is covered.`;
   if (content.startsWith('Self-test this output')) return '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}';
   if (content.startsWith('Summarize these T3 worker outputs')) return 'Section summary.';
-  if (content.includes('strict QA Reviewer')) return 'APPROVED';
+  if (content.startsWith('You check finished work against')) return 'APPROVED';
   if (content.startsWith('Compile a final, coherent response')) return 'COMPILED ANSWER from the finished sections.';
   if (content.startsWith('Answer this request directly')) return 'DIRECT ANSWER within the budget.';
   return 'ok';
