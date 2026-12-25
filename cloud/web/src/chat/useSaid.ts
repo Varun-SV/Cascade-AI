@@ -4,27 +4,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
+import type { Said, UpNext } from '@cascade/steering';
 
-/** One message, as the server says it stands. */
-export interface Said {
-  id: string;
-  text: string;
-  /**
-   * `sorting`: being read. `passed`: a change, handed to whoever it is for. `working`: they have
-   * started on it. `done`: worked in. `next`: it goes when the run is over.
-   */
-  status: 'sorting' | 'passed' | 'working' | 'done' | 'next';
-  /** Who has it, by the titles on screen. */
-  to?: string[];
-  /** Meant for the run, which could no longer take it in. */
-  late?: boolean;
-}
-
-/** One that goes next in this chat. */
-export interface UpNext extends Said {
-  /** Its run is over. `goes`: by itself, once the chat is free. `asks`: when the user says so. */
-  waiting?: 'goes' | 'asks';
-}
+export type { Said, UpNext };
 
 interface Kept extends UpNext {
   /** The run it was said to; none while that has not gone out yet. */

@@ -21,11 +21,12 @@ const speech = path.resolve(
 );
 
 const keyPages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/providers/key-pages.ts');
+const steering = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/core/steering/standing.ts');
 
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech, '@cascade/key-pages': keyPages },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/steering': steering },
   },
   test: {
     globals: true,

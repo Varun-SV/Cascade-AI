@@ -102,11 +102,17 @@ const keyPages = path.resolve(
   '../../src/providers/key-pages.ts',
 );
 
+// How a message to a run going on stands, in words, shared with the CLI and the desktop app.
+const steering = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../src/core/steering/standing.ts',
+);
+
 export default defineConfig({
   plugins: [react(), linuxVm()],
   worker: { format: 'es' },
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech, '@cascade/key-pages': keyPages },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/steering': steering },
   },
   server: {
     port: 5173,

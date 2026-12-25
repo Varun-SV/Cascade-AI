@@ -1,0 +1,62 @@
+// What the user says to a run going on in the desktop app: to that session's run, its state back to
+// the app, and kept with the chat between the request and the answer.
+import { describe, expect, it, vi } from 'vitest';
+import type { CascadeConfig, StoredMessage } from '../types.js';
+import { DashboardServer } from './server.js';
+
+const config = {
+  version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false },
+  hooks: {}, dashboard: { port: 4899, auth: false, teamMode: 'single' }, telemetry: { enabled: false }, memory: { maxSessionMessages: 10, autoSummarizeAt: 1000, retentionDays: 1 }, theme: 'cascade',
+  workspace: { cascadeMdPath: 'CASCADE.md', configPath: '.cascade/config.json', keystorePath: '.cascade/keystore.enc', auditLogPath: '.cascade/audit.log' },
+} as unknown as CascadeConfig;
+
+function desktop() {
+  const saved: StoredMessage[] = [];
+  const store = { addMessage: (m: StoredMessage) => { saved.push(m); }, getSession: () => undefined, updateSession: () => {}, upsertRuntimeSession: () => {} } as never;
+  const server = new DashboardServer(config, store, '/tmp') as unknown as {
+    activeSessions: Map<string, unknown>; socket: { broadcast: (e: string, p: unknown) => void };
+    steerSessions(said: Record<string, unknown>): number; unsteer(d: { sessionId: string; id: string }): void;
+    persistRunEnd(...args: unknown[]): void;
+  };
+  const told: Array<[string, unknown]> = [];
+  server.socket.broadcast = (e, p) => { told.push([e, p]); };
+  const run = () => ({ steer: vi.fn(() => ({ status: 'sorting' })), unsteer: vi.fn(() => true), injectGuidance: vi.fn() });
+  return { server, saved, told, run };
+}
+
+describe('something said to a run on the desktop', () => {
+  it('goes to that session\'s run, under the name and on the course the app gave it', () => {
+    const { server, run } = desktop();
+    const [a, b] = [run(), run()];
+    server.activeSessions.set('a', a); server.activeSessions.set('b', b);
+    expect(server.steerSessions({ message: 'Use Rust', sessionId: 'a', id: 'm1', as: 'next' })).toBe(1);
+    expect(a.steer).toHaveBeenCalledWith('Use Rust', { id: 'm1', as: 'next' });
+    expect(b.steer).not.toHaveBeenCalled();
+    // For one node of the graph, it is that worker's alone, as it always was.
+    server.steerSessions({ message: 'Use tabs', sessionId: 'a', nodeId: 'T3_1' });
+    expect(a.injectGuidance).toHaveBeenCalledWith('Use tabs', 'T3_1');
+    expect(a.steer).toHaveBeenCalledTimes(1);
+    expect(server.steerSessions({ message: 'Use Rust', sessionId: 'gone' })).toBe(0);
+  });
+
+  it('can be taken back while nobody has started on it', () => {
+    const { server, told, run } = desktop();
+    const a = run();
+    server.activeSessions.set('a', a);
+    server.unsteer({ sessionId: 'a', id: 'm1' });
+    expect(told).toEqual([['session:unsteered', { sessionId: 'a', id: 'm1' }]]);
+    a.unsteer.mockReturnValue(false);
+    server.unsteer({ sessionId: 'a', id: 'm1' });
+    expect(told).toHaveLength(1);
+  });
+
+  it('is kept between the request and the answer it went into; what goes next is not', () => {
+    const { server, saved } = desktop();
+    const steered = [{ id: '1', text: 'Use Rust', status: 'done' }, { id: '2', text: 'Then a tweet', status: 'next' }, { id: '3', text: 'With tests', status: 'working' }];
+    server.persistRunEnd('s', 'title', 'Build it', 'Here it is', 'COMPLETED', { taskId: 't', steered, usage: { totalTokens: 1, estimatedCostUsd: 0 } });
+    expect(saved.map((m) => [m.role, m.content])).toEqual([['user', 'Use Rust'], ['user', 'With tests'], ['assistant', 'Here it is']]);
+    const times = saved.map((m) => m.timestamp);
+    expect([...times].sort()).toEqual(times);
+    expect(new Set(times).size).toBe(3); // the store orders by them
+  });
+});

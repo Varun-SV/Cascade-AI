@@ -1,28 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { SaidInChat, UpNextList, standing } from './SaidList.js';
+import { SaidInChat, UpNextList } from './SaidList.js';
 import type { Said } from './useSaid.js';
 
 afterEach(cleanup);
 const said = (status: Said['status'], more: Partial<Said> = {}): Said => ({ id: status, text: 'Use Rust', status, ...more });
 
 describe('where a message to a run stands', () => {
-  it.each([
-    [said('sorting'), false, 'Reading it…'],
-    [said('passed', { to: ['Backend'] }), false, 'Passed to “Backend”'],
-    [said('passed'), false, 'Passed on'],
-    [said('working', { to: ['Backend'] }), false, '“Backend” is working it in'],
-    [said('working', { to: ['Backend', 'Docs'] }), false, '“Backend” and “Docs” are working it in'],
-    [said('done', { to: ['Backend', 'Docs', 'Site', 'Tests'] }), true, 'Worked in by “Backend”, “Docs” and 2 more'],
-    [said('done'), true, 'Worked in'],
-    // Nobody said it is in, and the run is over: the answer is where to look.
-    [said('working', { to: ['Backend'] }), true, 'Passed to “Backend”. Check the answer for it'],
-    [said('done', { to: ['x'.repeat(80)] }), true, `Worked in by “${'x'.repeat(47)}…”`],
-  ])('is said in plain words: %j', (s, over, words) => {
-    expect(standing(s, over)).toBe(words);
-  });
-
   it('is shown under the words themselves, and can be put off until someone has started on it', () => {
     const onLater = vi.fn();
     const { rerender } = render(<SaidInChat items={[said('passed', { to: ['Backend'] })]} live onLater={onLater} />);

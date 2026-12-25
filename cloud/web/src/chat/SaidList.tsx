@@ -2,24 +2,8 @@
 // and, above the box, what goes once the run is over.
 
 import { Check, Clock, CornerDownRight, Loader2, X } from 'lucide-react';
-import type { Said, UpNext } from './useSaid.js';
+import { standing, type Said, type UpNext } from '@cascade/steering';
 
-const MAX_NAME = 47;
-const quoted = (title: string): string => `“${title.length > MAX_NAME ? `${title.slice(0, MAX_NAME).trimEnd()}…` : title}”`;
-function names(to: readonly string[]): string {
-  const all = to.map(quoted);
-  return all.length > 2 ? `${all.slice(0, 2).join(', ')} and ${all.length - 2} more` : all.join(' and ');
-}
-
-/** Where a message stands, in words. `over`: the run it was said to has ended. */
-export function standing(s: Said, over = false): string {
-  const who = s.to?.length ? names(s.to) : '';
-  if (s.status === 'sorting') return 'Reading it…';
-  if (s.status === 'done') return who ? `Worked in by ${who}` : 'Worked in';
-  if (over) return `${who ? `Passed to ${who}` : 'Passed on'}. Check the answer for it`;
-  if (s.status === 'working') return who ? `${who} ${s.to!.length > 1 ? 'are' : 'is'} working it in` : 'Being worked in';
-  return who ? `Passed to ${who}` : 'Passed on';
-}
 
 /** The changes asked for while an answer was being written, between the request and that answer. */
 export function SaidInChat({ items, live = false, onLater }: { items: readonly Said[]; live?: boolean; onLater?: (id: string) => void }) {
