@@ -704,8 +704,12 @@ export function useChatSession(
   const knownRunsRef = useRef<Array<{ runId: string; conversationId?: string; mine?: boolean }>>([]);
   /** New chat was pressed: a run that comes back meanwhile is another chat's, not this blank pane's. */
   const blankByChoiceRef = useRef(false);
-  /** How many times a chat was opened here: what was asked for before the last of them is not for it. */
-  const selectionsRef = useRef(0);
+  /**
+   * A chat's saved messages are read when it is opened, when a run of it ends and when the connection
+   * comes back, and may arrive in another order than they were asked for. Each read has a number, and
+   * one asked for before those on screen were is never shown.
+   */
+  const readsRef = useRef({ asked: 0, shown: 0 });
   /** The conversation this pane's events belong to — known, or adopted below. */
   const activeConversationId = (): string | undefined =>
     conversationIdRef.current ?? pendingConversationIdRef.current;
@@ -1274,7 +1278,6 @@ export function useChatSession(
    */
   const selectConversation = useCallback((id: string | undefined) => {
     pendingConversationIdRef.current = undefined;
-    selectionsRef.current += 1;
     blankByChoiceRef.current = id === undefined;
     // Whatever this pane was waiting to be told, it is not waiting for it here
     // any more. Leaving the window open let a run the user navigated away from
@@ -2178,7 +2181,15 @@ export function useChatSession(
     return soFar ? [...saved, { id: 'streaming', role: 'assistant', content: soFar, streaming: true }] : saved;
   };
 
-  const loadMessages = useCallback((loaded: ChatMessage[]) => {
+  /** A chat's saved messages, to be opened: `asked` goes with them to `loadMessages`. */
+  const readTranscript = useCallback(async (cid: string) => {
+    const asked = ++readsRef.current.asked;
+    return { ...(await getMessages(cid)), asked };
+  }, []);
+
+  const loadMessages = useCallback((loaded: ChatMessage[], asked = ++readsRef.current.asked) => {
+    if (asked < readsRef.current.shown) return;
+    readsRef.current.shown = asked;
     setMessages(withAnswerSoFar(loaded, conversationIdRef.current));
     setError(null);
     // The status line is kept per chat (statusBy), so opening a chat shows its own and
@@ -2189,9 +2200,9 @@ export function useChatSession(
   // tree). Used after any run or branch operation so the transcript, message
   // ids, and per-message sibling counts (< n/m >) always match the server.
   const reloadActivePath = useCallback(async (cid: string) => {
-    // The user may open another chat before this one's messages arrive: they are not for that one.
-    const at = selectionsRef.current;
-    const left = () => at !== selectionsRef.current || conversationIdRef.current !== cid;
+    const asked = ++readsRef.current.asked;
+    // Another chat was opened before these arrived, or this one was read again since.
+    const late = () => asked < readsRef.current.shown || conversationIdRef.current !== cid;
     try {
       // Verdicts ride along with the transcript so a rated reply still shows
       // its thumb after a reload. Fetched together, but failing independently:
@@ -2200,7 +2211,8 @@ export function useChatSession(
         getMessages(cid),
         fetchFeedback(cid).catch(() => ({ feedback: {} as Record<string, 'good' | 'bad'> })),
       ]);
-      if (left()) return;
+      if (late()) return;
+      readsRef.current.shown = asked;
       setMessages(withAnswerSoFar(rows.map((r) => {
         const m = toChatMessage(r);
         const v = fb.feedback[m.id];
@@ -2208,7 +2220,7 @@ export function useChatSession(
       }), cid));
     } catch {
       // Keep what is on screen on a transient fetch error. Words of a run that has ended are finished ones.
-      if (!left() && !shownRuns().length) setMessages((prev) => (prev.some((m) => m.streaming) ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : prev));
+      if (!late() && !shownRuns().length) setMessages((prev) => (prev.some((m) => m.streaming) ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : prev));
     }
   }, []);
 
@@ -3672,7 +3684,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
+    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, runningConversationIds,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,

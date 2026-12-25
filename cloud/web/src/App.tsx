@@ -50,7 +50,7 @@ import {
 } from './lib/prefs.js';
 import { initTheme, applyTheme, applyDensity } from './lib/theme.js';
 import {
-  deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, getMessages, listConversations, logout, renameConversation,
+  deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, listConversations, logout, renameConversation,
   type CloudConfig,
   fetchBrowserPrefs, setBrowserSource, type BrowserPrefs,
   fetchProjectChats, moveToProject, type Project,
@@ -332,15 +332,15 @@ export default function App() {
     ready: !!user,
     here: chat.conversationId ?? chat.activeConversation,
     ranOn: !chat.conversationId && !chat.messages.some((m) => m.role === 'user') ? chat.activeConversation : undefined,
-    read: getMessages,
-    show: (id, { conversation, messages }) => {
+    read: chat.readTranscript,
+    show: (id, { conversation, messages, asked }) => {
       chatLeft();
       pageDictation().leave(); // the message box is the same one in every chat
       setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
       setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
       chat.setConversationId(id);
       if (conversation?.skillId) setSkillId(conversation.skillId);
-      chat.loadMessages(messages.map(toChatMessage));
+      chat.loadMessages(messages.map(toChatMessage), asked);
     },
     gone: () => toast('That chat is not there any more.'),
   });

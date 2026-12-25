@@ -158,6 +158,36 @@ describe('a page that comes back to a run', () => {
     expect(p.said()).toHaveLength(2);
   });
 
+  it('keeps an answer that was saved while its chat was still being opened, whichever read arrives last', async () => {
+    const saved = [QUESTION, { id: 'm2', role: 'assistant', content: 'The end.' }];
+    for (const order of [['opening', 'ending'], ['ending', 'opening']] as const) {
+      const p = page();
+      const arrive: Partial<Record<'opening' | 'ending', () => void>> = {};
+      vi.mocked(getMessages).mockImplementationOnce(() => new Promise((r) => { arrive.opening = () => r({ messages: [QUESTION] } as never); }))
+        .mockImplementationOnce(() => new Promise((r) => { arrive.ending = () => r({ messages: saved } as never); }));
+      p.fire('run:resumed', resumed(RUN));
+      // As App opens a chat.
+      void p.now().readTranscript('novel').then(({ messages, asked }) => act(() => { p.now().setConversationId('novel'); p.now().loadMessages(messages as never, asked); }));
+      p.fire('session:complete', RUN); // read again, for the answer
+      for (const which of order) await act(async () => { arrive[which]!(); await new Promise((r) => setTimeout(r, 0)); });
+      expect(p.said(), order.join(' then ')).toEqual([['user', 'Write a novel'], ['assistant', 'The end.']]);
+      p.view.unmount();
+    }
+  });
+
+  it('is not taken back by an older read, when the chat was opened again meanwhile', async () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    let arrive!: () => void;
+    vi.mocked(getMessages).mockImplementationOnce(() => new Promise((r) => { arrive = () => r({ messages: [QUESTION] } as never); }));
+    p.fire('session:complete', RUN);
+    vi.mocked(getMessages).mockResolvedValueOnce({ messages: [QUESTION, { id: 'm2', role: 'assistant', content: 'The end.' }] } as never);
+    await act(async () => { const { messages, asked } = await p.now().readTranscript('novel'); p.now().setConversationId('novel'); p.now().loadMessages(messages as never, asked); });
+    await act(async () => { arrive(); await new Promise((r) => setTimeout(r, 0)); });
+    expect(p.said()).toEqual([['user', 'Write a novel'], ['assistant', 'The end.']]);
+  });
+
   it('never writes one chat\'s saved messages into another opened meanwhile, read or not', async () => {
     for (const ok of [true, false]) {
       const p = page();
