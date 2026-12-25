@@ -23,7 +23,7 @@ function desktop() {
     activeSessions: Map<string, unknown>; saidEarly: Map<string, unknown[]>; hearOut(sessionId: string): void; socket: { broadcast: (e: string, p: unknown) => void };
     steerSessions(said: Record<string, unknown>): number; unsteer(d: { sessionId: string; id: string }): void;
     persistRunEnd(...args: unknown[]): void;
-    progress: Map<string, RunProgress>; showRun(sessionId: string, socketId: string): void; noteEnd(sessionId: string, ended: string, steered?: unknown): void; claim(sessionId: string, waited: string | undefined): boolean;
+    progress: Map<string, RunProgress>; showRun(sessionId: string, socketId: string): void; noteEnd(sessionId: string, ended: string, steered?: unknown): void; admit(sessionId: string, waited: string | undefined, socketId: string): boolean; activeControllers: Map<string, AbortController>;
   };
   const told: Array<[string, unknown]> = [];
   server.socket.broadcast = (e, p) => { told.push([e, p]); };
@@ -70,8 +70,22 @@ describe('something said to a run on the desktop', () => {
 
   it('is sent once, and off every window\'s list, though two windows send it when the run is over', () => {
     const { server, told } = desktop();
-    expect([server.claim('a', 'm1'), server.claim('a', 'm1'), server.claim('a', 'm2'), server.claim('a', undefined), server.claim('a', undefined)]).toEqual([true, false, true, true, true]);
+    server.activeControllers.set('a', new AbortController()); // the first one's run is getting ready
+    expect([server.admit('a', 'm1', 'w1'), server.admit('a', 'm1', 'w2'), server.admit('a', 'm2', 'w1'), server.admit('a', undefined, 'w1'), server.admit('a', undefined, 'w2')]).toEqual([true, false, true, true, true]);
     expect(told).toEqual([['session:unsteered', { sessionId: 'a', id: 'm1' }], ['session:unsteered', { sessionId: 'a', id: 'm2' }]]);
+  });
+
+  it('tells a window that sends it again how things stand: with the run it became, or after it', () => {
+    const { server, told, run } = desktop();
+    expect(server.admit('a', 'm1', 'w1')).toBe(true);
+    told.length = 0;
+    server.activeSessions.set('a', { ...run(), steered: () => [] });
+    server.progress.set('a', new RunProgress());
+    expect(server.admit('a', 'm1', 'w2')).toBe(false); // while that goes on, to join it
+    server.activeSessions.clear(); server.progress.clear();
+    server.noteEnd('a', 'well');
+    expect(server.admit('a', 'm1', 'w3')).toBe(false); // long after: it shows a run of its own, which there is not
+    expect(told).toEqual([['w2 run:progress', expect.objectContaining({ sessionId: 'a', steered: [] })], ['w3 run:over', { sessionId: 'a', ended: 'well' }]]);
   });
 
   it('waits for a run that is still getting ready, and can be taken back or put off meanwhile', () => {

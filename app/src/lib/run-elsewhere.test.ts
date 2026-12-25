@@ -70,6 +70,16 @@ describe('a run that ended while the window was cut off', () => {
     }
   });
 
+  it('takes back a run of its own that another window had started long before', async () => {
+    // As it sends what waited: the message, an empty answer, and a run going on.
+    store.dispatch(runEnded());
+    store.dispatch(loadTranscript({ sessionId: 'novel', messages: [question, { id: 'x', role: 'user', content: 'Then a sequel', timestamp: 2 }, { id: 'y', role: 'assistant', content: '', timestamp: 2, streaming: true }] }));
+    store.dispatch(runStarted({ sessionId: 'novel' }));
+    saved['novel'] = [question, { role: 'assistant', content: 'All of it' }, { role: 'user', content: 'Then a sequel' }, { role: 'assistant', content: 'The sequel' }];
+    await runWasOver(socket, { sessionId: 'novel', ended: 'well' });
+    expect([app().runActive, app().messages.map((m) => m.content)]).toEqual([false, ['Write a novel', 'All of it', 'Then a sequel', 'The sequel']]);
+  });
+
   it('leaves another run, and one that is going on, alone', async () => {
     await runWasOver(socket, { sessionId: 'other', ended: 'well' });
     expect([app().runActive, app().messages.at(-1)!.content]).toEqual([true, 'Chapter one. ']);
