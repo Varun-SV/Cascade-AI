@@ -80,3 +80,18 @@ describe('the messages of a run', () => {
     expect(s.changes()).toEqual([{ id, text: 'in Rust' }]);
   });
 });
+
+describe('a run that ends with a change something was made from already', () => {
+  it('keeps it with the parts that lack it, and leaves only what nobody started on for later', async () => {
+    const s = new Steering('Build it', async () => '{"kind":"change","for":["s1","s2"]}');
+    s.attach({ workParts: () => parts, takeChange: () => {} });
+    for (const id of ['tested', 'plain']) s.take(id, { id });
+    await s.settled();
+    await s.testWith(['tested'], async () => 'the tests');
+    s.workedIn('tested', 's2');
+    s.close();
+    expect(s.updates().map((u) => [u.id, u.status, u.late])).toEqual([['tested', 'working', undefined], ['plain', 'next', true]]);
+    expect(s.changes().map((c) => c.id)).toEqual(['tested']);
+    expect([...s.open()]).toEqual([['s1', [{ id: 'tested', text: 'tested' }]]]);
+  });
+});

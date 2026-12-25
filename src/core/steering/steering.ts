@@ -218,12 +218,16 @@ export class Steering {
     }
   }
 
-  /** The answer is being written, or the run has ended: what nobody has started on is for the next run. */
+  /**
+   * The answer is being written, or the run has ended: what nobody has started on is for the next run.
+   * One that something was made from stays, though not all of it is in: it is not to be done over.
+   */
   close(): void {
     if (this.over) return;
     this.over = true;
     for (const entry of this.entries) {
-      if (entry.status === 'sorting' || entry.status === 'passed') this.move(entry, 'next', { late: true, to: undefined });
+      if (entry.held && entry.status === 'passed') this.move(entry, 'working');
+      else if (entry.status === 'sorting' || entry.status === 'passed') this.move(entry, 'next', { late: true, to: undefined });
       else if (entry.status === 'working' && !entry.waitingOn.size) this.move(entry, 'done');
     }
   }

@@ -629,6 +629,30 @@ describe('a run that is stopped and gone on with later', () => {
     for (const title of ['Backend\n  now in Rust', 'Docs\n  made', 'Site\n  now in blue']) expect(third).toContain(`[COMPLETED] ${title}`);
   });
 
+  it('has a change that something was made from already, though its worker had not read it', async () => {
+    const stop = new AbortController();
+    const [meaning, slow] = [gate<string>(), gate<string>()];
+    const r = await start('T1', {
+      plan: () => plan([section('api', 'Backend', [piece('store'), piece('routes')]), section('docs', 'Docs')]), work: (a) => (a.all.includes('Do routes') ? slow.passed : 'done'),
+      adjust: (a) => (a.nth === 1 ? meaning.passed : '{"pieces":[],"add":[{"title":"Load test","description":"Measure it under load, in Rust","expectedOutput":"numbers","dependsOn":["routes"]}]}'),
+    }, { signal: stop.signal });
+    await r.when('work', about('Do routes'));
+    r.cascade.steer('Add a health check');
+    await r.when('adjust');
+    const ids = [r.cascade.steer(RUST).id, r.cascade.steer('Also tell me how much load it takes').id];
+    await r.when('sort', (a) => a.nth === 3);
+    await new Promise((s) => setTimeout(s, 20));
+    meaning.open('{"pieces":[{"id":"store"}]}');
+    await r.when('adjust', (a) => a.nth === 2);
+    await vi.waitFor(() => expect(r.states(ids[1]).at(-1)).toBe('working'));
+    stop.abort();
+    slow.open('routes done');
+    const { steered } = await r.run;
+    expect(steered!.filter((s) => ids.includes(s.id)).map((s) => s.status)).toEqual(['working', 'working']); // not one to send again
+    const rest = (await r.cascade.prepareDurableResume())!;
+    expect(rest).toContain(`- "${RUST}"\n- "Also tell me how much load it takes"`);
+  });
+
   it('keeps a section and the fix that was made under the same name', async () => {
     const stop = new AbortController();
     const reviewing = gate<string>();
