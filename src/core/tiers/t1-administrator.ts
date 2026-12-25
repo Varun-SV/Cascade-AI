@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { writeGuardedWorkspaceFile } from '../../tools/utils/guarded-write.js';
-import { UNFINISHED, VERDICT_PROMPT, parseReviewResponse, reviewStatusLine, finalReviewPrompt, type ReviewVerdict } from './review.js';
+import { UNFINISHED, VERDICT_PROMPT, WORK_LEFT_OUT, parseReviewResponse, reviewStatusLine, finalReviewPrompt, type ReviewVerdict } from './review.js';
 import type {
   Handover,
   ModelInfo,
@@ -51,7 +51,7 @@ import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequir
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
-import { NO_LONGER, REVIEW_TOKENS, handOver, handoverRoom, isCut, piecesOf, reviewRoom, workOf } from './handover.js';
+import { NO_LONGER, REVIEW_TOKENS, handOver, handoverRoom, isCut, piecesOf, promptRoom, reviewRoom, workOf } from './handover.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
@@ -805,7 +805,8 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       ...(this.acceptance ? { more: acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) } : {}),
     };
     const beside = finalReviewPrompt(originalPrompt, '', { ...options, cut: true }).length + t2Results.length * 300;
-    const work = workOf(t2Results, reviewRoom(this.router.getModelForTier?.('T1')?.contextWindow, beside), originalPrompt);
+    const window = this.router.getModelForTier?.('T1')?.contextWindow ?? 0;
+    const work = workOf(t2Results, reviewRoom(window, beside), originalPrompt);
 
     // A section can be PARTIAL for two very different reasons: the pipeline
     // fell short, or the user was asked about an escalation and explicitly
@@ -830,21 +831,25 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
 
     const prompt = finalReviewPrompt(originalPrompt, sectionsText, { ...options, cut: work.some(isCut) });
 
-    const ask = async (messages: ConversationMessage[]) => (await this.generateTracked('T1', {
+    const ask = async (messages: ConversationMessage[], maxTokens = REVIEW_TOKENS) => (await this.generateTracked('T1', {
       messages,
       systemPrompt: this.systemPromptOverride + 'You review work before it is handed over. You are careful and fair.',
       // With room for a model that thinks first.
-      maxTokens: REVIEW_TOKENS,
+      maxTokens,
       temperature: 0,
     })).content;
     try {
       const said = await ask([{ role: 'user', content: prompt }]);
       const verdict = parseReviewResponse(said);
       if (!verdict.unfinished || this.router.isWrappingUp?.()) return verdict;
+      if (!said.trim()) return parseReviewResponse(await ask([{ role: 'user', content: `${prompt}\n\nKeep it short.` }]));
+      // Where the work and what was found in it are more than its model can read, what was found has to do.
+      const whole = prompt.length + said.length + VERDICT_PROMPT.length <= promptRoom(window, REVIEW_TOKENS);
+      const answer = whole ? REVIEW_TOKENS : Math.min(REVIEW_TOKENS, Math.floor(window / 4));
+      const again = whole ? prompt : finalReviewPrompt(originalPrompt, WORK_LEFT_OUT, options);
+      const found = whole ? said : said.slice(0, Math.max(2_000, promptRoom(window, answer) - again.length - VERDICT_PROMPT.length));
       // Read together with what it had found: also what it could not see.
-      return parseReviewResponse(said.trim()
-        ? `${said}\n${await ask([{ role: 'user', content: prompt }, { role: 'assistant', content: said }, { role: 'user', content: VERDICT_PROMPT }])}`
-        : await ask([{ role: 'user', content: `${prompt}\n\nKeep it short.` }]));
+      return parseReviewResponse(`${said}\n${await ask([{ role: 'user', content: again }, { role: 'assistant', content: found }, { role: 'user', content: VERDICT_PROMPT }], answer)}`);
     } catch {
       // Not turned down when it can't be asked, to avoid infinite loops on rate limits.
       return UNFINISHED;

@@ -50,6 +50,9 @@ export const UNFINISHED: ReviewVerdict = { approved: true, unfinished: true, gap
 /** Asked once of a review that broke off after what it looked for. */
 export const VERDICT_PROMPT = 'You stopped before your verdict. Give it now, from what you found: APPROVED, or REJECTED in the shape you were given, and nothing else.';
 
+/** In place of the work, where there is no room for it beside what was found in it. */
+export const WORK_LEFT_OUT = 'You have read it. It is left out here: go by what you found in it.';
+
 /** Cap on the status-line summary. Long enough to be specific, short enough to sit in a chip. */
 const SUMMARY_MAX = 120;
 

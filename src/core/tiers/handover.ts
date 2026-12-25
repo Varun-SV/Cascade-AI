@@ -29,9 +29,13 @@ export const handoverRoom = (contextWindow = 0): number =>
 /** What the final review may answer with, in tokens. */
 export const REVIEW_TOKENS = 4_000;
 
+/** Characters a model can be sent, by its context window, beside an answer of `answer` tokens. */
+export const promptRoom = (contextWindow = 0, answer = 0): number =>
+  contextWindow > 0 ? Math.max(0, Math.floor((contextWindow - answer - 300) * CHARS_PER_TOKEN * 0.9)) : Number.POSITIVE_INFINITY;
+
 /** The room for the work in the final review, by the context window of its model, beside `other` characters of prompt. */
 export const reviewRoom = (contextWindow = 0, other = 0): number =>
-  contextWindow > 0 ? Math.max(2_000, Math.min(MAX_REVIEW_CHARS, Math.floor((contextWindow - REVIEW_TOKENS - 300) * CHARS_PER_TOKEN * 0.9) - other)) : MAX_REVIEW_CHARS;
+  Math.max(2_000, Math.min(MAX_REVIEW_CHARS, promptRoom(contextWindow, REVIEW_TOKENS) - other));
 
 const textOf = (r: T3Result): string => (typeof r.output === 'string' ? r.output : JSON.stringify(r.output)).trim();
 

@@ -153,6 +153,19 @@ describe('a final review that breaks off before its verdict', () => {
     expect(r.actions).toContain('Review passed');
   });
 
+  it('is asked for it with what it found alone when its model has no room for the work as well', async () => {
+    const found = `${Array.from({ length: 150 }, (_, i) => `CHECK: price ${i} → "Cold brew ₹${i}", as it was asked for in the request`).join('\n')}\nCHECK: a team → nobody is named`;
+    const r = await start('T1', { plan: () => once, work: () => 'Cold brew and filter coffee. '.repeat(2_000), review: () => found });
+    const tiers = r.router['tierModels'] as Map<string, ModelInfo>;
+    tiers.set('T1', { ...tiers.get('T1')!, contextWindow: 8_000 });
+    await r.run;
+    const [first, again] = [r.of('review')[0]!, r.of('verdict')[0]!];
+    for (const a of [first, again]) expect(a.all.length / 4 + a.maxTokens!, a.kind).toBeLessThan(8_000);
+    expect(again.all).toContain('nobody is named');
+    expect(again.all).toContain('Build me a small web service in Go'); // what they asked for
+    expect(again.all).not.toContain('Cold brew and filter coffee.');
+  });
+
   it('still says what it could not see when the verdict comes afterwards', async () => {
     const r = await start('T1', { plan: () => once, work, review: () => 'CHECK: a menu → "Cold brew"\nCHECK: a price → not shown' });
     await r.run;
