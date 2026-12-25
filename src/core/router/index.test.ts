@@ -7,7 +7,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CascadeRouter, credentialIdentityKeys, discoveryCacheKey, resetCredentialIdentitiesForTest } from './index.js';
 import crypto from 'node:crypto';
-import type { CascadeConfig } from '../../types.js';
+import type { CascadeConfig, ModelInfo } from '../../types.js';
 import { CascadeConfigSchema } from '../../config/schema.js';
 import type { TpmLimiter } from './tpm-limiter.js';
 
@@ -204,6 +204,26 @@ describe('CascadeRouter — a rate limit with one provider', () => {
     expect((await call).content).toBe('ok');
     expect(stream).toHaveBeenCalledTimes(2);
     expect(limiter.snapshot()['openai']!.tokensPerMinute).toBe(600_000);
+  });
+
+  it('asks the same one again for a call with a picture, which no text model gets instead', async () => {
+    const { AnthropicProvider } = await import('../../providers/anthropic.js');
+    for (const others of [false, true]) {
+      const { router, stream } = await only();
+      const inner = router as unknown as { selector: { selectVisionModel: () => ModelInfo | null; selectForTier: (t: string) => ModelInfo | null } };
+      const blind = { ...router.getAvailableModels().find((m) => m.id === 'gpt-4o')!, id: 'text-only', provider: 'anthropic' as const, isVisionCapable: false };
+      if (others) { const pick = inner.selector.selectForTier.bind(inner.selector); inner.selector.selectForTier = (t) => pick(t) ?? blind; }
+      const text = vi.spyOn(AnthropicProvider.prototype, 'generateStream').mockResolvedValue(ok);
+      const used: string[] = [];
+      let n = 0;
+      stream.mockImplementation(async function (this: { model: ModelInfo }) { used.push(this.model.id); if (!n++) throw refusal('600000'); return ok; });
+      vi.useFakeTimers();
+      const call = router.generate('T1', { messages: [{ role: 'user', content: 'What is this?' }], maxTokens: 100 }, undefined, true);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect((await call).content, String(others)).toBe('ok');
+      expect([used.length, used[0] === used[1], text.mock.calls.length]).toEqual([2, true, 0]);
+      vi.restoreAllMocks(); vi.useRealTimers();
+    }
   });
 
   it('gives up after a few times, and says what the provider said', async () => {

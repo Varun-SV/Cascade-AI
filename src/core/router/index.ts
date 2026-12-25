@@ -1304,8 +1304,11 @@ export class CascadeRouter extends EventEmitter {
     // (e.g. an availability probe was inconclusive at startup), fall back to the
     // selector's live "any available model" pick rather than hard-failing — a
     // single configured deployment should be able to serve every tier.
+    // A call that waited goes back to the model that refused it: for one with a picture the selector
+    // has none while that one's provider backs off.
+    const waitedFor = (options as GenerateOptions & { _waitedFor?: ModelInfo })._waitedFor;
     let model = requireVision
-      ? this.selector.selectVisionModel()
+      ? this.selector.selectVisionModel() ?? waitedFor
       : (options.model ?? this.tierModels.get(tier) ?? this.selector.selectForTier(tier) ?? undefined);
 
     // Taken before anything is submitted, so it orders this call against any
@@ -1327,7 +1330,7 @@ export class CascadeRouter extends EventEmitter {
     // what the backoff is for, and a bound model was walking straight through
     // it while every selector path respected it.
     if (model && !this.isModelOut(model) && this.scopesFor(model).some((sc) => !this.failover.isProviderAvailable(sc))) {
-      const alt = this.selector.selectForTier(tier);
+      const alt = requireVision ? this.selector.selectVisionModel() : this.selector.selectForTier(tier);
       if (alt && alt.id !== model.id) {
         this.ensureProvider(alt, this.config.providers);
         this.emit('failover', {
@@ -1554,7 +1557,7 @@ export class CascadeRouter extends EventEmitter {
       // off. Reroute rather than refuse — the backoff is a preference, and a
       // request that can be served elsewhere should be.
       if (this.scopesFor(model).some((sc) => !this.failover.isProviderAvailable(sc))) {
-        const alt = this.selector.selectForTier(tier);
+        const alt = requireVision ? this.selector.selectVisionModel() : this.selector.selectForTier(tier);
         if (alt && alt.id !== model.id) {
           this.tpmLimiter?.refund(model.provider, setAside);
           this.ensureProvider(alt, this.config.providers);
@@ -1940,7 +1943,7 @@ export class CascadeRouter extends EventEmitter {
             wait.release();
           }
           if (runGeneration !== this.runGeneration) throw err;
-          return this.generate(tier, { ...asOffered, _rateRetry: nth } as GenerateOptions, onChunk, requireVision);
+          return this.generate(tier, { ...asOffered, _rateRetry: nth, _waitedFor: model } as GenerateOptions, onChunk, requireVision);
         }
       }
       // Stale / invalid model id (e.g. a retired preview that 404s). Drop it so
