@@ -5,27 +5,43 @@ const NAMES: Record<ProviderType, string> = {
   ollama: 'Ollama', chatgpt: 'The ChatGPT plan', 'openai-compatible': 'The OpenAI-compatible endpoint',
 };
 
+/** Where keys are set, unless the app says what it calls the place (`CascadeConfig.keysPlace`). */
+export const KEYS_PLACE = 'Settings > Providers';
+
+type Provider = Pick<ProviderConfig, 'type' | 'label' | 'baseUrl'>;
+
+/** An address without the user name, password or query it may carry. */
+function hostOf(address: string | undefined): string | undefined {
+  try { return address ? new URL(address).host : undefined; } catch { return undefined; }
+}
+
 /** A provider as the person knows it: the name they gave it, or its own. */
-export function providerName(cfg: Pick<ProviderConfig, 'type' | 'label' | 'baseUrl'>): string {
-  if (cfg.label?.trim()) return cfg.label.trim();
-  if (cfg.type === 'openai-compatible' && cfg.baseUrl) {
-    try { return new URL(cfg.baseUrl).host; } catch { /* not an address: named by its kind */ }
-  }
-  return NAMES[cfg.type] ?? cfg.type;
+export function providerName(cfg: Provider): string {
+  return cfg.label?.trim() || (cfg.type === 'openai-compatible' && hostOf(cfg.baseUrl)) || NAMES[cfg.type] || cfg.type;
 }
 
 /**
- * Why a provider can't be used, for the person who set it up. What it says about a refused key is
- * left out: it quotes the key back, in part, and this ends up in a chat and in the server's log.
+ * Why a provider can't be used, for the person who set it up, by the status it answered with (none:
+ * no answer). Never in its own words: they can quote back the key they were sent, and this ends up
+ * in a chat and in the server's log.
  */
-export function refusal(cfg: Pick<ProviderConfig, 'type' | 'label' | 'baseUrl'>, status: number | undefined, said: string): string {
+export function refusal(cfg: Provider, status: number | undefined, keysPlace = KEYS_PLACE): string {
   const name = providerName(cfg);
-  let reason = said.trim().slice(0, 200);
-  while (reason.endsWith('.')) reason = reason.slice(0, -1);
-  if (status === 401) return `${name} refused the API key. Check in Settings > Providers that it was copied in full and is still active.`;
-  if (status === 403) return `${name} refused access${reason ? `: ${reason}` : ''}.`;
-  if (status) return `${name} answered with an error (HTTP ${status})${reason ? `: ${reason}` : ''}.`;
-  return `${name} could not be reached${reason ? ` (${reason})` : ''}.`;
+  if (status === 401) return `${name} refused the API key. Check in ${keysPlace} that it was copied in full and is still active.`;
+  if (status === 403) return `${name} refused access (HTTP 403). The key may not be allowed to use this, or your region may not be supported. Check it in ${keysPlace}.`;
+  if (status === 429) return `${name} is turning requests away for now (HTTP 429). Try again in a minute.`;
+  if (status && status >= 500) return `${name} is having problems of its own (HTTP ${status}). Try again in a minute.`;
+  if (status) return `${name} answered with an error (HTTP ${status}). Check it in ${keysPlace}.`;
+  const at = hostOf(cfg.baseUrl);
+  return `${name} could not be reached${at && at !== name ? ` at ${at}` : ''}. Check it in ${keysPlace}.`;
+}
+
+/** A provider that answered its availability check with an error, or not at all (no status). */
+export class NotAvailableError extends Error {
+  constructor(cfg: Provider, readonly status: number | undefined, cause?: unknown) {
+    super(refusal(cfg, status), { cause });
+    this.name = 'NotAvailableError';
+  }
 }
 
 /** Not one configured provider can be used, so a run can't start. `code` is for a host that offers a way to fix it. */

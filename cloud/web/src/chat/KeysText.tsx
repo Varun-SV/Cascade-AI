@@ -1,4 +1,4 @@
-/** Where keys are set, in the words the server uses for it (`inThisApp` in the server's runs.ts). */
+/** Where keys are set, in the words the server uses for it (`keysPlace` in its runs.ts). */
 const PLACE = 'Settings > API keys';
 
 /** A message that may send the person to their keys: there, it opens them. */

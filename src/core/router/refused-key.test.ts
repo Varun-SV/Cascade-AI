@@ -53,13 +53,34 @@ describe('a run whose only provider refuses the key', () => {
     await expect(run([{ type: 'openai', apiKey: 'sk-abcdwxyz', baseUrl: `${origin}/v1` }], 'What is the capital of France?')).rejects.toThrow('OpenAI refused the API key.');
   });
 
-  it('gives the provider\'s own reason when it is not the key', async () => {
-    status = 403; message = 'Country, region, or territory not supported';
-    await expect(run([{ type: 'openai', apiKey: 'sk-x', baseUrl: `${origin}/v1` }])).rejects.toThrow('OpenAI refused access: Country, region, or territory not supported');
+  // A gateway may echo what it was sent, with any status, and an address may carry a password.
+  it.each([
+    ['refuses access', 403, 'OpenAI refused access (HTTP 403). The key may not be allowed to use this, or your region may not be supported. Check it in Settings > Providers.'],
+    ['is not at that address', 404, 'OpenAI answered with an error (HTTP 404). Check it in Settings > Providers.'],
+    ['is down', 500, 'OpenAI is having problems of its own (HTTP 500). Try again in a minute.'],
+  ])('says what it means when the provider %s, and nothing of what the provider said', async (_what, code, want) => {
+    status = code; message = 'Bad header: Bearer sk-live-SENSITIVE';
+    const err = await run([{ type: 'openai', apiKey: 'sk-x', baseUrl: `${origin}/v1` }]).catch((e: Error) => e) as Error;
+    expect(err.message).toBe(want);
+    const gateway = await run([{ type: 'openai-compatible', label: 'Gateway', apiKey: 'sk-x', baseUrl: `${origin}/v1`, local: false }]).catch((e: Error) => e) as Error;
+    expect(gateway.message).toBe(want.replace('OpenAI', 'Gateway'));
+    expect(logged.length).toBeGreaterThan(0);
+    expect(logged.join('\n')).not.toContain('SENSITIVE');
   });
 
-  it('says one that is not there could not be reached', async () => {
-    await expect(run([{ type: 'openai-compatible', label: 'My server', baseUrl: 'http://127.0.0.1:9/v1' }])).rejects.toThrow(/^My server could not be reached/);
+  it('says one that is not there could not be reached, and where it looked, without what else the address holds', async () => {
+    const err = await run([{ type: 'openai-compatible', label: 'My server', baseUrl: 'http://me:SENSITIVE@127.0.0.1:9/v1?key=SENSITIVE' }]).catch((e: Error) => e) as Error;
+    expect(err.message).toBe('My server could not be reached at 127.0.0.1:9. Check it in Settings > Providers.');
+    expect(logged.join('\n')).not.toContain('SENSITIVE');
+  });
+
+  it('calls the place keys are set what the app it runs in calls it', async () => {
+    const host = (providers: ProviderConfig[]) => new Cascade({
+      version: '1.0', defaultIdentityId: 'default', providers, keysPlace: 'Settings > API keys', models: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false },
+      telemetry: { enabled: false }, memory: {}, workspace: {},
+    } as unknown as CascadeConfig, process.cwd()).run({ prompt: 'What is the capital of France?' });
+    await expect(host([{ type: 'openai', apiKey: 'sk-x', baseUrl: `${origin}/v1` }])).rejects.toThrow('Check in Settings > API keys that');
+    await expect(host([{ type: 'ollama' }])).rejects.toThrow('Add an API key in Settings > API keys');
   });
 
   it('is not said of one whose credit ran out in an earlier run of the session', async () => {
@@ -72,6 +93,18 @@ describe('a run whose only provider refuses the key', () => {
     credit = false;
     expect(await ask()).toMatch(/quota/i);
     credit = true;
+    expect(await ask()).toBe('Paris.');
+  });
+
+  it('is asked again at the next message, as one that was down may be back', async () => {
+    status = 503;
+    const cascade = new Cascade({
+      version: '1.0', defaultIdentityId: 'default', providers: [{ type: 'openai', apiKey: 'sk-back-again', baseUrl: `${origin}/v1` }], models: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false },
+      telemetry: { enabled: false }, memory: {}, workspace: {},
+    } as unknown as CascadeConfig, process.cwd());
+    const ask = () => cascade.run({ prompt: 'What is the capital of France?' }).then((r) => r.output, (e: Error) => e.message);
+    expect(await ask()).toMatch(/^OpenAI is having problems/);
+    status = 200; credit = true;
     expect(await ask()).toBe('Paris.');
   });
 

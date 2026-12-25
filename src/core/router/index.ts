@@ -27,7 +27,7 @@ import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { OpenAIProvider } from '../../providers/openai.js';
 import { ProviderUnreachableError } from '../../providers/base.js';
-import { NoUsableProviderError, refusal } from '../../providers/refusal.js';
+import { KEYS_PLACE, NoUsableProviderError, NotAvailableError, refusal } from '../../providers/refusal.js';
 import type { BaseProvider } from '../../providers/base.js';
 import { ModelSelector } from './selector.js';
 import { countScreenshots, fitScreenshots } from './screenshots.js';
@@ -1845,7 +1845,7 @@ export class CascadeRouter extends EventEmitter {
           scope,
           // Kept so a later call refused on this verdict can say what actually
           // happened, instead of inventing its own vaguer explanation.
-          ...(doesNotEase ? { detail: describeProviderError(classified, model.id) } : {}),
+          ...(doesNotEase ? { detail: describeProviderError(classified, model.id, this.config.keysPlace) } : {}),
         });
         // For a vision call the recursive retry re-resolves through
         // selectVisionModel() and ignores the tier binding, so announcing the
@@ -1882,7 +1882,7 @@ export class CascadeRouter extends EventEmitter {
             provider: model.provider,
             modelId: model.id,
             kind: classified.kind,
-            message: describeProviderError(classified, model.id),
+            message: describeProviderError(classified, model.id, this.config.keysPlace),
             ...(fallback ? { failedOverTo: `${fallback.provider}:${fallback.id}` } : {}),
           });
         }
@@ -2000,7 +2000,7 @@ export class CascadeRouter extends EventEmitter {
       // about which of their accounts to go and look at. Scoped to the two kinds
       // this branch handles: the 404 path above builds a richer verdict of its
       // own, and a transient failure usually says what it is.
-      if (doesNotEase) throw enrichProviderError(err, classified, model.id);
+      if (doesNotEase) throw enrichProviderError(err, classified, model.id, this.config.keysPlace);
       throw err;
     } finally {
       releaseLocalSlot?.();
@@ -2574,9 +2574,8 @@ export class CascadeRouter extends EventEmitter {
     // By how each answered at the start, not by what a run made of it since: credit that ran out in one is asked for again in the next.
     const asked = own.length ? own : this.config.providers;
     if (!asked.length || !asked.every((p) => this.probeFailures.has(p.type)) || this.selector.getUsableModels().length) return undefined;
-    if (!own.length) return 'No AI provider is set up yet. Add an API key in Settings > Providers, or start Ollama to use a model on this computer.';
-    const why = [...new Set(own.map((p) => this.probeFailures.get(p.type)).filter((r): r is string => !!r))].join(' ');
-    return why.includes('Settings') ? why : `${why} Check it in Settings > Providers.`;
+    if (!own.length) return `No AI provider is set up yet. Add an API key in ${this.config.keysPlace ?? KEYS_PLACE}, or start Ollama to use a model on this computer.`;
+    return [...new Set(own.map((p) => this.probeFailures.get(p.type)).filter((r): r is string => !!r))].join(' ');
   }
 
   /**
@@ -2619,11 +2618,12 @@ export class CascadeRouter extends EventEmitter {
           if (proof) provenProviders.set(proof, Date.now());
         } else {
           this.emitProbeFailure(cfg, configs, cfg.type === 'ollama'
-            ? refusal(cfg, undefined, cfg.baseUrl ?? OLLAMA_BASE_URL)
+            ? refusal({ ...cfg, baseUrl: cfg.baseUrl ?? OLLAMA_BASE_URL }, undefined, this.config.keysPlace)
             : 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
         }
       } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = err instanceof NotAvailableError ? refusal(cfg, err.status, this.config.keysPlace)
+          : err instanceof Error ? err.message : String(err);
         // A failure that says nothing about the credentials — a rate limit, a
         // 5xx, a DNS blip — leaves the provider USABLE. Erasing it for the whole
         // session over a momentary blip is the failure this file already

@@ -6,7 +6,7 @@ import OpenAI from 'openai';
 import type { GenerateOptions, ModelInfo, ProviderConfig } from '../types.js';
 import { OpenAIProvider, chatToolsNeedNoReasoning } from './openai.js';
 import { isChatModel } from './model-filter.js';
-import { refusal } from './refusal.js';
+import { NotAvailableError } from './refusal.js';
 import { preferIpv4Host, nodeHttpFetch, type NodeHttpFetchOptions } from '../utils/net.js';
 import { isLocalEndpoint, withResolvedPricing } from '../core/router/pricing.js';
 
@@ -140,10 +140,10 @@ export class OpenAICompatibleProvider extends OpenAIProvider {
     try {
       res = await nodeHttpFetch(this.modelsUrl(), { headers: this.authHeaders() }, 0, this.redirectPolicy());
     } catch (err) {
-      throw new Error(refusal(this.config, undefined, err instanceof Error ? err.message : String(err)), { cause: err });
+      throw new NotAvailableError(this.config, undefined, err);
     }
     if (res.ok) return true;
-    const said = await res.json().then((b) => (b as { error?: { message?: unknown } } | null)?.error?.message, () => undefined);
-    throw new Error(refusal(this.config, res.status, typeof said === 'string' ? said : ''));
+    await res.body?.cancel().catch(() => undefined);
+    throw new NotAvailableError(this.config, res.status);
   }
 }

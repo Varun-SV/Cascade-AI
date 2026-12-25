@@ -899,6 +899,8 @@ export interface CascadeConfig {
   version: '1.0';
   defaultIdentityId?: string;
   providers: ProviderConfig[];
+  /** What the app this runs in calls the place keys are set, for messages about a key. Default: "Settings > Providers". */
+  keysPlace?: string;
   models: ModelOverrides;
   tools: ToolsConfig;
   hooks: HooksConfig;

@@ -21,7 +21,7 @@ import { isChatModel } from './model-filter.js';
 import { isNoReasoningRefusal, isOpenAIReasoningModel, noteNoReasoningRefused, openaiReasoningEffort } from './thinking.js';
 import { proxyFetch } from '../utils/proxy.js';
 import { toStrictSchema } from './strict-schema.js';
-import { refusal } from './refusal.js';
+import { NotAvailableError } from './refusal.js';
 
 /**
  * Reasoning-family models (o1/o3/o4, gpt-5*) reject the classic `max_tokens`
@@ -712,8 +712,7 @@ export class OpenAIProvider extends BaseProvider {
       await this.client.models.list();
       return true;
     } catch (err) {
-      const e = err as { status?: number; error?: { message?: unknown }; message?: string };
-      throw new Error(refusal(this.config, e.status, typeof e.error?.message === 'string' ? e.error.message : e.message ?? ''), { cause: err });
+      throw new NotAvailableError(this.config, (err as { status?: number }).status, err);
     }
   }
 
