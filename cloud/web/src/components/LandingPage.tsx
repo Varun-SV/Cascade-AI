@@ -131,6 +131,8 @@ export default function LandingPage({ config, onDevLogin, reduceMotion = false }
     let disposed = false;
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // Whoever asks their browser to save data gets the still page: the scene is most of the download.
+    if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) { setNoWebgl(true); return; }
     // three.js loads only here, so signed-in visitors never download it.
     import('./landing/descentScene.js').then(({ createDescentScene }) => {
       if (disposed) return;

@@ -21,7 +21,8 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown while the scripts arrive; React takes its place (Start.tsx has the same). -->
+    <div id="root"><div class="flex h-dvh items-center justify-center text-ink-400" role="status"><span class="shimmer-text text-sm font-medium">Loading Cascade…</span></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
