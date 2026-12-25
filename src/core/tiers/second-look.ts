@@ -161,13 +161,47 @@ const ENDS_BADLY = /^(?:exit|return) (?:[1-9]|"?\$)|^false$/;
 /** What comes before a command whose outcome is not that of the whole, or that may not have run at all. */
 const MASKED = /^(?:if|elif|while|until|then|else|!)\s/;
 
-/** What `set` has switched on by then, and not off again. Switched on only where that is sure to have run. */
+/** `for x in a b`: its body runs, as it has something to go through. */
+const RUNS_ITS_BODY = /^for \w+ in (?!.*[$*?[`])\S/;
+const roundOnes = (run: string): number => { const bare = run.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ''); return bare.split('(').length - bare.split(')').length; };
+
+/** The blocks that a part stands in, and for each whether that is sure to run. `ended`: the command may have ended by then, and well. */
+function wayTo(parts: readonly Part[], at: number): { open: boolean[]; ended: boolean } {
+  const open: Array<{ by: string; sure: boolean }> = [];
+  const upTo = (ended: boolean) => ({ open: open.map((b) => b.sure), ended });
+  for (let i = 0; i < at; i++) {
+    const run = parts[i]!.run.replace(/^(?:do|then|else)\s+/, '');
+    const before = parts[i - 1]?.then ?? ';';
+    if (/^(?:exec|break|continue|trap)\b/.test(run)) return upTo(true);
+    if (/^(?:exit|return)\b(?!\s+[1-9])/.test(run) && !(before === '||' && /^exit "?\$\?"?$/.test(run))) return upTo(true);
+    const word = /^(?:if|while|until|case|select|for|fi|done|esac)\b/.exec(run)?.[0];
+    if (word === 'fi' || word === 'done' || word === 'esac') { open.pop(); continue; }
+    if (word) open.push({ by: word, sure: before === ';' && RUNS_ITS_BODY.test(run) });
+    else if (/^(?:function\s|[\w-]+\s*\(\))/.test(run)) open.push({ by: '{', sure: false });
+    else if (run.startsWith('{')) open.push({ by: '{', sure: before === ';' });
+    else if (run.startsWith('(') && roundOnes(run) > 0) open.push({ by: '(', sure: before === ';' });
+    else if (open.at(-1)?.by === (run.startsWith('}') ? '{' : '(') && (run.startsWith('}') || roundOnes(run) < 0)) open.pop();
+  }
+  return upTo(false);
+}
+
+/**
+ * Whether this part is sure to have run when the whole command went well. Not in a branch, or in a
+ * loop that may have had nothing to do: where the way through is not plain, nobody works it out.
+ */
+function surelyRan(parts: readonly Part[], at: number): boolean {
+  const { open, ended } = wayTo(parts, at);
+  return !ended && open.every(Boolean);
+}
+
+/** What `set` has switched on by then, and not off again: on only at the outermost, where it is sure to have run. */
 function optionsAt(parts: readonly Part[], at: number): { errexit: boolean; pipefail: boolean } {
   const on = { errexit: false, pipefail: false };
   parts.slice(0, at).forEach(({ run }, i) => {
-    if (!run.startsWith('set ')) return;
-    const surely = i === 0 || parts[i - 1]!.then === ';';
-    const words = run.split(/\s+/).slice(1);
+    if (!/^(?:(?:do|then|else|\{|\()\s*)?set /.test(run)) return;
+    const way = wayTo(parts, i);
+    const surely = run.startsWith('set ') && !way.ended && !way.open.length && (parts[i - 1]?.then ?? ';') === ';';
+    const words = run.slice(run.indexOf('set ')).split(/\s+/).slice(1);
     const turn = (name: string | undefined, to: boolean) => { if ((name === 'errexit' || name === 'pipefail') && (surely || !to)) on[name] = to; };
     for (let w = 0; w < words.length; w++) {
       const [, sign, letters] = /^([-+])(\w+)$/.exec(words[w]!) ?? [];
@@ -186,7 +220,7 @@ function optionsAt(parts: readonly Part[], at: number): { errexit: boolean; pipe
 function wentWell(parts: readonly Part[], at: number): boolean {
   const { run } = parts[at]!;
   if (/^if ! /.test(run) && parts[at]!.then === ';') return ENDS_BADLY.test(parts[at + 1]?.run.replace(/^then\s+/, '') ?? '');
-  if (MASKED.test(run) || /[^&>]&$/.test(run) || parts[at - 1]?.then === '||') return false;
+  if (MASKED.test(run) || /[^&>]&$/.test(run) || parts[at - 1]?.then === '||' || !surelyRan(parts, at)) return false;
   const { errexit, pipefail } = optionsAt(parts, at);
   let i = at;
   let alone = true; // Nothing comes after it in its list (`a && b`) so far.
@@ -270,6 +304,9 @@ function names(text: string, files: readonly string[]): boolean {
 /** Ways to start those programs that run nothing: to check how a file is spelt, or say which version they are. */
 const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_compile|compileall|ast|tokenize|pydoc|json\\.tool|pyflakes|flake8|pylint|mypy|ruff|black|isort)|npx (?:-\\S+ )*(?:eslint|prettier|tsc|stylelint|biome)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)`);
 
+/** A test runner that is asked for its tests, or to get them ready, and runs none; or is content when there are none. */
+const ONLY_LISTS = / (?:--co(?:llect-?only)?|--list(?:-?tests)?|-list|--fixtures(?:-per-test)?|--markers|--setup-(?:plan|only)|--dry-run|--no-run|--passWithNoTests|-DskipTests|-Dmaven\.test\.skip|-run ["']?\^\$)(?:[ ="']|$)|^(?:npx )?vitest list\b|^make (?:\S+ )*(?:-n|--just-print)\b/i;
+
 /**
  * Whether a command that went well has run the work, its tests, or the worker's own script on it,
  * and these went well too. To make the folder for that script, write it or copy a file is none of
@@ -300,7 +337,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     const words = spelt((code === undefined ? run : run.slice(0, run.indexOf(code))).replace(/\\/g, '/')).split(' ');
     const [first = '', ...rest] = words;
     if (RUNS_NOTHING.test(words.join(' '))) return false;
-    if (RUNS_TESTS.test(words.join(' '))) return true;
+    if (RUNS_TESTS.test(words.join(' '))) return !ONLY_LISTS.test(words.join(' '));
     if (first.includes('/') && (isOurs(first) || names(first, files))) return true;
     if (!RUNS_CODE.test(run)) return false;
     // As a script to run, not in the code of one, where it may be what is written.
@@ -337,10 +374,17 @@ export function editsData(command: string, changed: readonly string[]): boolean 
 export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 'status' | 'tried' | 'checked'>, work: TheWork): boolean =>
   status === 'COMPLETED' && checked === true && (tried ?? []).some((command) => concernsTheWork(command, work));
 
-/** Left behind by a run of the work, or there for git, and nothing that anybody asked for. */
+/** What a run of the work leaves behind, or git goes by. */
 const LEFT_BEHIND = /\.(db|sqlite\d?|db-\w+|sqlite\d?-\w+|log|lock|pyc|tmp|bak|swp)$|(^|\/)\.git(ignore|keep|attributes)$/i;
 /** What can't be tried, a text, a stylesheet or a drawing: whether it is right shows only to who has read it. */
-export const isToRead = (file: string): boolean => !canBeTried(file) && !NOT_THE_WORK.test(file) && !LEFT_BEHIND.test(file);
+export const isToRead = (file: string): boolean => !canBeTried(file) && !NOT_THE_WORK.test(file);
+/** By its name alone: it can be what somebody asked for all the same. */
+export const isLeftBehind = (file: string): boolean => LEFT_BEHIND.test(file);
+
+/** Whether a second look has tried this very file: a database can't be read, but its entries can be counted. */
+export const triedIt = (looks: ReadonlyArray<Pick<T3ResultPayload, 'tried'>>, file: string): boolean =>
+  // By its whole name: `claims.py` is not `claims.db`.
+  looks.some((l) => l.tried?.some((command) => command.includes(file.split('/').at(-1)!) && concernsTheWork(command, { dir: '\0', files: [file] })));
 
 const plain = (line: string): string => line.replace(/\s+/g, ' ').trim();
 /** The number that `file_read`, `cat -n` and `grep -n` put before a line. */
@@ -405,7 +449,7 @@ The rest of the work has been tried by running it, by somebody who made none of 
 
 const list = (files: readonly string[]): string => `${files.slice(0, MOST_FILES).map((f) => `\`${f}\``).join(', ')}${files.length > MOST_FILES ? ` and ${files.length - MOST_FILES} more` : ''}`;
 /** Of what it wrote, the files that are of any concern to the person: not its own notes and scripts. */
-const ofTheWork = (files: readonly string[]): string[] => files.filter((f) => (canBeTried(f) || isToRead(f)) && !/(^|\/)\./.test(f));
+const ofTheWork = (files: readonly string[]): string[] => files.filter((f) => (canBeTried(f) || (isToRead(f) && !isLeftBehind(f))) && !/(^|\/)\./.test(f));
 
 /** Said under the answer when a second look did not come to its end, with the files it may have left half changed. */
 export function unfinishedNote(looks: ReadonlyArray<Pick<T3ResultPayload, 'wrote'>>): string {

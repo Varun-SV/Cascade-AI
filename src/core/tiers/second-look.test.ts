@@ -75,12 +75,21 @@ describe('concernsTheWork', () => {
     'if python3 -m unittest; then echo ok; else echo bad; fi', '! python3 -m unittest', 'python3 -m unittest &', 'test -f x || python3 -m unittest', 'if test -f x; then python3 -m unittest; fi',
     `${check}; result=$?; echo $result`, `${check}; result=$?; python3 b.py; exit 0`, 'set -e\npython3 -m unittest | tail -5\nls', 'set -e\npython3 -m unittest && ls\necho done', 'set -e; test -f x && python3 -m unittest; ls',
     'bash -c "python3 -m unittest || true"', 'out=$(python3 -m unittest; echo done)', 'for t in a b; do python3 -m unittest; done; echo done', 'if ! python3 -m unittest; then echo failed; fi',
+    // The tests are only listed, or got ready.
+    'python3 -m pytest --collect-only', 'pytest --co', 'pytest -q --collect-only tests', 'npx vitest list', 'npx jest --listTests', 'npx playwright test --list', 'go test -list .* ./...', "go test -run '^$' ./...", 'cargo test --no-run', 'dotnet test --list-tests', 'make -n test', 'npm test -- --passWithNoTests', 'rspec --dry-run', 'mvn test -DskipTests',
+    // Where it is not certain that `set -e`, or the check itself, has run at all.
+    'if false; then echo skip; set -e; fi; python3 -m unittest; echo done', 'if test -f x; then echo skip; python3 -m unittest; fi', 'case $x in a) echo a; python3 -m unittest;; esac', 'while test -f x; do echo a; python3 -m unittest; done',
+    'test -f x || { echo no; python3 -m unittest; }', 'set -e; test -f x && { echo yes; python3 -m unittest; }; ls', 'for f in *.py; do python3 -m unittest || exit 1; done', 'for f in $(ls); do python3 -m unittest || exit 1; done',
+    'exit 0; python3 -m unittest', 'test -f x || exit 0; python3 -m unittest', 'test -f x || exit $x; python3 -m unittest', 'run() { echo a; python3 -m unittest; }; ls', "trap 'exit 0' EXIT; python3 -m unittest", 'for t in a b; do continue; python3 -m unittest || exit 1; done',
+    '(set -e; ls); python3 -m unittest; ls', 'for t in a b; do set -e; done; if test -f x; then echo a; python3 -m unittest; ls; fi',
     'set -e; set +e; python3 -m unittest; echo done', 'set -euo pipefail\nset +o errexit\npython3 -m unittest\nls', 'set -eo pipefail; set +o pipefail; python3 -m unittest | tail -5; ls', 'test -f x && set -e; python3 -m unittest; ls', 'set -u; python3 -m unittest; ls', 'set -o noclobber; python3 -m unittest; ls',
   ])('that it went well is not certain: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     'python3 -m unittest && ls', 'ls; python3 -m unittest', 'python3 -m unittest || exit 1', "python3 -m unittest || { echo 'it failed'; exit 1; }\necho done", 'python3 -m unittest &&\n  ls', 'python3 -m \\\n  unittest',
     `set -e\n${check}\nls`, 'set +e; ls; set -e; python3 -m unittest; ls', 'set -o errexit; python3 -m unittest; ls', 'set -e -u; python3 -m unittest; ls', `set -euo pipefail\n${check} 2>&1 | tail -5\nls`, 'python3 -m unittest | tail -5 && python3 -m unittest', `${check}; result=$?; python3 b.py; exit "$result"`,
     `${check}\nchecks=$?\npython3 b.py\ntests=$?\nfind . -type f\nexit $(( checks || tests ))`, `D=${dir}; python3 "$D/check.py"; acceptance=$?; python3 b.py; tests=$?; echo "$acceptance $tests"; test "$acceptance" -eq 0 && test "$tests" -eq 0`,
+    'pytest -n 4 -q', 'pytest --color=no tests', 'go test -run TestApprove ./...', 'python3 src/claims.py --list', 'npx vitest run --config x.ts',
+    'if test -f x; then echo x; fi; python3 -m unittest', 'test -f x || exit 1; python3 -m unittest', '{ echo a; python3 -m unittest; }', 'for t in a b; do echo $t; python3 -m unittest || exit 1; done; ls', 'set -e; if test -f x; then echo x; fi; python3 -m unittest; ls',
     'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
   ])('it surely went well: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it('takes the code of a script as it is', () => {
@@ -322,9 +331,35 @@ describe('the second look', () => {
 
     it('a database or a log that is left from a run, a list for git or an empty file is nothing to be read', async () => {
       const left = { toolCalls: [{ id: 'l', name: 'shell', input: { command: `node -e "for (const f of ['claims.db', 'run.log', 'claims.db-wal', '.gitignore']) require('fs').writeFileSync(f, 'x')"` } }] };
-      const r = await start('T1', { plan: () => plan([section('api', 'Backend', [piece('api-work', { files: ['claims.py', 'claims.db', 'run.log', '.gitignore'] })])]), work: ((api, second) => (a: Ask) => (a.all.includes(LOOK) ? second(a) : api(a)))(steps(write('claims.py', code('def approve(): pass')), write('requirements.txt', ''), left, 'Built.'), steps(...tried, REPORT)) }, { prompt: PROMPT, config: withTools(tools) });
+      const r = await start('T1', { plan: () => plan([section('api', 'Backend', [piece('api-work', { files: ['claims.py'] })])]), work: ((api, second) => (a: Ask) => (a.all.includes(LOOK) ? second(a) : api(a)))(steps(write('claims.py', code('def approve(): pass')), write('requirements.txt', ''), left, 'Built.'), steps(...tried, REPORT)) }, { prompt: PROMPT, config: withTools(tools) });
       await r.run;
       expect(r.of('review')).toHaveLength(0);
+    });
+
+    describe('a database, a log or a list for git that was asked for', () => {
+      const fill = { toolCalls: [{ id: 'f', name: 'shell', input: { command: `node -e "for (const f of ['claims.db', 'audit.log']) require('fs').writeFileSync(f, 'one entry')"` } }] };
+      const see = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+      const go = async (docs: Say[], look: Say[], how: { files?: string[]; prompt?: string } = {}) => {
+        const [api, data, second] = [steps(write('claims.py', code('def approve(): pass')), 'Built.'), steps(...docs), steps(...tried, ...look, REPORT)];
+        const r = await start('T1', { plan: () => plan([section('api', 'Backend', [piece('api-work')]), section('docs', 'Data', [piece('docs-work', how.files ? { files: how.files } : {})])]), work: (a) => (a.all.includes(LOOK) ? second(a) : a.all.includes('Do docs-work') ? data(a) : api(a)) }, { prompt: how.prompt ?? PROMPT, config: withTools(tools) });
+        await r.run;
+        return r.of('review');
+      };
+      it('is reviewed where the plan has it, or the request names it', async () => {
+        const [review] = await go([fill, 'Filled.'], [], { files: ['claims.db'] });
+        expect(review!.text).toMatch(/\*\*Data\*\*[^]*claims\.db \(9 B\)/);
+        expect(await go([fill, 'Filled.'], [], { prompt: `${PROMPT}, and write what was done to audit.log` })).toHaveLength(1);
+        expect(await go([write('.gitignore', '*.db'), 'Done.'], [], { prompt: `${PROMPT} with a .gitignore` })).toHaveLength(1);
+      });
+      it('is not where the second look has tried or read it, or where nobody asked', async () => {
+        expect(await go([fill, 'Filled.'], [see(`node -e "if (require('fs').readFileSync('claims.db', 'utf8') !== 'one entry') process.exit(1)"`)], { files: ['claims.db'] })).toHaveLength(0);
+        expect(await go([fill, 'Filled.'], [see('cat audit.log')], { prompt: `${PROMPT}, and write what was done to audit.log` })).toHaveLength(0);
+        expect(await go([fill, write('.gitignore', '*.db'), 'Filled.'], [])).toHaveLength(0);
+      });
+      it('is asked after when it was removed', async () => {
+        const [review] = await go([fill, 'Filled.'], [see(`node -e "require('fs').unlinkSync('claims.db')"`)], { files: ['claims.db'] });
+        expect(review!.text).toMatch(/not there any more: claims\.db/);
+      });
     });
 
     it('one that it removed is asked after, with the section that wrote it', async () => {

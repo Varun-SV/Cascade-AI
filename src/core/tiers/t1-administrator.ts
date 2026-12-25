@@ -48,7 +48,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { SECOND_LOOK_SECTION_ID, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, unfinishedNote, workTouched } from './second-look.js';
+import { SECOND_LOOK_SECTION_ID, isLeftBehind, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, triedIt, unfinishedNote, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -521,7 +521,7 @@ export class T1Administrator extends BaseTier implements Steerable {
       // made it better in twelve measured runs, and in nine had it done again: what the one put in
       // the other took out as not asked for, in turns. Only what was neither tried nor opened is
       // still for a reader, and a section that failed is done again in any case.
-      const unseen = looks.length ? this.unseenBy(looks, allT2Results) : undefined;
+      const unseen = looks.length ? this.unseenBy(looks, allT2Results, this.now(enrichedPrompt)) : undefined;
       if (unseen && !unseen.texts.length && !unseen.gone.length && !unseen.sections.length && !this.latest(lastPass).some((r) => r.status === 'FAILED')) {
         await this.router.getSteering?.()?.settled();
         if (this.changesHeard !== heard) continue;
@@ -707,13 +707,15 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
    * What a second look has not seen: texts it never read with the sections that wrote them, and
    * sections whose answer is all they made. And texts that it removed, which somebody may have asked for.
    */
-  private unseenBy(looks: readonly T2Result[], results: readonly T2Result[]): Unseen {
+  private unseenBy(looks: readonly T2Result[], results: readonly T2Result[], request: string): Unseen {
     const workers = looks.flatMap((r) => r.t3Results);
     const read = new Set(workers.flatMap((w) => w.read ?? []));
-    const { theirs, maybe } = this.filesOfRun();
-    const texts = theirs.filter((f) => isToRead(f) && !read.has(f));
+    const { theirs, maybe } = this.filesOfRun(request);
+    // A database that the work left when it was tried is nobody's; one that was to be filled is somebody's.
+    const asked = (f: string) => !isLeftBehind(f) || this.askedFor(request)(f);
+    const texts = theirs.filter((f) => isToRead(f) && asked(f) && !read.has(f) && !(isLeftBehind(f) && triedIt(workers, f)));
     const there = new Set([...theirs, ...maybe]);
-    const gone = [...new Set(workers.flatMap((w) => w.removed ?? []))].filter((f) => !there.has(f));
+    const gone = [...new Set(workers.flatMap((w) => w.removed ?? []))].filter((f) => !there.has(f) && asked(f));
     return {
       texts, gone,
       // Of a section only the workers that this is so of: its programs have been tried.
@@ -725,11 +727,18 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     };
   }
 
-  private filesOfRun(): { theirs: string[]; maybe: string[] } {
-    const { sure, maybe } = workTouched(this.router, this.toolRegistry);
-    // What the plan has them make is theirs, also when a script of theirs wrote it.
+  /** Whether a file is in the plan, or the request calls it by its name. */
+  private askedFor(request: string): (file: string) => boolean {
     const planned = new Set(this.parts.flatMap((p) => p.section.t3Subtasks.flatMap((t) => t.files ?? [])).map((f) => f.replace(/\\/g, '/').replace(/^\.\//, '')));
-    return { theirs: [...sure, ...maybe.filter((f) => planned.has(f))], maybe: maybe.filter((f) => !planned.has(f)) };
+    const words = new Set(request.split(/[\s"'`,;:()<>[\]]+/).map((w) => w.replace(/\.$/, '').split('/').at(-1)!));
+    return (file) => planned.has(file) || words.has(file.split('/').at(-1)!);
+  }
+
+  private filesOfRun(request: string): { theirs: string[]; maybe: string[] } {
+    const { sure, maybe } = workTouched(this.router, this.toolRegistry);
+    // What was asked for is theirs, also when a script of theirs wrote it.
+    const asked = this.askedFor(request);
+    return { theirs: [...sure, ...maybe.filter(asked)], maybe: maybe.filter((f) => !asked(f)) };
   }
 
   /** The request as it stands: every plan, review and answer from now on is made from this. */
@@ -904,7 +913,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // The work itself, and its manager's summary only where the work is too long to show whole. A
     // summary leaves things out, and the review took what it left out for missing: a team of six
     // whose summary named two was sent back as incomplete, and the fix pass made up another four.
-    const made = this.filesOfRun();
+    const made = this.filesOfRun(originalPrompt);
     const settled = only ? settledLine(made.theirs.filter((f) => !only.texts.includes(f)), t2Results.filter((r) => !only.sections.some((s) => s.sectionId === r.sectionId)).map((r) => r.sectionTitle), only.gone) : '';
     const options = {
       ...(earlier ? { earlier: earlier.gaps } : {}),
