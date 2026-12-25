@@ -84,7 +84,7 @@ import { ToolCreator, sandboxModeOf } from '../tools/tool-creator.js';
 import { CascadeCancelledError } from '../utils/retry.js';
 import { NoUsableProviderError } from '../providers/refusal.js';
 import { WorldStateDB } from './knowledge/world-state.js';
-import { ResumeStore, summarizeCompleted, type CompletedNode, type ResumeReason } from './orchestration/resume-store.js';
+import { ResumeStore, mergeCompleted, summarizeCompleted, type CompletedNode, type ResumeReason } from './orchestration/resume-store.js';
 import { PrivacyPaths } from './privacy/paths.js';
 import { CascadeIgnore } from '../config/ignore.js';
 import { statePath, STATE } from '../config/project-state.js';
@@ -97,7 +97,8 @@ import {
   estimateTokens, messagesTokens, needsCompaction, rollingSummary, mapReduceCompact, type Summarize,
 } from './context/compaction.js';
 import { GuidanceQueue } from './steering/guidance.js';
-import { Steering, asksForNothing, type SteerOptions, type SteerUpdate } from './steering/steering.js';
+import { withChanges } from './steering/changes.js';
+import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -171,7 +172,7 @@ export class Cascade extends EventEmitter {
    * fast path for the same-process case; the durable copy lives in `resumeStore`
    * so a crash or an exit no longer throws away everything already finished.
    */
-  private lastInterruptedRun?: { prompt: string; partialOutput: string; taskId: string };
+  private lastInterruptedRun?: { prompt: string; partialOutput: string; taskId: string; changes: UserChange[] };
   /** Durable resume checkpoints. See core/orchestration/resume-store.ts. */
   private resumeStore?: ResumeStore;
   /** Claim held by an in-flight resume, settled once the run owns the work. */
@@ -180,7 +181,7 @@ export class Cascade extends EventEmitter {
    * Facts inherited from the checkpoint this run is resuming, so its own
    * checkpoint is cumulative rather than only covering this attempt.
    */
-  private resumedFrom?: { prompt: string; completed: CompletedNode[]; partialOutput: string };
+  private resumedFrom?: { prompt: string; completed: CompletedNode[]; partialOutput: string; changes: UserChange[] };
   /** Whether THIS run persisted a checkpoint of its own. Drives settle-vs-release. */
   private wroteCheckpointThisRun = false;
   /**
@@ -1562,24 +1563,14 @@ export class Cascade extends EventEmitter {
     // A resumed run's checkpoint must be CUMULATIVE. Saving only this attempt's
     // sections and then settling the claim discarded everything the earlier
     // attempts had already finished, so a third attempt re-did — and re-paid
-    // for — work two runs had completed. Sections are keyed by id so a node
-    // re-run in this attempt supersedes its inherited copy rather than
-    // appearing twice.
-    //
-    // Superseding is NOT unconditional last-write-wins. Plain overwrite let a
-    // re-run that came back PARTIAL replace an inherited COMPLETED, so the
-    // recovery state moved backwards and every later resume inherited the
-    // downgrade. Progress only goes forward here; genuinely invalidating a
-    // finished section needs an explicit act, not an incidental re-run.
-    const inherited = this.resumedFrom?.completed ?? [];
-    const merged = new Map<string, CompletedNode>();
-    for (const node of inherited) merged.set(node.id, node);
-    for (const node of this.currentRunCompleted) {
-      const existing = merged.get(node.id);
-      if (existing?.status === 'COMPLETED' && node.status !== 'COMPLETED') continue;
-      merged.set(node.id, node);
-    }
-    const completed = [...merged.values()];
+    // for — work two runs had completed. The same goes for what the user asked
+    // for meanwhile; a section that has yet to work some of it in is not done.
+    const changes = [...(this.resumedFrom?.changes ?? []), ...this.takenIn()];
+    const open = this.steering?.open();
+    const completed = mergeCompleted(this.resumedFrom?.completed ?? [], this.currentRunCompleted.map((node) => {
+      const without = open?.get(node.id)?.map((c) => c.text);
+      return without ? { ...node, status: 'PARTIAL', without } : node;
+    }));
 
     // The ORIGINAL prompt travels forward, so each resume does not nest the
     // previous continuation inside a longer one until the task is unreadable.
@@ -1605,6 +1596,7 @@ export class Cascade extends EventEmitter {
         ...(detail ? { detail } : {}),
         partialOutput: carriedPartial,
         completed,
+        ...(changes.length ? { changes } : {}),
       });
       // save() swallows filesystem errors by design, so `await` resolving is not
       // evidence anything was written. Trusting it marked a checkpoint present
@@ -1614,6 +1606,12 @@ export class Cascade extends EventEmitter {
     } catch {
       return false; /* never let checkpointing worsen an already-failing run */
     }
+  }
+
+  /** What the run took in of what the user said to it. It is over: what nobody has started on is theirs to send again. */
+  private takenIn(): UserChange[] {
+    this.steering?.close();
+    return this.steering?.changes() ?? [];
   }
 
   /** True when a task can be resumed via /continue (this process or a previous one). */
@@ -1647,7 +1645,7 @@ export class Cascade extends EventEmitter {
     this.lastInterruptedRun = undefined; // consume it
 
     this.raiseBudgetForResume(opts.maxTokens);
-    return this.buildResumePrompt(last.prompt, last.partialOutput, []);
+    return this.buildResumePrompt(withChanges(last.prompt, last.changes), last.partialOutput, []);
   }
 
   /**
@@ -1666,8 +1664,9 @@ export class Cascade extends EventEmitter {
     try {
       this.lastInterruptedRun = undefined; // the durable copy supersedes it
       this.raiseBudgetForResume(opts.maxTokens);
+      const changes = claimed.checkpoint.changes ?? [];
       const prompt = this.buildResumePrompt(
-        claimed.checkpoint.prompt, claimed.checkpoint.partialOutput, claimed.checkpoint.completed,
+        withChanges(claimed.checkpoint.prompt, changes), claimed.checkpoint.partialOutput, claimed.checkpoint.completed,
       );
       // Carry the claim's facts forward so the NEXT checkpoint is cumulative.
       // Without this, a resumed attempt that finishes one new section and is
@@ -1680,6 +1679,7 @@ export class Cascade extends EventEmitter {
         prompt: claimed.checkpoint.prompt,
         completed: claimed.checkpoint.completed,
         partialOutput: claimed.checkpoint.partialOutput,
+        changes,
       };
       // Only now is the continuation safely in the caller's hands. Settling
       // earlier — as consume() did — meant a crash between reading and running
@@ -3043,7 +3043,7 @@ ${prompt}`
         });
         // Remember the interrupted task so /continue can resume it with a raised
         // budget (files already created persist on disk via snapshots).
-        this.lastInterruptedRun = { prompt: options.prompt, partialOutput: finalOutput || '', taskId };
+        this.lastInterruptedRun = { prompt: options.prompt, partialOutput: finalOutput || '', taskId, changes: this.takenIn() };
         await this.checkpointRun(taskId, options.prompt, finalOutput || '', 'budget', err.message);
         if (!finalOutput) finalOutput = `⚠ Stopped to avoid runaway cost: ${err.message}`;
         runError = null;

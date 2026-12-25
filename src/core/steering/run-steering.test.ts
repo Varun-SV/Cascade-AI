@@ -572,6 +572,92 @@ it('replaces the section an interrupted run would be resumed from, when it redoe
   await r.run;
 });
 
+describe('a run that is stopped and gone on with later', () => {
+  const TASK = 'Build me a small web service in Go, with documentation';
+  const REST = 'Continue and FINISH this task';
+  const go = (r: Awaited<ReturnType<typeof start>>, prompt: string, signal: AbortSignal) => { const run = r.cascade.run({ prompt, signal }); run.catch(() => undefined); return run; };
+
+  it('still has what was asked for since, and does not count a section as done that it is not in yet', async () => {
+    const stop = new AbortController();
+    const reviewing = gate<string>(); const redoing = gate<string>();
+    const r = await start('T1', {
+      review: () => reviewing.passed, work: (a) => (a.text.includes(RUST) ? redoing.passed : 'written in Go'),
+      sort: (a) => (a.text.includes('<message>\nThen a tweet') ? '{"kind":"next"}' : '{"kind":"change","for":["api"]}'),
+    }, { signal: stop.signal });
+    await r.when('review');
+    r.cascade.steer(RUST);
+    await r.when('work', (a) => a.text.includes(RUST));
+    r.cascade.steer('Then a tweet about it');
+    await vi.waitFor(() => expect(r.states().at(-1)).toBe('next'));
+    stop.abort();
+    redoing.open('half of it in Rust'); reviewing.open('APPROVED');
+    await r.run;
+    const rest = (await r.cascade.prepareDurableResume())!;
+    const [task, done, changed] = [rest.indexOf(`Original task: ${TASK}`), rest.indexOf('ALREADY COMPLETED'), rest.indexOf('without what the user asked for since')];
+    expect(rest.slice(task, done)).toContain(`- "${RUST}"`);
+    expect(rest.slice(done, changed)).toMatch(/\[COMPLETED\] Docs/);
+    expect(rest.slice(done, changed)).not.toContain('Backend');
+    expect(rest.slice(changed)).toMatch(/Backend[^\n]*Use Rust instead of Go/);
+    expect(rest).not.toContain('tweet'); // still waits for the user to send it
+  });
+
+  it('counts a section as done once it is in, and forgets nothing when it is stopped again', async () => {
+    const [first, second] = [new AbortController(), new AbortController()];
+    const reviewing = [gate<string>(), gate<string>()];
+    const r = await start('T1', {
+      plan: (a) => (a.text.includes(REST) ? plan([section('site', 'Site')]) : plan()), sort: (a) => `{"kind":"change","for":["${a.text.includes('[site]') ? 'site' : 'api'}"]}`,
+      review: (a) => reviewing[a.nth - 1]!.passed, work: (a) => (a.text.includes(RUST) ? 'now in Rust' : a.text.includes('In blue') ? 'now in blue' : 'made'), summary: (a) => /now in \w+/.exec(a.text)?.[0] ?? 'made',
+    }, { signal: first.signal });
+    await r.when('review');
+    r.cascade.steer(RUST);
+    await vi.waitFor(() => expect(r.states().at(-1)).toBe('done'));
+    first.abort(); reviewing[0]!.open('APPROVED');
+    await r.run;
+    const rest = (await r.cascade.prepareDurableResume())!;
+    expect(rest).toMatch(/ALREADY COMPLETED[\s\S]*Backend\n {2}now in Rust/);
+    expect(rest).not.toContain('without what the user asked for since');
+
+    const again = go(r, rest, second.signal);
+    await r.when('review', (a) => a.nth === 2);
+    const blue = r.cascade.steer('In blue');
+    await vi.waitFor(() => expect(r.states(blue.id).at(-1)).toBe('done'));
+    second.abort(); reviewing[1]!.open('APPROVED');
+    await again;
+    const third = (await r.cascade.prepareDurableResume())!;
+    expect(third.match(/Original task: .*/g)).toEqual([`Original task: ${TASK}`]);
+    expect(third).toContain(`- "${RUST}"\n- "In blue"`);
+    for (const title of ['Backend\n  now in Rust', 'Docs\n  made', 'Site\n  now in blue']) expect(third).toContain(`[COMPLETED] ${title}`);
+  });
+
+  it('keeps a section and the fix that was made under the same name', async () => {
+    const stop = new AbortController();
+    const reviewing = gate<string>();
+    const r = await start('T1', {
+      plan: (a) => plan([section('api', a.nth === 1 ? 'Backend' : 'Errors')]), review: (a) => (a.nth === 1 ? 'REJECTED: it has no error handling' : reviewing.passed),
+    }, { signal: stop.signal });
+    await r.when('review', (a) => a.nth === 2);
+    stop.abort(); reviewing.open('APPROVED');
+    await r.run;
+    const rest = (await r.cascade.prepareDurableResume())!;
+    expect(rest).toContain('[COMPLETED] Backend');
+    expect(rest).toContain('[COMPLETED] Fix 1 · Errors');
+  });
+
+  it('has the change also where the run was not split into sections, and ran into its limit', async () => {
+    const redoing = gate<string>();
+    const r = await start('T2', { split: () => JSON.stringify([piece('store')]), work: (a) => (a.text.includes(RUST) ? redoing.passed : 'written in Go') });
+    await r.when('work');
+    r.cascade.steer(RUST, { as: 'change' });
+    await r.when('work', (a) => a.text.includes(RUST));
+    r.router['budgetExceededInfo'] = () => ({ reason: 'The run reached its limit.' });
+    redoing.open('now in Rust');
+    await r.run;
+    const rest = (await r.cascade.prepareDurableResume()) ?? r.cascade.prepareResume();
+    expect(rest).toContain(`Original task: ${TASK}`);
+    expect(rest).toContain(`- "${RUST}"`);
+  });
+});
+
 describe('a change that comes while a piece is being put right', () => {
   it('is read by its worker as it goes again, and does not set it going twice', async () => {
     const deciding = gate<string>();

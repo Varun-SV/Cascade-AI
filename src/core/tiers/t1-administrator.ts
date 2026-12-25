@@ -672,7 +672,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     if (before && before !== result) {
       this.replaced.set(before, result);
       if (!isAcceptanceRun(part)) this.testsOutOfDate = true;
-      this.emit('section:complete', { id: part.section.sectionId, title: result.sectionTitle, status: result.status, output: result.sectionSummary, revised: true });
+      this.emit('section:complete', { id: part.id, title: result.sectionTitle, status: result.status, output: result.sectionSummary, revised: true });
     }
     for (const c of result.changes ?? []) if (c.in) this.router.getSteering?.()?.workedIn(c.id, part.id);
   }
@@ -1615,7 +1615,7 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
           // until the run returns would defeat the purpose: the cases worth
           // resuming from are exactly the ones where it never returns.
           this.emit('section:complete', {
-            id: node.id,
+            id: parts[node.ordinal]!.id,
             title: result.sectionTitle,
             status: result.status,
             output: result.sectionSummary,

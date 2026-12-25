@@ -148,6 +148,15 @@ export class Steering {
     return this.entries.filter(tookIn).map(({ id, text }) => ({ id, text }));
   }
 
+  /** What each part of the work has yet to work in, of what is being worked in now. */
+  open(): Map<string, UserChange[]> {
+    const parts = new Map<string, UserChange[]>();
+    for (const { id, text, status, waitingOn } of this.entries) {
+      if (status === 'working') for (const part of waitingOn) parts.set(part, [...(parts.get(part) ?? []), { id, text }]);
+    }
+    return parts;
+  }
+
   /** The work has been planned: a change that came before that can go to whoever it is for. */
   planned(): void {
     if (!this.root?.workParts().length) return;
