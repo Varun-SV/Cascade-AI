@@ -3,69 +3,119 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import KeyVault from './KeyVault.js';
 
+const KEY = { type: 'anthropic' as const, apiKey: 'sk-ant-existing' };
+const vault = (props: Partial<Parameters<typeof KeyVault>[0]> = {}) => {
+  const all = { keys: [], onChange: vi.fn(), webSearch: null, onWebSearchChange: vi.fn(), onFirstKey: vi.fn(), ...props };
+  return { ...render(<KeyVault {...all} />), ...all };
+};
+const choose = (name: string | RegExp) => fireEvent.click(screen.getByRole('radio', { name }));
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+describe('the first key', () => {
+  it('is all the window is about: no web search, and syncing only as a way in', () => {
+    vault({ syncEnabled: true });
+    expect(screen.getAllByRole('radio')).toHaveLength(5);
+    expect(screen.queryByText('Web search')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Paste your key')).not.toBeInTheDocument();
+    expect(screen.getByText(/another device/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['OpenAI', 'platform.openai.com'], ['Anthropic (Claude)', 'platform.claude.com'], ['Google Gemini', 'aistudio.google.com'], ['Azure OpenAI', 'portal.azure.com'],
+  ])('comes with a link to where %s gives it out', (name, host) => {
+    vault();
+    choose(name);
+    const link = screen.getByRole('link', { name: /key page/ });
+    expect(new URL(link.getAttribute('href')!).host).toBe(host);
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
+  });
+
+  it('is saved, and chatting can start', () => {
+    const { onChange, onFirstKey } = vault();
+    choose('OpenAI');
+    expect(screen.getByRole('button', { name: 'Save and start' })).toBeDisabled();
+    type('Paste your key', '  sk-abc ');
+    fireEvent.click(screen.getByRole('button', { name: 'Save and start' }));
+    expect(onChange).toHaveBeenCalledWith([{ type: 'openai', apiKey: 'sk-abc' }]);
+    expect(onFirstKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('pasted under the wrong provider is noticed, and moved with one click', () => {
+    const { onChange } = vault();
+    choose('OpenAI');
+    type('Paste your key', 'sk-ant-api03-x');
+    expect(screen.getByRole('alert')).toHaveTextContent('This looks like a key from Anthropic, not OpenAI.');
+    fireEvent.click(screen.getByRole('button', { name: 'Use it for Anthropic' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save and start' }));
+    expect(onChange).toHaveBeenCalledWith([{ type: 'anthropic', apiKey: 'sk-ant-api03-x' }]);
+  });
+
+  it('from a service with no entry of its own is sent to the one that fits', () => {
+    vault();
+    choose('OpenAI');
+    type('Paste your key', 'gsk_x');
+    expect(screen.getByRole('alert')).toHaveTextContent('Groq, not OpenAI. To use it, choose OpenAI-compatible endpoint above.');
+  });
+});
+
 describe('KeyVault', () => {
-  it('shows the empty state and no privacy-copy tricks when there are no keys', () => {
-    render(<KeyVault keys={[]} onChange={vi.fn()} webSearch={null} onWebSearchChange={vi.fn()} />);
-    expect(screen.getByText(/never stores them on our servers/i)).toBeInTheDocument();
-    expect(screen.getByText(/no providers configured yet/i)).toBeInTheDocument();
+  it('says what the server keeps, and does not claim it never keeps a key', () => {
+    const { unmount } = vault();
+    expect(screen.queryByText(/never stores/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/only if you choose to save it for scheduled tasks or connected apps/)).toBeInTheDocument();
+    unmount();
+    vault({ keys: [KEY] });
+    expect(screen.getByText(/only if you choose to save it for scheduled tasks or connected apps/)).toBeInTheDocument();
   });
 
   it('omits blank optional fields instead of saving them as empty strings', () => {
-    const onChange = vi.fn();
-    render(<KeyVault keys={[]} onChange={onChange} webSearch={null} onWebSearchChange={vi.fn()} />);
-
+    const { onChange, onFirstKey } = vault({ keys: [KEY] });
     fireEvent.click(screen.getByText('Add provider'));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: 'openai-compatible' } });
-    fireEvent.change(screen.getByPlaceholderText('https://...'), { target: { value: 'http://127.0.0.1:9999/v1' } });
+    choose(/OpenAI-compatible endpoint/);
+    type('Address (base URL)', 'http://127.0.0.1:9999/v1');
     // apiKey and model fields are left blank on purpose.
     fireEvent.click(screen.getByText('Save'));
-
-    expect(onChange).toHaveBeenCalledTimes(1);
-    const saved = onChange.mock.calls[0][0];
-    expect(saved).toEqual([{ type: 'openai-compatible', baseUrl: 'http://127.0.0.1:9999/v1' }]);
-    expect(saved[0]).not.toHaveProperty('apiKey');
-    expect(saved[0]).not.toHaveProperty('model');
+    expect(onChange).toHaveBeenCalledWith([KEY, { type: 'openai-compatible', baseUrl: 'http://127.0.0.1:9999/v1' }]);
+    expect(onFirstKey).not.toHaveBeenCalled();
   });
 
-  it('trims whitespace-only input to omitted rather than a blank string', () => {
-    const onChange = vi.fn();
-    render(<KeyVault keys={[]} onChange={onChange} webSearch={null} onWebSearchChange={vi.fn()} />);
+  it('does not take a key of nothing but spaces', () => {
+    vault();
+    choose('OpenAI');
+    type('Paste your key', '   ');
+    expect(screen.getByRole('button', { name: 'Save and start' })).toBeDisabled();
+  });
 
-    fireEvent.click(screen.getByText('Add provider'));
-    fireEvent.change(screen.getByPlaceholderText('sk-...'), { target: { value: '   ' } });
-    fireEvent.click(screen.getByText('Save'));
-
-    const saved = onChange.mock.calls[0][0];
-    expect(saved[0]).not.toHaveProperty('apiKey');
+  it('fills in the base model an Azure deployment\'s name gives away, and leaves one typed by hand', () => {
+    const { onChange } = vault();
+    choose('Azure OpenAI');
+    type('Endpoint', 'https://r.openai.azure.com'); type('Paste your key', 'k'); type('Deployment name', 'my-gpt-4o-mini');
+    fireEvent.click(screen.getByRole('button', { name: 'Save and start' }));
+    expect(onChange).toHaveBeenCalledWith([{ type: 'azure', baseUrl: 'https://r.openai.azure.com', apiKey: 'k', deploymentName: 'my-gpt-4o-mini', model: 'gpt-4o-mini' }]);
   });
 
   it('lists an existing key and removes it on click', () => {
-    const onChange = vi.fn();
-    render(
-      <KeyVault
-        keys={[{ type: 'anthropic', apiKey: 'sk-ant-existing' }]}
-        onChange={onChange} webSearch={null} onWebSearchChange={vi.fn()}
-      />,
-    );
+    const { onChange } = vault({ keys: [KEY] });
     expect(screen.getByText('Anthropic (Claude)')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/remove anthropic/i));
     expect(onChange).toHaveBeenCalledWith([]);
   });
 
   it('hides account sync when signed out (no sync enabled)', () => {
-    render(<KeyVault keys={[]} onChange={vi.fn()} webSearch={null} onWebSearchChange={vi.fn()} />);
+    vault({ keys: [KEY] });
     expect(screen.queryByText(/sync your keys across/i)).not.toBeInTheDocument();
   });
 
   it('shows account sync for a signed-in user', () => {
-    render(<KeyVault keys={[]} onChange={vi.fn()} webSearch={null} onWebSearchChange={vi.fn()} syncEnabled={true} />);
+    vault({ keys: [KEY], syncEnabled: true });
     expect(screen.getByText(/sync your keys across/i)).toBeInTheDocument();
   });
 
   it('says the free Open Web is in use, keyless, until a backend has a key', () => {
-    const { rerender } = render(<KeyVault keys={[]} onChange={vi.fn()} webSearch={null} onWebSearchChange={vi.fn()} />);
+    const { rerender } = render(<KeyVault keys={[KEY]} onChange={vi.fn()} webSearch={null} onWebSearchChange={vi.fn()} />);
     expect(screen.getByText('Free: Open Web (DuckDuckGo, Wikipedia and more), no key needed')).toBeInTheDocument();
-    rerender(<KeyVault keys={[]} onChange={vi.fn()} webSearch={{ backend: 'tavily', tavilyApiKey: 'tvly-x' }} onWebSearchChange={vi.fn()} />);
+    rerender(<KeyVault keys={[KEY]} onChange={vi.fn()} webSearch={{ backend: 'tavily', tavilyApiKey: 'tvly-x' }} onWebSearchChange={vi.fn()} />);
     expect(screen.queryByText('Free: Open Web (DuckDuckGo, Wikipedia and more), no key needed')).not.toBeInTheDocument();
     expect(screen.getByText(/Now using/)).toHaveTextContent('Now using: Tavily');
   });

@@ -82,6 +82,7 @@ import { ModelPerformanceTracker } from './router/model-performance-tracker.js';
 import { benchmarkScore01 } from './router/benchmarks.js';
 import { ToolCreator, sandboxModeOf } from '../tools/tool-creator.js';
 import { CascadeCancelledError } from '../utils/retry.js';
+import { NoUsableProviderError } from '../providers/refusal.js';
 import { WorldStateDB } from './knowledge/world-state.js';
 import { ResumeStore, summarizeCompleted, type CompletedNode, type ResumeReason } from './orchestration/resume-store.js';
 import { PrivacyPaths } from './privacy/paths.js';
@@ -2396,6 +2397,9 @@ ${prompt}`
 
   private async runTask(options: CascadeRunOptions): Promise<CascadeRunResult> {
     await this.init();
+    // Said before anything is tried: further on it is only "No model available for tier T2".
+    const unusable = this.router.whyUnusable();
+    if (unusable) throw new NoUsableProviderError(unusable);
     // Reset the per-task budget allowance so this run starts with a fresh ceiling.
     this.router.beginRun();
     // Wire the abort signal into the router so a cancel aborts in-flight LLM

@@ -118,6 +118,8 @@ interface Props {
   skillId: string;
   onSkillChange: (id: string) => void;
   hasProviders: boolean;
+  /** Send was pressed with no key to run it on. What was typed stays. */
+  onNeedsKey?: () => void;
   /** A run is going in THIS chat: Stop takes Send's place. */
   busy: boolean;
   /**
@@ -166,7 +168,7 @@ type MenuKey = 'plus' | 'tools' | 'mode' | 'env' | 'thinking';
 type SheetView = 'home' | 'env' | 'tools' | 'routing' | 'depth' | 'thinking' | 'skill';
 
 export default function Composer({
-  skills, skillId, onSkillChange, hasProviders, busy, elsewhereBusy = false, onSend, onStop,
+  skills, skillId, onSkillChange, hasProviders, onNeedsKey, busy, elsewhereBusy = false, onSend, onStop,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   browserMode, onBrowserModeChange, browserAvailable, browserOwnOnly = false, browserAllowance, thinkingUnavailable = false, thinking = 'auto', onThinkingChange,
   onManageSkills, onManageConnectors, draftRequest, workspace,
@@ -263,6 +265,7 @@ export default function Composer({
 
   function submit() {
     if (!input.trim() || busy || elsewhereBusy || uploading || dictation.pending) return;
+    if (!hasProviders) { onNeedsKey?.(); return; }
     messageSent(dictation.takeDictated());
     onSend({
       prompt: input,
@@ -446,7 +449,7 @@ export default function Composer({
   // The thinking button names the level when it is not Auto, so it needs no chip of its own.
   const thinkingShown = thinkingUnavailable ? 'auto' : thinking;
   const routeLabel = ROUTING_MODES.find((m) => m.value === routingMode)?.label ?? 'Auto';
-  const canSend = hasProviders && !busy && !elsewhereBusy && !uploading && !dictation.pending && input.trim().length > 0;
+  const canSend = (hasProviders || !!onNeedsKey) && !busy && !elsewhereBusy && !uploading && !dictation.pending && input.trim().length > 0;
 
   // The phone's options chip names what is set, in place of the desktop's row of chips.
   const summary = [
@@ -571,12 +574,11 @@ export default function Composer({
         ref={textRef}
         aria-label="Message Cascade"
         className="max-h-[200px] min-h-12 w-full resize-none bg-transparent px-2 pb-1.5 pt-2 text-[15.5px] leading-[1.45] text-ink-50 outline-none placeholder:text-ink-500"
-        placeholder={!hasProviders ? 'Add an API key to start' : elsewhereBusy ? 'Your other chats are using every run your plan allows at once. Send when one finishes.' : 'Ask Cascade anything'}
+        placeholder={elsewhereBusy ? 'Your other chats are using every run your plan allows at once. Send when one finishes.' : 'Ask Cascade anything'}
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
-        disabled={!hasProviders}
         readOnly={dictation.pending}
         rows={1}
       />

@@ -20,10 +20,12 @@ const speech = path.resolve(
   '../../src/core/speech/browser/index.ts',
 );
 
+const keyPages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/providers/key-pages.ts');
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech, '@cascade/key-pages': keyPages },
   },
   test: {
     globals: true,

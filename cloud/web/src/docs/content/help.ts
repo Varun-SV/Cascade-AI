@@ -57,15 +57,15 @@ export const HELP: DocPage[] = [
     summary: 'Common errors, what they mean, and what to do.',
     blocks: [
       p('First, `cascade doctor` (CLI) checks keys, local models and config. In the REPL, `/diagnose` summarises providers, models and sessions, and `/logs` shows recent runtime logs. They do not test your keys against the provider, so a failing key shows up as a failed run.'),
-      h2('"Add an API key to start"'),
-      p('The composer is off until at least one provider key is saved. On the web, open **Settings**, then **API keys**. The key is kept in this browser, so a new browser or a cleared profile needs it again: sync it from another device ([Providers and API keys](/docs/providers-and-keys)).'),
+      h2('Cascade asks for an API key'),
+      p('Cascade needs a key from at least one provider to run on. On the web, sending a message without one opens the window to add it, with a link to where each provider gives out its keys; later it is under **Settings**, then **API keys**. The key is kept in this browser, so a new browser or a cleared profile needs it again: sync it from another device ([Providers and API keys](/docs/providers-and-keys)).'),
       h2('A provider is "out for this run"'),
       p('A notice such as "Anthropic is out for this run" means a call to that provider failed in a way retrying will not fix. There are two different causes:'),
       table(
         ['Cause', 'What it is', 'What to do'],
         ['**Rate limit**', 'Too many requests or tokens in a window. It eases with time. Cascade backs off and tries again, and can fail over to another model.', 'Wait, or use a provider with a higher limit. On the CLI you can set per-provider tokens-per-minute with `rateLimits.providerTpm`.'],
         ['**Usage or quota exhausted**', 'The account has run out of credit or hit a billing cap. Waiting does not fix it, so Cascade stops using that provider for the run.', 'Add credit or raise the limit with the provider.'],
-        ['**Key rejected**', 'The key is wrong, revoked or cannot use the model.', 'Check the key under **Settings**, then **API keys**. Remove and re-add it.'],
+        ['**Key rejected**', 'The key is wrong, revoked or cannot use the model.', 'The message names the provider that refused it. Check the key under **Settings**, then **API keys**: remove it and paste it again in full.'],
       ),
       p('If another provider is configured, the run continues on it and says so: "Continuing on …; the rest of this run is billed to that account." Check that this is the account you want charged.'),
       h2('A local model fails when it is given tools'),

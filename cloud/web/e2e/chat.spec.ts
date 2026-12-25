@@ -64,12 +64,10 @@ test('dev login -> add a key -> pick a skill -> attach an image -> send -> reply
     // Add a provider key, from the account menu.
     await page.getByRole('button', { name: 'Account' }).click();
     await page.getByRole('menuitem', { name: 'API keys' }).click();
-    await page.getByText('Add provider').click();
-    const providerSelect = page.locator('select').filter({ has: page.locator('option[value="openai-compatible"]') });
-    await providerSelect.selectOption('openai-compatible');
-    await page.getByPlaceholder('https://...').fill(stub.url);
-    await page.getByText('Save').click();
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('radio', { name: /OpenAI-compatible endpoint/ }).check();
+    await page.getByLabel('Address (base URL)').fill(stub.url);
+    // The first key closes the window: there is nothing left to do in it.
+    await page.getByRole('button', { name: 'Save and start' }).click();
 
     // Exercise the skill picker (the + menu has the presets), then keep the
     // default 'general' so this send is a fast single-tier run — a heavy skill

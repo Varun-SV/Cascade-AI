@@ -27,6 +27,7 @@ import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { OpenAIProvider } from '../../providers/openai.js';
 import { ProviderUnreachableError } from '../../providers/base.js';
+import { NoUsableProviderError, refusal } from '../../providers/refusal.js';
 import type { BaseProvider } from '../../providers/base.js';
 import { ModelSelector } from './selector.js';
 import { countScreenshots, fitScreenshots } from './screenshots.js';
@@ -873,6 +874,8 @@ export class CascadeRouter extends EventEmitter {
 
       const model = this.selector.selectForTier(tier, override);
       if (!model) {
+        const why = this.whyUnusable();
+        if (why) throw new NoUsableProviderError(why);
         const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt'];
         const hasProviderPrefix = override.includes(':') &&
           knownProviders.some(p => override.startsWith(p + ':'));
@@ -2563,6 +2566,18 @@ export class CascadeRouter extends EventEmitter {
   }
 
   /**
+   * Why a run can't start at all: not one provider set up can be used. In words for the person
+   * who set them up; undefined when any can, or when none was set up.
+   */
+  whyUnusable(): string | undefined {
+    if (!this.probeFailures.size || this.selector?.getUsableModels().length) return undefined;
+    const own = this.config.providers.filter((p) => !isImplicitDefaultProvider(p));
+    if (!own.length) return 'No AI provider is set up yet. Add an API key in Settings > Providers, or start Ollama to use a model on this computer.';
+    const why = [...new Set(own.map((p) => this.probeFailures.get(p.type)).filter((r): r is string => !!r))].join(' ');
+    return why.includes('Settings') ? why : `${why} Check it in Settings > Providers.`;
+  }
+
+  /**
    * Logs why a configured provider failed its availability probe — when the
    * user configured it. The bare `{ type: 'ollama' }` the config loader adds by
    * itself (to pick up a local Ollama if one happens to be running) is not
@@ -2600,7 +2615,11 @@ export class CascadeRouter extends EventEmitter {
         if (ok) {
           available.add(cfg.type);
           if (proof) provenProviders.set(proof, Date.now());
-        } else this.emitProbeFailure(cfg, configs, 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
+        } else {
+          this.emitProbeFailure(cfg, configs, cfg.type === 'ollama'
+            ? refusal(cfg, undefined, cfg.baseUrl ?? OLLAMA_BASE_URL)
+            : 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
+        }
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         // A failure that says nothing about the credentials — a rate limit, a

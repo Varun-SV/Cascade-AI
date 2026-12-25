@@ -17,7 +17,8 @@
     "paths": {
       "@cascade/documents": ["../../src/core/documents/index.ts"],
       "@cascade/markdown": ["../../src/core/markdown/index.ts"],
-      "@cascade/speech": ["../../src/core/speech/browser/index.ts"]
+      "@cascade/speech": ["../../src/core/speech/browser/index.ts"],
+      "@cascade/key-pages": ["../../src/providers/key-pages.ts"]
     }
   },
   "include": ["src", "runner"],

@@ -13,6 +13,7 @@ import { RelaySettingsPanel } from './RelaySettingsPanel.js';
 import { WorkspaceSettingsPanel } from './WorkspaceSettingsPanel.js';
 import { UpdatesPanel } from './UpdatesPanel.js';
 import { ChatGptPlanSection } from '../components/ChatGptPlan.js';
+import { KeyHelp } from '../components/KeyHelp.js';
 import { refreshOnPlanChange } from '../lib/chatgpt-plan.js';
 import { COMMANDS_HINT, COMMANDS_LABELS, COMMANDS_OPTIONS } from '../lib/commands-setting.js';
 import { DEPTHS, DEPTH_HINT, DEPTH_LABELS } from '../lib/depth.js';
@@ -638,6 +639,7 @@ export function SettingsView({ socket }: Props) {
                   <input type="text" value={url} onChange={(e) => setUrl(e.target.value)}
                     placeholder={`Gateway URL — blank for ${label}'s own API`}
                     style={{ width: '100%', marginTop: 4, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', padding: '6px 10px', fontSize: 11, fontFamily: 'var(--font-mono)', outline: 'none', boxSizing: 'border-box' }} />
+                  {!providersWithKey.includes(id) && <KeyHelp provider={id} name={label} apiKey={val} />}
                 </div>
               ))}
               <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>

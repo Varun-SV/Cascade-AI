@@ -45,7 +45,7 @@ export const GETTING_STARTED: DocPage[] = [
       p('The web app is the fastest way to try Cascade. You need an account and one API key from any supported provider.'),
       ol(
         '**Open the app.** Go to cascadeai.in and sign in with GitHub or Google. (A server you host may offer different sign-in options.)',
-        '**Add a key.** Open **Settings** and choose **API keys**, then add a key for at least one provider: Anthropic, OpenAI, Google Gemini, Azure OpenAI, or an OpenAI-compatible endpoint. Each provider then offers the models it actually serves, so you pick from real ones.',
+        '**Add a key.** Write your first message and send it, or choose **Add a key**. Pick your provider (OpenAI, Anthropic, Google Gemini, Azure OpenAI, or an OpenAI-compatible service such as OpenRouter or Groq), follow the link to its own page to make a key, and paste it. You pay the provider directly for what you use.',
         '**Send a message.** Type in the box and send. Cascade decides how much of the hierarchy the request needs.',
         '**Look at the receipt.** Under a reply, open **Why?** to see which tier and model did the work, what each tier cost, and the all-T1 comparison.',
       ),

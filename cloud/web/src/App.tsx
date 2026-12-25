@@ -729,6 +729,12 @@ export default function App() {
               webSearch={webSearch}
               onWebSearchChange={updateWebSearch}
               syncEnabled={!!user}
+              onFirstKey={() => {
+                setShowVault(false);
+                toast('Key saved. Ask Cascade anything.');
+                // Back to what they came to type, once the window has let go of the focus.
+                setTimeout(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Cascade"]')?.focus(), 250);
+              }}
             />
           </Modal>
         )}

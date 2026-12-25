@@ -1185,6 +1185,14 @@ export function describeRunLog(e: unknown): string | null {
   return `${ev.level}: ${ev.message}`;
 }
 
+/**
+ * Where keys are set, as this app calls it. Only in the engine's own sentences about a key: an
+ * answer may well speak of the "Settings > Providers" of something else.
+ */
+export function inThisApp(text: string): string {
+  return text.replace(/\b(re-check the key in|Check in|Check it in|Add an API key in) Settings > Providers\b/g, '$1 Settings > API keys');
+}
+
 /** A failure's reason and where it happened. Not the error as it is: some carry the work done so far. */
 export function describeRunFailure(err: unknown): string {
   if (!(err instanceof Error)) return String(err).slice(0, 300);
@@ -2514,8 +2522,10 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // A provider's account went out of service mid-run. The hosted client needs
   // this as much as the CLI does — more so, since the run continues on another
   // account and nobody is watching a terminal to notice.
-  const onProviderExhausted = (e: unknown) =>
-    socket.emit('provider:exhausted', { conversationId: conversation.id, ...(e as object) });
+  const onProviderExhausted = (e: unknown) => {
+    const { message, ...rest } = e as { message?: string };
+    socket.emit('provider:exhausted', { conversationId: conversation.id, ...rest, message: inThisApp(message ?? '') });
+  };
   const onLog = (e: unknown) => {
     const line = describeRunLog(e);
     if (line) console.warn(`[run ${conversation.id}] ${line}`);
@@ -2708,7 +2718,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   cascade.on('log', onLog);
 
   try {
-    const result = await cascade.run({
+    const ran = await cascade.run({
       approvalCallback,
       prompt: runPrompt,
       // Routing must see the user's actual message, not the augmented prompt —
@@ -2731,6 +2741,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       // run can be halted from the UI instead of burning the whole budget.
       signal,
     });
+    const result = { ...ran, output: inThisApp(ran.output) };
 
     // Build the run-explorer report the same way the desktop's captureWhy does:
     // the decision trail + delegation savings + per-tier economics, all from
@@ -2826,6 +2837,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       cancelled,
     };
   } catch (err) {
+    if (err instanceof Error) err.message = inThisApp(err.message);
     const message = err instanceof Error ? err.message : String(err);
     // Log the full error (with stack) server-side — the client only gets the
     // message, but the stack is what pins a crash like the FK violation.

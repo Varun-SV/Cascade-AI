@@ -96,11 +96,17 @@ const speech = path.resolve(
   '../../src/core/speech/browser/index.ts',
 );
 
+// Where each provider gives out its keys, shared with the CLI and the desktop app.
+const keyPages = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../src/providers/key-pages.ts',
+);
+
 export default defineConfig({
   plugins: [react(), linuxVm()],
   worker: { format: 'es' },
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/speech': speech, '@cascade/key-pages': keyPages },
   },
   server: {
     port: 5173,

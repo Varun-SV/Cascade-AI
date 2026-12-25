@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, ChevronRight, FolderOpen } from 'lucide-react';
 import { useAppDispatch, setOnboardingDone, setWorkspacePath } from '../store/index.js';
 import { ChatGptPrivacyNote } from '../components/ChatGptPlan.js';
+import { KeyHelp } from '../components/KeyHelp.js';
 
 type Step = 'welcome' | 'provider' | 'apikey' | 'workspace' | 'done';
 
@@ -440,6 +441,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
                   {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
               </div>
+              {selectedProvider && <KeyHelp provider={selectedProvider.id === 'google' ? 'gemini' : selectedProvider.id} name={selectedProvider.name} apiKey={apiKey} />}
             </div>
 
             {endpointOffered && (
