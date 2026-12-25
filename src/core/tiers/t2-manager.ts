@@ -905,7 +905,7 @@ Return ONLY the JSON array.`;
         const worker = this.t3Workers.get(result.subtaskId);
         const own = worker?.getAssignment?.();
         return canRevise(result) && !unrecoverableIssue(result.issues) && !questions.has(result.subtaskId) && worker && own
-          ? [{ worker, result, assignment: own, work: worker.describeWork(), tools: worker.toolNames() }] : [];
+          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames() }] : [];
       });
       if (!stuck.length) break;
       this.throwIfCancelled();

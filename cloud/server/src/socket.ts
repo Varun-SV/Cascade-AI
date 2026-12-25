@@ -1084,7 +1084,8 @@ export function attachSocket(
       } catch (err) {
         const message = err instanceof ZodError ? formatZodError(err) : err instanceof Error ? err.message : String(err);
         ack?.({ error: message });
-        run.terminal ??= { conversationId: run.conversationId, error: message }; // refused before it began: nothing else says so
+        // Refused before it began: nothing else says so, and the page may not be the one that asked.
+        if (!run.terminal) run.transport.emit('session:error', { conversationId: run.conversationId, error: message });
         if (!run.controller.signal.aborted) tell('The run stopped with a problem.');
       } finally {
         // Marked done BEFORE leaving the set: a disconnect racing this must not

@@ -283,6 +283,19 @@ describe('a change sent while the work is going on', () => {
     expect(result.steered).toEqual([{ id: expect.any(String), text: 'Make it a wolf', status: 'done' }]);
   });
 
+  it('is not said to be in when that worker could not get it right', async () => {
+    const step = gate<Say>();
+    const r = await start('T3', { sort: () => '{"kind":"change"}', work: (a) => (a.nth === 1 ? step.passed : 'a story about a fox'), check: () => FAIL('It is still a fox.') }, { prompt: 'Write a story about a fox', config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_list'] } } });
+    await r.when('work');
+    r.cascade.steer('Make it a wolf');
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    step.open({ toolCalls: [{ id: 'c1', name: 'file_list', input: { path: '.' } }] });
+    const result = await r.run;
+    expect(r.of('work').at(-1)!.all).toContain('Make it a wolf');
+    expect(result.steered).toEqual([{ id: expect.any(String), text: 'Make it a wolf', status: 'working' }]);
+  });
+
   it('is for its manager in a run with one, and the answer is written from the request as it stands', async () => {
     const slow = gate<string>();
     const r = await start('T2', {
@@ -734,6 +747,51 @@ describe('a message among others', () => {
     expect(told.text).not.toContain(RUST);
     expect(r.asked.filter((a) => a.kind !== 'sort' && a.all.includes(RUST))).toEqual([]);
     expect(result.steered!.map((s) => s.text)).toEqual(['Second']);
+  });
+});
+
+describe('a change the user has let go of, before the piece it was for began', () => {
+  const letGo = {
+    'taken back': (c: Cascade, id: string) => { expect(c.unsteer(id)).toBe(true); },
+    'put off until later': (c: Cascade, id: string) => { expect(c.steer(RUST, { id, as: 'next' }).status).toBe('next'); },
+  };
+
+  it.each(Object.entries(letGo))('%s: is not in what its manager is asked to put right', async (_how, now) => {
+    const first = gate<string>();
+    const r = await start('T2', {
+      split: () => JSON.stringify([piece('plan'), piece('build', { dependsOn: ['plan'] })]), sort: () => '{"kind":"change"}',
+      adjust: () => '{"pieces":[{"id":"build","instructions":"In Rust."}]}', work: (a) => (a.all.includes('Do build') ? 'half a build' : first.passed),
+      check: (a) => (a.text.includes('half a build') && a.nth < 4 ? FAIL('The server is missing.') : PASS),
+    });
+    await r.when('work');
+    const { id } = r.cascade.steer(RUST);
+    await r.when('adjust');
+    await new Promise((s) => setTimeout(s, 20));
+    now(r.cascade, id);
+    first.open('the plan');
+    await r.run;
+    expect(r.of('recover')).toHaveLength(1);
+    expect(r.asked.filter((a) => a.kind !== 'sort' && a.kind !== 'adjust' && a.all.includes(RUST))).toEqual([]);
+  });
+
+  it('is not looked for in the review either, though its section was handed in without it', async () => {
+    const docs = gate<string>();
+    const r = await start('T1', {
+      plan: () => plan([section('api', 'Backend', [piece('plan'), piece('build', { dependsOn: ['plan'] })]), section('docs', 'Docs')]),
+      adjust: () => '{"pieces":[{"id":"build","instructions":"In Rust."}]}',
+      work: (a) => (a.all.includes('Do docs-work') ? docs.passed : a.nth < 3 ? new Promise((s) => setTimeout(() => s('no plan'), 60)) : 'no plan'),
+      check: (a) => (a.text.includes('no plan') ? FAIL('There is no plan.') : PASS), // so the piece that builds on it never begins
+    });
+    await r.when('work', about('Do plan'));
+    const { id } = r.cascade.steer(RUST);
+    await r.when('summary', about('Backend'));
+    await new Promise((s) => setTimeout(s, 20));
+    expect(r.states(id).at(-1)).toBe('passed');
+    expect(r.cascade.unsteer(id)).toBe(true);
+    docs.open('the docs');
+    await r.run;
+    expect(r.of('review')).not.toEqual([]);
+    expect(r.of('review', about(RUST))).toEqual([]);
   });
 });
 

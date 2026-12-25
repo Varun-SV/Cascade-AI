@@ -94,6 +94,8 @@ export interface SendInput {
   attachments?: ChatAttachment[];
   /** "Fast answer": one mid-tier model, no orchestration. */
   fast?: boolean;
+  /** It waited for the last run to end, under this name (claimWaiting): it stays on the list until its turn is saved. */
+  waited?: string;
 }
 
 export type RoutingMode = 'auto' | 'quality' | 'fast';
@@ -649,6 +651,8 @@ export function useChatSession(
      * approval prompts with it.
      */
     armedFirstTurn: boolean;
+    /** What waited for this send, by its name (see SendInput). */
+    waited?: string;
   } | undefined>(undefined);
   /**
    * Runs this pane is carrying that it cannot NAME.
@@ -2209,6 +2213,7 @@ export function useChatSession(
     if (conversationIdRef.current !== cid || readBefore(cid, asked)) return false;
     readsRef.current.shown = { cid, asked };
     setMessages(withAnswerSoFar(saved, cid));
+    saidTo.settle(saved);
     return true;
   };
 
@@ -2284,6 +2289,7 @@ export function useChatSession(
     const pending = pendingSendRef.current;
     if (!pending) return;
     pendingSendRef.current = undefined;
+    if (pending.waited) saidTo.hold(pending.waited);
     // Adoption is armed by a send and must not outlive one. See `armedFirstTurn`.
     if (pending.armedFirstTurn) awaitingFirstTurnRef.current = false;
     // ONLY IN THE CHAT IT IS A SNAPSHOT OF. A cancelled send in A has nothing
@@ -3026,15 +3032,18 @@ export function useChatSession(
       appendUser: boolean,
       fast = false,
       branch?: { editOfMessageId?: string; regenerateFromUserMessageId?: string },
+      waited?: string,
     ) => {
       const text = prompt.trim();
+      // Every way out of here before it is sent leaves it waiting.
+      const stillWaits = () => { if (waited) saidTo.hold(waited); };
       // THIS CHAT is busy, not the window: another chat's run does not stop this one
       // starting (the plan's limit is the server's to enforce, and it says so). Two things
       // stay one at a time, because the pane holds a single slot for each: a send still
       // waiting for the on-device classifier, and a first turn not yet named.
-      if (!socket || !text || pendingSendRef.current) return;
-      if (busyHereNow()) return;
-      if (!conversationIdRef.current && knownRunsRef.current.some((r) => r.mine && !r.conversationId)) return;
+      if (!socket || !text || pendingSendRef.current) { stillWaits(); return; }
+      if (busyHereNow()) { stillWaits(); return; }
+      if (!conversationIdRef.current && knownRunsRef.current.some((r) => r.mine && !r.conversationId)) { stillWaits(); return; }
       // The transcript as it stood BEFORE any optimistic mutation. `messages`
       // is captured from the render this callback was built in, and the
       // callers that mutate (editMessage, regenerate) call setMessages and
@@ -3051,7 +3060,7 @@ export function useChatSession(
       // spins forever with no error. Saying so here is the only place it can
       // be said. See lib/limits.ts.
       const tooLarge = promptTooLargeError(text);
-      if (tooLarge) { setError(tooLarge); return; }
+      if (tooLarge) { setError(tooLarge); stillWaits(); return; }
       // This run is about to start without a conversation id, so the server
       // will make one and this pane may adopt it from the first event that
       // carries it. Armed only here: adoption is a thing this pane does for a
@@ -3085,7 +3094,9 @@ export function useChatSession(
         restore: transcriptBeforeSend,
         conversationId: conversationIdRef.current,
         armedFirstTurn: awaitingFirstTurnRef.current,
+        waited,
       };
+      if (waited) saidTo.sentIn(waited);
       setBusy(true);
       setLastStart((s) => ({ key: conversationIdRef.current ?? '', seq: (s?.seq ?? 0) + 1 }));
       setError(null);
@@ -3145,6 +3156,7 @@ export function useChatSession(
             conversationId,
             projectId,
             runId: thisRunId,
+            ...(waited ? { waited } : {}),
             prompt: text,
             providers,
             attachmentIds: attachments?.map((a) => a.id),
@@ -3265,6 +3277,7 @@ export function useChatSession(
         else unnamedRunsRef.current += 1;
         // Busy again, in case every other run ended while this send waited for the classifier.
         setBusy(true);
+        if (waited) saidTo.sentIn(waited, thisRunId);
         socket.emit('chat:run', payload, onAck);
         saidTo.follow({ runId: thisRunId, ...(payload.conversationId ? { conversationId: payload.conversationId } : {}) }, leftOver(transcriptBeforeSend));
       };
@@ -3340,9 +3353,12 @@ export function useChatSession(
           // finishing erased another one's live section without ever sending a
           // decision for it.
           if (ack.error) {
+            // Refused before it began: what it was to answer still waits, and what was to go behind it.
+            const refused = !!waited && saidTo.hold(waited);
+            saidTo.ended(thisRunId, payloadConversationId, undefined, false);
             if (onScreen) {
               setError(ack.error);
-              setMessages((prev) => prev.filter((m) => !m.streaming));
+              setMessages((prev) => prev.filter((m) => !m.streaming && !(refused && m.id === optimisticUserId)));
             }
             // The same ending as below, and it has to be done BEFORE the early
             // return rather than after it. A failed run is still a finished
@@ -3446,7 +3462,7 @@ export function useChatSession(
     [socket, busy, conversationId, providers, skillId, routingMode, forceTier, thinking, webSearch, browserMode, webSearchConfig, messages, reloadActivePath, cancelPendingSend],
   );
 
-  const send = useCallback((input: SendInput) => runChat(input.prompt, input.attachments, true, input.fast), [runChat]);
+  const send = useCallback((input: SendInput) => runChat(input.prompt, input.attachments, true, input.fast, undefined, input.waited), [runChat]);
 
   // Ask the server to abort the in-flight run. The run still resolves (with
   // whatever completed), so the normal ack path finalises the message; we just
@@ -3692,12 +3708,13 @@ export function useChatSession(
   /** Still to go in this chat, in order: once this run is over, or once the user says so. */
   const upNext: UpNext[] = [
     ...(busy && busyHereNow() ? [] : saidTo.unknown(leftOver(messages))),
-    ...saidHere.filter((s) => s.status === 'next').map(saidTo.shown),
+    // One whose run has gone out is in the chat, as its turn.
+    ...saidHere.filter((s) => s.status === 'next' && !s.sending?.runId).map(saidTo.shown),
   ];
   const lastMessage = messages.at(-1);
   const answered = lastMessage?.role === 'assistant' && !lastMessage.streaming;
   /** The one to send now, by itself: the chat is free, and the answer it was to follow is there. */
-  const nextToGo = answered && !reloading && !(busy && busyHereNow()) ? upNext.find((s) => s.waiting === 'goes') ?? null : null;
+  const nextToGo = answered && !reloading && !(busy && busyHereNow()) && !saidHere.some((s) => s.sending) ? upNext.find((s) => s.waiting === 'goes') ?? null : null;
 
   /** Say something to the run going on in this chat. */
   const say = (text: string) => {
@@ -3727,11 +3744,13 @@ export function useChatSession(
     if (s?.runId && !s.waiting) socket?.emit('chat:unsteer', { runId: s.runId, id });
     else forget(id);
   };
-  /** One of those waiting, to be sent: its words, which are then no longer waiting. */
-  const takeWaiting = (id: string): string | undefined => {
+  /** One of those waiting is about to be sent: its words, once. It stays on the list until `send` has its turn saved. */
+  const claimWaiting = (id: string): string | undefined => {
     const s = upNext.find((u) => u.id === id);
-    return s && forget(id) ? s.text : undefined;
+    return s && saidTo.claim(s, activeConversationId());
   };
+  /** It was not sent after all. */
+  const holdWaiting = (id: string) => { saidTo.hold(id); };
 
   // Context meter inputs, derived from the LOADED conversation (not the last
   // run's throughput) so they're accurate and survive a page refresh. The
@@ -3788,6 +3807,6 @@ export function useChatSession(
     takeOverBrowser, handBackBrowser, sendBrowserInput, setBrowserCapture,
     markBrowserFrameShown,
     toolApprovals, resolveToolApproval, clarifications, answerClarification,
-    said, upNext, nextToGo, say, setCourse, takeBack, takeWaiting,
+    said, upNext, nextToGo, say, setCourse, takeBack, claimWaiting, holdWaiting,
   };
 }

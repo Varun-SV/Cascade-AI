@@ -1,6 +1,6 @@
 // Saying something to a run that is going on: it goes to that run, stands as the server says it
 // does, and what the run could not take in goes next once the chat is free.
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import type { Socket } from 'socket.io-client';
 import { useChatSession, type ChatMessage } from './useChatSession.js';
@@ -52,6 +52,8 @@ async function running(prompt = 'Build it in Go') {
   return { fake, view, chat: () => view.result.current };
 }
 
+beforeEach(() => { vi.mocked(dropSteered).mockClear(); });
+
 describe('something said while a run is going on', () => {
   it('goes to that run, and stands as the server says', async () => {
     const { fake, chat } = await running();
@@ -91,11 +93,138 @@ describe('something said while a run is going on', () => {
     await act(async () => { fake.end(0, left); });
     await waitFor(() => expect(chat().nextToGo).toMatchObject({ id, text: 'Then a tweet' }));
     expect(chat().upNext).toHaveLength(1); // once, though the saved answer has it too
-    let text: string | undefined;
-    act(() => { text = chat().takeWaiting(id as string); });
-    expect(text).toBe('Then a tweet');
+    // Its turn is the server's to save, and takes it off that answer.
+    act(() => { chat().send({ prompt: chat().claimWaiting(id as string)!, waited: id as string }); });
+    await waitFor(() => expect(fake.runs).toHaveLength(2));
+    expect(fake.runs[1]!.payload).toMatchObject({ prompt: 'Then a tweet', waited: id });
     expect(chat().upNext).toEqual([]);
-    expect(dropSteered).toHaveBeenCalledWith('a1', id);
+    act(() => { fake.fire('chat:unsteered', { runId: fake.runs[1]!.payload['runId'], conversationId: 'c1', id }); });
+    await act(async () => { fake.end(1, []); });
+    expect(chat().upNext).toEqual([]);
+    expect(dropSteered).not.toHaveBeenCalled();
+  });
+
+  /** One run that ended well, with `texts` waiting for after it. */
+  async function waiting(...texts: string[]) {
+    const r = await running();
+    act(() => { for (const t of texts) r.chat().say(t); });
+    const left = r.fake.said().map((s) => ({ id: s['id'] as string, text: s['text'], status: 'next' }));
+    saved = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered: left }];
+    await act(async () => { r.fake.end(0, left); });
+    await waitFor(() => expect(r.chat().nextToGo?.id).toBe(left[0]!.id));
+    const send = (id: string) => act(() => { r.chat().send({ prompt: r.chat().claimWaiting(id)!, waited: id }); });
+    return { ...r, ids: left.map((s) => s.id), send };
+  }
+
+  it('is not lost when its own run is refused, nor are those behind it: it asks, and is never sent again by itself', async () => {
+    const { fake, chat, ids: [a, b], send } = await waiting('Then a tweet', 'And a poster');
+    send(a!);
+    await waitFor(() => expect(fake.runs).toHaveLength(2));
+    expect(chat().claimWaiting(a!)).toBeUndefined(); // it is on its way
+    // The plan's limit, say: an answer to the page, and nothing else.
+    await act(async () => { fake.runs[1]!.ack({ error: 'You have used today\'s runs.' }); });
+    expect(chat().error).toMatch(/today/);
+    expect(chat().upNext).toEqual([expect.objectContaining({ id: a, waiting: 'asks' }), expect.objectContaining({ id: b, waiting: 'asks' })]);
+    expect(chat().nextToGo).toBeNull();
+    expect(chat().messages.map((m) => m.content)).toEqual(['x', 'done']); // the turn that never was is not shown as one
+    send(a!);
+    await waitFor(() => expect(fake.runs).toHaveLength(3));
+    act(() => { fake.fire('chat:unsteered', { runId: fake.runs[2]!.payload['runId'], conversationId: 'c1', id: a }); });
+    expect(chat().upNext.map((s) => s.id)).toEqual([b]);
+  });
+
+  it('is not lost, nor sent twice, when sending it stops short on this page', async () => {
+    const { fake, chat, ids: [a] } = await waiting('Then a tweet');
+    // A dialog asks something first: until it is answered nothing else goes.
+    let text: string | undefined;
+    act(() => { text = chat().claimWaiting(a!); });
+    expect(text).toBe('Then a tweet');
+    expect(chat().nextToGo).toBeNull();
+    expect(chat().claimWaiting(a!)).toBeUndefined();
+    act(() => { chat().holdWaiting(a!); }); // it was closed
+    expect([chat().upNext, chat().nextToGo]).toEqual([[expect.objectContaining({ id: a, waiting: 'asks' })], null]);
+    // Too long to be sent at all.
+    act(() => { chat().send({ prompt: 'x'.repeat(3_000_000), waited: chat().claimWaiting(a!) && a }); });
+    expect(chat().upNext).toEqual([expect.objectContaining({ id: a, waiting: 'asks' })]);
+    expect(fake.runs).toHaveLength(1);
+  });
+
+  /** The page is cut off, and told afterwards how things stand. */
+  const back = (fake: ReturnType<typeof fakeSocket>, finished: unknown[], live: string[] = []) => act(async () => {
+    fake.fire('run:resumed', { active: live.length, active_conversations: live.map(() => 'c1'), active_runs: live.map((runId) => ({ runId, conversationId: 'c1' })), finished });
+  });
+
+  it('is not sent again when it went into an answer that was finished while the page was cut off', async () => {
+    const { fake, chat } = await running();
+    act(() => { chat().say('Use Rust'); });
+    const done = [{ id: fake.said()[0]!['id'], text: 'Use Rust', status: 'done' }];
+    saved = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered: done }];
+    await back(fake, [{ runId: fake.runs[0]!.payload['runId'], conversationId: 'c1', steered: done }]);
+    await waitFor(() => expect(chat().messages).toHaveLength(2));
+    expect([chat().said, chat().upNext, chat().nextToGo]).toEqual([[], [], null]);
+  });
+
+  it('asks when the run was stopped while the page was cut off, and is told apart from another run\'s in the same chat', async () => {
+    const { fake, chat } = await running();
+    act(() => { chat().say('Then a tweet'); });
+    const mine = fake.runs[0]!.payload['runId'] as string;
+    act(() => { fake.stands(0, fake.said()[0]!['id'], 'next', { text: 'Then a tweet' }); });
+    act(() => { fake.fire('chat:steered', { runId: 'r-other', conversationId: 'c1', id: 'o1', text: 'Then a poster', status: 'next' }); });
+    saved = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'so far' }];
+    await back(fake, [
+      { runId: mine, conversationId: 'c1', cancelled: true, steered: [{ id: fake.said()[0]!['id'], text: 'Then a tweet', status: 'next' }] },
+      { runId: 'r-other', conversationId: 'c1', steered: [{ id: 'o1', text: 'Then a poster', status: 'next' }] },
+    ]);
+    await waitFor(() => expect(chat().upNext.map((s) => [s.text, s.waiting])).toEqual([['Then a tweet', 'asks'], ['Then a poster', 'goes']]));
+  });
+
+  it('is not lost with a run that failed while the page was cut off, though it had been handed on already', async () => {
+    for (const status of ['passed', 'working']) {
+      const { fake, chat } = await running();
+      act(() => { chat().say('Use Rust'); });
+      const id = fake.said()[0]!['id'];
+      act(() => { fake.stands(0, id, status, { text: 'Use Rust', to: ['Backend'] }); });
+      saved = [{ id: 'u1', role: 'user', content: 'x' }]; // a failed run saves no answer
+      await back(fake, [{ runId: fake.runs[0]!.payload['runId'], conversationId: 'c1', error: 'no credit' }]);
+      await waitFor(() => expect(chat().upNext, status).toEqual([expect.objectContaining({ id, text: 'Use Rust', waiting: 'asks' })]));
+      expect(chat().nextToGo).toBeNull();
+    }
+  });
+
+  it('asks when nobody can say how the run ended, until the saved answer does', async () => {
+    const { fake, chat } = await running();
+    act(() => { chat().say('Use Rust'); chat().say('Then a tweet'); });
+    const [rust, tweet] = fake.said().map((s) => s['id'] as string);
+    let arrive!: () => void;
+    const answer = { id: 'a1', role: 'assistant', content: 'done', steered: [{ id: rust, text: 'Use Rust', status: 'done' }, { id: tweet, text: 'Then a tweet', status: 'next' }] };
+    vi.mocked(getMessages).mockImplementationOnce(() => new Promise((r) => { arrive = () => r({ messages: [{ id: 'u1', role: 'user', content: 'x' }, answer] } as never); }));
+    await back(fake, []);
+    expect([chat().upNext.map((s) => s.waiting), chat().nextToGo]).toEqual([['asks', 'asks'], null]);
+    await act(async () => { arrive(); });
+    await waitFor(() => expect(chat().upNext.map((s) => [s.id, s.waiting])).toEqual([[tweet, 'asks']]));
+  });
+
+  it('waits again when its run is refused after the page was cut off and is back, with no other word than that', async () => {
+    const { fake, chat, ids: [a], send } = await waiting('Then a tweet');
+    send(a!);
+    await waitFor(() => expect(fake.runs).toHaveLength(2));
+    const runId = fake.runs[1]!.payload['runId'] as string;
+    await back(fake, [], [runId]);
+    expect(chat().upNext).toEqual([]);
+    await act(async () => { fake.fire('session:error', { runId, conversationId: 'c1', error: 'Your computer did not answer.' }); });
+    await waitFor(() => expect(chat().upNext).toEqual([expect.objectContaining({ id: a, waiting: 'asks' })]));
+    expect([chat().busyHere, chat().error]).toEqual([false, 'Your computer did not answer.']);
+  });
+
+  it('that was on its way when the page was cut off is gone if its turn was saved, and waits if it was not', async () => {
+    for (const saidSo of [true, false]) {
+      const { fake, chat, ids: [a], send } = await waiting('Then a tweet');
+      send(a!);
+      await waitFor(() => expect(fake.runs).toHaveLength(2));
+      const runId = fake.runs[1]!.payload['runId'];
+      await back(fake, [saidSo ? { runId, conversationId: 'c1', unsteered: [a] } : { runId, conversationId: 'c1', error: 'refused' }]);
+      await waitFor(() => expect(chat().upNext.map((s) => s.waiting), `${saidSo}`).toEqual(saidSo ? [] : ['asks']));
+    }
   });
 
   it('that the server never heard of is not lost either', async () => {
@@ -144,7 +273,7 @@ describe('something said while a run is going on', () => {
     saved = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered: left }];
     await act(async () => { fake.end(0, left); });
     await waitFor(() => expect(chat().nextToGo?.id).toBe(a));
-    act(() => { chat().send({ prompt: chat().takeWaiting(a!)! }); });
+    act(() => { chat().send({ prompt: chat().claimWaiting(a!)!, waited: a }); });
     await waitFor(() => expect(fake.runs).toHaveLength(2));
     // The server keeps it with the run now going, so it is not lost with this page.
     expect(fake.said().at(-1)).toEqual({ runId: fake.runs[1]!.payload['runId'], id: b, text: 'Second', as: 'next' });
@@ -206,7 +335,7 @@ describe('something said while a run is going on', () => {
     const id = fake.said()[0]!['id'];
     act(() => { fake.stands(0, id, 'next', { text: 'Then a tweet' }); });
     saved = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered: [{ id, text: 'Then a tweet', status: 'next' }] }];
-    await act(async () => { fake.fire('run:resumed', { active: 0, active_conversations: [], active_runs: [], finished: [{ conversationId: 'c1' }] }); });
+    await act(async () => { fake.fire('run:resumed', { active: 0, active_conversations: [], active_runs: [], finished: [{ runId: fake.runs[0]!.payload['runId'], conversationId: 'c1', steered: [{ id, text: 'Then a tweet', status: 'next' }] }] }); });
     await waitFor(() => expect(chat().nextToGo).toMatchObject({ id }));
   });
 });

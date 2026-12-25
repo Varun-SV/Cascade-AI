@@ -751,12 +751,14 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // correction plan that redoes exactly the work the user just chose to
     // stop. Kept IN the prompt (not filtered out) so its absence doesn't
     // itself read as a gap; the note tells the reviewer what the silence means.
+    const steering = this.router.getSteering?.();
     const sectionsText = t2Results
       .map((r) => {
         const skipNote = r.userSkipped
           ? '\n[The user was asked to retry or skip this section and explicitly chose to SKIP it. This is an intentional decision, not a failure — do not cite it as a reason to reject.]'
           : '';
-        const changeNotes = (r.changes ?? []).map((c) => `\n[While the work was going on the user asked for: "${c.text}". ${c.in
+        // Without one the user has taken back since the section was handed in.
+        const changeNotes = (r.changes ?? []).filter((c) => !steering || steering.stands(c.id)).map((c) => `\n[While the work was going on the user asked for: "${c.text}". ${c.in
           ? 'This section has worked it in.' : 'Whether it is in this section could not be confirmed: look for it.'}]`).join('');
         return `**${r.sectionTitle}**\n${r.sectionSummary}${skipNote}${changeNotes}`;
       })

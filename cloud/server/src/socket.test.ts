@@ -538,7 +538,7 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     expect(seen[0]?.finished).toEqual([{ runId: expect.any(String), conversationId: cid }]);
   }, 30_000);
 
-  it('says of a run refused while nobody was there that it was, and why', async () => {
+  it.each(['while nobody is there', 'after the page is back'])('says that a run was refused, and why: %s', async (when) => {
     const no = async () => { await new Promise((r) => setTimeout(r, 500)); throw new Error('asleep'); };
     await start(8_000, { workspaceRelay: { hub: { deviceOnline: () => true, requestBrowser: no, endRun: () => {} }, ready: Promise.resolve(), agentUrl: () => '' } as never });
     stub = await startStubOpenAIServer();
@@ -552,10 +552,17 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     first.emit('chat:run', { runId: 'refused', conversationId, prompt: 'x', waited: 'm1', workspaceDeviceId: laptop.id, providers }, () => {});
     await new Promise((r) => setTimeout(r, 100));
     first.close();
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, when === 'while nobody is there' ? 700 : 50));
     const second = connect(cookie);
     const resumed = new Promise<{ finished: unknown[] }>((r) => second.on('run:resumed', r));
+    const failed = new Promise<unknown>((r) => second.on('session:error', r));
     await connected(second);
+    if (when === 'after the page is back') {
+      // Its own answer went to the page that is gone.
+      expect((await resumed).finished).toEqual([]);
+      expect(await failed).toEqual({ runId: 'refused', conversationId, error: expect.stringMatching(/"laptop" did not open/) });
+      return;
+    }
     // Its turn was never saved, so what waited for it still does: it is not among what to let go of.
     expect((await resumed).finished).toEqual([{ runId: 'refused', conversationId, error: expect.stringMatching(/"laptop" did not open/) }]);
   }, 20_000);
