@@ -75,6 +75,9 @@ describe('concernsTheWork', () => {
     'if python3 -m unittest; then echo ok; else echo bad; fi', '! python3 -m unittest', 'python3 -m unittest &', 'test -f x || python3 -m unittest', 'if test -f x; then python3 -m unittest; fi',
     `${check}; result=$?; echo $result`, `${check}; result=$?; python3 b.py; exit 0`, 'set -e\npython3 -m unittest | tail -5\nls', 'set -e\npython3 -m unittest && ls\necho done', 'set -e; test -f x && python3 -m unittest; ls',
     'bash -c "python3 -m unittest || true"', 'out=$(python3 -m unittest; echo done)', 'for t in a b; do python3 -m unittest; done; echo done', 'if ! python3 -m unittest; then echo failed; fi',
+    // In the background, or in something that is not taken apart here.
+    'python3 -m unittest & wait', 'python3 -m unittest & python3 b.py; wait', 'cd api && python3 -m unittest & wait', 'python3 -m unittest &\nwait', 'python3 -m unittest |& tail -5', 'python3 -m unittest > >(tail -5)', 'eval "python3 -m unittest || true"', 'alias python3=true; python3 -m unittest', 'source env.sh; python3 -m unittest',
+    'echo "\npython3 -m unittest\n"', "echo '; python3 -m unittest'", 'cat <<EOF\npython3 -m unittest\nEOF', 'python3 -m unittest || true # && exit 1', '# python3 -m unittest', "echo it's; python3 -m unittest", 'coproc python3 -m unittest', '`python3 -m unittest`; ls',
     // The tests are only listed, or got ready.
     'python3 -m pytest --collect-only', 'pytest --co', 'pytest -q --collect-only tests', 'npx vitest list', 'npx jest --listTests', 'npx playwright test --list', 'go test -list .* ./...', "go test -run '^$' ./...", 'cargo test --no-run', 'dotnet test --list-tests', 'make -n test', 'npm test -- --passWithNoTests', 'rspec --dry-run', 'mvn test -DskipTests',
     // Where it is not certain that `set -e`, or the check itself, has run at all.
@@ -88,6 +91,8 @@ describe('concernsTheWork', () => {
     'python3 -m unittest && ls', 'ls; python3 -m unittest', 'python3 -m unittest || exit 1', "python3 -m unittest || { echo 'it failed'; exit 1; }\necho done", 'python3 -m unittest &&\n  ls', 'python3 -m \\\n  unittest',
     `set -e\n${check}\nls`, 'set +e; ls; set -e; python3 -m unittest; ls', 'set -o errexit; python3 -m unittest; ls', 'set -e -u; python3 -m unittest; ls', `set -euo pipefail\n${check} 2>&1 | tail -5\nls`, 'python3 -m unittest | tail -5 && python3 -m unittest', `${check}; result=$?; python3 b.py; exit "$result"`,
     `${check}\nchecks=$?\npython3 b.py\ntests=$?\nfind . -type f\nexit $(( checks || tests ))`, `D=${dir}; python3 "$D/check.py"; acceptance=$?; python3 b.py; tests=$?; echo "$acceptance $tests"; test "$acceptance" -eq 0 && test "$tests" -eq 0`,
+    'python3 b.py & python3 -m unittest', 'python3 -m unittest 2>&1', 'python3 -m unittest &> out.txt && ls', 'python3 -m unittest >&2', 'source venv/bin/activate && python3 -m unittest', '. .venv/bin/activate; python3 -m unittest', "python3 -m unittest # it's the whole of it",
+    `python3 -c "\nimport claims\nassert claims.approve(1); print('ok')\n"`, "python3 - <<'A' && python3 -m unittest\nprint(1)\nA", "cat <<'A' <<B\nx\nA\ny\nB\npython3 -m unittest", "cat > n.txt <<'A'\nit's || true\nA\npython3 -m unittest",
     'pytest -n 4 -q', 'pytest --color=no tests', 'go test -run TestApprove ./...', 'python3 src/claims.py --list', 'npx vitest run --config x.ts',
     'if test -f x; then echo x; fi; python3 -m unittest', 'test -f x || exit 1; python3 -m unittest', '{ echo a; python3 -m unittest; }', 'for t in a b; do echo $t; python3 -m unittest || exit 1; done; ls', 'set -e; if test -f x; then echo x; fi; python3 -m unittest; ls',
     'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
@@ -134,6 +139,7 @@ describe('editsData', () => {
   it.each(['python3 clean.py', 'python3 clean.py && python3 check.py && cat rates.csv', 'python3 clean.py rates.csv 2>&1', heredoc("import clean\nclean.main()")])('written by the work: %s', (command) => {
     expect(editsData(command, ['data/rates.csv'])).toBe(false);
   });
+  it('is by hand where nobody can say what the command does', () => { expect(editsData('eval "$x"', ['rates.csv'])).toBe(true); });
   it('says nothing of a program or a text', () => { expect(editsData('echo bad > a.py', ['a.py', 'b.md'])).toBe(false); });
 });
 

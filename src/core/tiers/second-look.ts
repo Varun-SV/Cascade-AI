@@ -111,50 +111,74 @@ const RUNS_CODE = /^(?:python[\d.]*|py|node|bun|deno|tsx|ts-node|npx|bash|sh|zsh
 export const asCommand = (code: string): string => `run_code <<'END_OF_CODE'\n${code}\nEND_OF_CODE`;
 
 /** One command of a longer one: what it is given (a heredoc), and what stands between it and the next. */
-interface Part { run: string; given: string; tag: string; then: '&&' | '||' | '|' | ';' }
+interface Part { run: string; given: string; tag: string; then: '&&' | '||' | '|' | '&' | ';' }
 
-/** Where a line ends one command and starts the next: not inside of quotes or of `$(…)`. */
-function split(line: string): Array<{ run: string; then: Part['then'] | '' }> {
-  const parts: Array<{ run: string; then: Part['then'] | '' }> = [];
-  let from = 0;
+/** More commands than this are nobody's test run, and slow to go through. */
+const MOST_PARTS = 500;
+/** What changes how the rest is to be read, or runs something out of sight. A virtual environment is what `source` is for. */
+const CHANGES_THE_REST = /^(?:eval|alias|coproc|shopt|enable|builtin|(?:source|\.) (?!\S*\/activate(?: |$)))/;
+
+/**
+ * All that a command runs, in order, read as a shell reads it: quotes, `$(…)`, comments, heredocs.
+ * Null for what is not understood in full. Nothing is made of that, however well it went.
+ */
+function partsOf(command: string): Part[] | null {
+  const parts: Part[] = [];
+  const waiting: Array<{ part: number; tag: string }> = []; // Heredocs that begin at the end of the line.
+  let run = '';
   let quote = '';
   let deep = 0;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
-    if (c === '\\' && quote !== "'") i++;
-    else if (quote) { if (c === quote) quote = ''; }
-    else if (c === '"' || c === "'") quote = c;
-    else if (c === '(' && (deep || line[i - 1] === '$')) deep++;
-    else if (c === ')' && deep) deep--;
-    else if (!deep && (c === ';' || c === '|' || (c === '&' && line[i + 1] === '&'))) {
-      const then = c === ';' ? ';' : line[i + 1] === c ? `${c}${c}` as '&&' | '||' : '|';
-      parts.push({ run: line.slice(from, i), then });
-      from = i + then.length;
-      i = from - 1;
-    }
+  const end = (then: Part['then']) => {
+    if (run.trim()) parts.push({ run: run.trim(), given: '', tag: '', then });
+    run = '';
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    const next = command[i + 1];
+    if (parts.length > MOST_PARTS) return null;
+    if (c === '\\' && quote !== "'") {
+      if (next !== '\n') run += c + (next ?? '');
+      else run += ' ';
+      i++;
+    } else if (quote) {
+      if (c === quote) quote = '';
+      run += c;
+    } else if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+      run += c;
+    } else if (c === '(' && /[<>]/.test(command[i - 1] ?? '')) return null; // `> >(tee out.txt)`
+    else if (c === '(' && (deep || command[i - 1] === '$')) { deep++; run += c; }
+    else if (c === ')' && deep) { deep--; run += c; }
+    else if (deep) run += c;
+    else if (c === '#' && !/\S/.test(command[i - 1] ?? ' ')) {
+      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
+    } else if (c === '<' && next === '<' && command[i + 2] !== '<') {
+      const [all, tag] = /^<<-?[ \t]*["']?([\w.-]+)["']?/.exec(command.slice(i, i + 200)) ?? [];
+      if (!all || !tag) return null;
+      waiting.push({ part: parts.length, tag });
+      run += all;
+      i += all.length - 1;
+    } else if (c === '<' && next === '<') { run += '<<<'; i += 2; }
+    else if (c === '\n') {
+      end(';');
+      for (const { part, tag } of waiting.splice(0)) {
+        const rest = command.slice(i + 1);
+        const lines = rest.split('\n', rest.length);
+        const at = lines.findIndex((line) => line.trim() === tag);
+        const body = at < 0 ? lines : lines.slice(0, at);
+        const its = parts[part];
+        if (its) { its.given = its.given ? `${its.given}\n${body.join('\n')}` : body.join('\n'); its.tag = tag; }
+        i += body.join('\n').length + (at < 0 ? 0 : (body.length ? 1 : 0) + lines[at]!.length + 1);
+      }
+    } else if (c === ';') end(';');
+    else if (c === '|') { const then = next === '|' ? '||' : '|'; end(then); if (next === '|' || next === '&') i++; }
+    else if (c === '&' && next === '&') { end('&&'); i++; }
+    else if (c === '&' && next !== '>' && !/[<>]/.test(command[i - 1] ?? '')) end('&');
+    else run += c;
   }
-  return [...parts, { run: line.slice(from), then: '' }];
-}
-
-/** All that a command runs, in order. */
-function partsOf(command: string): Part[] {
-  const parts: Part[] = [];
-  const lines = command.replace(/\\\r?\n/g, ' ').split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (/^\s*(?:#|$)/.test(line)) continue;
-    const tag = /<<-?\s?["']?(\w+)/.exec(line)?.[1] ?? '';
-    const from = i + 1;
-    if (tag) { i = from; while (i < lines.length && lines[i]!.trim() !== tag) i++; }
-    const given = tag ? lines.slice(from, i).join('\n') : '';
-    const here = split(line);
-    here.forEach(({ run, then }, n) => {
-      if (!run.trim()) return; // The line ends with `&&`, and goes on in the next one.
-      const its = tag !== '' && /<</.test(run);
-      parts.push({ run: run.trim(), given: its ? given : '', tag: its ? tag : '', then: then || (n === here.length - 1 ? ';' : then || ';') });
-    });
-  }
-  return parts;
+  if (quote || deep) return null;
+  end(';');
+  return parts.some((p) => CHANGES_THE_REST.test(p.run)) ? null : parts;
 }
 
 const ENDS_BADLY = /^(?:exit|return) (?:[1-9]|"?\$)|^false$/;
@@ -171,7 +195,7 @@ function wayTo(parts: readonly Part[], at: number): { open: boolean[]; ended: bo
   const upTo = (ended: boolean) => ({ open: open.map((b) => b.sure), ended });
   for (let i = 0; i < at; i++) {
     const run = parts[i]!.run.replace(/^(?:do|then|else)\s+/, '');
-    const before = parts[i - 1]?.then ?? ';';
+    const before = parts[i - 1]?.then === '&' ? ';' : parts[i - 1]?.then ?? ';'; // After `a &` the next one runs as after `a;`.
     if (/^(?:exec|break|continue|trap)\b/.test(run)) return upTo(true);
     if (/^(?:exit|return)\b(?!\s+[1-9])/.test(run) && !(before === '||' && /^exit "?\$\?"?$/.test(run))) return upTo(true);
     const word = /^(?:if|while|until|case|select|for|fi|done|esac)\b/.exec(run)?.[0];
@@ -220,12 +244,13 @@ function optionsAt(parts: readonly Part[], at: number): { errexit: boolean; pipe
 function wentWell(parts: readonly Part[], at: number): boolean {
   const { run } = parts[at]!;
   if (/^if ! /.test(run) && parts[at]!.then === ';') return ENDS_BADLY.test(parts[at + 1]?.run.replace(/^then\s+/, '') ?? '');
-  if (MASKED.test(run) || /[^&>]&$/.test(run) || parts[at - 1]?.then === '||' || !surelyRan(parts, at)) return false;
+  if (MASKED.test(run) || parts[at - 1]?.then === '||' || !surelyRan(parts, at)) return false;
   const { errexit, pipefail } = optionsAt(parts, at);
   let i = at;
   let alone = true; // Nothing comes after it in its list (`a && b`) so far.
   for (; i < parts.length && parts[i]!.then !== ';'; i++) {
     const { then } = parts[i]!;
+    if (then === '&') return false; // In the background: nobody waits for how it went.
     if (then === '|' && alone && !pipefail) return false;
     if (then === '||') {
       const instead = parts.slice(i + 1);
@@ -253,7 +278,7 @@ function wentWell(parts: readonly Part[], at: number): boolean {
  */
 export function evidenceOf(command: string, changed?: readonly string[]): string[] {
   const parts = partsOf(command);
-  if (parts.length > 500) return []; // Nobody's test run, and slow to go through.
+  if (!parts) return [];
   const names = changed?.map((f) => f.split('/').at(-1)!);
   const wrote = names ? parts.map((p) => (p.given || mayWrite(startOf(p.run))) && names.some((name) => p.run.includes(name) || p.given.includes(name))).lastIndexOf(true) : -1;
   if (names && wrote < 0) return [];
@@ -321,7 +346,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     // A folder that is kept in a variable first.
     const kept = new Map<string, string>();
     const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
-    const parts = partsOf(one);
+    const parts = partsOf(one) ?? [];
     const its = parts.pop();
     for (const { run } of parts) {
       const own = /^(?:export )?(\w+)=["']?([^\s"']*)["']?$/.exec(run);
@@ -363,7 +388,7 @@ export function editsData(command: string, changed: readonly string[]): boolean 
   const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map((f) => f.split('/').at(-1)!);
   const named = (text: string) => data.some((name) => text.includes(name));
   if (!data.length) return false;
-  return partsOf(command).some((p) => named(p.given) || (named(p.run) && mayWrite(startOf(p.run))));
+  return partsOf(command)?.some((p) => named(p.given) || (named(p.run) && mayWrite(startOf(p.run)))) ?? true;
 }
 
 /**
