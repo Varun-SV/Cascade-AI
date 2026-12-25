@@ -34,6 +34,8 @@ const WORTH_CHARS = 2_500;
 /** Tables that documents go by are worth it sooner: a script can hold the one against the other. */
 const WITH_PROSE = { tried: 800, all: 5_000 };
 const PROSE = /\.(md|markdown|txt|rst|adoc|html?|docx|pdf)$/i;
+/** A script this long, on another machine, did more than look something up: it may have written the work. */
+const SCRIPT_CHARS = 400;
 /** Running things is the whole point: reading alone found none of what this is for. */
 const RUNNERS = ['shell', 'run_code'];
 
@@ -66,8 +68,10 @@ export function mayLookAgain(router: CascadeRouter, tools: ToolRegistry, config:
   if (!secondLookIsOn(tools, config) || router.isWrappingUp?.()) return false;
   const left = router.runBudget?.().workRemainingUsd;
   if (left != null && plannedCallUsd(router.getModelForTier?.('T3')) * CALLS > left) return false;
-  if (thorough) return Object.values(workTouched(router)).flat().some(canBeTried);
-  return worthSecondLook(router.peekRunMemory?.()?.filesCreated?.() ?? []);
+  const memory = router.peekRunMemory?.();
+  const script = memory?.scriptElsewhere?.() ?? 0;
+  if (thorough) return script >= SCRIPT_CHARS || Object.values(workTouched(router)).flat().some(canBeTried);
+  return script >= WORTH_CHARS || worthSecondLook(memory?.filesCreated?.() ?? []);
 }
 
 /** What the run made or changed (RunMemory.filesTouched), but for settings and what is Cascade's own. */

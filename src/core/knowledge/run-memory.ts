@@ -547,6 +547,7 @@ export class RunMemory {
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   private elsewhere = new Map<string, { chars: number; whole: boolean }>();
+  private longestScript = 0;
   /** When commands ran that can write files. */
   private readonly commandSpans: Array<{ from: number; to: number }> = [];
   /**
@@ -949,6 +950,16 @@ export class RunMemory {
   noteEditedElsewhere(file: string, by: number): void {
     const had = this.elsewhere.get(file);
     if (file) this.elsewhere.set(file, { chars: Math.max(0, (had?.chars ?? 0) + by), whole: had?.whole ?? false });
+  }
+
+  /** A script that ran on another machine, by its length: which files it wrote is not known here. */
+  noteScriptElsewhere(chars: number): void {
+    this.longestScript = Math.max(this.longestScript, chars);
+  }
+
+  /** The length of the longest one. */
+  scriptElsewhere(): number {
+    return this.longestScript;
   }
 
   /** The files that were not there before the run, with their size. On another machine, all that were written whole. */

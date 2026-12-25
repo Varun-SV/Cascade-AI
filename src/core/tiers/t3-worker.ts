@@ -2141,7 +2141,12 @@ export class T3Worker extends BaseTier implements Steerable {
         if (tc.name === 'file_write') there?.noteMadeElsewhere?.(String(tc.input['path'] ?? ''), long('content'));
         if (tc.name === 'file_edit') there?.noteEditedElsewhere?.(String(tc.input['path'] ?? ''), long('new_string') - long('old_string'));
       }
-      this.noteTried(tc, !/^(Tool error|Error:|Exit [1-9]|Execution failed)/.test(text));
+      const wentWell = !/^(Tool error|Error:|Exit (?!0\b)|Execution (failed|timed out))/.test(text);
+      // What a script wrote there can't be seen from here. The script itself says how much it may be.
+      if (wentWell && (tc.name === 'shell' || tc.name === 'run_code') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !callReadsOnly(tc.name, tc.input)) {
+        this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
+      }
+      this.noteTried(tc, wentWell);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {

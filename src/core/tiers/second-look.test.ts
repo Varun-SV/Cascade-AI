@@ -27,6 +27,14 @@ const script = (made = code('def approve(): pass'), look: (a: Ask) => Say = step
   },
 });
 const said = script();
+/** The tools of another machine: a sandbox, or a workspace the user serves. */
+const there = new Map<string, string>();
+class There extends BaseTool {
+  readonly description = 'there'; readonly inputSchema = { type: 'object', properties: {} }; override readonly remote = true;
+  constructor(readonly name: string, private readonly says = 'ok') { super(); }
+  async execute(input: Record<string, unknown>) { if (this.name === 'file_write') there.set(String(input['path']), String(input['content'])); return this.says; }
+}
+const useThere = (r: Awaited<ReturnType<typeof start>>, says?: string) => { for (const name of [...tools, 'run_code']) (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry.register(new There(name, name === 'run_code' ? says : undefined)); };
 const looks = (r: Awaited<ReturnType<typeof start>>) => r.of('work', about(LOOK));
 
 describe('worthSecondLook', () => {
@@ -159,22 +167,43 @@ describe('the second look', () => {
   });
 
   it('is taken at files on another machine as well, such as a sandbox of the hosted site', async () => {
-    const there = new Map<string, string>();
-    class There extends BaseTool {
-      readonly description = 'there'; readonly inputSchema = { type: 'object', properties: {} }; override readonly remote = true;
-      constructor(readonly name: string) { super(); }
-      async execute(input: Record<string, unknown>) { if (this.name === 'file_write') there.set(String(input['path']), String(input['content'])); return 'ok'; }
-    }
+    there.clear();
     // Held until its tools are the other machine's.
     const planning = gate<string>();
     const r = await start('T1', { ...script(), plan: () => planning.passed }, { prompt: PROMPT, config: withTools(tools) });
-    const registry = (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry;
-    for (const name of tools) registry.register(new There(name));
+    useThere(r);
     planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
     await r.run;
     expect(looks(r).length).toBeGreaterThan(0);
     expect(there.get('claims.py')).toContain('refuse_own');
     expect((await r.run).output).not.toContain('could not be finished');
+  });
+
+  it.each([
+    ['a program that a script wrote there', `open('claims.py', 'w').write('''${code('def approve(): pass')}''')`, true],
+    ['a look at the time', 'import time; print(time.time())', false],
+  ])('on another machine: %s', async (_, scriptText, taken) => {
+    for (const depth of ['T1', 'T2'] as const) {
+      const planning = gate<string>();
+      const wrote = { toolCalls: [{ id: 'gen', name: 'run_code', input: { language: 'python', code: scriptText } }] };
+      const one = script();
+      const r = await start(depth, { ...one, plan: () => planning.passed, split: () => planning.passed, work: (a) => (!a.all.includes(LOOK) && a.nth === 1 ? wrote : one.work!({ ...a, nth: Math.max(2, a.nth) })) }, { prompt: PROMPT, config: withTools([...tools, 'run_code']) });
+      useThere(r);
+      planning.open(depth === 'T1' ? plan([section('api', 'Backend', [piece('api-work')])]) : JSON.stringify([piece('all')]));
+      await r.run;
+      expect(looks(r).length > 0, depth).toBe(taken);
+    }
+  });
+
+  it.each(['Execution timed out after 30s', 'Execution failed (3ms):\nError: exited with code 1', 'Error: Python interpreter not found.', 'Exit null:\n'])('is not claimed when what its worker ran ended with "%s"', async (says) => {
+    const planning = gate<string>();
+    const tries = { toolCalls: [{ id: 'try', name: 'run_code', input: { language: 'python', code: 'import check' } }] };
+    const r = await start('T1', { ...script(undefined, steps(tries, REPORT)), plan: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'run_code']) });
+    useThere(r, says);
+    planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
+    const { output } = await r.run;
+    expect(looks(r).length).toBeGreaterThan(0);
+    expect(output).toMatch(/could not be finished/);
   });
 
   it('counts a file on another machine by its size after it was edited, too', () => {
