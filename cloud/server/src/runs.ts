@@ -142,6 +142,8 @@ const ChatRunPayloadSchema = z.object({
    * is address its own runs.
    */
   runId: z.string().min(1).max(200).optional(),
+  /** Something said to an earlier run of this chat, by its name, that waited for this turn (steer.ts). */
+  waited: z.string().min(1).max(100).optional(),
   // Deliberately unbounded above the minimum. The 20k-character cap that used
   // to be here rejected exactly the long inputs Cascade is for — a pasted
   // document, a stack trace, a whole file — and the transport already imposes
@@ -2160,7 +2162,9 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // reply attaches to the EXISTING user message being re-answered.
   const userMessage = isRegenerate
     ? regenUserMsg!
-    : store.addMessage({ conversationId: conversation.id, role: 'user', content: payload.prompt, parentId: branchParentId });
+    : store.addMessage({ conversationId: conversation.id, role: 'user', content: payload.prompt, parentId: branchParentId, waited: payload.waited });
+  // It waits no longer: the page may let go of it now, and not before.
+  if (payload.waited && !isRegenerate) socket.emit('chat:unsteered', { conversationId: conversation.id, runId: payload.runId, id: payload.waited });
   if (!isRegenerate) {
     for (const att of loadedAttachments) store.linkAttachmentToMessage(att.id, userId, userMessage.id);
   }

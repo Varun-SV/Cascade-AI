@@ -4,7 +4,8 @@
 //   chat:steer    { runId, id, text, as? }   the page names each message; its name again sets a new course for it
 //   chat:unsteer  { runId, id }              taken back, while nobody has started on it
 //   chat:steered  { runId, conversationId, id, text, status, to?, late? }
-//   chat:unsteered { runId, conversationId, id }
+//   chat:unsteered { runId, conversationId, id }   it is not waiting any more: taken back, or saved as a turn of its own
+//   chat:run      { …, waited? }              the turn is something that waited, by its name
 
 import { withAdded, type Cascade, type SteerUpdate } from '#cascade-ai';
 import type { CloudMessage } from './db.js';

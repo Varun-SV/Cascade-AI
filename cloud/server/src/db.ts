@@ -1128,6 +1128,8 @@ export class CloudStore {
     /** A reply from a run the user stopped. */
     cancelled?: boolean;
     steered?: readonly SteerUpdate[];
+    /** This turn is something that waited for it, by its name: it is no longer kept as still to go. */
+    waited?: string;
   }): CloudMessage {
     const row: DbMessageRow = {
       id: randomUUID(),
@@ -1143,26 +1145,38 @@ export class CloudStore {
       cancelled: input.cancelled ? 1 : null,
       steered_json: input.steered?.length ? JSON.stringify(input.steered) : null,
     };
-    this.db
-      .prepare(
-        `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled, steered_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled, row.steered_json);
-    // The newly appended message becomes the tip of the active path.
-    this.db.prepare('UPDATE conversations SET active_leaf_id = ? WHERE id = ?').run(row.id, input.conversationId);
-    this.touchConversation(input.conversationId);
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled, steered_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled, row.steered_json);
+      if (input.waited) this.forgetWaiting(input.conversationId, input.waited);
+      // The newly appended message becomes the tip of the active path.
+      this.db.prepare('UPDATE conversations SET active_leaf_id = ? WHERE id = ?').run(row.id, input.conversationId);
+      this.touchConversation(input.conversationId);
+    })();
     return this.deserializeMessage(row);
+  }
+
+  private forgetWaiting(conversationId: string, id: string): void {
+    const rows = this.db.prepare('SELECT * FROM messages WHERE conversation_id = ? AND steered_json IS NOT NULL').all(conversationId) as DbMessageRow[];
+    for (const row of rows) this.keepWaiting(this.deserializeMessage(row), id);
+  }
+
+  /** What an answer has still to go after it, without `id`. False when that is not among it. */
+  private keepWaiting(message: CloudMessage, id: string): boolean {
+    const left = (message.steered ?? []).filter((s) => s.id !== id || s.status !== 'next');
+    if (left.length === (message.steered ?? []).length) return false;
+    this.db.prepare('UPDATE messages SET steered_json = ? WHERE id = ?').run(left.length ? JSON.stringify(left) : null, message.id);
+    return true;
   }
 
   /** Forget one message that was still to go after an answer. What went into the answer stays with it. */
   dropSteered(messageId: string, userId: string, id: string): boolean {
     const message = this.getMessageById(messageId);
-    if (!message?.steered || !this.getConversation(message.conversationId, userId)) return false;
-    const left = message.steered.filter((s) => s.id !== id || s.status !== 'next');
-    if (left.length === message.steered.length) return false;
-    this.db.prepare('UPDATE messages SET steered_json = ? WHERE id = ?').run(left.length ? JSON.stringify(left) : null, messageId);
-    return true;
+    return !!message && !!this.getConversation(message.conversationId, userId) && this.keepWaiting(message, id);
   }
 
   /**

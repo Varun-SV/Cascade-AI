@@ -109,6 +109,29 @@ describe('something said to a run that is going on', () => {
     expect(s.store.getMessageById(answer!.id)!.steered).toBeUndefined();
   }, 8_000);
 
+  it('waits until its own turn is saved: a turn that never came about leaves it where it was', async () => {
+    const s = await server();
+    s.sorts('next');
+    const running = s.ask('Write a composting guide');
+    await s.working;
+    s.say({ id: 'm1', text: 'Then a tweet about it' });
+    await vi.waitFor(() => expect(s.told('m1')).toContain('next'));
+    s.release();
+    const { conversationId } = await running;
+    const waiting = () => s.store.getActivePath(conversationId).flatMap((m) => m.steered ?? []).map((m) => m.id);
+    const letGo = () => s.emitted.filter((e) => e.event === 'chat:unsteered').map((e) => e.p);
+    // Refused at the start: this server has no way to a computer.
+    await expect(s.ask('Then a tweet about it', { conversationId, waited: 'm1', workspaceDeviceId: 'laptop' })).rejects.toThrow(/computer/);
+    expect([waiting(), letGo()]).toEqual([['m1'], []]);
+    await s.ask('Then a tweet about it', { conversationId, waited: 'm1' });
+    expect([waiting(), letGo()]).toEqual([[], [{ runId: 'run-1', conversationId, id: 'm1' }]]);
+    expect(s.store.getActivePath(conversationId).map((m) => m.content).slice(2, 3)).toEqual(['Then a tweet about it']);
+    // A page that was away then is told of it too.
+    const page: Array<[string, unknown]> = [];
+    replayAdopted([s.run], { emit: (e: string, p: unknown) => { page.push([e, p]); return true; } } as never);
+    expect(page.filter(([e]) => e === 'chat:unsteered').map(([, p]) => p)).toEqual([expect.objectContaining({ id: 'm1' })]);
+  }, 8_000);
+
   it('is not lost when it comes before the run has got going, and is never taken by another run', async () => {
     const s = await server();
     const running = s.ask('Write a composting guide');
