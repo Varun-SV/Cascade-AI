@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { TpmLimiter, limitIn, waitBefore } from './tpm-limiter.js';
+import { TpmLimiter, limitIn, sleepUnlessAborted, waitBefore } from './tpm-limiter.js';
 
 describe('TpmLimiter', () => {
   beforeEach(() => {
@@ -67,6 +67,19 @@ describe('TpmLimiter', () => {
     await limiter.acquire('anthropic', 1_000_000); // of that provider's calls only
   });
 
+  it('keeps to the lower one of what the user set and what the provider names', async () => {
+    const limiter = new TpmLimiter({ openai: 200_000 });
+    const limit = () => limiter.snapshot()['openai']!.tokensPerMinute;
+    limiter.slowDown('openai'); // names none: the user's stands
+    expect(limit()).toBe(200_000);
+    limiter.slowDown('openai', 1_000);
+    expect(limit()).toBe(1_000);
+    limiter.slowDown('openai'); // says nothing new
+    expect(limit()).toBe(1_000);
+    limiter.slowDown('openai', 500_000); // a larger account since: up to the user's own
+    expect(limit()).toBe(200_000);
+  });
+
   it('paces to the limit the provider names, and never past the one the user set', async () => {
     const limiter = new TpmLimiter({ anthropic: 1_000 });
     limiter.slowDown('openai', 200_000);
@@ -116,6 +129,14 @@ describe('a call larger than the limit', () => {
     expect(setAside).toBe(30_000);
   });
 });
+
+it('does not wait at all once it has been stopped', async () => {
+  const stopped = new AbortController();
+  stopped.abort();
+  const before = Date.now();
+  await sleepUnlessAborted(5_000, stopped.signal);
+  expect(Date.now() - before).toBeLessThan(1_000);
+}, 2_000);
 
 describe('the limit a refusal names', () => {
   it('is read from the headers of OpenAI and Anthropic, and is none where there is none', () => {

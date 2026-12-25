@@ -46,6 +46,7 @@ function abortReason(signal: AbortSignal): Error {
 /** setTimeout that also wakes on abort, and always cleans up after itself. */
 export function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
   if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  if (signal.aborted) return Promise.resolve(); // it tells nobody a second time
   return new Promise((resolve) => {
     const done = (): void => {
       clearTimeout(timer);
@@ -64,18 +65,20 @@ export function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<vo
  */
 export class TpmLimiter {
   private buckets: Map<ProviderType, Bucket> = new Map();
-  /** Limits the user set: a provider's own word does not change them. */
-  private readonly own: ReadonlySet<ProviderType>;
+  /** Limits the user set: never gone past, but a provider that names a lower one is kept to that. */
+  private readonly own: ReadonlyMap<ProviderType, number>;
 
   constructor(overrides: Partial<Record<ProviderType, number>> = {}) {
     const set = (Object.entries(overrides) as Array<[ProviderType, number | undefined]>).filter((e): e is [ProviderType, number] => !!e[1]);
-    this.own = new Set(set.map(([provider]) => provider));
+    this.own = new Map(set);
     for (const [provider, limit] of set) this.setLimit(provider, limit);
   }
 
   /** The provider has just refused a call for coming too fast. Its calls wait their turn from now on. */
-  slowDown(provider: ProviderType, limit = CAUTIOUS_TPM[provider] ?? CAUTIOUS_TPM_ELSE): void {
-    if (!this.own.has(provider)) this.setLimit(provider, limit);
+  slowDown(provider: ProviderType, named?: number): void {
+    const own = this.own.get(provider);
+    if (own === undefined) this.setLimit(provider, named ?? CAUTIOUS_TPM[provider] ?? CAUTIOUS_TPM_ELSE);
+    else if (named !== undefined) this.setLimit(provider, Math.min(own, named));
     const bucket = this.buckets.get(provider)!;
     this.refill(bucket);
     bucket.available = Math.min(bucket.available, 0);

@@ -1347,12 +1347,10 @@ export class CascadeRouter extends EventEmitter {
     }
 
     if (model && this.isModelOut(model)) {
-      // No requireVision arm here on purpose. A vision call resolves through
-      // selectVisionModel(), which now goes through isUsable() and therefore
-      // never hands back a vetoed model in the first place — so this block is
-      // unreachable for one, and a requireVision branch would be code that
-      // cannot run pretending to be a safeguard.
-      const alt = this.selector.selectForTier(tier);
+      // selectVisionModel() never hands back a vetoed model, so a vision call
+      // gets here only with the one it waited for, put out for good meanwhile,
+      // and only when no other model can see: it ends with that verdict.
+      const alt = requireVision ? null : this.selector.selectForTier(tier);
       if (alt && alt.id !== model.id && !this.isModelOut(alt)) {
         this.rememberRepoint(tier);
         this.tierModels.set(tier, alt);
@@ -1748,7 +1746,9 @@ export class CascadeRouter extends EventEmitter {
         throw new Error(`Provider ${model.provider}:${model.id} returned an invalid generation result.`);
       }
 
-      this.tpmLimiter?.settle(model.provider, setAside, result.usage.inputTokens + result.usage.outputTokens);
+      // None at all is an endpoint that does not say what it used: what was set aside stays counted.
+      const used = result.usage.inputTokens + result.usage.outputTokens;
+      if (used > 0) this.tpmLimiter?.settle(model.provider, setAside, used);
       // Add to tracking
       this.recordStats(tier, model, result.usage, options.featureTag, runGeneration, finalCall);
       // On success, signal the failover manager so that a provider which

@@ -9,7 +9,7 @@ import { CascadeRouter, credentialIdentityKeys, discoveryCacheKey, resetCredenti
 import crypto from 'node:crypto';
 import type { CascadeConfig, ModelInfo } from '../../types.js';
 import { CascadeConfigSchema } from '../../config/schema.js';
-import type { TpmLimiter } from './tpm-limiter.js';
+import { TpmLimiter } from './tpm-limiter.js';
 
 let server: http.Server;
 let baseUrl: string;
@@ -224,6 +224,33 @@ describe('CascadeRouter — a rate limit with one provider', () => {
       expect([used.length, used[0] === used[1], text.mock.calls.length]).toEqual([2, true, 0]);
       vi.restoreAllMocks(); vi.useRealTimers();
     }
+  });
+
+  it('says why when the model for a picture is gone for good by then, and gives it to no text model', async () => {
+    const { AnthropicProvider } = await import('../../providers/anthropic.js');
+    const { router, stream } = await only();
+    const inner = router as unknown as { selector: { selectForTier: (t: string) => ModelInfo | null }; failover: { recordFailure: (p: string, r: string, o: object) => void } };
+    const blind = { ...router.getAvailableModels().find((m) => m.id === 'gpt-4o')!, id: 'text-only', provider: 'anthropic' as const, isVisionCapable: false };
+    const text = vi.spyOn(AnthropicProvider.prototype, 'generateStream').mockResolvedValue(ok);
+    stream.mockRejectedValue(refusal('600000'));
+    vi.useFakeTimers();
+    const call = router.generate('T1', { messages: [{ role: 'user', content: 'What is this?' }], maxTokens: 100 }, undefined, true).catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(500);
+    inner.failover.recordFailure('openai', 'quota exhausted', { permanent: true, scope: 'openai', detail: 'Your OpenAI account is out of credit.' });
+    inner.selector.selectForTier = () => blind;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await call).toContain('out of credit');
+    expect([stream.mock.calls.length, text.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it('keeps what was set aside for a call whose provider does not say what it used', async () => {
+    const { router, stream } = await only();
+    const limiter = new TpmLimiter({ openai: 100_000 });
+    (router as unknown as { tpmLimiter: TpmLimiter }).tpmLimiter = limiter;
+    const left = () => limiter.snapshot()['openai']!.available;
+    stream.mockResolvedValue({ ...ok, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0 } });
+    await router.generate('T1', { messages: [{ role: 'user', content: 'Hi' }], maxTokens: 4_000 });
+    expect(left()).toBeLessThan(97_000);
   });
 
   it('gives up after a few times, and says what the provider said', async () => {
