@@ -736,6 +736,11 @@ export class T2Manager extends BaseTier {
     return !this.router.isWrappingUp?.() && !this.runBreaker?.isOpen() && !this.signal?.aborted;
   }
 
+  /** Whether something came that its workers have not read, as while they were being summed up. */
+  isBehind(): boolean {
+    return this.outOfDate().length > 0;
+  }
+
   /** Finished pieces whose worker has not read all the user has asked for, each after what it builds on. */
   private outOfDate(): string[] {
     const stale = [...this.results].filter(([id, r]) => !r.blockedBy && !r.final && !this.again.has(id) && this.t3Workers.get(id)?.hasUnreadChanges?.()).map(([id]) => id);

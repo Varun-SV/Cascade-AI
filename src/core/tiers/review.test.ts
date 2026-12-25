@@ -215,6 +215,21 @@ describe('work that was too long to show whole', () => {
     expect(parseReviewResponse(`${head}REJECTED\nSummary: The cold brew costs ₹220 and we close at 22:00 are both missing.`)).toMatchObject({ approved: true });
   });
 
+  it('is not turned down for it when the reviewer says so of the whole as well', () => {
+    for (const whole of ['"# Staff guide" and a very long repeated guide text, or not shown in full', '"Staff guide" and a long body, or not shown', '"Staff guide" and a long body, not fully verifiable from the shown text']) {
+      const said = `CHECK: a long guide for the staff → ${whole}\nCHECK: cold brew costs ₹220 → not shown\nCHECK: we close at 22:00 → not shown\nREJECTED\nSummary: Both details are missing.\n- cold brew price || Guide || They asked for the cold brew to cost ₹220, but no cold brew price appears in the work.\n- closing time || Guide || They asked for the café to close at 22:00, but no closing time appears in the work.`;
+      expect(parseReviewResponse(said), whole).toMatchObject({ approved: true, unseen: ['cold brew costs ₹220', 'we close at 22:00'] });
+    }
+  });
+
+  it('never takes what is wrong for what was not seen, though they share a word', () => {
+    const v = parseReviewResponse('CHECK: tea price → not shown\nCHECK: coffee price → "₹290" instead of the requested ₹220\nREJECTED\nSummary: The coffee price is wrong.\n- The coffee price is wrong || Menu || It says ₹290.');
+    expect([v.approved, v.gaps.map((g) => g.title)]).toEqual([false, ['The coffee price is wrong']]);
+    // One gap for all of it, and one that could be about either: both stand.
+    expect(parseReviewResponse('CHECK: tea price → not shown\nCHECK: coffee price → "₹290" instead of ₹220\nREJECTED\nThe tea price is missing and coffee is wrong.').approved).toBe(false);
+    expect(parseReviewResponse('CHECK: tea price → not shown\nCHECK: coffee price → "₹220"\nREJECTED\nSummary: A price is wrong.\n- A price is wrong || Menu ||').approved).toBe(false);
+  });
+
   it('is turned down for what is wrong beside it, and only that', () => {
     const v = parseReviewResponse(`${head}CHECK: a list of staff → nobody is named\nREJECTED\nSummary: Price and staff list are missing.\n- The cold brew price is missing || Guide || ₹220 is not there.\n- The staff list is missing || Guide || Nobody is named.`);
     expect([v.approved, v.gaps.map((g) => g.title), v.summary]).toEqual([false, ['The staff list is missing'], 'The staff list is missing']);

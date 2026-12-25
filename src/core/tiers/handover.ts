@@ -35,10 +35,14 @@ export const reviewRoom = (contextWindow = 0, other = 0): number =>
 
 const textOf = (r: T3Result): string => (typeof r.output === 'string' ? r.output : JSON.stringify(r.output)).trim();
 
-/** What the section's workers made. Work that did not pass its check is there too, and says so. */
-function madeBy(result: T2Result): string {
-  const parts = result.t3Results.filter((r) => hasAnswer(r) && textOf(r)).map((r) => (r.status === 'COMPLETED' ? textOf(r)
+/** What the section's workers made, one by one. Work that did not pass its check is there too, and says so. */
+export function piecesOf(result: T2Result): string[] {
+  return result.t3Results.filter((r) => hasAnswer(r) && textOf(r)).map((r) => (r.status === 'COMPLETED' ? textOf(r)
     : `[This part did not pass its check: ${r.issues.slice(0, 3).map(reasonForPerson).join('; ').slice(0, 300) || 'no reason recorded'}]\n${textOf(r)}`));
+}
+
+function madeBy(result: T2Result): string {
+  const parts = piecesOf(result);
   // A failed section's summary is about its failure: nothing was made.
   return parts.join('\n\n') || (result.status === 'FAILED' ? '' : result.sectionSummary.trim());
 }

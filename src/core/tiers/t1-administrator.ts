@@ -51,7 +51,7 @@ import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequir
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
-import { NO_LONGER, REVIEW_TOKENS, handOver, handoverRoom, isCut, reviewRoom, workOf } from './handover.js';
+import { NO_LONGER, REVIEW_TOKENS, handOver, handoverRoom, isCut, piecesOf, reviewRoom, workOf } from './handover.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
@@ -841,9 +841,10 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       const said = await ask([{ role: 'user', content: prompt }]);
       const verdict = parseReviewResponse(said);
       if (!verdict.unfinished || this.router.isWrappingUp?.()) return verdict;
-      return parseReviewResponse(await ask(said.trim()
-        ? [{ role: 'user', content: prompt }, { role: 'assistant', content: said }, { role: 'user', content: VERDICT_PROMPT }]
-        : [{ role: 'user', content: `${prompt}\n\nKeep it short.` }]));
+      // Read together with what it had found: also what it could not see.
+      return parseReviewResponse(said.trim()
+        ? `${said}\n${await ask([{ role: 'user', content: prompt }, { role: 'assistant', content: said }, { role: 'user', content: VERDICT_PROMPT }])}`
+        : await ask([{ role: 'user', content: `${prompt}\n\nKeep it short.` }]));
     } catch {
       // Not turned down when it can't be asked, to avoid infinite loops on rate limits.
       return UNFINISHED;
@@ -1567,6 +1568,11 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
             );
             const result = await part.work;
             this.handIn(part, result);
+            // What it builds on was redone while it was being summed up.
+            if (manager.isBehind?.()) {
+              this.toTakeUp.add(part);
+              if (this.router.getT3ExecutionMode?.() !== 'sequential') this.takeUpAgain();
+            }
             manager.shareCompletedOutput(section.sectionId, result.sectionSummary);
             if (result.status === 'ESCALATED') {
               this.escalations.push({
@@ -1736,11 +1742,8 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
     }
 
     const sectionsText = completedSections
-      .map((r) => `**${r.sectionTitle}**\n${r.sectionSummary}\n\nOutputs:\n${r.t3Results
-        .filter((t) => t.status === 'COMPLETED')
-        .map((t) => `• ${typeof t.output === 'string' ? t.output : JSON.stringify(t.output)}`)
-        .join('\n')
-        }`)
+      // The same work the review read.
+      .map((r) => `**${r.sectionTitle}**\n${r.sectionSummary}\n\nOutputs:\n${piecesOf(r).map((t) => `• ${t}`).join('\n')}`)
       .join('\n\n---\n\n');
 
     const openIssues = t2Results.flatMap((r) => r.issues).filter(Boolean);

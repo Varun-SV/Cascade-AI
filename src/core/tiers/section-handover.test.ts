@@ -117,6 +117,17 @@ describe('the review after a fix', () => {
   });
 });
 
+it('writes the answer from all the work the review read, also from what did not pass its check', async () => {
+  const GUIDE = 'The guide, page after page.';
+  const r = await start('T1', {
+    plan: () => plan([section('guide', 'Guide', [piece('text'), piece('cover')])]), work: (a) => (a.all.includes('Do text') ? GUIDE : 'A cover'),
+    check: (a) => (a.text.includes('Do text') ? FAIL('It has no index.') : PASS), summary: () => 'A guide and a cover.',
+  });
+  await r.run;
+  expect(r.of('review')[0]!.text).toContain(GUIDE);
+  expect(r.of('compile')[0]!.text).toMatch(/This part did not pass its check: It has no index\]\nThe guide, page after page\./);
+});
+
 describe('a final review that breaks off before its verdict', () => {
   const CUT = 'CHECK: a menu → "Cold brew"\nCHECK: a team → nobody is named';
   const once = plan([section('menu', 'Menu')]);
@@ -128,6 +139,14 @@ describe('a final review that breaks off before its verdict', () => {
     expect(r.of('verdict')[0]!.all).toContain('nobody is named');
     expect(result.t2Results.map((t) => t.sectionTitle)).toEqual(['Menu', 'Fix 1 · Team']);
     expect(r.actions).toContain('Review passed');
+  });
+
+  it('still says what it could not see when the verdict comes afterwards', async () => {
+    const r = await start('T1', { plan: () => once, work, review: () => 'CHECK: a menu → "Cold brew"\nCHECK: a price → not shown' });
+    await r.run;
+    expect(r.of('verdict')).toHaveLength(1);
+    expect(r.actions).toContain('Checked, but for what was too long to show: a price');
+    expect(r.actions).not.toContain('Review passed');
   });
 
   it('is not said to have passed when there is none then either, nor when it could not be asked', async () => {
@@ -160,6 +179,19 @@ describe('a section that is redone for a change the user asks for', () => {
     expect(r.of('work', about('Do posts-work'))).toHaveLength(2);
     expect(r.of('work', about('Do team-work'))).toHaveLength(1); // builds on neither
     expect(result.steered![0]!.status).toBe('done');
+  });
+
+  it('takes one with it that is being summed up just then', async () => {
+    const summing = gate<string>();
+    const r = await start('T1', { plan: () => cafe(), sort, summary: (a) => (a.text.includes('section "Posts"') && !a.text.includes('chai') ? summing.passed : 'Done.'), work: (a) => redone(a) ?? (a.text.includes('Masala chai') ? 'Try our chai for ₹60' : 'Try our cold brew') });
+    await r.when('summary', about('section "Posts"')); // its workers are done
+    r.cascade.steer(TEA);
+    await r.when('work', (a) => a.all.includes('Do menu-work') && a.text.includes(TEA));
+    await new Promise((s) => setTimeout(s, 60));
+    summing.open('Posts about cold brew.');
+    const result = await r.run;
+    expect(result.t2Results.find((t) => t.sectionId === 'posts')!.t3Results[0]!.output).toBe('Try our chai for ₹60');
+    expect(r.of('review').at(-1)!.text).toContain('Try our chai for ₹60');
   });
 
   it('and comes to nothing no longer stands for what builds on it', async () => {
