@@ -63,6 +63,8 @@ export interface Steerable {
 interface Entry extends SteerUpdate {
   /** The parts it went to that have not said it is in. */
   waitingOn: Set<string>;
+  /** The run's tests hold the work to it: it stays, though nobody may have started on it yet. */
+  held?: boolean;
 }
 
 /** The one part of a run done by a single agent or manager. */
@@ -113,7 +115,7 @@ export class Steering {
   take(text: string, { id = randomUUID(), as }: SteerOptions = {}): SteerUpdate {
     const known = this.entries.find((e) => e.id === id);
     // Someone has started on it, it is on that course already, or the run is over: it stays as it is.
-    const stays = (e: Entry) => e.status === 'working' || e.status === 'done' || (e.status !== 'noted' && (this.over || (as === 'next') === (e.status === 'next')));
+    const stays = (e: Entry) => e.held || e.status === 'working' || e.status === 'done' || (e.status !== 'noted' && (this.over || (as === 'next') === (e.status === 'next')));
     if (known && (!as || stays(known))) {
       this.say(shown(known));
       return shown(known);
@@ -131,7 +133,7 @@ export class Steering {
   /** Take a message back before anyone has started on it. */
   withdraw(id: string): boolean {
     const entry = this.entries.find((e) => e.id === id);
-    if (!entry || entry.status === 'working' || entry.status === 'done') return false;
+    if (!entry || entry.held || entry.status === 'working' || entry.status === 'done') return false;
     this.entries = this.entries.filter((e) => e !== entry);
     return true;
   }
@@ -170,6 +172,22 @@ export class Steering {
     } catch (err) {
       for (const entry of this.entries) if (entry.status === 'working' && fresh.includes(entry.id)) this.move(entry, 'passed');
       throw err;
+    }
+  }
+
+  /**
+   * Write the run's tests with these. They then hold the work to them, so from here on none can be
+   * taken back, unless no tests come of it. Whose part each is, is still to be said: see `planned`.
+   */
+  async testWith<T>(ids: readonly string[], write: () => Promise<T | null>): Promise<T | null> {
+    const fresh = this.entries.filter((e) => ids.includes(e.id) && !e.held);
+    const hold = (held: boolean) => { for (const entry of fresh) { entry.held = held; this.say(shown(entry)); } };
+    hold(true);
+    let tests: T | null = null;
+    try {
+      return tests = await write();
+    } finally {
+      if (!tests) hold(false);
     }
   }
 
@@ -247,8 +265,8 @@ export class Steering {
   }
 }
 
-function shown({ id, text, status, to, late }: Entry): SteerUpdate {
-  return { id, text, status, ...(to?.length ? { to } : {}), ...(late ? { late } : {}) };
+function shown({ id, text, status, to, late, held }: Entry): SteerUpdate {
+  return { id, text, status: held && status === 'passed' ? 'working' : status, ...(to?.length ? { to } : {}), ...(late ? { late } : {}) };
 }
 
 export function sortPrompt(request: string, earlier: readonly UserChange[], parts: readonly WorkPart[], message: string, sure = false): string {

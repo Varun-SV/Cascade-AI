@@ -21,11 +21,11 @@ export function listenToUser(socket: RunSocket, runId: string | undefined): {
    * The engine is running, for this chat: it hears what was said so far, and what is said from now on.
    * `sent`: whether a message is a turn of its own by now, which another tab may still have waiting.
    */
-  start(cascade: Pick<Cascade, 'on' | 'steer' | 'unsteer'>, conversationId: string, sent?: (id: string) => boolean): void;
+  start(cascade: Pick<Cascade, 'on' | 'steer' | 'unsteer' | 'steered'>, conversationId: string, sent?: (id: string) => boolean): void;
   stop(): void;
 } {
   let act: ((what: () => void) => void) | undefined;
-  let engine: { cascade: Pick<Cascade, 'steer' | 'unsteer'>; conversationId: string; sent?: (id: string) => boolean } | undefined;
+  let engine: { cascade: Pick<Cascade, 'steer' | 'unsteer' | 'steered'>; conversationId: string; sent?: (id: string) => boolean } | undefined;
   const early: Array<() => void> = [];
   let heard = 0;
   const later = (what: () => void) => { if (act) act(what); else early.push(what); };
@@ -47,7 +47,8 @@ export function listenToUser(socket: RunSocket, runId: string | undefined): {
   const onUnsteer = (d: unknown) => {
     const id = idOf(d);
     if (!id) return;
-    later(() => { if (engine!.cascade.unsteer(id)) gone(id); });
+    // Only a run that has started on it says no: one it never heard of is simply gone.
+    later(() => { const { cascade } = engine!; if (!cascade.steered().some((s) => s.id === id) || cascade.unsteer(id)) gone(id); });
   };
   socket.on('chat:steer', onSteer);
   socket.on('chat:unsteer', onUnsteer);

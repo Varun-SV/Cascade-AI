@@ -347,16 +347,17 @@ export class DashboardSocket {
     });
   }
 
-  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel) => void): void {
+  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel, waited?: string) => void): void {
     this.io.on('connection', (socket) => {
-      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown }) => {
+      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown; waited?: unknown }) => {
         if (typeof payload?.prompt === 'string' && payload.prompt.trim()) {
           const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim()
             ? payload.sessionId.trim()
             : undefined;
           const forceTier = ['T1', 'T2', 'T3'].includes(payload.forceTier as string) ? payload.forceTier : undefined;
           // The run's thinking level; anything else (or 'auto') leaves the models at their defaults.
-          callback(payload.prompt.trim(), payload.model ?? 'auto', socket.id, sessionId, forceTier, attachmentIdsFrom(payload.attachmentIds), thinkingLevelFrom(payload.thinking));
+          callback(payload.prompt.trim(), payload.model ?? 'auto', socket.id, sessionId, forceTier, attachmentIdsFrom(payload.attachmentIds), thinkingLevelFrom(payload.thinking),
+            typeof payload.waited === 'string' && payload.waited.length <= 100 ? payload.waited : undefined);
         }
       });
     });

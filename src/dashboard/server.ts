@@ -255,6 +255,8 @@ export class DashboardServer {
   private whyBySession = new Map<string, WhyReport>();
   /** How the last run of each session ended, and what became of what was said to it: for a window that was cut off then (showRun). */
   private readonly ends = new Map<string, { ended: 'well' | 'stopped' | 'failed'; steered?: readonly SteerUpdate[] }>();
+  /** What waited for a run and has been sent, by its name (claim). */
+  private readonly claimed = new Set<string>();
   /** Cron scheduler for the Schedules UI — runs tasks while this server is up. */
   private scheduler: TaskScheduler;
   private port: number;
@@ -373,8 +375,9 @@ export class DashboardServer {
       return { refused, snapshot: settingsSnapshot(this.config) };
     });
 
-    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking) => {
+    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking, waited) => {
       const sessionId = requestedSessionId ?? randomUUID();
+      if (!this.claim(sessionId, waited)) return; // its run is going, for another window
       const abortController = new AbortController();
       this.activeControllers.set(sessionId, abortController);
 
@@ -1034,7 +1037,22 @@ export class DashboardServer {
   private unsteer({ sessionId, id }: { sessionId: string; id: string }): void {
     const early = this.saidEarly.get(sessionId);
     if (early) this.saidEarly.set(sessionId, early.filter((s) => s.id !== id));
-    if (early || this.activeSessions.get(sessionId)?.unsteer(id)) this.socket.broadcast('session:unsteered', { sessionId, id });
+    // One that waits from an earlier run is not known to this one: only a run that has started on it says no.
+    const run = this.activeSessions.get(sessionId);
+    if (early || !run?.steered().some((s) => s.id === id) || run.unsteer(id)) this.socket.broadcast('session:unsteered', { sessionId, id });
+  }
+
+  /**
+   * Whether a run may begin for something that waited for the last one, by its name: once, though
+   * every window that has the session open may send it. It is off the others' lists from here on.
+   */
+  private claim(sessionId: string, waited: string | undefined): boolean {
+    if (!waited) return true;
+    if (this.claimed.has(waited)) return false;
+    this.claimed.add(waited);
+    if (this.claimed.size > 500) this.claimed.delete(this.claimed.values().next().value!);
+    this.socket.broadcast('session:unsteered', { sessionId, id: waited });
+    return true;
   }
 
   /**

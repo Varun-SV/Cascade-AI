@@ -23,12 +23,12 @@ function desktop() {
     activeSessions: Map<string, unknown>; saidEarly: Map<string, unknown[]>; hearOut(sessionId: string): void; socket: { broadcast: (e: string, p: unknown) => void };
     steerSessions(said: Record<string, unknown>): number; unsteer(d: { sessionId: string; id: string }): void;
     persistRunEnd(...args: unknown[]): void;
-    progress: Map<string, RunProgress>; showRun(sessionId: string, socketId: string): void; noteEnd(sessionId: string, ended: string, steered?: unknown): void;
+    progress: Map<string, RunProgress>; showRun(sessionId: string, socketId: string): void; noteEnd(sessionId: string, ended: string, steered?: unknown): void; claim(sessionId: string, waited: string | undefined): boolean;
   };
   const told: Array<[string, unknown]> = [];
   server.socket.broadcast = (e, p) => { told.push([e, p]); };
   (server.socket as unknown as { emitToSocket: (id: string, e: string, p: unknown) => void }).emitToSocket = (id, e, p) => { told.push([`${id} ${e}`, p]); };
-  const run = () => ({ steer: vi.fn(() => ({ status: 'sorting' })), unsteer: vi.fn(() => true), injectGuidance: vi.fn() });
+  const run = () => ({ steer: vi.fn(() => ({ status: 'sorting' })), unsteer: vi.fn(() => true), injectGuidance: vi.fn(), steered: () => [{ id: 'm1', text: 'x', status: 'passed' }] });
   return { server, saved, told, run };
 }
 
@@ -56,6 +56,22 @@ describe('something said to a run on the desktop', () => {
     a.unsteer.mockReturnValue(false);
     server.unsteer({ sessionId: 'a', id: 'm1' });
     expect(told).toHaveLength(1);
+  });
+
+  it('can be taken back when it waits from an earlier run, which this one does not know of', () => {
+    const { server, told, run } = desktop();
+    const a = { ...run(), steered: () => [{ id: 'm1', text: 'x', status: 'working' }], unsteer: vi.fn(() => false) };
+    server.activeSessions.set('a', a);
+    server.unsteer({ sessionId: 'a', id: 'waits' });
+    expect(told).toEqual([['session:unsteered', { sessionId: 'a', id: 'waits' }]]);
+    server.unsteer({ sessionId: 'a', id: 'm1' }); // someone has started on that one
+    expect(told).toHaveLength(1);
+  });
+
+  it('is sent once, and off every window\'s list, though two windows send it when the run is over', () => {
+    const { server, told } = desktop();
+    expect([server.claim('a', 'm1'), server.claim('a', 'm1'), server.claim('a', 'm2'), server.claim('a', undefined), server.claim('a', undefined)]).toEqual([true, false, true, true, true]);
+    expect(told).toEqual([['session:unsteered', { sessionId: 'a', id: 'm1' }], ['session:unsteered', { sessionId: 'a', id: 'm2' }]]);
   });
 
   it('waits for a run that is still getting ready, and can be taken back or put off meanwhile', () => {

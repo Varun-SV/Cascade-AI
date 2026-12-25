@@ -10,7 +10,7 @@ export function useAsk(socket: Socket | null) {
   const here = activeSessionId ?? sessionId;
 
   /** A new run in the session on screen. The app names a new session, so a run can be stopped, and listed, from the start. */
-  const ask = (prompt: string, { files = [], model = activeModel.chat }: { files?: ChatAttachmentRef[]; model?: string } = {}): string => {
+  const ask = (prompt: string, { files = [], model = activeModel.chat, waited }: { files?: ChatAttachmentRef[]; model?: string; waited?: string } = {}): string => {
     const sid = sessionId ?? crypto.randomUUID();
     if (!sessionId) dispatch(setSessionId(sid));
     const at = Date.now();
@@ -21,6 +21,7 @@ export function useAsk(socket: Socket | null) {
       ...(forceTier !== 'auto' ? { forceTier } : {}),
       ...thinkingField(loadThinkingLevel(), false), // Azure ignores it
       ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
+      ...(waited ? { waited } : {}), // another window may have it on its list too
     });
     dispatch(runStarted({ sessionId: sid }));
     return sid;
@@ -53,7 +54,7 @@ export function useAsk(socket: Socket | null) {
     const one = said.find((s) => s.id === id);
     if (!one || runActive) return;
     dispatch(saidChanged({ type: 'gone', id }));
-    ask(one.text);
+    ask(one.text, { waited: id });
   };
 
   return {

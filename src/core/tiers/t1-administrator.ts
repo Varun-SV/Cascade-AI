@@ -452,7 +452,9 @@ export class T1Administrator extends BaseTier implements Steerable {
 
     // Check by running: acceptance tests written from the request and the
     // approved plan, before any worker starts (acceptance-checks.ts).
-    this.acceptance = await this.writeAcceptanceChecks(this.now(enrichedPrompt), plan);
+    const steering = this.router.getSteering?.();
+    const write = () => this.writeAcceptanceChecks(this.now(enrichedPrompt), plan);
+    this.acceptance = steering ? await steering.testWith(steering.changes().map((c) => c.id), write) : await write();
     if (this.acceptance) {
       plan = withAcceptanceChecks(plan, this.acceptance);
       this.emit('plan', { taskId: this.taskId, plan });
@@ -647,9 +649,15 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     }
   }
 
-  /** Until none of these sections is being taken up again. */
+  /**
+   * Until none of these sections is being taken up again, or waits to be: where one model does all
+   * the work, that is begun between two sections, here, and nothing else goes on meanwhile.
+   */
   private async stillTakenUp(sectionIds: readonly string[] = []): Promise<void> {
-    await Promise.allSettled([...this.takenUp].filter(([p]) => sectionIds.includes(p.section.sectionId)).map(([, work]) => work));
+    const named = (p: Part) => sectionIds.includes(p.section.sectionId);
+    if ([...this.toTakeUp].some(named)) this.takeUpAgain();
+    const oneByOne = this.router.getT3ExecutionMode?.() === 'sequential';
+    await Promise.allSettled([...this.takenUp].filter(([p]) => oneByOne || named(p)).map(([, work]) => work));
   }
 
   private async takeUp(part: Part): Promise<void> {

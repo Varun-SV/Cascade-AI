@@ -188,6 +188,8 @@ describe('something said to a run that is going on', () => {
     await vi.waitFor(() => expect(s.told('m1')).toContain('passed'));
     s.unsay({ id: 'm1' });
     expect(s.emitted.at(-1)).toMatchObject({ event: 'chat:unsteered', p: { id: 'm1', runId: 'run-1' } });
+    s.unsay({ id: 'never heard of' }); // lost on the way, say: the page has it, and wants it gone
+    expect(s.emitted.at(-1)).toMatchObject({ event: 'chat:unsteered', p: { id: 'never heard of' } });
     const page: Array<[string, unknown]> = [];
     replayAdopted([s.run], { emit: (e: string, p: unknown) => { page.push([e, p]); return true; } } as never);
     expect(page.filter(([e]) => e === 'chat:steered').map(([, p]) => p)).toEqual([expect.objectContaining({ id: 'm2', status: 'next' })]);

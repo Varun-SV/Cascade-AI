@@ -531,6 +531,32 @@ it('takes sections up again one at a time where one model does all the work, wha
   expect(result.steered![0]).toMatchObject({ status: 'done', to: ['Docs', 'Site', 'Backend'] });
 });
 
+it('redoes a section before one that builds on it begins, also where one model does all the work', async () => {
+  const docs = gate<string>();
+  const order: string[] = [];
+  let now = 0; let most = 0;
+  const r = await start('T1', {
+    plan: () => plan([section('api', 'Backend'), section('docs', 'Docs'), section('site', 'Site', undefined, { dependsOn: ['api'] })]),
+    work: async (a) => {
+      most = Math.max(most, ++now);
+      try {
+        if (a.all.includes('Do docs-work')) return await docs.passed;
+        order.push(a.all.includes('Do site-work') ? 'site' : a.text.includes(RUST) ? 'api in Rust' : 'api');
+        await new Promise((s) => setTimeout(s, 10));
+        return 'done';
+      } finally { now--; }
+    },
+  }, { config: { t3Execution: 'sequential' } });
+  await r.when('work', about('Do docs-work')); // the api is done, and the site waits for it
+  r.cascade.steer(RUST);
+  await r.when('sort');
+  await new Promise((s) => setTimeout(s, 20));
+  docs.open('documented');
+  await r.run;
+  expect(order).toEqual(['api', 'api in Rust', 'site']);
+  expect(most).toBe(1);
+});
+
 describe('a change that comes while a piece is being put right', () => {
   it('is read by its worker as it goes again, and does not set it going twice', async () => {
     const deciding = gate<string>();
@@ -977,6 +1003,42 @@ describe('the acceptance tests', () => {
     expect(r.since()[0]).toContain(RUST);
     expect(r.since()[1]).toMatch(/Run the acceptance tests again/);
     expect(r.of('review')).toHaveLength(2);
+  });
+
+  it('hold on to a change they are written with, which still goes to whose part it is', async () => {
+    const planning = gate<string>();
+    const writing = gate<string>();
+    const r = await start('T1', { plan: () => planning.passed, tests: () => writing.passed, work: () => 'done' }, { config: { acceptanceChecks: true, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
+    await r.when('plan');
+    const { id } = r.cascade.steer(RUST);
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    planning.open(plan());
+    const { text } = await r.when('tests');
+    expect(text).toContain(RUST);
+    // The tests will hold the work to it: it cannot be taken back or put off while they are written.
+    expect([r.states(id).at(-1), r.cascade.unsteer(id), r.cascade.steer(RUST, { id, as: 'next' }).status]).toEqual(['working', false, 'working']);
+    const dir = /Put the file under (\S+)\//.exec(text)![1];
+    writing.open(JSON.stringify({ path: `${dir}/test_it.py`, command: `python3 -m pytest -q ${dir}/test_it.py`, content: 'def test_it(): assert True' }));
+    const result = await r.run;
+    expect(r.of('work', (a) => a.all.includes('Do api-work') && a.all.includes(RUST)).length).toBeGreaterThan(0);
+    expect(result.steered).toEqual([{ id, text: RUST, status: 'done', to: ['Backend'] }]);
+  });
+
+  it('let go of it when none come of that', async () => {
+    const planning = gate<string>();
+    const writing = gate<string>();
+    const r = await start('T1', { plan: () => planning.passed, tests: () => writing.passed, work: () => new Promise((s) => setTimeout(() => s('done'), 60)) }, { config: { acceptanceChecks: true, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
+    await r.when('plan');
+    const { id } = r.cascade.steer(RUST);
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    planning.open(plan());
+    await r.when('tests');
+    writing.open('{"skip":true}');
+    await vi.waitFor(() => expect(r.states(id).at(-1)).toBe('passed'));
+    expect(r.cascade.unsteer(id)).toBe(true);
+    expect((await r.run).steered ?? []).toEqual([]);
   });
 
   it('are run again, once, when it was in before the review was over', async () => {
