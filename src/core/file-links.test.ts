@@ -9,4 +9,13 @@ describe('plainFileLinks', () => {
     const text = 'See [docs](https://example.com/sandbox:/mnt/data/x), `sandbox:/mnt/data/x` and [up](sandbox:/mnt/data/../../etc/passwd).';
     expect(plainFileLinks(text)).toBe(text);
   });
+  it('finds a link after a broken one, and is not slowed down by thousands of those', () => {
+    expect(plainFileLinks('](sandbox:/mnt/data/ [a](sandbox:/mnt/data/a.md)')).toBe('](sandbox:/mnt/data/ [a](a.md)');
+    expect(plainFileLinks('[a](sandbox:/home/user/a.md) [b](sandbox:/mnt/data/) [c](sandbox:/etc/passwd)')).toBe('[a](a.md) [b](sandbox:/mnt/data/) [c](sandbox:/etc/passwd)');
+    // Quadratic, this takes minutes and not milliseconds: the test would run out of time.
+    const long = '](sandbox:/home/-/'.repeat(60_000);
+    expect(plainFileLinks(long)).toBe(long);
+    const word = `](sandbox:/home/${'a'.repeat(1_000_000)}`;
+    expect(plainFileLinks(word)).toBe(word);
+  });
 });
