@@ -18,6 +18,7 @@
  * planner writes them for each request from what it says.
  */
 import type { T1ToT2Assignment, T2Result } from '../../types.js';
+import { writeGuardedWorkspaceFile, type GuardedWriteHost } from '../../tools/utils/guarded-write.js';
 
 /** Where the tests go, relative to the workspace: inside Cascade's own folder, readable by workers. */
 export const ACCEPTANCE_DIR = '.cascade/acceptance';
@@ -41,6 +42,14 @@ export interface AcceptanceChecks {
 export function acceptanceDirFor(taskId: string): string {
   const id = taskId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'run';
   return `${ACCEPTANCE_DIR}/${id}`;
+}
+
+/**
+ * What is kept there is Cascade's: git does not list it among the person's changes, so it is not
+ * committed with them. Written once, and never over a file of theirs.
+ */
+export async function hideFromGit(tools: GuardedWriteHost): Promise<void> {
+  await writeGuardedWorkspaceFile(tools, `${ACCEPTANCE_DIR}/.gitignore`, '*\n');
 }
 
 /** The prompt that asks for the tests, to be written under `dir` (acceptanceDirFor). */

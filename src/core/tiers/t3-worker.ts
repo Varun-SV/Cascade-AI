@@ -3044,7 +3044,9 @@ ${notes}` : ''}
 Original output:
 ${originalOutput}
 
-Correct the issues and provide an improved version that addresses all failures. If an issue cannot be fixed because a tool is missing, or keeps failing or refusing, say so plainly instead — never invent the missing result.`;
+Correct the issues and provide an improved version that addresses all failures. If an issue cannot be fixed because a tool is missing, or keeps failing or refusing, say so plainly instead — never invent the missing result.
+
+Then give your whole answer again. Whoever reads it has not seen the one before: say what was asked for and is there now, and how to use it, with what you corrected as a part of that. Say nothing about this check.`;
 
     await this.context.addMessage({ role: 'user', content: correctionPrompt });
 

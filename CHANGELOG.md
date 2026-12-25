@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - It happens at every depth but **Quick**. A few lines of code get it only in a Thorough run. It takes a few more minutes and cents. Switch it off under **Second look** in the settings (`/settings` in the terminal), or with `secondLook: false`.
   - A Thorough run no longer writes tests before the work when it has one: those cost more and found less.
 - **The desktop app shows the whole answer when a run is over.** It kept only what had been written out live, and lost what came under it at the end, such as the note that a run's budget was used up.
+- **The final check of a Thorough run reads the files themselves.** It was only given what the workers said they did, and sent finished work back because "the submission does not include the files". The work was then planned and done a second time. Nor does it ask for proof any more of what the second look has already tried.
+- **An answer that was corrected is still the whole answer.** When a worker's own check found something, the answer could be about that correction alone, and not say what had been made.
+- **Links to files in an answer lead to the files.** Some models write them as `sandbox:/mnt/data/…`, which is a place in another product.
+- **Cascade's own notes stay out of your commits.** The rules and scripts it checks work with, in `.cascade/acceptance/`, are ignored by git.
 - **Tests that Cascade writes for Python need nothing installed.** They asked for pytest. Where that was missing, workers spent most of a run trying to get it.
 
 ### While a run works

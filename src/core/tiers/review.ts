@@ -74,7 +74,7 @@ const STATUS_SUMMARY_MAX = 56;
  * that were not yet one document. Each such rejection costs a fix pass. So it has to look for each
  * thing before it says that it is missing, and is told what is no fault.
  */
-export function finalReviewPrompt(request: string, sections: string, { earlier = [], more = '', cut = false }: { earlier?: readonly ReviewGap[]; more?: string; /** Some of the work is not shown whole. */ cut?: boolean } = {}): string {
+export function finalReviewPrompt(request: string, sections: string, { earlier = [], more = '', files = '', cut = false }: { earlier?: readonly ReviewGap[]; more?: string; /** What the run has put into files (review-files.ts). */ files?: string; /** Some of the work is not shown whole. */ cut?: boolean } = {}): string {
   return `You check finished work against what a person asked for, before it goes to them.
 
 WHAT THEY ASKED FOR:
@@ -86,7 +86,9 @@ WHAT WAS MADE, section by section:
 <made>
 ${sections}
 </made>
-
+${files ? `
+${files}
+` : ''}
 After you, all of it is put together into one answer. So it is no fault that parts are in separate sections, that something is there twice (the later one counts), or that nothing is assembled yet.
 
 Take the things they asked for one at a time and look for each in the work. Then decide:

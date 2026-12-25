@@ -60,7 +60,8 @@ import { buildReportImageTools, type ImageSink } from '../tools/report-images.js
 import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.js';
 import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
 import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
-import { acceptanceDirFor } from './tiers/acceptance-checks.js';
+import { plainFileLinks } from './file-links.js';
+import { acceptanceDirFor, hideFromGit } from './tiers/acceptance-checks.js';
 import { LOOK_UNFINISHED, lookedThrough, mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
@@ -2804,6 +2805,7 @@ ${prompt}`
     const lookAgain = async (answer: string): Promise<string> => {
       // Nor where the model fails every call: that is what the answer will say.
       if (runBreaker.reason() || !mayLookAgain(this.router, this.toolRegistry, this.config)) return answer;
+      await hideFromGit(this.toolRegistry);
       const look = new T3Worker(this.router, this.toolRegistry, 'root');
       look.setHierarchyContext('You go over work that somebody else has finished. There is no manager in this run.');
       if (identityPrompt) look.setSystemPromptOverride(identityPrompt);
@@ -3144,6 +3146,7 @@ ${prompt}`
 
     const stats = this.router.getRunStats();
     const durationMs = Date.now() - startMs;
+    finalOutput = plainFileLinks(finalOutput);
 
     // Opt-in: distill this finished session into durable project knowledge so
     // future runs remember it. Fire-and-forget after the result is ready — it

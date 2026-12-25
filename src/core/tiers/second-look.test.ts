@@ -1,4 +1,5 @@
 // Finished work is gone over by somebody who did not make it, where it can be tried by running it.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,6 +113,7 @@ describe('the second look', () => {
     expect(looks(r).length).toBeGreaterThan(0);
     expect(r.of('review')).toHaveLength(1);
     expect(r.of('review')[0]!.text).toMatch(/Nobody can approve their own claim any more/);
+    expect(r.of('review')[0]!.text).toMatch(/has tried all of it by running it[^]*not verified[^]*no reason to reject/);
     expect(r.asked.indexOf(r.of('review')[0]!)).toBeGreaterThan(r.asked.indexOf(looks(r).at(-1)!));
   });
 
@@ -177,6 +179,21 @@ describe('the second look', () => {
       expect(output, depth).not.toContain('second time.**');
       expect(output, depth).toMatch(/second look[^.]*could not be finished/i);
       if (depth === 'T1') expect(r.of('review')[0]!.text).not.toContain('Nobody can approve their own claim any more');
+      if (depth === 'T1') expect(r.of('review')[0]!.text).not.toMatch(/has tried all of it/);
+    }
+  });
+
+  it('keeps its notes where git does not see them', async () => {
+    for (const depth of ['T1', 'T2'] as const) {
+      const r = await start(depth, { ...script(), split: () => JSON.stringify([piece('all')]), plan: () => plan([section('api', 'Backend', [piece('api-work')])]) }, { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      spawnSync('git', ['init', '-q'], { cwd: r.dir });
+      const dir = /in (\S+)\/rules\.md/.exec(looks(r)[0]!.text)![1]!;
+      fs.mkdirSync(path.join(r.dir, dir), { recursive: true });
+      fs.writeFileSync(path.join(r.dir, dir, 'rules.md'), '1. ...');
+      const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: r.dir, encoding: 'utf8' }).stdout;
+      expect(seen, depth).toContain('claims.py');
+      expect(seen, depth).not.toContain('.cascade/acceptance');
     }
   });
 

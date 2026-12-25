@@ -89,6 +89,13 @@ export function workTouched(router: CascadeRouter): { sure: string[]; maybe: str
 export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 'status' | 'tried' | 'checked'>): boolean =>
   status === 'COMPLETED' && tried === true && checked === true;
 
+/**
+ * For the review, when one did. Reading that tests passed, it asked for proof: finished work was
+ * planned and done again, for more than the work itself had cost.
+ */
+export const LOOKED_THROUGH_LINE = `
+Somebody who made none of this has tried all of it by running it, after the last change. That they did is on record, and not only said: see the section "${SECOND_LOOK_TITLE}". So that something is "not verified", "not shown" or "only reported" is no reason to reject. What you can see to be missing or wrong still is.`;
+
 /** Said under the answer otherwise. */
 export const LOOK_UNFINISHED = '_A second look at the finished work was begun and could not be finished. Take the work as not checked a second time._';
 
@@ -130,7 +137,7 @@ The rules and the script of that first look are in ${dir}/. Start from them: go 
    These are often left unsaid in work of this kind. Keep the ones that apply:
 ${rules.map((r) => `   - ${r}`).join('\n')}` : ''}
 2. Try every rule on the real work by running it: a script in ${dir}/ that prints for each rule whether it holds. Reading the work is not enough. Use only what is there: if something cannot be installed, do without it.
-3. Put right what does not hold, with as small a change as you can. A rule that the work can keep by itself, with what it is given (a name, a date, what happened before), it keeps by itself: do not leave it to the people who use it, or to a sentence in the README. Keep every name, format and behaviour the request asks for. Leave alone what works, and guard against people's mistakes, not against a broken computer.
+3. Put right what does not hold, with as small a change as you can. A rule that the work can keep by itself, with what it is given (a name, a date, what happened before), it keeps by itself: do not leave it to the people who use it, or to a sentence in the README. Keep every name, format and behaviour the request asks for. Leave alone what works. Guard against people's mistakes, not against a broken computer. What is absurd, such as a number with a hundred digits, is refused like any other wrong input: build nothing to make it work.
 4. Run your script and their own tests again until all of it holds, and add tests for what you put right to theirs.
 
 Leave nothing behind outside ${dir}/ that is not part of the work.`;

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToolRegistry } from '../../tools/registry.js';
-import { start } from '../test-support/engine.js';
+import { FAIL, PASS, start } from '../test-support/engine.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -84,4 +84,15 @@ describe('a web search that cannot be reached', () => {
     expect(search.mock.calls.filter(([name]) => name === 'web_search')).toHaveLength(1);
     expect(r.of('work').every((a, i) => i === 0 || !(a.tools ?? []).includes('web_search'))).toBe(true);
   });
+});
+
+it('after a correction the answer is the whole one again, and not a note on what was corrected', async () => {
+  const r = await start('T3', {
+    work: (a) => (a.text.startsWith('The following output failed') ? 'The list is in notes.md: water, bread, a map.' : 'Bring water.'),
+    check: (a) => (a.nth === 1 ? FAIL('there is no map on the list') : PASS),
+  }, { prompt: 'What should I pack for a day in the mountains?', config: files });
+  await r.run;
+  const asked = r.of('work').at(-1)!.text;
+  expect(asked).toContain('there is no map on the list');
+  expect(asked).toMatch(/whole answer again[^]*has not seen the one before[^]*othing about this check/);
 });

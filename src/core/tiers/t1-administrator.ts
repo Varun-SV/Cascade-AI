@@ -42,12 +42,13 @@ import { canProduceFiles, canProduceNonDiskDeliverables, hasFileWritingTool } fr
 import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
-import { ACCEPTANCE_SECTION_ID, acceptanceChecksPrompt, acceptanceDirFor, acceptanceStatus, parseAcceptanceChecks, withAcceptanceChecks, type AcceptanceChecks } from './acceptance-checks.js';
+import { ACCEPTANCE_SECTION_ID, acceptanceChecksPrompt, acceptanceDirFor, acceptanceStatus, hideFromGit, parseAcceptanceChecks, withAcceptanceChecks, type AcceptanceChecks } from './acceptance-checks.js';
+import { filesForReview } from './review-files.js';
 import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { LOOK_UNFINISHED, SECOND_LOOK_SECTION_ID, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, workTouched } from './second-look.js';
+import { LOOKED_THROUGH_LINE, LOOK_UNFINISHED, SECOND_LOOK_SECTION_ID, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -653,6 +654,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
   private async lookAgain(userPrompt: string, fix?: { pass: number; reason: string; before: boolean }): Promise<T2Result[]> {
     if (!mayLookAgain(this.router, this.toolRegistry, this.config, true)) return [];
     this.lookBegun = true;
+    await hideFromGit(this.toolRegistry);
     const section = secondLookSection({
       request: this.now(userPrompt),
       rules: [...new Set([...checklistRules(latestMessage(userPrompt)), ...this.impliedRequirements])],
@@ -849,11 +851,19 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // whose summary named two was sent back as incomplete, and the fix pass made up another four.
     const options = {
       ...(earlier ? { earlier: earlier.gaps } : {}),
-      ...(this.acceptance ? { more: acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) } : {}),
+      more: [
+        this.acceptance ? acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) : '',
+        t2Results.some((r) => r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) ? LOOKED_THROUGH_LINE : '',
+      ].join(''),
     };
     const beside = finalReviewPrompt(originalPrompt, '', { ...options, cut: true }).length + t2Results.length * 300;
     const window = this.router.getModelForTier?.('T1')?.contextWindow ?? 0;
-    const work = workOf(t2Results, reviewRoom(window, beside), originalPrompt);
+    const room = reviewRoom(window, beside);
+    const files = await filesForReview(
+      this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd(), Object.values(workTouched(this.router)).flat(), Math.floor(room / 2),
+      this.toolRegistry.getTool?.('file_write')?.remote === true,
+    ).catch(() => '');
+    const work = workOf(t2Results, room - files.length, originalPrompt);
 
     // A section can be PARTIAL for two very different reasons: the pipeline
     // fell short, or the user was asked about an escalation and explicitly
@@ -876,7 +886,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       })
       .join('\n\n');
 
-    const prompt = finalReviewPrompt(originalPrompt, sectionsText, { ...options, cut: work.some(isCut) });
+    const prompt = finalReviewPrompt(originalPrompt, sectionsText, { ...options, files, cut: work.some(isCut) });
 
     const ask = async (messages: ConversationMessage[], maxTokens = REVIEW_TOKENS) => (await this.generateTracked('T1', {
       messages,
@@ -978,6 +988,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       // Written as a file tool writes, into this run's own folder
       // (writeGuardedWorkspaceFile: confined, never protected, never over a file).
       if (!(await writeGuardedWorkspaceFile(this.toolRegistry, checks.path, checks.content))) return null;
+      await hideFromGit(this.toolRegistry);
       this.log(`Acceptance tests written to ${checks.path}; run with: ${checks.command}`);
       return checks;
     } catch (err) {
