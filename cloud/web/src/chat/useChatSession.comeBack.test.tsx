@@ -17,17 +17,18 @@ vi.mock('../lib/api.js', () => ({
 
 function page() {
   const handlers = new Map<string, Set<(p: unknown) => void>>();
+  const started: string[] = [];
   const socket = {
     connected: true,
     on(event: string, h: (p: unknown) => void) { handlers.set(event, (handlers.get(event) ?? new Set()).add(h)); return this; },
     off(event: string, h: (p: unknown) => void) { handlers.get(event)?.delete(h); return this; },
-    emit() { return this; },
+    emit(event: string, payload: { runId?: string }) { if (event === 'chat:run') started.push(payload.runId!); return this; },
   } as unknown as Socket;
   const view = renderHook(() => useChatSession(socket, [], 'general'));
   const fire = (event: string, payload: unknown) => act(() => { for (const h of [...(handlers.get(event) ?? [])]) h(payload); });
   /** What App does when a chat is opened. */
   const open = (id: string, messages: unknown[]) => act(() => { view.result.current.setConversationId(id); view.result.current.loadMessages(messages as never); });
-  return { view, fire, open, now: () => view.result.current, said: () => view.result.current.messages.map((m) => [m.role, m.content]) };
+  return { view, fire, open, started, now: () => view.result.current, said: () => view.result.current.messages.map((m) => [m.role, m.content]) };
 }
 
 const RUN = { runId: 'r1', conversationId: 'novel' };
@@ -67,23 +68,47 @@ describe('a page that comes back to a run', () => {
     expect(p.said().at(-1)).toEqual(['assistant', 'Chapter one. The rain had not stopped']);
   });
 
-  it('doubles nothing on a page that never left, and keeps the longer of two thinkings', () => {
+  it('doubles nothing on a page that never left, and brings its thinking up to date', () => {
     const p = page();
     p.open('novel', [QUESTION]);
     p.fire('run:resumed', resumed(RUN));
     p.fire('stream:token', { ...RUN, text: 'Chapter one.' });
     p.fire('tier:status', SO_FAR.agents[2]);
     p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 0, text: 'Who is in it?', done: true });
-    p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 1, text: 'A long start. The harbour should ', done: false });
+    p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 1, text: 'A long start. The harbour in winter should ', done: false });
     p.fire('run:resumed', resumed(RUN));
-    // The server has let go of the first call by now, and of the start of the second.
-    p.fire('run:progress', { ...SO_FAR, last: undefined, text: 'Chapter one. The rain', thinking: [{ tierId: 't3-b', role: 'T3', call: 1, text: '…The harbour should ' }] });
+    // The server has let go of the first call by now, and of the start of the second; this page missed its latest words.
+    p.fire('run:progress', { ...SO_FAR, last: undefined, text: 'Chapter one. The rain', thinking: [{ tierId: 't3-b', role: 'T3', call: 1, text: '…The harbour in winter should be cold and ' }] });
     expect(p.said()).toEqual([['user', 'Write a novel'], ['assistant', 'Chapter one. The rain']]);
     expect(p.now().activity.map((n) => n.tierId).sort()).toEqual(['t1', 't2-a', 't3-b']);
     const thought = () => p.now().activity.find((n) => n.tierId === 't3-b')!.thinking;
-    expect(thought()).toBe('Who is in it?\n\nA long start. The harbour should');
+    expect(thought()).toBe('Who is in it?\n\nA long start. The harbour in winter should be cold and');
     p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 1, text: 'feel lonely', done: false });
-    expect(thought()).toBe('Who is in it?\n\nA long start. The harbour should feel lonely');
+    expect(thought()).toBe('Who is in it?\n\nA long start. The harbour in winter should be cold and feel lonely');
+    // Away for so long that the server no longer has where this page left off: the gap shows.
+    p.fire('run:progress', { ...SO_FAR, thinking: [{ tierId: 't3-b', role: 'T3', call: 1, text: '…so the captain leaves' }] });
+    expect(thought()).toBe('Who is in it?\n\nA long start. The harbour in winter should be cold and feel lonely…so the captain leaves');
+  });
+
+  it('takes the server\'s word for thinking it still has whole', () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    // A page that lost a piece in the middle: longer or not, the whole of it is right.
+    p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 0, text: 'The harbour lonely, lonely, lonely', done: false });
+    p.fire('run:progress', { ...SO_FAR, thinking: [{ tierId: 't3-b', role: 'T3', call: 0, text: 'The harbour feels lonely' }] });
+    expect(p.now().activity.find((n) => n.tierId === 't3-b')!.thinking).toBe('The harbour feels lonely');
+  });
+
+  it('keeps an answer being written out of a new chat', () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    act(() => { p.now().send({ prompt: 'And a sequel' }); });
+    p.fire('stream:token', { conversationId: 'novel', runId: p.started[0], text: 'Chapter one.' });
+    expect(p.said().at(-1)).toEqual(['assistant', 'Chapter one.']);
+    // As App does it for New chat.
+    act(() => { p.now().setConversationId(undefined); p.now().loadMessages([]); });
+    expect(p.said()).toEqual([]);
   });
 
   it('keeps each chat\'s work with that chat', () => {

@@ -230,11 +230,24 @@ function mergeActivity(prev: ActivityNode[], e: Record<string, unknown>): Activi
 }
 
 /**
+ * A call's thinking as this page has it, brought up to date by the server's copy. That one starts with
+ * "…" when it is only the end of a long call: it goes on from where the two overlap, or, when this page
+ * was away for longer than that, after what it has, with the "…" showing the gap.
+ */
+function withLatest(had: string, latest: string): string {
+  if (!latest.startsWith('…')) return latest;
+  const end = latest.slice(1);
+  for (let i = Math.max(0, had.length - end.length); i <= had.length - 20; i++) {
+    if (end.startsWith(had.slice(i))) return had.slice(0, i) + end;
+  }
+  return had + latest;
+}
+
+/**
  * Fold a `tier:thinking` event into the activity list. A streamed piece is
  * appended to its call; the call's `done` event carries all of it and replaces
  * what streamed, which a retry may have doubled. `soFar` is what the server has
- * of a call for a page that was away: only the end of a long one, so a page that
- * has more of it keeps its own.
+ * of a call, for a page that was away.
  */
 export function mergeThinking(prev: ActivityNode[], e: Record<string, unknown>): ActivityNode[] {
   const tierId = typeof e['tierId'] === 'string' ? e['tierId'] : '';
@@ -247,7 +260,7 @@ export function mergeThinking(prev: ActivityNode[], e: Record<string, unknown>):
     : { tierId, role: String(e['role'] ?? '').toUpperCase(), status: 'ACTIVE', order: prev.length };
   const calls = { ...(cur.thinkingCalls ?? {}) };
   const had = calls[call] ?? '';
-  calls[call] = e['done'] === true ? text.trim() : e['soFar'] !== true ? had + text : had.length > text.length ? had : text;
+  calls[call] = e['done'] === true ? text.trim() : e['soFar'] === true ? withLatest(had, text) : had + text;
   const thinking = Object.keys(calls).map(Number).sort((a, b) => a - b)
     .map((k) => calls[k]!.trim()).filter(Boolean).join('\n\n');
   const node: ActivityNode = { ...cur, thinkingCalls: calls, thinking };
@@ -2155,7 +2168,8 @@ export function useChatSession(
 
   /** A chat's saved messages, and the answer still being written in it, which is not saved yet. */
   const withAnswerSoFar = (saved: ChatMessage[], cid: string | undefined): ChatMessage[] => {
-    const runs = cid === conversationIdRef.current ? shownRuns() : [];
+    // Never on a blank pane: a run still going belongs to the chat it was left in.
+    const runs = cid && cid === conversationIdRef.current ? shownRuns() : [];
     const soFar = runs.length === 1 ? streamingRef.current.get(runs[0]!) : undefined;
     return soFar ? [...saved, { id: 'streaming', role: 'assistant', content: soFar, streaming: true }] : saved;
   };
