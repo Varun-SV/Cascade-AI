@@ -12,7 +12,7 @@ import {
   createCascade, useProjectStateDir, Retriever, chunkText, embedderFromProviders,
   LLMReranker, chatCompleterFromProviders, planRetrieval, cagCharBudget,
   distillSessionFacts, buildSessionTranscript, sessionWorthRemembering,
-  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia,
+  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia, tookIn, withAdded,
 } from '#cascade-ai';
 import type { Cascade, CascadeConfig, ConversationMessage, ImageAttachment, ApprovalRequest, ProviderConfig, BrowserAllowance, BrowserInput } from '#cascade-ai';
 import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from './remote-browser.js';
@@ -24,14 +24,15 @@ import { WorkspaceRunError, openWorkspaceForRun, type RunWorkspace, type Workspa
 import { decryptAtRest } from './secrets.js';
 import { checkEndpointUrl } from './user-endpoint.js';
 import type { BrowserPrefs } from './db.js';
-import type { ClarificationAnswer } from '#cascade-ai';
+import type { ClarificationAnswer, SteerUpdate } from '#cascade-ai';
+import { asAsked, listenToUser } from './steer.js';
 type RouterStats = ReturnType<ReturnType<Cascade['getRouter']>['getStats']>;
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z, type ZodError } from 'zod';
 import type { CloudEnv } from './env.js';
 import { resolveRunMcpServers } from './mcp-oauth.js';
-import type { CloudAttachment, CloudStore } from './db.js';
+import { NotWaitingError, type CloudAttachment, type CloudStore } from './db.js';
 import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { getSkill } from './skills.js';
@@ -141,6 +142,8 @@ const ChatRunPayloadSchema = z.object({
    * is address its own runs.
    */
   runId: z.string().min(1).max(200).optional(),
+  /** Something said to an earlier run of this chat, by its name, that waited for this turn (steer.ts). */
+  waited: z.string().min(1).max(100).optional(),
   // Deliberately unbounded above the minimum. The 20k-character cap that used
   // to be here rejected exactly the long inputs Cascade is for — a pasted
   // document, a stack trace, a whole file — and the transport already imposes
@@ -967,6 +970,8 @@ export interface ChatRunResult {
   savedPct: number;
   /** True when the user stopped the run — output is whatever completed first. */
   cancelled: boolean;
+  /** What the user said to the run while it was going on, and what came of it. */
+  steered?: SteerUpdate[];
 }
 
 // Picks the tier that did the most work as the "answering" tier: the one with
@@ -2020,6 +2025,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const { env, store, userId, socket, signal } = deps;
   const interactive = deps.interactive !== false;
   const accountContext = deps.accountContext !== false;
+  const user = listenToUser(socket, payload.runId);
+  holds.push(() => user.stop());
 
   // Reached only AFTER runChatTurn's admission guards, so nothing below is
   // persisted for a request the entitlements refused.
@@ -2034,6 +2041,12 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     : seedConversation(store, userId, payload);
   if (!conversation) throw new Error('Conversation not found');
   socket.emit('run:conversation', { conversationId: conversation.id, title: conversation.title ?? null });
+
+  // Something that waited is one turn, whichever tab sends it: another tab's list may not know that
+  // it went. Its page lets go of it, whether or not this run comes about.
+  const waited = payload.waited;
+  const letGo = () => { if (waited) socket.emit('chat:unsteered', { conversationId: conversation.id, runId: payload.runId, id: waited }); };
+  if (waited && store.notToGo(conversation.id, waited)) { letGo(); throw new NotWaitingError(); }
 
   // The run's workspace on the user's own computer, asked for first: a refusal ends the
   // start with its reason and never becomes a run with no tools. A chat made for this run
@@ -2098,6 +2111,11 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const isRegenerate = regenUserMsg !== null;
   // Edit: the new user turn becomes a sibling of the edited one (same parent).
   const editedMsg = isRegenerate ? null : ownedUserTurn(payload.editOfMessageId);
+  // What the user had changed while the answer it replaces was written is part of what they asked
+  // for: it goes into the new one, and stands with that.
+  const replaced = isRegenerate ? store.getActivePath(conversation.id).find((m) => m.parentId === regenUserMsg!.id) : undefined;
+  const carried = (replaced?.steered ?? []).filter(tookIn).map(({ id, text }) => ({ id, text, status: 'done' as const }));
+  const asked = withAdded(payload.prompt, carried);
 
   // The message the new user turn hangs under (its parent). Regenerate stops just
   // above the re-answered turn; an edit forks from the edited turn's own parent
@@ -2109,7 +2127,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
 
   // History = the path from the root down to the branch point (excludes the
   // current user turn, which rides in as the prompt).
-  const conversationHistory: ConversationMessage[] = (branchParentId ? store.getPathToMessage(branchParentId) : [])
+  const conversationHistory: ConversationMessage[] = asAsked(branchParentId ? store.getPathToMessage(branchParentId) : [])
     .slice(-MAX_HISTORY_MESSAGES)
     .map((m) => ({ role: m.role as ConversationMessage['role'], content: m.content }));
 
@@ -2153,9 +2171,19 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // a child of the branch point, then link its attachments so the transcript
   // re-renders them on reload. On a regenerate there's no new user turn — the
   // reply attaches to the EXISTING user message being re-answered.
+  const saveTurn = () => {
+    try {
+      const turn = store.addMessage({ conversationId: conversation.id, role: 'user', content: payload.prompt, parentId: branchParentId, waited });
+      letGo(); // from here on it waits no longer, and not before
+      return turn;
+    } catch (err) {
+      if (err instanceof NotWaitingError) letGo(); // by another tab, a moment ago
+      throw err;
+    }
+  };
   const userMessage = isRegenerate
     ? regenUserMsg!
-    : store.addMessage({ conversationId: conversation.id, role: 'user', content: payload.prompt, parentId: branchParentId });
+    : saveTurn();
   if (!isRegenerate) {
     for (const att of loadedAttachments) store.linkAttachmentToMessage(att.id, userId, userMessage.id);
   }
@@ -2182,7 +2210,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // the web can turn them into downloads. Injecting this on EVERY turn made
   // small models echo the guidance as phantom files on a bare "hi".
   // With a workspace, files are written where they belong, on the user's computer.
-  const fileGuidance = !workspace && wantsFileDelivery(payload.prompt, skillSystemPrompt, conversationHistory)
+  const fileGuidance = !workspace && wantsFileDelivery(asked, skillSystemPrompt, conversationHistory)
     ? FILE_DELIVERY_GUIDANCE
     : undefined;
   const sandboxPrefix = 'Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs. '
@@ -2196,7 +2224,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // Not for an outside app, like the rest of what the account holds.
   const project = accountContext && conversation.projectId ? store.projects.get(conversation.projectId, userId) : null;
   const systemGuidance = [fileGuidance, workspaceGuidance, projectGuidance(project), skillSystemPrompt].filter(Boolean).join('\n\n');
-  const runPrompt = buildRunPrompt(payload.prompt, systemGuidance, memories, documents);
+  const runPrompt = buildRunPrompt(asked, systemGuidance, memories, documents);
 
   const scratchDir = tenantScratchDir(env, userId);
   // Shared learning pool: one anonymous model-outcome dataset on the same
@@ -2708,12 +2736,12 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   cascade.on('log', onLog);
 
   try {
-    const result = await cascade.run({
+    const running = cascade.run({
       approvalCallback,
       prompt: runPrompt,
       // Routing must see the user's actual message, not the augmented prompt —
       // otherwise the prepended guidance/memories make even "hi" read Complex.
-      routingPrompt: payload.prompt,
+      routingPrompt: asked,
       images: images.length ? images : undefined,
       conversationHistory,
       workspacePath: scratchDir,
@@ -2731,6 +2759,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       // run can be halted from the UI instead of burning the whole budget.
       signal,
     });
+    user.start(cascade, conversation.id, { notToGo: (id) => store.notToGo(conversation.id, id), takeBack: (id) => { store.takeBack(conversation.id, userId, id); } });
+    const result = await running;
 
     // Build the run-explorer report the same way the desktop's captureWhy does:
     // the decision trail + delegation savings + per-tier economics, all from
@@ -2774,6 +2804,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       costUsd: result.usage.estimatedCostUsd,
       // A stopped run's partial reply keeps saying so after a reload.
       cancelled,
+      ...(carried.length || result.steered ? { steered: [...carried, ...(result.steered ?? [])] } : {}),
     });
     store.incrementUsage(userId, todayKey());
 
@@ -2785,7 +2816,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     const remembered = payload.rememberSession && accountContext && !cancelled && sessionWorthRemembering(conversationHistory, payload.prompt, result.output)
       ? (async () => {
         try {
-          const transcript = buildSessionTranscript(conversationHistory, payload.prompt, result.output);
+          const transcript = buildSessionTranscript(conversationHistory, withAdded(asked, result.steered), result.output);
           const facts = await distillSessionFacts(transcript, async (p) => {
             const r = await cascade.getRouter().generate('T3', { messages: [{ role: 'user', content: p }], maxTokens: 300, temperature: 0 });
             return r.content;
@@ -2824,6 +2855,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       savedUsd: savings.savedUsd,
       savedPct: savings.savedPct,
       cancelled,
+      ...(result.steered ? { steered: result.steered } : {}),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -61,6 +61,32 @@ function renderPanel(over: Partial<React.ComponentProps<typeof ChatPanel>>) {
   return (more: Partial<React.ComponentProps<typeof ChatPanel>>) => rerender(panel(more));
 }
 
+describe('ChatPanel — what the user said while a run was going on', () => {
+  const user = { id: 'u1', role: 'user' as const, content: 'Build it in Go' };
+  const order = () => ['Build it in Go', 'Use Rust', 'Here it is'].map((t) => screen.getByText((_, el) => el!.textContent === t && [...el!.children].every((c) => c.textContent !== t))).every((el, i, all) => i === 0 || !!(all[i - 1]!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+
+  it('stands between the request and the answer, while it is written and after', () => {
+    const update = renderPanel({ messages: [user], said: [{ id: 's', text: 'Use Rust', status: 'working', to: ['Backend'] }] });
+    expect(screen.getByText('“Backend” is working it in')).toBeInTheDocument();
+    update({ messages: [user, { id: 'streaming', role: 'assistant', content: 'Here it is', streaming: true }] });
+    expect(order()).toBe(true);
+    cleanup(); // the bubble it was written in fades out over the finished one
+    renderPanel({ busy: false, said: [], messages: [user, { id: 'a1', role: 'assistant', content: 'Here it is', steered: [{ id: 's', text: 'Use Rust', status: 'done', to: ['Backend'] }, { id: 'n', text: 'Then a tweet', status: 'next' }] }] });
+    expect(order()).toBe(true);
+    expect(screen.getByText('Worked in by “Backend”')).toBeInTheDocument();
+    expect(screen.queryByText('Then a tweet')).toBeNull();
+  });
+
+  it('shows what goes next above the box, and passes on what is done with it', () => {
+    const onSetCourse = vi.fn(); const onTakeBack = vi.fn();
+    renderPanel({ messages: [user], upNext: [{ id: 'n', text: 'Then a tweet', status: 'next' }], onSetCourse, onTakeBack });
+    fireEvent.click(screen.getByRole('button', { name: 'Use it now' }));
+    expect(onSetCourse).toHaveBeenCalledWith('n', 'change');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove: Then a tweet' }));
+    expect(onTakeBack).toHaveBeenCalledWith('n');
+  });
+});
+
 describe('ChatPanel — an answer read by itself', () => {
   it('is the one watched here, once complete, whatever id it ends up with', () => {
     const read = vi.spyOn(pageVoice(), 'read').mockResolvedValue();

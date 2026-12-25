@@ -84,7 +84,7 @@ import { ToolCreator, sandboxModeOf } from '../tools/tool-creator.js';
 import { CascadeCancelledError } from '../utils/retry.js';
 import { NoUsableProviderError } from '../providers/refusal.js';
 import { WorldStateDB } from './knowledge/world-state.js';
-import { ResumeStore, summarizeCompleted, type CompletedNode, type ResumeReason } from './orchestration/resume-store.js';
+import { ResumeStore, mergeCompleted, summarizeCompleted, type CompletedNode, type ResumeReason } from './orchestration/resume-store.js';
 import { PrivacyPaths } from './privacy/paths.js';
 import { CascadeIgnore } from '../config/ignore.js';
 import { statePath, STATE } from '../config/project-state.js';
@@ -97,6 +97,8 @@ import {
   estimateTokens, messagesTokens, needsCompaction, rollingSummary, mapReduceCompact, type Summarize,
 } from './context/compaction.js';
 import { GuidanceQueue } from './steering/guidance.js';
+import { withChanges } from './steering/changes.js';
+import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -144,6 +146,9 @@ Latest user message:
 ${prompt}`;
 }
 
+/** How long the small model has to say what a message sent mid-run is, before the next one is asked. */
+const SORT_TIMEOUT_MS = 15_000;
+
 export class Cascade extends EventEmitter {
   private router: CascadeRouter;
   private toolRegistry: ToolRegistry;
@@ -167,7 +172,7 @@ export class Cascade extends EventEmitter {
    * fast path for the same-process case; the durable copy lives in `resumeStore`
    * so a crash or an exit no longer throws away everything already finished.
    */
-  private lastInterruptedRun?: { prompt: string; partialOutput: string; taskId: string };
+  private lastInterruptedRun?: { prompt: string; partialOutput: string; taskId: string; changes: UserChange[] };
   /** Durable resume checkpoints. See core/orchestration/resume-store.ts. */
   private resumeStore?: ResumeStore;
   /** Claim held by an in-flight resume, settled once the run owns the work. */
@@ -176,7 +181,7 @@ export class Cascade extends EventEmitter {
    * Facts inherited from the checkpoint this run is resuming, so its own
    * checkpoint is cumulative rather than only covering this attempt.
    */
-  private resumedFrom?: { prompt: string; completed: CompletedNode[]; partialOutput: string };
+  private resumedFrom?: { prompt: string; completed: CompletedNode[]; partialOutput: string; changes: UserChange[] };
   /** Whether THIS run persisted a checkpoint of its own. Drives settle-vs-release. */
   private wroteCheckpointThisRun = false;
   /**
@@ -317,6 +322,57 @@ export class Cascade extends EventEmitter {
     const entry = this.guidanceQueue.push(text, nodeId);
     this.encryptedAuditLogger?.logEvent('user_guidance', nodeId ?? '*', { text });
     this.emit('guidance:injected', entry);
+  }
+
+  /** What the user says to the run going on (steering/steering.ts); none between runs, or for a one-call answer. */
+  private steering?: Steering;
+
+  /**
+   * Say something to the run that is going on. A small model tells whether it changes the work or is
+   * the next thing to do, and whose part of the work a change touches, unless `as` says which it is.
+   * A change goes to those managers, who adjust their workers, and the administrator counts it as
+   * part of the request from then on. How it goes on is told by 'steer' events and, at the end, by
+   * the result's `steered`. One whose status is `next` is not for this run: send it as the next
+   * message. One that is `noted` asks for nothing.
+   */
+  steer(text: string, options: SteerOptions = {}): SteerUpdate {
+    const said = text.trim();
+    if (!this.steering || !said) {
+      const update: SteerUpdate = { id: options.id ?? randomUUID(), text: said, status: !options.as && asksForNothing(said) ? 'noted' : 'next' };
+      this.emit('steer', update);
+      return update;
+    }
+    this.encryptedAuditLogger?.logEvent('user_steer', '*', { text: said });
+    return this.steering.take(said, options);
+  }
+
+  /** What was said to the run that is going on, and where each message stands. */
+  steered(): SteerUpdate[] {
+    return this.steering?.updates() ?? [];
+  }
+
+  /** Take a message back before anyone has started on it. False when it is too late for that. */
+  unsteer(id: string): boolean {
+    return this.steering?.withdraw(id) ?? false;
+  }
+
+  /** Reads a message sent mid-run: the small, quick model, or the strongest where that said nothing usable. */
+  private async sortMessage(prompt: string, strong: boolean, signal?: AbortSignal): Promise<string> {
+    await this.init(); // it may come while the run is still starting
+    const quick = this.router.quickTier();
+    // What the ChatGPT plan can't answer isn't passed to a model the user pays for by the call.
+    if (strong && this.router.getTierModel(quick)?.provider === 'chatgpt' && this.router.getTierModel('T1')?.provider !== 'chatgpt') return '';
+    const limit = AbortSignal.timeout(SORT_TIMEOUT_MS);
+    const result = await this.router.generate(strong ? 'T1' : quick, {
+      messages: [{ role: 'user', content: prompt }],
+      systemPrompt: 'You sort the messages a user sends while a team works for them. You answer in JSON.',
+      // As for routing: no thinking, and room for a model that thinks all the same.
+      maxTokens: 300,
+      thinking: 'off',
+      temperature: 0,
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+    });
+    return result.content;
   }
 
   private initOptionalFeatures(): void {
@@ -1507,24 +1563,14 @@ export class Cascade extends EventEmitter {
     // A resumed run's checkpoint must be CUMULATIVE. Saving only this attempt's
     // sections and then settling the claim discarded everything the earlier
     // attempts had already finished, so a third attempt re-did — and re-paid
-    // for — work two runs had completed. Sections are keyed by id so a node
-    // re-run in this attempt supersedes its inherited copy rather than
-    // appearing twice.
-    //
-    // Superseding is NOT unconditional last-write-wins. Plain overwrite let a
-    // re-run that came back PARTIAL replace an inherited COMPLETED, so the
-    // recovery state moved backwards and every later resume inherited the
-    // downgrade. Progress only goes forward here; genuinely invalidating a
-    // finished section needs an explicit act, not an incidental re-run.
-    const inherited = this.resumedFrom?.completed ?? [];
-    const merged = new Map<string, CompletedNode>();
-    for (const node of inherited) merged.set(node.id, node);
-    for (const node of this.currentRunCompleted) {
-      const existing = merged.get(node.id);
-      if (existing?.status === 'COMPLETED' && node.status !== 'COMPLETED') continue;
-      merged.set(node.id, node);
-    }
-    const completed = [...merged.values()];
+    // for — work two runs had completed. The same goes for what the user asked
+    // for meanwhile; a section that has yet to work some of it in is not done.
+    const changes = [...(this.resumedFrom?.changes ?? []), ...this.takenIn()];
+    const open = this.steering?.open();
+    const completed = mergeCompleted(this.resumedFrom?.completed ?? [], this.currentRunCompleted.map((node) => {
+      const without = open?.get(node.id)?.map((c) => c.text);
+      return without ? { ...node, status: 'PARTIAL', without } : node;
+    }));
 
     // The ORIGINAL prompt travels forward, so each resume does not nest the
     // previous continuation inside a longer one until the task is unreadable.
@@ -1550,6 +1596,7 @@ export class Cascade extends EventEmitter {
         ...(detail ? { detail } : {}),
         partialOutput: carriedPartial,
         completed,
+        ...(changes.length ? { changes } : {}),
       });
       // save() swallows filesystem errors by design, so `await` resolving is not
       // evidence anything was written. Trusting it marked a checkpoint present
@@ -1559,6 +1606,12 @@ export class Cascade extends EventEmitter {
     } catch {
       return false; /* never let checkpointing worsen an already-failing run */
     }
+  }
+
+  /** What the run took in of what the user said to it. It is over: what nobody has started on is theirs to send again. */
+  private takenIn(): UserChange[] {
+    this.steering?.close();
+    return this.steering?.changes() ?? [];
   }
 
   /** True when a task can be resumed via /continue (this process or a previous one). */
@@ -1592,7 +1645,7 @@ export class Cascade extends EventEmitter {
     this.lastInterruptedRun = undefined; // consume it
 
     this.raiseBudgetForResume(opts.maxTokens);
-    return this.buildResumePrompt(last.prompt, last.partialOutput, []);
+    return this.buildResumePrompt(withChanges(last.prompt, last.changes), last.partialOutput, []);
   }
 
   /**
@@ -1611,8 +1664,9 @@ export class Cascade extends EventEmitter {
     try {
       this.lastInterruptedRun = undefined; // the durable copy supersedes it
       this.raiseBudgetForResume(opts.maxTokens);
+      const changes = claimed.checkpoint.changes ?? [];
       const prompt = this.buildResumePrompt(
-        claimed.checkpoint.prompt, claimed.checkpoint.partialOutput, claimed.checkpoint.completed,
+        withChanges(claimed.checkpoint.prompt, changes), claimed.checkpoint.partialOutput, claimed.checkpoint.completed,
       );
       // Carry the claim's facts forward so the NEXT checkpoint is cumulative.
       // Without this, a resumed attempt that finishes one new section and is
@@ -1625,6 +1679,7 @@ export class Cascade extends EventEmitter {
         prompt: claimed.checkpoint.prompt,
         completed: claimed.checkpoint.completed,
         partialOutput: claimed.checkpoint.partialOutput,
+        changes,
       };
       // Only now is the continuation safely in the caller's hands. Settling
       // earlier — as consume() did — meant a crash between reading and running
@@ -2370,6 +2425,23 @@ ${prompt}`
    * ended, and changes nothing about it.
    */
   async run(options: CascadeRunOptions): Promise<CascadeRunResult> {
+    // From here until the answer is written, the user can say something to the run (steer).
+    const steering = new Steering(options.shownPrompt ?? options.routingPrompt ?? options.prompt, (prompt, strong) => this.sortMessage(prompt, strong, options.signal), (update) => this.emit('steer', update));
+    this.steering = steering;
+    this.router.setSteering(steering);
+    try {
+      const result = await this.runWithHooks(options);
+      steering.close();
+      const steered = steering.updates();
+      return steered.length ? { ...result, steered } : result;
+    } finally {
+      steering.close();
+      if (this.steering === steering) this.steering = undefined;
+      if (this.router.getSteering() === steering) this.router.setSteering(undefined);
+    }
+  }
+
+  private async runWithHooks(options: CascadeRunOptions): Promise<CascadeRunResult> {
     if (!this.hooks.has('preTask', 'postTask')) return this.runTask(options);
     const before = await this.hooks.runPreTask(options.routingPrompt ?? options.prompt, { signal: options.signal });
     if (!before.success) throw new Error(`This task was not started: your preTask hook ${before.error}`);
@@ -2608,6 +2680,8 @@ ${prompt}`
     // message (the classifier saw history, execution didn't) — so a short reply
     // like "1" ran as a standalone task. No-op when there's no history.
     let rootPrompt = buildContextualPrompt(options.prompt, options.conversationHistory);
+    const steering = this.steering;
+    if (steering) steering.request = buildContextualPrompt(routingPrompt, options.conversationHistory);
 
     // Notes on the craft of what the person asked for (a story, an illustrated PDF): read
     // from their own message, never from what a host put around it, and seen by every tier.
@@ -2689,7 +2763,9 @@ ${prompt}`
       tier.on('tier:status', (e) => this.emit('tier:status', e));
       tier.on('tier:thinking', (e) => this.emit('tier:thinking', e));
       // Accumulate finished sections so an interruption can checkpoint them.
-      tier.on('section:complete', (e: CompletedNode) => {
+      tier.on('section:complete', ({ revised, ...e }: CompletedNode & { revised?: boolean }) => {
+        // Redone for a change the user asked for: what it came to before is not to be resumed from.
+        if (revised) this.currentRunCompleted = this.currentRunCompleted.filter((n) => n.id !== e.id);
         if (e.status !== 'COMPLETED' && e.status !== 'PARTIAL') return;
         this.currentRunCompleted.push(e);
         this.emit('section:complete', e);
@@ -2745,6 +2821,7 @@ ${prompt}`
         // This worker is the answer: it sees the images as the model on its own would.
         ...(runImages?.length ? { images: runImages } : {}),
       };
+      steering?.attach(t3);
       const t3Result = await t3.execute(assignment, taskId, options.signal);
       finalOutput = typeof t3Result.output === 'string' ? t3Result.output : JSON.stringify(t3Result.output);
       this.emit('tier:status', { tierId: 't3-root', status: 'COMPLETED', role: 'T3' });
@@ -2799,6 +2876,7 @@ ${prompt}`
         // the manager's own prompt leaves it out, since its description is it.
         originalRequest: rootPrompt,
       };
+      steering?.attach({ workParts: () => t2.workParts(), takeChange: (change) => t2.takeChange(change) });
       const t2Result = await t2.execute(assignment, taskId, options.signal);
       this.emit('tier:status', { tierId: 't2-root', status: 'COMPLETED', role: 'T2' });
       t2Results = [t2Result];
@@ -2878,6 +2956,7 @@ ${prompt}`
       
       // `taskId` — the same id `run:started` announced. See T1's `execute`:
       // the hierarchy runs under the host's identity, not one of its own.
+      steering?.attach(t1);
       const result = await t1.execute(rootPrompt, taskId, runImages, undefined, options.signal);
       finalOutput = result.output;
       t2Results = result.t2Results;
@@ -2964,7 +3043,7 @@ ${prompt}`
         });
         // Remember the interrupted task so /continue can resume it with a raised
         // budget (files already created persist on disk via snapshots).
-        this.lastInterruptedRun = { prompt: options.prompt, partialOutput: finalOutput || '', taskId };
+        this.lastInterruptedRun = { prompt: options.prompt, partialOutput: finalOutput || '', taskId, changes: this.takenIn() };
         await this.checkpointRun(taskId, options.prompt, finalOutput || '', 'budget', err.message);
         if (!finalOutput) finalOutput = `⚠ Stopped to avoid runaway cost: ${err.message}`;
         runError = null;
@@ -3078,6 +3157,7 @@ ${prompt}`
     taskId: string,
     { auto = false }: { auto?: boolean } = {},
   ): Promise<CascadeRunResult> {
+    this.steering?.close(); // one call, with nobody to pass a change to: what is said now is for the next run
     const tier: TierRole = 'T2'; // mid quality/cost
     const selector = this.router.getSelector();
     const model = options.fastAnswerModel

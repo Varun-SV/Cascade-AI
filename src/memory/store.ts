@@ -140,10 +140,10 @@ export class MemoryStore {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(newId, `${session.title} (Branch)`, now, now, session.identity_id, session.workspace_path, session.metadata);
 
-    const messages = this.db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp ASC').all(originalId) as DbMessage[];
+    const messages = this.db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp ASC, rowid ASC').all(originalId) as DbMessage[];
     const stmt = this.db.prepare(`
-      INSERT INTO messages (id, session_id, role, content, timestamp, tokens, agent_messages)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO messages (id, session_id, role, content, timestamp, tokens, agent_messages, added)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const fileStmt = this.db.prepare(`
@@ -153,7 +153,7 @@ export class MemoryStore {
     const filesOf = this.db.prepare('SELECT id FROM message_attachments WHERE message_id = ?');
     for (const msg of messages) {
       const copyId = randomUUID();
-      stmt.run(copyId, newId, msg.role, msg.content, msg.timestamp, msg.tokens, msg.agent_messages);
+      stmt.run(copyId, newId, msg.role, msg.content, msg.timestamp, msg.tokens, msg.agent_messages, msg.added);
       // The branch's messages keep their files.
       for (const f of filesOf.all(msg.id) as Array<{ id: string }>) fileStmt.run(randomUUID(), copyId, newId, f.id);
     }
@@ -344,8 +344,8 @@ export class MemoryStore {
   addMessage(message: StoredMessage): void {
     this.enqueueWrite(() => {
       this.db.prepare(`
-        INSERT INTO messages (id, session_id, role, content, timestamp, tokens, agent_messages)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages (id, session_id, role, content, timestamp, tokens, agent_messages, added)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         message.id,
         message.sessionId,
@@ -354,13 +354,14 @@ export class MemoryStore {
         message.timestamp,
         message.tokens ? JSON.stringify(message.tokens) : null,
         message.agentMessages ? JSON.stringify(message.agentMessages) : null,
+        message.added ? 1 : null,
       );
       this.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(message.timestamp, message.sessionId);
     });
   }
 
   getSessionMessages(sessionId: string): StoredMessage[] {
-    const rows = this.db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp ASC').all(sessionId) as DbMessage[];
+    const rows = this.db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp ASC, rowid ASC').all(sessionId) as DbMessage[];
     const files = new Map<string, MessageAttachmentRef[]>();
     const fileRows = this.db.prepare(
       'SELECT id, message_id, kind, mime, filename, size FROM message_attachments WHERE session_id = ? AND message_id IS NOT NULL ORDER BY created_at ASC',
@@ -480,8 +481,8 @@ export class MemoryStore {
   importSessions(sessions: Session[]): Array<{ id: string; title: string }> {
     const out: Array<{ id: string; title: string }> = [];
     const msgStmt = this.db.prepare(`
-      INSERT INTO messages (id, session_id, role, content, timestamp, tokens, agent_messages)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO messages (id, session_id, role, content, timestamp, tokens, agent_messages, added)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const s of sessions) {
       if (!s || typeof s !== 'object') continue;
@@ -518,6 +519,7 @@ export class MemoryStore {
           m.timestamp ?? now,
           m.tokens ? JSON.stringify(m.tokens) : null,
           m.agentMessages ? JSON.stringify(m.agentMessages) : null,
+          m.added === true ? 1 : null,
         );
       }
       out.push({ id: newId, title });
@@ -976,6 +978,7 @@ export class MemoryStore {
     // Auto-migrate: Add 'output' column if missing
     try { this.db.exec('ALTER TABLE runtime_nodes ADD COLUMN output TEXT'); } catch { /* ignore */ }
     try { this.db.exec('ALTER TABLE runtime_node_logs ADD COLUMN output TEXT'); } catch { /* ignore */ }
+    try { this.db.exec('ALTER TABLE messages ADD COLUMN added INTEGER'); } catch { /* it is there */ }
   }
 
   // ── Deserializers ─────────────────────────────
@@ -1002,6 +1005,7 @@ export class MemoryStore {
       timestamp: row.timestamp,
       tokens: row.tokens ? JSON.parse(row.tokens) : undefined,
       agentMessages: row.agent_messages ? JSON.parse(row.agent_messages) : undefined,
+      ...(row.added ? { added: true } : {}),
     };
   }
 
@@ -1042,7 +1046,7 @@ interface DbSession {
 }
 interface DbMessage {
   id: string; session_id: string; role: string; content: string;
-  timestamp: string; tokens: string | null; agent_messages: string | null;
+  timestamp: string; tokens: string | null; agent_messages: string | null; added: number | null;
 }
 interface DbIdentity {
   id: string; name: string; description: string | null; avatar: string | null;

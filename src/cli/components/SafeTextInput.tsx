@@ -77,10 +77,20 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
 
   const [cursorOffset, setCursorOffset] = useState<number>(value.length);
 
+  // What the box holds, and where the cursor is. Quick typing can be drawn a letter or two behind,
+  // so a value that was typed here is never taken back from what is drawn: only one put there from
+  // outside is (history, dictation, a line that was sent).
   const valueRef = useRef(value);
-  valueRef.current = value;
   const cursorRef = useRef(cursorOffset);
-  cursorRef.current = cursorOffset;
+  const typedRef = useRef<string[]>([]);
+  if (value !== valueRef.current && !typedRef.current.includes(value)) {
+    valueRef.current = value;
+    cursorRef.current = value.length;
+  }
+  const moveTo = useCallback((offset: number) => {
+    cursorRef.current = offset;
+    setCursorOffset(offset);
+  }, []);
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const onChangeRef = useRef(onChange);
@@ -88,15 +98,21 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
   const onSubmitRef = useRef(onSubmit);
   onSubmitRef.current = onSubmit;
 
-  // Text put there from outside (history, dictation, a restored prompt) leaves the cursor at
-  // its end, ready to go on typing; what was typed here has moved it already.
-  const typedRef = useRef<string[]>([]);
+  // Text put there from outside leaves the cursor at its end, ready to go on typing; what was
+  // typed here has moved it already.
   useEffect(() => {
-    // Quick typing can be drawn a letter or two behind, so an earlier one of these is typed too.
     const at = typedRef.current.lastIndexOf(value);
     typedRef.current = at < 0 ? [] : typedRef.current.slice(at);
-    if (at < 0 || cursorRef.current > value.length) setCursorOffset(value.length);
-  }, [value]);
+    if (at < 0) moveTo(value.length);
+  }, [value, moveTo]);
+  // A line that was sent and is still there was not taken (a key that is refused, say): it is kept.
+  const [sent, setSent] = useState(0);
+  useEffect(() => {
+    if (!sent || valueRef.current || !value) return;
+    valueRef.current = value;
+    typedRef.current = [];
+    moveTo(value.length);
+  }, [sent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Insert text at the current cursor position.
   const insertAtCursor = useCallback((text: string) => {
@@ -104,12 +120,10 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
     const c = cursorRef.current;
     const next = v.slice(0, c) + text + v.slice(c);
     valueRef.current = next;
-    const nextCursor = c + text.length;
-    cursorRef.current = nextCursor;
-    setCursorOffset(nextCursor);
+    moveTo(c + text.length);
     typedRef.current.push(next);
     onChangeRef.current(next);
-  }, []);
+  }, [moveTo]);
 
   // Bracketed-paste buffer state.
   const pasteBufferRef = useRef<string | null>(null);
@@ -227,22 +241,30 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
     }
 
     if (key.return) {
-      onSubmitRef.current?.(valueRef.current);
+      // The next line may be typed before this one is seen to be gone.
+      const line = valueRef.current;
+      valueRef.current = '';
+      moveTo(0);
+      typedRef.current.push('');
+      setSent((n) => n + 1);
+      onSubmitRef.current?.(line);
       return;
     }
 
     if (key.leftArrow) {
-      setCursorOffset(c => Math.max(0, c - 1));
+      moveTo(Math.max(0, cursorRef.current - 1));
       return;
     }
     if (key.rightArrow) {
-      setCursorOffset(c => Math.min(valueRef.current.length, c + 1));
+      moveTo(Math.min(valueRef.current.length, cursorRef.current + 1));
       return;
     }
 
     // Home / End (these arrive via `key.ctrl` flags in some terminals;
     // ink doesn't map them natively — we simply support the common case).
-    if (key.backspace || key.delete) {
+    // A Backspace that is held on a busy screen arrives as several in one go, which Ink does not name.
+    const several = /^[\x7f\b]{2,}$/.test(input) ? input.length : 0;
+    if (key.backspace || key.delete || several) {
       // Ink surfaces BOTH \x7F (backspace) and \x1b[3~ (forward-delete) as
       // `key.delete = true`. The raw stdin listener already handled the
       // forward-delete case; if that fired within the last few ms, this
@@ -251,11 +273,10 @@ export function SafeTextInput(props: SafeTextInputProps): React.ReactElement {
       const v = valueRef.current;
       const c = cursorRef.current;
       if (c === 0) return;
-      const next = v.slice(0, c - 1) + v.slice(c);
+      const from = Math.max(0, c - (several || 1));
+      const next = v.slice(0, from) + v.slice(c);
       valueRef.current = next;
-      const nextCursor = c - 1;
-      cursorRef.current = nextCursor;
-      setCursorOffset(nextCursor);
+      moveTo(from);
       typedRef.current.push(next);
       onChangeRef.current(next);
       return;

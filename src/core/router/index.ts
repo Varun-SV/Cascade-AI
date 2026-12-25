@@ -57,6 +57,7 @@ import { setBenchmarkLiveProvider } from './benchmarks.js';
 import type { WorldStateDB } from '../knowledge/world-state.js';
 import type { PrivacyPaths } from '../privacy/paths.js';
 import type { GuidanceQueue } from '../steering/guidance.js';
+import type { Steering } from '../steering/steering.js';
 import { noteRunStarted } from '../checkpoints-authorship.js';
 
 /**
@@ -722,6 +723,7 @@ export class CascadeRouter extends EventEmitter {
   private worldStateDB?: WorldStateDB;
   private privacyPaths?: PrivacyPaths;
   private guidanceQueue?: GuidanceQueue;
+  private steering?: Steering;
   private liveData?: LiveDataProvider;
   /** Snapshot of configured/default tier models, taken before Cascade Auto overrides them. */
   private originalTierModels?: Map<TierRole, ModelInfo>;
@@ -2223,6 +2225,15 @@ export class CascadeRouter extends EventEmitter {
 
   getGuidanceQueue(): GuidanceQueue | undefined {
     return this.guidanceQueue;
+  }
+
+  /** What the user says to the run going on (steering/steering.ts), for its tiers. Set per run. */
+  setSteering(steering: Steering | undefined): void {
+    this.steering = steering;
+  }
+
+  getSteering(): Steering | undefined {
+    return this.steering;
   }
 
   /**

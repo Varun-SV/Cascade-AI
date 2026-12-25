@@ -822,7 +822,7 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
             {!message.streaming && message.why?.trace?.some((n) => n.role.startsWith('T2') || !!n.thinking) && <TraceFold trace={message.why.trace} />}
             {rest && (
               <div className={`cascade-answer prose prose-invert max-w-none text-ink-100${message.streaming ? ' is-streaming' : justFinished ? ' cz-settle' : ''}`}>
-                <Markdown>{rest}</Markdown>
+                <Markdown streaming={message.streaming === true}>{rest}</Markdown>
               </div>
             )}
             {openLocal && !message.streaming && (() => {

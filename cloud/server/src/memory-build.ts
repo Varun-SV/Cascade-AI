@@ -23,6 +23,7 @@ import {
 import type { CloudMemory, CloudStore, MemoryEvidenceRow } from './db.js';
 import { ProvidersSchema, buildCloudConfig } from './runs.js';
 import { spendEntryFromRun } from './spend.js';
+import { asAsked } from './steer.js';
 
 /** The most chats one build reads: the newest first. */
 export const MAX_BUILD_CHATS = 300;
@@ -44,7 +45,7 @@ export function chatsForMemory(store: CloudStore, userId: string, ids?: readonly
     .map((c) => ({
       id: c.id,
       ...(c.title ? { title: c.title } : {}),
-      messages: store.getActivePath(c.id)
+      messages: asAsked(store.getActivePath(c.id))
         .filter((m) => m.role === 'user' || m.role === 'assistant')
         .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content, createdAt: m.createdAt })),
     }));

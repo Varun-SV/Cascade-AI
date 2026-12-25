@@ -32,7 +32,9 @@ export interface StubOpenAIOptions {
    */
   failCompletion?: boolean;
   /** What to answer, from the request's last message. Default: one fixed greeting. */
-  answer?: (lastMessage: string) => string;
+  answer?: (lastMessage: string) => string | Promise<string>;
+  /** The models it lists. Default: one of its own. */
+  models?: string[];
 }
 
 export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<StubOpenAIServer> {
@@ -50,7 +52,7 @@ export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<
 
     if (req.method === 'GET' && req.url?.endsWith('/models')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ data: [{ id: 'stub-model' }] }));
+      res.end(JSON.stringify({ data: (options.models ?? ['stub-model']).map((id) => ({ id })) }));
       return;
     }
 
@@ -85,14 +87,16 @@ export function startStubOpenAIServer(options: StubOpenAIOptions = {}): Promise<
           choices: [{ index: 0, delta, finish_reason: finishReason }],
         })}\n\n`;
 
-      const finish = () => {
+      const finish = async () => {
         // The client may already be gone (an aborted run destroys the socket);
         // writing to a closed response would throw out of a timer callback.
         if (res.writableEnded || res.destroyed) return;
         if (options.answer) {
           const { messages } = JSON.parse(bodies.at(-1) ?? '{}') as { messages?: Array<{ content?: unknown }> };
           const last = messages?.at(-1)?.content;
-          res.write(chunk({ role: 'assistant', content: options.answer(typeof last === 'string' ? last : JSON.stringify(last ?? '')) }));
+          const said = await options.answer(typeof last === 'string' ? last : JSON.stringify(last ?? ''));
+          if (res.writableEnded || res.destroyed) return;
+          res.write(chunk({ role: 'assistant', content: said }));
         } else {
           res.write(chunk({ role: 'assistant', content: 'Hello ' }));
           res.write(chunk({ content: 'from the stub model.' }));

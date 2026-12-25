@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### While a run works
+- **Say something to it.** Type in the message box during a run and press Enter, on the web, in the desktop app (Chat, Code and Mission Control) or in the terminal. A small model on your own key, or your local one, tells in about a second whether it changes the work or comes next, and whose part of the work a change touches.
+  - **A change** goes to those managers, who work out what it means for each of their workers. The administrator is told at once and again when it is in, so the final check counts it as part of the request, not as a mistake. The desktop's Steer bar and `/steer` sent it to the workers alone, and the checks then failed work for following it.
+  - **What comes next** waits under **Up next** and is sent by itself when the run is over. In the terminal, a message typed during a run was only kept, and never sent.
+  - Each message says where it stands, and one that was taken the wrong way can be moved from one to the other. In the terminal `/steer` and the new `/next` do that. After **Stop**, or on the web when its own run can't start (the day's limit is reached, say), what was waiting stays on the list until you send it. A plain "thanks" is left at that and starts nothing.
+  - A change stays part of the task: in an answer you ask for again (**Regenerate**, `/retry`, `/replan`), and when `/continue` goes on with a run that was stopped or reached its limit.
+- **Mission Control's box no longer starts a second run in the same session** while one is going. The first could then not be stopped.
+- **For the SDK:** `cascade.steer(text)`, `cascade.unsteer(id)`, the `'steer'` event and the result's `steered`. `injectGuidance` is still there for a hint to workers that nothing else should count.
+
+### Reading an answer as it is written
+- **You can scroll up while it is still being written,** on the web and in the desktop app. Every new word used to pull the page back down. It now follows the text only while you are at the end of it, lets go as soon as you scroll up, and stays where you are. A button takes you back to the latest text; scrolling down to it does as well. The desktop's agent panel and activity feed do the same.
+- **New words fade in** and the page glides along with them. Neither happens where less motion is asked for, in your system's settings or in Cascade's.
+
 ### Faster
 - **Everyday answers start sooner and cost less.** With an OpenAI key, the first words of a short email came after 0.6 s instead of 2.6, and those of "what should I cook tonight" after 1.5 s instead of 2.8. The email cost about a twentieth of what it did. Three waits are gone:
   - **Asking the provider whether it is there.** Every message on the web did, twice for an OpenAI-compatible service, and on Azure with a paid call to the model. A provider that has just answered isn't asked again for a while. One that refuses a key, or can't be reached, is.
@@ -20,7 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The key window said the server never stores your keys.** It does when you choose to save one for scheduled tasks or connected apps, encrypted. It now says so.
 
 ### Fixed
+- **`/continue` keeps all the work of a task that was stopped more than once.** The rest of a task is planned under the same section names again, and what was finished under them before was dropped from the record, to be made and paid for a second time.
 - **Refreshing the page in the middle of a run loses nothing on the web.** The page came back on an empty chat. Opening the right one showed the question with nothing under it, as if the run were lost, until the answer's next words. It now comes back to the chat you were in, with the agents at work, their thinking and the words written so far. If you closed the tab, opening Cascade again shows the run where it is, for as long as a run is kept without a page: a minute and a half, or 15 minutes with notifications on.
+- **The desktop app shows a run again when you come back to it.** Leave a session while its answer was being written, and it showed nothing more of it, not even the finished answer, until it was opened once more. It now shows the agents at work and the words so far, also after its window was reloaded, with Stop where it was. And a run that ends while its window is cut off or shows another chat is no longer shown as still going.
+- **What you type quickly in the terminal is what you get.** While the screen was drawing, above all during a run, a letter could be lost or end up somewhere else in the line, and a held Backspace left invisible characters in it instead of deleting.
 
 ### Security
 - **A hosted server keeps no record of a run but the chat.** Its log named the subtasks a run worked on, which says what was asked, and a record of every step, with what it produced, was kept on its disk for each user: encrypted, but with the key beside it, and still there after the chat was deleted. The titles of past work also reached the planner of later, unrelated chats, and the run's copy of each picture attached to a message was never removed. The server's log now holds only the engine's own diagnostics, and its runs leave no audit log, work record, resume file or copy of a picture. The CLI and the desktop app keep theirs, on your computer. For hosts: `createCascade(config, folder, { keepRecord: false })`.

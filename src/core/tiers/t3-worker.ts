@@ -20,6 +20,7 @@ import type {
   ReadDestination,
   T2ToT3Assignment,
   T3Result,
+  ChangeNote,
   TaskType,
   ToolCall,
   ToolDefinition,
@@ -51,6 +52,8 @@ import {
 } from '../verification/acceptance.js';
 import { ACTING_INTEGRITY_RULE, appendToolRecord, describeHandedWork, describeToolRecord, recordToolCall, type HandedWork, type ToolRecordEntry } from './integrity.js';
 import { originalRequestBlock } from './original-request.js';
+import { changeMessage, changesBlock, changesForCheck } from '../steering/changes.js';
+import { WHOLE_RUN, type Steerable, type WorkPart } from '../steering/steering.js';
 import { fitToolsToSubtask } from './worker-tools.js';
 import { RedactionLayer } from '../audit/redaction.js';
 import { BROWSER_TOOL, BROWSER_WORKER_RULE, foldOldPageViews, withScreenshot } from './browser-planning.js';
@@ -556,7 +559,10 @@ ${draft ? 'Build on your last answer: keep what is right in it, and put right wh
 Reply with the whole answer, not only the changes.`;
 }
 
-export class T3Worker extends BaseTier {
+/** Steps a worker always has left for a change the user asks for, however many it took before. */
+const STEPS_FOR_A_CHANGE = 10;
+
+export class T3Worker extends BaseTier implements Steerable {
   /** The last answer written, passed or not, and what was held against it. */
   private draft = '';
   private unresolved: string[] = [];
@@ -566,6 +572,12 @@ export class T3Worker extends BaseTier {
   private answeredBy?: { provider: string; id: string; taskType?: TaskType };
   private fellShort = new Set<string>();
   private acceptedLimits: string[] = [];
+  /** How many of the user's changes to this subtask (`assignment.changes`) it has read. */
+  private changesRead = 0;
+  /** Changes that came before it had a subtask to change. */
+  private earlyChanges: ChangeNote[] = [];
+  /** An answer it had finished when a change came: what is handed in if it gets no further with that. */
+  private overtaken?: { output: string; changesRead: number };
   /** The tool calls of the last correction round, so a check after it can see what it did. */
   private lastCorrectionCalls: ToolCall[] = [];
   protected router: CascadeRouter;
@@ -706,6 +718,8 @@ export class T3Worker extends BaseTier {
     this.readForModel = new Set();
     this.readsUnseen = false;
     this.handedWork = [];
+    this.changesRead = 0;
+    if (this.earlyChanges.length) (assignment.changes ??= []).push(...this.earlyChanges.splice(0));
     this.setLabel(assignment.subtaskTitle);
     this.setStatus('ACTIVE');
 
@@ -829,7 +843,7 @@ export class T3Worker extends BaseTier {
     // A Simple run's worker is the answer: it sees the person's images in its
     // first message, as the model on its own would.
     const advice = await this.router.adviceFor?.(`${assignment.subtaskTitle} ${assignment.description} ${assignment.expectedOutput}`) ?? [];
-    const initial = this.buildInitialPrompt(assignment, advice);
+    const initial = this.buildInitialPrompt(assignment, advice, this.readChanges());
     await this.context.addMessage({
       role: 'user',
       content: assignment.images?.length
@@ -837,7 +851,84 @@ export class T3Worker extends BaseTier {
         : initial,
     });
 
-    return this.attempt(assignment, () => this.runAgentLoop(systemPrompt, this.tools));
+    const result = await this.untilAllRead(await this.attempt(assignment, () => this.runAgentLoop(systemPrompt, this.tools)));
+    // As the only worker: what it read is in its answer once that has passed its check.
+    if (this.isPresenter && result.status === 'COMPLETED') for (const { id } of this.changesHere()) this.router.getSteering?.()?.workedIn(id, WHOLE_RUN);
+    return result;
+  }
+
+  // ── What the user asks for while the work is going on (steering/) ──
+
+  /** As the only worker of a run: all of it is its part. */
+  workParts(): WorkPart[] {
+    return [{ id: WHOLE_RUN, title: 'The answer', about: 'One agent does all of it.', state: 'working' }];
+  }
+
+  takeChange(change: ChangeNote): void {
+    if (this.assignment) (this.assignment.changes ??= []).push(change);
+    else this.earlyChanges.push(change);
+  }
+
+  /** Whether the user has asked for something here that it has not read. */
+  hasUnreadChanges(): boolean {
+    return this.standing(this.assignment?.changes?.slice(this.changesRead)).length > 0;
+  }
+
+  /** The changes it has read, and works to. */
+  private changesHere(): ChangeNote[] {
+    return this.standing(this.assignment?.changes?.slice(0, this.changesRead));
+  }
+
+  /** Without what the user has taken back. */
+  private standing(notes: readonly ChangeNote[] = []): ChangeNote[] {
+    const steering = this.router.getSteering?.();
+    return notes.filter((n) => !steering || steering.stands(n.id));
+  }
+
+  private readChanges(): ChangeNote[] {
+    const unread = this.standing(this.assignment?.changes?.slice(this.changesRead));
+    this.changesRead = this.assignment?.changes?.length ?? 0;
+    this.router.getSteering?.()?.read(unread.map((n) => n.id));
+    return unread;
+  }
+
+  /**
+   * Go on with a subtask that was done, for a change the user has asked for since: the same worker,
+   * which still has all its work. Checked once, like a revision; its manager decides what comes next.
+   */
+  async workIn(signal?: AbortSignal): Promise<T3Result> {
+    const assignment = this.assignment;
+    if (!assignment) throw new Error('Nothing to change: this worker never started.');
+    if (signal) this.signal = signal;
+    const draft = this.draft;
+    this.setStatus('ACTIVE');
+    // What it builds on may have changed for the same reason. It goes on from that as it is now.
+    const rebuilt: string[] = [];
+    for (const had of this.handedWork) {
+      const now = this.peerBus?.getOutput(had.from);
+      if (now?.status !== 'COMPLETED' || now.output === had.output) continue;
+      had.output = now.output;
+      rebuilt.push(`[${had.from}]:\n${now.output}`);
+    }
+    if (rebuilt.length) await this.context.addMessage({ role: 'user', content: `The work this builds on has changed since. It is now:\n\n${rebuilt.join('\n\n')}` });
+    return this.untilAllRead(await this.attempt(assignment, async () => {
+      // The loop reads the change before its first step.
+      const result = await this.runAgentLoop(
+        `You had finished a subtask, and the user has asked for a change since. Work it in, using your tools, and reply with the whole answer as it is now, not only what changed.\n\n${ACTING_INTEGRITY_RULE}`
+          + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : ''),
+        this.tools,
+      );
+      return result.output.trim() ? result : { ...result, output: draft };
+    }, draft));
+  }
+
+  /**
+   * Nothing is handed in with a change unread. Except by the only worker of a run, whose answer the
+   * user has already seen written: what came after it is the next thing to do.
+   */
+  private async untilAllRead(result: T3Result): Promise<T3Result> {
+    const stop = this.isPresenter || result.final || this.signal?.aborted || this.router.isWrappingUp?.();
+    return !stop && this.hasUnreadChanges() ? this.workIn() : result;
   }
 
   /**
@@ -866,7 +957,7 @@ export class T3Worker extends BaseTier {
     }, draft);
     // The better one stands, here as for the manager: what it reads is what it accepts, and what
     // the next go builds on.
-    return this.remember(before ? betterOf(before, after) : after);
+    return this.untilAllRead(this.remember(before ? betterOf(before, after) : after));
   }
 
   /** Its manager judged the draft good as it is, where the check had not: it stands as the answer. */
@@ -913,7 +1004,9 @@ export class T3Worker extends BaseTier {
     const issues: string[] = [];
 
     try {
+      this.overtaken = undefined;
       const result = await produce();
+      this.overtaken = undefined;
       output = result.output;
       toolCalls = result.toolCalls;
 
@@ -935,7 +1028,13 @@ export class T3Worker extends BaseTier {
       const artifactCheck = mustProduceArtifact
         ? await this.verifyArtifacts(assignment)
         : { ok: true, issues: [] };
-      if (!artifactCheck.ok) {
+      // The subtask's files and criteria were written before the user's change, which may be why one
+      // is not met. So what looking at the workspace finds then is for the check below to weigh
+      // against the change, and not a failure by itself.
+      const changed = this.changesHere().length > 0;
+      const found: string[] = [];
+      if (!artifactCheck.ok && changed) found.push(...artifactCheck.issues);
+      else if (!artifactCheck.ok) {
         issues.push(...artifactCheck.issues);
         let retryArtifactCheck = artifactCheck;
         if (!revising) {
@@ -962,7 +1061,8 @@ export class T3Worker extends BaseTier {
       const visualIssue = missingVisualEvidence(
         assignment, output, toolCalls.map(visualCallName), this.tools.map((t) => t.name),
       );
-      if (visualIssue && revising) issues.push(MISSING_VISUAL_NOTE);
+      if (visualIssue && changed) found.push(MISSING_VISUAL_NOTE);
+      else if (visualIssue && revising) issues.push(MISSING_VISUAL_NOTE);
       else if (visualIssue) {
         correctionAttempts++;
         this.sendStatusUpdate({ progressPct: 68, currentAction: 'Verifying requested visuals', status: 'IN_PROGRESS' });
@@ -987,7 +1087,8 @@ export class T3Worker extends BaseTier {
       // left untouched for the model, so this only ever adds certainty.
       const acceptanceResults = await this.checkAcceptance(assignment);
       const acceptanceFailures = failures(acceptanceResults);
-      if (acceptanceFailures.length > 0) {
+      if (changed) found.push(...acceptanceFailures);
+      else if (acceptanceFailures.length > 0) {
         issues.push(...acceptanceFailures);
         let recheck = acceptanceFailures;
         if (!revising) {
@@ -1024,7 +1125,7 @@ export class T3Worker extends BaseTier {
       // reappearing on the retry path.
       const pendingAcceptance = undecided(acceptanceResults);
 
-      const testResult = await this.selfTest(assignment, output, pendingAcceptance);
+      const testResult = await this.selfTest(assignment, output, pendingAcceptance, found);
       checksRun.push(...testResult.checksRun);
       passed.push(...testResult.passed);
       failed.push(...testResult.failed);
@@ -1037,7 +1138,11 @@ export class T3Worker extends BaseTier {
         if (!revising && !testResult.ungraded) {
           correctionAttempts++;
           output = await this.correctOutput(output, testResult.failed, testResult.notes);
-          last = await this.selfTest(assignment, output, pendingAcceptance);
+          const stillFound = !changed ? [] : [
+            ...(mustProduceArtifact ? (await this.verifyArtifacts(assignment)).issues : []),
+            ...failures(await this.checkAcceptance(assignment)),
+          ];
+          last = await this.selfTest(assignment, output, pendingAcceptance, stillFound);
           passed.push(...last.passed);
         }
         if (last.failed.length > 0) {
@@ -1100,6 +1205,11 @@ export class T3Worker extends BaseTier {
       return this.buildResult('COMPLETED', output, { checksRun, passed, failed }, issues, correctionAttempts);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      // It broke off on the user's change: the answer it had is kept, and the change is not in it.
+      if (this.overtaken) {
+        output = this.overtaken.output;
+        this.changesRead = this.overtaken.changesRead;
+      }
       // A revision that broke off leaves the draft what it was: one that did not pass, and why.
       if (revising) issues.unshift(...this.unresolved);
       if (revising && err instanceof Error && (err.name === 'BudgetWrapUpError' || err.name === 'BudgetExceededError')) {
@@ -1412,6 +1522,14 @@ export class T3Worker extends BaseTier {
         });
       }
 
+      const changes = this.router.isWrappingUp?.() ? [] : this.readChanges();
+      if (changes.length) {
+        this.log('Working in a change the user asked for.');
+        this.sendStatusUpdate({ progressPct: 50, currentAction: 'Working in a change you asked for', status: 'IN_PROGRESS' });
+        await this.context.addMessage({ role: 'user', content: changeMessage(changes) });
+        iterations = Math.min(iterations, MAX_ITERATIONS - STEPS_FOR_A_CHANGE);
+      }
+
       if (this.localOnlyMatch && !resolvedPrivately) servePrivately();
 
       // What other workers (or earlier runs) found, before this worker pays to
@@ -1534,7 +1652,14 @@ export class T3Worker extends BaseTier {
       await this.context.addMessage({ role: 'assistant', content: result.content, toolCalls: effectiveToolCalls });
 
       if (!effectiveResult.toolCalls?.length) {
-        if (requiresArtifact) {
+        // Asked for while this answer was being written: it goes on with that, and hands this in with it.
+        if (!this.isPresenter && this.hasUnreadChanges() && !this.router.isWrappingUp?.()) {
+          this.overtaken = { output: result.content, changesRead: this.changesRead };
+          continue;
+        }
+        // After a change of the user's, a file the subtask named may rightly be missing: the check
+        // says, and nobody is told to make it after all.
+        if (requiresArtifact && !this.changesHere().length) {
           const artifactCheck = await this.verifyArtifacts(this.assignment!);
           if (artifactCheck.ok) {
             return { output: result.content, toolCalls: allToolCalls };
@@ -2576,7 +2701,7 @@ ${assignment.expectedOutput}`;
 
 Goal: ${assignment.expectedOutput}
 Subtask: ${assignment.description}
-Current Output:
+${changesForCheck(this.changesHere())}Current Output:
 ${RedactionLayer.redactSecrets(current)}
 
 Is this output sufficient and correct? Respond with ONLY a JSON object:
@@ -2704,6 +2829,8 @@ ${current}`,
      * that stat already decided invites the model to overturn a fact.
      */
     pendingAcceptance?: readonly string[],
+    /** What looking at the workspace found missing, where a change of the user's may be the reason. */
+    found: readonly string[] = [],
   ): Promise<CheckResult> {
     const acceptance = pendingAcceptance ?? assignment.acceptance ?? [];
     // Secrets out of the output as well as the record: the grader can be a
@@ -2714,10 +2841,13 @@ ${current}`,
 Assignment: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
+${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
 ${acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}${this.acceptedLimits.length ? `Already accepted as not possible with the tools here. An output that says so plainly does NOT fail "completeness" for it:
 ${this.acceptedLimits.map((l) => `- ${l}`).join('\n')}
+` : ''}${found.length ? `Found by looking at the workspace, against the assignment as it was first given:
+${found.map((f) => `- ${f}`).join('\n')}
+Each of these fails "completeness", unless the user's change is the reason for it.
 ` : ''}
 Output to test:
 ${shownOutput}
@@ -2859,12 +2989,17 @@ Correct the issues and provide an improved version that addresses all failures. 
 Your subtask, the files you own and its definition of done are in the first message. Work only on that subtask.`;
   }
 
-  private buildInitialPrompt(assignment: T2ToT3Assignment, advice: readonly string[] = []): string {
+  private buildInitialPrompt(assignment: T2ToT3Assignment, advice: readonly string[] = [], changes: readonly ChangeNote[] = []): string {
     // Spec-slice prompt: the subtask's own fields and the planner's brief,
     // with the user's request (bounded) ahead of them as context. A brief
     // leaves details out, and a worker that never saw the request built its
     // part to the brief instead (original-request.ts).
-    const request = originalRequestBlock(assignment.originalRequest, assignment.description, 'worker', assignment.impliedRequirements);
+    const own = new Set(changes.map((c) => c.id));
+    const request = [
+      originalRequestBlock(assignment.originalRequest, assignment.description, 'worker', assignment.impliedRequirements),
+      // Changes to other parts of the work are context here, like the request.
+      changesBlock(this.router.getSteering?.()?.changes().filter((c) => !own.has(c.id))),
+    ].filter(Boolean).join('\n');
     return `Execute the following subtask completely:
 ${isInternalTaskLabel(assignment.subtaskTitle) ? '' : `
 **${assignment.subtaskTitle}**`}
@@ -2888,6 +3023,8 @@ ${IMAGE_WORK_RULE}
 ` : ''}${advice.length ? `
 Where work of this kind has fallen short before, so take care here:
 ${advice.map((a) => `- ${a}`).join('\n')}
+` : ''}${changes.length ? `
+${changeMessage(changes)}
 ` : ''}
 Begin execution now.`;
   }
