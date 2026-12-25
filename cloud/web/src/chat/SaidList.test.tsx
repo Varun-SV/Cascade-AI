@@ -17,6 +17,11 @@ describe('where a message to a run stands', () => {
     expect(onLater).toHaveBeenCalledWith('passed');
     rerender(<SaidInChat items={[said('working')]} live onLater={onLater} />);
     expect(screen.queryByRole('button')).toBeNull();
+    // Read as only a thank-you: nothing is done about it, unless the user says it is the next message.
+    rerender(<SaidInChat items={[said('noted', { text: 'Thanks!' })]} live onLater={onLater} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Nothing to do for this one');
+    fireEvent.click(screen.getByRole('button', { name: 'Send it after this run' }));
+    expect(onLater).toHaveBeenLastCalledWith('noted');
     rerender(<SaidInChat items={[said('done'), said('next')]} />);
     expect(screen.getAllByText('Use Rust')).toHaveLength(1); // what was for later is not part of this answer
   });

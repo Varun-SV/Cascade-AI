@@ -41,6 +41,7 @@ import { CommandPalette } from './components/CommandPalette.js';
 import { ChangesModal } from './components/ChangesModal.js';
 import { ContinueModal } from './components/ContinueModal.js';
 import { useThemeSync } from './theme/useTheme.js';
+import { runOver, runWasOver, type RunEnd } from './utils/sessionLoad.js';
 import { cloudBridge, cloudMirror, migrateSyncOptOut, mirrorAndConfirm, storedSyncOptOut, type AccountedRun } from './lib/cloud-mirror.js';
 
 /** A message on a cloud conversation's active path (with branching data). */
@@ -347,8 +348,7 @@ export function App() {
     // that escalates while we were away would prompt into nowhere and sit there
     // until it timed out. The server replays a parked prompt on join.
     const rejoinSession = () => {
-      const active = runSessionIdRef.current ?? sessionIdRef.current;
-      if (active) socket.emit('join:session', { sessionId: active });
+      for (const sessionId of new Set([runSessionIdRef.current, sessionIdRef.current])) if (sessionId) socket.emit('join:session', { sessionId });
     };
 
     socket.on('connect', () => { dispatch(setConnected(true)); dispatch(setReconnecting(false)); rejoinSession(); loadSessions(); });
@@ -397,6 +397,8 @@ export function App() {
       }));
       for (const one of data.steered ?? []) dispatch(saidChanged({ type: 'stands', said: { ...one, sessionId } }));
     });
+
+    socket.on('run:over', (data: RunEnd | undefined) => { if (data?.sessionId) void runWasOver(socket, data); });
 
     // Each node's thinking, for its detail panel. Session-tagged like the
     // node itself, so it needs no scoping here either.
@@ -529,6 +531,7 @@ export function App() {
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
       if (!data?.sessionId || data.sessionId === sessionIdRef.current) dispatch(finalizeLastMessage({}));
       if (data?.sessionId) dispatch(saidChanged({ type: 'over', sessionId: data.sessionId, steered: undefined, well: false }));
+      if (data?.sessionId) runOver(socket, data.sessionId);
       tellIfAway('A run stopped with a problem.');
     });
     socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string; steered?: Said[] }; stopped?: boolean } | undefined) => {
@@ -546,6 +549,7 @@ export function App() {
         if (data?.result?.output) answerArrived(splitThinking(data.result.output).answer);
       }
       if (data?.sessionId) dispatch(saidChanged({ type: 'over', sessionId: data.sessionId, steered: data.result?.steered, well: !data.stopped }));
+      if (data?.sessionId) runOver(socket, data.sessionId);
       tellIfAway('Your run is done.');
     });
 

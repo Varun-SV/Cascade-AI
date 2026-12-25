@@ -25,6 +25,7 @@ import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
 import { withAdded } from '../core/steering/changes.js';
+import type { SteerUpdate } from '../core/steering/steering.js';
 import { RunProgress } from '../core/run-progress.js';
 import { authMiddleware, createToken } from './auth.js';
 import { DEFAULT_DASHBOARD_PORT } from '../constants.js';
@@ -251,6 +252,8 @@ export class DashboardServer {
    * after the fact. Bounded: oldest entry evicted past 50 sessions.
    */
   private whyBySession = new Map<string, WhyReport>();
+  /** How the last run of each session ended, and what became of what was said to it: for a window that was cut off then (showRun). */
+  private readonly ends = new Map<string, { ended: 'well' | 'stopped' | 'failed'; steered?: readonly SteerUpdate[] }>();
   /** Cron scheduler for the Schedules UI — runs tasks while this server is up. */
   private scheduler: TaskScheduler;
   private port: number;
@@ -461,6 +464,7 @@ export class DashboardServer {
         const result = await running;
         this.persistRunEnd(sessionId, title, prompt, result.output, 'COMPLETED', result);
         this.captureWhy(sessionId, cascade, result);
+        this.noteEnd(sessionId, abortController.signal.aborted ? 'stopped' : 'well', result.steered);
         this.emitToSessionClients(socketId, sessionId, 'session:complete', { sessionId, result, ...(abortController.signal.aborted ? { stopped: true } : {}) });
         // A stopped run returns what it had written so far: it is still a
         // stop, as a hosted run is, with its partial reply kept.
@@ -479,6 +483,7 @@ export class DashboardServer {
       } catch (err) {
         this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
         this.captureWhy(sessionId, cascade);
+        this.noteEnd(sessionId, 'failed');
         this.emitToSessionClients(socketId, sessionId, 'session:error', {
           sessionId,
           error: err instanceof Error ? err.message : String(err),
@@ -1031,10 +1036,20 @@ export class DashboardServer {
     if (early || this.activeSessions.get(sessionId)?.unsteer(id)) this.socket.broadcast('session:unsteered', { sessionId, id });
   }
 
-  /** A window opened a session whose run is going on: what it has done so far, and what was said to it. */
+  /**
+   * A window joined a session. Where its run is going on: what it has done so far, and what was said
+   * to it. Otherwise that none is, and how the last one ended, as the window may have missed that.
+   */
   private showRun(sessionId: string, socketId: string): void {
     const progress = this.progress.get(sessionId);
     if (progress) this.socket.emitToSocket(socketId, 'run:progress', { sessionId, ...progress.soFar(), steered: this.activeSessions.get(sessionId)?.steered() ?? [] });
+    else if (!this.activeSessions.has(sessionId)) this.socket.emitToSocket(socketId, 'run:over', { sessionId, ...this.ends.get(sessionId) });
+  }
+
+  private noteEnd(sessionId: string, ended: 'well' | 'stopped' | 'failed', steered?: readonly SteerUpdate[]): void {
+    this.ends.delete(sessionId); // the latest last, so the oldest is the first to go
+    this.ends.set(sessionId, { ended, ...(steered?.length ? { steered } : {}) });
+    if (this.ends.size > 50) this.ends.delete(this.ends.keys().next().value!);
   }
 
   /** The run has begun: it is told what was said while it was getting ready. */
@@ -1962,6 +1977,7 @@ export class DashboardServer {
             totalCostUsd: result.usage.estimatedCostUsd,
             costUnknown: result.usage.costUnknown === true,
           });
+          this.noteEnd(sessionId, 'well', result.steered);
           this.socket.broadcastToRoom(`session:${sessionId}`, 'session:complete', { sessionId, result });
           // Started over the API, not from the desktop's views: its spend
           // counts, but it is not copied to the cloud as a chat (as before).
@@ -1971,6 +1987,7 @@ export class DashboardServer {
         } catch (err) {
           this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
           this.captureWhy(sessionId, cascade);
+          this.noteEnd(sessionId, 'failed');
           this.socket.broadcastToRoom(`session:${sessionId}`, 'session:error', {
             sessionId,
             error: err instanceof Error ? err.message : String(err),

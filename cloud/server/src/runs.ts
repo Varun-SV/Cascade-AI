@@ -32,7 +32,7 @@ import path from 'node:path';
 import { z, type ZodError } from 'zod';
 import type { CloudEnv } from './env.js';
 import { resolveRunMcpServers } from './mcp-oauth.js';
-import type { CloudAttachment, CloudStore } from './db.js';
+import { AlreadySentError, type CloudAttachment, type CloudStore } from './db.js';
 import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { getSkill } from './skills.js';
@@ -2042,6 +2042,12 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   if (!conversation) throw new Error('Conversation not found');
   socket.emit('run:conversation', { conversationId: conversation.id, title: conversation.title ?? null });
 
+  // Something that waited is one turn, whichever tab sends it: another tab's list may not know that
+  // it went. Its page lets go of it, whether or not this run comes about.
+  const waited = payload.waited;
+  const letGo = () => { if (waited) socket.emit('chat:unsteered', { conversationId: conversation.id, runId: payload.runId, id: waited }); };
+  if (waited && store.wasSent(conversation.id, waited)) { letGo(); throw new AlreadySentError(); }
+
   // The run's workspace on the user's own computer, asked for first: a refusal ends the
   // start with its reason and never becomes a run with no tools. A chat made for this run
   // just above is removed again, so a refused start still saves nothing.
@@ -2160,11 +2166,19 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // a child of the branch point, then link its attachments so the transcript
   // re-renders them on reload. On a regenerate there's no new user turn — the
   // reply attaches to the EXISTING user message being re-answered.
+  const saveTurn = () => {
+    try {
+      const turn = store.addMessage({ conversationId: conversation.id, role: 'user', content: payload.prompt, parentId: branchParentId, waited });
+      letGo(); // from here on it waits no longer, and not before
+      return turn;
+    } catch (err) {
+      if (err instanceof AlreadySentError) letGo(); // by another tab, a moment ago
+      throw err;
+    }
+  };
   const userMessage = isRegenerate
     ? regenUserMsg!
-    : store.addMessage({ conversationId: conversation.id, role: 'user', content: payload.prompt, parentId: branchParentId, waited: payload.waited });
-  // It waits no longer: the page may let go of it now, and not before.
-  if (payload.waited && !isRegenerate) socket.emit('chat:unsteered', { conversationId: conversation.id, runId: payload.runId, id: payload.waited });
+    : saveTurn();
   if (!isRegenerate) {
     for (const att of loadedAttachments) store.linkAttachmentToMessage(att.id, userId, userMessage.id);
   }
@@ -2740,7 +2754,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       // run can be halted from the UI instead of burning the whole budget.
       signal,
     });
-    user.start(cascade, conversation.id);
+    user.start(cascade, conversation.id, (id) => store.wasSent(conversation.id, id));
     const result = await running;
 
     // Build the run-explorer report the same way the desktop's captureWhy does:

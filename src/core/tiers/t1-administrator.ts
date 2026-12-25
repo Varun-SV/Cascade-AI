@@ -220,6 +220,8 @@ export class T1Administrator extends BaseTier implements Steerable {
   private takenUp = new Map<Part, Promise<void>>();
   /** What a section's result became after that. */
   private replaced = new Map<T2Result, T2Result>();
+  /** A section has been redone since the acceptance tests began. */
+  private testsOutOfDate = false;
   /** How many changes there have been to sections, so a review knows whether one came during it. */
   private changesHeard = 0;
   private escalations: EscalationPayload[] = [];
@@ -341,6 +343,7 @@ export class T1Administrator extends BaseTier implements Steerable {
     this.toTakeUp.clear();
     this.takenUp.clear();
     this.replaced.clear();
+    this.testsOutOfDate = false;
     this.setLabel('Administrator');
     const m = this.router.getModelForTier('T1');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
@@ -661,7 +664,10 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
 
   private handIn(part: Part, result: T2Result, before?: T2Result): void {
     part.result = result;
-    if (before && before !== result) this.replaced.set(before, result);
+    if (before && before !== result) {
+      this.replaced.set(before, result);
+      if (!isAcceptanceRun(part)) this.testsOutOfDate = true;
+    }
     for (const c of result.changes ?? []) if (c.in) this.router.getSteering?.()?.workedIn(c.id, part.id);
   }
 
@@ -674,14 +680,14 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       this.takeUpAgain();
       await Promise.all(this.takenUp.values());
     }
-    // The tests ran on the work as it was before.
+    // The tests ran on the work as it was before, whenever that was redone: a review may have gone on meanwhile.
     const tests = this.parts.filter((p) => isAcceptanceRun(p) && p.result?.t3Results.length).at(-1);
     const change = this.router.getSteering?.()?.changes().at(-1);
-    if (any && tests && change && !this.router.isWrappingUp?.()) {
-      tests.manager.takeChange(change, RUN_TESTS_AGAIN);
-      await this.takeUp(tests);
-    }
-    return any;
+    if (!this.testsOutOfDate || !tests || !change || this.router.isWrappingUp?.()) return any;
+    this.testsOutOfDate = false;
+    tests.manager.takeChange(change, RUN_TESTS_AGAIN);
+    await this.takeUp(tests);
+    return true;
   }
 
   /** Results as they are after what the user asked for was worked in. */
@@ -1494,6 +1500,7 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
           await this.stillTakenUp(section.dependsOn);
 
           if (this.router.isWrappingUp?.()) return this.notStartedForBudget(section);
+          if (isAcceptanceRun(part)) this.testsOutOfDate = false;
 
           try {
             part.work = manager.execute(

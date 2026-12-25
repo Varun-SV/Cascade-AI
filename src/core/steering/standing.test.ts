@@ -12,6 +12,7 @@ describe('where a message to a run stands', () => {
     [said('working', { to: ['Backend', 'Docs'] }), false, '“Backend” and “Docs” are working it in'],
     [said('done', { to: ['Backend', 'Docs', 'Site', 'Tests'] }), true, 'Worked in by “Backend”, “Docs” and 2 more'],
     [said('done'), true, 'Worked in'],
+    [said('noted'), true, 'Nothing to do for this one'],
     // Nobody said it is in, and the run is over: the answer is where to look.
     [said('working', { to: ['Backend'] }), true, 'Passed to “Backend”. Check the answer for it'],
     [said('done', { to: ['x'.repeat(80)] }), true, `Worked in by “${'x'.repeat(47)}…”`],
@@ -36,7 +37,7 @@ describe('what is still to go once a run is over', () => {
   it('waits for the user after one that was stopped, and is everything after one that failed', () => {
     // Nothing came too late for an answer that was stopped.
     expect(leftToSay(all, steered, false).map((s) => [s.waiting, s.late])).toEqual([['asks', undefined], ['asks', undefined], ['asks', undefined]]);
-    expect(leftToSay(all, undefined, false).map((s) => s.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(leftToSay([...all, said('noted', { id: 'e' })], undefined, false).map((s) => s.id)).toEqual(['a', 'b', 'c', 'd']);
   });
 });
 

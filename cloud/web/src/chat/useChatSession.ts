@@ -3359,6 +3359,8 @@ export function useChatSession(
             if (onScreen) {
               setError(ack.error);
               setMessages((prev) => prev.filter((m) => !m.streaming && !(refused && m.id === optimisticUserId)));
+              // Its turn is saved, by this run or by another tab's: the chat is shown as it is.
+              if (waited && !refused && payloadConversationId) void reloadActivePath(payloadConversationId);
             }
             // The same ending as below, and it has to be done BEFORE the early
             // return rather than after it. A failed run is still a finished

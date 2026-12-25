@@ -26,8 +26,9 @@ export interface SteerUpdate extends UserChange {
   /**
    * `sorting`: being read. `passed`: a change, handed to whoever it is for. `working`: they have
    * started on it. `done`: worked in. `next`: not for this run; the host sends it when the run is over.
+   * `noted`: it asks for nothing ("great"), so nothing is done about it, now or then.
    */
-  status: 'sorting' | 'passed' | 'working' | 'done' | 'next';
+  status: 'sorting' | 'passed' | 'working' | 'done' | 'next' | 'noted';
   /** Who has it, by the titles on screen. Absent where one agent does the whole run. */
   to?: string[];
   /** Meant for this run, which could no longer take it in. */
@@ -72,6 +73,20 @@ const oneLine = (text: string, max: number): string => {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 };
 
+/** The most a message can say that the small model calls a thank-you: a longer one is not taken for that. */
+const MAX_BARE = 60;
+const CHEERS = /[\u{1F44D}\u{1F44C}\u{1F64F}\u{2764}\u{1F4AF}\u{1F389}\u{1F44F}\u{1F64C}\u{1F600}-\u{1F604}\u{1F60A}\u{1F60D}\u{1F642}\u{1F929}\u{1F973}\u{1F525}\u{2705}\u{2728}][\u{1F3FB}-\u{1F3FF}\u{FE0F}]*/gu;
+const PLEASED = /^(?:(?:ok|okay|k|kk|fine|great|nice|cool|perfect|awesome|excellent|amazing|wonderful|lovely|brilliant|fantastic|super|good|wow|yay|cheers|noted|understood|gotcha|got it|all good|well done|(?:sounds|looks|very) (?:good|great|nice)|(?:good|great|nice|excellent|amazing) (?:job|work|one)|that s (?:good|great|nice|perfect|fine)|(?:many )?thanks(?: a lot| a million| so much| again)?|thank you(?: very much| so much| again)?|thx|ty|tysm)(?:\s+|$))+$/;
+
+/**
+ * Whether a message is only thanks, praise or an OK. The plain ones are known without a model, so
+ * also while the answer is being written, when none is asked. For the rest the small model says so.
+ */
+export function asksForNothing(text: string): boolean {
+  const words = text.toLowerCase().replace(CHEERS, ' ').replace(/[^\p{L}\p{N}?\s]/gu, ' ').trim().replace(/\s+/g, ' ');
+  return words ? PLEASED.test(words) : text.search(CHEERS) >= 0;
+}
+
 export class Steering {
   private entries: Entry[] = [];
   private root?: Steerable;
@@ -97,11 +112,13 @@ export class Steering {
   take(text: string, { id = randomUUID(), as }: SteerOptions = {}): SteerUpdate {
     const known = this.entries.find((e) => e.id === id);
     // Someone has started on it, it is on that course already, or the run is over: it stays as it is.
-    if (known && (this.over || !as || known.status === 'working' || known.status === 'done' || (as === 'next') === (known.status === 'next'))) {
+    const stays = (e: Entry) => e.status === 'working' || e.status === 'done' || (e.status !== 'noted' && (this.over || (as === 'next') === (e.status === 'next')));
+    if (known && (!as || stays(known))) {
       this.say(shown(known));
       return shown(known);
     }
-    const entry: Entry = { id, text: known?.text ?? text, status: this.over || as === 'next' ? 'next' : 'sorting', waitingOn: new Set() };
+    const status = !as && asksForNothing(text) ? 'noted' : this.over || as === 'next' ? 'next' : 'sorting';
+    const entry: Entry = { id, text: known?.text ?? text, status, waitingOn: new Set() };
     // A new one in its place: whoever was reading the old one finds it gone.
     if (known) this.entries = this.entries.map((e) => (e === known ? entry : e));
     else this.entries.push(entry);
@@ -120,12 +137,12 @@ export class Steering {
 
   /** Whether a change still stands: the user may have taken it back, or put it off. */
   stands(id: string): boolean {
-    return this.entries.some((e) => e.id === id && e.status !== 'next');
+    return this.entries.some((e) => e.id === id && e.status !== 'next' && e.status !== 'noted');
   }
 
   /** What the user has asked to have changed so far, in order: part of the request. */
   changes(): UserChange[] {
-    return this.entries.filter((e) => e.status !== 'sorting' && e.status !== 'next').map(({ id, text }) => ({ id, text }));
+    return this.entries.filter((e) => e.status === 'passed' || e.status === 'working' || e.status === 'done').map(({ id, text }) => ({ id, text }));
   }
 
   /** The work has been planned: a change that came before that can go to whoever it is for. */
@@ -183,7 +200,7 @@ export class Steering {
     let parts = this.root?.workParts() ?? [];
     let route = await this.route(entry, parts, sure);
     if (gone()) return;
-    if (route === 'next') { this.move(entry, 'next'); return; }
+    if (route === 'next' || route === 'none') { this.move(entry, route === 'none' ? 'noted' : 'next'); return; }
     // Planned while it was being read: now it can be said whose it is.
     if (!parts.length && (parts = this.root?.workParts() ?? []).length) {
       route = await this.route(entry, parts, true);
@@ -195,14 +212,16 @@ export class Steering {
     this.root?.takeChange({ id: entry.id, text: entry.text }, to.map((p) => p.id));
   }
 
-  /** Whose part a message touches, or that it is for the next run. */
-  private async route(entry: Entry, parts: readonly WorkPart[], sure: boolean): Promise<string[] | 'next'> {
+  /** Whose part a message touches, or that it is for the next run, or for nobody. */
+  private async route(entry: Entry, parts: readonly WorkPart[], sure: boolean): Promise<string[] | 'next' | 'none'> {
     if (sure && parts.length <= 1) return parts.map((p) => p.id);
     const earlier = this.changes().filter((c) => c.id !== entry.id);
     const prompt = sortPrompt(this.request, earlier, parts, entry.text, sure);
     for (const strong of [false, true]) {
       const said = readRoute(await this.ask(prompt, strong).catch(() => ''), parts);
-      if (said === 'next' && sure) break;
+      if (typeof said === 'string' && sure) break;
+      // Never on the small model's word alone: what may ask for something goes next.
+      if (said === 'none' && (entry.text.length > MAX_BARE || /[?？؟]/.test(entry.text))) return 'next';
       if (said) return said;
     }
     // Nobody could say. For this run, on the user's word: everyone hears it. Otherwise it waits
@@ -235,17 +254,18 @@ ${boundOriginalRequest(message, 4_000)}
 "wants" says in a few words what the user wants from this message.
 ${sure ? 'The message is for the work going on: "kind" is "change".' : `"kind" says what it is:
 - "change": the result of the work above has to be different. The message corrects it, narrows or widens it, adds or drops a part of it, sets its style, or gives a fact it needs.
-- "next": the result above stays as it is. The message wants another thing ("now do the same for cats"), a later step made from the finished result ("then print it", "turn it into slides after this", "send it to Ana when it is done"), an answer to a question, or nothing ("great").
+- "next": the result above stays as it is, and the message wants something else: another thing ("now do the same for cats"), a later step made from the finished result ("then print it", "turn it into slides after this", "send it to Ana when it is done"), or an answer to a question ("what is it made of?").
+- "none": the message wants nothing. It only says thanks, or that it is fine. One that wants something beside that ("thanks, then compare them") is a "change" or "next".
 A message that starts with "then", "next", "after that" or "now ... another", or says "afterwards" or "when it is done", is "next". Only an order inside the result itself ("first the name, then the price") is a "change".`}
-"for" lists the parts, by id, whose own work has to be different because of the message: as few as cover it, whether they are finished or not. If it adds something no part covers, the one closest to it. Leave it empty for "next"${parts.length ? '' : ', and while the work is still being planned'}.
+"for" lists the parts, by id, whose own work has to be different because of the message: as few as cover it, whether they are finished or not. If it adds something no part covers, the one closest to it. Leave it empty for "next" and "none"${parts.length ? '' : ', and while the work is still being planned'}.
 
-Reply with JSON only: {"wants": "<a few words>", "kind": "change" or "next", "for": ["<id>"]}`;
+Reply with JSON only: {"wants": "<a few words>", "kind": ${sure ? '"change"' : '"change", "next" or "none"'}, "for": ["<id>"]}`;
 }
 
 /** What the model said, or null when it cannot be read. A change it names no known part for is everyone's. */
-export function readRoute(reply: string, parts: readonly WorkPart[]): string[] | 'next' | null {
+export function readRoute(reply: string, parts: readonly WorkPart[]): string[] | 'next' | 'none' | null {
   const said = parseModelJson<{ kind?: unknown; for?: unknown }>(reply, 'object');
-  if (said?.kind === 'next') return 'next';
+  if (said?.kind === 'next' || said?.kind === 'none') return said.kind;
   if (said?.kind !== 'change') return null;
   const named = (Array.isArray(said.for) ? said.for : [said.for]).map(String);
   const known = parts.filter((p) => named.includes(p.id)).map((p) => p.id);

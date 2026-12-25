@@ -1002,7 +1002,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         if (!state.isExecuting) return 'No task is running. Send it as a message.';
         if (text) { say(text, as); return ''; }
         // With no words: a new course for what was typed already.
-        const one = as === 'change' ? said.find((s) => s.status === 'next' && !s.late) : said.findLast((s) => s.status === 'sorting' || s.status === 'passed');
+        const one = as === 'change' ? said.find((s) => s.status === 'next' && !s.late) : said.findLast((s) => s.status === 'sorting' || s.status === 'passed' || s.status === 'noted');
         if (one) { say(one.text, as, one.id); return ''; }
         return as === 'change' ? 'Usage: /steer <change to the running task>. On its own it takes the first of "Up next" into this task.'
           : 'Usage: /next <what to do after the running task>. On its own it puts off the last change nobody has started on.';
@@ -1490,10 +1490,12 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       const stopped = runAbortRef.current?.signal.aborted === true;
       endedWell = !stopped;
       // What was asked for meanwhile stands between the request and the answer it went into.
-      for (const { text } of (steered ?? []).filter((s) => s.status !== 'next')) {
+      for (const { text, status } of (steered ?? []).filter((s) => s.status !== 'next')) {
         const at = new Date().toISOString();
-        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: text, timestamp: at, added: true } });
-        persistMessage('user', text, at);
+        // A thank-you stays on screen, and is no part of what was asked for.
+        const asks = status !== 'noted';
+        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: text, timestamp: at, ...(asks ? { added: true } : { command: true }) } });
+        if (asks) persistMessage('user', text, at);
       }
       // A stopped run keeps what it wrote, without the core's raw "incomplete" note.
       const output = stopped ? withoutCancelNote(result.output) : result.output;

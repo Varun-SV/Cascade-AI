@@ -372,6 +372,11 @@ interface DbMessageRow {
   steered_json?: string | null;
 }
 
+/** Something that waited for its turn has had it (see `waited` in addMessage). */
+export class AlreadySentError extends Error {
+  constructor() { super('This message was sent already, from another tab.'); }
+}
+
 export class CloudStore {
   private db: Database.Database;
   readonly projects: ProjectStore;
@@ -850,6 +855,10 @@ export class CloudStore {
     if (!this.hasColumn('messages', 'cancelled')) this.db.exec('ALTER TABLE messages ADD COLUMN cancelled INTEGER');
     // What the user said to the run while it was writing the reply.
     if (!this.hasColumn('messages', 'steered_json')) this.db.exec('ALTER TABLE messages ADD COLUMN steered_json TEXT');
+    // Something said to a run that then became a turn of its own, by its name: one turn, whichever tab sends it.
+    if (!this.hasColumn('messages', 'waited_id')) this.db.exec('ALTER TABLE messages ADD COLUMN waited_id TEXT');
+    this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_waited
+      ON messages(conversation_id, waited_id) WHERE waited_id IS NOT NULL`);
     // The last running total an old CLI sent for this chat (see appendTurn),
     // kept apart from its messages so deleting a reply cannot lower it.
     if (!this.hasColumn('conversations', 'legacy_cli_total')) {
@@ -1128,7 +1137,7 @@ export class CloudStore {
     /** A reply from a run the user stopped. */
     cancelled?: boolean;
     steered?: readonly SteerUpdate[];
-    /** This turn is something that waited for it, by its name: it is no longer kept as still to go. */
+    /** This turn is something that waited for it, by its name: it is no longer kept as still to go. Throws when it was sent already. */
     waited?: string;
   }): CloudMessage {
     const row: DbMessageRow = {
@@ -1146,18 +1155,24 @@ export class CloudStore {
       steered_json: input.steered?.length ? JSON.stringify(input.steered) : null,
     };
     this.db.transaction(() => {
+      if (input.waited && this.wasSent(input.conversationId, input.waited)) throw new AlreadySentError();
       this.db
         .prepare(
-          `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled, steered_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled, steered_json, waited_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled, row.steered_json);
+        .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled, row.steered_json, input.waited ?? null);
       if (input.waited) this.forgetWaiting(input.conversationId, input.waited);
       // The newly appended message becomes the tip of the active path.
       this.db.prepare('UPDATE conversations SET active_leaf_id = ? WHERE id = ?').run(row.id, input.conversationId);
       this.touchConversation(input.conversationId);
     })();
     return this.deserializeMessage(row);
+  }
+
+  /** Whether something that waited in this chat, by its name, is a turn of it already. */
+  wasSent(conversationId: string, waited: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM messages WHERE conversation_id = ? AND waited_id = ?').get(conversationId, waited);
   }
 
   private forgetWaiting(conversationId: string, id: string): void {

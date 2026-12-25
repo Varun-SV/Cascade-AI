@@ -18,7 +18,7 @@ function desktop() {
     activeSessions: Map<string, unknown>; saidEarly: Map<string, unknown[]>; hearOut(sessionId: string): void; socket: { broadcast: (e: string, p: unknown) => void };
     steerSessions(said: Record<string, unknown>): number; unsteer(d: { sessionId: string; id: string }): void;
     persistRunEnd(...args: unknown[]): void;
-    progress: Map<string, RunProgress>; showRun(sessionId: string, socketId: string): void;
+    progress: Map<string, RunProgress>; showRun(sessionId: string, socketId: string): void; noteEnd(sessionId: string, ended: string, steered?: unknown): void;
   };
   const told: Array<[string, unknown]> = [];
   server.socket.broadcast = (e, p) => { told.push([e, p]); };
@@ -91,9 +91,16 @@ describe('a session opened while its run is going on', () => {
     expect(told).toEqual([['window-2 run:progress', { sessionId: 'a', agents: [{ tierId: 't1', role: 'T1', status: 'ACTIVE' }], thinking: [], text: 'Chapter one.', steered: [{ id: 'm1', text: 'Use Rust', status: 'working' }] }]]);
   });
 
-  it('is told nothing when none is', () => {
-    const { server, told } = desktop();
+  it('is told that none is, and how the last one ended: its window may have been cut off then', () => {
+    const { server, told, run } = desktop();
     server.showRun('a', 'window-2');
-    expect(told).toEqual([]);
+    const steered = [{ id: 'm1', text: 'Use Rust', status: 'done' }];
+    server.noteEnd('a', 'well', steered);
+    server.showRun('a', 'window-2');
+    expect(told).toEqual([['window-2 run:over', { sessionId: 'a' }], ['window-2 run:over', { sessionId: 'a', ended: 'well', steered }]]);
+    // One that has no progress to show, such as a scheduled one, is going on all the same.
+    server.activeSessions.set('a', run());
+    server.showRun('a', 'window-2');
+    expect(told).toHaveLength(2);
   });
 });

@@ -19,7 +19,7 @@ export function withChanges(request: string, changes: readonly UserChange[] = []
 
 /** A message with what its sender added while it was being worked on: as later turns, and other readers, are shown it. */
 export function withAdded(message: string, steered: readonly SteerUpdate[] = []): string {
-  const added = steered.filter((s) => s.status !== 'next' && s.status !== 'sorting');
+  const added = steered.filter((s) => s.status === 'passed' || s.status === 'working' || s.status === 'done');
   return added.length ? `${message}\n\n(Added while this was being worked on)\n${added.map((s) => `- ${s.text}`).join('\n')}` : message;
 }
 

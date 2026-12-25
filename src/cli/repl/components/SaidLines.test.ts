@@ -12,6 +12,10 @@ describe('what was typed during a run, above the prompt', () => {
     ]);
   });
 
+  it('says that there is nothing to do for a thank-you', () => {
+    expect(lines([said('a', 'noted', { text: 'thanks!' })])).toEqual(['↳ thanks! · Nothing to do for this one']);
+  });
+
   it('says how to get back one that waits for you', () => {
     expect(lines([said('a', 'next', { waiting: 'asks' }), said('b', 'next', { waiting: 'asks' })])).toEqual(['Up next  Say a · Esc to edit or send it', '         Say b']);
   });

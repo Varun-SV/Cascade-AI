@@ -11,10 +11,10 @@ export function SaidInChat({ items, onLater }: { items: readonly SaidHere[]; onL
       <div style={{ maxWidth: '82%', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', background: 'var(--accent-soft)', color: 'var(--text)', borderRadius: 'var(--radius-md)', padding: '8px 12px', fontSize: 13 }}>{s.text}</div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--text-muted)' }}>
         <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          {s.status === 'done' ? <Check size={12} /> : s.status === 'passed' ? <CornerDownRight size={12} /> : <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />}
+          {s.status === 'done' || s.status === 'noted' ? <Check size={12} /> : s.status === 'passed' ? <CornerDownRight size={12} /> : <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />}
           {standing(s)}
         </span>
-        {(s.status === 'sorting' || s.status === 'passed') && <button type="button" style={quiet} onClick={() => onLater(s.id)}>After this run instead</button>}
+        {(s.status === 'sorting' || s.status === 'passed' || s.status === 'noted') && <button type="button" style={quiet} onClick={() => onLater(s.id)}>{s.status === 'noted' ? 'Send it after this run' : 'After this run instead'}</button>}
       </div>
     </div>
   ));

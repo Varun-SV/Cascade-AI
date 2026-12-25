@@ -132,6 +132,41 @@ describe('something said to a run that is going on', () => {
     expect(page.filter(([e]) => e === 'chat:unsteered').map(([, p]) => p)).toEqual([expect.objectContaining({ id: 'm1' })]);
   }, 8_000);
 
+  it('is one turn, whichever tab sends it: a second one with the same list is told so, and starts nothing', async () => {
+    const s = await server();
+    s.release();
+    const { conversationId } = await s.ask('Write a composting guide');
+    const turns = () => s.store.getActivePath(conversationId).filter((m) => m.role === 'user').map((m) => m.content);
+    // One the server never kept: it can go once, like one it did.
+    await s.ask('Then a tweet', { conversationId, waited: 'm1', runId: 'tab-1' });
+    const before = [s.stub.bodies.length, s.emitted.length];
+    await expect(s.ask('Then a tweet', { conversationId, waited: 'm1', runId: 'tab-2' })).rejects.toThrow(/already/);
+    expect(turns()).toEqual(['Write a composting guide', 'Then a tweet']);
+    expect(s.stub.bodies).toHaveLength(before[0]!);
+    expect(s.emitted.slice(before[1]).filter((e) => e.event === 'chat:unsteered').map((e) => e.p)).toEqual([expect.objectContaining({ id: 'm1', runId: 'tab-2' })]);
+    // Both let in at the same moment: the turn is saved once.
+    const add = () => s.store.addMessage({ conversationId, role: 'user', content: 'Then a poster', parentId: null, waited: 'm2' });
+    add();
+    expect(add).toThrow(/already/);
+    // The same name in another chat is another message.
+    const other = await s.ask('Something else', { waited: 'm1', runId: 'tab-3' });
+    expect(other.conversationId).not.toBe(conversationId);
+  }, 8_000);
+
+  it('is not put back behind a later run by a tab that does not know it was sent', async () => {
+    const s = await server();
+    const first = s.ask('Write a composting guide');
+    await s.working;
+    s.release();
+    const { conversationId } = await first;
+    await s.ask('Then a tweet', { conversationId, waited: 'm1' });
+    const later = s.ask('And a poster', { conversationId });
+    s.say({ id: 'm1', text: 'Then a tweet', as: 'next' });
+    s.say({ id: 'm3', text: 'And a flyer', as: 'next' });
+    expect((await later).steered?.map((m) => m.id)).toEqual(['m3']);
+    expect(s.emitted.filter((e) => e.event === 'chat:unsteered').at(-1)!.p).toMatchObject({ id: 'm1' });
+  }, 8_000);
+
   it('is not lost when it comes before the run has got going, and is never taken by another run', async () => {
     const s = await server();
     const running = s.ask('Write a composting guide');

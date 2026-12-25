@@ -16,13 +16,13 @@ export function SaidInChat({ items, live = false, onLater }: { items: readonly S
           <div className="max-w-[min(82%,600px)] whitespace-pre-wrap rounded-[14px] bg-bubble px-[15px] py-2.5 text-[15px] text-ink-50 [overflow-wrap:anywhere]">{s.text}</div>
           <div className="flex max-w-[min(100%,600px)] flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-[12.5px] text-ink-400">
             <span role={live ? 'status' : undefined} className="inline-flex min-w-0 items-center gap-1.5">
-              {s.status === 'done' ? <Check size={13} className="shrink-0" aria-hidden="true" />
+              {s.status === 'done' || s.status === 'noted' ? <Check size={13} className="shrink-0" aria-hidden="true" />
                 : live && s.status !== 'passed' ? <Loader2 size={13} className="shrink-0 animate-spin" aria-hidden="true" />
                   : <CornerDownRight size={13} className="shrink-0" aria-hidden="true" />}
               <span className="[overflow-wrap:anywhere]">{standing(s, !live)}</span>
             </span>
-            {live && onLater && (s.status === 'sorting' || s.status === 'passed') && (
-              <button type="button" onClick={() => onLater(s.id)} className="rounded-md text-ink-300 underline decoration-elev/30 underline-offset-2 hover:text-ink-50">After this run instead</button>
+            {live && onLater && (s.status === 'sorting' || s.status === 'passed' || s.status === 'noted') && (
+              <button type="button" onClick={() => onLater(s.id)} className="rounded-md text-ink-300 underline decoration-elev/30 underline-offset-2 hover:text-ink-50">{s.status === 'noted' ? 'Send it after this run' : 'After this run instead'}</button>
             )}
           </div>
         </div>

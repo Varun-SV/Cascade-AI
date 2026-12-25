@@ -133,6 +133,36 @@ describe('something said while a run is going on', () => {
     expect(chat().upNext.map((s) => s.id)).toEqual([b]);
   });
 
+  it('that another tab has sent already goes from the list, and the chat is shown as it is saved', async () => {
+    const { fake, chat, ids: [a], send } = await waiting('Then a tweet');
+    send(a!);
+    await waitFor(() => expect(fake.runs).toHaveLength(2));
+    const runId = fake.runs[1]!.payload['runId'];
+    saved = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done' }, { id: 'u2', role: 'user', content: 'Then a tweet' }, { id: 'a2', role: 'assistant', content: 'the tweet' }];
+    await act(async () => {
+      fake.fire('chat:unsteered', { runId, conversationId: 'c1', id: a });
+      fake.fire('session:error', { runId, conversationId: 'c1', error: 'sent already' });
+      fake.runs[1]!.ack({ error: 'This message was sent already.' });
+    });
+    await waitFor(() => expect(chat().messages.map((m) => m.content)).toEqual(['x', 'done', 'Then a tweet', 'the tweet']));
+    expect([chat().upNext, chat().nextToGo, chat().busyHere]).toEqual([[], null, false]);
+    expect(chat().error).toMatch(/sent already/);
+  });
+
+  it('that asks for nothing starts nothing after the run', async () => {
+    const { fake, chat } = await running();
+    act(() => { chat().say('merci !'); });
+    const id = fake.said()[0]!['id'];
+    act(() => { fake.stands(0, id, 'noted', { text: 'merci !' }); });
+    expect([chat().said.map((s) => s.status), chat().upNext]).toEqual([['noted'], []]);
+    const steered = [{ id, text: 'merci !', status: 'noted' }];
+    saved = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered }];
+    await act(async () => { fake.end(0, steered); });
+    await waitFor(() => expect(chat().messages).toHaveLength(2));
+    expect([chat().said, chat().upNext, chat().nextToGo]).toEqual([[], [], null]);
+    expect(fake.runs).toHaveLength(1);
+  });
+
   it('is not lost, nor sent twice, when sending it stops short on this page', async () => {
     const { fake, chat, ids: [a] } = await waiting('Then a tweet');
     // A dialog asks something first: until it is answered nothing else goes.

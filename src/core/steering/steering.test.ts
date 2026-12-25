@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { T2ToT3Assignment } from '../../types.js';
 import { readAdjustment, type Piece } from './adjust.js';
 import { changeMessage, withChanges } from './changes.js';
-import { Steering, readRoute, sortPrompt, type SteerUpdate, type WorkPart } from './steering.js';
+import { Steering, asksForNothing, readRoute, sortPrompt, type SteerUpdate, type WorkPart } from './steering.js';
 
 const parts: WorkPart[] = [{ id: 's1', title: 'Backend', about: 'x', state: 'working' }, { id: 's2', title: 'Docs', about: 'y', state: 'done' }];
 
@@ -11,6 +11,7 @@ describe('what the small model said about a message', () => {
     expect(readRoute('{"wants":"Rust","kind":"change","for":["s1"]}', parts)).toEqual(['s1']);
     expect(readRoute('Sure!\n```json\n{"kind":"next","for":[]}\n```', parts)).toBe('next');
     expect(readRoute('{"kind":"change","for":"s2"}', parts)).toEqual(['s2']);
+    expect(readRoute('{"wants":"nothing","kind":"none","for":[]}', parts)).toBe('none');
   });
 
   it('is everyone\'s when it names no part there is, and nothing when it says neither', () => {
@@ -26,6 +27,11 @@ describe('what the small model said about a message', () => {
     expect(prompt.length).toBeLessThan(3_500);
     expect(sortPrompt('x'.repeat(50_000), [], parts, 'y'.repeat(50_000)).length).toBeLessThan(12_000);
   });
+});
+
+describe('a message that is only thanks, praise or an OK', () => {
+  it.each(['Thanks!', 'thank you so much', 'OK', 'ok, great - thanks a lot!', 'That’s perfect 👍🏽', 'looks good', 'Great work, thank you.', '🎉', '❤️'])('is known without a model: %s', (text) => { expect(asksForNothing(text)).toBe(true); });
+  it.each(['', '...', 'Thanks, then compare the outputs', 'good?', 'ok?', 'is this good', 'make it great', 'ok do it', 'great but shorter', 'no thanks to the intro', 'thanks 2', '🛑', 'fine tune it', 'nice font please', 'merci'])('is not taken for that: "%s"', (text) => { expect(asksForNothing(text)).toBe(false); });
 });
 
 describe('what a manager said about a change', () => {

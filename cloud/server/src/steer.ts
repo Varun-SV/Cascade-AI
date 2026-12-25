@@ -17,12 +17,15 @@ const MAX_MESSAGES = 100;
 
 /** Listens from the moment a run is asked for. What is said before the engine is at work waits until it is. */
 export function listenToUser(socket: RunSocket, runId: string | undefined): {
-  /** The engine is running, for this chat: it hears what was said so far, and what is said from now on. */
-  start(cascade: Pick<Cascade, 'on' | 'steer' | 'unsteer'>, conversationId: string): void;
+  /**
+   * The engine is running, for this chat: it hears what was said so far, and what is said from now on.
+   * `sent`: whether a message is a turn of its own by now, which another tab may still have waiting.
+   */
+  start(cascade: Pick<Cascade, 'on' | 'steer' | 'unsteer'>, conversationId: string, sent?: (id: string) => boolean): void;
   stop(): void;
 } {
   let act: ((what: () => void) => void) | undefined;
-  let engine: { cascade: Pick<Cascade, 'steer' | 'unsteer'>; conversationId: string } | undefined;
+  let engine: { cascade: Pick<Cascade, 'steer' | 'unsteer'>; conversationId: string; sent?: (id: string) => boolean } | undefined;
   const early: Array<() => void> = [];
   let heard = 0;
   const later = (what: () => void) => { if (act) act(what); else early.push(what); };
@@ -31,23 +34,27 @@ export function listenToUser(socket: RunSocket, runId: string | undefined): {
     return runId && forRun === runId && typeof id === 'string' && id && id.length <= 100 ? id : undefined;
   };
 
+  const gone = (id: string) => socket.emit('chat:unsteered', { conversationId: engine!.conversationId, runId, id });
   const onSteer = (d: unknown) => {
     const id = idOf(d);
     const { text, as } = (d ?? {}) as { text?: unknown; as?: unknown };
     if (!id || typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT || ++heard > MAX_MESSAGES) return;
-    later(() => { engine!.cascade.steer(text, { id, ...(as === 'change' || as === 'next' ? { as } : {}) }); });
+    later(() => {
+      if (engine!.sent?.(id)) gone(id);
+      else engine!.cascade.steer(text, { id, ...(as === 'change' || as === 'next' ? { as } : {}) });
+    });
   };
   const onUnsteer = (d: unknown) => {
     const id = idOf(d);
     if (!id) return;
-    later(() => { if (engine!.cascade.unsteer(id)) socket.emit('chat:unsteered', { conversationId: engine!.conversationId, runId, id }); });
+    later(() => { if (engine!.cascade.unsteer(id)) gone(id); });
   };
   socket.on('chat:steer', onSteer);
   socket.on('chat:unsteer', onUnsteer);
 
   return {
-    start(cascade, conversationId) {
-      engine = { cascade, conversationId };
+    start(cascade, conversationId, sent) {
+      engine = { cascade, conversationId, sent };
       cascade.on('steer', (update: SteerUpdate) => socket.emit('chat:steered', { conversationId, runId, ...update }));
       act = (what) => what();
       for (const what of early.splice(0)) what();

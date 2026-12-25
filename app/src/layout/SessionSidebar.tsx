@@ -7,7 +7,7 @@ import {
   toggleSessionSidebar, setSessionSidebarCollapsed, setChangesSessionId, setShowContinue,
   type RuntimeSession,
 } from '../store/index.js';
-import { openSession } from '../utils/sessionLoad.js';
+import { leaveSession, openSession } from '../utils/sessionLoad.js';
 import { PromptDialog } from '../components/PromptDialog.js';
 import { newChatView } from '../lib/new-chat.js';
 
@@ -181,7 +181,7 @@ export function SessionSidebar({ socket }: { socket: Socket | null }) {
   // still-streaming tokens don't land in the fresh transcript) and start an
   // empty one under a new id, which the first send persists.
   const handleNewChat = () => {
-    if (currentActiveId && socket) socket.emit('leave:session', { sessionId: currentActiveId });
+    if (currentActiveId) leaveSession(socket, currentActiveId);
     dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
     const next = newChatView(view);
     if (next) dispatch(setView(next));

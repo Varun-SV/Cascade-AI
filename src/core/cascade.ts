@@ -97,7 +97,7 @@ import {
   estimateTokens, messagesTokens, needsCompaction, rollingSummary, mapReduceCompact, type Summarize,
 } from './context/compaction.js';
 import { GuidanceQueue } from './steering/guidance.js';
-import { Steering, type SteerOptions, type SteerUpdate } from './steering/steering.js';
+import { Steering, asksForNothing, type SteerOptions, type SteerUpdate } from './steering/steering.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -331,12 +331,13 @@ export class Cascade extends EventEmitter {
    * the next thing to do, and whose part of the work a change touches, unless `as` says which it is.
    * A change goes to those managers, who adjust their workers, and the administrator counts it as
    * part of the request from then on. How it goes on is told by 'steer' events and, at the end, by
-   * the result's `steered`. One whose status is `next` is not for this run: send it as the next message.
+   * the result's `steered`. One whose status is `next` is not for this run: send it as the next
+   * message. One that is `noted` asks for nothing.
    */
   steer(text: string, options: SteerOptions = {}): SteerUpdate {
     const said = text.trim();
     if (!this.steering || !said) {
-      const update: SteerUpdate = { id: options.id ?? randomUUID(), text: said, status: 'next' };
+      const update: SteerUpdate = { id: options.id ?? randomUUID(), text: said, status: !options.as && asksForNothing(said) ? 'noted' : 'next' };
       this.emit('steer', update);
       return update;
     }

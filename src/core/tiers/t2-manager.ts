@@ -665,14 +665,22 @@ export class T2Manager extends BaseTier {
    * with several, what it means for each is worked out first (steering/adjust.ts).
    */
   private async tellWorkers(): Promise<void> {
-    const changes = this.standing(this.untold.splice(0));
-    if (!changes.length) return;
-    const pieces: Piece[] = [...this.pieces.values()].map((assignment) => {
-      const result = this.again.has(assignment.subtaskId) ? undefined : this.results.get(assignment.subtaskId);
-      const started = this.t3Workers.get(assignment.subtaskId)?.getStatus() !== 'IDLE';
-      return { assignment, ...(result ? { state: 'finished', result } : { state: started ? 'working' : 'waiting' }) };
-    });
-    const { tell, add } = pieces.length > 1 && !changes.some((c) => c.means) ? await this.adjust(changes, pieces) : tellEveryone(pieces);
+    let changes = this.standing(this.untold.splice(0));
+    let means: Adjustment;
+    for (;;) {
+      if (!changes.length) return;
+      const pieces: Piece[] = [...this.pieces.values()].map((assignment) => {
+        const result = this.again.has(assignment.subtaskId) ? undefined : this.results.get(assignment.subtaskId);
+        const started = this.t3Workers.get(assignment.subtaskId)?.getStatus() !== 'IDLE';
+        return { assignment, ...(result ? { state: 'finished', result } : { state: started ? 'working' : 'waiting' }) };
+      });
+      means = pieces.length > 1 && !changes.some((c) => c.means) ? await this.adjust(changes, pieces) : tellEveryone(pieces);
+      // The user has let go of one meanwhile: what the others mean is worked out without it.
+      const left = this.standing(changes);
+      if (left.length === changes.length) break;
+      changes = left;
+    }
+    const { tell, add } = means;
     for (const [id, means] of tell) {
       const notes = changes.map((c) => ({ ...c }));
       if (means) notes.at(-1)!.means = means;
@@ -730,6 +738,9 @@ export class T2Manager extends BaseTier {
 
   /** New pieces that can start: what they build on is done, or nothing is left to wait for. */
   private startable(all = false): T2ToT3Assignment[] {
+    // One made for a change the user has let go of since is not needed any more.
+    for (const { subtaskId, changes } of this.added) if (!this.standing(changes ?? []).length) this.pieces.delete(subtaskId);
+    this.added = this.added.filter((a) => this.pieces.has(a.subtaskId));
     const ready = this.added.filter((a) => all || (a.dependsOn ?? []).every((d) => this.results.get(d)?.status === 'COMPLETED' && !this.again.has(d)));
     this.added = this.added.filter((a) => !ready.includes(a));
     return ready;
