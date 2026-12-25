@@ -544,6 +544,9 @@ export class RunMemory {
   private readsBy = new Map<string, Map<string, Snapshot>>();
   /** Whether a command or script ran in this run. See noteCommandRan. */
   private commandsRan = false;
+  /** Files as they were left by the last known write to them (accountFor), in the order of the writes and commands. */
+  private readonly accounted = new Map<string, { now: Snapshot; byTool: boolean; turn: number }>();
+  private turn = 0;
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   private elsewhere = new Map<string, { chars: number; whole: boolean }>();
@@ -882,6 +885,13 @@ export class RunMemory {
     if (!a) { a = { writers: new Set() }; this.authors.set(abs, a); }
     if (created && !a.writers.size) a.createdBy = worker;
     a.writers.add(worker);
+    this.accountFor(abs, true);
+  }
+
+  /** What a file is like now is known to be somebody's work: a file tool's, or (`byTool` false) a command's that is over. */
+  private accountFor(abs: string, byTool: boolean): void {
+    const now = snapshot(abs);
+    if (now) this.accounted.set(abs, { now, byTool, turn: this.turn++ });
   }
 
   /** The workers other than `worker` that wrote this file in this run. */
@@ -919,14 +929,20 @@ export class RunMemory {
   noteCommandRan(readsOnly = false): () => string[] {
     this.commandsRan = true;
     if (readsOnly) return () => [];
-    const began = Date.now();
+    const turn = this.turn++;
     // Some filesystems lag a few milliseconds behind the clock.
-    const span = { from: began - 10, to: Number.POSITIVE_INFINITY };
+    const span = { from: Date.now() - 10, to: Number.POSITIVE_INFINITY };
     this.commandSpans.push(span);
     return () => {
       span.to = Date.now() + 10;
-      // Without that slack: what was written right before it is not its doing.
-      return this.fromCommands((stat) => stat.mtimeMs, [{ ...span, from: began }]).map(([file]) => file);
+      // What a file tool has written, or a command that was over before, right before it: not its doing.
+      const others = (abs: string) => {
+        const had = this.accounted.get(abs);
+        return Boolean(had && (had.byTool || had.turn < turn) && sameSnapshot(had.now, snapshot(abs)));
+      };
+      const mine = this.fromCommands((stat) => stat.mtimeMs, [span]).map(([file]) => file).filter((file) => !others(path.resolve(this.root, file)));
+      for (const file of mine) this.accountFor(path.resolve(this.root, file), false);
+      return mine;
     };
   }
 

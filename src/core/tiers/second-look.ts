@@ -87,10 +87,12 @@ export function workTouched(router: CascadeRouter, tools: ToolRegistry): { sure:
   return { sure: theirs(sure), maybe: theirs(maybe) };
 }
 
+/** Python with its own options, some of which take a value: `-W error`. */
+const PYTHON = '(?:python[\\d.]*|py)(?: -[WX] [^\\s-]\\S*| -\\w+)*';
 /** Commands that run a project's tests, whatever they name. */
 const RUNS_TESTS = new RegExp(`^(?:${[
-  '(?:npm|pnpm|yarn|bun)(?: run)? test\\b', '(?:python[\\d.]*|py)(?: -\\w+)* -m (?:unittest|pytest)\\b', '(?:npx )?(?:pytest|vitest|jest|mocha|ava|playwright|phpunit|rspec)\\b',
-  '(?:go|cargo|dotnet|deno|swift|mix|flutter|zig) test\\b', '(?:python[\\d.]*|py)(?: -\\w+)* (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?: |$)', 'node(?: --[\\w-]+)*? --test\\b', '(?:mvn|gradle|\\./gradlew|make)\\b.*\\b(?:test|check|verify)\\b',
+  '(?:npm|pnpm|yarn|bun)(?: run)? test\\b', `${PYTHON} -m (?:unittest|pytest)\\b`, '(?:npx )?(?:pytest|vitest|jest|mocha|ava|playwright|phpunit|rspec)\\b',
+  '(?:go|cargo|dotnet|deno|swift|mix|flutter|zig) test\\b', `${PYTHON} (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?: |$)`, 'node(?: --[\\w-]+)*? --test\\b', '(?:mvn|gradle|\\./gradlew|make)\\b.*\\b(?:test|check|verify)\\b',
 ].join('|')})`);
 
 /** What the work is, to tell whether a command had to do with it. */
@@ -133,7 +135,7 @@ function names(text: string, files: readonly string[]): boolean {
 }
 
 /** Ways to start those programs that run nothing: to check how a file is spelt, or say which version they are. */
-const RUNS_NOTHING = /^(?:node (?:--check|-c)|(?:python[\d.]*|py)(?: -\w+)* -m (?:py_compile|compileall)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)/;
+const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_compile|compileall)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)`);
 
 /**
  * Whether a command runs the work, its tests, or the worker's own script on it. To make the folder
@@ -166,7 +168,9 @@ export function concernsTheWork(command: string, { dir, files }: TheWork): boole
 }
 
 /** Ways to put something into a file without a program of the work. */
-const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|truncate) /;
+const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|rm|truncate) /;
+
+const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && / -(?:c|e|-eval)\b/.test(run));
 
 /**
  * Whether a command changed data itself. Data that a program of the work writes when it is run is
@@ -179,16 +183,19 @@ export function editsData(command: string, changed: readonly string[]): boolean 
   if (!data.length) return false;
   return linesOf(command).some(({ line, given }) => (given ? named(given) : false) || line.split(/&&|\|\||[;|]/).some((part) => {
     const run = part.trim().replace(/\s+/g, ' ').replace(BEFORE_IT, '');
-    return named(run) && (WRITES.test(run) || (RUNS_CODE.test(run) && / -(?:c|e|-eval)\b/.test(run)));
+    return named(run) && mayWrite(run);
   }));
 }
 
-/** What is left as evidence of a command that changed a program or data itself: what it ran after that. */
-export function afterItsChange(command: string): string {
-  const lines = linesOf(command);
-  const last = lines.at(-1)!;
-  const parts = last.line.split(/&&|;/);
-  return last.given || (lines.length === 1 && parts.length === 1) ? '' : parts.at(-1)!.trim();
+/**
+ * What is left as evidence of a command that changed these files itself: all that it ran after the
+ * last part that wrote one of them. Nothing where no part can be made out that did.
+ */
+export function afterItsChange(command: string, changed: readonly string[]): string {
+  const names = changed.map((f) => f.split('/').at(-1)!);
+  const parts = linesOf(command).flatMap(({ line, given }) => line.split(/&&|;/).map((part, i, all) => ({ run: part.trim(), given: i === all.length - 1 ? given : '' }))).filter((p) => p.run);
+  const wrote = parts.map(({ run, given }) => (given || mayWrite(run.replace(/\s+/g, ' ').replace(BEFORE_IT, ''))) && names.some((name) => run.includes(name) || given.includes(name))).lastIndexOf(true);
+  return wrote < 0 ? '' : parts.slice(wrote + 1).filter((p) => !p.given).map((p) => p.run).join(' && ');
 }
 
 /**
@@ -202,25 +209,47 @@ export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 
 /** Texts can't be tried: whether they are right shows only to who has read them. */
 export const isText = (file: string): boolean => PROSE.test(file) && !NOT_THE_WORK.test(file);
 
-/** A line as it is compared: without the number that `cat -n` and the like put before it. */
-const bare = (line: string): string => line.replace(/^\s*\d+[\t |:]+/, '').replace(/\s+/g, ' ').trim();
+const plain = (line: string): string => line.replace(/\s+/g, ' ').trim();
+/** The number that `file_read`, `cat -n` and `grep -n` put before a line. */
+const NUMBER = /^\s*\d+[\t:]/;
 
 /** The lines a worker has had before it, by what its tools returned and what it wrote itself. */
 export class LinesSeen {
   private readonly lines = new Set<string>();
 
-  add(...texts: unknown[]): void {
-    for (const text of texts) if (typeof text === 'string') for (const line of text.split('\n')) this.lines.add(bare(line));
+  add(shown: string): void {
+    for (const line of shown.split('\n')) { this.lines.add(plain(line)); this.lines.add(plain(line.replace(NUMBER, ''))); }
   }
 
-  /** Whether that was nearly all of this text: a long one is shown with a piece left out. */
+  /** It replaced `before` by `after` in a file that is `now` like this: the lines it did that in are known where it knew them before. */
+  edited(before: string, after: string, now: string): void {
+    if (!after) return;
+    // A letter that is everywhere in a long file says nothing: such a file is for the review.
+    for (let at = now.indexOf(after), n = 0; at >= 0 && n < 200; at = now.indexOf(after, at + after.length), n++) {
+      const from = now.lastIndexOf('\n', at - 1) + 1;
+      const end = now.indexOf('\n', at + after.length);
+      const to = end < 0 ? now.length : end;
+      if (this.has(now.slice(from, at) + before + now.slice(at + after.length, to))) this.add(now.slice(from, to));
+    }
+  }
+
+  /** Whether it was all of this text. One line that is missing may be the price that is wrong. */
   has(text: string): boolean {
-    const all = text.split('\n').map(bare).filter(Boolean);
-    return all.filter((line) => this.lines.has(line)).length >= all.length * 0.9;
+    return text.split('\n').map(plain).every((line) => !line || this.lines.has(line));
   }
 }
 
 const TEXT_CHARS = 400_000;
+
+/** Keep what a call of a second look has put before it: what came back, what it wrote, and the lines it changed. */
+export async function noteSeen(seen: LinesSeen, tools: ToolRegistry, { name, input }: { name: string; input: Record<string, unknown> }, result: string, file: string): Promise<void> {
+  seen.add(result);
+  for (const own of [input['content'], input['command'], input['code']]) if (typeof own === 'string') seen.add(own);
+  const { old_string: before, new_string: after } = input;
+  if (name !== 'file_edit' || !isText(file) || typeof before !== 'string' || typeof after !== 'string') return;
+  const now = (await readGuardedWorkspaceFile(tools, file, TEXT_CHARS).catch(() => null))?.text;
+  if (now) seen.edited(before, after, now);
+}
 
 /**
  * The texts of the run that a second look has read: what is in them was in what its tools returned.
@@ -237,7 +266,8 @@ export async function textsRead(router: CascadeRouter, tools: ToolRegistry, seen
 }
 
 /** For a review of the rest: what a second look has settled. */
-export const settledLine = (files: readonly string[], sections: readonly string[]): string => `
+export const settledLine = (files: readonly string[], sections: readonly string[], gone: readonly string[] = []): string => `${gone.length ? `
+Written, and not there any more: ${gone.slice(0, MOST_FILES).join(', ')}. Where the person asked for one of these, it is missing.` : ''}
 The rest of the work has been tried by running it, by somebody who made none of it: ${[...files.slice(0, MOST_FILES), ...sections.map((s) => `the section "${s}"`)].join(', ')}. It is settled and not shown here. Judge only what is shown here, and take nothing of the rest for missing.`;
 
 const list = (files: readonly string[]): string => `${files.slice(0, MOST_FILES).map((f) => `\`${f}\``).join(', ')}${files.length > MOST_FILES ? ` and ${files.length - MOST_FILES} more` : ''}`;

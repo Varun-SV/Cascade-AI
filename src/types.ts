@@ -720,6 +720,8 @@ export interface T3ResultPayload {
   checked?: boolean;
   /** The files it made or changed, by its file tools or while a command of its own ran. By their path in the project. */
   wrote?: string[];
+  /** Of a second look: texts of the run that were there when it began, and gone after a command or tool of its own. */
+  removed?: string[];
   /** Of a second look: the texts of the run that it has read, by what its tools returned. By their path in the project. */
   read?: string[];
 }

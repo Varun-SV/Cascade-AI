@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, afterItsChange, asCommand, canBeTried, editsData, isProgram, plainReport, textsRead } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, afterItsChange, asCommand, canBeTried, editsData, isProgram, isText, noteSeen, plainReport, textsRead } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
@@ -649,6 +649,7 @@ export class T3Worker extends BaseTier implements Steerable {
   /** See T3Result.wrote and T3Result.read. */
   private readonly wrote = new Set<string>();
   private read: string[] = [];
+  private readonly removed: string[] = [];
   /** See nowGone. Its own scratch files are not among them. Unset for other workers, and on another machine. */
   private workThere?: string[];
   /** Of a second look: every line its tools returned to it, or that it wrote. */
@@ -1808,7 +1809,7 @@ export class T3Worker extends BaseTier implements Steerable {
         // A workspace's change note is kept whole however long the result: the
         // machine counts those files as reported and won't name them again.
         const { rest, note } = splitChangedNote(toolResult);
-        if (this.isSecondLook()) this.linesSeen.add(truncateForContext(rest), tc.input['content'], tc.input['new_string']);
+        if (this.isSecondLook()) await noteSeen(this.linesSeen, this.toolRegistry, tc, truncateForContext(rest), this.inProject(String(tc.input['path'] ?? '')));
         await this.context.addMessage({
           role: 'tool',
           content: note ? `${truncateForContext(rest)}\n\n${note}` : truncateForContext(toolResult),
@@ -2079,7 +2080,7 @@ export class T3Worker extends BaseTier implements Steerable {
     // Its writes may not all be named (a script's own filenames): see RunMemory.noteCommandRan.
     if (this.isSecondLook() && !this.workThere && !this.toolRegistry.getTool?.(tc.name)?.remote) {
       const { sure = [], maybe = [] } = board?.filesTouched?.() ?? {};
-      this.workThere = [...sure, ...maybe].filter(canBeTried);
+      this.workThere = [...sure, ...maybe].filter((file) => canBeTried(file) || isText(file));
     }
     const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input)) : undefined;
     const writes = touches?.writes ?? [];
@@ -2180,7 +2181,9 @@ export class T3Worker extends BaseTier implements Steerable {
       if (wentWell && (tc.name === 'shell' || tc.name === 'run_code') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !callReadsOnly(tc.name, tc.input)) {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
-      this.noteTried(tc, wentWell, changed, this.nowGone());
+      const gone = this.nowGone();
+      this.noteTried(tc, wentWell, changed, gone.filter(canBeTried));
+      this.removed.push(...gone.filter(isText));
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(String(tc.input['path'] ?? ''))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
@@ -3245,6 +3248,7 @@ Begin execution now.`;
       ...(this.checked ? { checked: true } : {}),
       ...(this.wrote.size && !this.localOnlyMatch ? { wrote: [...this.wrote] } : {}),
       ...(this.read.length ? { read: this.read } : {}),
+      ...(this.removed.length ? { removed: [...this.removed] } : {}),
     });
   }
 
@@ -3257,11 +3261,11 @@ Begin execution now.`;
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || editsData(command, changed);
       if (!ok ? compares || !readsOnly : changedTheWork) this.tried = [];
-      if (ok && !readsOnly) this.tried = [...this.tried, changedTheWork ? afterItsChange(command) : command].filter(Boolean).slice(-20);
+      if (ok && !readsOnly) this.tried = [...this.tried, changedTheWork ? afterItsChange(command, [...changed, ...gone]) : command].filter(Boolean).slice(-20);
     } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
   }
 
-  /** Of what was there to be tried when this second look began, the files that have gone since this was last asked. */
+  /** Of the work that was there when this second look began, the files that have gone since this was last asked. */
   private nowGone(): string[] {
     const gone = (this.workThere ?? []).filter((file) => !existsSync(path.join(this.artifactRoot(), file)));
     if (gone.length) this.workThere = this.workThere!.filter((file) => !gone.includes(file));

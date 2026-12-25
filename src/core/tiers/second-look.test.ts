@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { afterItsChange, asCommand, concernsTheWork, editsData, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
+import { LinesSeen, afterItsChange, asCommand, concernsTheWork, editsData, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
 
 const PROMPT = 'Build a small tool for our expense claims: staff submit them, a manager approves them. Save it as claims.py';
 const LOOK = '**Second look**';
@@ -47,11 +47,11 @@ describe('concernsTheWork', () => {
     `python3 ${dir}/check.py`, `PYTHONPATH=. timeout 60 python3 -B /work/${dir}/check.py --all`, `cd ${dir} && python3 check.py`, `bash ${dir}/run.sh`, `./${dir}/run.sh`,
     'python3.12 -m unittest -v test_claims', heredoc('python3 -', 'import claims\nclaims.approve(1)'), 'python3 -c "import claims; claims.approve(1)"', 'node check.mjs web/index.html',
     'npm test', 'npm run test:unit', 'python3 -m unittest', 'cd api && pytest -q', 'go test ./...', 'node --test', 'cargo test', 'python a.py', 'for seed in 0 1; do PYTHONHASHSEED=$seed python3 -m unittest || exit 1; done', 'if ! python3 a.py; then exit 1; fi', 'PYTHONDONTWRITEBYTECODE=1 python bin/test --no-colors core', 'python tests/runtests.py queries',
-    'python3 .cascade/acceptance/*/check.py', `set -eu\nchecks="/work/${dir}"\npython3 "$checks/check.py"`, `D=${dir}; python3 ${'${D}'}/check.py`, heredoc('python3 -', "open('x', 'w')", '\npython3 -m unittest'),
+    'python3.12 -W error -m unittest', 'python3 -X dev -B -m pytest -q', 'python3 .cascade/acceptance/*/check.py', `set -eu\nchecks="/work/${dir}"\npython3 "$checks/check.py"`, `D=${dir}; python3 ${'${D}'}/check.py`, heredoc('python3 -', "open('x', 'w')", '\npython3 -m unittest'),
   ])('yes: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
     'node -e "process.exit(0)"', 'python3 -c "print(1)"', 'true', 'pip install pytest', 'echo reclaimsome', 'mkdir latest', 'python b.py',
-    `mkdir -p ${dir}`, `D=${dir}; mkdir -p $D`, 'for f in *.py; do cp $f /tmp; done', 'node --check src/claims.js', 'node -c claims.js', 'python3 -m py_compile src/claims.py', 'python3 -m compileall claims.py', `bash -n ${dir}/run.sh`, 'php -l claims.php', `python3 -B --version ${dir}/check.py`, 'python setup.py install', heredoc(`cat > ${dir}/check.py`, 'import claims\nclaims.approve(1)'), heredoc(`mkdir -p ${dir} && cat > ${dir}/test_claims.py`, 'python3 -m unittest'), `chmod +x ${dir}/run.sh`,
+    `mkdir -p ${dir}`, `D=${dir}; mkdir -p $D`, 'for f in *.py; do cp $f /tmp; done', 'node --check src/claims.js', 'node -c claims.js', 'python3 -m py_compile src/claims.py', 'python3 -W error -m py_compile src/claims.py', 'python3 -m compileall claims.py', `bash -n ${dir}/run.sh`, 'php -l claims.php', `python3 -B --version ${dir}/check.py`, 'python setup.py install', heredoc(`cat > ${dir}/check.py`, 'import claims\nclaims.approve(1)'), heredoc(`mkdir -p ${dir} && cat > ${dir}/test_claims.py`, 'python3 -m unittest'), `chmod +x ${dir}/run.sh`,
     'cp src/claims.py /tmp', "sed -i 's/a/b/' src/claims.py", 'git add src/claims.py', 'rm -f a.py', `python3 -c "open('${dir}/check.py', 'w').write('x')"`,
   ])('no: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it('takes the code of a script as it is', () => {
@@ -59,11 +59,21 @@ describe('concernsTheWork', () => {
     expect(concernsTheWork(asCommand('print(1)'), work)).toBe(false);
   });
   it('of a command that changed the work, only what it ran afterwards is left', () => {
-    expect(afterItsChange(heredoc('python3 -', "open('src/claims.py', 'w')", '\npython3 -m unittest'))).toBe('python3 -m unittest');
-    expect(afterItsChange("sed -i 's/a/b/' src/claims.py && python3 -m unittest")).toBe('python3 -m unittest');
-    expect([afterItsChange('python3 edit.py claims.py'), afterItsChange(heredoc('python3 -', 'import claims'))]).toEqual(['', '']);
+    const left = (command: string) => afterItsChange(command, ['src/claims.py']);
+    const check = `python3 ${dir}/check.py`;
+    expect(left(heredoc('python3 -', "open('src/claims.py', 'w')", '\npython3 -m unittest'))).toBe('python3 -m unittest');
+    expect(left("sed -i 's/a/b/' src/claims.py && python3 -m unittest")).toBe('python3 -m unittest');
+    expect(left(`python3 -c "open('claims.py','w').write('x')"; ${check}`)).toBe(check);
+    // What it looked at in the end does not take back what it tried before that.
+    expect(left(`sed -i 's/a/b/' src/claims.py && ${check} > out.txt && cat out.txt && ls -a`)).toBe(`${check} > out.txt && cat out.txt && ls -a`);
+    // Tried first, and changed then.
+    expect(left(`${check} && python3 -c "open('claims.py','w').write('broken')"`)).toBe('');
+    expect(left('python3 -m unittest && echo broken > claims.py')).toBe('');
+    expect(left(`python3 -m unittest && rm src/claims.py`)).toBe('');
+    // Which part changed it can't be told.
+    expect([left('python3 -m unittest && python3 edit.py claims.py'), left('python3 edit.py claims.py'), left(heredoc('python3 -', 'import claims'))]).toEqual(['', '', '']);
   });
-  it('is not slowed down by thousands of open heredocs', () => { expect(concernsTheWork("<<'A'\n".repeat(50_000), work)).toBe(false); });
+  it('is not slowed down by thousands of open heredocs or options', () => { expect(concernsTheWork(`python3 ${'-W -X '.repeat(50_000)}`, work)).toBe(false); expect(concernsTheWork("<<'A'\n".repeat(50_000), work)).toBe(false); });
 });
 
 it('a page with its scripts in it is a program: to change it takes back what was tried before', () => {
@@ -81,6 +91,40 @@ describe('editsData', () => {
     expect(editsData(command, ['data/rates.csv'])).toBe(false);
   });
   it('says nothing of a program or a text', () => { expect(editsData('echo bad > a.py', ['a.py', 'b.md'])).toBe(false); });
+});
+
+describe('LinesSeen', () => {
+  const guide = ['# Guide', '', '| Method | Path |', '| --- | --- |', '| GET | `/items` |', '12: the last hour', '7 apples', 'Names have at most 40 letters, spaces included.'].join('\n');
+  const numbered = (as: (n: number, line: string) => string) => guide.split('\n').map((line, i) => as(i + 1, line)).join('\n');
+  it.each([
+    ['as it is', guide], ['file_read', numbered((n, l) => `${n}\t${l}`)], ['cat -n', numbered((n, l) => `${String(n).padStart(6)}\t${l}`)], ['grep -n', numbered((n, l) => `${n}:${l}`)],
+  ])('knows a text by its lines, tables and all: %s', (_how, shown) => {
+    const seen = new LinesSeen();
+    seen.add(shown);
+    expect(seen.has(guide)).toBe(true);
+    expect(seen.has(guide.replace('GET', 'POST').replace('7 apples', '8 apples'))).toBe(false);
+  });
+  it('does not know a text of which one line was never there, however many it knows', () => {
+    const known = Array.from({ length: 200 }, (_, i) => `Line ${i} of the usual.`).join('\n');
+    const seen = new LinesSeen();
+    seen.add(known);
+    expect(seen.has(known)).toBe(true);
+    expect(seen.has(`${known}\nThe most that is paid back is 900 euros.`)).toBe(false);
+  });
+  it('knows a line that it changed itself, where it had seen the line before that', () => {
+    const now = guide.replace('at most 40 letters', 'at most 60 letters').replace('7 apples', '9 pears\n10 plums');
+    const seen = new LinesSeen();
+    seen.add(guide);
+    seen.edited('40', '60', now); seen.edited('7 apples', '9 pears\n10 plums', now);
+    expect(seen.has(now)).toBe(true);
+    const blind = new LinesSeen(); // It replaced a piece of a line that it was never shown.
+    blind.add(guide.replace('Names have at most 40 letters, spaces included.', ''));
+    blind.edited('40', '60', now); blind.edited('7 apples', '9 pears\n10 plums', now);
+    expect(blind.has(now)).toBe(false);
+    blind.edited('b', 'a', 'a'.repeat(400_000)); // Not slow, either.
+    blind.edited('x', '', now); // Taken out: nothing of it is there to be looked for.
+    expect(blind.has(now)).toBe(false);
+  });
 });
 
 describe('worthSecondLook', () => {
@@ -216,6 +260,26 @@ describe('the second look', () => {
       const r = await start('T1', both(guide(), steps(cat, ...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
       await r.run;
       expect(r.of('review')).toHaveLength(0);
+    });
+
+    it('one that it removed is asked after, with the section that wrote it', async () => {
+      const remove = { toolCalls: [{ id: 'rm', name: 'shell', input: { command: `node -e "require('fs').unlinkSync('guide.md')"` } }] };
+      const r = await start('T1', both(guide(), steps(read('guide.md'), ...tried, remove, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(1);
+      expect(r.of('review')[0]!.text).toMatch(/\*\*Guide\*\*[^]*not there any more: guide\.md/);
+      expect(r.of('review')[0]!.text).not.toContain('**Backend**');
+    });
+
+    it('one that it read but for a line, which is shown to the review, is reviewed; one that it read and edited is not', async () => {
+      const most = { toolCalls: [{ id: 'm', name: 'shell', input: { command: 'head -n 21 guide.md' } }] };
+      const edited = { toolCalls: [{ id: 'e', name: 'file_edit', input: { path: 'guide.md', old_string: 'Step 7', new_string: 'Part 7' } }] };
+      for (const [before, reviews] of [[[most], 1], [[read('guide.md'), edited], 0], [[most, edited], 1]] as const) {
+        const r = await start('T1', both(guide(), steps(...before, ...tried, REPORT)), { prompt: PROMPT, config: withTools([...tools, 'file_edit']) });
+        await r.run;
+        expect(r.of('review')).toHaveLength(reviews);
+        if (reviews) expect(r.of('review')[0]!.text).toContain('Step 19 of it.');
+      }
     });
 
     it('one that it was handed again as somebody else had read it before is not', async () => {

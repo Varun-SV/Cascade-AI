@@ -1015,6 +1015,31 @@ describe('filesWritten leaves out local-only files (Codex on #402)', () => {
 describe('the files a run made', () => {
   const put = (name: string, content = 'x'.repeat(50)) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), content); };
 
+  it('does not take what a file tool wrote right before a command, or beside it, for the work of that command', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-span-'));
+    try {
+      const mem = new RunMemory(dir);
+      const write = (name: string, text: string) => { fs.writeFileSync(path.join(dir, name), text); mem.noteAuthor('w1', path.join(dir, name), true); };
+      for (let i = 0; i < 300; i++) {
+        write('tool.py', `x = ${i}`);
+        const over = mem.noteCommandRan();
+        write('beside.py', `y = ${i}`);
+        fs.writeFileSync(path.join(dir, 'made.csv'), `n\n${i}`);
+        expect(over()).toEqual(['made.csv']);
+      }
+      // Two commands at once: what was written while both ran may be the work of either.
+      const [one, two] = [mem.noteCommandRan(), mem.noteCommandRan()];
+      fs.writeFileSync(path.join(dir, 'either.csv'), 'n');
+      expect([two(), one()]).toEqual([['either.csv'], ['either.csv']]);
+      expect(mem.noteCommandRan()()).toEqual([]);
+      // Written by a tool, and changed by the command then.
+      write('tool.py', 'a');
+      const over = mem.noteCommandRan();
+      fs.writeFileSync(path.join(dir, 'tool.py'), 'changed');
+      expect(over()).toContain('tool.py');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('are those that were not there before, also when a script wrote them under a name nobody recorded', async () => {
     put('old.csv'); put('edited.py'); put('touched.csv');
     await new Promise((r) => setTimeout(r, 30));

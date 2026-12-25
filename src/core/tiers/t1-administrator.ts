@@ -217,6 +217,9 @@ function sectionOutputs(result: T2Result): string {
     .join('\n\n');
 }
 
+/** What is left for a review by reading after a second look (unseenBy). */
+interface Unseen { texts: string[]; gone: string[]; sections: T2Result[] }
+
 export class T1Administrator extends BaseTier implements Steerable {
   protected router: CascadeRouter;
   private toolRegistry: ToolRegistry;
@@ -519,7 +522,7 @@ export class T1Administrator extends BaseTier implements Steerable {
       // the other took out as not asked for, in turns. Only what was neither tried nor opened is
       // still for a reader, and a section that failed is done again in any case.
       const unseen = looks.length ? this.unseenBy(looks, allT2Results) : undefined;
-      if (unseen && !unseen.texts.length && !unseen.sections.length && !this.latest(lastPass).some((r) => r.status === 'FAILED')) {
+      if (unseen && !unseen.texts.length && !unseen.gone.length && !unseen.sections.length && !this.latest(lastPass).some((r) => r.status === 'FAILED')) {
         await this.router.getSteering?.()?.settled();
         if (this.changesHeard !== heard) continue;
         this.log('Tried by somebody who made none of it; no review by reading.');
@@ -700,15 +703,22 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     return looks.every((r) => producedOutput(r) && r.t3Results.some((w) => lookedThrough(w, work)));
   }
 
-  /** What a second look has not seen: texts it never read with the sections that wrote them, and sections whose answer is all they made. */
-  private unseenBy(looks: readonly T2Result[], results: readonly T2Result[]): { texts: string[]; sections: T2Result[] } {
-    const read = new Set(looks.flatMap((r) => r.t3Results.flatMap((w) => w.read ?? [])));
-    const texts = this.filesOfRun().theirs.filter((f) => isText(f) && !read.has(f));
+  /**
+   * What a second look has not seen: texts it never read with the sections that wrote them, and
+   * sections whose answer is all they made. And texts that it removed, which somebody may have asked for.
+   */
+  private unseenBy(looks: readonly T2Result[], results: readonly T2Result[]): Unseen {
+    const workers = looks.flatMap((r) => r.t3Results);
+    const read = new Set(workers.flatMap((w) => w.read ?? []));
+    const { theirs, maybe } = this.filesOfRun();
+    const texts = theirs.filter((f) => isText(f) && !read.has(f));
+    const there = new Set([...theirs, ...maybe]);
+    const gone = [...new Set(workers.flatMap((w) => w.removed ?? []))].filter((f) => !there.has(f));
     return {
-      texts,
+      texts, gone,
       sections: results.filter((r) => {
         const wrote = r.t3Results.flatMap((w) => w.wrote ?? []);
-        return producedOutput(r) && !r.sectionId.startsWith(SECOND_LOOK_SECTION_ID) && (!wrote.length || wrote.some((f) => texts.includes(f)));
+        return producedOutput(r) && !r.sectionId.startsWith(SECOND_LOOK_SECTION_ID) && (!wrote.length || wrote.some((f) => texts.includes(f) || gone.includes(f)));
       }),
     };
   }
@@ -860,7 +870,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     plan: TaskPlan,
     t2Results: T2Result[],
     /** After a fix pass: what that made, and what the last review found, for which it was made. */
-    { lastPass = t2Results, earlier, only }: { lastPass?: T2Result[]; earlier?: ReviewVerdict; /** All else is settled (unseenBy). */ only?: { texts: string[]; sections: T2Result[] } } = {},
+    { lastPass = t2Results, earlier, only }: { lastPass?: T2Result[]; earlier?: ReviewVerdict; /** All else is settled (unseenBy). */ only?: Unseen } = {},
   ): Promise<ReviewVerdict> {
     // FAILED only, deliberately not BLOCKED. A blocked section was never
     // attempted, so it has no error of its own to report — and the section that
@@ -893,7 +903,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // summary leaves things out, and the review took what it left out for missing: a team of six
     // whose summary named two was sent back as incomplete, and the fix pass made up another four.
     const made = this.filesOfRun();
-    const settled = only ? settledLine(made.theirs.filter((f) => !only.texts.includes(f)), t2Results.filter((r) => !only.sections.includes(r)).map((r) => r.sectionTitle)) : '';
+    const settled = only ? settledLine(made.theirs.filter((f) => !only.texts.includes(f)), t2Results.filter((r) => !only.sections.includes(r)).map((r) => r.sectionTitle), only.gone) : '';
     const options = {
       ...(earlier ? { earlier: earlier.gaps } : {}),
       more: `${this.acceptance ? acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) : ''}${settled}`,
