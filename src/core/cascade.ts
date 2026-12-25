@@ -344,6 +344,11 @@ export class Cascade extends EventEmitter {
     return this.steering.take(said, options);
   }
 
+  /** What was said to the run that is going on, and where each message stands. */
+  steered(): SteerUpdate[] {
+    return this.steering?.updates() ?? [];
+  }
+
   /** Take a message back before anyone has started on it. False when it is too late for that. */
   unsteer(id: string): boolean {
     return this.steering?.withdraw(id) ?? false;

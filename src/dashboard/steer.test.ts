@@ -2,6 +2,7 @@
 // the app, and kept with the chat between the request and the answer.
 import { describe, expect, it, vi } from 'vitest';
 import type { CascadeConfig, StoredMessage } from '../types.js';
+import { RunProgress } from '../core/run-progress.js';
 import { DashboardServer } from './server.js';
 
 const config = {
@@ -17,9 +18,11 @@ function desktop() {
     activeSessions: Map<string, unknown>; saidEarly: Map<string, unknown[]>; hearOut(sessionId: string): void; socket: { broadcast: (e: string, p: unknown) => void };
     steerSessions(said: Record<string, unknown>): number; unsteer(d: { sessionId: string; id: string }): void;
     persistRunEnd(...args: unknown[]): void;
+    progress: Map<string, RunProgress>; showRun(sessionId: string, socketId: string): void;
   };
   const told: Array<[string, unknown]> = [];
   server.socket.broadcast = (e, p) => { told.push([e, p]); };
+  (server.socket as unknown as { emitToSocket: (id: string, e: string, p: unknown) => void }).emitToSocket = (id, e, p) => { told.push([`${id} ${e}`, p]); };
   const run = () => ({ steer: vi.fn(() => ({ status: 'sorting' })), unsteer: vi.fn(() => true), injectGuidance: vi.fn() });
   return { server, saved, told, run };
 }
@@ -73,5 +76,24 @@ describe('something said to a run on the desktop', () => {
     const times = saved.map((m) => m.timestamp);
     expect([...times].sort()).toEqual(times);
     expect(new Set(times).size).toBe(3); // the store orders by them
+  });
+});
+
+describe('a session opened while its run is going on', () => {
+  it('is told what the run has done so far, and what was said to it', () => {
+    const { server, told, run } = desktop();
+    const progress = new RunProgress();
+    server.activeSessions.set('a', { ...run(), steered: () => [{ id: 'm1', text: 'Use Rust', status: 'working' }] });
+    server.progress.set('a', progress);
+    progress.take('tier:status', { tierId: 't1', role: 'T1', status: 'ACTIVE' });
+    progress.take('stream:token', { text: 'Chapter one.', primary: true });
+    server.showRun('a', 'window-2');
+    expect(told).toEqual([['window-2 run:progress', { sessionId: 'a', agents: [{ tierId: 't1', role: 'T1', status: 'ACTIVE' }], thinking: [], text: 'Chapter one.', steered: [{ id: 'm1', text: 'Use Rust', status: 'working' }] }]]);
+  });
+
+  it('is told nothing when none is', () => {
+    const { server, told } = desktop();
+    server.showRun('a', 'window-2');
+    expect(told).toEqual([]);
   });
 });

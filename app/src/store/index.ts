@@ -158,6 +158,8 @@ export interface AppState {
   runActive: boolean;
   /** The sessionId of the in-flight run — the target for session:halt. */
   runSessionId: string | null;
+  /** Its answer so far, whichever session is on screen: opening its own shows it. */
+  answerSoFar: string;
   /** Node ids hidden from the Cockpit graph via "Clean up session" — a
    * non-destructive view filter, not a delete (a later run can still add
    * fresh nodes with new ids). */
@@ -319,6 +321,7 @@ const initialState: AppState = {
   forceTier: 'auto',
   runActive: false,
   runSessionId: null,
+  answerSoFar: '',
   dismissedNodeIds: [],
   pendingPlan: null,
   pendingEscalations: [],
@@ -332,6 +335,14 @@ const initialState: AppState = {
   composerDrafts: loadDrafts(),
   said: [],
 };
+
+/** The answer being written, in the session on screen: saved ones do not have it yet. */
+function showAnswerSoFar(state: AppState): void {
+  if (!state.runActive || state.runSessionId !== state.sessionId) return;
+  const last = state.messages.at(-1);
+  if (last?.role === 'assistant' && last.streaming) last.content = state.answerSoFar;
+  else if (last?.role === 'user') state.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: state.answerSoFar, timestamp: Date.now(), streaming: true });
+}
 
 // ─── Slice ────────────────────────────────────────────────────────────────────
 const appSlice = createSlice({
@@ -433,7 +444,29 @@ const appSlice = createSlice({
     runStarted(state, action: PayloadAction<{ sessionId: string }>) {
       state.runActive = true;
       state.runSessionId = action.payload.sessionId;
+      state.answerSoFar = '';
       state.said = saidReducer(state.said, { type: 'began', sessionId: action.payload.sessionId });
+    },
+    answerGrew(state, action: PayloadAction<{ sessionId: string; text: string }>) {
+      if (action.payload.sessionId !== state.runSessionId) return;
+      state.answerSoFar += action.payload.text;
+      showAnswerSoFar(state);
+    },
+    // A session was opened whose run is going on, in this window or one that was reloaded: as far as it has come.
+    runShown(state, action: PayloadAction<{ sessionId: string; text: string; agents: AgentNode[]; thinking: Array<{ id: string; call: number; text: string }> }>) {
+      const { sessionId, text, agents, thinking } = action.payload;
+      if (state.runActive && state.runSessionId !== sessionId) return;
+      state.runActive = true;
+      state.runSessionId = sessionId;
+      state.answerSoFar = text;
+      showAnswerSoFar(state);
+      for (const agent of agents) if (!state.agents.some((a) => a.id === agent.id)) state.agents.push(agent);
+      for (const { id, call, text: thought } of thinking) {
+        const node = state.agents.find((a) => a.id === id);
+        if (!node || node.thinkingCalls?.[call]) continue; // this window saw it being thought
+        node.thinkingCalls = { ...node.thinkingCalls, [call]: thought };
+        node.thinking = Object.keys(node.thinkingCalls).map(Number).sort((a, b) => a - b).map((k) => node.thinkingCalls![k]!.trim()).filter(Boolean).join('\n\n');
+      }
     },
     saidChanged(state, action: PayloadAction<SaidAction>) {
       const act = action.payload;
@@ -446,6 +479,7 @@ const appSlice = createSlice({
     runEnded(state) {
       state.runActive = false;
       state.runSessionId = null;
+      state.answerSoFar = '';
     },
     appendMessage(state, action: PayloadAction<ChatMessage>) {
       state.messages.push(action.payload);
@@ -456,15 +490,7 @@ const appSlice = createSlice({
       state.messages = action.payload.messages;
       state.sessionId = action.payload.sessionId;
       state.activeSessionId = action.payload.sessionId;
-    },
-    updateLastMessage(state, action: PayloadAction<{ content: string; streaming: boolean }>) {
-      const last = state.messages[state.messages.length - 1];
-      if (last?.role === 'assistant') {
-        // Append streamed deltas (the backend emits token-by-token); an empty
-        // content with streaming:false is the completion signal (no-op append).
-        last.content += action.payload.content;
-        last.streaming = action.payload.streaming;
-      }
+      showAnswerSoFar(state);
     },
     finalizeLastMessage(state, action: PayloadAction<{ finalOutput?: string }>) {
       const last = state.messages[state.messages.length - 1];
@@ -640,11 +666,11 @@ const appSlice = createSlice({
 export const {
   setView, setConnected, setReconnecting, setBackendError, setShowSettings, setMeta, setSessionId, updateCost,
   saveComposerDraft, clearComposerDraft,
-  setAgents, upsertAgent, appendMessage, updateLastMessage, finalizeLastMessage, loadTranscript,
+  setAgents, upsertAgent, appendMessage, finalizeLastMessage, loadTranscript,
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, runEnded, saidChanged,
+  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, runShown, runEnded, saidChanged,
   openTab, closeTab, setActiveTab, setTabDirty,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,

@@ -25,6 +25,7 @@ import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
 import { withAdded } from '../core/steering/changes.js';
+import { RunProgress } from '../core/run-progress.js';
 import { authMiddleware, createToken } from './auth.js';
 import { DEFAULT_DASHBOARD_PORT } from '../constants.js';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -177,6 +178,8 @@ export class DashboardServer {
   private activeSessions = new Map<string, import('../core/cascade.js').Cascade>();
   /** Said to a run still getting ready (its checkpoint is being made), by session: handed over as it begins. */
   private readonly saidEarly = new Map<string, SaidToRun[]>();
+  /** What each run going on has done so far, for a window that opens its session meanwhile. */
+  private readonly progress = new Map<string, RunProgress>();
   /**
    * Run accounting no desktop window has confirmed yet (see PendingAccounting).
    * Kept only when the host is the desktop app, the one client that sends it
@@ -387,6 +390,9 @@ export class DashboardServer {
       const cascade = new Cascade(cfg, this.workspacePath, this.store);
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
+      const progress = new RunProgress();
+      this.progress.set(sessionId, progress);
+      for (const event of ['stream:token', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
       if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
       if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
@@ -484,6 +490,7 @@ export class DashboardServer {
       } finally {
         checkpoint.end();
         this.activeSessions.delete(sessionId);
+        this.progress.delete(sessionId);
         this.activeControllers.delete(sessionId);
         this.denyPendingApprovals(sessionId);
         this.clearSessionEscalations(sessionId);
@@ -514,6 +521,7 @@ export class DashboardServer {
     // A client (re)subscribed. Hand over every prompt its run is parked on —
     // raised during a reconnect, or before this client joined.
     this.socket.onJoinSession((sessionId, socketId) => {
+      this.showRun(sessionId, socketId);
       this.replayEscalations(sessionId, socketId);
     });
 
@@ -1021,6 +1029,12 @@ export class DashboardServer {
     const early = this.saidEarly.get(sessionId);
     if (early) this.saidEarly.set(sessionId, early.filter((s) => s.id !== id));
     if (early || this.activeSessions.get(sessionId)?.unsteer(id)) this.socket.broadcast('session:unsteered', { sessionId, id });
+  }
+
+  /** A window opened a session whose run is going on: what it has done so far, and what was said to it. */
+  private showRun(sessionId: string, socketId: string): void {
+    const progress = this.progress.get(sessionId);
+    if (progress) this.socket.emitToSocket(socketId, 'run:progress', { sessionId, ...progress.soFar(), steered: this.activeSessions.get(sessionId)?.steered() ?? [] });
   }
 
   /** The run has begun: it is told what was said while it was getting ready. */
@@ -1870,6 +1884,9 @@ export class DashboardServer {
         const cascade = new Cascade(this.config, this.workspacePath, this.store);
         this.activeSessions.set(sessionId, cascade);
         this.saidEarly.set(sessionId, []);
+        const progress = new RunProgress();
+        this.progress.set(sessionId, progress);
+        for (const event of ['stream:token', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
         if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
         if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
@@ -1963,6 +1980,7 @@ export class DashboardServer {
         } finally {
           checkpoint.end();
           this.activeSessions.delete(sessionId);
+          this.progress.delete(sessionId);
           this.denyPendingApprovals(sessionId);
           this.clearSessionEscalations(sessionId);
         }

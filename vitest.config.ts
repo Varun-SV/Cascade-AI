@@ -47,6 +47,7 @@ export default defineConfig({
       // app/src/lib imports the shared Markdown step under the name the
       // desktop and cloud bundlers give it.
       '@cascade/markdown': new URL('./src/core/markdown/index.ts', import.meta.url).pathname,
+      '@cascade/steering': new URL('./src/core/steering/standing.ts', import.meta.url).pathname,
     },
   },
 });

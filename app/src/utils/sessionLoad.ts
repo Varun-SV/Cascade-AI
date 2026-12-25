@@ -1,4 +1,5 @@
-import type { ChatMessage } from '../store/index.js';
+import type { Socket } from 'socket.io-client';
+import { loadTranscript, setActiveSessionId, store, type ChatMessage } from '../store/index.js';
 
 interface StoredMessage {
   id: string;
@@ -39,4 +40,18 @@ export async function fetchSessionTranscript(
   } catch {
     return null;
   }
+}
+
+/** Opens a saved session. Another one opened before this one has loaded is the one that stays. */
+export async function openSession(socket: Socket | null, sessionId: string): Promise<void> {
+  const { activeSessionId, sessionId: current, backendPort, authToken } = store.getState().app;
+  const left = activeSessionId ?? current;
+  if (left === sessionId) return;
+  if (left) socket?.emit('leave:session', { sessionId: left });
+  store.dispatch(setActiveSessionId(sessionId));
+  const messages = await fetchSessionTranscript(backendPort, authToken, sessionId);
+  if (store.getState().app.activeSessionId !== sessionId) return;
+  if (messages) store.dispatch(loadTranscript({ sessionId, messages }));
+  // Once its messages are there: a run going on in it is told from here on, and as far as it has come.
+  socket?.emit('join:session', { sessionId });
 }

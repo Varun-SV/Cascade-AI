@@ -17,7 +17,7 @@ import { SaidInChat, UpNextList } from './SaidList.js';
 import { composerStep } from '../lib/drafts.js';
 import { THINKING_LABELS, THINKING_LEVELS, loadThinkingLevel, saveThinkingLevel, thinkingUnavailable, type ThinkingLevel } from '../lib/thinking.js';
 import { IMAGE_TYPES, MAX_FILES, attachmentName, readImageFile, uploadAttachment, useAttachmentImage } from '../lib/attachments.js';
-import { fetchSessionTranscript } from '../utils/sessionLoad.js';
+import { openSession } from '../utils/sessionLoad.js';
 
 // Reasoning-tuned models (Anthropic thinking_delta, OpenAI reasoning_content,
 // and local GGUF models that emit it natively) all surface their "thinking"
@@ -245,17 +245,12 @@ export function ChatPanel({ socket, compact }: Props) {
   // Compact mode (Code view's docked panel): a small picker replaces the full
   // session sidebar — select a past session to load and continue it in place.
   const pickSession = async (id: string) => {
-    const current = activeSessionId ?? sessionId;
     if (!id) {
       // "New chat": fresh id now so the first send persists under it.
       dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
       return;
     }
-    if (id === current) return;
-    if (current && socket) socket.emit('leave:session', { sessionId: current });
-    if (socket) socket.emit('join:session', { sessionId: id });
-    const history = await fetchSessionTranscript(backendPort, authToken, id);
-    dispatch(loadTranscript({ sessionId: id, messages: history ?? [] }));
+    await openSession(socket, id);
   };
 
   useEffect(() => {

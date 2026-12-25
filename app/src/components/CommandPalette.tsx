@@ -8,10 +8,10 @@ import {
 import {
   useAppDispatch, useAppSelector, setShowPalette, setView, setShowSettings,
   toggleTerminal, openBottomTab, setShowWhyPanel, setChangesSessionId,
-  setActiveSessionId, loadTranscript, setSessionSidebarCollapsed, setShowContinue,
+  loadTranscript, setSessionSidebarCollapsed, setShowContinue,
   openTab, BROWSER_TAB_ID,
 } from '../store/index.js';
-import { fetchSessionTranscript } from '../utils/sessionLoad.js';
+import { openSession } from '../utils/sessionLoad.js';
 
 interface PaletteItem {
   id: string;
@@ -30,7 +30,7 @@ interface PaletteItem {
 export function CommandPalette({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
   const open = useAppSelector((s) => s.app.showPalette);
-  const { sessions, activeSessionId, sessionId, backendPort, authToken } = useAppSelector((s) => s.app);
+  const { sessions, activeSessionId, sessionId } = useAppSelector((s) => s.app);
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,14 +56,8 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
 
   const close = () => dispatch(setShowPalette(false));
 
-  const openSession = async (id: string) => {
-    if (id !== currentSessionId) {
-      if (currentSessionId && socket) socket.emit('leave:session', { sessionId: currentSessionId });
-      if (socket) socket.emit('join:session', { sessionId: id });
-      dispatch(setActiveSessionId(id));
-      const messages = await fetchSessionTranscript(backendPort, authToken, id);
-      if (messages) dispatch(loadTranscript({ sessionId: id, messages }));
-    }
+  const goToSession = async (id: string) => {
+    await openSession(socket, id);
     dispatch(setSessionSidebarCollapsed(true));
     dispatch(setView('chat'));
   };
@@ -105,11 +99,11 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
         hint: s.latestPrompt,
         keywords: 'session chat open resume switch',
         icon: MessageSquare,
-        run: () => { void openSession(s.sessionId); },
+        run: () => { void goToSession(s.sessionId); },
       }));
     return [...actions, ...sessionItems];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessions, currentSessionId, dispatch, socket, backendPort, authToken]);
+  }, [sessions, currentSessionId, dispatch, socket]);
 
   const results = useMemo(() => {
     if (!query.trim()) return items.slice(0, 12);

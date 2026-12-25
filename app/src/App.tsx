@@ -20,11 +20,11 @@ import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, updateLastMessage,
+  setConnected, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, runShown,
   setSessions, removeSession, setOnboardingDone,
   enqueueApproval, clearApprovals, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, appendCommsEvent,
-  type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
+  type AgentNode, type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
 } from './store/index.js';
 import { SettingsView } from './views/SettingsView.js';
 import { ApprovalModal } from './components/ApprovalModal.js';
@@ -361,29 +361,41 @@ export function App() {
       dispatch(updateCost(data));
     });
 
-    socket.on('tier:status', (data: {
+    type TierStatus = {
       tierId: string; role: string; label: string; status: string;
       progressPct?: number; currentAction?: string; parentId?: string; sessionId?: string; model?: string;
       nodeId?: string; dependsOn?: string[]; waveId?: number; blockedBy?: string[];
-    }) => {
-      // Tag the node with the run's session — always recorded (even for a
-      // session not currently on screen) so Cockpit can filter its graph to
-      // "this session's own nodes" when the user switches back to it.
-      dispatch(upsertAgent({
-        id: data.tierId,
-        tier: data.role as 'T1' | 'T2' | 'T3',
-        label: data.label,
-        status: data.status as never,
-        progressPct: data.progressPct,
-        currentAction: data.currentAction,
-        parentId: data.parentId,
-        sessionId: data.sessionId,
-        model: data.model,
-        nodeId: data.nodeId,
-        dependsOn: data.dependsOn,
-        waveId: data.waveId,
-        blockedBy: data.blockedBy,
+    };
+    // Tag the node with the run's session — always recorded (even for a
+    // session not currently on screen) so Cockpit can filter its graph to
+    // "this session's own nodes" when the user switches back to it.
+    const nodeOf = (data: TierStatus): AgentNode => ({
+      id: data.tierId,
+      tier: data.role as 'T1' | 'T2' | 'T3',
+      label: data.label,
+      status: data.status as never,
+      progressPct: data.progressPct,
+      currentAction: data.currentAction,
+      parentId: data.parentId,
+      sessionId: data.sessionId,
+      model: data.model,
+      nodeId: data.nodeId,
+      dependsOn: data.dependsOn,
+      waveId: data.waveId,
+      blockedBy: data.blockedBy,
+    });
+    socket.on('tier:status', (data: TierStatus) => { dispatch(upsertAgent(nodeOf(data))); });
+
+    // The session just opened has a run going on: what it has done so far, and what was said to it.
+    socket.on('run:progress', (data: { sessionId?: string; agents?: TierStatus[]; thinking?: Array<{ tierId: string; call: number; text: string }>; text?: string; steered?: Said[] }) => {
+      const { sessionId } = data ?? {};
+      if (!sessionId) return;
+      dispatch(runShown({
+        sessionId, text: data.text ?? '',
+        agents: (data.agents ?? []).map((a) => nodeOf({ ...a, sessionId })),
+        thinking: (data.thinking ?? []).map((t) => ({ id: t.tierId, call: t.call, text: t.text })),
       }));
+      for (const one of data.steered ?? []) dispatch(saidChanged({ type: 'stands', said: { ...one, sessionId } }));
     });
 
     // Each node's thinking, for its detail panel. Session-tagged like the
@@ -398,12 +410,9 @@ export function App() {
       // synthesis (T3 for Simple, T2 for Moderate, T1 for Complex), tagged
       // `primary`. Background workers stream too but would interleave into a
       // garble, so they're excluded here (watch them per-node in the Cockpit).
-      // Only apply it to the transcript if it belongs to the session actually
-      // on screen — otherwise a still-running background session's tokens
-      // were overwriting whatever session the user had since switched to.
-      if (data.primary && (!data.sessionId || data.sessionId === sessionIdRef.current)) {
-        dispatch(updateLastMessage({ content: data.text, streaming: true }));
-      }
+      // Kept with its run, and shown only while that session is on screen.
+      const sessionId = data.sessionId ?? runSessionIdRef.current;
+      if (data.primary && sessionId) dispatch(answerGrew({ sessionId, text: data.text }));
       // Every tier's tokens also accumulate on its node for the detail panel —
       // unscoped, since that just feeds the (also session-tagged) node data.
       if (data.tierId) dispatch(appendAgentStream({ id: data.tierId, text: data.text }));
