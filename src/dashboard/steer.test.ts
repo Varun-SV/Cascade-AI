@@ -14,7 +14,7 @@ function desktop() {
   const saved: StoredMessage[] = [];
   const store = { addMessage: (m: StoredMessage) => { saved.push(m); }, getSession: () => undefined, updateSession: () => {}, upsertRuntimeSession: () => {} } as never;
   const server = new DashboardServer(config, store, '/tmp') as unknown as {
-    activeSessions: Map<string, unknown>; socket: { broadcast: (e: string, p: unknown) => void };
+    activeSessions: Map<string, unknown>; saidEarly: Map<string, unknown[]>; hearOut(sessionId: string): void; socket: { broadcast: (e: string, p: unknown) => void };
     steerSessions(said: Record<string, unknown>): number; unsteer(d: { sessionId: string; id: string }): void;
     persistRunEnd(...args: unknown[]): void;
   };
@@ -48,6 +48,21 @@ describe('something said to a run on the desktop', () => {
     a.unsteer.mockReturnValue(false);
     server.unsteer({ sessionId: 'a', id: 'm1' });
     expect(told).toHaveLength(1);
+  });
+
+  it('waits for a run that is still getting ready, and can be taken back or put off meanwhile', () => {
+    const { server, told, run } = desktop();
+    const a = run();
+    server.activeSessions.set('a', a); server.saidEarly.set('a', []);
+    for (const id of ['m1', 'm2', 'm3']) expect(server.steerSessions({ message: `Say ${id}`, sessionId: 'a', id })).toBe(1);
+    server.unsteer({ sessionId: 'a', id: 'm2' });
+    server.steerSessions({ message: 'Say m3', sessionId: 'a', id: 'm3', as: 'next' });
+    expect(a.steer).not.toHaveBeenCalled();
+    expect(told).toEqual([['session:unsteered', { sessionId: 'a', id: 'm2' }]]);
+    server.hearOut('a');
+    expect(a.steer.mock.calls).toEqual([['Say m1', { id: 'm1', as: undefined }], ['Say m3', { id: 'm3', as: undefined }], ['Say m3', { id: 'm3', as: 'next' }]]);
+    server.steerSessions({ message: 'Say m4', sessionId: 'a', id: 'm4' });
+    expect(a.steer).toHaveBeenCalledTimes(4);
   });
 
   it('is kept between the request and the answer it went into; what goes next is not', () => {

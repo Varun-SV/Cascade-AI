@@ -6,8 +6,10 @@ import { DictationButton, DictationStatus, useDictation } from '../components/Di
 import { AgentGraph } from '../components/AgentGraph.js';
 import { NodeDetailPanel } from '../components/NodeDetailPanel.js';
 import { HelpButton } from '../help/HelpButton.js';
-import { useAppDispatch, useAppSelector, appendMessage, setForceTier, setSessionId, runStarted, dismissCompletedNodes } from '../store/index.js';
-import { loadThinkingLevel, thinkingField } from '../lib/thinking.js';
+import { useAppDispatch, useAppSelector, setForceTier, dismissCompletedNodes } from '../store/index.js';
+import { standing } from '@cascade/steering';
+import { useAsk } from '../lib/useAsk.js';
+import { UpNextList } from '../components/SaidList.js';
 import { DEPTHS, DEPTH_HINT, type ForceTier } from '../lib/depth.js';
 
 const TIERS: { id: string; label: string; color: string }[] = [
@@ -20,8 +22,8 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
   const [prompt, setPrompt] = useState('');
   const [focused, setFocused] = useState(false);
-  const [steerText, setSteerText] = useState('');
-  const [steerAck, setSteerAck] = useState(false);
+  const { ask, say, setCourse, takeBack, sendWaiting, running, saidHere } = useAsk(socket);
+  const asked = saidHere.filter((s) => s.status !== 'next');
   const allAgents = useAppSelector((s) => s.app.agents);
   const dismissedNodeIds = useAppSelector((s) => s.app.dismissedNodeIds);
   const messages = useAppSelector((s) => s.app.messages);
@@ -33,38 +35,18 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
   // every node from every past run in this app instance.
   const agents = allAgents.filter((a) => a.sessionId === currentSessionId && !dismissedNodeIds.includes(a.id));
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-  const runActive = agents.some((a) => a.status === 'ACTIVE');
   const hasCleanableNodes = agents.some((a) => a.status === 'COMPLETED' || a.status === 'FAILED' || a.status === 'ESCALATED' || a.status === 'BLOCKED');
-
-  const steer = () => {
-    if (!steerText.trim() || !socket) return;
-    // Server routes this into the running Cascade's guidance queue; workers
-    // apply it at their next agent-loop step ("hijack a stuck worker").
-    socket.emit('session:steer', { message: steerText.trim(), sessionId: activeSessionId ?? sessionId ?? undefined });
-    setSteerText('');
-    setSteerAck(true);
-    setTimeout(() => setSteerAck(false), 3000);
-  };
 
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(prompt, setPrompt, boxRef, currentSessionId ?? '');
 
   const submit = () => {
-    if (!prompt.trim() || !socket || dictation.pending) return;
+    if (!canSend) return;
     messageSent(dictation.takeDictated());
     const text = prompt.trim();
-    // Mirror the prompt into the shared transcript so it's visible here (inline
-    // below) AND in the Chat view, instead of vanishing after send.
-    dispatch(appendMessage({ id: crypto.randomUUID(), role: 'user', content: text, timestamp: Date.now() }));
-    dispatch(appendMessage({ id: crypto.randomUUID(), role: 'assistant', content: '', timestamp: Date.now(), streaming: true }));
-    // Own a sessionId like ChatPanel.send() does — without one the run can't be
-    // halted (session:halt needs it) and it never persists into the session list.
-    let sid = sessionId;
-    if (!sid) { sid = crypto.randomUUID(); dispatch(setSessionId(sid)); }
-    // The thinking level chosen in the chat composer applies here too (Azure ignores it).
-    socket.emit('cascade:run', { prompt: text, model: 'auto', sessionId: sid, ...(forceTier !== 'auto' ? { forceTier } : {}), ...thinkingField(loadThinkingLevel(), false) });
-    dispatch(runStarted({ sessionId: sid }));
     setPrompt('');
+    // Kept in the shared transcript, so it shows here (just above the graph) and in the Chat view.
+    if (running) say(text); else ask(text, { model: 'auto' });
   };
 
   const canSend = !!prompt.trim() && !!socket && !dictation.pending;
@@ -161,28 +143,18 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
         <NodeDetailPanel />
       </div>
 
-      {/* Live steering: visible while a run is active — inject a correction
-          into the running workers without stopping the task. */}
-      {runActive && (
-        <div style={{
-          padding: '6px 12px', borderTop: '1px solid var(--border)',
-          background: 'var(--bg-base)', display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
-        }}>
-          <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--warn)', flexShrink: 0 }}>Steer</span>
-          <input
-            value={steerText}
-            onChange={(e) => setSteerText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); steer(); } }}
-            placeholder="Correct the running workers…  (Enter to inject)"
-            style={{
-              flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-sm)', color: 'var(--text)', padding: '4px 9px',
-              fontSize: 11.5, outline: 'none',
-            }}
-          />
-          {steerAck && <span style={{ fontSize: 10.5, color: 'var(--success)', flexShrink: 0 }}>✔ queued</span>}
+      {/* Changes asked for while the run works, and what goes after it. */}
+      {asked.length > 0 && (
+        <div role="status" style={{ padding: '6px 12px', borderTop: '1px solid var(--border)', background: 'var(--bg-base)', display: 'flex', flexDirection: 'column', gap: 4, maxHeight: '20vh', overflowY: 'auto', flexShrink: 0 }}>
+          {asked.map((s) => (
+            <div key={s.id} style={{ display: 'flex', gap: 8, fontSize: 11.5 }}>
+              <span title={s.text} style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text)' }}>{s.text}</span>
+              <span style={{ flexShrink: 0, color: 'var(--text-dim)' }}>{standing(s)}</span>
+            </div>
+          ))}
         </div>
       )}
+      <UpNextList items={saidHere} onNow={(id) => setCourse(id, 'change')} onSend={sendWaiting} onRemove={takeBack} />
 
       {dictation.supported && <DictationStatus />}
       {/* Task input bar */}
@@ -216,7 +188,7 @@ export function CockpitView({ socket }: { socket: Socket | null }) {
             if (dictation.onKey(e.key)) e.preventDefault();
             else if (e.key === 'Enter') { e.preventDefault(); submit(); }
           }}
-          placeholder="Describe the task for Cascade…  (Enter · Shift+Enter for newline)"
+          placeholder={running ? 'Change something, or say what comes next' : 'Describe the task for Cascade…  (Enter · Shift+Enter for newline)'}
           rows={1}
           style={{
             flex: 1, resize: 'none', background: 'var(--bg-overlay)',

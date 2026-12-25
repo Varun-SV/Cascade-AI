@@ -23,7 +23,8 @@ import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { globalDir, statePath, STATE } from '../config/project-state.js';
 import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
-import { DashboardSocket } from './websocket.js';
+import { DashboardSocket, type SaidToRun } from './websocket.js';
+import { withAdded } from '../core/steering/changes.js';
 import { authMiddleware, createToken } from './auth.js';
 import { DEFAULT_DASHBOARD_PORT } from '../constants.js';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -174,6 +175,8 @@ export class DashboardServer {
   private globalStore: MemoryStore | null = null;
   private broadcastTimer: NodeJS.Timeout | null = null;
   private activeSessions = new Map<string, import('../core/cascade.js').Cascade>();
+  /** Said to a run still getting ready (its checkpoint is being made), by session: handed over as it begins. */
+  private readonly saidEarly = new Map<string, SaidToRun[]>();
   /**
    * Run accounting no desktop window has confirmed yet (see PendingAccounting).
    * Kept only when the host is the desktop app, the one client that sends it
@@ -383,6 +386,7 @@ export class DashboardServer {
       if (thinking) cfg = { ...cfg, thinking };
       const cascade = new Cascade(cfg, this.workspacePath, this.store);
       this.activeSessions.set(sessionId, cascade);
+      this.saidEarly.set(sessionId, []);
       if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
       if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
@@ -403,6 +407,9 @@ export class DashboardServer {
       });
       cascade.on('peer:message', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'peer:message', peerEventForSession(sessionId, e));
+      });
+      cascade.on('steer', (e: unknown) => {
+        this.emitToSessionClients(socketId, sessionId, 'session:steered', { sessionId, ...(e as object) });
       });
       // Boardroom gate: with planApproval configured, the run pauses inside
       // requestPlanApproval until a client answers over `plan:decision`.
@@ -435,7 +442,7 @@ export class DashboardServer {
 
       const checkpoint = await this.beginCheckpoint(cfg, this.workspacePath, prompt);
       try {
-        const result = await cascade.run({
+        const running = cascade.run({
           prompt: runPrompt,
           shownPrompt: prompt,
           sessionId,
@@ -444,14 +451,16 @@ export class DashboardServer {
           signal: abortController.signal,
           approvalCallback: this.makeApprovalCallback(sessionId),
         });
+        this.hearOut(sessionId);
+        const result = await running;
         this.persistRunEnd(sessionId, title, prompt, result.output, 'COMPLETED', result);
         this.captureWhy(sessionId, cascade, result);
-        this.emitToSessionClients(socketId, sessionId, 'session:complete', { sessionId, result });
+        this.emitToSessionClients(socketId, sessionId, 'session:complete', { sessionId, result, ...(abortController.signal.aborted ? { stopped: true } : {}) });
         // A stopped run returns what it had written so far: it is still a
         // stop, as a hosted run is, with its partial reply kept.
         const outcome = abortController.signal.aborted ? 'stopped' : 'answered';
         void this.emitRunAccounting((e, p) => this.emitToSessionClients(socketId, sessionId, e, p), sessionId, cascade,
-          { prompt, output: result.output ?? '', outcome, durationMs: result.durationMs, copyTurn: true });
+          { prompt: withAdded(prompt, result.steered), output: result.output ?? '', outcome, durationMs: result.durationMs, copyTurn: true });
         this.socket.broadcast('cost:update', {
           sessionId,
           totalTokens: result.usage.totalTokens,
@@ -532,12 +541,11 @@ export class DashboardServer {
       pending.resolve({ approved: !!approved, always: !!always });
     });
 
-    this.socket.onSessionSteer((message, sessionId, nodeId) => {
-      const steered = this.steerSessions(message, sessionId, nodeId);
-      if (steered > 0) {
-        this.socket.broadcast('session:message-injected', { sessionId, nodeId, message, steered, requestedAt: new Date().toISOString() });
-      }
-    });
+    this.socket.onSessionSteer((said) => {
+      // How it stands comes back as `session:steered`. A hint to one worker has no such thing.
+      const steered = this.steerSessions(said);
+      if (steered && said.nodeId) this.socket.broadcast('session:message-injected', { ...said, steered, requestedAt: new Date().toISOString() });
+    }, (said) => this.unsteer(said));
   }
 
   /** Wire the host's browser view in (desktop only). */
@@ -818,9 +826,11 @@ export class DashboardServer {
     const endedTaskId = result?.taskId ?? this.sessionTaskIds.get(sessionId)?.at(-1);
     this.runEndedHook?.({ sessionId, ...(endedTaskId ? { taskId: endedTaskId } : {}) });
     try {
-      if (reply && reply.trim()) {
-        this.store.addMessage({ id: randomUUID(), sessionId, role: 'assistant', content: reply, timestamp: new Date().toISOString() });
-      }
+      // What the user asked for meanwhile stands between the request and the answer it went into.
+      const added = (result?.steered ?? []).filter((s) => s.status !== 'next').map((s) => ({ role: 'user' as const, content: s.text }));
+      const said = [...added, ...(reply?.trim() ? [{ role: 'assistant' as const, content: reply }] : [])];
+      const at = Date.now();
+      said.forEach((m, i) => this.store.addMessage({ id: randomUUID(), sessionId, ...m, timestamp: new Date(at - said.length + 1 + i).toISOString() }));
       // Fold the run's usage into the session metadata — the cost analytics
       // view aggregates from here, and desktop runs previously never wrote it
       // (only the CLI did), so app-run sessions showed $0 forever.
@@ -989,16 +999,35 @@ export class DashboardServer {
   }
 
   /**
-   * Route steering text into running Cascade instances. Targets the given
-   * session, or every active session when none is specified (the desktop
-   * usually has exactly one run in flight). Returns how many were reached.
+   * Something the user says to the run of that session, or to every run going
+   * when none is named. Its managers take it in and the administrator is told,
+   * unless it is meant for one worker alone. Returns how many runs heard it.
    */
-  private steerSessions(message: string, sessionId?: string, nodeId?: string): number {
+  private steerSessions(said: SaidToRun): number {
+    const { message, sessionId, nodeId, id, as } = said;
+    const early = sessionId ? this.saidEarly.get(sessionId) : undefined;
+    if (early) return early.push(said) && 1;
     const targets = sessionId
       ? [this.activeSessions.get(sessionId)].filter((c): c is NonNullable<typeof c> => !!c)
       : [...this.activeSessions.values()];
-    for (const cascade of targets) cascade.injectGuidance(message, nodeId);
+    for (const cascade of targets) {
+      if (nodeId) cascade.injectGuidance(message, nodeId);
+      else cascade.steer(message, { id, as });
+    }
     return targets.length;
+  }
+
+  private unsteer({ sessionId, id }: { sessionId: string; id: string }): void {
+    const early = this.saidEarly.get(sessionId);
+    if (early) this.saidEarly.set(sessionId, early.filter((s) => s.id !== id));
+    if (early || this.activeSessions.get(sessionId)?.unsteer(id)) this.socket.broadcast('session:unsteered', { sessionId, id });
+  }
+
+  /** The run has begun: it is told what was said while it was getting ready. */
+  private hearOut(sessionId: string): void {
+    const early = this.saidEarly.get(sessionId) ?? [];
+    this.saidEarly.delete(sessionId);
+    for (const said of early) this.steerSessions(said);
   }
 
   private recordSessionTask(sessionId: string, taskId: string): void {
@@ -1463,10 +1492,8 @@ export class DashboardServer {
         res.status(400).json({ error: 'message is required and must be a string' });
         return;
       }
-      // Deliver the guidance to the live run: the target session's Cascade
-      // (or every active one when no sessionId is given) queues it for its T3
-      // workers' next agent-loop iteration.
-      const steered = this.steerSessions(message, sessionId, nodeId);
+      // A change to the run of that session (or of every one going, when none is given).
+      const steered = this.steerSessions({ message, sessionId, nodeId, as: 'change' });
       const payload = { sessionId, nodeId, message, steered, requestedAt: new Date().toISOString() };
       this.socket.broadcast('session:message-injected', payload);
       if (sessionId) this.socket.broadcastToRoom(`session:${sessionId}`, 'session:message-injected', payload);
@@ -1842,8 +1869,9 @@ export class DashboardServer {
       void (async () => {
         const cascade = new Cascade(this.config, this.workspacePath, this.store);
         this.activeSessions.set(sessionId, cascade);
+        this.saidEarly.set(sessionId, []);
         if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
-      if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
+        if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
         cascade.on('stream:token', (e: { text: string; tierId: string; primary?: boolean }) => {
           this.socket.broadcastToRoom(`session:${sessionId}`, 'stream:token', { sessionId, tierId: e.tierId, text: e.text, primary: e.primary });
@@ -1859,6 +1887,9 @@ export class DashboardServer {
         });
         cascade.on('peer:message', (e: unknown) => {
           this.socket.emitPeerMessage(peerEventForSession(sessionId, e));
+        });
+        cascade.on('steer', (e: unknown) => {
+          this.socket.broadcastToRoom(`session:${sessionId}`, 'session:steered', { sessionId, ...(e as object) });
         });
         cascade.on('plan:approval-required', (e: unknown) => {
           this.socket.broadcastToRoom(`session:${sessionId}`, 'plan:approval-required', { sessionId, ...(e as object) });
@@ -1895,7 +1926,7 @@ export class DashboardServer {
 
         const checkpoint = await this.beginCheckpoint(this.config, this.workspacePath, prompt);
         try {
-          const result = await cascade.run({
+          const running = cascade.run({
             prompt: runPrompt,
             shownPrompt: prompt,
             sessionId,
@@ -1904,6 +1935,8 @@ export class DashboardServer {
             identityId: body.identityId,
             approvalCallback: this.makeApprovalCallback(sessionId),
           });
+          this.hearOut(sessionId);
+          const result = await running;
           this.persistRunEnd(sessionId, title, prompt, result.output, 'COMPLETED', result);
           this.captureWhy(sessionId, cascade, result);
           this.socket.broadcast('cost:update', {

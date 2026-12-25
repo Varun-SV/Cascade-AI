@@ -1,5 +1,6 @@
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
+import { saidReducer, type SaidAction, type SaidState } from '../lib/said.js';
 import { useDispatch, useSelector } from 'react-redux';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -188,6 +189,8 @@ export interface AppState {
   showContinue: boolean;
   /** Messages waiting to be sent, by session: kept until sent, across restarts (lib/drafts.ts). */
   composerDrafts: Record<string, ComposerDraft>;
+  /** What the user said while runs were going, and where each stands (lib/said.ts). */
+  said: SaidState;
 }
 
 /** A live T3↔T3 / T2↔T2 message, drawn as a transient edge in the graph. */
@@ -327,6 +330,7 @@ const initialState: AppState = {
   changesSessionId: null,
   showContinue: false,
   composerDrafts: loadDrafts(),
+  said: [],
 };
 
 // ─── Slice ────────────────────────────────────────────────────────────────────
@@ -429,6 +433,15 @@ const appSlice = createSlice({
     runStarted(state, action: PayloadAction<{ sessionId: string }>) {
       state.runActive = true;
       state.runSessionId = action.payload.sessionId;
+      state.said = saidReducer(state.said, { type: 'began', sessionId: action.payload.sessionId });
+    },
+    saidChanged(state, action: PayloadAction<SaidAction>) {
+      const act = action.payload;
+      state.said = saidReducer(state.said, act);
+      // What went into the answer stands between the request and that answer, as the saved session has it.
+      if (act.type !== 'over' || act.sessionId !== state.sessionId || state.messages.at(-1)?.role !== 'assistant') return;
+      const added = (act.steered ?? []).filter((s) => s.status !== 'next');
+      state.messages.splice(-1, 0, ...added.map((s) => ({ id: s.id, role: 'user' as const, content: s.text, timestamp: Date.now() })));
     },
     runEnded(state) {
       state.runActive = false;
@@ -504,6 +517,7 @@ const appSlice = createSlice({
       state.sessions = state.sessions.filter((s) => s.sessionId !== action.payload);
       if (state.activeSessionId === action.payload) state.activeSessionId = null;
       delete state.composerDrafts[action.payload];
+      state.said = state.said.filter((s) => s.sessionId !== action.payload);
     },
     toggleSessionSidebar(state) {
       state.sessionSidebarCollapsed = !state.sessionSidebarCollapsed;
@@ -630,7 +644,7 @@ export const {
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, runEnded,
+  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, runEnded, saidChanged,
   openTab, closeTab, setActiveTab, setTabDirty,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,

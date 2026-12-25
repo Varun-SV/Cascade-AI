@@ -2420,7 +2420,7 @@ ${prompt}`
    */
   async run(options: CascadeRunOptions): Promise<CascadeRunResult> {
     // From here until the answer is written, the user can say something to the run (steer).
-    const steering = new Steering(options.routingPrompt ?? options.prompt, (prompt, strong) => this.sortMessage(prompt, strong, options.signal), (update) => this.emit('steer', update));
+    const steering = new Steering(options.shownPrompt ?? options.routingPrompt ?? options.prompt, (prompt, strong) => this.sortMessage(prompt, strong, options.signal), (update) => this.emit('steer', update));
     this.steering = steering;
     this.router.setSteering(steering);
     try {
