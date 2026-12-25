@@ -966,6 +966,23 @@ describe.skipIf(!bwrapWorks)('in bubblewrap: what shell, run_code and git can re
     await expect(registry().execute('git', { operation: 'diff', args: ['--no-index', '/dev/null', '.env'] }, exec)).rejects.toThrow(/cannot compare \.env: it is protected/);
   });
 
+  // They are written by the file tools, and were not there for the command that was to run them.
+  it('lets a command run the checks a worker wrote for its run, and write beside them, and still hides the rest of the folder', async () => {
+    const dir = path.join(ws, '.cascade', 'acceptance', 'run1');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'check.sh'), 'echo checked > result.txt; echo it ran');
+    const script = 'cd .cascade/acceptance/run1 && sh check.sh; ls -a ../..; cat ../../config.json 2>&1; true';
+    const r = await new ProcessJail(policy()).prepare('/bin/sh', ['-c', script], { cwd: ws, offline: false });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const { execFileSync } = await import('node:child_process');
+    const out = execFileSync(r.launch.file, r.launch.args, { env: r.launch.env, encoding: 'utf8', cwd: ws });
+    expect(out).toContain('it ran');
+    expect(await fs.readFile(path.join(dir, 'result.txt'), 'utf8')).toBe('checked\n');
+    expect(out).not.toContain(SECRET);
+    expect(out).not.toContain('audit_log');
+  });
+
   it('hides Cascade\'s global folder whole', async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-home-'));
     await fs.writeFile(path.join(home, 'credentials.json'), SECRET);

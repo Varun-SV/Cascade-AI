@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - If it can't be finished, the answer says so, and names the files it had changed.
   - A Thorough run no longer writes tests before the work when it has one: those cost more and found less.
 - **The desktop app shows the whole answer when a run is over.** It kept only what had been written out live, and lost what came under it at the end, such as the note that a run's budget was used up.
+- **Checks can be run on Linux with bubblewrap.** Commands run in a sandbox there that hides Cascade's own folder from them, and the acceptance tests of a Thorough run and the checks of a second look are kept in that folder. No command could find them. They can be seen and run now; the rest of the folder stays hidden.
 - **Workers are no longer cut off in the middle.** After 15 steps a worker had to stop, handed in a blank answer and was sent back for it. It has 30 now, and the last one is for writing its answer.
 - **The final check of a Thorough run reads the files themselves.** It was only given what the workers said they did, and sent finished work back because "the submission does not include the files". The work was then planned and done a second time. And it is left out where the second look has already tried the work: it only read, and had work done again that was right.
 - **An answer that was corrected is still the whole answer.** When a worker's own check found something, the answer could be about that correction alone, and not say what had been made.

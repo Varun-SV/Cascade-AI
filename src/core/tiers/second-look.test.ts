@@ -54,6 +54,17 @@ describe('concernsTheWork', () => {
     `mkdir -p ${dir}`, `D=${dir}; mkdir -p $D`, 'for f in *.py; do cp $f /tmp; done', 'node --check src/claims.js', 'node -c claims.js', 'python3 -m py_compile src/claims.py', 'python3 -W error -m py_compile src/claims.py', 'python3 -m compileall claims.py', `bash -n ${dir}/run.sh`, 'php -l claims.php', `python3 -B --version ${dir}/check.py`, 'python setup.py install', heredoc(`cat > ${dir}/check.py`, 'import claims\nclaims.approve(1)'), heredoc(`mkdir -p ${dir} && cat > ${dir}/test_claims.py`, 'python3 -m unittest'), `chmod +x ${dir}/run.sh`,
     'cp src/claims.py /tmp', "sed -i 's/a/b/' src/claims.py", 'git add src/claims.py', 'rm -f a.py', `python3 -c "open('${dir}/check.py', 'w').write('x')"`,
   ])('no: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+  it.each([
+    `python3 -c "print(open('src/claims.py').read())"`, `node -e "console.log(require('fs').readFileSync('src/claims.js', 'utf8'))"`, `node -p "require('fs').readFileSync('src/claims.js', 'utf8')"`,
+    heredoc('python3 -', "import ast\nprint(ast.dump(ast.parse(open('src/claims.py').read())))"), asCommand("from pathlib import Path\nprint(Path('src/claims.py').read_text())"),
+    `python3 -c "print(open('a.py').read())"; exit 0`, 'bash -c "cat src/claims.py"', 'python3 -m json.tool src/claims.py', 'npx eslint src/claims.js', 'npx --yes prettier --check src/claims.js', 'python3 -m pyflakes src/claims.py', 'npx tsc --noEmit src/claims.js',
+  ])('to look at it is not to run it: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+  it.each([
+    `node -e "const c = require('./src/claims.js'); console.log(c.approve(1))"`, `node -e "import('./src/claims.js').then((c) => c.approve(1))"`, `python3 -c "import sys; sys.path.insert(0, 'src'); from claims import approve; print(approve(1))"`,
+    heredoc('python3 -', "import subprocess\nprint(subprocess.run(['python3', 'src/claims.py', 'list']))"), asCommand("page.goto('file:///work/web/index.html')"),
+    'bash -c "cd src && python3 claims.py list"', `bash -s <<'PY'\nset -e\npython3 src/claims.py list\nPY`, `ruby -e "require_relative 'src/claims'; p approve(1)"`, `php -r "echo 1;" && php claims.php`,
+    heredoc('python3 -', "text = open('web/index.html').read()\nassert 'Open on Saturday' in text"), `python3 -c "import csv; rows = list(csv.reader(open('a.py'))); print(len(rows) == 12)"`,
+  ])('to load it, start it, or hold it against something is: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it('takes the code of a script as it is', () => {
     expect(concernsTheWork(asCommand('import claims\nassert claims.approve'), work)).toBe(true);
     expect(concernsTheWork(asCommand('print(1)'), work)).toBe(false);
@@ -73,6 +84,11 @@ describe('concernsTheWork', () => {
     // Which part changed it can't be told.
     expect([left('python3 -m unittest && python3 edit.py claims.py'), left('python3 edit.py claims.py'), left(heredoc('python3 -', 'import claims'))]).toEqual(['', '', '']);
   });
+  it('is not slowed down by long and odd code', () => {
+    for (const code of ['\n'.repeat(200_000), '; '.repeat(100_000), 'import '.repeat(50_000), "require('".repeat(50_000), '"'.repeat(200_001), 'bash -c '.repeat(5_000)]) {
+      for (const as of [asCommand(`${code} claims.py`), `python3 -c "${code} claims.py"`, `${code} claims.py`]) concernsTheWork(as, work);
+    }
+  }, 5_000);
   it('is not slowed down by thousands of open heredocs or options', () => { expect(concernsTheWork(`python3 ${'-W -X '.repeat(50_000)}`, work)).toBe(false); expect(concernsTheWork("<<'A'\n".repeat(50_000), work)).toBe(false); });
 });
 
@@ -260,6 +276,19 @@ describe('the second look', () => {
       const r = await start('T1', both(guide(), steps(cat, ...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
       await r.run;
       expect(r.of('review')).toHaveLength(0);
+    });
+
+    it('an answer beside a program in one section is reviewed, and the program is not', async () => {
+      const api = steps(write('claims.py', code('def approve(): pass')), 'Built the tool.');
+      const second = steps(...tried, REPORT);
+      const r = await start('T1', {
+        plan: () => plan([section('api', 'Backend', [piece('api-work'), piece('compare', { producesFiles: false })])]),
+        work: (a) => (a.all.includes(LOOK) ? second(a) : a.all.includes('Do compare') ? 'Three other tools for this, compared: …' : api(a)),
+      }, { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(1);
+      expect(r.of('review')[0]!.text).toContain('Three other tools for this, compared');
+      expect(r.of('review')[0]!.text).not.toContain('Built the tool.');
     });
 
     it('one that it removed is asked after, with the section that wrote it', async () => {

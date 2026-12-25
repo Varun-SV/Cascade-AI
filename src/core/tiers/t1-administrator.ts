@@ -716,9 +716,11 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     const gone = [...new Set(workers.flatMap((w) => w.removed ?? []))].filter((f) => !there.has(f));
     return {
       texts, gone,
-      sections: results.filter((r) => {
-        const wrote = r.t3Results.flatMap((w) => w.wrote ?? []);
-        return producedOutput(r) && !r.sectionId.startsWith(SECOND_LOOK_SECTION_ID) && (!wrote.length || wrote.some((f) => texts.includes(f) || gone.includes(f)));
+      // Of a section only the workers that this is so of: its programs have been tried.
+      sections: results.flatMap((r) => {
+        if (!producedOutput(r) || r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) return [];
+        const left = r.t3Results.filter((w) => !w.wrote?.length || w.wrote.some((f) => texts.includes(f) || gone.includes(f)));
+        return left.length === r.t3Results.length ? [r] : left.length ? [{ ...r, t3Results: left, sectionSummary: '' }] : [];
       }),
     };
   }
@@ -903,7 +905,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // summary leaves things out, and the review took what it left out for missing: a team of six
     // whose summary named two was sent back as incomplete, and the fix pass made up another four.
     const made = this.filesOfRun();
-    const settled = only ? settledLine(made.theirs.filter((f) => !only.texts.includes(f)), t2Results.filter((r) => !only.sections.includes(r)).map((r) => r.sectionTitle), only.gone) : '';
+    const settled = only ? settledLine(made.theirs.filter((f) => !only.texts.includes(f)), t2Results.filter((r) => !only.sections.some((s) => s.sectionId === r.sectionId)).map((r) => r.sectionTitle), only.gone) : '';
     const options = {
       ...(earlier ? { earlier: earlier.gaps } : {}),
       more: `${this.acceptance ? acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) : ''}${settled}`,

@@ -124,6 +124,47 @@ function linesOf(command: string): Array<{ line: string; given: string }> {
   return out;
 }
 
+/** The commands that a line holds: split where one ends, and not inside of quotes, where it is the code of a script. */
+function partsOf(line: string, ends = /^(?:&&|\|\||[;|])/): string[] {
+  const parts: string[] = [];
+  let from = 0;
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === '\\' && quote !== "'") i++;
+    else if (quote) { if (c === quote) quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+    else {
+      const end = ends.exec(line.slice(i, i + 2))?.[0];
+      if (end) { parts.push(line.slice(from, i)); from = i + end.length; i = from - 1; }
+    }
+  }
+  // A quote that is never closed is an apostrophe, or so.
+  return quote ? line.split(new RegExp(ends.source.slice(1), 'g')) : [...parts, line.slice(from)];
+}
+
+const INLINE = /\s-(?:c|e|p|-eval|-print)\s+/;
+/** The code of a script that is typed into the command itself: `python3 -c "…"`. */
+function codeIn(run: string): string | undefined {
+  const at = RUNS_CODE.test(run) ? INLINE.exec(run) : null;
+  if (!at) return undefined;
+  const code = run.slice(at.index + at[0].length);
+  const quote = code[0];
+  if (quote !== '"' && quote !== "'") return code;
+  let i = 1;
+  while (i < code.length && code[i] !== quote) i += code[i] === '\\' && quote === '"' ? 2 : 1;
+  return code.slice(1, i);
+}
+
+const LOADS = /(?:^|[\n;])[ \t]*(?:import|from)[ \t]+([^\n;()]*)|\b(?:require(?:_relative|_once)?|include(?:_once)?|import|import_module|__import__)[ \t]*\(?[ \t]*["'`]([^"'`]*)/g;
+const STARTS = /\b(?:run|call|check_call|check_output|Popen|system|spawn(?:Sync)?|exec(?:File)?(?:Sync)?|fork|goto|run_path|run_module)\s*\(/;
+const HOLDS_AGAINST = /\bassert|\braise\b|\bthrow\b|\bexit\s*\(|[=!]=/;
+/** Whether the code of a script does something with the work: loads it, starts it, or holds what is in it against something. To print it is to read it. */
+function triesTheWork(code: string, files: readonly string[]): boolean {
+  if (!names(code, files)) return false;
+  return STARTS.test(code) || HOLDS_AGAINST.test(code) || names([...code.matchAll(LOADS)].map((m) => m[1] ?? m[2] ?? '').join(' '), files);
+}
+
 /** Whether a text names a file of the work, or as a module is imported: `claims.py` in `import claims`. */
 function names(text: string, files: readonly string[]): boolean {
   const words = new Set(text.split(/[^\w.-]+/).flatMap((w) => [w, w.replace(/^\.+/, ''), ...w.split('.')]));
@@ -135,13 +176,13 @@ function names(text: string, files: readonly string[]): boolean {
 }
 
 /** Ways to start those programs that run nothing: to check how a file is spelt, or say which version they are. */
-const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_compile|compileall)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)`);
+const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_compile|compileall|ast|tokenize|pydoc|json\\.tool|pyflakes|flake8|pylint|mypy|ruff|black|isort)|npx (?:-\\S+ )*(?:eslint|prettier|tsc|stylelint|biome)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)`);
 
 /**
  * Whether a command runs the work, its tests, or the worker's own script on it. To make the folder
  * for that script, write it or copy a file is none of these, though the same names stand in it.
  */
-export function concernsTheWork(command: string, { dir, files }: TheWork): boolean {
+export function concernsTheWork(command: string, { dir, files }: TheWork, deep = 0): boolean {
   let inDir = false;
   // The run's folder, also when it is written with a star.
   const isOurs = (text: string) => text.includes(dir) || text.includes(`${dir.slice(0, dir.lastIndexOf('/'))}/*`);
@@ -149,10 +190,10 @@ export function concernsTheWork(command: string, { dir, files }: TheWork): boole
   const kept = new Map<string, string>();
   const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
   for (const { line, given } of linesOf(command.replace(/\\/g, '/'))) {
-    for (const part of line.split(/&&|\|\||[;|]/)) {
+    for (const part of partsOf(line)) {
       const own = /^\s*(?:export )?(\w+)=["']?([^\s"']*)["']?\s*$/.exec(part);
       if (own) { kept.set(own[1]!, own[2]!); continue; }
-      const run = spelt(part.trim().replace(/\s+/g, ' ')).replace(BEFORE_IT, '');
+      const run = spelt(part.trim().replace(/[ \t]+/g, ' ')).replace(BEFORE_IT, '');
       if (run.startsWith('cd ')) { inDir = isOurs(run); continue; }
       if (RUNS_NOTHING.test(run)) continue;
       if (RUNS_TESTS.test(run)) return true;
@@ -161,7 +202,11 @@ export function concernsTheWork(command: string, { dir, files }: TheWork): boole
       if (!RUNS_CODE.test(run)) continue;
       // As a script to run, not in the code of one, where it may be what is written.
       if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
-      if (names(rest.join(' '), files) || names(given, files)) return true;
+      const code = codeIn(run);
+      if (code === undefined && names(rest.join(' '), files)) return true;
+      // What a shell is given are commands again.
+      const tries = (text: string) => (/^(?:bash|sh|zsh) /.test(run) ? deep < 2 && concernsTheWork(text, { dir, files }, deep + 1) : triesTheWork(text, files));
+      if ((code && tries(code)) || (given && tries(given))) return true;
     }
   }
   return false;
@@ -181,7 +226,7 @@ export function editsData(command: string, changed: readonly string[]): boolean 
   const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map((f) => f.split('/').at(-1)!);
   const named = (text: string) => data.some((name) => text.includes(name));
   if (!data.length) return false;
-  return linesOf(command).some(({ line, given }) => (given ? named(given) : false) || line.split(/&&|\|\||[;|]/).some((part) => {
+  return linesOf(command).some(({ line, given }) => (given ? named(given) : false) || partsOf(line).some((part) => {
     const run = part.trim().replace(/\s+/g, ' ').replace(BEFORE_IT, '');
     return named(run) && mayWrite(run);
   }));
@@ -193,7 +238,7 @@ export function editsData(command: string, changed: readonly string[]): boolean 
  */
 export function afterItsChange(command: string, changed: readonly string[]): string {
   const names = changed.map((f) => f.split('/').at(-1)!);
-  const parts = linesOf(command).flatMap(({ line, given }) => line.split(/&&|;/).map((part, i, all) => ({ run: part.trim(), given: i === all.length - 1 ? given : '' }))).filter((p) => p.run);
+  const parts = linesOf(command).flatMap(({ line, given }) => partsOf(line, /^(?:&&|;)/).map((part, i, all) => ({ run: part.trim(), given: i === all.length - 1 ? given : '' }))).filter((p) => p.run);
   const wrote = parts.map(({ run, given }) => (given || mayWrite(run.replace(/\s+/g, ' ').replace(BEFORE_IT, ''))) && names.some((name) => run.includes(name) || given.includes(name))).lastIndexOf(true);
   return wrote < 0 ? '' : parts.slice(wrote + 1).filter((p) => !p.given).map((p) => p.run).join(' && ');
 }
