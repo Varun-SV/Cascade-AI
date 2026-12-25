@@ -19,7 +19,7 @@ const KINDS = {
   recover: 'These pieces of work', tests: 'Before anyone builds this, write the acceptance tests', split: 'Decompose this section', summary: 'Summarize these T3', facts: 'Extract durable project facts',
 } as const;
 type Kind = keyof typeof KINDS | 'work';
-export interface Ask { kind: Kind; text: string; all: string; model: string; nth: number; maxTokens?: number }
+export interface Ask { kind: Kind; text: string; all: string; model: string; nth: number; maxTokens?: number; tools?: string[] }
 export type Say = string | { content?: string; toolCalls: ToolCall[] };
 export type Script = Partial<Record<Kind, (ask: Ask) => Say | Promise<Say>>>;
 
@@ -62,11 +62,11 @@ export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more:
   const asked: Ask[] = [];
   const waiting: Array<{ fits: (a: Ask) => boolean; seen: (a: Ask) => void }> = [];
   router['getProvider'] = (m: ModelInfo) => ({
-    generate: async (options: { messages: Array<{ role: string; content: unknown }>; maxTokens?: number }) => {
+    generate: async (options: { messages: Array<{ role: string; content: unknown }>; maxTokens?: number; tools?: Array<{ name: string }> }) => {
       const texts = options.messages.map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content)));
       const text = texts.at(-1)!;
       const kind = (Object.keys(KINDS) as Array<keyof typeof KINDS>).find((k) => text.startsWith(KINDS[k])) ?? 'work';
-      const ask: Ask = { kind, text, all: texts.join('\n---\n'), model: m.id, nth: asked.filter((a) => a.kind === kind).length + 1, maxTokens: options.maxTokens };
+      const ask: Ask = { kind, text, all: texts.join('\n---\n'), model: m.id, nth: asked.filter((a) => a.kind === kind).length + 1, maxTokens: options.maxTokens, tools: options.tools?.map((t) => t.name) };
       asked.push(ask);
       for (const w of [...waiting]) if (w.fits(ask)) { waiting.splice(waiting.indexOf(w), 1); w.seen(ask); }
       const said = await (script[kind] ?? USUAL[kind])(ask);

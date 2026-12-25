@@ -626,6 +626,10 @@ export class T3Worker extends BaseTier implements Steerable {
   private store?: MemoryStore;
   private audit?: AuditLogger;
   private tools: ToolDefinition[] = [];
+  /** Tools that turned out not to work at all in this run, such as a web search nothing answers. */
+  private outOfReach = new Set<string>();
+  /** Files only read out of the request's words, which were asked about and are not to be made. */
+  private onlyMentioned = new Set<string>();
   /** Shell commands this worker ran and whether each exited successfully (T3Result.commandRuns). */
   private commandRuns: Array<{ command: string; ok: boolean }> = [];
   /** 0 = top-level worker (may request reinforcements); 1 = a spawned reinforcement (may not). */
@@ -723,6 +727,7 @@ export class T3Worker extends BaseTier implements Steerable {
     this.readForModel = new Set();
     this.readsUnseen = false;
     this.handedWork = [];
+    this.onlyMentioned.clear();
     this.changesRead = 0;
     if (this.earlyChanges.length) (assignment.changes ??= []).push(...this.earlyChanges.splice(0));
     this.setLabel(assignment.subtaskTitle);
@@ -1697,6 +1702,15 @@ export class T3Worker extends BaseTier implements Steerable {
           }
 
           stalledArtifactIterations += 1;
+          // Nobody planned these: they were read out of the request's words, which also name files
+          // that are there to explain something. Demanded all the same, a worker that had fixed a
+          // bug went on to make the files of its steps to reproduce, builds and all. So it is asked,
+          // once, and what it says then stands; its check still judges whether the work is complete.
+          const guessed = !this.declaredFiles(this.assignment!).length;
+          if (guessed && stalledArtifactIterations >= 2) {
+            for (const file of this.extractArtifactPaths(this.assignment!)) this.onlyMentioned.add(file);
+            return { output: result.content, toolCalls: allToolCalls };
+          }
           if (stalledArtifactIterations >= 2) {
             const partial = result.content || '';
             if (stalledArtifactIterations === 2) {
@@ -1712,7 +1726,9 @@ export class T3Worker extends BaseTier implements Steerable {
           }
           await this.context.addMessage({
             role: 'user',
-            content: `You have not yet created and verified the required artifact. Issues: ${artifactCheck.issues.join('; ')}. Use tools to create the file in the workspace, verify it exists, and inspect the result before concluding.`,
+            content: guessed
+              ? `The request names files that are not there as they should be if you were to make them: ${artifactCheck.issues.join('; ')}. If making one is part of what was asked, do it now with your tools, and check it. If it is only mentioned (in a bug report, as an example, or as something that is made later), leave it alone. Then give your whole answer again.`
+              : `You have not yet created and verified the required artifact. Issues: ${artifactCheck.issues.join('; ')}. Use tools to create the file in the workspace, verify it exists, and inspect the result before concluding.`,
           });
           continue;
         }
@@ -1759,6 +1775,7 @@ export class T3Worker extends BaseTier implements Steerable {
           toolCallId: tc.id,
         });
       }
+      if (this.outOfReach.size) tools = tools.filter((t) => !this.outOfReach.has(t.name));
     }
 
     const lastMsg = this.context.getMessages().slice().reverse().find((m) => m.role === 'assistant');
@@ -2148,6 +2165,14 @@ export class T3Worker extends BaseTier implements Steerable {
       // from file_read matches the auth-failure pattern and would otherwise
       // escalate the whole worker instead of letting it try a different file.
       const isTaggedSystemic = err instanceof Error && (err as Error & { systemic?: boolean }).systemic === true;
+      // Work can go on without a web search, unlike a picture without the model that draws it. Ending
+      // it here gave up on building a program because its worker had wanted to look something up.
+      if (isTaggedSystemic && tc.name === 'web_search') {
+        fallbackDone?.();
+        this.outOfReach.add(tc.name);
+        this.tools = this.tools.filter((t) => t.name !== tc.name);
+        return `Tool error: ${errMsg}\n\nWeb search does not work in this run, so it is not offered to you any more. Go on without it, with what you know and what is in the workspace. Where the task depends on something you could not look up, say so in your answer, and why. Never make up what you would have found.`;
+      }
       const isProviderBacked = PROVIDER_BACKED_TOOLS.has(tc.name);
       if (isTaggedSystemic || (isProviderBacked && classifyProviderError(err).systemic)) {
         fallbackDone?.();
@@ -2522,12 +2547,16 @@ export class T3Worker extends BaseTier implements Steerable {
     // "stores items in todo.json" (made when the app runs, not by the worker)
     // stalled a finished subtask, and "Node.js" was demanded as a file.
     if (assignment.producesFiles === false) return [];
-    const declared = (assignment.files ?? []).map((f) => f.trim()).filter((f) => f.includes('.'));
+    const declared = this.declaredFiles(assignment);
     if (declared.length) return [...new Set(declared)];
     const haystack = `${assignment.description}
 ${assignment.expectedOutput}`;
     const matches = haystack.match(new RegExp(ARTIFACT_FILE_RE.source, 'gi')) ?? [];
-    return [...new Set(matches.map((m) => m.trim()).filter((m) => !isProductName(m)))];
+    return [...new Set(matches.map((m) => m.trim()).filter((m) => !isProductName(m) && !this.onlyMentioned.has(m)))];
+  }
+
+  private declaredFiles(assignment: T2ToT3Assignment): string[] {
+    return (assignment.files ?? []).map((f) => f.trim()).filter((f) => f.includes('.'));
   }
 
   /**
