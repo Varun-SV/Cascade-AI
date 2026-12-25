@@ -607,13 +607,10 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     return withChanges(request, this.router.getSteering?.()?.changes());
   }
 
-  /** Make a plan from the request as it stands, and note that what was asked for so far is in it. */
-  private async planned(plan: () => Promise<TaskPlan>): Promise<TaskPlan> {
+  /** Make a plan from the request as it stands, with all that was asked for so far in it. */
+  private planned(plan: () => Promise<TaskPlan>): Promise<TaskPlan> {
     const steering = this.router.getSteering?.();
-    const known = steering?.changes().map((c) => c.id) ?? [];
-    const made = await plan();
-    steering?.read(known);
-    return made;
+    return steering ? steering.planWith(steering.changes().map((c) => c.id), plan) : plan();
   }
 
   workParts(): WorkPart[] {

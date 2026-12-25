@@ -1,9 +1,14 @@
 // What the user says to a run going on in the desktop app: to that session's run, its state back to
 // the app, and kept with the chat between the request and the answer.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import parser from 'socket.io-msgpack-parser';
+import { io as client } from 'socket.io-client';
 import { describe, expect, it, vi } from 'vitest';
 import type { CascadeConfig, StoredMessage } from '../types.js';
 import { RunProgress } from '../core/run-progress.js';
 import { DashboardServer } from './server.js';
+import { DashboardSocket } from './websocket.js';
 
 const config = {
   version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false },
@@ -70,7 +75,8 @@ describe('something said to a run on the desktop', () => {
 
   it('is kept between the request and the answer it went into; what goes next is not', () => {
     const { server, saved } = desktop();
-    const steered = [{ id: '1', text: 'Use Rust', status: 'done' }, { id: '2', text: 'Then a tweet', status: 'next' }, { id: '3', text: 'With tests', status: 'working' }];
+    // Nor is a thank-you: later turns read these as what was asked for.
+    const steered = [{ id: '1', text: 'Use Rust', status: 'done' }, { id: '2', text: 'Then a tweet', status: 'next' }, { id: '4', text: 'thanks', status: 'noted' }, { id: '3', text: 'With tests', status: 'working' }];
     server.persistRunEnd('s', 'title', 'Build it', 'Here it is', 'COMPLETED', { taskId: 't', steered, usage: { totalTokens: 1, estimatedCostUsd: 0 } });
     expect(saved.map((m) => [m.role, m.content])).toEqual([['user', 'Use Rust'], ['user', 'With tests'], ['assistant', 'Here it is']]);
     const times = saved.map((m) => m.timestamp);
@@ -102,5 +108,38 @@ describe('a session opened while its run is going on', () => {
     server.activeSessions.set('a', run());
     server.showRun('a', 'window-2');
     expect(told).toHaveLength(2);
+  });
+});
+
+describe('what a run does', () => {
+  it('is told once to the window that began it, and to every other that has its session open', async () => {
+    const http = createServer();
+    const socket = new DashboardSocket(http, { authRequired: false, secret: 'x' } as never);
+    await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+    const heard: string[] = [];
+    const open = async (name: string, joins: boolean) => {
+      const c = client(`http://127.0.0.1:${(http.address() as AddressInfo).port}`, { transports: ['websocket'], forceNew: true, parser });
+      await new Promise<void>((r) => { c.on('connect', () => r()); });
+      c.on('session:complete', (d: { sessionId: string }) => { heard.push(`${name} ${d.sessionId}`); });
+      if (joins) c.emit('join:session', { sessionId: 'a' });
+      return c;
+    };
+    const windows = [await open('began it', true), await open('opened it', true), await open('elsewhere', false)];
+    try {
+      const { server } = desktop();
+      const tell = (server as unknown as { emitToSessionClients(id: string | undefined, sessionId: string, event: string, d: unknown): void });
+      (server as unknown as { socket: DashboardSocket }).socket = socket;
+      await vi.waitFor(() => expect(socket.roomSize('session:a')).toBe(2));
+      tell.emitToSessionClients(windows[0]!.id, 'a', 'session:complete', { sessionId: 'a' });
+      await vi.waitFor(() => expect(heard).toHaveLength(2));
+      windows[0]!.close(); // and to the others when that one has gone
+      tell.emitToSessionClients(windows[0]!.id, 'a', 'session:complete', { sessionId: 'a again' });
+      await vi.waitFor(() => expect(heard.at(-1)).toBe('opened it a again'));
+      expect(heard.slice(0, 2).sort()).toEqual(['began it a', 'opened it a']);
+    } finally {
+      for (const w of windows) w.close();
+      socket.close();
+      http.close();
+    }
   });
 });

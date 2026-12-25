@@ -387,6 +387,22 @@ describe('a change, however the run works', () => {
     expect(result.steered![0]!.status).toBe('done');
   });
 
+  it('can no longer be taken back once a manager plans its section with it', async () => {
+    const docs = gate<string>();
+    const dividing = gate<string>();
+    const r = await start('T1', { plan: () => plan([section('docs', 'Docs'), section('api', 'Backend', [], { dependsOn: ['docs'] })]), split: () => dividing.passed, work: (a) => (a.all.includes('Do docs-work') ? docs.passed : 'done') });
+    await r.when('work', about('Do docs-work'));
+    const { id } = r.cascade.steer(RUST);
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    docs.open('the docs');
+    expect((await r.when('split')).text).toContain(RUST);
+    // It is going into the pieces' own words now, where nothing could take it out again.
+    expect([r.states(id).at(-1), r.cascade.unsteer(id), r.cascade.steer(RUST, { id, as: 'next' }).status]).toEqual(['working', false, 'working']);
+    dividing.open(JSON.stringify([piece('server', { description: 'Write the server in Rust' })]));
+    expect((await r.run).steered).toEqual([expect.objectContaining({ id, status: 'done' })]);
+  });
+
   it('is in the plan of a section that has not begun', async () => {
     const slow = gate<string>();
     const later = plan([section('api', 'Backend'), section('docs', 'Docs', [], { dependsOn: ['api'] })]);
@@ -643,6 +659,25 @@ describe('a message that is not for the run going on', () => {
     stop.abort();
     slow.open('done');
     expect((await r.run).steered![0]).toMatchObject({ text: RUST, status: 'next', late: true });
+  });
+});
+
+describe('a run stopped while a plan is being made', () => {
+  it('gives back the change that was going into it: nobody has done anything about it', async () => {
+    const stop = new AbortController();
+    const docs = gate<string>();
+    const dividing = gate<string>();
+    const r = await start('T1', { plan: () => plan([section('docs', 'Docs'), section('api', 'Backend', [], { dependsOn: ['docs'] })]), split: async () => { await dividing.passed; throw new Error('aborted'); }, work: () => docs.passed }, { signal: stop.signal });
+    await r.when('work');
+    const { id } = r.cascade.steer(RUST);
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    docs.open('the docs');
+    await r.when('split');
+    expect(r.states(id).at(-1)).toBe('working');
+    stop.abort();
+    dividing.open('');
+    expect((await r.run).steered).toEqual([{ id, text: RUST, status: 'next', late: true }]);
   });
 });
 

@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseModelJson } from '../../utils/json-extract.js';
 import { boundOriginalRequest } from '../tiers/original-request.js';
+import { tookIn } from './standing.js';
 
 /** Something the user asked to have changed while the run was going on. */
 export interface UserChange {
@@ -142,7 +143,7 @@ export class Steering {
 
   /** What the user has asked to have changed so far, in order: part of the request. */
   changes(): UserChange[] {
-    return this.entries.filter((e) => e.status === 'passed' || e.status === 'working' || e.status === 'done').map(({ id, text }) => ({ id, text }));
+    return this.entries.filter(tookIn).map(({ id, text }) => ({ id, text }));
   }
 
   /** The work has been planned: a change that came before that can go to whoever it is for. */
@@ -151,9 +152,25 @@ export class Steering {
     for (const entry of this.entries) if (entry.status === 'passed' && !entry.waitingOn.size) this.sortLater(entry, true);
   }
 
-  /** Someone doing the work has read these. */
-  read(ids: readonly string[]): void {
-    for (const entry of this.entries) if (entry.status === 'passed' && ids.includes(entry.id)) this.move(entry, 'working');
+  /** Someone doing the work has read these. Returns those nobody had read before. */
+  read(ids: readonly string[]): string[] {
+    const fresh = this.entries.filter((e) => e.status === 'passed' && ids.includes(e.id));
+    for (const entry of fresh) this.move(entry, 'working');
+    return fresh.map((e) => e.id);
+  }
+
+  /**
+   * Plan with these. Its reader puts them into other words, out of which nothing could take them
+   * again, so they count as read from the start; unless no plan comes of it.
+   */
+  async planWith<T>(ids: readonly string[], plan: () => Promise<T>): Promise<T> {
+    const fresh = this.read(ids);
+    try {
+      return await plan();
+    } catch (err) {
+      for (const entry of this.entries) if (entry.status === 'working' && fresh.includes(entry.id)) this.move(entry, 'passed');
+      throw err;
+    }
   }
 
   /** A part says a change is in. */

@@ -1493,7 +1493,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       for (const { text, status } of (steered ?? []).filter((s) => s.status !== 'next')) {
         const at = new Date().toISOString();
         // A thank-you stays on screen, and is no part of what was asked for.
-        const asks = status !== 'noted';
+        const asks = status !== 'noted'; // see tookIn: only a change of the run is part of that
         dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: text, timestamp: at, ...(asks ? { added: true } : { command: true }) } });
         if (asks) persistMessage('user', text, at);
       }

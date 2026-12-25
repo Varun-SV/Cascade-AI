@@ -844,7 +844,7 @@ ${typedFieldRules(spec)}
 Return ONLY the JSON array.`;
 
     const messages: ConversationMessage[] = [{ role: 'user', content: prompt }];
-    const result = await this.generateTracked('T2', {
+    const divide = () => this.generateTracked('T2', {
       messages,
       systemPrompt: this.systemPromptOverride + buildT2SystemPrompt((name) => this.toolRegistry.hasTool(name)) + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : ''),
       maxTokens: 2000,
@@ -852,12 +852,13 @@ Return ONLY the JSON array.`;
           ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType }
           : {}),
     });
+    const steering = this.router.getSteering?.();
+    const result = await (steering ? steering.planWith(asked.map((c) => c.id), divide) : divide());
 
     try {
       const parsed = parseModelJson<T2ToT3Assignment[]>(result.content, 'array');
       if (!parsed) throw new Error('No JSON array found');
       this.untold = this.untold.filter((c) => !asked.includes(c));
-      this.router.getSteering?.()?.read(asked.map((c) => c.id));
       // Same class of bug as T1's plan (see T1Administrator.validatePlan):
       // the LLM's JSON doesn't honor `constraints: string[]` being required,
       // and every T3 prompt builder calls `.join`/`.map` on it unguarded.

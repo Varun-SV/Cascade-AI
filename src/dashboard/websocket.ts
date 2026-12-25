@@ -93,7 +93,8 @@ export class DashboardSocket {
     return this.io.sockets.sockets.has(socketId);
   }
 
-  broadcastToRoom(room: string, event: string, data: unknown): void {
+  /** To everyone in a room, or in any of several: once to each. A socket's own id is a room with only it in. */
+  broadcastToRoom(room: string | string[], event: string, data: unknown): void {
     this.io.to(room).emit(event, data);
   }
 

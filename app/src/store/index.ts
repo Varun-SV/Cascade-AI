@@ -1,6 +1,6 @@
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
-import { saidReducer, type SaidAction, type SaidState } from '@cascade/steering';
+import { saidReducer, tookIn, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -473,7 +473,7 @@ const appSlice = createSlice({
       state.said = saidReducer(state.said, act);
       // What went into the answer stands between the request and that answer, as the saved session has it.
       if (act.type !== 'over' || act.sessionId !== state.sessionId || state.messages.at(-1)?.role !== 'assistant') return;
-      const added = (act.steered ?? []).filter((s) => s.status !== 'next');
+      const added = (act.steered ?? []).filter(tookIn);
       state.messages.splice(-1, 0, ...added.map((s) => ({ id: s.id, role: 'user' as const, content: s.text, timestamp: Date.now() })));
     },
     runEnded(state) {

@@ -14,6 +14,9 @@ export interface UpNext extends Said {
   asks?: boolean;
 }
 
+/** Whether the run it was said to took it in, as a change: then it is part of what was asked for there. */
+export const tookIn = (s: Said): boolean => s.status === 'passed' || s.status === 'working' || s.status === 'done';
+
 const MAX_NAME = 47;
 const quoted = (title: string): string => `“${title.length > MAX_NAME ? `${title.slice(0, MAX_NAME).trimEnd()}…` : title}”`;
 function names(to: readonly string[]): string {

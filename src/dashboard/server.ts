@@ -25,6 +25,7 @@ import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
 import { withAdded } from '../core/steering/changes.js';
+import { tookIn } from '../core/steering/standing.js';
 import type { SteerUpdate } from '../core/steering/steering.js';
 import { RunProgress } from '../core/run-progress.js';
 import { authMiddleware, createToken } from './auth.js';
@@ -840,7 +841,7 @@ export class DashboardServer {
     this.runEndedHook?.({ sessionId, ...(endedTaskId ? { taskId: endedTaskId } : {}) });
     try {
       // What the user asked for meanwhile stands between the request and the answer it went into.
-      const added = (result?.steered ?? []).filter((s) => s.status !== 'next').map((s) => ({ role: 'user' as const, content: s.text }));
+      const added = (result?.steered ?? []).filter(tookIn).map((s) => ({ role: 'user' as const, content: s.text }));
       const said = [...added, ...(reply?.trim() ? [{ role: 'assistant' as const, content: reply }] : [])];
       const at = Date.now();
       said.forEach((m, i) => this.store.addMessage({ id: randomUUID(), sessionId, ...m, timestamp: new Date(at - said.length + 1 + i).toISOString() }));
@@ -1165,16 +1166,14 @@ export class DashboardServer {
   /**
    * Send a run event to whoever is watching this session.
    *
-   * A captured socket id goes stale the moment Socket.IO reconnects — the
-   * client is back, but under a new id, and `emitToSocket` on the old one is a
-   * silent no-op. Falling back to the session room keeps the run addressable
-   * across a reconnect; emitting to one OR the other (never both) keeps a
-   * client that is both the originator and a room member from seeing every
-   * token twice.
+   * That is the window that began it, wherever it looks now, and every window
+   * that has the session open: one of those was told the run is going on
+   * (showRun), and has to hear that it is over. Under a new socket id after a
+   * reconnect, the first is one of the others. All in one emit, which reaches
+   * a client once however many of these it is in, so none sees a token twice.
    */
   private emitToSessionClients(socketId: string | undefined, sessionId: string, event: string, data: unknown): void {
-    if (socketId && this.socket.hasSocket(socketId)) this.socket.emitToSocket(socketId, event, data);
-    else this.socket.broadcastToRoom(`session:${sessionId}`, event, data);
+    this.socket.broadcastToRoom([`session:${sessionId}`, ...(socketId ? [socketId] : [])], event, data);
   }
 
   /**
