@@ -596,7 +596,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       // What the fix changed has not been tried by anybody else yet, also when little came of it. A
       // report on the work as it was before holds only together with one on what it is now.
       const lookAtFix = await this.lookAgain(userPrompt, { reason: reviewResult.reason ?? '', pass, before: looks.length > 0 });
-      looks = lookAtFix.length ? [...this.stillHold(looks), ...lookAtFix] : [];
+      looks = lookAtFix.length ? [...looks, ...lookAtFix] : [];
 
       // Early-stop: a corrective pass that produced NO new successful/partial
       // section isn't converging — stop now with the best partial result instead
@@ -662,13 +662,17 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     }, fix ? `-fix-${fix.pass}` : '');
     if (fix) section.sectionTitle = fixTitle(fix.pass, section.sectionTitle);
     // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
-    return this.stillHold(await this.dispatchT2Managers([{ ...section, impliedRequirements: [] }]));
+    const looks = await this.dispatchT2Managers([{ ...section, impliedRequirements: [] }]);
+    return cameToTheirEnd(looks) ? looks : [];
   }
 
-  /** The second looks as they are after what the user asked for since: none, when one did not come to its end. */
+  /**
+   * The second looks as they are after what the user asked for since. None when one did not come to
+   * its end, or when the work was changed after them and nobody has looked again.
+   */
   private stillHold(looks: T2Result[]): T2Result[] {
     const now = this.latest(looks);
-    return now.every((r) => producedOutput(r) && r.t3Results.some(lookedThrough)) ? now : [];
+    return !this.testsOutOfDate && cameToTheirEnd(now) ? now : [];
   }
 
   /** The request as it stands: every plan, review and answer from now on is made from this. */
@@ -1936,6 +1940,7 @@ Reply with exactly one word: YES, NO, or UNSURE.
 /** A fix pass's section title: "Fix 1 · <title>", never prefixed twice. */
 /** The section that runs the acceptance tests: the administrator's own, never a change's. */
 const isCheck = (p: Part): boolean => p.section.sectionId.startsWith(ACCEPTANCE_SECTION_ID) || isSecondLook(p);
+const cameToTheirEnd = (looks: readonly T2Result[]): boolean => looks.every((r) => producedOutput(r) && r.t3Results.some(lookedThrough));
 const isSecondLook = (p: Part): boolean => p.section.sectionId.startsWith(SECOND_LOOK_SECTION_ID);
 
 export function fixTitle(pass: number, title: string): string {

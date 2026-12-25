@@ -40,7 +40,7 @@ const looks = (r: Awaited<ReturnType<typeof start>>) => r.of('work', about(LOOK)
 describe('worthSecondLook', () => {
   it('takes programs and data of some size, and neither prose, settings nor a few lines', () => {
     const big = 9_000;
-    for (const p of ['claims.py', 'src/app.ts', 'data/customers.csv', 'q.sql']) expect(worthSecondLook([{ path: p, chars: big }]), p).toBe(true);
+    for (const p of ['claims.py', 'src/app.ts', 'data/customers.csv', 'q.sql', 'index.html']) expect(worthSecondLook([{ path: p, chars: big }]), p).toBe(true);
     for (const p of ['letter.md', 'logo.png', 'package-lock.json', 'package.json', 'tsconfig.app.json', '.vscode/settings.json', '.cascade/acceptance/x/test_a.py', 'node_modules/a/b.js']) expect(worthSecondLook([{ path: p, chars: big }]), p).toBe(false);
     expect(worthSecondLook([{ path: 'hello.py', chars: 300 }])).toBe(false);
     expect(worthSecondLook([{ path: 'a.py', chars: 1_500 }, { path: 'b.py', chars: 1_500 }])).toBe(true);
@@ -69,6 +69,27 @@ describe('the second look', () => {
     const result = await r.run;
     expect(looks(r).length).toBeGreaterThan(0);
     expect(result.output).toMatch(/^Built\.[\s\S]*---\n\n\*\*Gone over a second time/);
+  });
+
+  it('is not claimed for work that was changed after it, when the budget left no room to look again', async () => {
+    const review = gate<string>();
+    const one = script();
+    let last = false;
+    const r = await start('T1', {
+      ...one, plan: () => plan([section('api', 'Backend', [piece('api-work')])]), review: (a) => (a.nth === 1 ? review.passed : 'APPROVED'),
+      work: (a) => { if (!a.all.includes(LOOK) && a.text.includes('two managers')) { last = true; return 'Two managers now.'; } return one.work!(a); },
+    }, { prompt: PROMPT, config: withTools(tools, { autonomy: 'auto' }) });
+    r.router['isWrappingUp'] = () => last;
+    await r.when('review');
+    const before = looks(r).length;
+    r.cascade.steer('A claim needs two managers');
+    await r.when('sort');
+    review.open('APPROVED');
+    const { output } = await r.run;
+    expect(last).toBe(true);
+    expect(looks(r)).toHaveLength(before);
+    expect(r.of('compile').at(-1)?.text ?? '').not.toContain('Nobody can approve their own claim any more');
+    expect(output).toMatch(/could not be finished/);
   });
 
   it('is taken most of all when the check of who made it still had doubts', async () => {

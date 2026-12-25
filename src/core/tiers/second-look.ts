@@ -24,8 +24,8 @@ import { plannedCallUsd } from '../router/run-budget.js';
 export const SECOND_LOOK_SECTION_ID = 'second-look';
 export const SECOND_LOOK_TITLE = 'Second look';
 
-/** What can be tried by running it: programs, and data that a script can count and compare. */
-const CAN_BE_TRIED = /\.(py|ipynb|js|mjs|cjs|ts|mts|cts|tsx|jsx|vue|svelte|go|rs|java|kt|kts|scala|cs|fs|rb|php|swift|c|cc|cpp|cxx|h|hpp|m|sh|bash|ps1|sql|r|jl|lua|dart|ex|exs|pl|hs|csv|tsv|json|xlsx)$/i;
+/** What can be tried by running it: programs, a page with its scripts in it among them, and data that a script can count and compare. */
+const CAN_BE_TRIED = /\.(html?|py|ipynb|js|mjs|cjs|ts|mts|cts|tsx|jsx|vue|svelte|go|rs|java|kt|kts|scala|cs|fs|rb|php|swift|c|cc|cpp|cxx|h|hpp|m|sh|bash|ps1|sql|r|jl|lua|dart|ex|exs|pl|hs|csv|tsv|json|xlsx)$/i;
 /** Settings and lock files say nothing about whether the work is right. */
 const NOT_THE_WORK = /(^|\/)(package(-lock)?|tsconfig[^/]*|composer|\.[^/]*)\.json$|(^|\/)(node_modules|\.[^/]+|dist|build)\//i;
 export const canBeTried = (file: string): boolean => CAN_BE_TRIED.test(file) && !NOT_THE_WORK.test(file);
@@ -33,7 +33,7 @@ export const canBeTried = (file: string): boolean => CAN_BE_TRIED.test(file) && 
 const WORTH_CHARS = 2_500;
 /** Tables that documents go by are worth it sooner: a script can hold the one against the other. */
 const WITH_PROSE = { tried: 800, all: 5_000 };
-const PROSE = /\.(md|markdown|txt|rst|adoc|html?|docx|pdf)$/i;
+const PROSE = /\.(md|markdown|txt|rst|adoc|docx|pdf)$/i;
 /** A script this long, on another machine, did more than look something up: it may have written the work. */
 const SCRIPT_CHARS = 400;
 /** Running things is the whole point: reading alone found none of what this is for. */
