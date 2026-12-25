@@ -65,6 +65,10 @@ import type { TierNode } from './components/AgentTree.js';
 import { TimelinePanel } from './components/TimelinePanel.js';
 import { StatusBar } from './components/StatusBar.js';
 import { DictationLine } from './components/DictationLine.js';
+import { SaidLines, saidLines } from './components/SaidLines.js';
+import { withAdded } from '../../core/steering/changes.js';
+import { nextToGo, saidReducer, type SaidAction, type SaidState } from '../../core/steering/standing.js';
+import type { SteerOptions, SteerUpdate } from '../../core/steering/steering.js';
 import { terminalDictation } from '../dictation/index.js';
 import { intoBox } from '../../core/speech/insert.js';
 import { HintBar } from './components/HintBar.js';
@@ -195,6 +199,8 @@ type ReplMessage = Message & {
    * session, copied by /copy or re-planned by /replan.
    */
   command?: boolean;
+  /** Asked for while the answer after it was being worked on: part of the request before it. */
+  added?: boolean;
 };
 
 /** Calls per model with no known price, summed over the tiers that made them. */
@@ -352,6 +358,9 @@ async function refreshModelCache(store: MemoryStore, providers: CascadeConfig['p
   }
 }
 
+/** What is typed during a run is kept by session where several can be open; the terminal has one. */
+const TERMINAL = 'terminal';
+
 export function Repl({ config, workspacePath, themeName, initialPrompt, identityName, startupNotice, altScreen = false }: ReplProps): React.ReactElement {
   const { exit } = useApp();
   const { stdout, write: writeToTerminal } = useStdout();
@@ -382,7 +391,18 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   const [startupWarning, setStartupWarning] = useState<string | null>(null);
   const [timelineIndex, setTimelineIndex] = useState(0);
   const [treeScrollOffset, setTreeScrollOffset] = useState(0);
-  const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
+  /** What was typed while runs were going: changes to the one going on, and what comes after it. */
+  const [said, setSaid] = useState<SaidState>([]);
+  const mark = useCallback((act: SaidAction) => setSaid((all) => saidReducer(all, act)), []);
+  /** Said to a run that is still getting ready (its checkpoint is being made); null once it has begun. */
+  const earlyRef = useRef<Array<{ text: string; options: SteerOptions }> | null>(null);
+  /** For the run going on: a small model reads whether it is a change or comes next, unless `as` says so. */
+  const say = useCallback((text: string, as?: SteerOptions['as'], id?: string) => {
+    const options = { id: id ?? randomUUID(), as };
+    if (!id) mark({ type: 'say', said: { id: options.id, text, sessionId: TERMINAL, status: as === 'next' ? 'next' : 'sorting' } });
+    if (earlyRef.current) earlyRef.current.push({ text, options });
+    else cascadeRef.current?.steer(text, options);
+  }, [mark]);
   const [quitAttempted, setQuitAttempted] = useState(false);
   const [cancelAttempted, setCancelAttempted] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -977,13 +997,15 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         await checkpointEndRef.current;
         return describeCheckpoints(checkpointsRef.current!.list());
       },
-      onSteer: (args: string[]) => {
+      onSteer: (args: string[], as: 'change' | 'next') => {
         const text = args.join(' ').trim();
-        if (!text) return 'Usage: /steer <correction for the active workers>';
-        const cascade = cascadeRef.current;
-        if (!cascade) return 'No active Cascade instance.';
-        cascade.injectGuidance(text);
-        return 'Guidance queued — active workers apply it on their next step. (No task running? It applies to the next run\'s workers.)';
+        if (!state.isExecuting) return 'No task is running. Send it as a message.';
+        if (text) { say(text, as); return ''; }
+        // With no words: a new course for what was typed already.
+        const one = as === 'change' ? said.find((s) => s.status === 'next' && !s.late) : said.findLast((s) => s.status === 'sorting' || s.status === 'passed');
+        if (one) { say(one.text, as, one.id); return ''; }
+        return as === 'change' ? 'Usage: /steer <change to the running task>. On its own it takes the first of "Up next" into this task.'
+          : 'Usage: /next <what to do after the running task>. On its own it puts off the last change nobody has started on.';
       },
       onBranch: async () => {
         const store = storeRef.current;
@@ -1238,56 +1260,11 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       // Shown, as a command's output: not a turn of the conversation, so not saved with it.
       dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: result.handled ? 'assistant' : 'error', content: safeOutput, timestamp: new Date().toISOString(), command: true } });
     }
-  }, [workspacePath, exit, state.messages, identities, currentIdentityId, persistMessage, applySetting]);
+  }, [workspacePath, exit, state.messages, state.isExecuting, said, say, identities, currentIdentityId, persistMessage, applySetting]);
   slashCommandRef.current = handleSlashCommand;
 
-  const handleSubmit = useCallback(async (userInput: string) => {
-    if (slashCompletions.length > 0) {
-      const selected = slashCompletions[slashIndex];
-      if (selected && selected !== userInput.trim()) {
-        setInput(selected + ' ');
-        setSlashIndex(0);
-        return;
-      }
-    }
-    const trimmed = userInput.trim();
-    if (!trimmed) {
-      // Enter on an empty line while a run works: stop following the picked node.
-      if (state.isExecuting) setSelectedNodeId(null);
-      return;
-    }
-    if (state.isExecuting) {
-      if (slashRef.current.isSlashCommand(trimmed)) {
-        setInput('');
-        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString(), command: true } });
-        setCommandRunning(true);
-        try { await handleSlashCommand(trimmed); } finally { setCommandRunning(false); }
-        return;
-      }
-      setQueuedMessages(prev => [...prev, trimmed]);
-      setInput('');
-      return;
-    }
-    // Don't record slash commands in the up-arrow history — recalling /why, /cost
-    // etc. isn't useful and conflicts with the scroll mechanism. Only real prompts.
-    if (!slashRef.current.isSlashCommand(trimmed)) {
-      setInputHistory((prev) => [trimmed, ...prev.filter((item) => item !== trimmed)].slice(0, 100));
-    }
-    setHistoryIndex(null);
-    // The /cost panel is an answer to /cost: the next thing sent puts it away.
-    if (trimmed.split(/\s+/)[0] !== '/cost') dispatch({ type: 'HIDE_COST' });
-    if (slashRef.current.isSlashCommand(trimmed)) {
-      // Echo the command immediately so there's a visual cue it was sent, and
-      // show a running indicator while async commands (e.g. /plan) do their work.
-      // A key typed into it is masked: the chat is sent to the model later.
-      dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString(), command: true } });
-      // Cleared first: a command that opens a panel (/settings, /model) takes
-      // the keyboard, and the line would stay behind it with its suggestions open.
-      setInput('');
-      setCommandRunning(true);
-      try { await handleSlashCommand(trimmed); } finally { setCommandRunning(false); }
-      return;
-    }
+  /** Runs one message: typed just now, or typed during the last run to come after it. */
+  const runPrompt = useCallback(async (trimmed: string) => {
     const timestamp = new Date().toISOString();
     dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: trimmed, timestamp } });
     persistMessage('user', trimmed, timestamp);
@@ -1295,7 +1272,6 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     persistRuntimeSession('ACTIVE', trimmed);
     lastUserPrompt.current = trimmed;
     lastSubmittedInputRef.current = trimmed;
-    setInput('');
     dispatch({ type: 'SET_EXECUTING', isExecuting: true });
     dispatch({ type: 'SET_STREAMING', isStreaming: true });
     const cascade = cascadeRef.current;
@@ -1307,6 +1283,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'error', content: 'Cascade not initialised. Check your configuration and restart.', timestamp: new Date().toISOString() } });
       return;
     }
+    mark({ type: 'began', sessionId: TERMINAL });
     treeNodesRef.current.clear(); rebuildTree(); setTreeScrollOffset(0);
     activityRef.current.clear();
     setSelectedNodeId(null);
@@ -1360,6 +1337,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     attachCostNotice(cascade.getRouter(), config, dispatch);
     cascade.on('tier:root', onRoot);
     cascade.on('stream:token', onStream);
+    cascade.on('steer', (update: SteerUpdate) => mark({ type: 'stands', said: { ...update, sessionId: TERMINAL } }));
     cascade.on('tier:status', (ev: TierStatusEvent) => {
       pendingStatusEvents.push(ev);
       if (!statusThrottleTimeout) statusThrottleTimeout = setTimeout(flushStatus, 100);
@@ -1463,6 +1441,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     };
     let checkpoint: Checkpoint | null = null;
     const authGen = authGenRef.current;
+    // What became of what was typed meanwhile, and whether the rest goes by itself now.
+    let steered: SteerUpdate[] | undefined;
+    let endedWell = false;
+    earlyRef.current = [];
     try {
       runAbortRef.current = new AbortController();
       // Record the project first, so this run can be undone; a run that
@@ -1475,7 +1457,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       if (checkpoint) sessionCheckpointsRef.current.add(checkpoint.n);
       setLastCheckpoint(checkpoint);
       if (readOnlyRef.current) cascade.injectGuidance(READ_ONLY_GUIDANCE);
-      const result = await cascade.run({
+      const running = cascade.run({
         prompt: trimmed,
         workspacePath,
         undoable: checkpoint !== null,
@@ -1493,6 +1475,11 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
           });
         }
       });
+      const early = earlyRef.current;
+      earlyRef.current = null;
+      for (const { text, options } of early) cascade.steer(text, options);
+      const result = await running;
+      steered = result.steered;
       flushStream();
       flushStatus();
       flushPeerEvents();
@@ -1501,6 +1488,13 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       dispatch({ type: 'UPDATE_COST', tokens: stats.totalTokens, costUsd: stats.totalCostUsd, byProvider: stats.callsByProvider, byTier: stats.callsByTier, costByTier: stats.costByTier, tokensByTier: stats.tokensByTier, costByFeature: stats.costByFeature, savedUsd: savings.savedUsd, savedPct: savings.savedPct, unpricedByModel: unpricedByModel(stats.untrackedByTierModel) });
       // Drawn now, before the reply goes to the scrollback, which never draws it again.
       const stopped = runAbortRef.current?.signal.aborted === true;
+      endedWell = !stopped;
+      // What was asked for meanwhile stands between the request and the answer it went into.
+      for (const { text } of (steered ?? []).filter((s) => s.status !== 'next')) {
+        const at = new Date().toISOString();
+        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: text, timestamp: at, added: true } });
+        persistMessage('user', text, at);
+      }
       // A stopped run keeps what it wrote, without the core's raw "incomplete" note.
       const output = stopped ? withoutCancelNote(result.output) : result.output;
       const thumbnails = output
@@ -1537,7 +1531,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         const report = await reportFor();
         if (!report || !sameAccount()) return;
         // A stopped run returns what it had written so far: kept, as a stop.
-        if (output) return mirrorTurnToCloud(trimmed, { content: output, ...cloudTurnAccounting(report) }, stopped ? 'stopped' : 'answered', endedAt);
+        if (output) return mirrorTurnToCloud(withAdded(trimmed, steered), { content: output, ...cloudTurnAccounting(report) }, stopped ? 'stopped' : 'answered', endedAt);
         return recordRunSpendInCloud(stopped ? 'stopped' : 'answered', report, endedAt);
       }, authGen);
       // One-line run receipt — the delegation economics in scrollback.
@@ -1594,9 +1588,72 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       cancelArmedRef.current = false;
       setCancelAttempted(false);
       setCancelling(false);
+      earlyRef.current = null;
+      mark({ type: 'over', sessionId: TERMINAL, steered, well: endedWell });
       dispatch({ type: 'SET_EXECUTING', isExecuting: false });
     }
-  }, [handleSlashCommand, persistMessage, state.messages, workspacePath, rebuildTree, recordNodeEvent, slashCompletions, slashIndex, state.isExecuting]);
+  }, [persistMessage, state.messages, workspacePath, rebuildTree, recordNodeEvent, mark]);
+
+  const handleSubmit = useCallback(async (userInput: string) => {
+    if (slashCompletions.length > 0) {
+      const selected = slashCompletions[slashIndex];
+      if (selected && selected !== userInput.trim()) {
+        setInput(selected + ' ');
+        setSlashIndex(0);
+        return;
+      }
+    }
+    const trimmed = userInput.trim();
+    if (!trimmed) {
+      // Enter on an empty line while a run works: stop following the picked node.
+      if (state.isExecuting) setSelectedNodeId(null);
+      return;
+    }
+    if (state.isExecuting) {
+      if (slashRef.current.isSlashCommand(trimmed)) {
+        setInput('');
+        dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString(), command: true } });
+        setCommandRunning(true);
+        try { await handleSlashCommand(trimmed); } finally { setCommandRunning(false); }
+        return;
+      }
+      setInputHistory((prev) => [trimmed, ...prev.filter((item) => item !== trimmed)].slice(0, 100));
+      setHistoryIndex(null);
+      setInput('');
+      say(trimmed);
+      return;
+    }
+    // Don't record slash commands in the up-arrow history — recalling /why, /cost
+    // etc. isn't useful and conflicts with the scroll mechanism. Only real prompts.
+    if (!slashRef.current.isSlashCommand(trimmed)) {
+      setInputHistory((prev) => [trimmed, ...prev.filter((item) => item !== trimmed)].slice(0, 100));
+    }
+    setHistoryIndex(null);
+    // The /cost panel is an answer to /cost: the next thing sent puts it away.
+    if (trimmed.split(/\s+/)[0] !== '/cost') dispatch({ type: 'HIDE_COST' });
+    if (slashRef.current.isSlashCommand(trimmed)) {
+      // Echo the command immediately so there's a visual cue it was sent, and
+      // show a running indicator while async commands (e.g. /plan) do their work.
+      // A key typed into it is masked: the chat is sent to the model later.
+      dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: redactSecrets(trimmed), timestamp: new Date().toISOString(), command: true } });
+      // Cleared first: a command that opens a panel (/settings, /model) takes
+      // the keyboard, and the line would stay behind it with its suggestions open.
+      setInput('');
+      setCommandRunning(true);
+      try { await handleSlashCommand(trimmed); } finally { setCommandRunning(false); }
+      return;
+    }
+    setInput('');
+    await runPrompt(trimmed);
+  }, [handleSlashCommand, slashCompletions, slashIndex, state.isExecuting, runPrompt, say]);
+
+  // What was typed to come next goes by itself once the run is over.
+  const goesNow = nextToGo(said, TERMINAL, state.isExecuting);
+  useEffect(() => {
+    if (!goesNow) return;
+    mark({ type: 'gone', id: goesNow.id });
+    void runPrompt(goesNow.text);
+  }, [goesNow, runPrompt, mark]);
 
   // ── Dictation: words appear at the end of the line as they are spoken ──
   const dictation = terminalDictation();
@@ -1670,9 +1727,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       if (state.isExecuting) { cancelArmedRef.current = false; setCancelAttempted(false); setCancelling(true); runAbortRef.current?.abort(); return; }
       if (quitAttempted) { setQuitAttempted(false); return; }
       if (isShowingModels) { setIsShowingModels(false); return; }
-      if (queuedMessages.length > 0) {
-        setInput(queuedMessages[0]!);
-        setQueuedMessages(p => p.slice(1));
+      const waiting = said.find((s) => s.waiting);
+      if (waiting) {
+        setInput(waiting.text);
+        mark({ type: 'gone', id: waiting.id });
         return;
       }
       // Restore last submitted message if input is empty and not currently executing
@@ -1739,7 +1797,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   // Row budget for live panels — shrinks panels before the live area can
   // outgrow the viewport, which would force Ink into full-screen redraws
   // (the flicker users see on small/busy terminals).
+  const saidNow = saidLines(said);
   const budgetOpts = {
+    saidRows: saidNow.length,
     isTypingCommand,
     showCost: state.showCost && adaptiveMode !== 'narrow',
     showDetails: state.showDetails && adaptiveMode === 'wide',
@@ -2005,6 +2065,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       <HintBar theme={theme} isExecuting={state.isExecuting} picked={selectedNodeId !== null} comms={state.showComms} />
 
       <DictationLine theme={theme} />
+      <SaidLines lines={saidNow} theme={theme} />
       <Box borderStyle="round" borderColor={(quitAttempted || cancelAttempted || cancelling) ? 'red' : (state.isStreaming ? theme.colors.accent : theme.colors.border)} paddingX={2} flexDirection="column">
         {cancelling ? (
           <Box marginBottom={0}>
@@ -2024,7 +2085,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
           </Box>
         ) : null}
         <Box flexDirection="row">
-          <Text color={theme.colors.primary} bold>› {queuedMessages.length > 0 ? <Text color={theme.colors.accent}>[QUEUED] </Text> : ''}</Text>
+          <Text color={theme.colors.primary} bold>› </Text>
           <SafeTextInput
             focus={!asking && !dictating}
             value={input}
@@ -2043,7 +2104,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
               setInput(sanitizeTerminalInput(val));
             }}
             onSubmit={handleSubmit}
-            placeholder={state.isStreaming ? "Wait for response or type next prompt to queue…" : "Ask Cascade anything… (/help for commands)"}
+            placeholder={state.isExecuting ? 'Change something, or say what comes next…' : 'Ask Cascade anything… (/help for commands)'}
           />
         </Box>
       </Box>

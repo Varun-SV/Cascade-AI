@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leftToSay, standing, type Said, type UpNext } from './standing.js';
+import { leftToSay, nextToGo, saidReducer, standing, type Said, type SaidState, type UpNext } from './standing.js';
 
 const said = (status: Said['status'], more: Partial<Said> = {}): Said => ({ id: status, text: 'Use Rust', status, ...more });
 
@@ -34,7 +34,64 @@ describe('what is still to go once a run is over', () => {
   });
 
   it('waits for the user after one that was stopped, and is everything after one that failed', () => {
-    expect(leftToSay(all, steered, false).map((s) => s.waiting)).toEqual(['asks', 'asks', 'asks']);
+    // Nothing came too late for an answer that was stopped.
+    expect(leftToSay(all, steered, false).map((s) => [s.waiting, s.late])).toEqual([['asks', undefined], ['asks', undefined], ['asks', undefined]]);
     expect(leftToSay(all, undefined, false).map((s) => s.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+const at = (s: SaidState) => s.map((x) => [x.id, x.sessionId, x.status, x.waiting]);
+const run = (...acts: Parameters<typeof saidReducer>[1][]) => acts.reduce(saidReducer, [] as SaidState);
+
+describe('what was said, across runs', () => {
+  it('stands as the run says, by its name', () => {
+    const s = run(
+      { type: 'say', said: { id: 'a', text: 'Use Rust', status: 'sorting', sessionId: 's1' } },
+      { type: 'stands', said: { id: 'a', text: 'Use Rust', status: 'working', to: ['Backend'], sessionId: 's1' } },
+      { type: 'stands', said: { id: 'b', text: 'From another window', status: 'passed', sessionId: 's1' } },
+    );
+    expect(at(s)).toEqual([['a', 's1', 'working', undefined], ['b', 's1', 'passed', undefined]]);
+  });
+
+  it('leaves what goes next when its run is over, and nothing of other sessions is touched', () => {
+    const s = run(
+      { type: 'say', said: { id: 'a', text: 'x', status: 'working', sessionId: 's1' } },
+      { type: 'say', said: { id: 'b', text: 'y', status: 'next', sessionId: 's1' } },
+      { type: 'say', said: { id: 'c', text: 'z', status: 'sorting', sessionId: 's2' } },
+      { type: 'over', sessionId: 's1', steered: [{ id: 'a', text: 'x', status: 'done' }, { id: 'b', text: 'y', status: 'next' }], well: true },
+    );
+    expect(at(s)).toEqual([['b', 's1', 'next', 'goes'], ['c', 's2', 'sorting', undefined]]);
+    // Its run is over: a last word that arrives late changes nothing.
+    expect(at(saidReducer(s, { type: 'stands', said: { id: 'b', text: 'y', status: 'working', sessionId: 's1' } }))).toEqual(at(s));
+    expect(at(saidReducer(s, { type: 'gone', id: 'b' }))).toEqual([['c', 's2', 'sorting', undefined]]);
+  });
+
+  it('says which goes now: the first waiting one of the session on screen, when nothing is running', () => {
+    const s = run(
+      { type: 'say', said: { id: 'b', text: 'y', status: 'next', sessionId: 's1' } }, { type: 'say', said: { id: 'd', text: 'w', status: 'next', sessionId: 's1' } },
+      { type: 'over', sessionId: 's1', steered: undefined, well: true },
+    );
+    expect(nextToGo(s, 's1', false)?.id).toBe('b');
+    expect(nextToGo(s, 's1', true)).toBeUndefined();
+    expect(nextToGo(s, 's2', false)).toBeUndefined();
+    const stopped = run({ type: 'say', said: { id: 'b', text: 'y', status: 'next', sessionId: 's1' } }, { type: 'over', sessionId: 's1', steered: undefined, well: false });
+    expect(nextToGo(stopped, 's1', false)).toBeUndefined();
+  });
+
+  it('never sends by itself what a stopped run left, also not after a later one', () => {
+    const s = run(
+      { type: 'say', said: { id: 'b', text: 'y', status: 'next', sessionId: 's1' } }, { type: 'over', sessionId: 's1', steered: undefined, well: false },
+      { type: 'began', sessionId: 's1' }, { type: 'say', said: { id: 'd', text: 'w', status: 'next', sessionId: 's1' } }, { type: 'over', sessionId: 's1', steered: [], well: true },
+    );
+    expect(at(s)).toEqual([['b', 's1', 'next', 'asks'], ['d', 's1', 'next', 'goes']]);
+  });
+
+  it('keeps the rest behind the run that takes the first one\'s place', () => {
+    const s = run(
+      { type: 'say', said: { id: 'b', text: 'y', status: 'next', sessionId: 's1' } }, { type: 'say', said: { id: 'd', text: 'w', status: 'next', sessionId: 's1' } },
+      { type: 'over', sessionId: 's1', steered: undefined, well: true }, { type: 'gone', id: 'b' }, { type: 'began', sessionId: 's1' },
+    );
+    expect(at(s)).toEqual([['d', 's1', 'next', undefined]]);
+    expect(nextToGo(saidReducer(s, { type: 'over', sessionId: 's1', steered: [], well: true }), 's1', false)?.id).toBe('d');
   });
 });

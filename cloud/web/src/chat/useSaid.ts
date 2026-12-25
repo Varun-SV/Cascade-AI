@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
-import type { Said, UpNext } from '@cascade/steering';
+import { leftToSay, type Said, type UpNext } from '@cascade/steering';
 
 export type { Said, UpNext };
 
@@ -12,8 +12,6 @@ interface Kept extends UpNext {
   /** The run it was said to; none while that has not gone out yet. */
   runId?: string;
   conversationId?: string;
-  /** It had its turn once, and the run before it was stopped or failed: it asks from then on. */
-  asks?: boolean;
 }
 
 interface RunEnd { runId?: string; conversationId?: string; cancelled?: boolean; result?: { steered?: Said[] } }
@@ -32,12 +30,7 @@ export function useSaid(socket: Socket | null) {
   /** The run is over. What went into its answer is shown with that; the rest of what was said goes next. */
   const ended = useCallback((runId: string | undefined, conversationId: string | undefined, steered: readonly Said[] | undefined, well: boolean) => {
     if (!runId) return;
-    setKept((all) => all.flatMap((s): Kept[] => {
-      if (s.runId !== runId || s.waiting) return [s];
-      const last = steered?.find((x) => x.id === s.id);
-      if (last && last.status !== 'next') return [];
-      return [{ ...s, ...last, status: 'next', waiting: well && !s.asks ? 'goes' : 'asks', ...(conversationId ? { conversationId } : {}) }];
-    }));
+    setKept((all) => all.flatMap((s) => (s.runId !== runId ? [s] : leftToSay([s], steered, well).map((left) => ({ ...left, ...(conversationId ? { conversationId } : {}) })))));
   }, [setKept]);
 
   useEffect(() => {

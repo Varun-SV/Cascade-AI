@@ -10,6 +10,8 @@ export type Said = SteerUpdate;
 export interface UpNext extends Said {
   /** Its run is over. `goes`: by itself, once the chat is free. `asks`: when the user says so. */
   waiting?: 'goes' | 'asks';
+  /** A run it was said to was stopped or failed: from then on only the user sends it. */
+  asks?: boolean;
 }
 
 const MAX_NAME = 47;
@@ -39,6 +41,42 @@ export function leftToSay<T extends UpNext>(said: readonly T[], steered: readonl
   return said.flatMap((s) => {
     if (s.waiting) return [s];
     const last = steered?.find((x) => x.id === s.id);
-    return last && last.status !== 'next' ? [] : [{ ...s, ...last, status: 'next', waiting: well ? 'goes' : 'asks' }];
+    return last && last.status !== 'next' ? [] : [{ ...s, ...last, status: 'next', late: well ? last?.late : undefined, waiting: well && !s.asks ? 'goes' : 'asks' }];
   });
+}
+
+// ── What was said, across runs (the desktop app's store, the terminal) ──
+// Kept with its session, so what waits there waits while another one is on screen.
+
+export interface SaidHere extends UpNext { sessionId: string }
+export type SaidState = SaidHere[];
+
+export type SaidAction =
+  | { type: 'say'; said: SaidHere }
+  /** How one stands, by its run's word. */
+  | { type: 'stands'; said: Said & { sessionId: string } }
+  /** Taken back, or sent. */
+  | { type: 'gone'; id: string }
+  /** A run has ended. `steered`: what became of each, by its own last word. */
+  | { type: 'over'; sessionId: string; steered: readonly Said[] | undefined; well: boolean }
+  /** A run has begun: what still waits in its session waits for this one now. */
+  | { type: 'began'; sessionId: string };
+
+export function saidReducer(all: SaidState, act: SaidAction): SaidState {
+  if (act.type === 'say') return [...all, act.said];
+  if (act.type === 'gone') return all.filter((s) => s.id !== act.id);
+  if (act.type === 'began') return all.map((s) => (s.waiting && s.sessionId === act.sessionId ? { ...s, waiting: undefined, asks: s.waiting === 'asks' } : s));
+  if (act.type === 'over') {
+    const left = leftToSay(all.filter((s) => s.sessionId === act.sessionId), act.steered, act.well);
+    return all.flatMap((s) => (s.sessionId === act.sessionId ? left.filter((l) => l.id === s.id) : [s]));
+  }
+  // Said in another window of the app: shown here too.
+  if (!all.some((s) => s.id === act.said.id)) return [...all, act.said];
+  return all.map((s) => (s.id === act.said.id && !s.waiting ? { ...s, ...act.said } : s));
+}
+
+/** The one that goes now by itself: the first waiting in the session on screen, when nothing is running. */
+export function nextToGo(all: SaidState, sessionId: string | null | undefined, running: boolean): SaidHere | undefined {
+  const first = running ? undefined : all.find((s) => s.sessionId === sessionId);
+  return first?.waiting === 'goes' ? first : undefined;
 }

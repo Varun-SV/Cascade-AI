@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { answerArrived, chatLeft } from '@cascade/speech';
 import { splitThinking } from './components/ChatPanel.js';
-import type { Said } from '@cascade/steering';
-import { nextToGo, type SaidHere } from './lib/said.js';
+import { nextToGo, type Said, type SaidHere } from '@cascade/steering';
 import { useAsk } from './lib/useAsk.js';
 import { tellIfAway } from './lib/away.js';
 // The embedded backend's Socket.IO server encodes packets with the msgpack

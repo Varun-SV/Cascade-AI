@@ -1,7 +1,6 @@
 import type { CSSProperties } from 'react';
 import { Check, Clock, CornerDownRight, Loader2, X } from 'lucide-react';
-import { standing } from '@cascade/steering';
-import type { SaidHere } from '../lib/said.js';
+import { standing, type SaidHere } from '@cascade/steering';
 
 const quiet: CSSProperties = { background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', fontSize: 11, fontFamily: 'inherit', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 };
 

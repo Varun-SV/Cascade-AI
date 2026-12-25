@@ -43,6 +43,8 @@ export interface LiveAreaOptions {
   showDetails: boolean;
   /** Whether the agent-to-agent comms feed wants to render. */
   showComms: boolean;
+  /** Rows of what was typed during a run (SaidLines). */
+  saidRows?: number;
 }
 
 export type AdaptiveLayoutMode = 'narrow' | 'medium' | 'wide';
@@ -73,6 +75,7 @@ export function computeLiveAreaBudget(rows: number, opts: LiveAreaOptions): Live
 
   const fixed = FIXED_CHROME_ROWS
     + STREAM_TAIL_ROWS
+    + (opts.saidRows ?? 0)
     + (opts.isTypingCommand ? SLASH_PANEL_ROWS : 0);
 
   let available = safeRows - 2 - fixed;
@@ -164,6 +167,7 @@ export function computeTranscriptRows(
   const safeRows = Number.isFinite(rows) && rows > 0 ? rows : 40;
   const used = FIXED_CHROME_ROWS
     + STREAM_TAIL_ROWS
+    + (opts.saidRows ?? 0)
     + (opts.isTypingCommand ? SLASH_PANEL_ROWS : 0)
     + (opts.treeVisible ? budget.treeMaxRows : 0)
     + (opts.showDetails && budget.showTimeline ? TIMELINE_ROWS : 0)

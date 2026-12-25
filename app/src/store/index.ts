@@ -1,6 +1,6 @@
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
-import { saidReducer, type SaidAction, type SaidState } from '../lib/said.js';
+import { saidReducer, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -189,7 +189,7 @@ export interface AppState {
   showContinue: boolean;
   /** Messages waiting to be sent, by session: kept until sent, across restarts (lib/drafts.ts). */
   composerDrafts: Record<string, ComposerDraft>;
-  /** What the user said while runs were going, and where each stands (lib/said.ts). */
+  /** What the user said while runs were going, and where each stands (src/core/steering/standing.ts). */
   said: SaidState;
 }
 

@@ -8,9 +8,10 @@
 
 import type { ConversationMessage, Message } from '../../types.js';
 import type { Checkpoint } from '../../core/checkpoints.js';
+import { withAdded } from '../../core/steering/changes.js';
 
-/** A transcript entry; `command` marks a slash command or its output. */
-export type TranscriptMessage = Message & { command?: boolean };
+/** A transcript entry; `command` marks a slash command or its output, `added` a change to the request before it. */
+export type TranscriptMessage = Message & { command?: boolean; added?: boolean };
 
 /** True for a prompt the person sent or an answer the model gave. */
 export function isTurn(m: TranscriptMessage): m is TranscriptMessage & { role: 'user' | 'assistant' } {
@@ -19,14 +20,20 @@ export function isTurn(m: TranscriptMessage): m is TranscriptMessage & { role: '
 
 /** The conversation as the model is given it: no slash commands, their output, errors or notices. */
 export function conversationHistory(messages: TranscriptMessage[]): ConversationMessage[] {
-  return messages.filter(isTurn).map((m) => ({ role: m.role, content: m.content }));
+  const turns = messages.filter(isTurn);
+  return turns.flatMap((m, i) => {
+    if (m.added) return [];
+    const next = turns.findIndex((t, j) => j > i && !t.added);
+    const added = m.role === 'user' ? turns.slice(i + 1, next < 0 ? undefined : next).map((t) => ({ id: t.id, text: t.content, status: 'done' as const })) : [];
+    return [{ role: m.role, content: withAdded(m.content, added) }];
+  });
 }
 
 /** The last prompt the person sent (not a slash command), or null. */
 export function lastPrompt(messages: TranscriptMessage[]): string | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (isTurn(m) && m.role === 'user' && typeof m.content === 'string') return m.content;
+    if (isTurn(m) && m.role === 'user' && !m.added && typeof m.content === 'string') return m.content;
   }
   return null;
 }
