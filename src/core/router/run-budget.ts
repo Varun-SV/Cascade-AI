@@ -14,6 +14,7 @@
 
 import type { ModelInfo } from '../../types.js';
 import { calculateCost } from '../../utils/cost.js';
+import { isPricingUnknown } from './pricing.js';
 
 /** The share of a per-run cap kept back for writing the answer. */
 export const WRAP_UP_RESERVE = 0.2;
@@ -101,6 +102,11 @@ const WORKERS_PER_SECTION = 2;
 /** One call of the plan's shape on `model`; 0 when there is no model or no price. */
 export function plannedCallUsd(model: ModelInfo | null | undefined): number {
   return model ? calculateCost(PLANNED_CALL.inputTokens, PLANNED_CALL.outputTokens, model) : 0;
+}
+
+/** The same, to compare models by: without a price it is not known to be cheap, and `plannedCallUsd` is 0. */
+export function knownCallUsd(model: ModelInfo): number {
+  return isPricingUnknown(model) ? Number.POSITIVE_INFINITY : plannedCallUsd(model);
 }
 
 /** How many workers a section's share of the budget pays for (Infinity when unpriced). */
