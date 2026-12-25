@@ -626,7 +626,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     this.changesHeard += parts.length;
     this.sendStatusUpdate({
       progressPct: this.progress, status: 'IN_PROGRESS',
-      currentAction: `You asked for a change: ${parts.length ? `passed to ${parts.map((p) => p.section.sectionTitle).join(' and ')}` : 'it goes into the plan'}`,
+      currentAction: parts.length ? `Passed your change to ${parts.map((p) => p.section.sectionTitle).join(' and ')}` : 'Your change goes into the plan',
     });
     for (const part of parts) if (!part.manager.takeChange(change)) this.toTakeUp.add(part);
     // At once, where work goes on side by side. What is left is done before the next review.

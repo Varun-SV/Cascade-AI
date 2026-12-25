@@ -903,6 +903,13 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     res.json({ ok: true, verdict });
   });
 
+  // One that was still to go after this answer: it was sent, or the user no longer wants it.
+  app.delete('/api/messages/:id/steered/:said', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
+    const { id, said } = req.params;
+    if (typeof id !== 'string' || typeof said !== 'string') { res.status(400).json({ error: 'Invalid message id' }); return; }
+    res.json({ ok: store.dropSteered(id, req.session!.userId, said) });
+  });
+
   app.delete('/api/messages/:id/feedback', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
     const id = req.params['id'];
     if (typeof id !== 'string') { res.status(400).json({ error: 'Invalid message id' }); return; }

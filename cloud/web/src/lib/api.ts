@@ -240,6 +240,11 @@ export function getMessages(
   return json(fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, { credentials: 'include' }));
 }
 
+/** Forget a message that was still to go after this answer (see useSaid.ts): it was sent, or taken back. */
+export function dropSteered(messageId: string, id: string): Promise<{ ok: true }> {
+  return json(fetch(`/api/messages/${encodeURIComponent(messageId)}/steered/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }));
+}
+
 /** Branching: switch the active path to a chosen sibling; returns the new path. */
 export function selectBranch(conversationId: string, messageId: string): Promise<{ messages: CloudMessage[] }> {
   return json(

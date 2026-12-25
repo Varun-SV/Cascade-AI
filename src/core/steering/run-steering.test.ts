@@ -125,7 +125,7 @@ describe('a change sent while the work is going on', () => {
     await r.when('work', about('Do api-work'));
     r.cascade.steer(RUST);
     await new Promise((s) => setTimeout(s, 30));
-    expect(r.actions.at(-1)).toMatch(/You asked for a change.*Backend/);
+    expect(r.actions.at(-1)).toBe('Passed your change to Backend');
     first.open('written in Go');
     await r.run;
     const review = r.of('review')[0]!.text;

@@ -264,6 +264,14 @@ export default function App() {
     }
     chat.send(input);
   };
+  // What was said for after a run goes once its chat is free, as if it had been typed then.
+  const sendWaiting = (id: string) => { const prompt = chat.takeWaiting(id); if (prompt) send({ prompt }); };
+  const nextToGo = chat.nextToGo?.id;
+  const waitsForOthers = chat.busy && !chat.busyHere && (chat.startWaits || (runLimit !== null && chat.runCount >= runLimit));
+  useEffect(() => {
+    if (nextToGo && !waitsForOthers && providers.length > 0) sendWaiting(nextToGo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by what decides it; the functions are new on every render
+  }, [nextToGo, waitsForOthers, providers.length]);
   // "Use my devices instead": switch Settings → Browser back to My devices and send the same
   // message here, so a paired extension, CLI or desktop app gets it through the relay. Only if
   // the dialog is still this one and the same chat is still on screen once the switch is saved.
@@ -591,7 +599,7 @@ export default function App() {
             // This chat's run only: a run left going in another chat is not this one's progress.
             busy={chat.busyHere}
             // Other chats may run alongside, up to the plan's limit: at the limit, this one waits.
-            elsewhereBusy={chat.busy && !chat.busyHere && (chat.startWaits || (runLimit !== null && chat.runCount >= runLimit))}
+            elsewhereBusy={waitsForOthers}
             error={chat.error}
             status={chat.status}
             hasProviders={providers.length > 0}
@@ -617,6 +625,12 @@ export default function App() {
             onSkillChange={setSkillId}
             onSend={send}
             onStop={chat.stop}
+            onSay={chat.say}
+            said={chat.said}
+            upNext={chat.upNext}
+            onSetCourse={chat.setCourse}
+            onTakeBack={chat.takeBack}
+            onSendWaiting={sendWaiting}
             browserLiveView={chat.browserLiveView}
             browserActive={chat.browserActive}
             browserFrame={chat.browserFrame}

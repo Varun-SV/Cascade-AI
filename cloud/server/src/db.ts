@@ -1155,6 +1155,16 @@ export class CloudStore {
     return this.deserializeMessage(row);
   }
 
+  /** Forget one message that was still to go after an answer. What went into the answer stays with it. */
+  dropSteered(messageId: string, userId: string, id: string): boolean {
+    const message = this.getMessageById(messageId);
+    if (!message?.steered || !this.getConversation(message.conversationId, userId)) return false;
+    const left = message.steered.filter((s) => s.id !== id || s.status !== 'next');
+    if (left.length === message.steered.length) return false;
+    this.db.prepare('UPDATE messages SET steered_json = ? WHERE id = ?').run(left.length ? JSON.stringify(left) : null, messageId);
+    return true;
+  }
+
   /**
    * Tier mix for a user's runs since `sinceMs` — a count of assistant messages
    * grouped by the tier that produced them. Powers "Tier mix — today".

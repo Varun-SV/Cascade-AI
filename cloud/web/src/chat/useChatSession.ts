@@ -4,7 +4,8 @@ import { environmentForRun } from '../lib/workspaceRun.js';
 import { plainAction } from '../lib/plainStatus.js';
 import type { Socket } from 'socket.io-client';
 import type { ProviderConfig, WhyReport } from '../lib/types.js';
-import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback } from '../lib/api.js';
+import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback, dropSteered } from '../lib/api.js';
+import { useSaid, type Said, type UpNext } from './useSaid.js';
 import { estimateConversationTokens, contextWindowFor } from '../lib/tokens.js';
 import {
   localModelEnabled, fastAnswerModel, tierParams, extendedContext, shareLearning, thinkingLevel, setThinkingLevel, type ThinkingLevel,
@@ -45,6 +46,8 @@ export interface ChatMessage {
   siblingIds?: string[];
   /** Thumbs verdict already cast on this reply, when the user has rated it. */
   verdict?: 'good' | 'bad';
+  /** What the user said to the run while it was writing this reply, and what came of it. */
+  steered?: Said[];
 }
 
 /** Map a server message (active-path row) into the client's ChatMessage shape. */
@@ -54,6 +57,7 @@ export function toChatMessage(m: {
   attachments?: Array<{ id: string; mime: string }>;
   /** A reply from a run the user stopped. */
   cancelled?: boolean;
+  steered?: Said[];
 }): ChatMessage {
   let why: WhyReport | null = null;
   if (m.why) { try { why = JSON.parse(m.why) as WhyReport; } catch { why = null; } }
@@ -69,8 +73,18 @@ export function toChatMessage(m: {
     why,
     attachments: m.attachments?.map((a) => ({ id: a.id, mime: a.mime })),
     ...(m.cancelled ? { cancelled: true } : {}),
+    ...(m.steered?.length ? { steered: m.steered } : {}),
   };
 }
+
+/** When to read a chat again after its run: at once, and after a failure (a blip, too many requests in a minute) a few times more. */
+const RELOAD_WAITS_MS = [0, 2_000, 8_000, 30_000, 30_000];
+
+/** What was still to go after the last answer of a chat, as it was saved with it. */
+const leftOver = (messages: readonly ChatMessage[]): UpNext[] => {
+  const last = messages.at(-1);
+  return last?.role === 'assistant' ? (last.steered ?? []).filter((s) => s.status === 'next').map((s) => ({ ...s, waiting: 'asks' })) : [];
+};
 
 /** A step a run took in the user's own browser, as the server words it. */
 export interface BrowserStep { kind: string; summary: string; ok: boolean; at: number; url?: string; title?: string; why?: string; /** Which of the run's tabs, once it has more than one. */ tab?: number }
@@ -95,6 +109,7 @@ interface ChatRunAck {
   savedUsd?: number;
   savedPct?: number;
   cancelled?: boolean;
+  steered?: Said[];
   error?: string;
 }
 
@@ -506,6 +521,7 @@ export function useChatSession(
   const [lastStart, setLastStart] = useState<{ key: string; seq: number } | null>(null);
   // Redraws when a run the pane has left is named (its count and the sidebar read it).
   const [, setRunsNamed] = useState(0);
+  const saidTo = useSaid(socket);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   // Read inside socket handlers, which are registered once per connection and
@@ -2144,21 +2160,38 @@ export function useChatSession(
   // Re-fetch the conversation's active path from the server (the authoritative
   // tree). Used after any run or branch operation so the transcript, message
   // ids, and per-message sibling counts (< n/m >) always match the server.
+  /** Transcripts on their way: what is to go next waits until the one it follows is on screen. */
+  const [reloading, setReloading] = useState(0);
   const reloadActivePath = useCallback(async (cid: string) => {
+    setReloading((n) => n + 1);
     try {
-      // Verdicts ride along with the transcript so a rated reply still shows
-      // its thumb after a reload. Fetched together, but failing independently:
-      // a feedback hiccup must not cost the user their messages.
-      const [{ messages: rows }, fb] = await Promise.all([
-        getMessages(cid),
-        fetchFeedback(cid).catch(() => ({ feedback: {} as Record<string, 'good' | 'bad'> })),
-      ]);
-      setMessages(rows.map((r) => {
-        const m = toChatMessage(r);
-        const v = fb.feedback[m.id];
-        return v ? { ...m, verdict: v } : m;
-      }));
-    } catch { /* keep the optimistic transcript on a transient fetch error */ }
+      // More than once: for a page that was cut off, this is the only way the answer gets here.
+      for (const wait of RELOAD_WAITS_MS) {
+        if (wait) {
+          await new Promise((r) => setTimeout(r, wait));
+          // Another chat is on screen by now, or this one has moved on and will be read again.
+          if (activeConversationId() !== cid || busyHereNow()) return;
+        }
+        try {
+          // Verdicts ride along with the transcript so a rated reply still shows
+          // its thumb after a reload. Fetched together, but failing independently:
+          // a feedback hiccup must not cost the user their messages.
+          const [{ messages: rows }, fb] = await Promise.all([
+            getMessages(cid),
+            fetchFeedback(cid).catch(() => ({ feedback: {} as Record<string, 'good' | 'bad'> })),
+          ]);
+          setMessages(rows.map((r) => {
+            const m = toChatMessage(r);
+            const v = fb.feedback[m.id];
+            return v ? { ...m, verdict: v } : m;
+          }));
+          return;
+        } catch { /* keep the optimistic transcript, and try again */ }
+      }
+    } finally {
+      setReloading((n) => n - 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- both read refs, and are the same on every render
   }, []);
 
   /**
@@ -3164,6 +3197,7 @@ export function useChatSession(
         // Busy again, in case every other run ended while this send waited for the classifier.
         setBusy(true);
         socket.emit('chat:run', payload, onAck);
+        saidTo.follow({ runId: thisRunId, ...(payload.conversationId ? { conversationId: payload.conversationId } : {}) }, leftOver(transcriptBeforeSend));
       };
 
       const onAck = (ack: ChatRunAck) => {
@@ -3311,6 +3345,7 @@ export function useChatSession(
                 model: ack.model ?? null,
                 why,
                 cancelled: ack.cancelled ?? false,
+                ...(ack.steered?.length ? { steered: ack.steered } : {}),
               },
             ];
           });
@@ -3577,6 +3612,56 @@ export function useChatSession(
     } catch { /* keep the current path on failure */ }
   }, [conversationId, busy]);
 
+  // ── What the user says while a run is going on ──
+  const here = activeConversationId();
+  const runsHere = shownRuns();
+  const saidHere = saidTo.kept.filter((s) => (s.waiting ? s.conversationId === here : !!s.runId && runsHere.includes(s.runId)));
+  /** Told to the run going on, for its place in the chat. */
+  const said: Said[] = saidHere.filter((s) => s.status !== 'next').map(saidTo.shown);
+  /** Still to go in this chat, in order: once this run is over, or once the user says so. */
+  const upNext: UpNext[] = [
+    ...(busy && busyHereNow() ? [] : saidTo.unknown(leftOver(messages))),
+    ...saidHere.filter((s) => s.status === 'next').map(saidTo.shown),
+  ];
+  const lastMessage = messages.at(-1);
+  const answered = lastMessage?.role === 'assistant' && !lastMessage.streaming;
+  /** The one to send now, by itself: the chat is free, and the answer it was to follow is there. */
+  const nextToGo = answered && !reloading && !(busy && busyHereNow()) ? upNext.find((s) => s.waiting === 'goes') ?? null : null;
+
+  /** Say something to the run going on in this chat. */
+  const say = (text: string) => {
+    const words = text.trim();
+    // Of several runs in one chat (a duplicated tab), the last one started. One still on its way
+    // out has no run yet: what is said goes on behind it.
+    const runId = pendingSendRef.current ? undefined : shownRuns().at(-1);
+    const conversationId = activeConversationId();
+    if (words) saidTo.say({ ...(runId ? { runId } : {}), ...(conversationId ? { conversationId } : {}) }, { text: words });
+  };
+  /** `change`: it is for this run after all. `next`: it goes after it instead. The server says whether it still can. */
+  const setCourse = (id: string, as: 'change' | 'next') => {
+    const s = saidTo.kept.find((k) => k.id === id);
+    if (s?.runId && !s.waiting) saidTo.say({ runId: s.runId }, s, as);
+  };
+  const forget = (id: string): boolean => {
+    if (!saidTo.drop(id)) return false;
+    const message = messages.find((m) => m.steered?.some((s) => s.id === id));
+    if (message) {
+      setMessages((all) => all.map((m) => (m.id === message.id ? { ...m, steered: m.steered?.filter((s) => s.id !== id) } : m)));
+      void dropSteered(message.id, id).catch(() => { /* it is there again after a reload, and can go then */ });
+    }
+    return true;
+  };
+  const takeBack = (id: string) => {
+    const s = saidTo.kept.find((k) => k.id === id);
+    if (s?.runId && !s.waiting) socket?.emit('chat:unsteer', { runId: s.runId, id });
+    else forget(id);
+  };
+  /** One of those waiting, to be sent: its words, which are then no longer waiting. */
+  const takeWaiting = (id: string): string | undefined => {
+    const s = upNext.find((u) => u.id === id);
+    return s && forget(id) ? s.text : undefined;
+  };
+
   // Context meter inputs, derived from the LOADED conversation (not the last
   // run's throughput) so they're accurate and survive a page refresh. The
   // window comes from the most recent assistant model that actually served this
@@ -3632,5 +3717,6 @@ export function useChatSession(
     takeOverBrowser, handBackBrowser, sendBrowserInput, setBrowserCapture,
     markBrowserFrameShown,
     toolApprovals, resolveToolApproval, clarifications, answerClarification,
+    said, upNext, nextToGo, say, setCourse, takeBack, takeWaiting,
   };
 }

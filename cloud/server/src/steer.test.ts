@@ -100,6 +100,13 @@ describe('something said to a run that is going on', () => {
     await s.ask('Something else', { conversationId: got.conversationId });
     expect(s.stub.bodies.join('\n')).not.toContain('tweet');
     expect(snapshotOf('t', s.store.getActivePath(got.conversationId), () => 0).messages.map((m) => m.content).join()).not.toContain('tweet');
+    // Sent or no longer wanted, it is forgotten: by its owner only, and never one that is in an answer.
+    const [, answer] = s.store.getActivePath(got.conversationId);
+    expect(s.store.dropSteered(answer!.id, 'someone else', 'm1')).toBe(false);
+    expect(s.store.dropSteered(answer!.id, s.userId, 'm1')).toBe(true);
+    expect(s.store.getMessageById(answer!.id)!.steered!.map((m) => m.id)).toEqual(['m2']);
+    expect(s.store.dropSteered(answer!.id, s.userId, 'm2')).toBe(true);
+    expect(s.store.getMessageById(answer!.id)!.steered).toBeUndefined();
   }, 8_000);
 
   it('is not lost when it comes before the run has got going, and is never taken by another run', async () => {
