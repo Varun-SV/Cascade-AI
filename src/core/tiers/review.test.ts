@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { describe, expect, it } from 'vitest';
-import { parseReviewResponse, reviewStatusLine } from './review.js';
+import { finalReviewPrompt, parseReviewResponse, reviewStatusLine } from './review.js';
 
 /** The shape the reviewer is asked for. */
 const structured = `REJECTED
@@ -99,6 +99,36 @@ describe('when the reviewer answers in prose anyway', () => {
     expect(v.reason).toContain('No sources cited');
     expect(v.reason).toContain('Build vs buy');
     expect(v.reason!.split('\n')).toHaveLength(5);
+  });
+});
+
+describe('a verdict given after what it looked for', () => {
+  const looked = 'CHECK: a name → "Kothrud Kettle"\nCHECK: three posts → only two of them';
+
+  it('is read from its own line, with what it looked for left out', () => {
+    expect(parseReviewResponse(`${looked}\n\nAPPROVED`)).toEqual({ approved: true, gaps: [] });
+    const v = parseReviewResponse(`${looked}\n\n**REJECTED**\nSummary: One post is missing.\n- The third post is missing || Posts || They asked for three.`);
+    expect(v).toMatchObject({ approved: false, summary: 'One post is missing.', gaps: [{ title: 'The third post is missing', sections: ['Posts'], detail: 'They asked for three.' }] });
+    expect(parseReviewResponse('Verdict: APPROVED').approved).toBe(true);
+    // The word inside what it looked for is not the verdict.
+    expect(parseReviewResponse('CHECK: the budget → approved by the board, but no figure\nREJECTED\n- No figure || all || x').approved).toBe(false);
+  });
+
+  it('is none when the reply holds none: nothing was found, and no pass is spent on it', () => {
+    for (const raw of ['', '  \n', looked]) expect(parseReviewResponse(raw), raw).toEqual({ approved: true, gaps: [] });
+  });
+});
+
+describe('the final review', () => {
+  it('is asked to look for each thing first, and told what is no fault', () => {
+    const prompt = finalReviewPrompt('Three posts', '**Posts**\n<work>\nPost 1\n</work>');
+    expect(prompt).toMatch(/<request>\nThree posts\n<\/request>[\s\S]*<made>\n\*\*Posts\*\*[\s\S]*Never reject for style[\s\S]*CHECK:[\s\S]*APPROVED[\s\S]*REJECTED/);
+    expect(prompt).not.toContain('An earlier check');
+  });
+
+  it('checks after a fix what was found before it, not something else', () => {
+    const prompt = finalReviewPrompt('Three posts', 'x', { earlier: [{ title: 'The third post is missing.', detail: 'They asked for three.' }, { title: 'A price differs.' }], more: '\nThe tests passed.' });
+    expect(prompt).toMatch(/The tests passed\.\n\nAn earlier check found[\s\S]*1\. The third post is missing\. They asked for three\.\n2\. A price differs\.\nSee whether each of these is right now/);
   });
 });
 

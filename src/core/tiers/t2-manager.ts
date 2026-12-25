@@ -39,6 +39,7 @@ import { describeBrowserForPlanner } from './browser-planning.js';
 import { describeGenerationForPlanner } from '../multimodal/registry.js';
 import { compileSubtaskGraph } from '../orchestration/adapters.js';
 import { planSpecShape, typedFieldRules } from './plan-spec.js';
+import { handoverBlock } from './handover.js';
 import { keepFirst, workersWithin } from '../router/run-budget.js';
 import { parseModelJson } from '../../utils/json-extract.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
@@ -695,7 +696,7 @@ export class T2Manager extends BaseTier {
     for (const work of add) {
       const piece: T2ToT3Assignment = {
         ...work, subtaskId: `added-${this.id}-${++this.additions}`, constraints: [], peerT3Ids: [], parentT2: this.id,
-        ...(this.assignment ? { sectionTitle: this.assignment.sectionTitle } : {}), ...this.originalRequestFor({}), changes: changes.map((c) => ({ ...c })),
+        ...(this.assignment ? { sectionTitle: this.assignment.sectionTitle } : {}), ...this.contextFor({}), changes: changes.map((c) => ({ ...c })),
       };
       this.pieces.set(piece.subtaskId, piece);
       this.added.push(piece);
@@ -833,7 +834,7 @@ export class T2Manager extends BaseTier {
 ${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager', assignment.impliedRequirements)}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
+${handoverBlock(assignment.handover, 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
 Return a JSON array of subtask objects, each with:
 - subtaskId: string (unique)
 - subtaskTitle: string
@@ -886,16 +887,18 @@ Return ONLY the JSON array.`;
   }
 
   /**
-   * The user's request and the planner's unstated requirements for a worker's
-   * assignment: what it already carries, else this section's. Spread into an
-   * assignment, so nothing is added when neither has them.
+   * What a worker's assignment gets of its section's: the user's request and the
+   * planner's unstated requirements, unless it carries its own, and the work the
+   * section builds on, always the section's one list (T1 keeps that up to date).
+   * Spread into an assignment, so nothing is added where there is none.
    */
-  private originalRequestFor(subtask: { originalRequest?: string; impliedRequirements?: string[] }): { originalRequest?: string; impliedRequirements?: string[] } {
+  private contextFor(subtask: { originalRequest?: string; impliedRequirements?: string[] }): Pick<T2ToT3Assignment, 'originalRequest' | 'impliedRequirements' | 'handover'> {
     const request = subtask.originalRequest ?? this.assignment?.originalRequest;
     const implied = subtask.impliedRequirements ?? this.assignment?.impliedRequirements;
     return {
       ...(request ? { originalRequest: request } : {}),
       ...(implied?.length ? { impliedRequirements: implied } : {}),
+      ...(this.assignment?.handover ? { handover: this.assignment.handover } : {}),
     };
   }
 
@@ -922,7 +925,7 @@ Return ONLY the JSON array.`;
         const worker = this.t3Workers.get(result.subtaskId);
         const own = worker?.getAssignment?.();
         return canRevise(result) && !unrecoverableIssue(result.issues) && !questions.has(result.subtaskId) && worker && own
-          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames() }] : [];
+          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded() }] : [];
       });
       if (!stuck.length) break;
       this.throwIfCancelled();
@@ -1035,7 +1038,7 @@ Return ONLY the JSON array.`;
     const assignments: T2ToT3Assignment[] = subtasks.map((s) => ({
       ...s,
       parentT2: this.id,
-      ...this.originalRequestFor(s),
+      ...this.contextFor(s),
       // One list per piece, kept through every copy of it: a worker finds a new change there. Never
       // what a plan says it holds: only the user's own words go in.
       changes: [],
@@ -1435,7 +1438,7 @@ Return ONLY the JSON array.`;
             addedThisWave++;
             const assignment: T2ToT3Assignment = {
               ...req,
-              ...this.originalRequestFor(req),
+              ...this.contextFor(req),
               subtaskId: `reinf-${this.id}-${reinforcementsAdded}`,
               dependsOn: [],
               peerT3Ids: [],

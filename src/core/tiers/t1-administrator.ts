@@ -3,8 +3,9 @@
 // ─────────────────────────────────────────────
 
 import { writeGuardedWorkspaceFile } from '../../tools/utils/guarded-write.js';
-import { parseReviewResponse, reviewStatusLine, REVIEW_FORMAT_INSTRUCTIONS, type ReviewVerdict } from './review.js';
+import { parseReviewResponse, reviewStatusLine, finalReviewPrompt, type ReviewVerdict } from './review.js';
 import type {
+  Handover,
   ModelInfo,
   CascadeConfig,
   ConversationMessage,
@@ -50,6 +51,7 @@ import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequir
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
+import { MAX_REVIEW_CHARS, handOver, handoverRoom, workOf } from './handover.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
@@ -147,6 +149,10 @@ interface Part {
   id: string;
   section: T1ToT2Assignment;
   manager: T2Manager;
+  /** The parts it builds on: those its plan names and, in a fix pass, all that was done before it. */
+  base: Part[];
+  /** What they came to. Its manager and workers read this one list, so it is kept as they are now (handOn). */
+  handover: Handover[];
   work?: Promise<T2Result>;
   result?: T2Result;
 }
@@ -478,6 +484,10 @@ export class T1Administrator extends BaseTier implements Steerable {
     // and the client carries the last review forward across updates that omit
     // the field. See the clear below.
     let reviewSettled = false;
+    // What the last review found, for the next one to check: asked afresh, a model finds other things each time.
+    let rejected: { verdict: ReviewVerdict; heard: number } | undefined;
+    // What the last pass made. One that failed before it is what that pass was for.
+    let lastPass = allT2Results;
     // Wrapping up: what is done is what the answer is written from. A review
     // could only ask for more work, and the correction plan it leads to would
     // be refused.
@@ -489,7 +499,11 @@ export class T1Administrator extends BaseTier implements Steerable {
       await this.workChangesIn();
       allT2Results = this.latest(allT2Results);
       const heard = this.changesHeard;
-      const reviewResult = await this.reviewT2Outputs(this.now(enrichedPrompt), plan, allT2Results);
+      const reviewResult = await this.reviewT2Outputs(this.now(enrichedPrompt), plan, allT2Results, {
+        lastPass: this.latest(lastPass),
+        // All of it is looked at again when the user has asked for something since.
+        ...(rejected?.heard === heard ? { earlier: rejected.verdict } : {}),
+      });
       // Something was asked for while it was being reviewed: the work is not what the review saw.
       await this.router.getSteering?.()?.settled();
       if (this.changesHeard !== heard) continue;
@@ -521,6 +535,7 @@ export class T1Administrator extends BaseTier implements Steerable {
         review: reviewResult,
       });
 
+      rejected = { verdict: reviewResult, heard };
       const okBefore = okCount(allT2Results);
       // Ground the correction call in what's actually done — otherwise "Do not
       // repeat successful sections" is an unverified instruction with nothing
@@ -541,7 +556,7 @@ Review reason: ${reviewResult.reason}
 
 Original goal: ${this.now(enrichedPrompt)}
 
-Create a CORRECTION PLAN that contains only the new sections needed to fix the issues. Do not repeat successful sections.${onDisk ? ' Files listed as already in the workspace are there now: plan to check, fix or finish them where they are, and write one again from scratch only when the review says it is wrong.' : ''}`, correctionContext));
+Create a CORRECTION PLAN that contains only the new sections needed to fix the issues. Do not repeat successful sections. Whoever does them is given the work done so far, so say what to change or add in it, and never ask for what is there to be made again.${onDisk ? ' Files listed as already in the workspace are there now: plan to check, fix or finish them where they are, and write one again from scratch only when the review says it is wrong.' : ''}`, correctionContext));
       } catch (err) {
         // The budget ran down to the answer's reserve during the review: write
         // the answer from what is done rather than lose it.
@@ -558,6 +573,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       await this.noteFilesBefore(fixSections, false);
       const correctionResults = await this.dispatchT2Managers(fixSections);
       allT2Results = [...allT2Results, ...correctionResults];
+      lastPass = correctionResults;
 
       // Early-stop: a corrective pass that produced NO new successful/partial
       // section isn't converging — stop now with the best partial result instead
@@ -664,7 +680,19 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     const before = await part.work;
     // A section with nothing to change yet: the review sends for it again, with the change in the request.
     if (!before?.t3Results.length) return;
+    this.handOn(part);
     this.handIn(part, await part.manager.workIn(part.result ?? before), part.result ?? before);
+    // What builds on it is told what it is now, and gone over when it was done already.
+    for (const p of this.parts) if (p.work && p.base.includes(part) && this.handOn(p) && p.result) this.toTakeUp.add(p);
+    if (this.router.getT3ExecutionMode?.() !== 'sequential') this.takeUpAgain();
+  }
+
+  /** Give a section what it builds on, as that is now. False when it has it already. */
+  private handOn(part: Part): boolean {
+    const now = handOver(part.base.flatMap((p) => p.result ?? []), handoverRoom(this.router.getModelForTier?.('T3')?.contextWindow));
+    if (now.length === part.handover.length && now.every((h, i) => h.output === part.handover[i]!.output)) return false;
+    part.handover.splice(0, part.handover.length, ...now);
+    return true;
   }
 
   private handIn(part: Part, result: T2Result, before?: T2Result): void {
@@ -729,13 +757,16 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     originalPrompt: string,
     plan: TaskPlan,
     t2Results: T2Result[],
+    /** After a fix pass: what that made, and what the last review found, for which it was made. */
+    { lastPass = t2Results, earlier }: { lastPass?: T2Result[]; earlier?: ReviewVerdict } = {},
   ): Promise<ReviewVerdict> {
     // FAILED only, deliberately not BLOCKED. A blocked section was never
     // attempted, so it has no error of its own to report — and the section that
     // DID fail is already in this list, which is the one the corrective pass
     // needs to act on. Counting blocked ones too used to pad this message with
     // N sections that had nothing wrong with them.
-    const failedSections = t2Results.filter(r => r.status === 'FAILED');
+    // And only of the last pass: a fix may have made what one before it did not.
+    const failedSections = lastPass.filter(r => r.status === 'FAILED');
     if (failedSections.length > 0) {
       // A hard failure is already structured — one gap per failed section,
       // attributed to it. No model call needed to say what a thrown error was.
@@ -755,45 +786,43 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       };
     }
 
+    // The work itself, and its manager's summary only where the work is too long to show whole. A
+    // summary leaves things out, and the review took what it left out for missing: a team of six
+    // whose summary named two was sent back as incomplete, and the fix pass made up another four.
+    const work = workOf(t2Results, MAX_REVIEW_CHARS);
+
     // A section can be PARTIAL for two very different reasons: the pipeline
     // fell short, or the user was asked about an escalation and explicitly
     // chose "skip this section, keep what it produced". The reviewer only
-    // ever sees the summary text below — without this note it cannot tell
+    // ever sees the text below — without this note it cannot tell
     // the two apart, and would flag the second as a deficiency and generate a
     // correction plan that redoes exactly the work the user just chose to
     // stop. Kept IN the prompt (not filtered out) so its absence doesn't
     // itself read as a gap; the note tells the reviewer what the silence means.
     const steering = this.router.getSteering?.();
     const sectionsText = t2Results
-      .map((r) => {
+      .map((r, i) => {
         const skipNote = r.userSkipped
           ? '\n[The user was asked to retry or skip this section and explicitly chose to SKIP it. This is an intentional decision, not a failure — do not cite it as a reason to reject.]'
           : '';
         // Without one the user has taken back since the section was handed in.
         const changeNotes = (r.changes ?? []).filter((c) => !steering || steering.stands(c.id)).map((c) => `\n[While the work was going on the user asked for: "${c.text}". ${c.in
           ? 'This section has worked it in.' : 'Whether it is in this section could not be confirmed: look for it.'}]`).join('');
-        return `**${r.sectionTitle}**\n${r.sectionSummary}${skipNote}${changeNotes}`;
+        return `**${r.sectionTitle}**\n<work>\n${work[i] || 'Nothing was made.'}\n</work>${skipNote}${changeNotes}`;
       })
       .join('\n\n');
 
-    const prompt = `You are a strict QA Reviewer for the Cascade AI system.
-Review the following execution outputs against the original user prompt.
-
-Original Request: ${originalPrompt}
-
-T2 Manager Summaries:
-${sectionsText}
-
-Does the current state of the workspace and the outputs fully satisfy the user's request?
-A section marked as user-skipped above is accepted as-is by the user's own choice — treat it as satisfied, not as a gap.${this.acceptance ? acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) : ''}
-
-${REVIEW_FORMAT_INSTRUCTIONS}`;
+    const prompt = finalReviewPrompt(originalPrompt, sectionsText, {
+      ...(earlier ? { earlier: earlier.gaps } : {}),
+      ...(this.acceptance ? { more: acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) } : {}),
+    });
 
     try {
       const result = await this.generateTracked('T1', {
         messages: [{ role: 'user', content: prompt }],
-        systemPrompt: this.systemPromptOverride + 'You are a QA Reviewer.',
-        maxTokens: 500,
+        systemPrompt: this.systemPromptOverride + 'You review work before it is handed over. You are careful and fair.',
+        // With room for a model that thinks first.
+        maxTokens: 4000,
         temperature: 0,
       });
       return parseReviewResponse(result.content);
@@ -1134,7 +1163,7 @@ Return JSON where SECTIONS can declare dependencies on other SECTIONS:
     "t3Subtasks": [...]
   }]
 }
-Use dependsOn at the SECTION level when a whole T2 Manager needs the output of a previous T2 Manager.
+Use dependsOn at the SECTION level when a whole T2 Manager needs the output of a previous T2 Manager. That manager and its workers are then given that output.
 Leave dependsOn empty for sections that can run immediately in parallel.
 
 SPEC RULES — each subtask is a self-contained spec slice (workers execute from their slice ALONE):
@@ -1463,12 +1492,15 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
 
     // Someone the user's changes can go to, those from before there was a plan first. A fix pass may
     // use a section's id again.
+    const done = this.parts.filter((p) => !isAcceptanceRun(p));
     const parts = sections.map((section, i): Part => {
       const taken = this.parts.some((p) => p.id === section.sectionId);
-      const part = { id: taken ? `${section.sectionId}-${this.parts.length}` : section.sectionId, section, manager: managers[i]! };
+      const part: Part = { id: taken ? `${section.sectionId}-${this.parts.length}` : section.sectionId, section, manager: managers[i]!, base: [], handover: [] };
       this.parts.push(part);
       return part;
     });
+    // The tests run what is in the files: they are told nothing of it.
+    for (const part of parts) if (!isAcceptanceRun(part)) part.base = [...done, ...parts.filter((p) => part.section.dependsOn?.includes(p.section.sectionId))];
     this.router.getSteering?.()?.planned();
 
     const resultMap = new Map<string, T2Result>();
@@ -1507,10 +1539,11 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
 
           if (this.router.isWrappingUp?.()) return this.notStartedForBudget(section);
           if (isAcceptanceRun(part)) this.testsOutOfDate = false;
+          this.handOn(part);
 
           try {
             part.work = manager.execute(
-              this.withRequestContext(section),
+              { ...this.withRequestContext(section), ...(part.base.length ? { handover: part.handover } : {}) },
               taskId,
               this.signal,
             );

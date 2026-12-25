@@ -50,21 +50,60 @@ const SUMMARY_MAX = 120;
 const STATUS_SUMMARY_MAX = 56;
 
 /**
- * The reviewer's requested answer format.
+ * The final review: whether the work answers the request. `sections` is each section's work;
+ * `earlier`, what the last review found, when this one follows a fix pass; `more`, anything else
+ * that decides it.
  *
- * Asking for a shape rather than a paragraph is the whole fix; the parser
- * below still copes when a model answers in prose anyway, because some will.
+ * Asked as "a strict QA reviewer" whether the outputs "fully satisfy" the request, models found
+ * something to reject in nearly any work: a post that was there, a page that was too long, parts
+ * that were not yet one document. Each such rejection costs a fix pass. So it has to look for each
+ * thing before it says that it is missing, and is told what is no fault.
  */
-export const REVIEW_FORMAT_INSTRUCTIONS = `If the outputs fully satisfy the request, reply with exactly: APPROVED
+export function finalReviewPrompt(request: string, sections: string, { earlier = [], more = '' }: { earlier?: readonly ReviewGap[]; more?: string } = {}): string {
+  return `You check finished work against what a person asked for, before it goes to them.
 
-If they do not, reply in exactly this shape and nothing else:
+WHAT THEY ASKED FOR:
+<request>
+${request}
+</request>
+
+WHAT WAS MADE, section by section:
+<made>
+${sections}
+</made>
+
+After you, all of it is put together into one answer. So it is no fault that parts are in separate sections, that something is there twice (the later one counts), or that nothing is assembled yet. Where it says that characters were left out, what they hold is there.
+
+Take the things they asked for one at a time and look for each in the work. Then decide:
+- APPROVED when each is there and right. Work that does what was asked is approved, also when you would have done it differently.
+- REJECTED only when something they asked for is nowhere in the work, is wrong, or contradicts another part, such as another price or name for the same thing.
+Never reject for style, wording, layout, a length that is near enough, something that could be added or would be nice, or a file that could not be saved when what goes in it is here.
+A section marked as user-skipped above is accepted as-is by the user's own choice: treat it as satisfied, not as a gap.${more}
+${earlier.length ? `
+An earlier check found what follows, and the sections named "Fix …" were made for it. They replace what they redo of the sections before them:
+${earlier.map((g, i) => `${i + 1}. ${g.title}${g.detail ? ` ${g.detail}` : ''}`).join('\n')}
+See whether each of these is right now. Reject again only for one that is not, or for something the fix broke: what the earlier check let pass, stands.
+` : ''}
+${REVIEW_FORMAT_INSTRUCTIONS}`;
+}
+
+/** The reviewer's requested answer: what it found first, which a verdict given first would only have to justify. */
+export const REVIEW_FORMAT_INSTRUCTIONS = `Reply in exactly this shape. First one line for each thing they asked for, with the words, names or figures of the work that show it, copied from where they stand, or what is wrong:
+
+CHECK: <the thing> → "<copied from the work>", or <what is wrong>
+
+Then, when nothing is wrong:
+
+APPROVED
+
+And otherwise:
 
 REJECTED
 Summary: <one sentence, at most 15 words, saying what is wrong overall>
-- <a single sentence naming one missing thing> || <comma-separated section titles it applies to, or "all"> || <one sentence of detail>
+- <a single sentence naming one thing that is missing or wrong> || <comma-separated section titles it applies to, or "all"> || <one sentence of detail: what they asked for, and what the work has instead>
 - <the next one, same shape>
 
-List at most 6 gaps, most important first. Keep every line on one line.`;
+List at most 6, most important first. Keep every line on one line.`;
 
 /** Trim, collapse whitespace, and cut to `max` on a word boundary where possible. */
 function tidy(text: string, max = 0): string {
@@ -108,8 +147,14 @@ function parseSections(raw: string): string[] | undefined {
  * So prose becomes a first-sentence summary plus one gap carrying the rest.
  */
 export function parseReviewResponse(raw: string): ReviewVerdict {
-  const text = raw.trim();
-  if (/^approved\b/i.test(text)) return { approved: true, gaps: [] };
+  // The verdict comes after what it looked for.
+  const all = raw.trim();
+  const verdict = /^\W*(?:verdict\W*)?(approved|rejected)\b/im.exec(all);
+  if (verdict?.[1]!.toLowerCase() === 'approved') return { approved: true, gaps: [] };
+  // None at all, as when the call fails: a model that thought or looked up to its limit found nothing
+  // it got to say, and an empty reply was taken for a rejection.
+  if (!verdict && (!all || /^\W*check\s*:/i.test(all))) return { approved: true, gaps: [] };
+  const text = verdict ? all.slice(verdict.index).replace(/^\W*(?:verdict\W*)?/i, '') : all;
 
   const body = text.replace(/^rejected\s*:?\s*/i, '').trim();
   const lines = body.split('\n').map((l) => l.trim()).filter(Boolean);
