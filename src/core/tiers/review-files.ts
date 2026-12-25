@@ -7,6 +7,7 @@
  */
 import { readGuardedWorkspaceFile, type GuardedFile } from '../../tools/utils/guarded-read.js';
 import type { GuardedWriteHost } from '../../tools/utils/guarded-write.js';
+import { RedactionLayer } from '../audit/redaction.js';
 
 /** All of them together, and one of them: a longer one is named with its size. */
 const MOST = 60_000;
@@ -50,8 +51,9 @@ export async function filesForReview(host: GuardedWriteHost, { theirs, maybe }: 
   // Names are told of files that don't fit: some room is kept for them.
   const forNames = Math.min(NAMES_ROOM, Math.floor(most / 3));
   let any = named.length > 0;
-  for (const { name, bytes, data } of elsewhere ? [] : await look(theirs, Math.min(ONE, most))) {
-    if (data && text.add(`<file name="${name}">\n${data.toString('utf8').trimEnd()}\n</file>`, forNames)) any = true;
+  for (const { name, bytes, text: content } of elsewhere ? [] : await look(theirs, Math.min(ONE, most))) {
+    // As a worker's answer on its way up: its model may be another provider's than the one that wrote it.
+    if (content !== undefined && text.add(`<file name="${name}">\n${RedactionLayer.redact(content).trimEnd()}\n</file>`, forNames)) any = true;
     else named.push(`${name} (${size(bytes)})`);
   }
   const others = elsewhere ? [...maybe] : (await look(maybe, -1)).map((f) => f.name);
@@ -61,7 +63,7 @@ export async function filesForReview(host: GuardedWriteHost, { theirs, maybe }: 
   return text.toString();
 }
 
-const HEADING = 'THE FILES they made or changed, as they are in the workspace now. Go by these where a section only says what it did:';
+const HEADING = 'THE FILES they made or changed, as they are in the workspace now. Go by these where a section only says what it did. A [REDACTED_…] marker stands for a password or somebody\'s details, taken out here and not missing in the file:';
 
 /** Text of at most so many characters, all that joins its parts included. */
 class Within {

@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { afterItsChange, asCommand, concernsTheWork, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
+import { afterItsChange, asCommand, concernsTheWork, editsData, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
 
 const PROMPT = 'Build a small tool for our expense claims: staff submit them, a manager approves them. Save it as claims.py';
 const LOOK = '**Second look**';
@@ -69,6 +69,18 @@ describe('concernsTheWork', () => {
 it('a page with its scripts in it is a program: to change it takes back what was tried before', () => {
   expect(['index.html', 'a.py', 'x.ts'].map(isProgram)).toEqual([true, true, true]);
   expect(['fees.csv', 'out.json', 'letter.md'].map(isProgram)).toEqual([false, false, false]);
+});
+
+describe('editsData', () => {
+  const heredoc = (body: string) => `python3 - <<'PY'\n${body}\nPY`;
+  it.each([
+    'echo bad > rates.csv', 'node check.mjs rates.csv && echo bad > rates.csv', "sed -i 's/1/2/' data/rates.csv", 'cp old.csv rates.csv', 'sort rates.csv | tee rates.csv',
+    heredoc("open('rates.csv', 'w').write('x')"), `python3 -c "open('rates.csv', 'w')"`, `node -e "fs.writeFileSync('rates.csv', '')"`,
+  ])('by hand: %s', (command) => { expect(editsData(command, ['data/rates.csv'])).toBe(true); });
+  it.each(['python3 clean.py', 'python3 clean.py && python3 check.py && cat rates.csv', 'python3 clean.py rates.csv 2>&1', heredoc("import clean\nclean.main()")])('written by the work: %s', (command) => {
+    expect(editsData(command, ['data/rates.csv'])).toBe(false);
+  });
+  it('says nothing of a program or a text', () => { expect(editsData('echo bad > a.py', ['a.py', 'b.md'])).toBe(false); });
 });
 
 describe('worthSecondLook', () => {
@@ -155,7 +167,7 @@ describe('the second look', () => {
   });
 
   describe('has the last word only on what it tried or opened', () => {
-    const GUIDE = `# Guide\n${'How claims are approved. '.repeat(40)}`;
+    const GUIDE = `# Guide\nHow claims are approved.\n${Array.from({ length: 20 }, (_, i) => `Step ${i} of it.`).join('\n')}`;
     const two = (a: Ask) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Repair', [piece('fix-work')]), ...(a.nth === 1 ? [section('docs', 'Guide', [piece('docs-work')])] : [])]);
     const read = (file: string) => ({ toolCalls: [{ id: `r-${file}`, name: 'file_read', input: { path: file } }] });
     /** Both sections do their part; `docs` is what the second one answers. */
@@ -188,8 +200,27 @@ describe('the second look', () => {
       expect(r.of('review')).toHaveLength(0);
     });
 
-    it('a section whose answer is all that it made is reviewed, too', async () => {
-      const r = await start('T1', both(() => 'Three other tools for this, compared: …', steps(...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+    it('one that it only named, or whose namesake it read, is reviewed', async () => {
+      const named = { toolCalls: [{ id: 'n', name: 'shell', input: { command: 'echo looked at guide.md && ls guide.md && touch other.txt' } }] };
+      const namesake = [write('old/guide.md', '# Another\nNothing of ours.'), read('old/guide.md')];
+      for (const before of [[named], namesake, [{ toolCalls: [{ id: 'head', name: 'shell', input: { command: 'head -c 40 guide.md' } }] }]]) {
+        const r = await start('T1', both(guide(), steps(...before, ...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+        await r.run;
+        expect(r.of('review')).toHaveLength(1);
+        expect(r.of('review')[0]!.text).toContain('How claims are approved.');
+      }
+    });
+
+    it('one that it read by a command, numbered, is not', async () => {
+      const cat = { toolCalls: [{ id: 'c', name: 'shell', input: { command: 'cat -n guide.md' } }] };
+      const r = await start('T1', both(guide(), steps(cat, ...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(0);
+    });
+
+    it.each([undefined, false])('a section whose answer is all that it made is reviewed, too (producesFiles: %s)', async (producesFiles) => {
+      const answers = both(() => 'Three other tools for this, compared: …', steps(...tried, REPORT));
+      const r = await start('T1', { ...answers, plan: () => plan([section('api', 'Backend', [piece('api-work')]), section('docs', 'Guide', [piece('docs-work', { producesFiles })])]) }, { prompt: PROMPT, config: withTools(tools) });
       await r.run;
       expect(r.of('review')).toHaveLength(1);
       expect(r.of('review')[0]!.text).toContain('Three other tools for this, compared');
@@ -203,6 +234,31 @@ describe('the second look', () => {
       expect(r.of('plan')[1]!.text).toMatch(/Guide failed/);
       expect(r.of('work', about('Do fix-work')).length).toBeGreaterThan(0);
     });
+  });
+
+  it('has its last step kept for its report, however much there is to do', async () => {
+    let calls = 0;
+    const busy = (a: Ask): Say => {
+      if (a.text.includes('no steps left')) return REPORT;
+      calls++;
+      return calls === 1 ? write('claims.py', code('def approve(who): refuse_own(who)')) : ranIt;
+    };
+    const r = await start('T2', { ...script(undefined, busy), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+    const { output } = await r.run;
+    expect(calls).toBe(29);
+    expect(output).toContain(REPORT);
+    expect(r.of('check').filter((a) => a.text.includes('gone over finished work'))).toHaveLength(1);
+  });
+
+  it('runs nothing in that last step, and still hands in what stands beside the call', async () => {
+    let ran = 0;
+    const r = await start('T2', { ...script(undefined, (a) => {
+      if (a.text.includes('no steps left')) return { content: REPORT, ...write('claims.py', 'broken') };
+      return ran++ ? ranIt : write('claims.py', code('def approve(who): refuse_own(who)'));
+    }), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+    const { output } = await r.run;
+    expect(output).toContain(REPORT);
+    expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8')).toContain('refuse_own');
   });
 
   it('looks again at a change that is worked in while it looks, and is no part a change is passed to', async () => {
@@ -311,33 +367,34 @@ describe('the second look', () => {
     }
   });
 
-  it('that does not come to its end leaves every file as it was', async () => {
+  it('that does not come to its end says which files it had changed, and touches nothing more', async () => {
     for (const depth of ['T1', 'T2'] as const) {
       const half = steps(
         write('claims.py', code('def approve(who): half_done(')), // changed, and
-        { toolCalls: [{ id: 'by', name: 'shell', input: { command: `node -e "require('fs').writeFileSync('rates.csv', 'broken')"` } }] },
-        write('extra.py', 'left behind = 1'),
+        { toolCalls: [{ id: 'by', name: 'shell', input: { command: `node -e "require('fs').writeFileSync('rates.csv', 'travel,0.35')"` } }] },
+        write('.cascade/acceptance/x/check.py', 'print(1)'),
         REPORT, // never tried
       );
-      const api = steps(write('claims.py', code('def approve(): pass')), write('rates.csv', 'travel,0.30'), 'Built.');
-      let begun = false;
-      const r = await start(depth, {
-        plan: () => plan([section('api', 'Backend', [piece('api-work')])]), split: () => JSON.stringify([piece('all')]),
-        work: (a) => { if (a.all.includes(LOOK)) return half(a); const first = !begun; begun = true; return first ? write('claims.py', code('def approve(): pass')) : api(a); },
-      }, { prompt: PROMPT, config: withTools(tools) });
+      const r = await start(depth, { ...script(undefined, half), plan: () => plan([section('api', 'Backend', [piece('api-work')])]), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
       const { output } = await r.run;
-      expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toBe(code('def approve(): pass'));
-      expect(fs.readFileSync(path.join(r.dir, 'rates.csv'), 'utf8'), depth).toBe('travel,0.30');
-      expect(fs.existsSync(path.join(r.dir, 'extra.py')), depth).toBe(false);
-      expect(output, depth).toMatch(/could not be finished[^]*put back/);
+      expect(output, depth).toMatch(/could not be finished\. It had changed `claims\.py`, `rates\.csv`\. Take/);
+      expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toContain('half_done');
     }
   });
 
-  it('that comes to its end keeps what it changed', async () => {
-    const r = await start('T2', { ...script(), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
-    const { output } = await r.run;
-    expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8')).toContain('refuse_own');
-    expect(output).not.toContain('put back');
+  it('keeps what it put right when its report is turned down twice, and says so in plain words', async () => {
+    for (const depth of ['T1', 'T2'] as const) {
+      const r = await start(depth, {
+        ...script(), plan: () => plan([section('api', 'Backend', [piece('api-work')])]), split: () => JSON.stringify([piece('all')]),
+        check: (a) => (a.text.includes('Nobody can approve') ? FAIL('the tests may not all have passed') : PASS),
+      }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      expect(r.of('check', (a) => a.text.includes('Nobody can approve')), depth).toHaveLength(2);
+      expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toContain('refuse_own');
+      expect(r.of('review'), depth).toHaveLength(0);
+      if (depth === 'T2') expect(output).toMatch(/gone over a second time and tried by running it\.\*\* Changed in that: `claims\.py`\./);
+      expect(output, depth).not.toMatch(/Nobody can approve|could not be finished/);
+    }
   });
 
   it('has its report held against what its tools did, and not against the whole assignment', async () => {
@@ -349,8 +406,8 @@ describe('the second look', () => {
     expect(check).toContain('claims.py'); // the record of its tools is there
   });
 
-  it('is not claimed when its own check turned its report down', async () => {
-    const r = await start('T2', { ...script(), split: () => JSON.stringify([piece('all')]), check: (a) => (a.text.includes('Nobody can approve') ? FAIL('the script was never run') : PASS) }, { prompt: PROMPT, config: withTools(tools) });
+  it('is not claimed when its check turned its report down and it had tried nothing', async () => {
+    const r = await start('T2', { ...script(undefined, steps(REPORT)), split: () => JSON.stringify([piece('all')]), check: (a) => (a.text.includes('Nobody can approve') ? FAIL('the script was never run') : PASS) }, { prompt: PROMPT, config: withTools(tools) });
     const { output } = await r.run;
     expect(output).not.toContain('Nobody can approve');
     expect(output).toMatch(/could not be finished/);

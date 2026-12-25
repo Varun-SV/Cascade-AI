@@ -20,7 +20,7 @@ import path from 'node:path';
 import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeRouter } from '../router/index.js';
-import { KeptFiles, type PutBack } from '../../tools/utils/keep-files.js';
+import { readGuardedWorkspaceFile } from '../../tools/utils/guarded-read.js';
 import { plannedCallUsd } from '../router/run-budget.js';
 
 export const SECOND_LOOK_SECTION_ID = 'second-look';
@@ -165,7 +165,25 @@ export function concernsTheWork(command: string, { dir, files }: TheWork): boole
   return false;
 }
 
-/** What is left as evidence of a command that changed a program itself: what it ran after that. */
+/** Ways to put something into a file without a program of the work. */
+const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|truncate) /;
+
+/**
+ * Whether a command changed data itself. Data that a program of the work writes when it is run is
+ * what that is for; data that a redirection, `sed -i` or a script typed in for once has written has
+ * not been tried since.
+ */
+export function editsData(command: string, changed: readonly string[]): boolean {
+  const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map((f) => f.split('/').at(-1)!);
+  const named = (text: string) => data.some((name) => text.includes(name));
+  if (!data.length) return false;
+  return linesOf(command).some(({ line, given }) => (given ? named(given) : false) || line.split(/&&|\|\||[;|]/).some((part) => {
+    const run = part.trim().replace(/\s+/g, ' ').replace(BEFORE_IT, '');
+    return named(run) && (WRITES.test(run) || (RUNS_CODE.test(run) && / -(?:c|e|-eval)\b/.test(run)));
+  }));
+}
+
+/** What is left as evidence of a command that changed a program or data itself: what it ran after that. */
 export function afterItsChange(command: string): string {
   const lines = linesOf(command);
   const last = lines.at(-1)!;
@@ -174,8 +192,8 @@ export function afterItsChange(command: string): string {
 }
 
 /**
- * Whether a second look came to its end: its report passed its own check, which was made and not
- * left out for the budget, and its worker ran the work or a check of it, successfully, after the
+ * Whether a second look came to its end: its report holds (it passed its check, which was not left
+ * out for the budget, or was replaced by plainReport), and its worker ran the work or a check of it, successfully, after the
  * last change it made. Only then is it said that the work was gone over.
  */
 export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 'status' | 'tried' | 'checked'>, work: TheWork): boolean =>
@@ -184,32 +202,58 @@ export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 
 /** Texts can't be tried: whether they are right shows only to who has read them. */
 export const isText = (file: string): boolean => PROSE.test(file) && !NOT_THE_WORK.test(file);
 
-/** Whether a second look has had a file open, by the paths and commands of its tools (T3Result.opened). */
-export function hasOpened(looks: ReadonlyArray<Pick<T3ResultPayload, 'opened'>>, file: string): boolean {
-  const name = file.split('/').at(-1)!;
-  return looks.some((l) => l.opened?.some((what) => what.split(/[^\w.-]+/).includes(name)));
+/** A line as it is compared: without the number that `cat -n` and the like put before it. */
+const bare = (line: string): string => line.replace(/^\s*\d+[\t |:]+/, '').replace(/\s+/g, ' ').trim();
+
+/** The lines a worker has had before it, by what its tools returned and what it wrote itself. */
+export class LinesSeen {
+  private readonly lines = new Set<string>();
+
+  add(...texts: unknown[]): void {
+    for (const text of texts) if (typeof text === 'string') for (const line of text.split('\n')) this.lines.add(bare(line));
+  }
+
+  /** Whether that was nearly all of this text: a long one is shown with a piece left out. */
+  has(text: string): boolean {
+    const all = text.split('\n').map(bare).filter(Boolean);
+    return all.filter((line) => this.lines.has(line)).length >= all.length * 0.9;
+  }
+}
+
+const TEXT_CHARS = 400_000;
+
+/**
+ * The texts of the run that a second look has read: what is in them was in what its tools returned.
+ * That a command named one proves nothing, and a file of the same name in another folder is another.
+ */
+export async function textsRead(router: CascadeRouter, tools: ToolRegistry, seen: LinesSeen): Promise<string[]> {
+  const { sure, maybe } = workTouched(router, tools);
+  const read: string[] = [];
+  for (const file of [...sure, ...maybe].filter(isText)) {
+    const text = (await readGuardedWorkspaceFile(tools, file, TEXT_CHARS).catch(() => null))?.text;
+    if (text && seen.has(text)) read.push(file);
+  }
+  return read;
 }
 
 /** For a review of the rest: what a second look has settled. */
 export const settledLine = (files: readonly string[], sections: readonly string[]): string => `
 The rest of the work has been tried by running it, by somebody who made none of it: ${[...files.slice(0, MOST_FILES), ...sections.map((s) => `the section "${s}"`)].join(', ')}. It is settled and not shown here. Judge only what is shown here, and take nothing of the rest for missing.`;
 
-/** Said under the answer otherwise, with what became of the files it had changed. */
-const lookUnfinished = ({ back, left }: PutBack): string => `_A second look at the finished work was begun and could not be finished. ${back.length ? 'What it had changed was put back. ' : ''}${left.length ? `It may have left changes in ${left.slice(0, MOST_FILES).join(', ')}. ` : ''}Take the work as not checked a second time._`;
+const list = (files: readonly string[]): string => `${files.slice(0, MOST_FILES).map((f) => `\`${f}\``).join(', ')}${files.length > MOST_FILES ? ` and ${files.length - MOST_FILES} more` : ''}`;
+/** Of what it wrote, the files that are of any concern to the person: not its own notes and scripts. */
+const ofTheWork = (files: readonly string[]): string[] => files.filter((f) => (canBeTried(f) || isText(f)) && !/(^|\/)\./.test(f));
 
-export const UNFINISHED_LOOK = lookUnfinished({ back: [], left: [] });
+/** Said under the answer when a second look did not come to its end, with the files it may have left half changed. */
+export function unfinishedNote(looks: ReadonlyArray<Pick<T3ResultPayload, 'wrote'>>): string {
+  const files = ofTheWork([...new Set(looks.flatMap((l) => l.wrote ?? []))]);
+  return `_A second look at the finished work was begun and could not be finished. ${files.length ? `It had changed ${list(files)}. ` : ''}Take the work as not checked a second time._`;
+}
 
-/**
- * The files of the run before a second look, and what is said when it does not come to its end:
- * every file it had changed is put back first. Half of its changes can be worse than none. One had
- * begun to be stricter with old data, left half of the customers out, and the answer above it still
- * told of all of them.
- */
-export async function beforeTheLook(router: CascadeRouter, tools: ToolRegistry): Promise<{ undo(): Promise<string> }> {
-  const { sure, maybe } = workTouched(router, tools);
-  const kept = await KeptFiles.of(tools, [...sure, ...maybe]);
-  router.peekRunMemory?.()?.takeByLook?.();
-  return { undo: async () => lookUnfinished(await kept.putBack(router.peekRunMemory?.()?.takeByLook?.() ?? new Map())) };
+/** The report on a second look whose own words did not hold: what its tools show. */
+export function plainReport(wrote: readonly string[]): string {
+  const files = ofTheWork(wrote);
+  return `**The finished work was gone over a second time and tried by running it.**${files.length ? ` Changed in that: ${list(files)}.` : ''}`;
 }
 
 export interface Look {

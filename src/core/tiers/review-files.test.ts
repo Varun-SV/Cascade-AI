@@ -29,6 +29,14 @@ describe('the final review', () => {
     expect(text).toMatch(/<file name="prices\.csv">\nitem,price\ntea,40\n<\/file>/);
   });
 
+  it('is not shown a password or somebody\'s address in them, and is told that it was taken out', async () => {
+    const r = await run({ 'deploy.md': 'Set DB_PASSWORD=hunter2-is-secret first.\nThen write to jo.doe@example.com about it.' });
+    const { text } = r.of('review')[0]!;
+    expect(text).toContain('about it.');
+    expect(text).not.toMatch(/hunter2|jo\.doe@/);
+    expect(text).toMatch(/\[REDACTED_…\] marker stands for/);
+  });
+
   it('is told of those too long to show, or no text, with their size, and does not take them for missing', async () => {
     const r = await run({ 'small.md': 'Hello.', 'book.md': 'word '.repeat(60_000), 'logo.png': 'not really' });
     const { text } = r.of('review')[0]!;

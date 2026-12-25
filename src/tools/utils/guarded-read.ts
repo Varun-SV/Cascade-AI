@@ -12,7 +12,7 @@ import { resolveInWorkspace } from './workspace-path.js';
 export interface GuardedFile {
   bytes: number;
   /** What is in it, when that is not longer than asked for. */
-  data?: Buffer;
+  text?: string;
 }
 
 /** The file, or null when it is not to be read (or named), or not there. */
@@ -34,7 +34,7 @@ export async function readGuardedWorkspaceFile(host: GuardedWriteHost, relPath: 
     if (opened.size > maxBytes) return { bytes: opened.size };
     const data = Buffer.alloc(opened.size);
     const { bytesRead } = await handle.read(data, 0, opened.size, 0);
-    return { bytes: opened.size, data: data.subarray(0, bytesRead) };
+    return { bytes: opened.size, text: data.toString('utf8', 0, bytesRead) };
   } catch {
     return null;
   } finally {

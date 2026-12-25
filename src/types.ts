@@ -718,10 +718,10 @@ export interface T3ResultPayload {
   tried?: string[];
   /** Its answer passed its self-test as it is, a correction included. Absent when the check was left out for the budget. */
   checked?: boolean;
-  /** It made or changed a file. */
-  wroteFiles?: boolean;
-  /** Of a second look: the files and commands it opened, ran or changed things with, to tell which texts it has seen. */
-  opened?: string[];
+  /** The files it made or changed, by its file tools or while a command of its own ran. By their path in the project. */
+  wrote?: string[];
+  /** Of a second look: the texts of the run that it has read, by what its tools returned. By their path in the project. */
+  read?: string[];
 }
 
 export interface T3Result extends T3ResultPayload { }

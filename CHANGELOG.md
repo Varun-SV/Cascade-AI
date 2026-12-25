@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Better work, not just more of it
 - **Finished work gets a second look.** When a run has made a program or data that can be tried, another worker goes over it before you get it. It is not told what the makers say about their work. It first writes down every rule the work has to keep, said or not, then tries each on the real thing, puts right what does not hold, and says under the answer what that was. On our own test requests, one strong model alone, and Cascade too, kept missing the same few things: a claim approved by the person who made it, a payment dated next year, an appointment moved after it was over.
   - It happens at every depth but **Quick**. A few lines of code get it only in a Thorough run. It takes a few more minutes and cents. Switch it off under **Second look** in the settings (`/settings` in the terminal), or with `secondLook: false`.
-  - If it can't be finished, everything it had changed is put back as it was, and the answer says so.
+  - If it can't be finished, the answer says so, and names the files it had changed.
   - A Thorough run no longer writes tests before the work when it has one: those cost more and found less.
 - **The desktop app shows the whole answer when a run is over.** It kept only what had been written out live, and lost what came under it at the end, such as the note that a run's budget was used up.
+- **Workers are no longer cut off in the middle.** After 15 steps a worker had to stop, handed in a blank answer and was sent back for it. It has 30 now, and the last one is for writing its answer.
 - **The final check of a Thorough run reads the files themselves.** It was only given what the workers said they did, and sent finished work back because "the submission does not include the files". The work was then planned and done a second time. And it is left out where the second look has already tried the work: it only read, and had work done again that was right.
 - **An answer that was corrected is still the whole answer.** When a worker's own check found something, the answer could be about that correction alone, and not say what had been made.
 - **Links to files in an answer lead to the files.** Some models write them as `sandbox:/mnt/data/…`, which is a place in another product.

@@ -48,7 +48,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { SECOND_LOOK_SECTION_ID, UNFINISHED_LOOK, beforeTheLook, hasOpened, isText, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, workTouched } from './second-look.js';
+import { SECOND_LOOK_SECTION_ID, isText, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, unfinishedNote, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -234,7 +234,7 @@ export class T1Administrator extends BaseTier implements Steerable {
   /** A second look was taken in this run, however it ended. */
   private lookBegun = false;
   /** What is said of one that did not come to its end. */
-  private lookNote = UNFINISHED_LOOK;
+  private lookNote = unfinishedNote([]);
   /** How many changes there have been to sections, so a review knows whether one came during it. */
   private changesHeard = 0;
   private escalations: EscalationPayload[] = [];
@@ -358,7 +358,7 @@ export class T1Administrator extends BaseTier implements Steerable {
     this.replaced.clear();
     this.testsOutOfDate = false;
     this.lookBegun = false;
-    this.lookNote = UNFINISHED_LOOK;
+    this.lookNote = unfinishedNote([]);
     this.setLabel('Administrator');
     const m = this.router.getModelForTier('T1');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
@@ -680,12 +680,9 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     }, fix ? `-fix-${fix.pass}` : '');
     if (fix) section.sectionTitle = fixTitle(fix.pass, section.sectionTitle);
     // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
-    const kept = await beforeTheLook(this.router, this.toolRegistry);
-    const heard = this.changesHeard;
     const looks = await this.dispatchT2Managers([{ ...section, impliedRequirements: [] }]);
     if (this.cameToTheirEnd(looks)) return looks;
-    // Others were at work meanwhile when the user asked for a change: what they did is not taken back.
-    if (this.changesHeard === heard) this.lookNote = await kept.undo();
+    this.lookNote = unfinishedNote(looks.flatMap((r) => r.t3Results));
     return [];
   }
 
@@ -703,13 +700,16 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     return looks.every((r) => producedOutput(r) && r.t3Results.some((w) => lookedThrough(w, work)));
   }
 
-  /** What a second look has not seen: texts it never opened, and sections whose answer is all they made. */
+  /** What a second look has not seen: texts it never read with the sections that wrote them, and sections whose answer is all they made. */
   private unseenBy(looks: readonly T2Result[], results: readonly T2Result[]): { texts: string[]; sections: T2Result[] } {
-    const workers = looks.flatMap((r) => r.t3Results);
-    const makesNone = new Set(this.parts.filter((p) => p.section.t3Subtasks.length && p.section.t3Subtasks.every((t) => t.producesFiles === false)).map((p) => p.section.sectionId));
+    const read = new Set(looks.flatMap((r) => r.t3Results.flatMap((w) => w.read ?? [])));
+    const texts = this.filesOfRun().theirs.filter((f) => isText(f) && !read.has(f));
     return {
-      texts: this.filesOfRun().theirs.filter((f) => isText(f) && !hasOpened(workers, f)),
-      sections: results.filter((r) => producedOutput(r) && !makesNone.has(r.sectionId) && !r.t3Results.some((w) => w.wroteFiles)),
+      texts,
+      sections: results.filter((r) => {
+        const wrote = r.t3Results.flatMap((w) => w.wrote ?? []);
+        return producedOutput(r) && !r.sectionId.startsWith(SECOND_LOOK_SECTION_ID) && (!wrote.length || wrote.some((f) => texts.includes(f)));
+      }),
     };
   }
 

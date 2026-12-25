@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { SECOND_LOOK_SECTION_ID, afterItsChange, asCommand, canBeTried, isProgram } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, afterItsChange, asCommand, canBeTried, editsData, isProgram, plainReport, textsRead } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
@@ -565,6 +565,14 @@ ${draft ? 'Build on your last answer: keep what is right in it, and put right wh
 Reply with the whole answer, not only the changes.`;
 }
 
+/**
+ * The most steps a worker takes for one answer. The last is for writing that answer: one that was
+ * cut off in its work handed in nothing, and was sent back for that. Building and trying something
+ * takes twenty or so.
+ */
+const MOST_STEPS = 30;
+const LAST_STEP = 'You have no steps left for tools: do not call any. Write your whole answer now, from what you have done and seen. Where something is not finished or was not tried, say so plainly.';
+
 /** Steps a worker always has left for a change the user asks for, however many it took before. */
 const STEPS_FOR_A_CHANGE = 10;
 
@@ -638,9 +646,11 @@ export class T3Worker extends BaseTier implements Steerable {
   private commandRuns: Array<{ command: string; ok: boolean }> = [];
   /** What it has run since it last changed a program or data, or since a run failed (T3Result.tried). */
   private tried: string[] = [];
-  /** See T3Result.wroteFiles and T3Result.opened. */
-  private wroteFiles = false;
-  private readonly opened: string[] = [];
+  /** See T3Result.wrote and T3Result.read. */
+  private readonly wrote = new Set<string>();
+  private read: string[] = [];
+  /** Of a second look: every line its tools returned to it, or that it wrote. */
+  private readonly linesSeen = new LinesSeen();
   /** Its answer, as it is now, passed its self-test (T3Result.checked). */
   private checked = false;
   /** 0 = top-level worker (may request reinforcements); 1 = a spawned reinforcement (may not). */
@@ -1193,7 +1203,10 @@ export class T3Worker extends BaseTier implements Steerable {
           last = await this.selfTest(assignment, output, pendingAcceptance, stillFound);
           passed.push(...last.passed);
         }
-        if (last.failed.length > 0) {
+        // What a second look did to the work stands, however its report on that turned out. It is
+        // said in plain words instead, which hold by what its tools did.
+        if (last.failed.length > 0 && this.isSecondLook() && this.tried.length) output = plainReport([...this.wrote]);
+        else if (last.failed.length > 0) {
           if (last !== testResult) failed.push(...last.failed);
           issues.push(describeFailedCheck(last));
           this.setStatus('FAILED');
@@ -1203,6 +1216,7 @@ export class T3Worker extends BaseTier implements Steerable {
         issues.push(describeFailedCheck(testResult));
       }
       this.checked = true;
+      if (this.isSecondLook()) this.read = await textsRead(this.router, this.toolRegistry, this.linesSeen);
 
       // ── Reflection / self-critique (goal-alignment, opt-in) ──
       const reflectCfg = this.router.getReflectionConfig?.() ?? { enabled: false, maxRounds: 1 };
@@ -1467,7 +1481,6 @@ export class T3Worker extends BaseTier implements Steerable {
     const allToolCalls: ToolCall[] = [];
     let iterations = 0;
     let stalledArtifactIterations = 0;
-    const MAX_ITERATIONS = 15;
     const requiresArtifact = this.requiresArtifact();
     // A picture belongs to the step after the action that took it. One left
     // over from a loop that ended — the final step's, say — would otherwise
@@ -1554,7 +1567,7 @@ export class T3Worker extends BaseTier implements Steerable {
     let sentFullTextContract = false;
     let textContractSignature = '';
 
-    while (iterations < MAX_ITERATIONS) {
+    while (iterations < MOST_STEPS) {
       iterations++;
 
       // ── Cancellation checkpoint (before every LLM call) ──────────────
@@ -1572,14 +1585,17 @@ export class T3Worker extends BaseTier implements Steerable {
       }
 
       const wrappingUp = this.router.isWrappingUp?.();
-      if (!wrappingUp && await this.readRebuilt()) iterations = Math.min(iterations, MAX_ITERATIONS - STEPS_FOR_A_CHANGE);
+      if (!wrappingUp && await this.readRebuilt()) iterations = Math.min(iterations, MOST_STEPS - STEPS_FOR_A_CHANGE);
       const changes = wrappingUp ? [] : this.readChanges();
       if (changes.length) {
         this.log('Working in a change the user asked for.');
         this.sendStatusUpdate({ progressPct: 50, currentAction: 'Working in a change you asked for', status: 'IN_PROGRESS' });
         await this.context.addMessage({ role: 'user', content: changeMessage(changes) });
-        iterations = Math.min(iterations, MAX_ITERATIONS - STEPS_FOR_A_CHANGE);
+        iterations = Math.min(iterations, MOST_STEPS - STEPS_FOR_A_CHANGE);
       }
+
+      const lastStep = iterations === MOST_STEPS;
+      if (lastStep) await this.context.addMessage({ role: 'user', content: LAST_STEP });
 
       if (this.localOnlyMatch && !resolvedPrivately) servePrivately();
 
@@ -1771,6 +1787,10 @@ export class T3Worker extends BaseTier implements Steerable {
       // page's labels or approval. Ask the model to inspect the page again.
       const browserBatch = { acted: false };
       for (const tc of effectiveResult.toolCalls) {
+        if (lastStep) { // Every call needs a result in what is sent next.
+          await this.context.addMessage({ role: 'tool', content: 'Not run: there were no steps left.', toolCallId: tc.id });
+          continue;
+        }
         allToolCalls.push(tc);
         const staleRef = tc.name === 'browser_control'
           && typeof tc.input['ref'] === 'string'
@@ -2153,15 +2173,14 @@ export class T3Worker extends BaseTier implements Steerable {
       if (wentWell && (tc.name === 'shell' || tc.name === 'run_code') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !callReadsOnly(tc.name, tc.input)) {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
-      this.noteTried(tc, wentWell, changed.some(isProgram));
-      if (wentWell && ((this.isFileOperation(tc.name) && tc.name !== 'file_delete') || changed.length)) this.wroteFiles = true;
-      if (this.isSecondLook()) for (const file of changed) board?.noteByLook?.(path.join(this.artifactRoot(), file), false);
-      if (wentWell && this.isSecondLook()) this.opened.push(String(tc.input['path'] ?? tc.input['command'] ?? tc.input['code'] ?? '').slice(0, 4_000));
+      this.noteTried(tc, wentWell, changed);
+      for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(String(tc.input['path'] ?? ''))] : [])]) if (file) this.wrote.add(file);
+      if (wentWell && this.isSecondLook()) this.linesSeen.add(truncateForContext(text), tc.input['content'], tc.input['new_string']);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
         const now = fileStamp(p);
-        if (now && now !== before.get(p)) { board?.noteAuthor(this.id, p, !before.get(p)); if (this.isSecondLook()) board?.noteByLook?.(p, !before.get(p)); }
+        if (now && now !== before.get(p)) board?.noteAuthor(this.id, p, !before.get(p));
       }
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
       // Judged now, not before the call: a read during it can make this subtask
@@ -2968,7 +2987,7 @@ ${shownOutput}
 
 Tool calls actually made while producing it (tool and what it was asked to do → what it returned):
 ${describeToolRecord(this.toolRecord, shownOutput)}
-(A [REDACTED_…] marker is a credential taken out of this record, not missing from the tool's result. "[ran as X]" means the tool asked for could not run and X ran in its place: only what X does happened. Each call shows the start of its result; the passages are the parts of the results that share the output's words and figures, so what the output took from a tool should be among them.)
+(A [REDACTED_…] marker is a credential taken out of this record, not missing from the tool's result. "[ran as X]" means the tool asked for could not run and X ran in its place: only what X does happened. Each call shows the start of its result, and of a command the end as well, where a test run says how it went. One that failed starts with "Exit" and its number, one without that went well; the passages are the parts of the results that share the output's words and figures, so what the output took from a tool should be among them.)
 ${this.handedWork.length ? `
 Work handed to this subtask by the subtasks it depends on, which made their own tool calls:
 ${describeHandedWork(this.handedWork, shownOutput)}
@@ -3218,21 +3237,27 @@ Begin execution now.`;
       commandRuns: this.commandRuns.length ? [...this.commandRuns] : undefined,
       ...(this.tried.length ? { tried: [...this.tried] } : {}),
       ...(this.checked ? { checked: true } : {}),
-      ...(this.wroteFiles ? { wroteFiles: true } : {}),
-      ...(this.opened.length ? { opened: [...this.opened] } : {}),
+      ...(this.wrote.size && !this.localOnlyMatch ? { wrote: [...this.wrote] } : {}),
+      ...(this.read.length ? { read: this.read } : {}),
     });
   }
 
   /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
-  private noteTried(tc: ToolCall, ok: boolean, changedProgram = false): void {
+  private noteTried(tc: ToolCall, ok: boolean, changed: readonly string[] = []): void {
     if (tc.name === 'shell' || tc.name === 'run_code') {
       const command = tc.name === 'shell' ? String(tc.input['command'] ?? '') : asCommand(String(tc.input['code'] ?? ''));
       const readsOnly = callReadsOnly(tc.name, tc.input);
       // Two files that differ are a finding, though comparing them only reads.
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
-      if (!ok ? compares || !readsOnly : changedProgram) this.tried = [];
-      if (ok && !readsOnly) this.tried = [...this.tried, changedProgram ? afterItsChange(command) : command].filter(Boolean).slice(-20);
+      const changedTheWork = changed.some(isProgram) || editsData(command, changed);
+      if (!ok ? compares || !readsOnly : changedTheWork) this.tried = [];
+      if (ok && !readsOnly) this.tried = [...this.tried, changedTheWork ? afterItsChange(command) : command].filter(Boolean).slice(-20);
     } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
+  }
+
+  /** A path a tool was given, as it is in the project. '' outside of it. */
+  private inProject(name: string): string {
+    try { return name && path.relative(this.artifactRoot(), resolveInWorkspace(this.artifactRoot(), name)).split(path.sep).join('/'); } catch { return ''; }
   }
 
   private isSecondLook(): boolean { return this.assignment?.subtaskId.startsWith(SECOND_LOOK_SECTION_ID) ?? false; }
