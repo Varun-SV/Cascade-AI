@@ -121,7 +121,7 @@ describe('something said to a run on the desktop', () => {
     // Nor is a thank-you: later turns read these as what was asked for.
     const steered = [{ id: '1', text: 'Use Rust', status: 'done' }, { id: '2', text: 'Then a tweet', status: 'next' }, { id: '4', text: 'thanks', status: 'noted' }, { id: '3', text: 'With tests', status: 'working' }];
     server.persistRunEnd('s', 'title', 'Build it', 'Here it is', 'COMPLETED', { taskId: 't', steered, usage: { totalTokens: 1, estimatedCostUsd: 0 } });
-    expect(saved.map((m) => [m.role, m.content])).toEqual([['user', 'Use Rust'], ['user', 'With tests'], ['assistant', 'Here it is']]);
+    expect(saved.map((m) => [m.role, m.content, m.added])).toEqual([['user', 'Use Rust', true], ['user', 'With tests', true], ['assistant', 'Here it is', undefined]]);
     const times = saved.map((m) => m.timestamp);
     expect([...times].sort()).toEqual(times);
     expect(new Set(times).size).toBe(3); // the store orders by them

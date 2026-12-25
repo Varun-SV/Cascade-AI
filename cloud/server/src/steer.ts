@@ -3,8 +3,9 @@
 //
 //   chat:steer    { runId, id, text, as? }   the page names each message; its name again sets a new course for it
 //   chat:unsteer  { runId, id }              taken back, while nobody has started on it
+//   chat:unsteer  { conversationId, id }     the same for one that waits with no run to say it to (socket.ts)
 //   chat:steered  { runId, conversationId, id, text, status, to?, late? }
-//   chat:unsteered { runId, conversationId, id }   it is not waiting any more: taken back, or saved as a turn of its own
+//   chat:unsteered { runId, conversationId, id }   it is not waiting any more: taken back, or saved as a turn of its own; to every tab of the user's
 //   chat:run      { …, waited? }              the turn is something that waited, by its name
 
 import { withAdded, type Cascade, type SteerUpdate } from '#cascade-ai';
@@ -15,17 +16,21 @@ import type { RunSocket } from './runs.js';
 const MAX_TEXT = 100_000;
 const MAX_MESSAGES = 100;
 
+/** What a chat remembers of the messages that waited in it, for a tab that still has one on its list. */
+interface ChatList {
+  /** It is a turn of its own by now, or was taken back. */
+  notToGo(id: string): boolean;
+  takeBack(id: string): void;
+}
+
 /** Listens from the moment a run is asked for. What is said before the engine is at work waits until it is. */
 export function listenToUser(socket: RunSocket, runId: string | undefined): {
-  /**
-   * The engine is running, for this chat: it hears what was said so far, and what is said from now on.
-   * `sent`: whether a message is a turn of its own by now, which another tab may still have waiting.
-   */
-  start(cascade: Pick<Cascade, 'on' | 'steer' | 'unsteer' | 'steered'>, conversationId: string, sent?: (id: string) => boolean): void;
+  /** The engine is running, for this chat: it hears what was said so far, and what is said from now on. */
+  start(cascade: Pick<Cascade, 'on' | 'steer' | 'unsteer' | 'steered'>, conversationId: string, chat: ChatList): void;
   stop(): void;
 } {
   let act: ((what: () => void) => void) | undefined;
-  let engine: { cascade: Pick<Cascade, 'steer' | 'unsteer' | 'steered'>; conversationId: string; sent?: (id: string) => boolean } | undefined;
+  let engine: { cascade: Pick<Cascade, 'steer' | 'unsteer' | 'steered'>; conversationId: string; chat: ChatList } | undefined;
   const early: Array<() => void> = [];
   let heard = 0;
   const later = (what: () => void) => { if (act) act(what); else early.push(what); };
@@ -40,7 +45,7 @@ export function listenToUser(socket: RunSocket, runId: string | undefined): {
     const { text, as } = (d ?? {}) as { text?: unknown; as?: unknown };
     if (!id || typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT || ++heard > MAX_MESSAGES) return;
     later(() => {
-      if (engine!.sent?.(id)) gone(id);
+      if (engine!.chat.notToGo(id)) gone(id);
       else engine!.cascade.steer(text, { id, ...(as === 'change' || as === 'next' ? { as } : {}) });
     });
   };
@@ -48,14 +53,19 @@ export function listenToUser(socket: RunSocket, runId: string | undefined): {
     const id = idOf(d);
     if (!id) return;
     // Only a run that has started on it says no: one it never heard of is simply gone.
-    later(() => { const { cascade } = engine!; if (!cascade.steered().some((s) => s.id === id) || cascade.unsteer(id)) gone(id); });
+    later(() => {
+      const { cascade, chat } = engine!;
+      if (cascade.steered().some((s) => s.id === id) && !cascade.unsteer(id)) return;
+      chat.takeBack(id);
+      gone(id);
+    });
   };
   socket.on('chat:steer', onSteer);
   socket.on('chat:unsteer', onUnsteer);
 
   return {
-    start(cascade, conversationId, sent) {
-      engine = { cascade, conversationId, sent };
+    start(cascade, conversationId, chat) {
+      engine = { cascade, conversationId, chat };
       cascade.on('steer', (update: SteerUpdate) => socket.emit('chat:steered', { conversationId, runId, ...update }));
       act = (what) => what();
       for (const what of early.splice(0)) what();

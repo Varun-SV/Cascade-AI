@@ -1031,6 +1031,8 @@ export function attachSocket(
           // which is the point: the events worth replaying are exactly the ones
           // a disconnected or reloading client missed.
           rememberForReplay(run, event, payload);
+          // Not waiting any more: in no tab of theirs, or that one would send it again.
+          if (event === 'chat:unsteered') io.to(userRoom(userId)).emit(event, payload);
           const p = (payload ?? {}) as { conversationId?: string };
           // AS SOON AS ANYTHING SAYS SO, not only at the end. Every event a run
           // emits carries the conversation it belongs to, and on a new chat the
@@ -1095,6 +1097,13 @@ export function attachSocket(
         activeRuns.delete(run);
         run.transport.rebind(null);
       }
+    });
+
+    // Something that waits in a chat is taken back. While a run is going on, that run is asked (steer.ts).
+    socket.on('chat:unsteer', (payload?: unknown) => {
+      const { runId, conversationId, id } = (payload ?? {}) as { runId?: unknown; conversationId?: unknown; id?: unknown };
+      if (runId || typeof conversationId !== 'string' || typeof id !== 'string' || !id || id.length > 100) return;
+      if (store.takeBack(conversationId, userId, id)) io.to(userRoom(userId)).emit('chat:unsteered', { conversationId, id });
     });
 
     // Stop the run the client named, or every run in flight on this connection

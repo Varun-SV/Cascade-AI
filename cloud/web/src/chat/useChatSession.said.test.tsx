@@ -1,10 +1,10 @@
 // Saying something to a run that is going on: it goes to that run, stands as the server says it
 // does, and what the run could not take in goes next once the chat is free.
-import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import type { Socket } from 'socket.io-client';
 import { useChatSession, type ChatMessage } from './useChatSession.js';
-import { dropSteered, getMessages } from '../lib/api.js';
+import { getMessages } from '../lib/api.js';
 
 let saved: unknown[] = [];
 vi.mock('../lib/api.js', () => ({
@@ -12,7 +12,6 @@ vi.mock('../lib/api.js', () => ({
   fetchFeedback: vi.fn(async () => ({ feedback: {} })),
   selectBranch: vi.fn(async () => ({ messages: [] })),
   deleteMessage: vi.fn(async () => ({ messages: [] })),
-  dropSteered: vi.fn(async () => undefined),
 }));
 vi.mock('../lib/prefs.js', async (orig) => ({ ...(await orig<typeof import('../lib/prefs.js')>()), localModelEnabled: () => false }));
 
@@ -51,8 +50,6 @@ async function running(prompt = 'Build it in Go') {
   await waitFor(() => expect(fake.runs).toHaveLength(1));
   return { fake, view, chat: () => view.result.current };
 }
-
-beforeEach(() => { vi.mocked(dropSteered).mockClear(); });
 
 describe('something said while a run is going on', () => {
   it('goes to that run, and stands as the server says', async () => {
@@ -101,7 +98,7 @@ describe('something said while a run is going on', () => {
     act(() => { fake.fire('chat:unsteered', { runId: fake.runs[1]!.payload['runId'], conversationId: 'c1', id }); });
     await act(async () => { fake.end(1, []); });
     expect(chat().upNext).toEqual([]);
-    expect(dropSteered).not.toHaveBeenCalled();
+    expect(fake.sent.filter(([e]) => e === 'chat:unsteer')).toEqual([]);
   });
 
   /** One run that ended well, with `texts` waiting for after it. */
@@ -330,7 +327,8 @@ describe('something said while a run is going on', () => {
     });
     expect(view.result.current.said).toEqual([expect.objectContaining({ id: 's1', status: 'working' })]);
 
-    const later = renderHook(() => useChatSession(fakeSocket().socket, [], 'general', undefined, 'c1'));
+    const after = fakeSocket();
+    const later = renderHook(() => useChatSession(after.socket, [], 'general', undefined, 'c1'));
     const chat: ChatMessage[] = [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered: [{ id: 's1', text: 'Use Rust', status: 'done' }, { id: 's2', text: 'Then a tweet', status: 'next' }] }];
     act(() => { later.result.current.loadMessages(chat); });
     // Not sent by itself: it may have been waiting for days.
@@ -338,20 +336,38 @@ describe('something said while a run is going on', () => {
     expect(later.result.current.nextToGo).toBeNull();
     act(() => { later.result.current.takeBack('s2'); });
     expect(later.result.current.upNext).toEqual([]);
-    expect(dropSteered).toHaveBeenLastCalledWith('a1', 's2');
+    expect(after.sent.at(-1)).toEqual(['chat:unsteer', { conversationId: 'c1', id: 's2' }]);
   });
 
   it('is there again on a page reloaded after a run that failed, which has no answer to stand with', () => {
-    const later = renderHook(() => useChatSession(fakeSocket().socket, [], 'general', undefined, 'c1'));
+    const after = fakeSocket();
+    const later = renderHook(() => useChatSession(after.socket, [], 'general', undefined, 'c1'));
     const chat: ChatMessage[] = [
       { id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered: [{ id: 's2', text: 'And a poster', status: 'next' }] },
       { id: 'u2', role: 'user', content: 'Then a tweet' }, // went, and failed
     ];
     act(() => { later.result.current.loadMessages(chat); });
     expect(later.result.current.upNext).toEqual([expect.objectContaining({ id: 's2', waiting: 'asks' })]);
-    act(() => { later.result.current.takeBack('s2'); });
+    // Another tab has taken it back, or sent it.
+    act(() => { after.fire('chat:unsteered', { conversationId: 'c1', id: 's2' }); });
     expect(later.result.current.upNext).toEqual([]);
-    expect(dropSteered).toHaveBeenLastCalledWith('a1', 's2');
+    act(() => { later.result.current.takeBack('s2'); });
+    expect(after.sent.filter(([e]) => e === 'chat:unsteer')).toEqual([]);
+  });
+
+  it('is taken back everywhere when its run had no answer to keep it with', async () => {
+    const { fake, chat } = await running();
+    act(() => { chat().say('Then a tweet'); });
+    const id = fake.said()[0]!['id'] as string;
+    saved = [{ id: 'u1', role: 'user', content: 'Build it in Go' }];
+    await act(async () => {
+      fake.fire('session:error', { runId: fake.runs[0]!.payload['runId'], conversationId: 'c1', error: 'It failed.' });
+      fake.runs[0]!.ack({ error: 'It failed.' });
+    });
+    expect(chat().upNext).toEqual([expect.objectContaining({ id, waiting: 'asks' })]);
+    act(() => { chat().takeBack(id); });
+    expect(chat().upNext).toEqual([]);
+    expect(fake.sent.at(-1)).toEqual(['chat:unsteer', { conversationId: 'c1', id }]);
   });
 
   it('waits for the answer it is to follow, which is fetched again when that fails', async () => {

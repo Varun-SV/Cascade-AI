@@ -39,7 +39,7 @@ import { SECTIONS, changedText, findSetting, isProxySetting, parseValue, redactS
 import { accountLine, pullSettings, pushSettings, signIn, signOut } from '../commands/cloud.js';
 import { ConfigManager } from '../../config/index.js';
 import { describeCheckpoints, describeUndo } from './checkpoint-text.js';
-import { conversationHistory, formatRunReceipt, lastAnswer, lastPrompt, rollbackCount, rootLabel, sessionTitleFrom, withoutCancelNote } from './transcript.js';
+import { conversationHistory, formatRunReceipt, fromStore, lastAnswer, lastPrompt, rollbackCount, rootLabel, sessionTitleFrom, withoutCancelNote, type TranscriptMessage } from './transcript.js';
 import { explainStartupError } from '../net-error.js';
 import { READ_ONLY_GUIDANCE, isWritableFolder, readOnlyWorkspaceNotice } from '../workspace-arg.js';
 import { resolveThemeName } from '../themes/index.js';
@@ -499,9 +499,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     }
     return true;
   }, [config.defaultIdentityId, workspacePath]);
-  const persistMessage = useCallback((role: 'user' | 'assistant' | 'system', content: string, timestamp: string) => {
+  const persistMessage = useCallback((role: 'user' | 'assistant' | 'system', content: string, timestamp: string, added = false) => {
     if (!ensureSessionSaved()) return;
-    storeRef.current?.addMessage({ id: randomUUID(), sessionId: sessionIdRef.current, role, content, timestamp });
+    storeRef.current?.addMessage({ id: randomUUID(), sessionId: sessionIdRef.current, role, content, timestamp, ...(added ? { added } : {}) });
   }, [ensureSessionSaved]);
   /** The runs (checkpoint numbers) this session made: what /rollback takes back. */
   const sessionCheckpointsRef = useRef(new Set<number>());
@@ -1495,7 +1495,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         // A thank-you stays on screen, and is no part of what was asked for.
         const asks = status !== 'noted'; // see tookIn: only a change of the run is part of that
         dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: text, timestamp: at, ...(asks ? { added: true } : { command: true }) } });
-        if (asks) persistMessage('user', text, at);
+        if (asks) persistMessage('user', text, at, true);
       }
       // A stopped run keeps what it wrote, without the core's raw "incomplete" note.
       const output = stopped ? withoutCancelNote(result.output) : result.output;
@@ -2288,7 +2288,7 @@ async function showRecentLogs(args: string[], workspacePath: string): Promise<st
 
 interface SessionResumeSnapshot {
   session: Session;
-  messages: Message[];
+  messages: TranscriptMessage[];
   runtimeNodes: RuntimeNode[];
   runtimeLogs: RuntimeNodeLog[];
 }
@@ -2302,7 +2302,7 @@ async function loadSessionSnapshot(args: string[], workspacePath: string): Promi
     if (!session) return `Session not found: ${sessionId}`;
     return {
       session,
-      messages: session.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, timestamp: m.timestamp })),
+      messages: fromStore(session.messages),
       runtimeNodes: store.listRuntimeNodes(sessionId, 500),
       runtimeLogs: store.listRuntimeNodeLogs(sessionId, undefined, 500),
     };

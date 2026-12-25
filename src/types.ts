@@ -795,6 +795,8 @@ export interface StoredMessage {
   agentMessages?: CascadeMessage[];
   /** Files sent with this message: what they are, not their contents. */
   attachments?: MessageAttachmentRef[];
+  /** Asked for while the request before it was being worked on: part of that, and no request of its own. */
+  added?: boolean;
 }
 
 /** An image or document sent with a message in the desktop app. */

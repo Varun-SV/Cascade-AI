@@ -6,12 +6,16 @@
 //  conversation, but only prompts and the model's answers are turns of it:
 //  they alone go to the model, are copied by /copy and re-planned by /replan.
 
-import type { ConversationMessage, Message } from '../../types.js';
+import type { ConversationMessage, Message, StoredMessage } from '../../types.js';
 import type { Checkpoint } from '../../core/checkpoints.js';
 import { withAdded } from '../../core/steering/changes.js';
 
 /** A transcript entry; `command` marks a slash command or its output, `added` a change to the request before it. */
 export type TranscriptMessage = Message & { command?: boolean; added?: boolean };
+
+/** A saved session's messages, as the transcript has them. */
+export const fromStore = (saved: readonly StoredMessage[]): TranscriptMessage[] =>
+  saved.map(({ id, role, content, timestamp, added }) => ({ id, role, content, timestamp, ...(added ? { added } : {}) }));
 
 /** True for a prompt the person sent or an answer the model gave. */
 export function isTurn(m: TranscriptMessage): m is TranscriptMessage & { role: 'user' | 'assistant' } {

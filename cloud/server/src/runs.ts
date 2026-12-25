@@ -32,7 +32,7 @@ import path from 'node:path';
 import { z, type ZodError } from 'zod';
 import type { CloudEnv } from './env.js';
 import { resolveRunMcpServers } from './mcp-oauth.js';
-import { AlreadySentError, type CloudAttachment, type CloudStore } from './db.js';
+import { NotWaitingError, type CloudAttachment, type CloudStore } from './db.js';
 import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { getSkill } from './skills.js';
@@ -2046,7 +2046,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // it went. Its page lets go of it, whether or not this run comes about.
   const waited = payload.waited;
   const letGo = () => { if (waited) socket.emit('chat:unsteered', { conversationId: conversation.id, runId: payload.runId, id: waited }); };
-  if (waited && store.wasSent(conversation.id, waited)) { letGo(); throw new AlreadySentError(); }
+  if (waited && store.notToGo(conversation.id, waited)) { letGo(); throw new NotWaitingError(); }
 
   // The run's workspace on the user's own computer, asked for first: a refusal ends the
   // start with its reason and never becomes a run with no tools. A chat made for this run
@@ -2177,7 +2177,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       letGo(); // from here on it waits no longer, and not before
       return turn;
     } catch (err) {
-      if (err instanceof AlreadySentError) letGo(); // by another tab, a moment ago
+      if (err instanceof NotWaitingError) letGo(); // by another tab, a moment ago
       throw err;
     }
   };
@@ -2759,7 +2759,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       // run can be halted from the UI instead of burning the whole budget.
       signal,
     });
-    user.start(cascade, conversation.id, (id) => store.wasSent(conversation.id, id));
+    user.start(cascade, conversation.id, { notToGo: (id) => store.notToGo(conversation.id, id), takeBack: (id) => { store.takeBack(conversation.id, userId, id); } });
     const result = await running;
 
     // Build the run-explorer report the same way the desktop's captureWhy does:

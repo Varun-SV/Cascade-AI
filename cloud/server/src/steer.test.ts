@@ -124,11 +124,37 @@ describe('something said to a run that is going on', () => {
     expect(snapshotOf('t', s.store.getActivePath(got.conversationId), () => 0).messages.map((m) => m.content).join()).not.toContain('tweet');
     // Sent or no longer wanted, it is forgotten: by its owner only, and never one that is in an answer.
     const [, answer] = s.store.getActivePath(got.conversationId);
-    expect(s.store.dropSteered(answer!.id, 'someone else', 'm1')).toBe(false);
-    expect(s.store.dropSteered(answer!.id, s.userId, 'm1')).toBe(true);
+    expect(s.store.takeBack(got.conversationId, 'someone else', 'm1')).toBe(false);
+    expect(s.store.getMessageById(answer!.id)!.steered).toHaveLength(2);
+    expect(s.store.takeBack(got.conversationId, s.userId, 'm1')).toBe(true);
     expect(s.store.getMessageById(answer!.id)!.steered!.map((m) => m.id)).toEqual(['m2']);
-    expect(s.store.dropSteered(answer!.id, s.userId, 'm2')).toBe(true);
+    expect(s.store.takeBack(got.conversationId, s.userId, 'm2')).toBe(true);
     expect(s.store.getMessageById(answer!.id)!.steered).toBeUndefined();
+  }, 8_000);
+
+  it('is not sent, nor put behind a later run, by a tab that still has it once it was taken back', async () => {
+    const s = await server();
+    s.sorts('next');
+    const running = s.ask('Write a composting guide');
+    await s.working;
+    for (const id of ['m1', 'm2']) s.say({ id, text: 'Then a tweet about it' });
+    await vi.waitFor(() => expect(s.told('m2')).toContain('next'));
+    s.unsay({ id: 'm1' }); // during the run
+    s.release();
+    const { conversationId } = await running;
+    s.store.takeBack(conversationId, s.userId, 'm2'); // and after it
+    const [turns, calls] = [s.store.getActivePath(conversationId).length, s.stub.bodies.length];
+    for (const id of ['m1', 'm2']) {
+      await expect(s.ask('Then a tweet about it', { conversationId, waited: id })).rejects.toThrow(/removed/);
+      expect(s.emitted.filter((e) => e.event === 'chat:unsteered').at(-1)!.p).toMatchObject({ conversationId, id }); // that tab lets go of it
+    }
+    expect([s.store.getActivePath(conversationId).length, s.stub.bodies.length]).toEqual([turns, calls]);
+    const later = s.ask('Something else', { conversationId });
+    for (const id of ['m1', 'm2', 'm3']) s.say({ id, text: 'Then a tweet about it', as: 'next' });
+    expect((await later).steered?.map((m) => m.id)).toEqual(['m3']);
+    // Taken back a moment before the answer it was to follow is saved: not kept with that.
+    const late = s.store.addMessage({ conversationId, role: 'assistant', content: 'x', steered: [{ id: 'm1', text: 'x', status: 'next' }, { id: 'm4', text: 'y', status: 'done' }] });
+    expect(late.steered?.map((m) => m.id)).toEqual(['m4']);
   }, 8_000);
 
   it('waits until its own turn is saved: a turn that never came about leaves it where it was', async () => {

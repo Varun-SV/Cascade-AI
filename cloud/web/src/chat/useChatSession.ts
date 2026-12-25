@@ -4,7 +4,7 @@ import { environmentForRun } from '../lib/workspaceRun.js';
 import { plainAction } from '../lib/plainStatus.js';
 import type { Socket } from 'socket.io-client';
 import type { ProviderConfig, WhyReport } from '../lib/types.js';
-import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback, dropSteered } from '../lib/api.js';
+import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback } from '../lib/api.js';
 import { withLatest } from '@cascade/steering';
 import { useSaid, type Said, type UpNext } from './useSaid.js';
 import { estimateConversationTokens, contextWindowFor } from '../lib/tokens.js';
@@ -3720,19 +3720,12 @@ export function useChatSession(
     const s = saidTo.kept.find((k) => k.id === id);
     if (s?.runId && !s.waiting) saidTo.say({ runId: s.runId }, s, as);
   };
-  const forget = (id: string): boolean => {
-    if (!saidTo.drop(id)) return false;
-    const message = messages.find((m) => m.steered?.some((s) => s.id === id));
-    if (message) {
-      setMessages((all) => all.map((m) => (m.id === message.id ? { ...m, steered: m.steered?.filter((s) => s.id !== id) } : m)));
-      void dropSteered(message.id, id).catch(() => { /* it is there again after a reload, and can go then */ });
-    }
-    return true;
-  };
   const takeBack = (id: string) => {
     const s = saidTo.kept.find((k) => k.id === id);
-    if (s?.runId && !s.waiting) socket?.emit('chat:unsteer', { runId: s.runId, id });
-    else forget(id);
+    if (s?.runId && !s.waiting) { socket?.emit('chat:unsteer', { runId: s.runId, id }); return; }
+    const chat = s?.conversationId ?? activeConversationId();
+    // Told to the server whether or not an answer has it: another tab may have it on its list too.
+    if (saidTo.drop(id) && chat) socket?.emit('chat:unsteer', { conversationId: chat, id });
   };
   /** One of those waiting is about to be sent: its words, once. It stays on the list until `send` has its turn saved. */
   const claimWaiting = (id: string): string | undefined => {

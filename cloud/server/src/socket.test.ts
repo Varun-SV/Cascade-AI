@@ -278,6 +278,32 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     expect(await done).toMatchObject({ runId: 'r1' });
   });
 
+  it('takes what waits in a chat off the list in every tab of its owner, once it is taken back or sent', async () => {
+    await start(5_000);
+    stub = await startStubOpenAIServer();
+    const [me, other] = ['me', 'other'].map((name) => store.upsertUser({ provider: 'dev', providerId: name, email: null, name, avatar: null }));
+    const chat = store.createConversation(me!.id, 'Guide').id;
+    const open = async (user: { id: string }, tab: string) => {
+      const c = connect(`${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`, tab);
+      const gone: Array<{ id: string; conversationId: string }> = [];
+      c.on('chat:unsteered', (p) => gone.push(p));
+      await connected(c);
+      return { c, gone };
+    };
+    const [a, b, theirs] = [await open(me!, 'a'), await open(me!, 'b'), await open(other!, 'c')];
+    const provider = { type: 'openai-compatible', baseUrl: stub.url, apiKey: 'k', model: 'stub-model' };
+    const send = (waited: string) => a.c.timeout(10_000).emitWithAck('chat:run', { prompt: 'Then a tweet', fastAnswer: true, conversationId: chat, waited, providers: [provider] });
+    theirs.c.emit('chat:unsteer', { conversationId: chat, id: 'm2' }); // not theirs to take back
+    a.c.emit('chat:unsteer', { conversationId: chat, id: 'm1' });
+    a.c.emit('chat:unsteer', { conversationId: chat, id: 7 });
+    expect(await until(() => b.gone.length > 0, 3_000)).toBe(true);
+    expect(await send('m1')).toMatchObject({ error: expect.stringMatching(/removed/) });
+    expect(await send('m2')).toMatchObject({ output: expect.stringContaining('Hello') });
+    expect(await until(() => b.gone.some((g) => g.id === 'm2'), 3_000)).toBe(true);
+    expect(new Set(b.gone.map((g) => `${g.conversationId === chat} ${g.id}`))).toEqual(new Set(['true m1', 'true m2']));
+    expect(theirs.gone).toEqual([]);
+  }, 20_000);
+
   it('does not tell of a quick answer, nor of a run the person stopped', async () => {
     const notify = vi.fn(async () => {});
     await start(5_000, { notifier: { notify }, worthTellingMs: 200 });

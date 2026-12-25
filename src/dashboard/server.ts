@@ -844,7 +844,7 @@ export class DashboardServer {
     this.runEndedHook?.({ sessionId, ...(endedTaskId ? { taskId: endedTaskId } : {}) });
     try {
       // What the user asked for meanwhile stands between the request and the answer it went into.
-      const added = (result?.steered ?? []).filter(tookIn).map((s) => ({ role: 'user' as const, content: s.text }));
+      const added = (result?.steered ?? []).filter(tookIn).map((s) => ({ role: 'user' as const, content: s.text, added: true }));
       const said = [...added, ...(reply?.trim() ? [{ role: 'assistant' as const, content: reply }] : [])];
       const at = Date.now();
       said.forEach((m, i) => this.store.addMessage({ id: randomUUID(), sessionId, ...m, timestamp: new Date(at - said.length + 1 + i).toISOString() }));
