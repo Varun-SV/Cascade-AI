@@ -29,6 +29,9 @@ describe('worthSecondLook', () => {
     for (const p of ['letter.md', 'logo.png', 'package-lock.json', 'package.json', 'tsconfig.app.json', '.vscode/settings.json', '.cascade/acceptance/x/test_a.py', 'node_modules/a/b.js']) expect(worthSecondLook([{ path: p, chars: big }]), p).toBe(false);
     expect(worthSecondLook([{ path: 'hello.py', chars: 300 }])).toBe(false);
     expect(worthSecondLook([{ path: 'a.py', chars: 1_500 }, { path: 'b.py', chars: 1_500 }])).toBe(true);
+    // Tables that a set of documents goes by: a script can hold one against the other.
+    expect(worthSecondLook([{ path: 'rota.csv', chars: 1_200 }, { path: 'handbook.md', chars: 5_000 }])).toBe(true);
+    expect(worthSecondLook([{ path: 'hello.py', chars: 60 }, { path: 'README.md', chars: 9_000 }])).toBe(false);
   });
 });
 
@@ -78,6 +81,39 @@ describe('the second look', () => {
     expect(r.asked.indexOf(again[0]!)).toBeGreaterThan(r.asked.findIndex((a) => a.kind === 'work' && !a.all.includes(LOOK) && a.text.includes('two managers')));
   });
 
+  it('is taken in a Thorough run at a few changed lines too, and leaves alone what was there before', async () => {
+    const planning = gate<string>();
+    const r = await start('T1', { ...script('print("claims")'), plan: () => planning.passed }, { prompt: PROMPT, config: withTools(tools) });
+    fs.writeFileSync(path.join(r.dir, 'claims.py'), 'print("old")');
+    planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
+    await r.run;
+    expect(looks(r)[0]!.text).toMatch(/They made or changed: claims\.py/);
+    expect(looks(r)[0]!.text).toMatch(/What was there before is not their work/);
+  });
+
+  it('is taken again at what a fix after the review changed, from the rules and script of the first', async () => {
+    const r = await start('T1', {
+      ...script(), plan: (a) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Limits', [piece('fix-work')])]),
+      review: (a) => (a.nth === 1 ? 'REJECTED\nSummary: No limit per claim\n- There is no limit per claim || Backend || They asked for one.' : 'APPROVED'),
+    }, { prompt: PROMPT, config: withTools(tools) });
+    await r.run;
+    const starts = looks(r).filter((a) => a.text.includes(LOOK));
+    expect(starts).toHaveLength(2);
+    expect(starts[1]!.text).toMatch(/There is no limit per claim[\s\S]*rules\.md/);
+    expect(r.asked.indexOf(starts[1]!)).toBeGreaterThan(r.asked.findIndex((a) => a.kind === 'work' && a.all.includes('Do fix-work')));
+    expect(r.asked.indexOf(starts[1]!)).toBeLessThan(r.asked.indexOf(r.of('review')[1]!));
+  });
+
+  it('that fails is no fault of the work: nothing is planned again for it', async () => {
+    const r = await start('T1', {
+      ...script(), plan: () => plan([section('api', 'Backend', [piece('api-work')])]),
+      work: (a) => { if (a.all.includes(LOOK)) throw new Error('the model is gone'); return script().work!(a); },
+    }, { prompt: PROMPT, config: withTools(tools) });
+    await r.run;
+    expect(looks(r).length).toBeGreaterThan(0);
+    expect([r.of('plan').length, r.of('review').length]).toEqual([1, 1]);
+  });
+
   it('is taken at files on another machine as well, such as a sandbox of the hosted site', async () => {
     const there = new Map<string, string>();
     class There extends BaseTool {
@@ -115,5 +151,5 @@ describe('the second look', () => {
 });
 
 it('the prompt has no empty list where nothing is known of this kind of work', () => {
-  expect(secondLookPrompt('Do it', [], '.cascade/x')).not.toMatch(/often left unsaid/);
+  expect(secondLookPrompt({ request: 'Do it', rules: [], dir: '.cascade/x', files: [] })).not.toMatch(/often left unsaid|made or changed/);
 });

@@ -546,7 +546,8 @@ export class RunMemory {
   private commandsRan = false;
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
-  private elsewhere = new Map<string, number>();
+  private elsewhere = new Map<string, { chars: number; whole: boolean }>();
+  private readonly begun = Date.now();
   /**
    * Per fact: whether the cheap check (stillTrue) is trusted to drop it. One found
    * in this run is checked only if the check agreed with it then; where it
@@ -934,16 +935,54 @@ export class RunMemory {
   }
 
   /** A file a worker wrote on another machine (a sandbox, a workspace the user serves): not to be seen from here. */
-  noteMadeElsewhere(file: string, chars: number): void {
-    if (file) this.elsewhere.set(file, chars);
+  noteMadeElsewhere(file: string, chars: number, whole = true): void {
+    if (file) this.elsewhere.set(file, { chars, whole: whole || this.elsewhere.get(file)?.whole === true });
   }
 
   /** The files that were not there before the run, with their size. On another machine, all that were written whole. */
   filesCreated(): Array<{ path: string; chars: number }> {
-    if (this.elsewhere.size) return [...this.elsewhere].map(([file, chars]) => ({ path: file, chars }));
-    return this.filesWritten()
-      .filter((file) => this.authors.get(path.resolve(this.root, file))?.createdBy)
-      .map((file) => { try { return { path: file, chars: fs.statSync(path.resolve(this.root, file)).size }; } catch { return { path: file, chars: 0 }; } });
+    if (this.elsewhere.size) return [...this.elsewhere].filter(([, f]) => f.whole).map(([file, f]) => ({ path: file, chars: f.chars }));
+    const made = new Map<string, number>();
+    for (const file of this.filesWritten()) {
+      if (!this.authors.get(path.resolve(this.root, file))?.createdBy) continue;
+      try { made.set(file, fs.statSync(path.resolve(this.root, file)).size); } catch { /* gone since */ }
+    }
+    // A script writes files under names it works out as it runs, which no record holds: those are
+    // told by when they came to be.
+    if (this.commandsRan) for (const [file, size] of this.touchedSince((stat) => stat.birthtimeMs || stat.ctimeMs)) made.set(file, size);
+    return [...made].map(([file, chars]) => ({ path: file, chars }));
+  }
+
+  /** The files this run made or changed, by their paths. */
+  filesTouched(): string[] {
+    if (this.elsewhere.size) return [...this.elsewhere.keys()];
+    return [...new Set([...this.filesWritten(), ...(this.commandsRan ? this.touchedSince((stat) => stat.mtimeMs).map(([file]) => file) : [])])];
+  }
+
+  /** Files of the project that are as young as the run: not hidden ones, nor what is installed or built. */
+  private touchedSince(when: (stat: fs.Stats) => number): Array<[string, number]> {
+    const rules = this.privacy();
+    const found: Array<[string, number]> = [];
+    const folders = [this.root];
+    // Enough for a project; a home folder is not walked to its end.
+    for (let seen = 0; folders.length && seen < 5_000;) {
+      const dir = folders.shift()!;
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+      for (const entry of entries) {
+        seen++;
+        const abs = path.join(dir, entry.name);
+        if (entry.name.startsWith('.') || (rules?.hasPolicies() && rules.coversFile(abs, this.root))) continue;
+        if (entry.isDirectory()) { if (!/^(node_modules|__pycache__|venv|dist|build|target)$/.test(entry.name)) folders.push(abs); continue; }
+        if (!entry.isFile()) continue;
+        try {
+          const stat = fs.statSync(abs);
+          // Some filesystems lag a few milliseconds behind the clock.
+          if (when(stat) >= this.begun - 10) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
+        } catch { /* gone since */ }
+      }
+    }
+    return found;
   }
 
   /** A file removed: whoever writes it next makes it anew. */

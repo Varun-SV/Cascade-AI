@@ -61,7 +61,7 @@ import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.j
 import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
 import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
 import { acceptanceDirFor } from './tiers/acceptance-checks.js';
-import { mayLookAgain, secondLookSubtask } from './tiers/second-look.js';
+import { mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
@@ -2811,7 +2811,7 @@ ${prompt}`
       if (toolCreator) look.setToolCreator(toolCreator);
       bindTierEvents(look);
       const result = await look.execute({
-        ...secondLookSubtask(rootPrompt, checklistRules(latestMessage(routingPrompt)), acceptanceDirFor(taskId)),
+        ...secondLookSubtask({ request: rootPrompt, rules: checklistRules(latestMessage(routingPrompt)), dir: acceptanceDirFor(taskId), files: workTouched(this.router) }),
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       const said = typeof result.output === 'string' ? result.output.trim() : '';

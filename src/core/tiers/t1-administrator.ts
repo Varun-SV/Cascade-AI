@@ -47,7 +47,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { SECOND_LOOK_SECTION_ID, mayLookAgain, secondLookIsOn, secondLookSection } from './second-look.js';
+import { SECOND_LOOK_SECTION_ID, mayLookAgain, secondLookIsOn, secondLookSection, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -477,12 +477,8 @@ export class T1Administrator extends BaseTier implements Steerable {
     let allT2Results = await this.dispatchT2Managers(plan.sections);
 
     // Somebody who made none of it goes over the whole (second-look.ts), before the review reads it.
-    if (mayLookAgain(this.router, this.toolRegistry, this.config)) {
-      const rules = [...new Set([...checklistRules(latestMessage(userPrompt)), ...this.impliedRequirements])];
-      // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
-      const look = { ...secondLookSection(this.now(userPrompt), rules, acceptanceDirFor(this.taskId)), impliedRequirements: [] };
-      allT2Results = [...this.latest(allT2Results), ...await this.dispatchT2Managers([look])];
-    }
+    const look = await this.lookAgain(userPrompt);
+    allT2Results = [...this.latest(allT2Results), ...look];
 
     // Step 4: T1 Reviewer Phase — corrective re-plan passes with early-stop.
     let pass = 1;
@@ -600,6 +596,10 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
         this.log('T1 Review: corrective pass made no net progress — stopping early with the best partial result.');
         break;
       }
+      // What the fix changed has not been tried by anybody else yet.
+      const lookAtFix = await this.lookAgain(userPrompt, { pass, reason: reviewResult.reason ?? '' });
+      allT2Results = [...this.latest(allT2Results), ...lookAtFix];
+      lastPass = [...correctionResults, ...lookAtFix];
       pass++;
     }
 
@@ -637,6 +637,29 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
   }
 
   // ── What the user asks for while the run is going on ──
+
+  /**
+   * The second look, as a section of its own: at the whole, or after a fix pass at what that changed.
+   * One that comes to nothing is left out. It is no fault of the work, which the review would
+   * otherwise send back for it.
+   */
+  private async lookAgain(userPrompt: string, fix?: { pass: number; reason: string }): Promise<T2Result[]> {
+    if (!mayLookAgain(this.router, this.toolRegistry, this.config, true)) return [];
+    const before = this.parts.some((p) => isSecondLook(p) && p.result && producedOutput(p.result));
+    const section = secondLookSection({
+      request: this.now(userPrompt),
+      rules: [...new Set([...checklistRules(latestMessage(userPrompt)), ...this.impliedRequirements])],
+      dir: acceptanceDirFor(this.taskId),
+      files: workTouched(this.router),
+      ...(fix && before ? { since: fix.reason } : {}),
+    }, fix ? `-fix-${fix.pass}` : '');
+    if (fix) section.sectionTitle = fixTitle(fix.pass, section.sectionTitle);
+    // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
+    const results = await this.dispatchT2Managers([{ ...section, impliedRequirements: [] }]);
+    const useful = results.filter(producedOutput);
+    if (!useful.length) this.log('The second look came to nothing; going on with the work as it is.');
+    return useful;
+  }
 
   /** The request as it stands: every plan, review and answer from now on is made from this. */
   private now(request: string): string {
@@ -1903,7 +1926,7 @@ Reply with exactly one word: YES, NO, or UNSURE.
 /** A fix pass's section title: "Fix 1 · <title>", never prefixed twice. */
 /** The section that runs the acceptance tests: the administrator's own, never a change's. */
 const isCheck = (p: Part): boolean => p.section.sectionId.startsWith(ACCEPTANCE_SECTION_ID) || isSecondLook(p);
-const isSecondLook = (p: Part): boolean => p.section.sectionId === SECOND_LOOK_SECTION_ID;
+const isSecondLook = (p: Part): boolean => p.section.sectionId.startsWith(SECOND_LOOK_SECTION_ID);
 
 export function fixTitle(pass: number, title: string): string {
   const bare = title.replace(/^Fix \d+ · /, '');

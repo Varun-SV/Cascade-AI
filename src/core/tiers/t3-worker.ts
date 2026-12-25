@@ -2129,8 +2129,8 @@ export class T3Worker extends BaseTier implements Steerable {
         try { board?.noteWritten(this.id, resolveInWorkspace(this.artifactRoot(), tc.input['path']), heldWasCurrent); } catch { /* outside the workspace: not tracked */ }
       }
       // On another machine there is nothing to look at from here: what it was sent is what is known.
-      if (tc.name === 'file_write' && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !/^(Tool error|Error:)/.test(text)) {
-        this.router.getRunMemory?.(this.artifactRoot())?.noteMadeElsewhere?.(String(tc.input['path'] ?? ''), String(tc.input['content'] ?? '').length);
+      if ((tc.name === 'file_write' || tc.name === 'file_edit') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !/^(Tool error|Error:)/.test(text)) {
+        this.router.getRunMemory?.(this.artifactRoot())?.noteMadeElsewhere?.(String(tc.input['path'] ?? ''), String(tc.input['content'] ?? '').length, tc.name === 'file_write');
       }
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).

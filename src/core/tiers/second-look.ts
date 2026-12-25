@@ -30,6 +30,9 @@ const CAN_BE_TRIED = /\.(py|ipynb|js|mjs|cjs|ts|mts|cts|tsx|jsx|vue|svelte|go|rs
 const NOT_THE_WORK = /(^|\/)(package(-lock)?|tsconfig[^/]*|composer|\.[^/]*)\.json$|(^|\/)(node_modules|\.[^/]+|dist|build)\//i;
 /** Less than this is seen at a glance: about sixty lines. */
 const WORTH_CHARS = 2_500;
+/** Tables that documents go by are worth it sooner: a script can hold the one against the other. */
+const WITH_PROSE = { tried: 800, all: 5_000 };
+const PROSE = /\.(md|markdown|txt|rst|adoc|html?|docx|pdf)$/i;
 /** Running things is the whole point: reading alone found none of what this is for. */
 const RUNNERS = ['shell', 'run_code'];
 
@@ -41,8 +44,9 @@ export interface MadeFile {
 
 /** Whether what was made is enough, and of a kind, to go over again by running it. */
 export function worthSecondLook(made: readonly MadeFile[]): boolean {
-  const work = made.filter((f) => CAN_BE_TRIED.test(f.path) && !NOT_THE_WORK.test(f.path));
-  return work.reduce((n, f) => n + f.chars, 0) >= WORTH_CHARS;
+  const size = (kind: RegExp) => made.filter((f) => kind.test(f.path) && !NOT_THE_WORK.test(f.path)).reduce((n, f) => n + f.chars, 0);
+  const tried = size(CAN_BE_TRIED);
+  return tried >= WORTH_CHARS || (tried >= WITH_PROSE.tried && tried + size(PROSE) >= WITH_PROSE.all);
 }
 
 /** It takes about this many calls; with less than their price left under the user's cap, the answer comes first. */
@@ -53,22 +57,53 @@ export function secondLookIsOn(tools: ToolRegistry, config: CascadeConfig): bool
   return config.secondLook !== false && RUNNERS.some((t) => tools.getTool?.(t));
 }
 
-/** Whether the run has one now that its work is done. */
-export function mayLookAgain(router: CascadeRouter, tools: ToolRegistry, config: CascadeConfig): boolean {
+/**
+ * Whether the run has one now that its work is done. A Thorough run has it for anything that can be
+ * tried, also for a few changed lines (`thorough`): it has no other check by running.
+ */
+export function mayLookAgain(router: CascadeRouter, tools: ToolRegistry, config: CascadeConfig, thorough = false): boolean {
   if (!secondLookIsOn(tools, config) || router.isWrappingUp?.()) return false;
   const left = router.runBudget?.().workRemainingUsd;
   if (left != null && plannedCallUsd(router.getModelForTier?.('T3')) * CALLS > left) return false;
+  if (thorough) return workTouched(router).some((f) => CAN_BE_TRIED.test(f));
   return worthSecondLook(router.peekRunMemory?.()?.filesCreated?.() ?? []);
 }
 
-/** What the worker is asked. `dir`: Cascade's own folder for this run, for what it needs while it works. */
-export function secondLookPrompt(request: string, rules: readonly string[], dir: string): string {
+/** What the run made or changed, but for settings and what is Cascade's own. */
+export function workTouched(router: CascadeRouter): string[] {
+  return (router.peekRunMemory?.()?.filesTouched?.() ?? []).filter((f) => !NOT_THE_WORK.test(f));
+}
+
+export interface Look {
+  request: string;
+  /** Rules that are often left unsaid in work of this kind. */
+  rules: readonly string[];
+  /** Cascade's own folder for this run, for what the worker needs while it works. */
+  dir: string;
+  /** What the run made or changed. */
+  files: readonly string[];
+  /** The work was looked at before, and changed since for this reason. */
+  since?: string;
+}
+
+/** More names than this are a list nobody reads. */
+const MOST_FILES = 40;
+
+/** What the worker is asked. */
+export function secondLookPrompt({ request, rules, dir, files, since }: Look): string {
+  const theirs = files.length ? `They made or changed: ${files.slice(0, MOST_FILES).join(', ')}${files.length > MOST_FILES ? `, and ${files.length - MOST_FILES} more` : ''}. ` : '';
   return `Somebody was given the request below, and their finished work is in the workspace. You are the last one to look at it before it goes to the person who asked. You have years of experience in the field it is about, and you answer for it when something goes wrong later.
 
 <request>
 ${request}
 </request>
 
+${theirs}What was there before is not their work: leave it as it is, unless the request needs it changed.
+${since ? `
+The work was looked at once already, and changed after that for this reason:
+${since}
+The rules and the script of that first look are in ${dir}/. Start from them: go through steps 1 to 4 for what was changed and what it touches, and run the whole script again.
+` : ''}
 1. Before you open their work, write down every rule that finished work has to keep, in ${dir}/rules.md: the ones the request states, and the ones it leaves unsaid because anyone with experience in that field takes them for granted. Go through everything that can be done with it, one by one, and ask of each: What if it is done twice, too late, in the wrong order, by somebody who should not do it, or by two people at the same moment? What if the thing it is done to is already finished, cancelled, or not there? What if something it needs is empty, only spaces, zero, negative, enormous, or no real date? What must never be lost, changed afterwards, or decided in silence without telling anybody?${rules.length ? `
    These are often left unsaid in work of this kind. Keep the ones that apply:
 ${rules.map((r) => `   - ${r}`).join('\n')}` : ''}
@@ -83,11 +118,11 @@ Leave nothing behind outside ${dir}/ that is not part of the work.`;
 const EXPECTED = 'For the person who asked, in their language and in plain words. First one short line in bold: that the finished work was gone over a second time. Then at most six short lines: what you put right and what it does now, and anything only they can decide. No list of what was fine already, and nothing about rules.md or your script. If there was nothing to put right, one line that says what you tried.';
 
 /** The one subtask of the second look. */
-export function secondLookSubtask(request: string, rules: readonly string[], dir: string): T3SubtaskSpec {
+export function secondLookSubtask(look: Look): T3SubtaskSpec {
   return {
     subtaskId: `${SECOND_LOOK_SECTION_ID}-1`,
     subtaskTitle: SECOND_LOOK_TITLE,
-    description: secondLookPrompt(request, rules, dir),
+    description: secondLookPrompt(look),
     expectedOutput: EXPECTED,
     constraints: [],
     // The files its description names are there already, whoever made them.
@@ -97,14 +132,14 @@ export function secondLookSubtask(request: string, rules: readonly string[], dir
   };
 }
 
-/** The second look as the last section of a Thorough run. */
-export function secondLookSection(request: string, rules: readonly string[], dir: string): T1ToT2Assignment {
+/** The second look as a section of a Thorough run, after the others. `suffix` tells that of a fix pass apart. */
+export function secondLookSection(look: Look, suffix = ''): T1ToT2Assignment {
   return {
-    sectionId: SECOND_LOOK_SECTION_ID,
+    sectionId: `${SECOND_LOOK_SECTION_ID}${suffix}`,
     sectionTitle: SECOND_LOOK_TITLE,
     description: 'Go over the finished work as somebody who did not make it, by trying it, and put right what does not hold.',
     expectedOutput: EXPECTED,
     constraints: [],
-    t3Subtasks: [secondLookSubtask(request, rules, dir)],
+    t3Subtasks: [secondLookSubtask(look)],
   };
 }

@@ -1011,3 +1011,25 @@ describe('filesWritten leaves out local-only files (Codex on #402)', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('the files a run made', () => {
+  const put = (name: string, content = 'x'.repeat(50)) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), content); };
+
+  it('are those that were not there before, also when a script wrote them under a name nobody recorded', async () => {
+    put('old.csv'); put('edited.py');
+    await new Promise((r) => setTimeout(r, 30));
+    const mem = new RunMemory(root);
+    put('new.py', 'print(1)'); mem.noteAuthor('w', path.join(root, 'new.py'), true);
+    put('edited.py', 'changed'); mem.noteAuthor('w', path.join(root, 'edited.py'), false);
+    put('out/rota.csv'); put('node_modules/a/index.js'); put('.cascade/x.py');
+    expect(mem.filesCreated()).toEqual([{ path: 'new.py', chars: 8 }]); // nothing ran that could have written another
+    mem.noteCommandRan();
+    expect(mem.filesCreated().sort((a, b) => a.path.localeCompare(b.path))).toEqual([{ path: 'new.py', chars: 8 }, { path: 'out/rota.csv', chars: 50 }]);
+  });
+
+  it('leave out what a privacy rule keeps on this machine', () => {
+    const mem = new RunMemory(root, undefined, () => true, () => ({ hasPolicies: () => true, coversFile: (abs: string) => abs.includes('secret') }) as never);
+    put('secret/pay.csv'); put('open.csv'); mem.noteCommandRan();
+    expect(mem.filesCreated().map((f) => f.path)).toEqual(['open.csv']);
+  });
+});
