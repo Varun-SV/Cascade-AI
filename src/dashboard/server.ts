@@ -674,7 +674,15 @@ export class DashboardServer {
    * server (which would drop the port/auth token/connection mid-session).
    * The next `cascade:run` picks this up immediately since `this.workspacePath`
    * is read live per-run (see onCascadeRun below).
+   *
+   * Settings belong to a folder: `config` is the new one's own. A task that is going on keeps those
+   * it was started with, so this is another object, not the old one with other contents.
    */
+  setWorkspacePath(workspacePath: string, config: CascadeConfig): void {
+    this.workspacePath = workspacePath;
+    this.config = config;
+  }
+
   /**
    * In auto mode, record the project before a run, as the CLI does: the run is
    * then undoable, and auto mode lets a change the checkpoint can put back go
@@ -703,10 +711,6 @@ export class DashboardServer {
       options: { undoable: true, checkpointed: (paths: string[]) => chosen.covers(paths) },
       end: () => { this.checkpointEnds.set(workspacePath, chosen.end(cp).catch(() => undefined)); },
     };
-  }
-
-  setWorkspacePath(workspacePath: string): void {
-    this.workspacePath = workspacePath;
   }
 
   /**
