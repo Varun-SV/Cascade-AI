@@ -1,12 +1,14 @@
 // Work goes on with what was done before it: a section that builds on another is given what that one
 // made, the final review reads the work and not only its summary, and a fix is given what it fixes.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { T2Manager } from './t2-manager.js';
 import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask } from '../test-support/engine.js';
 
 const MENU = 'Cold brew ₹220, filter coffee ₹90';
 const cafe = (posts = section('posts', 'Posts', undefined, { dependsOn: ['menu'] })) => plan([section('menu', 'Menu'), posts, section('team', 'Team')]);
 const work = (a: Ask) => (a.all.includes('Do menu-work') ? MENU : 'done');
 const CORRECTION = 'The previous execution plan failed';
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('a section that builds on another', () => {
   it('has its workers given what that one made, and no other section\'s', async () => {
@@ -92,6 +94,30 @@ describe('the review after a fix', () => {
   });
 });
 
+describe('a final review that breaks off before its verdict', () => {
+  const CUT = 'CHECK: a menu → "Cold brew"\nCHECK: a team → nobody is named';
+  const once = plan([section('menu', 'Menu')]);
+
+  it('is asked for the verdict once more, with what it had found', async () => {
+    const r = await start('T1', { plan: (a) => (a.text.includes(CORRECTION) ? plan([section('team', 'Team')]) : once), work, review: (a) => (a.nth === 1 ? CUT : 'APPROVED'), verdict: () => 'REJECTED\nSummary: Nobody is named.\n- The team is missing || all || They asked for one.' });
+    const result = await r.run;
+    expect(r.of('verdict')).toHaveLength(1);
+    expect(r.of('verdict')[0]!.all).toContain('nobody is named');
+    expect(result.t2Results.map((t) => t.sectionTitle)).toEqual(['Menu', 'Fix 1 · Team']);
+    expect(r.actions).toContain('Review passed');
+  });
+
+  it('is not said to have passed when there is none then either, nor when it could not be asked', async () => {
+    for (const review of [() => CUT, () => '', () => { throw new Error('the model is gone'); }]) {
+      const r = await start('T1', { plan: () => once, work, review, verdict: () => '' });
+      expect((await r.run).output).toBe('THE ANSWER');
+      expect(r.of('plan')).toHaveLength(1);
+      expect(r.actions).toContain('The final check could not be finished');
+      expect(r.actions).not.toContain('Review passed');
+    }
+  });
+});
+
 describe('a section that is redone for a change the user asks for', () => {
   const TEA = 'Tea instead of coffee';
   const redone = (a: Ask) => (a.all.includes('Do menu-work') ? (a.text.includes(TEA) ? 'Masala chai ₹60' : MENU) : undefined);
@@ -111,6 +137,31 @@ describe('a section that is redone for a change the user asks for', () => {
     expect(r.of('work', about('Do posts-work'))).toHaveLength(2);
     expect(r.of('work', about('Do team-work'))).toHaveLength(1); // builds on neither
     expect(result.steered![0]!.status).toBe('done');
+  });
+
+  it('and comes to nothing no longer stands for what builds on it', async () => {
+    const reviewing = gate<string>();
+    const r = await start('T1', {
+      plan: () => cafe(), sort, review: (a) => (a.nth === 1 ? reviewing.passed : 'APPROVED'),
+      work: (a) => (a.all.includes('Do menu-work') ? MENU : a.text.includes('no longer holds') ? 'Our menu is being made' : 'Try our cold brew for ₹220'),
+    });
+    await r.when('review');
+    const goOver = T2Manager.prototype.workIn;
+    vi.spyOn(T2Manager.prototype, 'workIn').mockImplementation(function (this: T2Manager, before) {
+      return before.sectionId !== 'menu' ? goOver.call(this, before)
+        : Promise.resolve({ ...before, status: 'FAILED', sectionSummary: 'It failed.', t3Results: before.t3Results.map((t) => ({ ...t, status: 'FAILED', output: 'the model is gone', noDraft: true })) });
+    });
+    r.cascade.steer(TEA);
+    const told = await r.when('work', (a) => a.all.includes('Do posts-work') && a.text.includes('no longer holds'));
+    expect(told.text).toMatch(/\[section "Menu"\]:\n[^\n]*no longer holds/);
+    expect(told.text).not.toContain('₹220');
+    reviewing.open('APPROVED');
+    const result = await r.run;
+    expect(result.t2Results.find((t) => t.sectionId === 'posts')!.t3Results[0]!.output).toBe('Our menu is being made');
+    // Nor does its check take the old figures for handed over.
+    const check = r.of('check').map((a) => a.text).find((t) => t.includes('Output to test:\nOur menu is being made'))!;
+    expect(check).toContain('no longer holds');
+    expect(check).not.toContain('₹220');
   });
 
   it('is read at the next step by a worker that is still at it, and nothing is gone over twice', async () => {

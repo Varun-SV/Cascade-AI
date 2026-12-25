@@ -14,7 +14,7 @@ export const model = (id: string): ModelInfo => ({
 } as ModelInfo);
 
 const KINDS = {
-  sort: 'A team is working on a request', plan: 'Analyze this task and create an execution plan', review: 'You check finished work against',
+  sort: 'A team is working on a request', plan: 'Analyze this task and create an execution plan', review: 'You check finished work against', verdict: 'You stopped before your verdict',
   compile: 'Compile a final, coherent response', compose: 'Write the final answer', check: 'Self-test this output', adjust: 'While your team works on this section',
   recover: 'These pieces of work', tests: 'Before anyone builds this, write the acceptance tests', split: 'Decompose this section', summary: 'Summarize these T3', facts: 'Extract durable project facts',
 } as const;
@@ -26,7 +26,7 @@ export type Script = Partial<Record<Kind, (ask: Ask) => Say | Promise<Say>>>;
 export const PASS = '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}';
 export const FAIL = (notes: string) => `{"completeness":"fail","correctness":"pass","compliance":"pass","notes":"${notes}"}`;
 const USUAL: Record<Kind, (ask: Ask) => Say> = {
-  sort: () => '{"kind":"change","for":["api"]}', plan: () => plan(), review: () => 'APPROVED', compile: () => 'THE ANSWER', compose: () => 'THE ANSWER',
+  sort: () => '{"kind":"change","for":["api"]}', plan: () => plan(), review: () => 'APPROVED', verdict: () => 'APPROVED', compile: () => 'THE ANSWER', compose: () => 'THE ANSWER',
   check: () => PASS, adjust: () => 'no idea', recover: () => 'no idea', split: () => '[]', summary: (a) => `Summary of ${/section "([^"]+)"/.exec(a.text)?.[1]}`, facts: () => '[]', tests: () => '{"skip":true}',
   work: (a) => `draft ${a.nth}`,
 };

@@ -18,6 +18,9 @@ export const MAX_REVIEW_CHARS = 40_000;
 const CONTEXT_SHARE = 0.15;
 const CHARS_PER_TOKEN = 4;
 
+/** In place of work that was handed over, once its section was done again and nothing came of it. */
+export const NO_LONGER = 'Nothing that can be used: this was done again since, and nothing came of it. What it said before no longer holds. Do not use or repeat its names and figures; say what is still open instead.';
+
 /** The room there is for it, by the context window (in tokens) of the model that reads it. */
 export const handoverRoom = (contextWindow = 0): number =>
   Math.min(MAX_HANDOVER_CHARS, contextWindow > 0 ? Math.floor(contextWindow * CHARS_PER_TOKEN * CONTEXT_SHARE) : MAX_HANDOVER_CHARS);

@@ -27,6 +27,8 @@ export interface ReviewGap {
 /** What a review pass concluded. */
 export interface ReviewVerdict {
   approved: boolean;
+  /** It gave no verdict: the work goes on as it is, and is not one that was found right. */
+  unfinished?: true;
   /** One line, safe to put in a status field. Absent when approved. */
   summary?: string;
   gaps: ReviewGap[];
@@ -37,6 +39,12 @@ export interface ReviewVerdict {
    */
   reason?: string;
 }
+
+/** A review that could not be done, or broke off. No pass is spent on what it did not say. */
+export const UNFINISHED: ReviewVerdict = { approved: true, unfinished: true, gaps: [] };
+
+/** Asked once of a review that broke off after what it looked for. */
+export const VERDICT_PROMPT = 'You stopped before your verdict. Give it now, from what you found: APPROVED, or REJECTED in the shape you were given, and nothing else.';
 
 /** Cap on the status-line summary. Long enough to be specific, short enough to sit in a chip. */
 const SUMMARY_MAX = 120;
@@ -151,9 +159,9 @@ export function parseReviewResponse(raw: string): ReviewVerdict {
   const all = raw.trim();
   const verdict = /^\W*(?:verdict\W*)?(approved|rejected)\b/im.exec(all);
   if (verdict?.[1]!.toLowerCase() === 'approved') return { approved: true, gaps: [] };
-  // None at all, as when the call fails: a model that thought or looked up to its limit found nothing
-  // it got to say, and an empty reply was taken for a rejection.
-  if (!verdict && (!all || /^\W*check\s*:/i.test(all))) return { approved: true, gaps: [] };
+  // None at all: a model that thought or looked up to its limit. An empty reply was taken for a
+  // rejection, with a pass for nothing it said.
+  if (!verdict && (!all || /^\W*check\s*:/i.test(all))) return UNFINISHED;
   const text = verdict ? all.slice(verdict.index).replace(/^\W*(?:verdict\W*)?/i, '') : all;
 
   const body = text.replace(/^rejected\s*:?\s*/i, '').trim();

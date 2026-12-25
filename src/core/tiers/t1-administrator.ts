@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { writeGuardedWorkspaceFile } from '../../tools/utils/guarded-write.js';
-import { parseReviewResponse, reviewStatusLine, finalReviewPrompt, type ReviewVerdict } from './review.js';
+import { UNFINISHED, VERDICT_PROMPT, parseReviewResponse, reviewStatusLine, finalReviewPrompt, type ReviewVerdict } from './review.js';
 import type {
   Handover,
   ModelInfo,
@@ -51,7 +51,7 @@ import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequir
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
-import { MAX_REVIEW_CHARS, handOver, handoverRoom, workOf } from './handover.js';
+import { MAX_REVIEW_CHARS, NO_LONGER, handOver, handoverRoom, workOf } from './handover.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
@@ -507,6 +507,12 @@ export class T1Administrator extends BaseTier implements Steerable {
       // Something was asked for while it was being reviewed: the work is not what the review saw.
       await this.router.getSteering?.()?.settled();
       if (this.changesHeard !== heard) continue;
+      if (reviewResult.unfinished) {
+        // Neither passed nor turned down. What is there is what the answer is written from.
+        this.log('T1 Review gave no verdict; going on with the work as it is.');
+        this.sendStatusUpdate({ progressPct: 80 + (pass * 5), currentAction: 'The final check could not be finished', status: 'IN_PROGRESS' });
+        break;
+      }
       if (reviewResult.approved) {
         this.log('T1 Review passed.');
         // Sent so the UI can drop a rejection card from the previous pass.
@@ -690,6 +696,8 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
   /** Give a section what it builds on, as that is now. False when it has it already. */
   private handOn(part: Part): boolean {
     const now = handOver(part.base.flatMap((p) => p.result ?? []), handoverRoom(this.router.getModelForTier?.('T3')?.contextWindow));
+    // What it had, and nothing has come of since, is said to be gone: left out, the old one would stand.
+    for (const { from } of part.handover) if (!now.some((h) => h.from === from)) now.push({ from, output: NO_LONGER });
     if (now.length === part.handover.length && now.every((h, i) => h.output === part.handover[i]!.output)) return false;
     part.handover.splice(0, part.handover.length, ...now);
     return true;
@@ -817,18 +825,23 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       ...(this.acceptance ? { more: acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) } : {}),
     });
 
+    const ask = async (messages: ConversationMessage[]) => (await this.generateTracked('T1', {
+      messages,
+      systemPrompt: this.systemPromptOverride + 'You review work before it is handed over. You are careful and fair.',
+      // With room for a model that thinks first.
+      maxTokens: 4000,
+      temperature: 0,
+    })).content;
     try {
-      const result = await this.generateTracked('T1', {
-        messages: [{ role: 'user', content: prompt }],
-        systemPrompt: this.systemPromptOverride + 'You review work before it is handed over. You are careful and fair.',
-        // With room for a model that thinks first.
-        maxTokens: 4000,
-        temperature: 0,
-      });
-      return parseReviewResponse(result.content);
+      const said = await ask([{ role: 'user', content: prompt }]);
+      const verdict = parseReviewResponse(said);
+      if (!verdict.unfinished || this.router.isWrappingUp?.()) return verdict;
+      return parseReviewResponse(await ask(said.trim()
+        ? [{ role: 'user', content: prompt }, { role: 'assistant', content: said }, { role: 'user', content: VERDICT_PROMPT }]
+        : [{ role: 'user', content: `${prompt}\n\nKeep it short.` }]));
     } catch {
-      // If review fails to generate, default to approve to avoid infinite loops on rate limits
-      return { approved: true, gaps: [] };
+      // Not turned down when it can't be asked, to avoid infinite loops on rate limits.
+      return UNFINISHED;
     }
   }
 

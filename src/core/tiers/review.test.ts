@@ -114,8 +114,8 @@ describe('a verdict given after what it looked for', () => {
     expect(parseReviewResponse('CHECK: the budget → approved by the board, but no figure\nREJECTED\n- No figure || all || x').approved).toBe(false);
   });
 
-  it('is none when the reply holds none: nothing was found, and no pass is spent on it', () => {
-    for (const raw of ['', '  \n', looked]) expect(parseReviewResponse(raw), raw).toEqual({ approved: true, gaps: [] });
+  it('is none when the reply holds none: no pass is spent on it, and it is not one that passed', () => {
+    for (const raw of ['', '  \n', looked]) expect(parseReviewResponse(raw), raw).toEqual({ approved: true, unfinished: true, gaps: [] });
   });
 });
 
