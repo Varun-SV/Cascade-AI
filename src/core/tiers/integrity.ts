@@ -468,7 +468,26 @@ function passagesFrom(
   output: string,
   budget: number,
 ): string[] {
-  const terms = claimTerms(output);
+  const chosen = findPassages(sources, output, budget);
+  const lines: string[] = [];
+  for (let i = 0; i < chosen.length;) {
+    const { label, text } = sources[chosen[i]!.source]!;
+    const texts: string[] = [];
+    for (const source = chosen[i]!.source; i < chosen.length && chosen[i]!.source === source; i++) {
+      texts.push(`"${text.slice(chosen[i]!.start, chosen[i]!.end)}"`);
+    }
+    lines.push(`${label}: ${texts.join(' … ')}`);
+  }
+  return lines;
+}
+
+/** Where they are, in the order they came. The text has single spaces for its white space. */
+export function findPassages(
+  sources: ReadonlyArray<{ label: string; text: string }>,
+  about: string,
+  budget: number,
+): Array<{ source: number; start: number; end: number }> {
+  const terms = claimTerms(about);
   if (!terms.size) return [];
   const candidates: Array<{ source: number; start: number; end: number; score: number }> = [];
   sources.forEach(({ text }, i) => {
@@ -494,18 +513,7 @@ function passagesFrom(
     labelled.add(c.source);
     chosen.push(c);
   }
-  // Back in the order they came.
-  chosen.sort((a, b) => a.source - b.source || a.start - b.start);
-  const lines: string[] = [];
-  for (let i = 0; i < chosen.length;) {
-    const { label, text } = sources[chosen[i]!.source]!;
-    const texts: string[] = [];
-    for (const source = chosen[i]!.source; i < chosen.length && chosen[i]!.source === source; i++) {
-      texts.push(`"${text.slice(chosen[i]!.start, chosen[i]!.end)}"`);
-    }
-    lines.push(`${label}: ${texts.join(' … ')}`);
-  }
-  return lines;
+  return chosen.sort((a, b) => a.source - b.source || a.start - b.start);
 }
 
 /** What a subtask was handed by one it depends on: that subtask's output. */

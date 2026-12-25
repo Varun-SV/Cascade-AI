@@ -196,3 +196,13 @@ describe('the status line', () => {
       .toBe('Review found 2 gaps — replanning, pass 1 of 3');
   });
 });
+
+describe('work that was too long to show whole', () => {
+  it('leaves what the reviewer could not see open, neither right nor missing', () => {
+    expect(finalReviewPrompt('x', 'y')).not.toMatch(/not shown|left out/);
+    expect(finalReviewPrompt('x', 'y', { cut: true })).toMatch(/CHECK: <the thing> → not shown/);
+    const said = 'CHECK: a name → "Kothrud Kettle"\nCHECK: the price of the cold brew → not shown\n- CHECK: opening hours -> Not shown.\n\nAPPROVED';
+    expect(parseReviewResponse(said)).toEqual({ approved: true, gaps: [], unseen: ['the price of the cold brew', 'opening hours'] });
+    expect(parseReviewResponse('CHECK: a name → "not shown on the sign"\nAPPROVED')).toEqual({ approved: true, gaps: [] });
+  });
+});

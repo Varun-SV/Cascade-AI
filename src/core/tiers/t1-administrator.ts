@@ -51,7 +51,7 @@ import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequir
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
-import { MAX_REVIEW_CHARS, NO_LONGER, handOver, handoverRoom, workOf } from './handover.js';
+import { NO_LONGER, REVIEW_TOKENS, handOver, handoverRoom, isCut, reviewRoom, workOf } from './handover.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
@@ -514,7 +514,8 @@ export class T1Administrator extends BaseTier implements Steerable {
         break;
       }
       if (reviewResult.approved) {
-        this.log('T1 Review passed.');
+        const { unseen } = reviewResult;
+        this.log(unseen ? `T1 Review passed, but for what was too long to show: ${unseen.join('; ')}.` : 'T1 Review passed.');
         // Sent so the UI can drop a rejection card from the previous pass.
         // Without it the client has no way to tell "this pass approved" from
         // "this update simply carries no review", and the old gaps sit on
@@ -522,7 +523,7 @@ export class T1Administrator extends BaseTier implements Steerable {
         // result.
         this.sendStatusUpdate({
           progressPct: 80 + (pass * 5),
-          currentAction: 'Review passed',
+          currentAction: unseen ? `Checked, but for what was too long to show: ${unseen.join('; ')}`.slice(0, 160) : 'Review passed',
           status: 'IN_PROGRESS',
           review: reviewResult,
         });
@@ -541,7 +542,8 @@ export class T1Administrator extends BaseTier implements Steerable {
         review: reviewResult,
       });
 
-      rejected = { verdict: reviewResult, heard };
+      // A failed section says nothing of the others, which nobody has looked at then.
+      if (!reviewResult.failedOnly) rejected = { verdict: reviewResult, heard };
       const okBefore = okCount(allT2Results);
       // Ground the correction call in what's actually done — otherwise "Do not
       // repeat successful sections" is an unverified instruction with nothing
@@ -788,6 +790,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
         : `${failedSections.length} sections failed entirely`;
       return {
         approved: false,
+        failedOnly: true,
         summary,
         gaps,
         reason: [summary, ...gaps.map((g, i) => `${i + 1}. ${g.title}${g.detail ? ` ${g.detail}` : ''}`)].join('\n'),
@@ -797,7 +800,12 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // The work itself, and its manager's summary only where the work is too long to show whole. A
     // summary leaves things out, and the review took what it left out for missing: a team of six
     // whose summary named two was sent back as incomplete, and the fix pass made up another four.
-    const work = workOf(t2Results, MAX_REVIEW_CHARS);
+    const options = {
+      ...(earlier ? { earlier: earlier.gaps } : {}),
+      ...(this.acceptance ? { more: acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) } : {}),
+    };
+    const beside = finalReviewPrompt(originalPrompt, '', { ...options, cut: true }).length + t2Results.length * 300;
+    const work = workOf(t2Results, reviewRoom(this.router.getModelForTier?.('T1')?.contextWindow, beside), originalPrompt);
 
     // A section can be PARTIAL for two very different reasons: the pipeline
     // fell short, or the user was asked about an escalation and explicitly
@@ -820,16 +828,13 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       })
       .join('\n\n');
 
-    const prompt = finalReviewPrompt(originalPrompt, sectionsText, {
-      ...(earlier ? { earlier: earlier.gaps } : {}),
-      ...(this.acceptance ? { more: acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) } : {}),
-    });
+    const prompt = finalReviewPrompt(originalPrompt, sectionsText, { ...options, cut: work.some(isCut) });
 
     const ask = async (messages: ConversationMessage[]) => (await this.generateTracked('T1', {
       messages,
       systemPrompt: this.systemPromptOverride + 'You review work before it is handed over. You are careful and fair.',
       // With room for a model that thinks first.
-      maxTokens: 4000,
+      maxTokens: REVIEW_TOKENS,
       temperature: 0,
     })).content;
     try {

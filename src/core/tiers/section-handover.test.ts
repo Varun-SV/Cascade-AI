@@ -2,6 +2,7 @@
 // made, the final review reads the work and not only its summary, and a fix is given what it fixes.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { T2Manager } from './t2-manager.js';
+import type { ModelInfo } from '../../types.js';
 import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask } from '../test-support/engine.js';
 
 const MENU = 'Cold brew ₹220, filter coffee ₹90';
@@ -75,6 +76,28 @@ describe('the review after a fix', () => {
     expect(r.of('plan')).toHaveLength(2); // the plan and one correction
     expect(r.of('review')).toHaveLength(1);
     expect(r.of('review')[0]!.text).toMatch(/\*\*Menu\*\*\n<work>\nNothing was made\.\n<\/work>[\s\S]*\*\*Fix 1 · Menu\*\*\n<work>\nCold brew ₹220/);
+  });
+
+  it('looks at all of the work when nothing but a failed section had been found before it', async () => {
+    const r = await start('T1', {
+      plan: (a) => (a.text.includes(CORRECTION) ? plan([section('fix', 'Menu')]) : plan([section('menu', 'Menu'), section('team', 'Team')])),
+      work: (a) => { if (a.all.includes('Do menu-work')) throw new Error('the model is gone'); return 'done'; },
+    });
+    await r.run;
+    expect(r.of('review')).toHaveLength(1);
+    expect(r.of('review')[0]!.text).not.toContain('An earlier check found');
+  });
+
+  it('is asked for no more than its model can read, and says what it could not see', async () => {
+    const r = await start('T1', { plan: () => plan([section('menu', 'Menu')]), work: () => 'Cold brew and filter coffee. '.repeat(2_000), review: () => 'CHECK: a price → not shown\n\nAPPROVED' });
+    const tiers = r.router['tierModels'] as Map<string, ModelInfo>;
+    tiers.set('T1', { ...tiers.get('T1')!, contextWindow: 8_000 });
+    await r.run;
+    expect(r.of('review')[0]!.text.length).toBeLessThan(16_000);
+    expect(r.of('review')[0]!.text).toContain('characters left out here');
+    expect(r.of('plan')).toHaveLength(1);
+    expect(r.actions).toContain('Checked, but for what was too long to show: a price');
+    expect(r.actions).not.toContain('Review passed');
   });
 
   it('looks at all of the work when the user has asked for something since the last one', async () => {

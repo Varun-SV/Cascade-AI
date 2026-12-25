@@ -29,6 +29,10 @@ export interface ReviewVerdict {
   approved: boolean;
   /** It gave no verdict: the work goes on as it is, and is not one that was found right. */
   unfinished?: true;
+  /** It turned on a section that failed and nothing else: the rest has not been looked at. */
+  failedOnly?: true;
+  /** What they asked for that it could not see, as the work was too long to show whole: neither right nor wrong. */
+  unseen?: string[];
   /** One line, safe to put in a status field. Absent when approved. */
   summary?: string;
   gaps: ReviewGap[];
@@ -67,7 +71,7 @@ const STATUS_SUMMARY_MAX = 56;
  * that were not yet one document. Each such rejection costs a fix pass. So it has to look for each
  * thing before it says that it is missing, and is told what is no fault.
  */
-export function finalReviewPrompt(request: string, sections: string, { earlier = [], more = '' }: { earlier?: readonly ReviewGap[]; more?: string } = {}): string {
+export function finalReviewPrompt(request: string, sections: string, { earlier = [], more = '', cut = false }: { earlier?: readonly ReviewGap[]; more?: string; /** Some of the work is not shown whole. */ cut?: boolean } = {}): string {
   return `You check finished work against what a person asked for, before it goes to them.
 
 WHAT THEY ASKED FOR:
@@ -80,13 +84,13 @@ WHAT WAS MADE, section by section:
 ${sections}
 </made>
 
-After you, all of it is put together into one answer. So it is no fault that parts are in separate sections, that something is there twice (the later one counts), or that nothing is assembled yet. Where it says that characters were left out, what they hold is there.
+After you, all of it is put together into one answer. So it is no fault that parts are in separate sections, that something is there twice (the later one counts), or that nothing is assembled yet.
 
 Take the things they asked for one at a time and look for each in the work. Then decide:
 - APPROVED when each is there and right. Work that does what was asked is approved, also when you would have done it differently.
 - REJECTED only when something they asked for is nowhere in the work, is wrong, or contradicts another part, such as another price or name for the same thing.
 Never reject for style, wording, layout, a length that is near enough, something that could be added or would be nice, or a file that could not be saved when what goes in it is here.
-A section marked as user-skipped above is accepted as-is by the user's own choice: treat it as satisfied, not as a gap.${more}
+A section marked as user-skipped above is accepted as-is by the user's own choice: treat it as satisfied, not as a gap.${more}${cut ? CUT_NOTE : ''}
 ${earlier.length ? `
 An earlier check found what follows, and the sections named "Fix …" were made for it. They replace what they redo of the sections before them:
 ${earlier.map((g, i) => `${i + 1}. ${g.title}${g.detail ? ` ${g.detail}` : ''}`).join('\n')}
@@ -94,6 +98,9 @@ See whether each of these is right now. Reject again only for one that is not, o
 ` : ''}
 ${REVIEW_FORMAT_INSTRUCTIONS}`;
 }
+
+const CUT_NOTE = `
+Some of the work is too long to show whole, and says how much was left out. When you find no sign of something in what you see, and it could be in what was left out, write "CHECK: <the thing> → not shown" for it. Do not reject for it, and do not call it right.`;
 
 /** The reviewer's requested answer: what it found first, which a verdict given first would only have to justify. */
 export const REVIEW_FORMAT_INSTRUCTIONS = `Reply in exactly this shape. First one line for each thing they asked for, with the words, names or figures of the work that show it, copied from where they stand, or what is wrong:
@@ -158,7 +165,10 @@ export function parseReviewResponse(raw: string): ReviewVerdict {
   // The verdict comes after what it looked for.
   const all = raw.trim();
   const verdict = /^\W*(?:verdict\W*)?(approved|rejected)\b/im.exec(all);
-  if (verdict?.[1]!.toLowerCase() === 'approved') return { approved: true, gaps: [] };
+  if (verdict?.[1]!.toLowerCase() === 'approved') {
+    const unseen = [...all.matchAll(/^\W*check\s*:\s*(.+?)\s*(?:→|->|=>)\s*not shown\b/gim)].map((m) => tidy(m[1]!, SUMMARY_MAX));
+    return { approved: true, gaps: [], ...(unseen.length ? { unseen } : {}) };
+  }
   // None at all: a model that thought or looked up to its limit. An empty reply was taken for a
   // rejection, with a pass for nothing it said.
   if (!verdict && (!all || /^\W*check\s*:/i.test(all))) return UNFINISHED;

@@ -8,6 +8,7 @@
 //  workers are given that work.
 
 import type { Handover, T2Result, T3Result } from '../../types.js';
+import { findPassages } from './integrity.js';
 import { hasAnswer, reasonForPerson } from './recovery.js';
 
 /** Characters of earlier work a section is given, however many sections it builds on. */
@@ -25,6 +26,13 @@ export const NO_LONGER = 'Nothing that can be used: this was done again since, a
 export const handoverRoom = (contextWindow = 0): number =>
   Math.min(MAX_HANDOVER_CHARS, contextWindow > 0 ? Math.floor(contextWindow * CHARS_PER_TOKEN * CONTEXT_SHARE) : MAX_HANDOVER_CHARS);
 
+/** What the final review may answer with, in tokens. */
+export const REVIEW_TOKENS = 4_000;
+
+/** The room for the work in the final review, by the context window of its model, beside `other` characters of prompt. */
+export const reviewRoom = (contextWindow = 0, other = 0): number =>
+  contextWindow > 0 ? Math.max(2_000, Math.min(MAX_REVIEW_CHARS, Math.floor((contextWindow - REVIEW_TOKENS - 300) * CHARS_PER_TOKEN * 0.9) - other)) : MAX_REVIEW_CHARS;
+
 const textOf = (r: T3Result): string => (typeof r.output === 'string' ? r.output : JSON.stringify(r.output)).trim();
 
 /** What the section's workers made. Work that did not pass its check is there too, and says so. */
@@ -35,21 +43,47 @@ function madeBy(result: T2Result): string {
   return parts.join('\n\n') || (result.status === 'FAILED' ? '' : result.sectionSummary.trim());
 }
 
-/** The start and the end of the work, after its summary, which covers all of it. */
-function shortened(summary: string, text: string, room: number): string {
+/** Whether a work is shown with a part left out. */
+export const isCut = (shown: string): boolean => /\n\[… \d+ characters left out here/.test(shown);
+
+/** Characters around a passage that are shown with it: a figure stands beside its word. */
+const AROUND = 120;
+
+/** What `text` says about this, in passages of it that share its words and figures. */
+function excerpts(text: string, about: string, room: number): string[] {
+  const flat = text.replace(/\s+/g, ' ');
+  const spans: Array<{ start: number; end: number }> = [];
+  for (const { start, end } of findPassages([{ label: '', text: flat }], about, room / 2)) {
+    const [from, to] = [Math.max(0, start - AROUND), Math.min(flat.length, end + AROUND)];
+    const last = spans.at(-1);
+    if (last && from <= last.end) last.end = to; else spans.push({ start: from, end: to });
+  }
+  let left = room;
+  return spans.map(({ start, end }) => flat.slice(start, end)).filter((t) => (left -= t.length + 3) >= 0);
+}
+
+/**
+ * The start and the end of the work, after its summary, which covers all of it. With `about`, also
+ * what is said of that in between: where the middle was only left out, nobody could tell a right
+ * price in it from a wrong one.
+ */
+function shortened(summary: string, text: string, room: number, about = ''): string {
   const first = summary && summary.length < room / 2 ? `In short: ${summary}\n\nThe work itself, cut:\n` : '';
-  const left = Math.max(0, room - first.length - 60);
-  const head = Math.ceil(left * 0.7);
-  return `${first}${text.slice(0, head)}\n[… ${text.length - left} characters left out here …]\n${text.slice(text.length - (left - head))}`;
+  const all = Math.max(0, room - first.length - 160);
+  const cut = (left: number) => { const head = Math.ceil(left * 0.7); return { head, tail: left - head, middle: text.slice(head, text.length - (left - head)) }; };
+  const found = about ? excerpts(cut(Math.floor(all * 0.7)).middle, about, Math.floor(all * 0.3)) : [];
+  const { head, tail, middle } = cut(found.length ? Math.floor(all * 0.7) : all);
+  const what = found.length ? `, but for these places, which have words of what was asked for:\n${found.map((t) => `"${t}"`).join('\n')}\n` : ' ';
+  return `${first}${text.slice(0, head)}\n[… ${middle.length} characters left out here${what}…]\n${text.slice(text.length - tail)}`;
 }
 
 /** What each of these sections came to: short ones whole, and long ones sharing the room that is left. */
-export function workOf(results: readonly T2Result[], room = MAX_HANDOVER_CHARS): string[] {
+export function workOf(results: readonly T2Result[], room = MAX_HANDOVER_CHARS, about = ''): string[] {
   const all = results.map((result) => ({ result, text: madeBy(result), shown: '' }));
   let left = room;
   [...all].sort((a, b) => a.text.length - b.text.length).forEach((one, i) => {
     const share = Math.floor(left / (all.length - i));
-    one.shown = one.text.length <= share ? one.text : shortened(one.result.sectionSummary.trim(), one.text, share);
+    one.shown = one.text.length <= share ? one.text : shortened(one.result.sectionSummary.trim(), one.text, share, about);
     left -= Math.min(share, one.shown.length);
   });
   return all.map(({ shown }) => shown);
@@ -58,12 +92,15 @@ export function workOf(results: readonly T2Result[], room = MAX_HANDOVER_CHARS):
 /** The same, for a section that builds on them. */
 export function handOver(results: readonly T2Result[], room?: number): Handover[] {
   const work = workOf(results, room);
-  const named = new Map<string, number>();
+  // Told apart by name: its readers find what has changed by it.
+  const taken = new Set(results.map((r) => r.sectionTitle));
+  const first = new Set<string>();
   return results.map((r, i) => {
-    // Told apart by name: its readers find what has changed by it.
-    const nth = (named.get(r.sectionTitle) ?? 0) + 1;
-    named.set(r.sectionTitle, nth);
-    return { from: nth > 1 ? `${r.sectionTitle} (${nth})` : r.sectionTitle, output: work[i]! };
+    let from = r.sectionTitle;
+    if (first.has(from)) for (let n = 2; taken.has(from); n++) from = `${r.sectionTitle} (${n})`;
+    first.add(from);
+    taken.add(from);
+    return { from, output: work[i]! };
   }).filter(({ output }) => output);
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { T2Result, T3Result } from '../../types.js';
-import { MAX_HANDOVER_CHARS, handOver, handoverBlock, handoverRoom } from './handover.js';
+import { MAX_HANDOVER_CHARS, MAX_REVIEW_CHARS, handOver, handoverBlock, handoverRoom, isCut, reviewRoom, workOf } from './handover.js';
 
 const did = (output: string, more: Partial<T3Result> = {}): T3Result =>
   ({ subtaskId: 'x', status: 'COMPLETED', output, testResults: { checksRun: [], passed: [], failed: [] }, issues: [], peerSyncsUsed: [], correctionAttempts: 0, ...more });
@@ -41,10 +41,43 @@ describe('what a section is given of the ones it builds on', () => {
 
   it('has a name of its own for each, as its readers go by it to see what has changed', () => {
     expect(handOver([section('Menu', [did('a')]), section('Menu', [did('b')])]).map((h) => h.from)).toEqual(['Menu', 'Menu (2)']);
+    // Also where one is called what another would be.
+    expect(handOver([section('Menu', [did('a')]), section('Menu', [did('b')]), section('Menu (2)', [did('c')])]).map((h) => [h.from, h.output])).toEqual([['Menu', 'a'], ['Menu (3)', 'b'], ['Menu (2)', 'c']]);
   });
 
   it('is nothing in a prompt when there is none', () => {
     expect(handoverBlock(undefined, 'Use it.')).toBe('');
     expect(handoverBlock([{ from: 'The "big" menu', output: 'Cold brew' }], 'Use it.')).toBe('What the work this builds on came to. Use it.\n<earlier_work from="The \'big\' menu">\nCold brew\n</earlier_work>\n');
+  });
+});
+
+describe('the work as the final review reads it', () => {
+  const ASKED = 'A menu where cold brew has the price ₹220, and a team';
+  const shown = (output: string) => workOf([section('Menu', [did(output)], 'Menu prepared.')], MAX_REVIEW_CHARS, ASKED)[0]!;
+
+  it('has what was asked for from the middle of a long text, right or wrong', () => {
+    const at = (price: string, glue = '') => shown(`${'A'.repeat(32_000)}${glue}Cold brew price: ₹${price}${glue}${'B'.repeat(32_000)}`);
+    for (const glue of ['', ' ', '\n']) {
+      expect(at('220', glue)).toContain('Cold brew price: ₹220');
+      expect(at('290', glue)).toContain('Cold brew price: ₹290');
+      expect(at('220', glue).length).toBeLessThanOrEqual(MAX_REVIEW_CHARS);
+    }
+    const prose = 'The basin turns once before the water goes on. '.repeat(1_600);
+    const long = shown(`${prose}Cold brew price: ₹290. ${prose}`);
+    expect(long).toMatch(/^In short: Menu prepared\.[\s\S]*characters left out here[\s\S]*Cold brew price: ₹290/);
+    expect([isCut(long), isCut(shown('Cold brew price: ₹220'))]).toEqual([true, false]);
+  });
+
+  it('says of what shares nothing with it only that it was left out', () => {
+    expect(shown('x '.repeat(40_000))).toMatch(/\n\[… \d+ characters left out here …\]\n/);
+  });
+
+  it('fits the model that reads it, beside the request and its own answer', () => {
+    expect(reviewRoom(200_000, 3_000)).toBe(MAX_REVIEW_CHARS);
+    expect(reviewRoom(undefined, 3_000)).toBe(MAX_REVIEW_CHARS);
+    const small = reviewRoom(8_000, 3_000);
+    expect(small).toBeGreaterThan(5_000);
+    expect((small + 3_000) / 4 + 4_000).toBeLessThan(8_000);
+    expect(reviewRoom(4_000, 3_000)).toBe(2_000); // never nothing
   });
 });
