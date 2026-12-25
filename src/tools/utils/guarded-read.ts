@@ -32,6 +32,7 @@ export async function readGuardedWorkspaceFile(host: GuardedWriteHost, relPath: 
     const named = await fs.lstat(abs);
     if (!opened.isFile() || !named.isFile() || opened.ino !== named.ino || opened.dev !== named.dev || allowed() !== abs) return null;
     if (opened.size > maxBytes) return { bytes: opened.size };
+    if (!opened.size) return { bytes: 0, text: '' }; // Nothing can be read into a buffer of no length.
     const data = Buffer.alloc(opened.size);
     const { bytesRead } = await handle.read(data, 0, opened.size, 0);
     return { bytes: opened.size, text: data.toString('utf8', 0, bytesRead) };

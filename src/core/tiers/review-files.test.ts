@@ -97,6 +97,11 @@ describe('filesForReview', () => {
     expect(await filesForReview(host(dir), { theirs: ['notes.md', 'app.py'], maybe: [] }, 9_000)).toMatch(/of this machine[^]*<\/file>$/);
   }));
 
+  it('names an empty file, too', () => inFolder(async (dir) => {
+    fs.writeFileSync(path.join(dir, 'notes.md'), '');
+    expect(await filesForReview(host(dir) as never, { theirs: ['notes.md'], maybe: [] }, 10_000)).toContain('<file name="notes.md">');
+  }));
+
   it('loses none of many files: it holds only a few open at a time', () => inFolder(async (dir) => {
     const names = Array.from({ length: 300 }, (_, i) => `n${i}.md`);
     for (const name of names) fs.writeFileSync(path.join(dir, name), 'x');

@@ -161,6 +161,24 @@ const ENDS_BADLY = /^(?:exit|return) (?:[1-9]|"?\$)|^false$/;
 /** What comes before a command whose outcome is not that of the whole, or that may not have run at all. */
 const MASKED = /^(?:if|elif|while|until|then|else|!)\s/;
 
+/** What `set` has switched on by then, and not off again. Switched on only where that is sure to have run. */
+function optionsAt(parts: readonly Part[], at: number): { errexit: boolean; pipefail: boolean } {
+  const on = { errexit: false, pipefail: false };
+  parts.slice(0, at).forEach(({ run }, i) => {
+    if (!run.startsWith('set ')) return;
+    const surely = i === 0 || parts[i - 1]!.then === ';';
+    const words = run.split(/\s+/).slice(1);
+    const turn = (name: string | undefined, to: boolean) => { if ((name === 'errexit' || name === 'pipefail') && (surely || !to)) on[name] = to; };
+    for (let w = 0; w < words.length; w++) {
+      const [, sign, letters] = /^([-+])(\w+)$/.exec(words[w]!) ?? [];
+      if (!sign || !letters) continue;
+      if (letters.includes('e')) turn('errexit', sign === '-');
+      if (letters.includes('o')) turn(words[++w], sign === '-');
+    }
+  });
+  return on;
+}
+
 /**
  * Whether this part has gone well, given that the whole command has. In `python3 -m unittest || true`
  * and `python3 -m unittest | tail` nobody knows; nor in `python3 -m unittest; ls`, but for `set -e`.
@@ -169,12 +187,12 @@ function wentWell(parts: readonly Part[], at: number): boolean {
   const { run } = parts[at]!;
   if (/^if ! /.test(run) && parts[at]!.then === ';') return ENDS_BADLY.test(parts[at + 1]?.run.replace(/^then\s+/, '') ?? '');
   if (MASKED.test(run) || /[^&>]&$/.test(run) || parts[at - 1]?.then === '||') return false;
-  const before = parts.slice(0, at).map((p) => p.run).filter((r) => r.startsWith('set '));
+  const { errexit, pipefail } = optionsAt(parts, at);
   let i = at;
   let alone = true; // Nothing comes after it in its list (`a && b`) so far.
   for (; i < parts.length && parts[i]!.then !== ';'; i++) {
     const { then } = parts[i]!;
-    if (then === '|' && alone && !before.some((r) => r.includes('pipefail'))) return false;
+    if (then === '|' && alone && !pipefail) return false;
     if (then === '||') {
       const instead = parts.slice(i + 1);
       const block = instead[0]?.run.startsWith('{') ? instead.slice(0, instead.findIndex((p) => p.run === '}') + 1) : instead.slice(0, 1);
@@ -184,7 +202,7 @@ function wentWell(parts: readonly Part[], at: number): boolean {
   }
   const rest = parts.slice(i + 1).filter((p) => !/^(?:fi|\}|\))$/.test(p.run));
   if (!rest.length) return true;
-  if (alone && parts[at - 1]?.then !== '&&' && before.some((r) => /^set -\w*e/.test(r))) return true;
+  if (alone && parts[at - 1]?.then !== '&&' && errexit) return true;
   // Kept for later: `result=$?`, and in the end `exit $result`, or a test of it.
   if (i !== at) return false;
   if (/^exit "?\$\?"?$/.test(rest[0]!.run)) return true;
@@ -319,8 +337,10 @@ export function editsData(command: string, changed: readonly string[]): boolean 
 export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 'status' | 'tried' | 'checked'>, work: TheWork): boolean =>
   status === 'COMPLETED' && checked === true && (tried ?? []).some((command) => concernsTheWork(command, work));
 
-/** Texts can't be tried: whether they are right shows only to who has read them. */
-export const isText = (file: string): boolean => PROSE.test(file) && !NOT_THE_WORK.test(file);
+/** Left behind by a run of the work, or there for git, and nothing that anybody asked for. */
+const LEFT_BEHIND = /\.(db|sqlite\d?|db-\w+|sqlite\d?-\w+|log|lock|pyc|tmp|bak|swp)$|(^|\/)\.git(ignore|keep|attributes)$/i;
+/** What can't be tried, a text, a stylesheet or a drawing: whether it is right shows only to who has read it. */
+export const isToRead = (file: string): boolean => !canBeTried(file) && !NOT_THE_WORK.test(file) && !LEFT_BEHIND.test(file);
 
 const plain = (line: string): string => line.replace(/\s+/g, ' ').trim();
 /** The number that `file_read`, `cat -n` and `grep -n` put before a line. */
@@ -359,7 +379,7 @@ export async function noteSeen(seen: LinesSeen, tools: ToolRegistry, { name, inp
   seen.add(result);
   for (const own of [input['content'], input['command'], input['code']]) if (typeof own === 'string') seen.add(own);
   const { old_string: before, new_string: after } = input;
-  if (name !== 'file_edit' || !isText(file) || typeof before !== 'string' || typeof after !== 'string') return;
+  if (name !== 'file_edit' || !isToRead(file) || typeof before !== 'string' || typeof after !== 'string') return;
   const now = (await readGuardedWorkspaceFile(tools, file, TEXT_CHARS).catch(() => null))?.text;
   if (now) seen.edited(before, after, now);
 }
@@ -371,9 +391,9 @@ export async function noteSeen(seen: LinesSeen, tools: ToolRegistry, { name, inp
 export async function textsRead(router: CascadeRouter, tools: ToolRegistry, seen: LinesSeen): Promise<string[]> {
   const { sure, maybe } = workTouched(router, tools);
   const read: string[] = [];
-  for (const file of [...sure, ...maybe].filter(isText)) {
+  for (const file of [...sure, ...maybe].filter(isToRead)) {
     const text = (await readGuardedWorkspaceFile(tools, file, TEXT_CHARS).catch(() => null))?.text;
-    if (text && seen.has(text)) read.push(file);
+    if (text !== undefined && seen.has(text)) read.push(file);
   }
   return read;
 }
@@ -385,7 +405,7 @@ The rest of the work has been tried by running it, by somebody who made none of 
 
 const list = (files: readonly string[]): string => `${files.slice(0, MOST_FILES).map((f) => `\`${f}\``).join(', ')}${files.length > MOST_FILES ? ` and ${files.length - MOST_FILES} more` : ''}`;
 /** Of what it wrote, the files that are of any concern to the person: not its own notes and scripts. */
-const ofTheWork = (files: readonly string[]): string[] => files.filter((f) => (canBeTried(f) || isText(f)) && !/(^|\/)\./.test(f));
+const ofTheWork = (files: readonly string[]): string[] => files.filter((f) => (canBeTried(f) || isToRead(f)) && !/(^|\/)\./.test(f));
 
 /** Said under the answer when a second look did not come to its end, with the files it may have left half changed. */
 export function unfinishedNote(looks: ReadonlyArray<Pick<T3ResultPayload, 'wrote'>>): string {

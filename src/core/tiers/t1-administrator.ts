@@ -48,7 +48,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { SECOND_LOOK_SECTION_ID, isText, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, unfinishedNote, workTouched } from './second-look.js';
+import { SECOND_LOOK_SECTION_ID, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, unfinishedNote, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -711,7 +711,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     const workers = looks.flatMap((r) => r.t3Results);
     const read = new Set(workers.flatMap((w) => w.read ?? []));
     const { theirs, maybe } = this.filesOfRun();
-    const texts = theirs.filter((f) => isText(f) && !read.has(f));
+    const texts = theirs.filter((f) => isToRead(f) && !read.has(f));
     const there = new Set([...theirs, ...maybe]);
     const gone = [...new Set(workers.flatMap((w) => w.removed ?? []))].filter((f) => !there.has(f));
     return {

@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, editsData, evidenceOf, isProgram, isText, noteSeen, plainReport, textsRead } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, editsData, evidenceOf, isProgram, isToRead, noteSeen, plainReport, textsRead } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
@@ -2080,7 +2080,7 @@ export class T3Worker extends BaseTier implements Steerable {
     // Its writes may not all be named (a script's own filenames): see RunMemory.noteCommandRan.
     if (this.isSecondLook() && !this.workThere && !this.toolRegistry.getTool?.(tc.name)?.remote) {
       const { sure = [], maybe = [] } = board?.filesTouched?.() ?? {};
-      this.workThere = [...sure, ...maybe].filter((file) => canBeTried(file) || isText(file));
+      this.workThere = [...sure, ...maybe].filter((file) => canBeTried(file) || isToRead(file));
     }
     const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input)) : undefined;
     const writes = touches?.writes ?? [];
@@ -2183,7 +2183,7 @@ export class T3Worker extends BaseTier implements Steerable {
       }
       const gone = this.nowGone();
       this.noteTried(tc, wentWell, changed, gone.filter(canBeTried));
-      this.removed.push(...gone.filter(isText));
+      this.removed.push(...gone.filter(isToRead));
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(String(tc.input['path'] ?? ''))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).

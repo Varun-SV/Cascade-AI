@@ -3,12 +3,15 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Say, type Script } from '../test-support/engine.js';
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { LinesSeen, asCommand, concernsTheWork, editsData, evidenceOf, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
+
+// Many of these are up to three whole runs, with commands in a real sandbox: 3.5 s each on a CI machine that has nothing else to do.
+vi.setConfig({ testTimeout: 20_000 });
 
 const PROMPT = 'Build a small tool for our expense claims: staff submit them, a manager approves them. Save it as claims.py';
 const LOOK = '**Second look**';
@@ -72,10 +75,11 @@ describe('concernsTheWork', () => {
     'if python3 -m unittest; then echo ok; else echo bad; fi', '! python3 -m unittest', 'python3 -m unittest &', 'test -f x || python3 -m unittest', 'if test -f x; then python3 -m unittest; fi',
     `${check}; result=$?; echo $result`, `${check}; result=$?; python3 b.py; exit 0`, 'set -e\npython3 -m unittest | tail -5\nls', 'set -e\npython3 -m unittest && ls\necho done', 'set -e; test -f x && python3 -m unittest; ls',
     'bash -c "python3 -m unittest || true"', 'out=$(python3 -m unittest; echo done)', 'for t in a b; do python3 -m unittest; done; echo done', 'if ! python3 -m unittest; then echo failed; fi',
+    'set -e; set +e; python3 -m unittest; echo done', 'set -euo pipefail\nset +o errexit\npython3 -m unittest\nls', 'set -eo pipefail; set +o pipefail; python3 -m unittest | tail -5; ls', 'test -f x && set -e; python3 -m unittest; ls', 'set -u; python3 -m unittest; ls', 'set -o noclobber; python3 -m unittest; ls',
   ])('that it went well is not certain: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     'python3 -m unittest && ls', 'ls; python3 -m unittest', 'python3 -m unittest || exit 1', "python3 -m unittest || { echo 'it failed'; exit 1; }\necho done", 'python3 -m unittest &&\n  ls', 'python3 -m \\\n  unittest',
-    `set -e\n${check}\nls`, `set -euo pipefail\n${check} 2>&1 | tail -5\nls`, 'python3 -m unittest | tail -5 && python3 -m unittest', `${check}; result=$?; python3 b.py; exit "$result"`,
+    `set -e\n${check}\nls`, 'set +e; ls; set -e; python3 -m unittest; ls', 'set -o errexit; python3 -m unittest; ls', 'set -e -u; python3 -m unittest; ls', `set -euo pipefail\n${check} 2>&1 | tail -5\nls`, 'python3 -m unittest | tail -5 && python3 -m unittest', `${check}; result=$?; python3 b.py; exit "$result"`,
     `${check}\nchecks=$?\npython3 b.py\ntests=$?\nfind . -type f\nexit $(( checks || tests ))`, `D=${dir}; python3 "$D/check.py"; acceptance=$?; python3 b.py; tests=$?; echo "$acceptance $tests"; test "$acceptance" -eq 0 && test "$tests" -eq 0`,
     'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
   ])('it surely went well: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
@@ -304,6 +308,23 @@ describe('the second look', () => {
       expect(r.of('review')).toHaveLength(1);
       expect(r.of('review')[0]!.text).toContain('Three other tools for this, compared');
       expect(r.of('review')[0]!.text).not.toContain('Built the tool.');
+    });
+
+    it.each([['flow.svg', '<svg><text>Claim, then approval</text></svg>'], ['site.css', 'body { color: #111 }\n.price { display: none }'], ['deploy.yaml', 'port: 80'], ['logo.png', 'PNG']])('neither tried nor read, %s is reviewed as well, and is not once it was read', async (file, content) => {
+      const makes = () => { let at = 0; return (): Say => (at++ ? `It is in ${file}.` : write(file, content)); };
+      for (const readIt of file === 'logo.png' ? [false] : [false, true]) {
+        const r = await start('T1', both(makes(), steps(...(readIt ? [read(file)] : []), ...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+        await r.run;
+        expect(r.of('review')).toHaveLength(readIt ? 0 : 1);
+        if (!readIt) expect(r.of('review')[0]!.text).toContain(file === 'logo.png' ? 'logo.png (3 B)' : content);
+      }
+    });
+
+    it('a database or a log that is left from a run, a list for git or an empty file is nothing to be read', async () => {
+      const left = { toolCalls: [{ id: 'l', name: 'shell', input: { command: `node -e "for (const f of ['claims.db', 'run.log', 'claims.db-wal', '.gitignore']) require('fs').writeFileSync(f, 'x')"` } }] };
+      const r = await start('T1', { plan: () => plan([section('api', 'Backend', [piece('api-work', { files: ['claims.py', 'claims.db', 'run.log', '.gitignore'] })])]), work: ((api, second) => (a: Ask) => (a.all.includes(LOOK) ? second(a) : api(a)))(steps(write('claims.py', code('def approve(): pass')), write('requirements.txt', ''), left, 'Built.'), steps(...tried, REPORT)) }, { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(0);
     });
 
     it('one that it removed is asked after, with the section that wrote it', async () => {
