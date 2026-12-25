@@ -158,6 +158,23 @@ describe('a page that comes back to a run', () => {
     expect(p.said()).toHaveLength(2);
   });
 
+  it('never writes one chat\'s saved messages into another opened meanwhile, read or not', async () => {
+    for (const ok of [true, false]) {
+      const p = page();
+      p.open('novel', [QUESTION]);
+      p.fire('run:resumed', resumed(RUN));
+      p.fire('run:progress', { ...SO_FAR, text: 'Chapter one.' });
+      let settle!: () => void;
+      vi.mocked(getMessages).mockImplementationOnce(() => new Promise((res, rej) => { settle = () => (ok ? res({ messages: [QUESTION, { id: 'm2', role: 'assistant', content: 'The end.' }] } as never) : rej(new Error('offline'))); }));
+      p.fire('session:complete', RUN);
+      p.open('other', PERSISTED['other']!);
+      const other = p.now().messages;
+      await act(async () => { settle(); await new Promise((r) => setTimeout(r, 0)); });
+      expect([p.now().conversationId, p.now().messages]).toEqual(['other', other]);
+      p.view.unmount();
+    }
+  });
+
   it('keeps the words, finished, when the saved answer cannot be read just then', async () => {
     const p = page();
     p.open('novel', [QUESTION]);

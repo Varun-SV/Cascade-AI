@@ -187,9 +187,10 @@ describe('an ending names the run that was sent', () => {
 
     // A second send in A, then the user opens B while it is still classifying.
     act(() => { void view.result.current.send({ prompt: 'second' }); });
-    act(() => { view.result.current.setConversationId('convo-B'); });
-    // Let B's own transcript land, so what is on screen is genuinely B's and
-    // not A's optimistic turn still waiting to be replaced.
+    // As the app opens a chat: with its own messages, so what is on screen is
+    // genuinely B's and not A's optimistic turn. A's own reload, still on its
+    // way from its first answer, is not B's either.
+    act(() => { view.result.current.setConversationId('convo-B'); view.result.current.loadMessages([]); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(view.result.current.messages, 'B, freshly loaded').toEqual([]);
 
