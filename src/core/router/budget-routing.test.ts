@@ -52,6 +52,19 @@ describe('Cascade Auto under a budget', () => {
     expect(chosen?.id).toBe('small');
   });
 
+  it('does not count one it has no price for as cheap', async () => {
+    const UNPRICED = { ...model('unpriced', 0, 0), pricingUnknown: true } as ModelInfo;
+    const { analyzer, selector } = analyzerPreferring([UNPRICED, BIG, MID, SMALL]);
+    const among = async (all: ModelInfo[], maxCallUsd: number) => {
+      (selector as unknown as { getCandidatesForTier: () => ModelInfo[] }).getCandidatesForTier = () => all;
+      return (await analyzer.select('write the report', 'T3', selector, { maxCallUsd })).model?.id;
+    };
+    expect(await among([UNPRICED, SMALL, MID, BIG], 0.02)).toBe('mid');
+    expect(await among([UNPRICED, SMALL, MID, BIG], 0.0001)).toBe('small');
+    // Where none has a price, as on Azure, there is nothing to choose by.
+    expect(await among([UNPRICED, { ...UNPRICED, id: 'other' }], 0.0001)).toBe('other'); // the preferred one, not the first
+  });
+
   it('changes nothing without a limit', async () => {
     const { analyzer, selector } = analyzerPreferring([BIG, MID, SMALL]);
     const { model: chosen, note } = await analyzer.select('write the report', 'T3', selector);
