@@ -44,9 +44,10 @@ export function useAsk(socket: Socket | null) {
 
   const takeBack = (id: string): void => {
     const one = said.find((s) => s.id === id);
-    // Once its run is over it is the app's alone; until then the run may have started on it.
-    if (one?.waiting) dispatch(saidChanged({ type: 'gone', id }));
-    else if (one) socket?.emit('session:unsteer', { sessionId: one.sessionId, id });
+    if (!one) return;
+    // Once its run is over nobody can have started on it. Until then the run may, and says so.
+    if (one.waiting) dispatch(saidChanged({ type: 'gone', id }));
+    socket?.emit('session:unsteer', { sessionId: one.sessionId, id }); // another window may have it on its list too
   };
 
   /** One that waited goes now, as a run of its own. */

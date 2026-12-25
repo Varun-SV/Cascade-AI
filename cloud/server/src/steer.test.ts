@@ -85,6 +85,28 @@ describe('something said to a run that is going on', () => {
     expect(chatsForMemory(s.store, s.userId)[0]!.messages[0]!.content).toContain('composting indoors');
   }, 8_000);
 
+  it('is in the answer that replaces the one it went into, and stays with that', async () => {
+    const s = await server();
+    const running = s.ask('Write a composting guide');
+    await s.working;
+    s.say({ id: 'm1', text: 'It is for people composting indoors' });
+    await vi.waitFor(() => expect(s.told('m1')).toContain('passed'));
+    s.sorts('next');
+    s.say({ id: 'm2', text: 'Then a tweet about it' });
+    await vi.waitFor(() => expect(s.told('m2')).toContain('next'));
+    s.release();
+    const { conversationId } = await running;
+    const [question] = s.store.getActivePath(conversationId);
+    s.stub.bodies.length = 0;
+    await s.ask('Write a composting guide', { conversationId, regenerateFromUserMessageId: question!.id });
+    const asked = s.stub.bodies.join('\n');
+    expect(asked).toMatch(/Write a composting guide[^"]*Added while[^"]*It is for people composting indoors/);
+    expect(asked).not.toContain('tweet');
+    const path = s.store.getActivePath(conversationId);
+    expect(path.map((m) => [m.role, m.content])).toEqual([['user', 'Write a composting guide'], ['assistant', expect.any(String)]]);
+    expect(path[1]!.steered).toEqual([{ id: 'm1', text: 'It is for people composting indoors', status: 'done' }]);
+  }, 8_000);
+
   it('is kept as the next message when it is not for that run, and no later turn takes it as said', async () => {
     const s = await server();
     s.sorts('next');

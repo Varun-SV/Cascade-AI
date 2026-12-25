@@ -105,7 +105,8 @@ describe('what was asked for while a run was going', () => {
     ]);
   });
 
-  it('is not a prompt of its own', () => {
-    expect(lastPrompt(during().slice(0, 4))).toBe('Write a guide');
+  it('is part of the prompt it changed when that is asked for again, and none of its own', () => {
+    expect(lastPrompt(during().slice(0, 4))).toBe('Write a guide\n\n(Added while this was being worked on)\n- For small flats\n- With pictures');
+    expect(lastPrompt(during())).toBe('Thanks');
   });
 });

@@ -1037,7 +1037,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       onProvidersInfo: () => listConfiguredProviders(config),
       onConfigInfo: () => formatConfigSummary(config),
       onRetry: async () => {
-        const prompt = lastUserPrompt.current;
+        const prompt = lastPrompt(state.messages) ?? lastUserPrompt.current;
         if (!prompt) return 'No previous user prompt to retry.';
         await handleSubmit(prompt);
         return `Retried: ${prompt}`;

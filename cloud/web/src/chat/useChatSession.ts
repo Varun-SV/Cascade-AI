@@ -83,8 +83,9 @@ const RELOAD_WAITS_MS = [0, 2_000, 8_000, 30_000, 30_000];
 
 /** What was still to go after the last answer of a chat, as it was saved with it. */
 const leftOver = (messages: readonly ChatMessage[]): UpNext[] => {
-  const last = messages.at(-1);
-  return last?.role === 'assistant' ? (last.steered ?? []).filter((s) => s.status === 'next').map((s) => ({ ...s, waiting: 'asks' })) : [];
+  // With the last answer there is: a run that failed since has none for them to stand with.
+  const answer = messages.filter((m) => m.role === 'assistant' && !m.streaming).at(-1);
+  return (answer?.steered ?? []).filter((s) => s.status === 'next').map((s) => ({ ...s, waiting: 'asks' }));
 };
 
 /** A step a run took in the user's own browser, as the server words it. */

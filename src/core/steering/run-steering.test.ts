@@ -997,6 +997,26 @@ describe('a change the user has let go of, before the piece it was for began', (
     expect(r.of('work', about('Stay with Go')).length).toBeGreaterThan(0);
   });
 
+  it('leaves the work added for others alone when it takes its own along', async () => {
+    const slow = gate<string>();
+    const r = await start('T1', {
+      plan: () => plan([section('api', 'Backend', [piece('store'), piece('routes')])]), work: (a) => (a.all.includes('Do routes') && !a.all.includes('Measure') ? slow.passed : `measured, take ${a.nth}`),
+      adjust: (a) => `{"pieces":[],"add":[{"title":"Test ${a.nth}","description":"Measure number ${a.nth}","expectedOutput":"numbers","dependsOn":["routes"]}]}`,
+    });
+    await r.when('work', about('Do routes'));
+    const ids: string[] = [];
+    for (const [i, text] of ['Load', 'Memory', 'Disk', 'Network'].entries()) {
+      if (i === 2) expect(r.cascade.unsteer(ids[0]!)).toBe(true); // the first one's work goes, and two more come after that
+      ids.push(r.cascade.steer(`Tell me the ${text}`).id);
+      await r.when('adjust', (a) => a.nth === i + 1);
+      await new Promise((s) => setTimeout(s, 20));
+    }
+    slow.open('routes done');
+    const result = await r.run;
+    expect([1, 2, 3, 4].map((n) => r.of('work', (a) => a.text.includes(`Measure number ${n}`)).length)).toEqual([0, 1, 1, 1]);
+    expect(result.t2Results[0]!.t3Results).toHaveLength(5);
+  });
+
   it('is not looked for in the review either, though its section was handed in without it', async () => {
     const docs = gate<string>();
     const r = await start('T1', {

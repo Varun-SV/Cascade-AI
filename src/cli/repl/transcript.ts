@@ -29,13 +29,10 @@ export function conversationHistory(messages: TranscriptMessage[]): Conversation
   });
 }
 
-/** The last prompt the person sent (not a slash command), or null. */
+/** The last prompt the person sent (not a slash command), with what they changed while it was worked on, or null. */
 export function lastPrompt(messages: TranscriptMessage[]): string | null {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]!;
-    if (isTurn(m) && m.role === 'user' && !m.added && typeof m.content === 'string') return m.content;
-  }
-  return null;
+  const last = conversationHistory(messages).findLast((m) => m.role === 'user');
+  return typeof last?.content === 'string' ? last.content : null;
 }
 
 /** The model's nth-last answer (1 = the last), or null. */

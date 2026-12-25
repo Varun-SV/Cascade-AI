@@ -12,7 +12,7 @@ import {
   createCascade, useProjectStateDir, Retriever, chunkText, embedderFromProviders,
   LLMReranker, chatCompleterFromProviders, planRetrieval, cagCharBudget,
   distillSessionFacts, buildSessionTranscript, sessionWorthRemembering,
-  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia, withAdded,
+  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia, tookIn, withAdded,
 } from '#cascade-ai';
 import type { Cascade, CascadeConfig, ConversationMessage, ImageAttachment, ApprovalRequest, ProviderConfig, BrowserAllowance, BrowserInput } from '#cascade-ai';
 import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from './remote-browser.js';
@@ -2111,6 +2111,11 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const isRegenerate = regenUserMsg !== null;
   // Edit: the new user turn becomes a sibling of the edited one (same parent).
   const editedMsg = isRegenerate ? null : ownedUserTurn(payload.editOfMessageId);
+  // What the user had changed while the answer it replaces was written is part of what they asked
+  // for: it goes into the new one, and stands with that.
+  const replaced = isRegenerate ? store.getActivePath(conversation.id).find((m) => m.parentId === regenUserMsg!.id) : undefined;
+  const carried = (replaced?.steered ?? []).filter(tookIn).map(({ id, text }) => ({ id, text, status: 'done' as const }));
+  const asked = withAdded(payload.prompt, carried);
 
   // The message the new user turn hangs under (its parent). Regenerate stops just
   // above the re-answered turn; an edit forks from the edited turn's own parent
@@ -2205,7 +2210,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // the web can turn them into downloads. Injecting this on EVERY turn made
   // small models echo the guidance as phantom files on a bare "hi".
   // With a workspace, files are written where they belong, on the user's computer.
-  const fileGuidance = !workspace && wantsFileDelivery(payload.prompt, skillSystemPrompt, conversationHistory)
+  const fileGuidance = !workspace && wantsFileDelivery(asked, skillSystemPrompt, conversationHistory)
     ? FILE_DELIVERY_GUIDANCE
     : undefined;
   const sandboxPrefix = 'Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs. '
@@ -2219,7 +2224,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // Not for an outside app, like the rest of what the account holds.
   const project = accountContext && conversation.projectId ? store.projects.get(conversation.projectId, userId) : null;
   const systemGuidance = [fileGuidance, workspaceGuidance, projectGuidance(project), skillSystemPrompt].filter(Boolean).join('\n\n');
-  const runPrompt = buildRunPrompt(payload.prompt, systemGuidance, memories, documents);
+  const runPrompt = buildRunPrompt(asked, systemGuidance, memories, documents);
 
   const scratchDir = tenantScratchDir(env, userId);
   // Shared learning pool: one anonymous model-outcome dataset on the same
@@ -2736,7 +2741,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       prompt: runPrompt,
       // Routing must see the user's actual message, not the augmented prompt —
       // otherwise the prepended guidance/memories make even "hi" read Complex.
-      routingPrompt: payload.prompt,
+      routingPrompt: asked,
       images: images.length ? images : undefined,
       conversationHistory,
       workspacePath: scratchDir,
@@ -2799,7 +2804,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       costUsd: result.usage.estimatedCostUsd,
       // A stopped run's partial reply keeps saying so after a reload.
       cancelled,
-      ...(result.steered ? { steered: result.steered } : {}),
+      ...(carried.length || result.steered ? { steered: [...carried, ...(result.steered ?? [])] } : {}),
     });
     store.incrementUsage(userId, todayKey());
 
@@ -2811,7 +2816,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     const remembered = payload.rememberSession && accountContext && !cancelled && sessionWorthRemembering(conversationHistory, payload.prompt, result.output)
       ? (async () => {
         try {
-          const transcript = buildSessionTranscript(conversationHistory, withAdded(payload.prompt, result.steered), result.output);
+          const transcript = buildSessionTranscript(conversationHistory, withAdded(asked, result.steered), result.output);
           const facts = await distillSessionFacts(transcript, async (p) => {
             const r = await cascade.getRouter().generate('T3', { messages: [{ role: 'user', content: p }], maxTokens: 300, temperature: 0 });
             return r.content;

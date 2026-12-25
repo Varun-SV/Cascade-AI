@@ -341,6 +341,19 @@ describe('something said while a run is going on', () => {
     expect(dropSteered).toHaveBeenLastCalledWith('a1', 's2');
   });
 
+  it('is there again on a page reloaded after a run that failed, which has no answer to stand with', () => {
+    const later = renderHook(() => useChatSession(fakeSocket().socket, [], 'general', undefined, 'c1'));
+    const chat: ChatMessage[] = [
+      { id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'assistant', content: 'done', steered: [{ id: 's2', text: 'And a poster', status: 'next' }] },
+      { id: 'u2', role: 'user', content: 'Then a tweet' }, // went, and failed
+    ];
+    act(() => { later.result.current.loadMessages(chat); });
+    expect(later.result.current.upNext).toEqual([expect.objectContaining({ id: 's2', waiting: 'asks' })]);
+    act(() => { later.result.current.takeBack('s2'); });
+    expect(later.result.current.upNext).toEqual([]);
+    expect(dropSteered).toHaveBeenLastCalledWith('a1', 's2');
+  });
+
   it('waits for the answer it is to follow, which is fetched again when that fails', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 400 });
     try {

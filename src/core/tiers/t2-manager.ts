@@ -142,6 +142,8 @@ export class T2Manager extends BaseTier {
   private beingTold = 0;
   /** New pieces a change called for, not started yet. */
   private added: T2ToT3Assignment[] = [];
+  /** How many there have been: each has a name of its own, also after one was dropped. */
+  private additions = 0;
   /** Pieces gone back to, or added, while the others are still being worked on. */
   private again = new Map<string, Promise<void>>();
   /** What did not pass is being put right (recover): its workers go again there, and read what is new. */
@@ -692,7 +694,7 @@ export class T2Manager extends BaseTier {
     }
     for (const work of add) {
       const piece: T2ToT3Assignment = {
-        ...work, subtaskId: `added-${this.id}-${this.pieces.size + 1}`, constraints: [], peerT3Ids: [], parentT2: this.id,
+        ...work, subtaskId: `added-${this.id}-${++this.additions}`, constraints: [], peerT3Ids: [], parentT2: this.id,
         ...(this.assignment ? { sectionTitle: this.assignment.sectionTitle } : {}), ...this.originalRequestFor({}), changes: changes.map((c) => ({ ...c })),
       };
       this.pieces.set(piece.subtaskId, piece);
