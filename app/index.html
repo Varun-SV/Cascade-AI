@@ -242,6 +242,9 @@
       @keyframes blink   { 0%,100% { opacity: 1 } 50% { opacity: 0 } }
       @keyframes spin    { to { transform: rotate(360deg) } }
       .spin { animation: spin 0.8s linear infinite; }
+      /* The words of an answer, as they come (rehypeFreshWords). */
+      @keyframes fresh   { from { opacity: 0 } to { opacity: 1 } }
+      .fresh-word { animation: fresh 0.45s ease-out both; }
 
       /* The Cascade mark, animated: three arcs, lit in turn from the top down.
          That IS the product — T1 plans, T2 manages, T3 works — so the wait
@@ -259,6 +262,7 @@
          keep the pulse, drop the travel. */
       @media (prefers-reduced-motion: reduce) {
         .cascade-mark > * { animation: pulse 1.8s ease-in-out infinite; }
+        .fresh-word { animation: none; }
       }
       /* KaTeX sets a display equation nowrap, so a long one would push its
          bubble past the panel edge. It scrolls inside the bubble instead. */

@@ -511,6 +511,9 @@ body {
   background: linear-gradient(180deg, rgb(var(--c-t1)), rgb(var(--c-t3))); animation: czCaret 1s steps(1) infinite;
 }
 @keyframes czCaret { 50% { opacity: 0; } }
+/* Its words, as they come (rehypeFreshWords). */
+.cascade-answer .fresh-word { animation: czFresh 0.45s ease-out both; }
+@keyframes czFresh { from { opacity: 0; } to { opacity: 1; } }
 .cascade-answer.cz-settle { animation: czSettle 1.1s ease-out 1; }
 @keyframes czSettle { from { filter: brightness(1.25) saturate(1.1); } to { filter: none; } }
 
@@ -526,12 +529,13 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .cascade-mark-lit > path[data-on='1'] { animation: cascadeLitStill 1.8s ease-in-out infinite; }
-  .cz-composer::before, .cascade-answer.is-streaming > :last-child::after,
+  .cz-composer::before, .cascade-answer.is-streaming > :last-child::after, .cascade-answer .fresh-word,
   .cascade-answer.cz-settle, .cz-idle-mark > path { animation: none; }
   .cz-draw-mark > path { animation: none; stroke-dashoffset: 0; }
 }
 html[data-reduce-motion='1'] .cascade-mark-lit > path[data-on='1'] { animation: cascadeLitStill 1.8s ease-in-out infinite; }
 html[data-reduce-motion='1'] .cz-composer::before,
-html[data-reduce-motion='1'] .cascade-answer.is-streaming > :last-child::after, html[data-reduce-motion='1'] .cascade-answer.cz-settle,
+html[data-reduce-motion='1'] .cascade-answer.is-streaming > :last-child::after, html[data-reduce-motion='1'] .cascade-answer .fresh-word,
+html[data-reduce-motion='1'] .cascade-answer.cz-settle,
 html[data-reduce-motion='1'] .cz-idle-mark > path { animation: none; }
 html[data-reduce-motion='1'] .cz-draw-mark > path { animation: none; stroke-dashoffset: 0; }

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
+import { useFollowEnd } from '@cascade/follow';
 import { Radio, ArrowRight, Megaphone, Lock, Milestone, MessageSquareShare } from 'lucide-react';
 import { useAppSelector } from '../store/index.js';
 
@@ -31,11 +32,8 @@ function shortId(id: string): string {
  */
 export function CommsFeed() {
   const events = useAppSelector((s) => s.app.commsEvents);
-  const bottomRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [events.length]);
+  const feedRef = useRef<HTMLDivElement>(null);
+  useFollowEnd(feedRef);
 
   if (events.length === 0) {
     return (
@@ -47,7 +45,7 @@ export function CommsFeed() {
   }
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: '6px 0', fontFamily: 'var(--font-mono)' }}>
+    <div ref={feedRef} style={{ height: '100%', overflowY: 'auto', padding: '6px 0', fontFamily: 'var(--font-mono)' }}>
       {events.map((e) => {
         const meta = SYNC_META[e.syncType] ?? { label: e.syncType.toLowerCase(), icon: Radio, color: 'var(--text-muted)' };
         const Icon = meta.icon;
@@ -71,7 +69,6 @@ export function CommsFeed() {
           </div>
         );
       })}
-      <div ref={bottomRef} />
     </div>
   );
 }
