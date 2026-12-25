@@ -13,7 +13,7 @@ import { benchmarkScore01 } from './benchmarks.js';
 import { applyFeedback, type FeedbackSource } from './feedback-prior.js';
 import { posteriorMean, sampleBeta, posteriorStdDev, type Rng } from './bayes.js';
 import { BLENDED_COST_CEILING, blendedCostPer1k } from './pricing.js';
-import { plannedCallUsd } from './run-budget.js';
+import { knownCallUsd, plannedCallUsd } from './run-budget.js';
 
 export type { TaskType };
 
@@ -243,6 +243,9 @@ const TASK_TYPE_TAGS: Record<TaskType, string[]> = {
   mixed: [],
 };
 
+const cheapest = (models: readonly ModelInfo[]): ModelInfo | undefined =>
+  models.reduce<ModelInfo | undefined>((best, m) => (!best || knownCallUsd(m) < knownCallUsd(best) ? m : best), undefined);
+
 export class TaskAnalyzer {
   private tracker?: ModelPerformanceTracker;
   /** Per-model thumbs counts, when the host collects them. */
@@ -414,8 +417,8 @@ export class TaskAnalyzer {
         return recordSelection(preferred);
       }
       const vision = selector.visionModels();
-      const chosen = vision.find((m) => plannedCallUsd(m) <= opts.maxCallUsd!)
-        ?? [...vision].sort((a, b) => plannedCallUsd(a) - plannedCallUsd(b))[0]
+      const chosen = vision.find((m) => knownCallUsd(m) <= opts.maxCallUsd!)
+        ?? cheapest(vision)
         ?? preferred;
       return recordSelection(chosen, chosen.id === preferred.id ? null : overBudget(chosen, preferred));
     }
@@ -434,11 +437,11 @@ export class TaskAnalyzer {
     // Money running low: only what a call can afford is in the running. The
     // best overall is remembered so the choice can say what it passed over.
     const unbudgeted = candidates;
-    if (opts?.maxCallUsd != null) {
-      const within = candidates.filter((m) => plannedCallUsd(m) <= opts.maxCallUsd!);
-      candidates = within.length > 0
-        ? within
-        : [[...candidates].sort((a, b) => plannedCallUsd(a) - plannedCallUsd(b))[0]!];
+    // One without a price is not known to be within reach, nor would its cost count towards the
+    // limit; where none has one there is nothing to choose by.
+    if (opts?.maxCallUsd != null && candidates.some((m) => Number.isFinite(knownCallUsd(m)))) {
+      const within = candidates.filter((m) => knownCallUsd(m) <= opts.maxCallUsd!);
+      candidates = within.length > 0 ? within : [cheapest(candidates)!];
     }
 
     // Scored twice: once on what we BELIEVE (the posterior mean) and once on a

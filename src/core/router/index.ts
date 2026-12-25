@@ -43,7 +43,7 @@ import { DeadModelStore } from './dead-models.js';
 import { MODELS, OLLAMA_BASE_URL } from '../../constants.js';
 import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
-import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
+import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
 import { hasProviderCredential } from '../../config/index.js';
 import { isLocalEndpoint } from './pricing.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
@@ -2328,7 +2328,7 @@ export class CascadeRouter extends EventEmitter {
       const reviewer = ranked[0];
       if (!reviewer) return null;
       const reviewerUsd = plannedCallUsd(reviewer);
-      const drafter = reviewerUsd > 0 ? ranked.find((m) => m.id !== reviewer.id && plannedCallUsd(m) <= reviewerUsd * PLAN_DRAFTER_MAX_COST_SHARE) : undefined;
+      const drafter = reviewerUsd > 0 ? ranked.find((m) => m.id !== reviewer.id && knownCallUsd(m) <= reviewerUsd * PLAN_DRAFTER_MAX_COST_SHARE) : undefined;
       if (!drafter) return null;
       const workUsd = this.runBudget().workRemainingUsd;
       if (workUsd != null && reviewerUsd + plannedCallUsd(drafter) > workUsd * 0.1) return null;

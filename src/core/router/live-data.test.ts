@@ -185,6 +185,18 @@ describe('LiveDataProvider — live fetch', () => {
     expect(updated!.inputCostPer1kTokens).toBeCloseTo(0.0025, 6);
   });
 
+  it('gives a dated snapshot with no price of its own that of the model it is one of', async () => {
+    vi.stubGlobal('fetch', routedFetch());
+    const ld = new LiveDataProvider({ cacheFile });
+    await ld.refresh(true);
+    const snapshot = { ...MODELS['gpt-4o']!, id: 'gpt-4o-2027-01-31', inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, pricingUnknown: true };
+    expect(ld.applyLivePricing([snapshot])[0]).toMatchObject({ id: 'gpt-4o-2027-01-31', pricingUnknown: false, inputCostPer1kTokens: expect.closeTo(0.0025, 6) });
+    // An older one can have cost something else: a price of its own stands.
+    const own = { ...snapshot, id: 'gpt-4o-2024-05-13', inputCostPer1kTokens: 0.005, outputCostPer1kTokens: 0.015, pricingUnknown: false };
+    expect(ld.applyLivePricing([own])[0]!.inputCostPer1kTokens).toBe(0.005);
+    expect(ld.applyLivePricing([{ ...snapshot, id: 'gpt-9-2027-01-31' }])[0]!.pricingUnknown).toBe(true);
+  });
+
   it('scales the stamped cached-input rate with a live input rate, so cached input never costs more than uncached (Codex on #397)', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url);
