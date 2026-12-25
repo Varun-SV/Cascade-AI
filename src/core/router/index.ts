@@ -35,7 +35,7 @@ import { hasDefaultEndpoint, sameCredentialEndpoint } from '../../config/endpoin
 import { FailoverManager, failureScopeOf } from './failover.js';
 import { normalizeEndpoint } from '../../utils/net.js';
 import { classifyProviderError, describeProviderError, enrichProviderError } from './provider-errors.js';
-import { TpmLimiter } from './tpm-limiter.js';
+import { MAX_RATE_RETRIES, TpmLimiter, limitIn, sleepUnlessAborted, waitBefore } from './tpm-limiter.js';
 import { LocalRequestQueue } from './local-queue.js';
 import type { TaskAnalyzer } from './task-analyzer.js';
 import type { FeedbackSource } from './feedback-prior.js';
@@ -43,7 +43,7 @@ import { DeadModelStore } from './dead-models.js';
 import { MODELS, OLLAMA_BASE_URL } from '../../constants.js';
 import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
-import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
+import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
 import { hasProviderCredential } from '../../config/index.js';
 import { isLocalEndpoint } from './pricing.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
@@ -1304,8 +1304,11 @@ export class CascadeRouter extends EventEmitter {
     // (e.g. an availability probe was inconclusive at startup), fall back to the
     // selector's live "any available model" pick rather than hard-failing — a
     // single configured deployment should be able to serve every tier.
+    // A call that waited goes back to the model that refused it: for one with a picture the selector
+    // has none while that one's provider backs off.
+    const waitedFor = (options as GenerateOptions & { _waitedFor?: ModelInfo })._waitedFor;
     let model = requireVision
-      ? this.selector.selectVisionModel()
+      ? this.selector.selectVisionModel() ?? waitedFor
       : (options.model ?? this.tierModels.get(tier) ?? this.selector.selectForTier(tier) ?? undefined);
 
     // Taken before anything is submitted, so it orders this call against any
@@ -1327,7 +1330,7 @@ export class CascadeRouter extends EventEmitter {
     // what the backoff is for, and a bound model was walking straight through
     // it while every selector path respected it.
     if (model && !this.isModelOut(model) && this.scopesFor(model).some((sc) => !this.failover.isProviderAvailable(sc))) {
-      const alt = this.selector.selectForTier(tier);
+      const alt = requireVision ? this.selector.selectVisionModel() : this.selector.selectForTier(tier);
       if (alt && alt.id !== model.id) {
         this.ensureProvider(alt, this.config.providers);
         this.emit('failover', {
@@ -1344,12 +1347,10 @@ export class CascadeRouter extends EventEmitter {
     }
 
     if (model && this.isModelOut(model)) {
-      // No requireVision arm here on purpose. A vision call resolves through
-      // selectVisionModel(), which now goes through isUsable() and therefore
-      // never hands back a vetoed model in the first place — so this block is
-      // unreachable for one, and a requireVision branch would be code that
-      // cannot run pretending to be a safeguard.
-      const alt = this.selector.selectForTier(tier);
+      // selectVisionModel() never hands back a vetoed model, so a vision call
+      // gets here only with the one it waited for, put out for good meanwhile,
+      // and only when no other model can see: it ends with that verdict.
+      const alt = requireVision ? null : this.selector.selectForTier(tier);
       if (alt && alt.id !== model.id && !this.isModelOut(alt)) {
         this.rememberRepoint(tier);
         this.tierModels.set(tier, alt);
@@ -1450,6 +1451,7 @@ export class CascadeRouter extends EventEmitter {
     // more than the call can ever actually consume.
     const requestedTokens = options.maxTokens ?? model.maxOutputTokens ?? 1024;
     const estimatedTokens = Math.min(requestedTokens, model.maxOutputTokens ?? requestedTokens) + 512;
+    let setAside = 0;
     if (this.tpmLimiter) {
       // Cancellable, on every signal that can make this call pointless — not
       // just the budget one. The bucket can hold a call for most of a refill
@@ -1460,7 +1462,7 @@ export class CascadeRouter extends EventEmitter {
       // nothing but the budget aborts that one.
       const wait = anySignal([options.signal, runAbort.signal]);
       try {
-        await this.tpmLimiter.acquire(model.provider, estimatedTokens, wait.signal);
+        setAside = await this.tpmLimiter.acquire(model.provider, estimatedTokens, wait.signal);
       } catch (err) {
         // The reservation is taken above and the try/finally that frees it does
         // not start until below, so bailing out here would strand it for the
@@ -1523,7 +1525,7 @@ export class CascadeRouter extends EventEmitter {
         // and the bucket outlives beginRun() — keeping tokens that were never
         // spent would throttle the NEXT run for up to a refill interval over a
         // request that was never submitted.
-        this.tpmLimiter?.refund(model.provider, estimatedTokens);
+        this.tpmLimiter?.refund(model.provider, setAside);
         throw new CascadeRouter.BudgetExceededError(
           this.runBudgetExceededReason ?? 'Per-task budget exceeded.',
         );
@@ -1540,7 +1542,7 @@ export class CascadeRouter extends EventEmitter {
         // Hand the rate-limit capacity back; this request is not being sent.
         // The local slot and the budget reservation are released by the
         // `finally` below.
-        this.tpmLimiter?.refund(model.provider, estimatedTokens);
+        this.tpmLimiter?.refund(model.provider, setAside);
         throw new Error(
           this.outReason(model)
           ?? `Provider ${model.provider} is unavailable for the rest of this run.`,
@@ -1553,9 +1555,9 @@ export class CascadeRouter extends EventEmitter {
       // off. Reroute rather than refuse — the backoff is a preference, and a
       // request that can be served elsewhere should be.
       if (this.scopesFor(model).some((sc) => !this.failover.isProviderAvailable(sc))) {
-        const alt = this.selector.selectForTier(tier);
+        const alt = requireVision ? this.selector.selectVisionModel() : this.selector.selectForTier(tier);
         if (alt && alt.id !== model.id) {
-          this.tpmLimiter?.refund(model.provider, estimatedTokens);
+          this.tpmLimiter?.refund(model.provider, setAside);
           this.ensureProvider(alt, this.config.providers);
           this.emit('failover', {
             tier,
@@ -1744,6 +1746,9 @@ export class CascadeRouter extends EventEmitter {
         throw new Error(`Provider ${model.provider}:${model.id} returned an invalid generation result.`);
       }
 
+      // None at all is an endpoint that does not say what it used: what was set aside stays counted.
+      const used = result.usage.inputTokens + result.usage.outputTokens;
+      if (used > 0) this.tpmLimiter?.settle(model.provider, setAside, used);
       // Add to tracking
       this.recordStats(tier, model, result.usage, options.featureTag, runGeneration, finalCall);
       // On success, signal the failover manager so that a provider which
@@ -1835,6 +1840,7 @@ export class CascadeRouter extends EventEmitter {
        */
       const currentRun = runGeneration === this.runGeneration;
       if (currentRun && (doesNotEase || classified.kind === 'rate_limit' || this.isRateLimitError(errMsg))) {
+        if (!doesNotEase) this.tpmLimiter?.slowDown(model.provider, limitIn(err));
         const reasonLabel = classified.kind === 'quota_exhausted' ? 'quota exhausted'
           : classified.kind === 'auth' ? 'authentication failed'
           : 'rate limit';
@@ -1920,6 +1926,24 @@ export class CascadeRouter extends EventEmitter {
             ? { ...asOffered, model: undefined }
             : asOffered;
           return this.generate(tier, retryOpts, onChunk, requireVision);
+        }
+        // Nothing else can take it, and this eases with time: the same model again, after a wait.
+        // Failed at once, the work of everyone sharing the only key was lost to a busy minute.
+        const nth = ((options as GenerateOptions & { _rateRetry?: number })._rateRetry ?? 0) + 1;
+        if (!doesNotEase && nth <= MAX_RATE_RETRIES) {
+          releaseLocalSlot?.();
+          releaseLocalSlot = undefined;
+          releaseReservation?.();
+          releaseReservation = undefined;
+          const wait = anySignal([options.signal, runAbort.signal]);
+          try {
+            await sleepUnlessAborted(waitBefore(nth, err), wait.signal);
+            if (wait.signal?.aborted) throw this.asAbortFailure(wait.signal.reason, options.signal, runSignal);
+          } finally {
+            wait.release();
+          }
+          if (runGeneration !== this.runGeneration) throw err;
+          return this.generate(tier, { ...asOffered, _rateRetry: nth, _waitedFor: model } as GenerateOptions, onChunk, requireVision);
         }
       }
       // Stale / invalid model id (e.g. a retired preview that 404s). Drop it so
@@ -2328,7 +2352,7 @@ export class CascadeRouter extends EventEmitter {
       const reviewer = ranked[0];
       if (!reviewer) return null;
       const reviewerUsd = plannedCallUsd(reviewer);
-      const drafter = reviewerUsd > 0 ? ranked.find((m) => m.id !== reviewer.id && plannedCallUsd(m) <= reviewerUsd * PLAN_DRAFTER_MAX_COST_SHARE) : undefined;
+      const drafter = reviewerUsd > 0 ? ranked.find((m) => m.id !== reviewer.id && knownCallUsd(m) <= reviewerUsd * PLAN_DRAFTER_MAX_COST_SHARE) : undefined;
       if (!drafter) return null;
       const workUsd = this.runBudget().workRemainingUsd;
       if (workUsd != null && reviewerUsd + plannedCallUsd(drafter) > workUsd * 0.1) return null;

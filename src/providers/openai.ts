@@ -684,8 +684,12 @@ export class OpenAIProvider extends BaseProvider {
     try {
       const response = await this.client.models.list();
       return response.data.filter((m) => isChatModel(m.id)).map((m) => {
-        const known = Object.values(MODELS).find((km) => km.id === m.id && km.provider === 'openai');
+        const catalogued = (id: string) => Object.values(MODELS).find((km) => km.id === id && km.provider === 'openai');
+        const known = catalogued(m.id);
         if (known) return known;
+        // A dated copy ("gpt-5.2-2025-12-11") is the model it is named after.
+        const base = catalogued(m.id.replace(/-\d{4}-\d{2}-\d{2}$/, ''));
+        if (base) return { ...base, id: m.id, name: m.id };
 
         // Dataset price, or an explicit "unknown" — never a silent $0.
         return withResolvedPricing({

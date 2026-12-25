@@ -817,6 +817,9 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     // the two calls (a provider down after its retries) falls back to what
     // there is: the planner's usual single call, or the validated draft.
     const mustStop = (err: unknown) => err instanceof CascadeCancelledError || isBudgetStop(err);
+    // Named as they start: until one has answered, the label was that of whoever answered before.
+    const atWork = (m: ModelInfo) => this.setServingModel(`${m.provider}:${m.id}`);
+    atWork(pair.drafter);
     this.sendStatusUpdate({ progressPct: 7, currentAction: `Drafting the plan (${pair.drafter.id})`, status: 'IN_PROGRESS' });
     let draft: TaskPlan;
     try {
@@ -828,6 +831,7 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
     }
     // A draft that fell back to one section is no draft: the reviewer plans.
     if (draft.reasoning === FALLBACK_PLAN_REASONING) return this.decomposeTask(prompt, systemContext, { model: pair.reviewer });
+    atWork(pair.reviewer);
     this.sendStatusUpdate({ progressPct: 9, currentAction: `Checking the plan (${pair.reviewer.id})`, status: 'IN_PROGRESS' });
     let reviewed: TaskPlan;
     try {

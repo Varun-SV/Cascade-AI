@@ -350,8 +350,8 @@ export const CascadeConfigSchema = z.object({
   /** Outbound proxy (Settings → Proxy). Unset: the HTTPS_PROXY / HTTP_PROXY environment. */
   proxy: ProxyConfigSchema.optional(),
   /**
-   * Per-provider tokens-per-minute overrides for the router's TpmLimiter (see
-   * DEFAULT_PROVIDER_TPM in core/router/tpm-limiter.ts). Documented as a raw
+   * Tokens a minute to keep to, per provider, for the router's TpmLimiter.
+   * Unset, it paces only what a provider has refused. Documented as a raw
    * config field for a while before this — since CascadeConfigSchema strips
    * unknown keys, a config file setting it was silently discarded and the
    * override never reached TpmLimiter's constructor. Optional/permissive on
