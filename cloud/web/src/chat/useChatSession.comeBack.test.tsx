@@ -1,0 +1,145 @@
+// A page that comes back to a run (refreshed, or its connection dropped) shows the work so far:
+// the agents, their thinking, the line under the question and the words written, then goes on.
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { Socket } from 'socket.io-client';
+import { useChatSession } from './useChatSession.js';
+import { getMessages } from '../lib/api.js';
+
+const QUESTION = { id: 'm1', role: 'user', content: 'Write a novel' };
+const PERSISTED: Record<string, unknown[]> = { novel: [QUESTION], other: [{ id: 'o1', role: 'user', content: 'Hi' }] };
+vi.mock('../lib/api.js', () => ({
+  getMessages: vi.fn(async (cid: string) => ({ messages: PERSISTED[cid] ?? [] })),
+  fetchFeedback: vi.fn(async () => ({ feedback: {} })),
+  selectBranch: vi.fn(async () => ({ messages: [] })),
+  deleteMessage: vi.fn(async () => ({ messages: [] })),
+}));
+
+function page() {
+  const handlers = new Map<string, Set<(p: unknown) => void>>();
+  const socket = {
+    connected: true,
+    on(event: string, h: (p: unknown) => void) { handlers.set(event, (handlers.get(event) ?? new Set()).add(h)); return this; },
+    off(event: string, h: (p: unknown) => void) { handlers.get(event)?.delete(h); return this; },
+    emit() { return this; },
+  } as unknown as Socket;
+  const view = renderHook(() => useChatSession(socket, [], 'general'));
+  const fire = (event: string, payload: unknown) => act(() => { for (const h of [...(handlers.get(event) ?? [])]) h(payload); });
+  /** What App does when a chat is opened. */
+  const open = (id: string, messages: unknown[]) => act(() => { view.result.current.setConversationId(id); view.result.current.loadMessages(messages as never); });
+  return { view, fire, open, now: () => view.result.current, said: () => view.result.current.messages.map((m) => [m.role, m.content]) };
+}
+
+const RUN = { runId: 'r1', conversationId: 'novel' };
+const resumed = (...runs: Array<{ runId: string; conversationId: string }>) => ({ active: runs.length, finished: [], active_conversations: runs.map((r) => r.conversationId), active_runs: runs });
+const SO_FAR = {
+  ...RUN,
+  agents: [
+    { ...RUN, tierId: 't1', role: 'T1', label: 'Administrator', status: 'ACTIVE', model: 'openai:big' },
+    { ...RUN, tierId: 't2-a', role: 'T2', label: 'Characters', status: 'COMPLETED' },
+    { ...RUN, tierId: 't3-b', role: 'T3', label: 'Write the chapters', status: 'ACTIVE', currentAction: 'Drafting chapter two' },
+  ],
+  last: { ...RUN, tierId: 't3-b', role: 'T3', label: 'Write the chapters', status: 'ACTIVE', currentAction: 'Drafting chapter two' },
+  thinking: [{ tierId: 't3-b', role: 'T3', call: 0, text: 'The harbour should ' }],
+};
+
+describe('a page that comes back to a run', () => {
+  it('shows who is at work, on what and what they think, and goes on from there', () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    p.fire('run:progress', SO_FAR);
+    expect(p.now().busyHere).toBe(true);
+    expect(p.now().status).toBe('Drafting chapter two…');
+    expect(p.now().activity.map((n) => [n.label, n.status])).toEqual([['Administrator', 'ACTIVE'], ['Characters', 'COMPLETED'], ['Write the chapters', 'ACTIVE']]);
+    p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 0, text: 'feel lonely', done: false });
+    expect(p.now().activity[2]!.thinking).toBe('The harbour should feel lonely');
+  });
+
+  it('shows the words written so far, whichever comes first, the words or the chat, and adds the next to them', () => {
+    const p = page();
+    p.fire('run:resumed', resumed(RUN));
+    p.fire('run:progress', { ...SO_FAR, last: undefined, text: 'Chapter one. The rain' });
+    p.open('novel', [QUESTION]);
+    expect(p.said()).toEqual([['user', 'Write a novel'], ['assistant', 'Chapter one. The rain']]);
+    expect(p.now().status).toBeNull();
+    p.fire('stream:token', { ...RUN, text: ' had not stopped' });
+    expect(p.said().at(-1)).toEqual(['assistant', 'Chapter one. The rain had not stopped']);
+  });
+
+  it('doubles nothing on a page that never left, and keeps the longer of two thinkings', () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    p.fire('stream:token', { ...RUN, text: 'Chapter one.' });
+    p.fire('tier:status', SO_FAR.agents[2]);
+    p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 0, text: 'Who is in it?', done: true });
+    p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 1, text: 'A long start. The harbour should ', done: false });
+    p.fire('run:resumed', resumed(RUN));
+    // The server has let go of the first call by now, and of the start of the second.
+    p.fire('run:progress', { ...SO_FAR, last: undefined, text: 'Chapter one. The rain', thinking: [{ tierId: 't3-b', role: 'T3', call: 1, text: '…The harbour should ' }] });
+    expect(p.said()).toEqual([['user', 'Write a novel'], ['assistant', 'Chapter one. The rain']]);
+    expect(p.now().activity.map((n) => n.tierId).sort()).toEqual(['t1', 't2-a', 't3-b']);
+    const thought = () => p.now().activity.find((n) => n.tierId === 't3-b')!.thinking;
+    expect(thought()).toBe('Who is in it?\n\nA long start. The harbour should');
+    p.fire('tier:thinking', { ...RUN, tierId: 't3-b', call: 1, text: 'feel lonely', done: false });
+    expect(thought()).toBe('Who is in it?\n\nA long start. The harbour should feel lonely');
+  });
+
+  it('keeps each chat\'s work with that chat', () => {
+    const p = page();
+    const other = { runId: 'r2', conversationId: 'other' };
+    p.open('other', PERSISTED['other']!);
+    p.fire('run:resumed', resumed(RUN, other));
+    p.fire('run:progress', { ...SO_FAR, text: 'Chapter one.' });
+    p.fire('run:progress', { ...other, agents: [], thinking: [] });
+    expect(p.said()).toEqual([['user', 'Hi']]);
+    expect(p.now().activity).toEqual([]);
+    p.open('novel', [QUESTION]);
+    expect(p.said()).toEqual([['user', 'Write a novel'], ['assistant', 'Chapter one.']]);
+    expect(p.now().activity).toHaveLength(3);
+  });
+
+  it('ends with the saved answer, once', async () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    p.fire('run:progress', { ...SO_FAR, text: 'Chapter one.' });
+    PERSISTED['novel'] = [QUESTION, { id: 'm2', role: 'assistant', content: 'Chapter one. The end.' }];
+    let arrive!: () => void;
+    vi.mocked(getMessages).mockImplementationOnce(() => new Promise((r) => { arrive = () => r({ messages: PERSISTED['novel'] } as never); }));
+    p.fire('session:complete', RUN);
+    // The words stay on screen until the saved answer takes their place.
+    expect(p.said()).toEqual([['user', 'Write a novel'], ['assistant', 'Chapter one.']]);
+    arrive();
+    await waitFor(() => expect(p.said()).toEqual([['user', 'Write a novel'], ['assistant', 'Chapter one. The end.']]));
+    expect(p.now().busyHere).toBe(false);
+    // And opened again later, the words it streamed are not added to it.
+    p.open('other', PERSISTED['other']!);
+    p.open('novel', PERSISTED['novel']);
+    expect(p.said()).toHaveLength(2);
+  });
+
+  it('keeps the words, finished, when the saved answer cannot be read just then', async () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    p.fire('run:progress', { ...SO_FAR, text: 'Chapter one.' });
+    vi.mocked(getMessages).mockRejectedValueOnce(new Error('offline'));
+    p.fire('session:complete', RUN);
+    await waitFor(() => expect(p.now().messages.at(-1)).toMatchObject({ content: 'Chapter one.', streaming: false }));
+  });
+
+  it('leaves a new chat the user has opened alone when the connection comes back', () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    act(() => { p.now().setConversationId(undefined); p.now().loadMessages([]); });
+    p.fire('run:resumed', resumed(RUN));
+    p.fire('run:progress', { ...SO_FAR, text: 'Chapter one.' });
+    expect(p.now().activeConversation).toBeUndefined();
+    expect(p.now().busyHere).toBe(false);
+    expect(p.said()).toEqual([]);
+    expect(p.now().runningConversationIds).toEqual(['novel']);
+  });
+});

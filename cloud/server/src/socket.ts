@@ -11,6 +11,7 @@ import { ZodError } from 'zod';
 import { parseCookies, verifySessionToken, SESSION_COOKIE_NAME } from './auth/session.js';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
+import { RunProgress } from './progress.js';
 import { formatZodError, parseChatRunPayload, runChatTurn, type ChatRunResult, type RunSocket } from './runs.js';
 import type { BrowserRelay } from './browser-relay.js';
 import type { WorkspaceRelay } from './workspace-relay.js';
@@ -353,6 +354,10 @@ export interface LiveRun {
    * must outlast whatever the log's bound evicts.
    */
   workspaceAttached?: unknown;
+  /** The agents at work, their thinking and the words written so far (progress.ts). */
+  progress?: RunProgress;
+  /** Said once and still true of the run (an account that ran out, the documents searched), the last of each. */
+  notices?: Map<string, unknown>;
   terminal?: { conversationId?: string; error?: string };
 }
 
@@ -387,8 +392,15 @@ let refusalSeq = 0;
 const MAX_WORKSPACE_LOG_EVENTS = 500;
 const MAX_WORKSPACE_LOG_CHARS = 4_000_000;
 
+const NOTICES = new Set(['plan:approval-required', 'knowledge:retrieved', 'provider:exhausted', 'context:compacted']);
+
 export function rememberForReplay(run: LiveRun, event: string, payload: unknown): void {
   const p = (payload ?? {}) as Record<string, unknown>;
+  (run.progress ??= new RunProgress()).take(event, p);
+  if (NOTICES.has(event)) {
+    (run.notices ??= new Map()).set(event, payload);
+    return;
+  }
   if (event === 'workspace:attached') {
     run.workspaceAttached = payload;
     return;
@@ -626,6 +638,10 @@ export function replayAdopted(runs: readonly LiveRun[], socket: Pick<Socket, 'em
 }
 
 function replayRunState(run: LiveRun, socket: Pick<Socket, 'emit'>): void {
+  const soFar = run.progress?.soFar();
+  if (soFar) socket.emit('run:progress', { runId: run.runId, conversationId: run.conversationId, ...soFar });
+  // Before the questions below: a compaction takes down the question it answered, not a later one.
+  for (const [event, payload] of run.notices ?? []) socket.emit(event, payload);
   if (run.browserDevice) socket.emit('browser:device', run.browserDevice);
   if (run.liveView) socket.emit('browser:live-view', run.liveView);
   // AFTER the live view, and that ordering is load-bearing rather than tidy:

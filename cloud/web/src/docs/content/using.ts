@@ -470,7 +470,7 @@ cascade mcp remove example          # also deletes its stored tokens`),
     summary: 'Be told when a longer run is done, also with the tab closed.',
     blocks: [
       p('Turn on **Settings → General → Notifications** in each browser that should tell you. It then does so when a run of more than 20 seconds is done, stops with a problem or needs an answer from you, and when a scheduled task ran. While you are looking at Cascade it stays quiet.'),
-      p('With notifications on, a run also goes on for up to 15 minutes after you close the tab or lock the phone, instead of a minute and a half. The answer is in the chat when you come back.'),
+      p('With notifications on, a run also goes on for up to 15 minutes after you close the tab or lock the phone, instead of a minute and a half. Open Cascade again in that time and it shows the run where it is; after it, the answer is in the chat. Refreshing the page never stops a run.'),
       p('Notifications travel through your browser maker\'s service (Google, Mozilla, Microsoft or Apple), encrypted for your browser alone: they carry the chat\'s title and a short line, never the answer. Browsers on iPhone and iPad can\'t show them. Signing out turns them off in that browser.'),
       p('The desktop app tells you by itself when a run ends or needs your approval while you are in another window.'),
     ],

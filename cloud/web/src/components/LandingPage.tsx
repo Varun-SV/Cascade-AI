@@ -5,6 +5,7 @@ import { GitBranch, Check, Sparkles } from 'lucide-react';
 import type { CloudConfig } from '../lib/api.js';
 import { devLogin } from '../lib/api.js';
 import { savePendingPrompt } from '../lib/pendingPrompt.js';
+import { keepOpenChat } from '../lib/openChat.js';
 import CascadeMark from './CascadeMark.js';
 import DownloadSection from './DownloadSection.js';
 import LeaderboardSection from './LeaderboardSection.js';
@@ -214,6 +215,7 @@ export default function LandingPage({ config, onDevLogin, reduceMotion = false }
   // not resurface in the chat. savePendingPrompt('') removes the entry.
   function openSignIn() {
     savePendingPrompt(prompt);
+    if (prompt.trim()) keepOpenChat(undefined); // it starts a chat of its own
     setSigningIn(true);
   }
 

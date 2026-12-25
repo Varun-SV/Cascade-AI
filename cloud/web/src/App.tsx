@@ -34,6 +34,8 @@ import Toaster from './components/Toaster.js';
 import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
 import { titleOf } from './lib/conversations.js';
+import { keepOpenChat, openChat } from './lib/openChat.js';
+import { leaveRunBehind } from './lib/client-id.js';
 import { useWorkspaceRun } from './chat/useWorkspaceRun.js';
 import { useChatSession, toChatMessage } from './chat/useChatSession.js';
 import { useAutoTitler } from './chat/useAutoTitler.js';
@@ -351,6 +353,23 @@ export default function App() {
     openFromOutside(wanted);
   }, [user, openFromOutside]);
 
+  // A refresh comes back to the chat this tab had open (unless a link names another).
+  const [comingBack, setComingBack] = useState(() => (new URLSearchParams(window.location.search).has('chat') ? null : openChat()));
+  useEffect(() => {
+    if (user && comingBack) void selectRef.current(comingBack).catch(() => {}).finally(() => setComingBack(null));
+  }, [user, comingBack]);
+  const chatHere = chat.conversationId ?? chat.activeConversation;
+  useEffect(() => { if (user && !comingBack) keepOpenChat(chatHere); }, [user, comingBack, chatHere]);
+  // And a run whose tab was closed comes back to a page with no chat on it: its chat opens.
+  const ranOn = !comingBack && !chat.conversationId && !chat.messages.some((m) => m.role === 'user') ? chat.activeConversation : undefined;
+  useEffect(() => { if (ranOn) openFromOutside(ranOn); }, [ranOn, openFromOutside]);
+  useEffect(() => {
+    if (!chat.busy) return;
+    const leaving = () => { if (document.visibilityState === 'hidden') leaveRunBehind(); };
+    document.addEventListener('visibilitychange', leaving);
+    return () => document.removeEventListener('visibilitychange', leaving);
+  }, [chat.busy]);
+
   // A scheduled task ran, wherever the person is in the app.
   const openChatRef = useRef<string | undefined>(undefined);
   openChatRef.current = chat.conversationId;
@@ -396,12 +415,13 @@ export default function App() {
     // While still signed in: the next person at this browser is not to be told of these runs.
     await turnOffNotifications().catch(() => {});
     await logout();
+    keepOpenChat(undefined);
     closeSocket();
     setUser(null);
     setConversations([]);
   }
 
-  if (user === undefined || config === null) {
+  if (user === undefined || config === null || (user && comingBack)) {
     return (
       <div className="flex h-dvh items-center justify-center text-ink-400">
         <motion.span

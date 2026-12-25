@@ -232,7 +232,9 @@ function mergeActivity(prev: ActivityNode[], e: Record<string, unknown>): Activi
 /**
  * Fold a `tier:thinking` event into the activity list. A streamed piece is
  * appended to its call; the call's `done` event carries all of it and replaces
- * what streamed, which a retry may have doubled.
+ * what streamed, which a retry may have doubled. `soFar` is what the server has
+ * of a call for a page that was away: only the end of a long one, so a page that
+ * has more of it keeps its own.
  */
 export function mergeThinking(prev: ActivityNode[], e: Record<string, unknown>): ActivityNode[] {
   const tierId = typeof e['tierId'] === 'string' ? e['tierId'] : '';
@@ -244,7 +246,8 @@ export function mergeThinking(prev: ActivityNode[], e: Record<string, unknown>):
     ? prev[i]!
     : { tierId, role: String(e['role'] ?? '').toUpperCase(), status: 'ACTIVE', order: prev.length };
   const calls = { ...(cur.thinkingCalls ?? {}) };
-  calls[call] = e['done'] === true ? text.trim() : (calls[call] ?? '') + text;
+  const had = calls[call] ?? '';
+  calls[call] = e['done'] === true ? text.trim() : e['soFar'] !== true ? had + text : had.length > text.length ? had : text;
   const thinking = Object.keys(calls).map(Number).sort((a, b) => a - b)
     .map((k) => calls[k]!.trim()).filter(Boolean).join('\n\n');
   const node: ActivityNode = { ...cur, thinkingCalls: calls, thinking };
@@ -686,6 +689,8 @@ export function useChatSession(
    * which is the failure this shape removes rather than patches.
    */
   const knownRunsRef = useRef<Array<{ runId: string; conversationId?: string; mine?: boolean }>>([]);
+  /** New chat was pressed: a run that comes back meanwhile is another chat's, not this blank pane's. */
+  const blankByChoiceRef = useRef(false);
   /** The conversation this pane's events belong to — known, or adopted below. */
   const activeConversationId = (): string | undefined =>
     conversationIdRef.current ?? pendingConversationIdRef.current;
@@ -1253,6 +1258,7 @@ export function useChatSession(
    */
   const selectConversation = useCallback((id: string | undefined) => {
     pendingConversationIdRef.current = undefined;
+    blankByChoiceRef.current = id === undefined;
     // Whatever this pane was waiting to be told, it is not waiting for it here
     // any more. Leaving the window open let a run the user navigated away from
     // adopt the pane they navigated to.
@@ -1577,6 +1583,17 @@ export function useChatSession(
       const key = slotFor(e['conversationId']);
       setStatus(statusLabel(e), key);
       setActivity((prev) => mergeActivity(prev, e), key);
+    };
+    // This page was away (refreshed, or its connection dropped): all of a run so far, in one go.
+    const onProgress = (e: { conversationId?: string; runId?: string; agents?: unknown; thinking?: unknown; last?: Record<string, unknown>; text?: unknown }) => {
+      const key = slotFor(e?.conversationId);
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : []);
+      setActivity((prev) => list(e.thinking).reduce((all, t) => mergeThinking(all, { ...t, soFar: true }), list(e.agents).reduce(mergeActivity, prev)), key);
+      if (typeof e.text === 'string' && e.text) {
+        streamingRef.current.set(e.runId ?? '', e.text);
+        onToken({ text: '', conversationId: e.conversationId, runId: e.runId });
+      }
+      setStatus(e.last ? statusLabel(e.last) : null, key);
     };
     const onThinking = (e: Record<string, unknown>) => {
       // Same keying as onStatus, for the same reasons.
@@ -2081,6 +2098,7 @@ export function useChatSession(
     socket.on('browser:step', onBrowserStep);
     socket.on('stream:token', onToken);
     socket.on('tier:status', onStatus);
+    socket.on('run:progress', onProgress);
     socket.on('run:conversation', onRunConversation);
     socket.on('tier:thinking', onThinking);
     socket.on('run:why', onWhy);
@@ -2106,6 +2124,7 @@ export function useChatSession(
       socket.off('browser:step', onBrowserStep);
       socket.off('stream:token', onToken);
       socket.off('tier:status', onStatus);
+      socket.off('run:progress', onProgress);
       socket.off('run:conversation', onRunConversation);
       socket.off('tier:thinking', onThinking);
       socket.off('run:why', onWhy);
@@ -2134,8 +2153,15 @@ export function useChatSession(
     };
   }, [socket]);
 
+  /** A chat's saved messages, and the answer still being written in it, which is not saved yet. */
+  const withAnswerSoFar = (saved: ChatMessage[], cid: string | undefined): ChatMessage[] => {
+    const runs = cid === conversationIdRef.current ? shownRuns() : [];
+    const soFar = runs.length === 1 ? streamingRef.current.get(runs[0]!) : undefined;
+    return soFar ? [...saved, { id: 'streaming', role: 'assistant', content: soFar, streaming: true }] : saved;
+  };
+
   const loadMessages = useCallback((loaded: ChatMessage[]) => {
-    setMessages(loaded);
+    setMessages(withAnswerSoFar(loaded, conversationIdRef.current));
     setError(null);
     // The status line is kept per chat (statusBy), so opening a chat shows its own and
     // clears nobody's: a chat still running in the background keeps its line.
@@ -2153,12 +2179,15 @@ export function useChatSession(
         getMessages(cid),
         fetchFeedback(cid).catch(() => ({ feedback: {} as Record<string, 'good' | 'bad'> })),
       ]);
-      setMessages(rows.map((r) => {
+      setMessages(withAnswerSoFar(rows.map((r) => {
         const m = toChatMessage(r);
         const v = fb.feedback[m.id];
         return v ? { ...m, verdict: v } : m;
-      }));
-    } catch { /* keep the optimistic transcript on a transient fetch error */ }
+      }), cid));
+    } catch {
+      // Keep what is on screen on a transient fetch error. Words of a run that has ended are finished ones.
+      if (!shownRuns().length) setMessages((prev) => (prev.some((m) => m.streaming) ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : prev));
+    }
   }, []);
 
   /**
@@ -2323,10 +2352,11 @@ export function useChatSession(
     // second is still blocked on.
     setContextApprovals((q) => q.filter((a) => !settled.includes(a.conversationId ?? '')));
     // The streaming bubble is stitched from tokens that stopped arriving; the
-    // persisted answer replaces it. Also only once the last run is out — a
+    // persisted answer replaces it, and until that is read it stays on screen.
+    // Where none will be read it goes, also only once the last run is out — a
     // sibling still streaming into this pane must not have its bubble taken
     // away by another conversation's ending.
-    if (lastOneOut) setMessages((prev) => prev.filter((m) => !m.streaming));
+    const dropAnswerSoFar = () => { if (lastOneOut) setMessages((prev) => prev.filter((m) => !m.streaming)); };
     // Adopt the id as well as the transcript. On a first turn the client has
     // NO conversation id — the server creates it and the client learns it from
     // the ack, which is the one thing a reconnect is guaranteed to lose. Ending
@@ -2346,7 +2376,7 @@ export function useChatSession(
     // turn whose ack was lost is holding gates naming a conversation this pane
     // never learned, and nothing later can reach them. `settleConversation`
     // takes no-id as a case rather than a reason to do nothing.
-    if (ended.length === 0) { settleConversation(undefined); return; }
+    if (ended.length === 0) { dropAnswerSoFar(); settleConversation(undefined); return; }
     for (const id of settled) settleConversation(id);
     // Adoption and the reload are the PANE's business, and a different question
     // from which runs ended. Only this pane's own conversation, and only when
@@ -2366,7 +2396,7 @@ export function useChatSession(
     const show = mine
       ? (ended.includes(mine) ? mine : undefined)
       : waitingOnOwnFirstTurn ? undefined : (ended.length === 1 ? ended[0] : undefined);
-    if (!show) return;
+    if (!show) { dropAnswerSoFar(); return; }
     pendingConversationIdRef.current = undefined;
     awaitingFirstTurnRef.current = false;
     conversationIdRef.current = show;
@@ -2478,7 +2508,7 @@ export function useChatSession(
         // The typed turn is taken back off screen with it, which is the honest
         // outcome: it was never sent, and there is no room to send it.
         cancelPendingSend();
-        if (!conversationIdRef.current) {
+        if (!conversationIdRef.current && !blankByChoiceRef.current) {
           if (named.length > 1) {
             // Several runs came back at once, so this pane cannot know which of
             // them it is showing. Claim NOTHING: adopting the first id to
@@ -2988,6 +3018,7 @@ export function useChatSession(
       setBusy(true);
       setLastStart((s) => ({ key: conversationIdRef.current ?? '', seq: (s?.seq ?? 0) + 1 }));
       setError(null);
+      blankByChoiceRef.current = false; // it is this run's pane now
       setStatus('Sizing up the task…');
       // A fast answer cannot drive a browser, so the chip must stop saying it
       // will. Withholding `browserMode` from the payload — which is what the
