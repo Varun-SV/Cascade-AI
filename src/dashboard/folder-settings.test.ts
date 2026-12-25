@@ -1,15 +1,16 @@
 // The desktop app opens another folder while its server runs: from then on that folder's settings
 // are the ones in use, the ones shown, and the ones a save changes.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import parser from 'socket.io-msgpack-parser';
 import { io as client } from 'socket.io-client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from '../config/index.js';
 import { STATE, statePath } from '../config/project-state.js';
-import type { CascadeConfig } from '../types.js';
+import { Cascade } from '../core/cascade.js';
+import type { CascadeConfig, Identity } from '../types.js';
 import { DashboardServer } from './server.js';
 
 let home: string;
@@ -39,7 +40,7 @@ it('shows and saves the settings of the folder that is open, and leaves the othe
     const shown = () => new Promise<{ budget: { maxCostPerRun?: number } }>((r) => { app.once('config:current', r); app.emit('config:get'); });
     expect((await shown()).budget.maxCostPerRun).toBe(1);
 
-    server.setWorkspacePath(b.dir, here(b.manager.getConfig()));
+    server.setWorkspacePath(b.dir, here(b.manager.getConfig()), b.manager.getStore());
     expect((await shown()).budget.maxCostPerRun).toBe(2);
     expect(a.manager.getConfig().budget).toMatchObject({ maxCostPerRunUsd: 1 }); // what a task going on works by
 
@@ -51,6 +52,45 @@ it('shows and saves the settings of the folder that is open, and leaves the othe
   } finally {
     app.close();
     await server.stop();
-    b.manager.getStore().close();
   }
+});
+
+describe('after another folder was opened', () => {
+  type Ran = { folder: string; budget?: number; as?: string };
+  async function opened() {
+    const [a, b] = [await folder('a', 1), await folder('b', 2)];
+    for (const [f, prompt] of [[a, 'You work for A.'], [b, 'You work for B.']] as const) f.manager.getStore().updateIdentity(f.manager.getStore().getDefaultIdentity()!.id, { systemPrompt: prompt });
+    await a.manager.load({ activateProxy: false }); await b.manager.load({ activateProxy: false }); // knows its identity now
+    const server = new DashboardServer(a.manager.getConfig(), a.manager.getStore(), a.dir) as unknown as DashboardServer & { runScheduledTask(t: unknown): Promise<void>; cascadeFor(c: CascadeConfig, f: string): Cascade };
+    server.setWorkspacePath(b.dir, b.manager.getConfig(), b.manager.getStore());
+    const ran: Ran[] = [];
+    vi.spyOn(Cascade.prototype, 'run').mockImplementation(function (this: Cascade) {
+      const me = this as unknown as { config: CascadeConfig; workspacePath: string; identities(): Identity[] };
+      ran.push({ folder: me.workspacePath, budget: me.config.budget.maxCostPerRunUsd, as: me.identities().find((i) => i.id === me.config.defaultIdentityId)?.systemPrompt });
+      return Promise.reject(new Error('far enough'));
+    });
+    return { a, b, server, ran };
+  }
+  const task = (over: object) => ({ id: 't', name: 'Nightly', prompt: 'Look at it', cronExpression: '0 0 * * *', enabled: true, createdAt: '', ...over });
+
+  it('a task scheduled in the one before still runs by that one\'s settings, as they are saved then', async () => {
+    const { a, b, server, ran } = await opened();
+    await a.manager.updateConfig({ budget: { ...a.manager.getConfig().budget, maxCostPerRunUsd: 3 } } as Partial<CascadeConfig>);
+    await expect(server.runScheduledTask(task({ workspacePath: a.dir }))).rejects.toThrow('far enough');
+    await expect(server.runScheduledTask(task({ workspacePath: b.dir }))).rejects.toThrow('far enough');
+    expect(ran).toEqual([{ folder: a.dir, budget: 3, as: 'You work for A.' }, { folder: b.dir, budget: 2, as: 'You work for B.' }]);
+  });
+
+  it('a task scheduled in one whose settings can\'t be read does not run by another\'s', async () => {
+    const { a, server, ran } = await opened();
+    writeFileSync(statePath(a.dir, STATE.config), '{ not json');
+    await expect(server.runScheduledTask(task({ workspacePath: a.dir }))).rejects.toThrow(/JSON/);
+    expect(ran).toEqual([]);
+  });
+
+  it('a run is given the identity of the folder it works in', async () => {
+    const { b, server, ran } = await opened();
+    await server.cascadeFor(b.manager.getConfig(), b.dir).run({ prompt: 'Hello' }).catch(() => undefined);
+    expect(ran[0]!.as).toBe('You work for B.');
+  });
 });

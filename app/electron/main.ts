@@ -451,8 +451,7 @@ function registerIPC(): void {
       configManager = manager;
       cascadeConfig = manager.getConfig();
       atOurAddress(cascadeConfig);
-      dashboardServer.setWorkspacePath(dir, cascadeConfig);
-      manager.getStore().close(); // the server goes on with the chats it opened at its start
+      dashboardServer.setWorkspacePath(dir, cascadeConfig, manager.getStore()); // which closes it in the end
       syncBrowserGates(cascadeConfig);
       await syncChromiumProxy();
     },

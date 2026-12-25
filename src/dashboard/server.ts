@@ -14,7 +14,7 @@ import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import type { CascadeConfig } from '../types.js';
 import { MemoryStore } from '../memory/store.js';
-import { hasProviderCredential } from '../config/index.js';
+import { ConfigManager, hasProviderCredential } from '../config/index.js';
 import { explainRefusal } from '../config/credential-write.js';
 import { commitSettings, settingsSnapshot } from '../config/settings-payload.js';
 import { writeProjectConfig } from '../config/write-config.js';
@@ -262,6 +262,10 @@ export class DashboardServer {
   private port: number;
   private host: string;
   private workspacePath: string;
+  /** The open folder's own store, for its identities. The chats stay in the one opened at the start. */
+  private folderStore: MemoryStore;
+  /** Stores of folders opened since, closed at the end: a run going on may still read from one. */
+  private openedStores = new Set<MemoryStore>();
   /** Per project folder: its checkpoints (beginCheckpoint). */
   private checkpointsFor = new Map<string, Checkpoints>();
   /** Per project folder: the last run's checkpoint `end`, still finishing in the background. */
@@ -303,6 +307,7 @@ export class DashboardServer {
   ) {
     this.config = config;
     this.store = store;
+    this.folderStore = store;
     this.workspacePath = workspacePath;
     this.port = config.dashboard.port ?? DEFAULT_DASHBOARD_PORT;
     this.host = config.dashboard.host ?? '127.0.0.1';
@@ -394,7 +399,7 @@ export class DashboardServer {
       if (forceTier) cfg = { ...cfg, routing: { ...cfg.routing, forceTier: forceTier as 'T1' | 'T2' | 'T3' } };
       // The run's thinking level, from the composer.
       if (thinking) cfg = { ...cfg, thinking };
-      const cascade = new Cascade(cfg, this.workspacePath, this.store);
+      const cascade = this.cascadeFor(cfg, this.workspacePath);
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
       const progress = new RunProgress();
@@ -659,6 +664,8 @@ export class DashboardServer {
     // safely reopen the dashboard or delete the underlying file.
     try { this.globalStore?.close(); } catch { /* ignore */ }
     this.globalStore = null;
+    for (const store of this.openedStores) { try { store.close(); } catch { /* ignore */ } }
+    this.openedStores.clear();
     await new Promise<void>((resolve, reject) => {
       this.httpServer.close((err) => (err ? reject(err) : resolve()));
     });
@@ -675,12 +682,22 @@ export class DashboardServer {
    * The next `cascade:run` picks this up immediately since `this.workspacePath`
    * is read live per-run (see onCascadeRun below).
    *
-   * Settings belong to a folder: `config` is the new one's own. A task that is going on keeps those
-   * it was started with, so this is another object, not the old one with other contents.
+   * Settings belong to a folder: `config` is the new one's own, and `store` holds its identities. A
+   * task that is going on keeps those it was started with, so this is another object, not the old
+   * one with other contents. The server closes `store` when it stops.
    */
-  setWorkspacePath(workspacePath: string, config: CascadeConfig): void {
+  setWorkspacePath(workspacePath: string, config: CascadeConfig, store: MemoryStore): void {
     this.workspacePath = workspacePath;
     this.config = config;
+    this.folderStore = store;
+    this.openedStores.add(store);
+  }
+
+  /** A run in a folder, by its settings and as one of its identities, its chat kept with the others. */
+  private cascadeFor(config: CascadeConfig, folder: string, identities = this.folderStore): Cascade {
+    const cascade = new Cascade(config, folder, this.store);
+    if (identities !== this.store) cascade.setIdentities(() => [...identities.listIdentities(), ...this.store.listIdentities()]);
+    return cascade;
   }
 
   /**
@@ -1122,7 +1139,18 @@ export class DashboardServer {
     const sessionId = randomUUID();
     const prompt = task.prompt;
     const title = this.persistRunStart(sessionId, `[${task.name}] ${prompt}`);
-    const cascade = new Cascade(this.config, task.workspacePath ?? this.workspacePath, this.store);
+    // It belongs to the folder it was made in, which need not be the open one: with that one's settings
+    // its files could go to a provider the user never chose for them. Read now, so a save since counts.
+    const folder = task.workspacePath ?? this.workspacePath;
+    const elsewhere = path.resolve(folder) === path.resolve(this.workspacePath) ? null : new ConfigManager(folder);
+    try {
+      await elsewhere?.load({ activateProxy: false, refuseHeld: true });
+    } catch (err) {
+      this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+      this.socket.broadcast('session:error', { sessionId, error: err instanceof Error ? err.message : String(err) });
+      throw err;
+    }
+    const cascade = elsewhere ? this.cascadeFor(elsewhere.getConfig(), folder, elsewhere.getStore()) : this.cascadeFor(this.config, folder);
     // Said out loud rather than left to the absence of a setBrowserController
     // call below. A scheduled run auto-approves every tool (see the
     // approvalCallback further down) because there is nobody to ask, and that
@@ -1179,6 +1207,7 @@ export class DashboardServer {
       throw err;
     } finally {
       this.activeSessions.delete(sessionId);
+      elsewhere?.getStore().close();
     }
   }
 
@@ -1609,7 +1638,7 @@ export class DashboardServer {
         if (includeMemories) {
           const ws = new WorldStateDB(this.workspacePath);
           try {
-            bundle['memories'] = { ...ws.exportKnowledge(), identities: this.store.listIdentities() };
+            bundle['memories'] = { ...ws.exportKnowledge(), identities: this.folderStore.listIdentities() };
           } finally {
             ws.close();
           }
@@ -1763,15 +1792,15 @@ export class DashboardServer {
 
     // ── Identities ──────────────────────────────
     this.app.get('/api/identities', auth, (_req, res) => {
-      res.json(this.store.listIdentities());
+      res.json(this.folderStore.listIdentities());
     });
 
     this.app.post('/api/identities', auth, (req: Request, res: Response) => {
       const body = req.body as Partial<Identity> & { setDefault?: boolean };
       if (!body.name) { res.status(400).json({ error: 'name is required' }); return; }
       if (body.setDefault) {
-        const existing = this.store.getDefaultIdentity();
-        if (existing) this.store.updateIdentity(existing.id, { isDefault: false });
+        const existing = this.folderStore.getDefaultIdentity();
+        if (existing) this.folderStore.updateIdentity(existing.id, { isDefault: false });
       }
       const id = randomUUID();
       const identity: Identity = {
@@ -1782,7 +1811,7 @@ export class DashboardServer {
         isDefault: body.setDefault ?? false,
         createdAt: new Date().toISOString(),
       };
-      this.store.createIdentity(identity);
+      this.folderStore.createIdentity(identity);
       res.json(identity);
     });
 
@@ -1790,16 +1819,16 @@ export class DashboardServer {
       const identityId = req.params.id as string;
       const body = req.body as Partial<Identity> & { setDefault?: boolean };
       if (body.setDefault) {
-        const existing = this.store.getDefaultIdentity();
-        if (existing && existing.id !== identityId) this.store.updateIdentity(existing.id, { isDefault: false });
+        const existing = this.folderStore.getDefaultIdentity();
+        if (existing && existing.id !== identityId) this.folderStore.updateIdentity(existing.id, { isDefault: false });
         body.isDefault = true;
       }
-      this.store.updateIdentity(identityId, body);
+      this.folderStore.updateIdentity(identityId, body);
       res.json({ ok: true });
     });
 
     this.app.delete('/api/identities/:id', auth, (req: Request, res: Response) => {
-      this.store.deleteIdentity(req.params.id as string);
+      this.folderStore.deleteIdentity(req.params.id as string);
       res.json({ ok: true });
     });
 
@@ -1926,7 +1955,7 @@ export class DashboardServer {
       const title = this.persistRunStart(sessionId, prompt, attachmentIds);
 
       void (async () => {
-        const cascade = new Cascade(this.config, this.workspacePath, this.store);
+        const cascade = this.cascadeFor(this.config, this.workspacePath);
         this.activeSessions.set(sessionId, cascade);
         this.saidEarly.set(sessionId, []);
         const progress = new RunProgress();
