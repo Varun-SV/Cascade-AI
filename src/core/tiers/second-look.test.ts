@@ -218,6 +218,15 @@ describe('the second look', () => {
       expect(r.of('review')).toHaveLength(0);
     });
 
+    it('one that it was handed again as somebody else had read it before is not', async () => {
+      let at = 0;
+      const cat = { toolCalls: [{ id: 'c', name: 'shell', input: { command: 'cat guide.md' } }] };
+      const readBack = () => ([write('guide.md', GUIDE), cat][at++] ?? 'The guide is in guide.md.') as Say;
+      const r = await start('T1', both(readBack, steps(cat, ...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(0);
+    });
+
     it.each([undefined, false])('a section whose answer is all that it made is reviewed, too (producesFiles: %s)', async (producesFiles) => {
       const answers = both(() => 'Three other tools for this, compared: …', steps(...tried, REPORT));
       const r = await start('T1', { ...answers, plan: () => plan([section('api', 'Backend', [piece('api-work')]), section('docs', 'Guide', [piece('docs-work', { producesFiles })])]) }, { prompt: PROMPT, config: withTools(tools) });
@@ -379,6 +388,17 @@ describe('the second look', () => {
       const { output } = await r.run;
       expect(output, depth).toMatch(/could not be finished\. It had changed `claims\.py`, `rates\.csv`\. Take/);
       expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toContain('half_done');
+    }
+  });
+
+  it('has not come to its end when it removed the work after trying it, and has when that was its own scratch file', async () => {
+    const run = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+    for (const [file, ended] of [['claims.py', false], ['probe.py', true]] as const) {
+      const look = steps(write('claims.py', code('def approve(who): refuse_own(who)')), write('probe.py', 'import claims'), write('.cascade/acceptance/x/check.mjs', 'process.exit(0)'), run('node .cascade/acceptance/*/check.mjs'), run(`node -e "require('fs').unlinkSync('${file}')"`), REPORT);
+      const r = await start('T2', { ...script(undefined, look), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      expect(fs.existsSync(path.join(r.dir, file)), file).toBe(false);
+      if (ended) expect(output, file).toContain(REPORT); else expect(output, file).toMatch(/could not be finished/);
     }
   });
 

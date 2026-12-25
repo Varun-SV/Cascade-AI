@@ -649,6 +649,8 @@ export class T3Worker extends BaseTier implements Steerable {
   /** See T3Result.wrote and T3Result.read. */
   private readonly wrote = new Set<string>();
   private read: string[] = [];
+  /** See nowGone. Its own scratch files are not among them. Unset for other workers, and on another machine. */
+  private workThere?: string[];
   /** Of a second look: every line its tools returned to it, or that it wrote. */
   private readonly linesSeen = new LinesSeen();
   /** Its answer, as it is now, passed its self-test (T3Result.checked). */
@@ -1806,6 +1808,7 @@ export class T3Worker extends BaseTier implements Steerable {
         // A workspace's change note is kept whole however long the result: the
         // machine counts those files as reported and won't name them again.
         const { rest, note } = splitChangedNote(toolResult);
+        if (this.isSecondLook()) this.linesSeen.add(truncateForContext(rest), tc.input['content'], tc.input['new_string']);
         await this.context.addMessage({
           role: 'tool',
           content: note ? `${truncateForContext(rest)}\n\n${note}` : truncateForContext(toolResult),
@@ -2074,6 +2077,10 @@ export class T3Worker extends BaseTier implements Steerable {
     // the board then knows who made each file (see authorize's delete check).
     const touches = board ? assessRisk(tc.name, tc.input, this.artifactRoot()) : undefined;
     // Its writes may not all be named (a script's own filenames): see RunMemory.noteCommandRan.
+    if (this.isSecondLook() && !this.workThere && !this.toolRegistry.getTool?.(tc.name)?.remote) {
+      const { sure = [], maybe = [] } = board?.filesTouched?.() ?? {};
+      this.workThere = [...sure, ...maybe].filter(canBeTried);
+    }
     const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input)) : undefined;
     const writes = touches?.writes ?? [];
     const before = new Map(writes.map((p) => [p, fileStamp(p)] as const));
@@ -2173,9 +2180,8 @@ export class T3Worker extends BaseTier implements Steerable {
       if (wentWell && (tc.name === 'shell' || tc.name === 'run_code') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !callReadsOnly(tc.name, tc.input)) {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
-      this.noteTried(tc, wentWell, changed);
+      this.noteTried(tc, wentWell, changed, this.nowGone());
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(String(tc.input['path'] ?? ''))] : [])]) if (file) this.wrote.add(file);
-      if (wentWell && this.isSecondLook()) this.linesSeen.add(truncateForContext(text), tc.input['content'], tc.input['new_string']);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
@@ -3243,16 +3249,23 @@ Begin execution now.`;
   }
 
   /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
-  private noteTried(tc: ToolCall, ok: boolean, changed: readonly string[] = []): void {
+  private noteTried(tc: ToolCall, ok: boolean, changed: readonly string[] = [], gone: readonly string[] = []): void {
     if (tc.name === 'shell' || tc.name === 'run_code') {
       const command = tc.name === 'shell' ? String(tc.input['command'] ?? '') : asCommand(String(tc.input['code'] ?? ''));
       const readsOnly = callReadsOnly(tc.name, tc.input);
       // Two files that differ are a finding, though comparing them only reads.
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
-      const changedTheWork = changed.some(isProgram) || editsData(command, changed);
+      const changedTheWork = gone.length > 0 || changed.some(isProgram) || editsData(command, changed);
       if (!ok ? compares || !readsOnly : changedTheWork) this.tried = [];
       if (ok && !readsOnly) this.tried = [...this.tried, changedTheWork ? afterItsChange(command) : command].filter(Boolean).slice(-20);
     } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
+  }
+
+  /** Of what was there to be tried when this second look began, the files that have gone since this was last asked. */
+  private nowGone(): string[] {
+    const gone = (this.workThere ?? []).filter((file) => !existsSync(path.join(this.artifactRoot(), file)));
+    if (gone.length) this.workThere = this.workThere!.filter((file) => !gone.includes(file));
+    return gone;
   }
 
   /** A path a tool was given, as it is in the project. '' outside of it. */
