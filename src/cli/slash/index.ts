@@ -32,8 +32,8 @@ export interface SlashCommandContext {
   onSync: (args: string[]) => Promise<string> | string;
   /** Lists the runs that can be undone. */
   onCheckpoints: () => Promise<string> | string;
-  /** Injects live steering guidance into the currently running task's workers. */
-  onSteer: (args: string[]) => string | Promise<string>;
+  /** Says something to the task that is running: a change to it, or what comes after it. */
+  onSteer: (args: string[], as: 'change' | 'next') => string | Promise<string>;
   onBranch: () => Promise<void>;
   onModelInfo: () => string | Promise<string>;
   /** Opens the interactive provider → tier → model picker (Claude-Code-style). */
@@ -261,12 +261,16 @@ export class SlashCommandRegistry {
 
     this.register({
       command: '/steer',
-      description: 'Steer a running task: /steer <correction for the active workers>',
-      args: ['<guidance>'],
-      handler: async (args, ctx) => {
-        const output = await ctx.onSteer(args);
-        return { output, handled: true };
-      },
+      description: 'Change the running task: /steer <what to change>',
+      args: ['<change>'],
+      handler: async (args, ctx) => ({ output: await ctx.onSteer(args, 'change'), handled: true }),
+    });
+
+    this.register({
+      command: '/next',
+      description: 'Say what to do after the running task: /next <request>',
+      args: ['<request>'],
+      handler: async (args, ctx) => ({ output: await ctx.onSteer(args, 'next'), handled: true }),
     });
 
     this.register({

@@ -1,5 +1,6 @@
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
+import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -157,6 +158,8 @@ export interface AppState {
   runActive: boolean;
   /** The sessionId of the in-flight run — the target for session:halt. */
   runSessionId: string | null;
+  /** Its answer so far, whichever session is on screen: opening its own shows it. */
+  answerSoFar: string;
   /** Node ids hidden from the Cockpit graph via "Clean up session" — a
    * non-destructive view filter, not a delete (a later run can still add
    * fresh nodes with new ids). */
@@ -188,6 +191,8 @@ export interface AppState {
   showContinue: boolean;
   /** Messages waiting to be sent, by session: kept until sent, across restarts (lib/drafts.ts). */
   composerDrafts: Record<string, ComposerDraft>;
+  /** What the user said while runs were going, and where each stands (src/core/steering/standing.ts). */
+  said: SaidState;
 }
 
 /** A live T3↔T3 / T2↔T2 message, drawn as a transient edge in the graph. */
@@ -316,6 +321,7 @@ const initialState: AppState = {
   forceTier: 'auto',
   runActive: false,
   runSessionId: null,
+  answerSoFar: '',
   dismissedNodeIds: [],
   pendingPlan: null,
   pendingEscalations: [],
@@ -327,7 +333,33 @@ const initialState: AppState = {
   changesSessionId: null,
   showContinue: false,
   composerDrafts: loadDrafts(),
+  said: [],
 };
+
+/** The answer being written, in the session on screen: saved ones do not have it yet. */
+function showAnswerSoFar(state: AppState): void {
+  if (!state.runActive || state.runSessionId !== state.sessionId) return;
+  const last = state.messages.at(-1);
+  if (last?.role === 'assistant' && last.streaming) last.content = state.answerSoFar;
+  else if (last?.role === 'user') state.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: state.answerSoFar, timestamp: Date.now(), streaming: true });
+}
+
+/** An agent as it stands now. What a status update leaves out stays: its stream and thinking, never sent again, and its model, sent once known. */
+function takeAgent(state: AppState, now: AgentNode): void {
+  const i = state.agents.findIndex((a) => a.id === now.id);
+  const had = state.agents[i];
+  if (!had) { state.agents.push(now); return; }
+  state.agents[i] = { ...now, stream: had.stream, thinking: had.thinking, thinkingCalls: had.thinkingCalls, model: now.model ?? had.model };
+}
+
+/** What an agent thinks, call by call, for its detail panel. */
+function takeThought(state: AppState, id: string, call: number, now: (had: string) => string): void {
+  const node = state.agents.find((a) => a.id === id);
+  if (!node) return;
+  const calls = { ...node.thinkingCalls, [call]: now(node.thinkingCalls?.[call] ?? '') };
+  node.thinkingCalls = calls;
+  node.thinking = Object.keys(calls).map(Number).sort((a, b) => a - b).map((k) => calls[k]!.trim()).filter(Boolean).join('\n\n');
+}
 
 // ─── Slice ────────────────────────────────────────────────────────────────────
 const appSlice = createSlice({
@@ -366,23 +398,7 @@ const appSlice = createSlice({
     setAgents(state, action: PayloadAction<AgentNode[]>) {
       state.agents = action.payload;
     },
-    upsertAgent(state, action: PayloadAction<AgentNode>) {
-      const idx = state.agents.findIndex((a) => a.id === action.payload.id);
-      // Preserve accumulated per-node fields across status updates that arrive
-      // without them: the stream (never re-sent) and the serving model (only
-      // sent once the tier resolves it).
-      if (idx >= 0) {
-        state.agents[idx] = {
-          ...action.payload,
-          stream: state.agents[idx]!.stream,
-          thinking: state.agents[idx]!.thinking,
-          thinkingCalls: state.agents[idx]!.thinkingCalls,
-          model: action.payload.model ?? state.agents[idx]!.model,
-        };
-      } else {
-        state.agents.push(action.payload);
-      }
-    },
+    upsertAgent(state, action: PayloadAction<AgentNode>) { takeAgent(state, action.payload); },
     // Per-node live output (every tier), shown in the Cockpit node-detail panel.
     appendAgentStream(state, action: PayloadAction<{ id: string; text: string }>) {
       const node = state.agents.find((a) => a.id === action.payload.id);
@@ -391,14 +407,8 @@ const appSlice = createSlice({
     // A streamed piece of a call's thinking is appended; the call's `done`
     // event carries all of it and replaces what streamed.
     mergeAgentThinking(state, action: PayloadAction<{ id: string; call: number; text: string; done: boolean }>) {
-      const node = state.agents.find((a) => a.id === action.payload.id);
-      if (!node) return;
-      const calls = { ...(node.thinkingCalls ?? {}) };
-      const { call, text, done } = action.payload;
-      calls[call] = done ? text.trim() : (calls[call] ?? '') + text;
-      node.thinkingCalls = calls;
-      node.thinking = Object.keys(calls).map(Number).sort((a, b) => a - b)
-        .map((k) => calls[k]!.trim()).filter(Boolean).join('\n\n');
+      const { id, call, text, done } = action.payload;
+      takeThought(state, id, call, (had) => (done ? text.trim() : had + text));
     },
     selectNode(state, action: PayloadAction<string | null>) {
       state.selectedNodeId = action.payload;
@@ -429,10 +439,38 @@ const appSlice = createSlice({
     runStarted(state, action: PayloadAction<{ sessionId: string }>) {
       state.runActive = true;
       state.runSessionId = action.payload.sessionId;
+      state.answerSoFar = '';
+      state.said = saidReducer(state.said, { type: 'began', sessionId: action.payload.sessionId });
+    },
+    answerGrew(state, action: PayloadAction<{ sessionId: string; text: string }>) {
+      if (action.payload.sessionId !== state.runSessionId) return;
+      state.answerSoFar += action.payload.text;
+      showAnswerSoFar(state);
+    },
+    // A session was opened whose run is going on, in this window or one that was reloaded: as far as it has come.
+    runShown(state, action: PayloadAction<{ sessionId: string; text: string; agents: AgentNode[]; thinking: Array<{ id: string; call: number; text: string }> }>) {
+      const { sessionId, text, agents, thinking } = action.payload;
+      if (state.runActive && state.runSessionId !== sessionId) return;
+      state.runActive = true;
+      state.runSessionId = sessionId;
+      state.answerSoFar = text;
+      showAnswerSoFar(state);
+      // A window that saw the start of it may have missed the rest: its line was down.
+      for (const agent of agents) takeAgent(state, agent);
+      for (const { id, call, text: latest } of thinking) takeThought(state, id, call, (had) => withLatest(had, latest));
+    },
+    saidChanged(state, action: PayloadAction<SaidAction>) {
+      const act = action.payload;
+      state.said = saidReducer(state.said, act);
+      // What went into the answer stands between the request and that answer, as the saved session has it.
+      if (act.type !== 'over' || act.sessionId !== state.sessionId || state.messages.at(-1)?.role !== 'assistant') return;
+      const added = (act.steered ?? []).filter(tookIn);
+      state.messages.splice(-1, 0, ...added.map((s) => ({ id: s.id, role: 'user' as const, content: s.text, timestamp: Date.now() })));
     },
     runEnded(state) {
       state.runActive = false;
       state.runSessionId = null;
+      state.answerSoFar = '';
     },
     appendMessage(state, action: PayloadAction<ChatMessage>) {
       state.messages.push(action.payload);
@@ -443,15 +481,7 @@ const appSlice = createSlice({
       state.messages = action.payload.messages;
       state.sessionId = action.payload.sessionId;
       state.activeSessionId = action.payload.sessionId;
-    },
-    updateLastMessage(state, action: PayloadAction<{ content: string; streaming: boolean }>) {
-      const last = state.messages[state.messages.length - 1];
-      if (last?.role === 'assistant') {
-        // Append streamed deltas (the backend emits token-by-token); an empty
-        // content with streaming:false is the completion signal (no-op append).
-        last.content += action.payload.content;
-        last.streaming = action.payload.streaming;
-      }
+      showAnswerSoFar(state);
     },
     finalizeLastMessage(state, action: PayloadAction<{ finalOutput?: string }>) {
       const last = state.messages[state.messages.length - 1];
@@ -504,6 +534,7 @@ const appSlice = createSlice({
       state.sessions = state.sessions.filter((s) => s.sessionId !== action.payload);
       if (state.activeSessionId === action.payload) state.activeSessionId = null;
       delete state.composerDrafts[action.payload];
+      state.said = state.said.filter((s) => s.sessionId !== action.payload);
     },
     toggleSessionSidebar(state) {
       state.sessionSidebarCollapsed = !state.sessionSidebarCollapsed;
@@ -626,11 +657,11 @@ const appSlice = createSlice({
 export const {
   setView, setConnected, setReconnecting, setBackendError, setShowSettings, setMeta, setSessionId, updateCost,
   saveComposerDraft, clearComposerDraft,
-  setAgents, upsertAgent, appendMessage, updateLastMessage, finalizeLastMessage, loadTranscript,
+  setAgents, upsertAgent, appendMessage, finalizeLastMessage, loadTranscript,
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, runEnded,
+  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, runShown, runEnded, saidChanged,
   openTab, closeTab, setActiveTab, setTabDirty,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,

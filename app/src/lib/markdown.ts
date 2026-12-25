@@ -2,7 +2,7 @@ import type { Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { createMathNormalizer, normalizeMath } from '@cascade/markdown';
+import { createMathNormalizer, normalizeMath, rehypeFreshWords } from '@cascade/markdown';
 
 /**
  * The chat's Markdown pipeline, kept here so ChatPanel and its test render
@@ -11,6 +11,8 @@ import { createMathNormalizer, normalizeMath } from '@cascade/markdown';
  */
 export const CHAT_REMARK_PLUGINS: Options['remarkPlugins'] = [remarkGfm, remarkMath];
 export const CHAT_REHYPE_PLUGINS: Options['rehypePlugins'] = [rehypeKatex];
+/** While the answer is being written: its newest words fade in (`.fresh-word` in index.html). */
+export const STREAMING_REHYPE_PLUGINS: Options['rehypePlugins'] = [rehypeKatex, rehypeFreshWords];
 
 /**
  * An answer as the pipeline should read it: `\(…\)`, `\[…\]` and bare

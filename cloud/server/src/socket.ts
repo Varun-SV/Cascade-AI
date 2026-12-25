@@ -11,7 +11,7 @@ import { ZodError } from 'zod';
 import { parseCookies, verifySessionToken, SESSION_COOKIE_NAME } from './auth/session.js';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
-import { RunProgress } from './progress.js';
+import { RunProgress } from '#cascade-ai';
 import { formatZodError, parseChatRunPayload, runChatTurn, type ChatRunResult, type RunSocket } from './runs.js';
 import type { BrowserRelay } from './browser-relay.js';
 import type { WorkspaceRelay } from './workspace-relay.js';
@@ -354,11 +354,15 @@ export interface LiveRun {
    * must outlast whatever the log's bound evicts.
    */
   workspaceAttached?: unknown;
-  /** The agents at work, their thinking and the words written so far (progress.ts). */
+  /** How each message the user sent to this run stands (steer.ts), by its name, as last said. */
+  steered?: Map<string, unknown>;
+  /** The agents at work, their thinking and the words written so far. */
   progress?: RunProgress;
   /** Said once and still true of the run (an account that ran out, the documents searched), the last of each. */
   notices?: Map<string, unknown>;
-  terminal?: { conversationId?: string; error?: string };
+  terminal?: { conversationId?: string; error?: string; cancelled?: boolean; steered?: unknown[] };
+  /** What a page that was away has to let go of: taken back, or saved as a turn of its own (steer.ts). */
+  unsteered?: Map<string, unknown>;
 }
 
 /**
@@ -394,8 +398,27 @@ const MAX_WORKSPACE_LOG_CHARS = 4_000_000;
 
 const NOTICES = new Set(['plan:approval-required', 'knowledge:retrieved', 'provider:exhausted', 'context:compacted']);
 
+/** How a run that is over ended, for a page that was away. */
+export function endOf(run: LiveRun): Record<string, unknown> {
+  const { conversationId, error, cancelled, steered } = run.terminal ?? {};
+  return {
+    runId: run.runId,
+    conversationId: conversationId ?? run.conversationId,
+    error,
+    ...(cancelled ? { cancelled } : {}),
+    // What was said to it, as it stood in the end; and what waited before it and was its own turn.
+    ...(steered?.length ? { steered } : {}),
+    ...(run.unsteered?.size ? { unsteered: [...run.unsteered.keys()] } : {}),
+  };
+}
+
 export function rememberForReplay(run: LiveRun, event: string, payload: unknown): void {
   const p = (payload ?? {}) as Record<string, unknown>;
+  if (TERMINAL_EVENTS.has(event)) {
+    const { conversationId, error, cancelled, result } = p as { conversationId?: string; error?: string; cancelled?: boolean; result?: { steered?: unknown[] } };
+    run.terminal = { conversationId, error, cancelled: cancelled === true, steered: result?.steered };
+    return;
+  }
   (run.progress ??= new RunProgress()).take(event, p);
   if (NOTICES.has(event)) {
     (run.notices ??= new Map()).set(event, payload);
@@ -407,6 +430,15 @@ export function rememberForReplay(run: LiveRun, event: string, payload: unknown)
   }
   if (event === 'browser:device') {
     run.browserDevice = payload;
+    return;
+  }
+  if (event === 'chat:steered' || event === 'chat:unsteered') {
+    const id = String(p['id']);
+    if (event === 'chat:steered') (run.steered ??= new Map()).set(id, payload);
+    else {
+      run.steered?.delete(id);
+      (run.unsteered ??= new Map()).set(id, payload);
+    }
     return;
   }
   if (event.startsWith('workspace:')) {
@@ -680,6 +712,8 @@ function replayRunState(run: LiveRun, socket: Pick<Socket, 'emit'>): void {
   if (run.contextApproval) socket.emit('context:approval-required', run.contextApproval);
   // In the order they happened: a result after its call, a wait before what answered it.
   if (run.workspaceAttached) socket.emit('workspace:attached', run.workspaceAttached);
+  for (const said of run.unsteered?.values() ?? []) socket.emit('chat:unsteered', said);
+  for (const said of run.steered?.values() ?? []) socket.emit('chat:steered', said);
   for (const { event, payload } of run.workspaceLog ?? []) socket.emit(event, payload);
 }
 
@@ -997,7 +1031,9 @@ export function attachSocket(
           // which is the point: the events worth replaying are exactly the ones
           // a disconnected or reloading client missed.
           rememberForReplay(run, event, payload);
-          const p = (payload ?? {}) as { conversationId?: string; error?: string };
+          // Not waiting any more: in no tab of theirs, or that one would send it again.
+          if (event === 'chat:unsteered') io.to(userRoom(userId)).emit(event, payload);
+          const p = (payload ?? {}) as { conversationId?: string };
           // AS SOON AS ANYTHING SAYS SO, not only at the end. Every event a run
           // emits carries the conversation it belongs to, and on a new chat the
           // first of them is the earliest moment the id exists at all — it is
@@ -1009,8 +1045,6 @@ export function attachSocket(
           // from another chat's run when a keyed `chat:stop` arrived.
           if (p.conversationId) run.conversationId = p.conversationId;
           if (NEEDS_ANSWER.has(event)) tell('Cascade needs an answer from you to go on.', true);
-          if (!TERMINAL_EVENTS.has(event)) return;
-          run.terminal = { conversationId: p.conversationId, error: p.error };
         }, () => run.runId),
         done: false,
       };
@@ -1052,6 +1086,8 @@ export function attachSocket(
       } catch (err) {
         const message = err instanceof ZodError ? formatZodError(err) : err instanceof Error ? err.message : String(err);
         ack?.({ error: message });
+        // Refused before it began: nothing else says so, and the page may not be the one that asked.
+        if (!run.terminal) run.transport.emit('session:error', { conversationId: run.conversationId, error: message });
         if (!run.controller.signal.aborted) tell('The run stopped with a problem.');
       } finally {
         // Marked done BEFORE leaving the set: a disconnect racing this must not
@@ -1061,6 +1097,13 @@ export function attachSocket(
         activeRuns.delete(run);
         run.transport.rebind(null);
       }
+    });
+
+    // Something that waits in a chat is taken back. While a run is going on, that run is asked (steer.ts).
+    socket.on('chat:unsteer', (payload?: unknown) => {
+      const { runId, conversationId, id } = (payload ?? {}) as { runId?: unknown; conversationId?: unknown; id?: unknown };
+      if (runId || typeof conversationId !== 'string' || typeof id !== 'string' || !id || id.length > 100) return;
+      if (store.takeBack(conversationId, userId, id)) io.to(userRoom(userId)).emit('chat:unsteered', { conversationId, id });
     });
 
     // Stop the run the client named, or every run in flight on this connection
@@ -1244,7 +1287,7 @@ export function attachSocket(
         active: activeRuns.size,
         finished: held
           .filter((r) => r.done)
-          .map((r) => ({ conversationId: r.terminal?.conversationId ?? r.conversationId, error: r.terminal?.error })),
+          .map(endOf),
         // The conversations of the runs still going. A reloaded first-turn page
         // has no id of its own — the ack that would have carried it is exactly
         // what the reload lost — so without this it cannot name the run it is

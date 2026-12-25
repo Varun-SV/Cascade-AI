@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { answerArrived, chatLeft } from '@cascade/speech';
 import { splitThinking } from './components/ChatPanel.js';
+import type { Said, SaidHere } from '@cascade/steering';
+import { useAsk } from './lib/useAsk.js';
 import { tellIfAway } from './lib/away.js';
 // The embedded backend's Socket.IO server encodes packets with the msgpack
 // parser (see src/dashboard/websocket.ts). The client MUST use the same parser
@@ -18,11 +20,11 @@ import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, updateLastMessage,
+  setConnected, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, runShown,
   setSessions, removeSession, setOnboardingDone,
-  enqueueApproval, clearApprovals, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage,
+  enqueueApproval, clearApprovals, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, appendCommsEvent,
-  type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
+  type AgentNode, type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
 } from './store/index.js';
 import { SettingsView } from './views/SettingsView.js';
 import { ApprovalModal } from './components/ApprovalModal.js';
@@ -39,6 +41,8 @@ import { CommandPalette } from './components/CommandPalette.js';
 import { ChangesModal } from './components/ChangesModal.js';
 import { ContinueModal } from './components/ContinueModal.js';
 import { useThemeSync } from './theme/useTheme.js';
+import { runOver, runWasOver, type RunEnd } from './utils/sessionLoad.js';
+import { goesNow } from './lib/goes-now.js';
 import { cloudBridge, cloudMirror, migrateSyncOptOut, mirrorAndConfirm, storedSyncOptOut, type AccountedRun } from './lib/cloud-mirror.js';
 
 /** A message on a cloud conversation's active path (with branching data). */
@@ -345,8 +349,7 @@ export function App() {
     // that escalates while we were away would prompt into nowhere and sit there
     // until it timed out. The server replays a parked prompt on join.
     const rejoinSession = () => {
-      const active = runSessionIdRef.current ?? sessionIdRef.current;
-      if (active) socket.emit('join:session', { sessionId: active });
+      for (const sessionId of new Set([runSessionIdRef.current, sessionIdRef.current])) if (sessionId) socket.emit('join:session', { sessionId });
     };
 
     socket.on('connect', () => { dispatch(setConnected(true)); dispatch(setReconnecting(false)); rejoinSession(); loadSessions(); });
@@ -359,30 +362,44 @@ export function App() {
       dispatch(updateCost(data));
     });
 
-    socket.on('tier:status', (data: {
+    type TierStatus = {
       tierId: string; role: string; label: string; status: string;
       progressPct?: number; currentAction?: string; parentId?: string; sessionId?: string; model?: string;
       nodeId?: string; dependsOn?: string[]; waveId?: number; blockedBy?: string[];
-    }) => {
-      // Tag the node with the run's session — always recorded (even for a
-      // session not currently on screen) so Cockpit can filter its graph to
-      // "this session's own nodes" when the user switches back to it.
-      dispatch(upsertAgent({
-        id: data.tierId,
-        tier: data.role as 'T1' | 'T2' | 'T3',
-        label: data.label,
-        status: data.status as never,
-        progressPct: data.progressPct,
-        currentAction: data.currentAction,
-        parentId: data.parentId,
-        sessionId: data.sessionId,
-        model: data.model,
-        nodeId: data.nodeId,
-        dependsOn: data.dependsOn,
-        waveId: data.waveId,
-        blockedBy: data.blockedBy,
-      }));
+    };
+    // Tag the node with the run's session — always recorded (even for a
+    // session not currently on screen) so Cockpit can filter its graph to
+    // "this session's own nodes" when the user switches back to it.
+    const nodeOf = (data: TierStatus): AgentNode => ({
+      id: data.tierId,
+      tier: data.role as 'T1' | 'T2' | 'T3',
+      label: data.label,
+      status: data.status as never,
+      progressPct: data.progressPct,
+      currentAction: data.currentAction,
+      parentId: data.parentId,
+      sessionId: data.sessionId,
+      model: data.model,
+      nodeId: data.nodeId,
+      dependsOn: data.dependsOn,
+      waveId: data.waveId,
+      blockedBy: data.blockedBy,
     });
+    socket.on('tier:status', (data: TierStatus) => { dispatch(upsertAgent(nodeOf(data))); });
+
+    // The session just opened has a run going on: what it has done so far, and what was said to it.
+    socket.on('run:progress', (data: { sessionId?: string; agents?: TierStatus[]; thinking?: Array<{ tierId: string; call: number; text: string }>; text?: string; steered?: Said[] }) => {
+      const { sessionId } = data ?? {};
+      if (!sessionId) return;
+      dispatch(runShown({
+        sessionId, text: data.text ?? '',
+        agents: (data.agents ?? []).map((a) => nodeOf({ ...a, sessionId })),
+        thinking: (data.thinking ?? []).map((t) => ({ id: t.tierId, call: t.call, text: t.text })),
+      }));
+      for (const one of data.steered ?? []) dispatch(saidChanged({ type: 'stands', said: { ...one, sessionId } }));
+    });
+
+    socket.on('run:over', (data: RunEnd | undefined) => { if (data?.sessionId) void runWasOver(socket, data); });
 
     // Each node's thinking, for its detail panel. Session-tagged like the
     // node itself, so it needs no scoping here either.
@@ -396,12 +413,9 @@ export function App() {
       // synthesis (T3 for Simple, T2 for Moderate, T1 for Complex), tagged
       // `primary`. Background workers stream too but would interleave into a
       // garble, so they're excluded here (watch them per-node in the Cockpit).
-      // Only apply it to the transcript if it belongs to the session actually
-      // on screen — otherwise a still-running background session's tokens
-      // were overwriting whatever session the user had since switched to.
-      if (data.primary && (!data.sessionId || data.sessionId === sessionIdRef.current)) {
-        dispatch(updateLastMessage({ content: data.text, streaming: true }));
-      }
+      // Kept with its run, and shown only while that session is on screen.
+      const sessionId = data.sessionId ?? runSessionIdRef.current;
+      if (data.primary && sessionId) dispatch(answerGrew({ sessionId, text: data.text }));
       // Every tier's tokens also accumulate on its node for the detail panel —
       // unscoped, since that just feeds the (also session-tagged) node data.
       if (data.tierId) dispatch(appendAgentStream({ id: data.tierId, text: data.text }));
@@ -421,8 +435,20 @@ export function App() {
       }));
     });
 
-    // User steering injections also show in the Comms feed — they're part of
-    // the run's communication history.
+    // What the user said to a run, and where it stands. Once someone starts on it, it is part of
+    // the run's communication history too, so it shows in the Comms feed.
+    socket.on('session:steered', (data: SaidHere) => {
+      if (!data?.sessionId || !data.id) return;
+      dispatch(saidChanged({ type: 'stands', said: data }));
+      if (data.status === 'working') {
+        dispatch(appendCommsEvent({
+          id: crypto.randomUUID(), at: Date.now(), fromId: 'you', toId: data.to?.join(', '),
+          syncType: 'STEER', payload: data.text, sessionId: data.sessionId,
+        }));
+      }
+    });
+    socket.on('session:unsteered', (data: { id?: string }) => { if (data?.id) dispatch(saidChanged({ type: 'gone', id: data.id })); });
+    // A hint sent to one worker, over the API.
     socket.on('session:message-injected', (data: { message?: string; sessionId?: string; nodeId?: string }) => {
       if (!data?.message) return;
       dispatch(appendCommsEvent({
@@ -505,9 +531,11 @@ export function App() {
       // DIFFERENT session the user had since switched to.
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
       if (!data?.sessionId || data.sessionId === sessionIdRef.current) dispatch(finalizeLastMessage({}));
+      if (data?.sessionId) dispatch(saidChanged({ type: 'over', sessionId: data.sessionId, steered: undefined, well: false }));
+      if (data?.sessionId) runOver(socket, data.sessionId);
       tellIfAway('A run stopped with a problem.');
     });
-    socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string } } | undefined) => {
+    socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string; steered?: Said[] }; stopped?: boolean } | undefined) => {
       dispatch(setBackendError(null));
       dispatch(clearApprovals());
       dispatch(setPendingPlan(null));
@@ -521,6 +549,8 @@ export function App() {
         dispatch(finalizeLastMessage({ finalOutput: data?.result?.output }));
         if (data?.result?.output) answerArrived(splitThinking(data.result.output).answer);
       }
+      if (data?.sessionId) dispatch(saidChanged({ type: 'over', sessionId: data.sessionId, steered: data.result?.steered, well: !data.stopped }));
+      if (data?.sessionId) runOver(socket, data.sessionId);
       tellIfAway('Your run is done.');
     });
 
@@ -542,6 +572,11 @@ export function App() {
 
     return () => { socket.disconnect(); };
   }, [backendPort, authToken, dispatch]);
+
+  // What the user said to go next goes by itself once its run is over, whichever view is open.
+  const { sendWaiting } = useAsk(socketRef.current);
+  const next = useAppSelector((s) => goesNow(s.app)?.id);
+  useEffect(() => { if (next && socketRef.current) sendWaiting(next); }, [next]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Age out transient peer-communication edges (~2.5s lifetime).
   useEffect(() => {

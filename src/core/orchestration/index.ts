@@ -22,6 +22,7 @@ export { compileSectionGraph, compileSubtaskGraph } from './adapters.js';
 export {
   ResumeStore,
   RESUME_SCHEMA_VERSION,
+  mergeCompleted,
   summarizeCompleted,
   type CompletedNode,
   type ResumeCheckpoint,

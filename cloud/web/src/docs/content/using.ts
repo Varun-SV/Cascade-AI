@@ -105,6 +105,23 @@ export const USING: DocPage[] = [
     ],
   },
   {
+    slug: 'during-a-run',
+    section: S,
+    title: 'While a run works',
+    summary: 'Change the work that is going on, or say what comes after it.',
+    blocks: [
+      p('You don\'t have to wait for an answer to say something about it. Write in the message box while the run works, and press Enter.'),
+      ul(
+        '**A change to the work** ("use Rust instead of Go", "for eight people, not twelve") goes to the manager whose part it touches. That manager works out what it means for each of its workers. The administrator is told as well, so the final check counts the change as part of what you asked for.',
+        '**Something new** ("then write a tweet about it") waits under **Up next**, and is sent by itself when the run is over.',
+      ),
+      p('A small model on your own key, or your local model, tells the two apart in about a second. If it got yours wrong, choose **After this run instead** beside a change, or **Use it now** beside something that waits. A plain thank-you is left at that: it changes nothing and starts nothing.'),
+      p('Your message says where it stands: being read, passed to a part of the work, being worked in, worked in. Once the answer itself is being written, a change can\'t go into it any more and goes next instead.'),
+      p('**Stop** ends the run. What was waiting is kept, and is sent only when you send it. So is a message whose own run can\'t start, for instance once the day\'s limit is reached. A message with a file can go once the answer is done.'),
+      p('The desktop app does the same in Chat, Code and Mission Control. In the terminal, type while a task runs. `/steer <change>` says outright that it is for this task, and `/next <request>` that it comes after. A change stays part of the task when `/continue` goes on with one that was stopped.'),
+    ],
+  },
+  {
     slug: 'thinking-levels',
     section: S,
     title: 'Thinking levels',

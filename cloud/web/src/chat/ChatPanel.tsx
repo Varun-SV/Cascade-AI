@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserAllowanceView } from './browserAllowance.js';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, KeyRound, Layers, ChevronDown, Search, BookOpen, Calendar, Globe, GitBranch, MonitorPlay } from 'lucide-react';
+import { AlertTriangle, ArrowDown, KeyRound, Layers, ChevronDown, Search, BookOpen, Calendar, Globe, GitBranch, MonitorPlay } from 'lucide-react';
 import CascadeMark from '../components/CascadeMark.js';
 import { flyDrop } from './motion.js';
+import { useFollowEnd } from '@cascade/follow';
 import { answerArrived, messageSent } from '@cascade/speech';
 import Message, { splitThinking } from './Message.js';
 import Composer, { type WorkspacePicker } from './Composer.js';
@@ -25,6 +26,8 @@ import KeysText from './KeysText.js';
 import { ClarificationPrompt } from './ClarificationPrompt.js';
 import { takePendingPrompt } from '../lib/pendingPrompt.js';
 import { useEngineStatus } from '../lib/localModel/useEngineStatus.js';
+import { SaidInChat, UpNextList } from './SaidList.js';
+import type { Said, UpNext } from './useSaid.js';
 import type { ToolApproval } from './useChatSession.js';
 
 interface Props {
@@ -36,6 +39,8 @@ interface Props {
   openLocalFile?: OpenLocalFile;
   /** Every file in this chat's sandboxes now: a reply's backticked paths that are there get a card. */
   listLocalFiles?: ListLocalFiles;
+  /** The chat on screen. */
+  chatId?: string | null;
   messages: ChatMessage[];
   /** A run is going in the chat on screen. */
   busy: boolean;
@@ -53,6 +58,14 @@ interface Props {
   onSkillChange: (id: string) => void;
   onSend: (input: SendInput) => void;
   onStop: () => void;
+  /** Say something to the run going on here. */
+  onSay?: (text: string) => void;
+  /** What was said to it, and what goes once it is over (useSaid.ts). */
+  said?: readonly Said[];
+  upNext?: readonly UpNext[];
+  onSetCourse?: (id: string, as: 'change' | 'next') => void;
+  onTakeBack?: (id: string) => void;
+  onSendWaiting?: (id: string) => void;
   onRegenerate: (assistantId?: string) => void;
   /** Branching: edit a user turn (forks a new branch and re-runs). */
   onEditMessage: (messageId: string, newText: string) => void;
@@ -137,7 +150,8 @@ interface Props {
 
 export default function ChatPanel({
   workspace, workspaceRun, openLocalFile, listLocalFiles,
-  messages, busy, elsewhereBusy = false, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
+  chatId, messages, busy, elsewhereBusy = false, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
+  onSay, said = [], upNext = [], onSetCourse, onTakeBack, onSendWaiting,
   onEditMessage, onDeleteMessage, onSelectSibling,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   clarifications, onAnswerClarification,
@@ -168,15 +182,10 @@ export default function ChatPanel({
   // The opt-in on-device model, while it loads (it never loads unless that is on).
   const localModel = useEngineStatus();
 
-  // Follow the conversation by scrolling the thread itself. scrollIntoView
-  // would scroll every ancestor too, the overflow-hidden ones included, and
-  // could push the top bar and thread off screen above the composer.
-  useEffect(() => {
-    const el = threadRef.current;
-    if (!el) return;
-    if (el.scrollTo) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    else el.scrollTop = el.scrollHeight;
-  }, [messages, status]);
+  // Follow the conversation for as long as the reader is at its end. The thread itself is scrolled:
+  // scrollIntoView would scroll every ancestor too, the overflow-hidden ones included, and could
+  // push the top bar and thread off screen above the composer.
+  const { following, toEnd } = useFollowEnd(threadRef, chatId, messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0));
 
   // A run starting: a drop leaves the composer's button and falls into the
   // run's Cascade mark, so the hand-off from you to the organization is seen.
@@ -300,6 +309,10 @@ export default function ChatPanel({
                       exit={{ opacity: 0 }}
                       transition={m.role === 'user' ? { type: 'spring', stiffness: 380, damping: 26 } : { duration: 0.25, ease: 'easeOut' }}
                     >
+                      {/* What was asked for along the way, between the request and its answer. */}
+                      {m.role === 'assistant' && (m.streaming
+                        ? said.length > 0 && <div className="mb-[26px]"><SaidInChat items={said} live onLater={(id) => onSetCourse?.(id, 'next')} /></div>
+                        : m.steered && <SaidInChat items={m.steered} />)}
                       <Message
                         message={m}
                         busy={busy}
@@ -313,6 +326,7 @@ export default function ChatPanel({
                     </motion.div>
                   ))}
                 </AnimatePresence>
+                {busy && !last?.streaming && <SaidInChat items={said} live onLater={(id) => onSetCourse?.(id, 'next')} />}
                 {compactionNotice && (
                   <div className={note}><Layers size={14} className="shrink-0 text-ink-500" /><span>{compactionNotice}</span></div>
                 )}
@@ -384,6 +398,21 @@ export default function ChatPanel({
             )}
           </div>
 
+          {!empty && (
+            <div className="relative z-10 h-0">
+              <button
+                type="button"
+                onClick={toEnd}
+                aria-label="Go to the latest text"
+                title="Go to the latest text"
+                tabIndex={following ? -1 : 0}
+                aria-hidden={following}
+                className={`cz-latest absolute bottom-3 left-1/2 flex h-9 w-9 -translate-x-1/2 items-center justify-center rounded-full border border-ink-700 bg-ink-900 text-ink-200 shadow-lg transition duration-200 hover:text-ink-50 ${following ? 'pointer-events-none translate-y-2 opacity-0' : ''}`}
+              >
+                <ArrowDown size={16} />
+              </button>
+            </div>
+          )}
           <div className="flex shrink-0 flex-col gap-2.5 px-5 pb-4 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[720px]" style={empty ? { paddingBottom: '12vh' } : undefined}>
             {error && (
               <div className="flex items-center gap-2 rounded-xl bg-danger-500/[0.08] px-3 py-2 text-[13px] text-danger-300">
@@ -421,7 +450,9 @@ export default function ChatPanel({
                 <span>This chat is filling the model's window — start a new chat to keep replies sharp.</span>
               </div>
             )}
+            <UpNextList items={upNext} onNow={(id) => onSetCourse?.(id, 'change')} onSend={(id) => onSendWaiting?.(id)} onRemove={(id) => onTakeBack?.(id)} />
             <Composer
+              onSay={onSay}
               skills={skills}
               skillId={skillId}
               onSkillChange={onSkillChange}

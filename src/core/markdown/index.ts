@@ -10,3 +10,4 @@
 
 export { createMathNormalizer, normalizeMath } from './math.js';
 export { usePacedText } from './pace.js';
+export { rehypeFreshWords } from './fresh.js';

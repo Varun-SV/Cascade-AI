@@ -5,11 +5,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
-import { attachSocket, RebindableTransport, rememberForReplay, replayAdopted, replaySupervision, resumeAndReplay, type LiveRun, type SocketOptions } from './socket.js';
+import { attachSocket, endOf, RebindableTransport, rememberForReplay, replayAdopted, replaySupervision, resumeAndReplay, type LiveRun, type SocketOptions } from './socket.js';
 import { CloudStore } from './db.js';
 import type { CloudEnv } from './env.js';
 import { createSessionToken, SESSION_COOKIE_NAME } from './auth/session.js';
 import { startStubOpenAIServer, type StubOpenAIServer } from './test-support/stub-openai-server.js';
+import { parseChatRunPayload, runChatTurn } from './runs.js';
 
 describe('attachSocket', () => {
   let dir: string;
@@ -277,6 +278,32 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     expect(await done).toMatchObject({ runId: 'r1' });
   });
 
+  it('takes what waits in a chat off the list in every tab of its owner, once it is taken back or sent', async () => {
+    await start(5_000);
+    stub = await startStubOpenAIServer();
+    const [me, other] = ['me', 'other'].map((name) => store.upsertUser({ provider: 'dev', providerId: name, email: null, name, avatar: null }));
+    const chat = store.createConversation(me!.id, 'Guide').id;
+    const open = async (user: { id: string }, tab: string) => {
+      const c = connect(`${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`, tab);
+      const gone: Array<{ id: string; conversationId: string }> = [];
+      c.on('chat:unsteered', (p) => gone.push(p));
+      await connected(c);
+      return { c, gone };
+    };
+    const [a, b, theirs] = [await open(me!, 'a'), await open(me!, 'b'), await open(other!, 'c')];
+    const provider = { type: 'openai-compatible', baseUrl: stub.url, apiKey: 'k', model: 'stub-model' };
+    const send = (waited: string) => a.c.timeout(10_000).emitWithAck('chat:run', { prompt: 'Then a tweet', fastAnswer: true, conversationId: chat, waited, providers: [provider] });
+    theirs.c.emit('chat:unsteer', { conversationId: chat, id: 'm2' }); // not theirs to take back
+    a.c.emit('chat:unsteer', { conversationId: chat, id: 'm1' });
+    a.c.emit('chat:unsteer', { conversationId: chat, id: 7 });
+    expect(await until(() => b.gone.length > 0, 3_000)).toBe(true);
+    expect(await send('m1')).toMatchObject({ error: expect.stringMatching(/removed/) });
+    expect(await send('m2')).toMatchObject({ output: expect.stringContaining('Hello') });
+    expect(await until(() => b.gone.some((g) => g.id === 'm2'), 3_000)).toBe(true);
+    expect(new Set(b.gone.map((g) => `${g.conversationId === chat} ${g.id}`))).toEqual(new Set(['true m1', 'true m2']));
+    expect(theirs.gone).toEqual([]);
+  }, 20_000);
+
   it('does not tell of a quick answer, nor of a run the person stopped', async () => {
     const notify = vi.fn(async () => {});
     await start(5_000, { notifier: { notify }, worthTellingMs: 200 });
@@ -534,8 +561,37 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     const arrived = await until(() => seen.length > 0, 5_000);
     expect(arrived).toBe(true);
     expect(seen[0]?.active).toBe(0);
-    expect(seen[0]?.finished).toEqual([{ conversationId: cid, error: undefined }]);
+    expect(seen[0]?.finished).toEqual([{ runId: expect.any(String), conversationId: cid }]);
   }, 30_000);
+
+  it.each(['while nobody is there', 'after the page is back'])('says that a run was refused, and why: %s', async (when) => {
+    const no = async () => { await new Promise((r) => setTimeout(r, 500)); throw new Error('asleep'); };
+    await start(8_000, { workspaceRelay: { hub: { deviceOnline: () => true, requestBrowser: no, endRun: () => {} }, ready: Promise.resolve(), agentUrl: () => '' } as never });
+    stub = await startStubOpenAIServer();
+    const user = store.upsertUser({ provider: 'dev', providerId: 'grace-refused', email: null, name: 'Refused', avatar: null });
+    const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`;
+    const laptop = store.createRelayDevice(user.id, { name: 'laptop', kind: 'desktop', publicKey: 'k' }, 10, Date.now())!;
+    const providers = [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }];
+    const { conversationId } = await runChatTurn(parseChatRunPayload({ prompt: 'hi', fastAnswer: true, providers }), { env, store, userId: user.id, socket: { emit: () => true, on: () => {}, off: () => {} } });
+    const first = connect(cookie);
+    await connected(first);
+    first.emit('chat:run', { runId: 'refused', conversationId, prompt: 'x', waited: 'm1', workspaceDeviceId: laptop.id, providers }, () => {});
+    await new Promise((r) => setTimeout(r, 100));
+    first.close();
+    await new Promise((r) => setTimeout(r, when === 'while nobody is there' ? 700 : 50));
+    const second = connect(cookie);
+    const resumed = new Promise<{ finished: unknown[] }>((r) => second.on('run:resumed', r));
+    const failed = new Promise<unknown>((r) => second.on('session:error', r));
+    await connected(second);
+    if (when === 'after the page is back') {
+      // Its own answer went to the page that is gone.
+      expect((await resumed).finished).toEqual([]);
+      expect(await failed).toEqual({ runId: 'refused', conversationId, error: expect.stringMatching(/"laptop" did not open/) });
+      return;
+    }
+    // Its turn was never saved, so what waited for it still does: it is not among what to let go of.
+    expect((await resumed).finished).toEqual([{ runId: 'refused', conversationId, error: expect.stringMatching(/"laptop" did not open/) }]);
+  }, 20_000);
 
   it('does not hand one tab\u2019s run to another tab on the same account', async () => {
     // `orphanedRuns` used to be keyed by user alone, so the FIRST socket to
@@ -1617,6 +1673,19 @@ describe('rememberForReplay / replaySupervision — what a reload gets back', ()
     const { emitted, socket } = recorder();
     resumeAndReplay(socket, { active: 2 }, [a, b]);
     expect(emitted.map((e) => e.event)).toEqual(['run:resumed', 'browser:busy', 'browser:limit']);
+  });
+
+  it('knows how a run ended: well, stopped or failed, and what became of what was said to it', () => {
+    const well = freshRun({ runId: 'r1', conversationId: 'c1' });
+    rememberForReplay(well, 'chat:unsteered', { id: 'earlier' });
+    rememberForReplay(well, 'session:complete', { conversationId: 'c1', cancelled: false, result: { steered: [{ id: 'm1', text: 'x', status: 'done' }] } });
+    expect(endOf(well)).toEqual({ runId: 'r1', conversationId: 'c1', steered: [{ id: 'm1', text: 'x', status: 'done' }], unsteered: ['earlier'] });
+    const stopped = freshRun({ runId: 'r2', conversationId: 'c1' });
+    rememberForReplay(stopped, 'session:complete', { conversationId: 'c1', cancelled: true, result: {} });
+    expect(endOf(stopped)).toEqual({ runId: 'r2', conversationId: 'c1', cancelled: true });
+    const failed = freshRun({ runId: 'r3', conversationId: 'c1' });
+    rememberForReplay(failed, 'session:error', { conversationId: 'c1', error: 'no credit' });
+    expect(endOf(failed)).toEqual({ runId: 'r3', conversationId: 'c1', error: 'no credit' });
   });
 
   it('stops replaying a refusal once that task gets its browser, and only that task', () => {

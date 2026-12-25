@@ -14,7 +14,7 @@ import { ShareStore } from './shares.js';
 import Database from 'better-sqlite3';
 import path from 'node:path';
 import fs from 'node:fs';
-import { SqliteVectorStore, mcpServerPrefix } from '#cascade-ai';
+import { SqliteVectorStore, mcpServerPrefix, type SteerUpdate } from '#cascade-ai';
 import { randomUUID } from 'node:crypto';
 import {
   deviceRunSpendId,
@@ -143,6 +143,8 @@ export interface CloudMessage {
   createdAt: number;
   /** A reply from a run the user stopped: what it had written by then. */
   cancelled?: true;
+  /** What the user said to the run while it was writing this reply, and what came of it. */
+  steered?: SteerUpdate[];
 }
 
 export interface CloudMemory {
@@ -367,7 +369,16 @@ interface DbMessageRow {
   created_at: number;
   /** 1 for a reply from a run the user stopped. */
   cancelled?: number | null;
+  steered_json?: string | null;
 }
+
+/** Something that waited for its turn has had it, or was taken back (see `waited` in addMessage). */
+export class NotWaitingError extends Error {
+  constructor() { super('This message was already sent or removed in another tab.'); }
+}
+
+/** How many of a chat's messages that were taken back are remembered, by name. */
+const MAX_TAKEN_BACK = 200;
 
 export class CloudStore {
   private db: Database.Database;
@@ -845,6 +856,14 @@ export class CloudStore {
       ON messages(conversation_id, client_run_id) WHERE client_run_id IS NOT NULL`);
     // A reply from a run the user stopped keeps saying so after a reload.
     if (!this.hasColumn('messages', 'cancelled')) this.db.exec('ALTER TABLE messages ADD COLUMN cancelled INTEGER');
+    // What the user said to the run while it was writing the reply.
+    if (!this.hasColumn('messages', 'steered_json')) this.db.exec('ALTER TABLE messages ADD COLUMN steered_json TEXT');
+    // Something said to a run that then became a turn of its own, by its name: one turn, whichever tab sends it.
+    if (!this.hasColumn('messages', 'waited_id')) this.db.exec('ALTER TABLE messages ADD COLUMN waited_id TEXT');
+    this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_waited
+      ON messages(conversation_id, waited_id) WHERE waited_id IS NOT NULL`);
+    // Those taken back before their turn, by name: a tab that was away may still have them on its list.
+    if (!this.hasColumn('conversations', 'taken_back_json')) this.db.exec('ALTER TABLE conversations ADD COLUMN taken_back_json TEXT');
     // The last running total an old CLI sent for this chat (see appendTurn),
     // kept apart from its messages so deleting a reply cannot lower it.
     if (!this.hasColumn('conversations', 'legacy_cli_total')) {
@@ -1122,7 +1141,12 @@ export class CloudStore {
     costUsd?: number | null;
     /** A reply from a run the user stopped. */
     cancelled?: boolean;
+    steered?: readonly SteerUpdate[];
+    /** This turn is something that waited for it, by its name: it is no longer kept as still to go. Throws when it was sent already, or taken back. */
+    waited?: string;
   }): CloudMessage {
+    // Sent from another tab, or taken back, while this answer was being finished: not kept as still to go.
+    const steered = input.steered?.filter((s) => s.status !== 'next' || !this.notToGo(input.conversationId, s.id));
     const row: DbMessageRow = {
       id: randomUUID(),
       conversation_id: input.conversationId,
@@ -1135,17 +1159,56 @@ export class CloudStore {
       cost_usd: input.costUsd ?? null,
       created_at: Date.now(),
       cancelled: input.cancelled ? 1 : null,
+      steered_json: steered?.length ? JSON.stringify(steered) : null,
     };
-    this.db
-      .prepare(
-        `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled);
-    // The newly appended message becomes the tip of the active path.
-    this.db.prepare('UPDATE conversations SET active_leaf_id = ? WHERE id = ?').run(row.id, input.conversationId);
-    this.touchConversation(input.conversationId);
+    this.db.transaction(() => {
+      if (input.waited && this.notToGo(input.conversationId, input.waited)) throw new NotWaitingError();
+      this.db
+        .prepare(
+          `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled, steered_json, waited_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled, row.steered_json, input.waited ?? null);
+      if (input.waited) this.forgetWaiting(input.conversationId, input.waited);
+      // The newly appended message becomes the tip of the active path.
+      this.db.prepare('UPDATE conversations SET active_leaf_id = ? WHERE id = ?').run(row.id, input.conversationId);
+      this.touchConversation(input.conversationId);
+    })();
     return this.deserializeMessage(row);
+  }
+
+  /** Whether something that waited in this chat, by its name, is not to go any more: it is a turn of it already, or was taken back. */
+  notToGo(conversationId: string, id: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM messages WHERE conversation_id = ? AND waited_id = ?').get(conversationId, id)
+      || this.takenBack(conversationId).includes(id);
+  }
+
+  private takenBack(conversationId: string): string[] {
+    const row = this.db.prepare('SELECT taken_back_json AS ids FROM conversations WHERE id = ?').get(conversationId) as { ids: string | null } | undefined;
+    return row?.ids ? JSON.parse(row.ids) as string[] : [];
+  }
+
+  /** The user no longer wants something that was still to go in this chat, whichever tab has it on its list. */
+  takeBack(conversationId: string, userId: string, id: string): boolean {
+    if (!this.getConversation(conversationId, userId)) return false;
+    this.db.transaction(() => {
+      const ids = [...this.takenBack(conversationId).filter((x) => x !== id), id].slice(-MAX_TAKEN_BACK);
+      this.db.prepare('UPDATE conversations SET taken_back_json = ? WHERE id = ?').run(JSON.stringify(ids), conversationId);
+      this.forgetWaiting(conversationId, id);
+    })();
+    return true;
+  }
+
+  private forgetWaiting(conversationId: string, id: string): void {
+    const rows = this.db.prepare('SELECT * FROM messages WHERE conversation_id = ? AND steered_json IS NOT NULL').all(conversationId) as DbMessageRow[];
+    for (const row of rows) this.keepWaiting(this.deserializeMessage(row), id);
+  }
+
+  /** What an answer has still to go after it, without `id`. What went into the answer stays with it. */
+  private keepWaiting(message: CloudMessage, id: string): void {
+    const left = (message.steered ?? []).filter((s) => s.id !== id || s.status !== 'next');
+    if (left.length === (message.steered ?? []).length) return;
+    this.db.prepare('UPDATE messages SET steered_json = ? WHERE id = ?').run(left.length ? JSON.stringify(left) : null, message.id);
   }
 
   /**
@@ -2499,6 +2562,7 @@ export class CloudStore {
   }
 
   private deserializeMessage(row: DbMessageRow): CloudMessage {
+    const steered = parseJsonList<SteerUpdate>(row.steered_json ?? null, (s) => typeof s?.id === 'string' && typeof s?.text === 'string' && typeof s?.status === 'string');
     return {
       id: row.id,
       conversationId: row.conversation_id,
@@ -2511,6 +2575,7 @@ export class CloudStore {
       costUsd: row.cost_usd,
       createdAt: row.created_at,
       ...(row.cancelled ? { cancelled: true as const } : {}),
+      ...(steered?.length ? { steered } : {}),
     };
   }
 

@@ -266,7 +266,11 @@ export abstract class BaseTier extends EventEmitter {
     this.hierarchyContext = context;
   }
 
+  /** How far along this tier last said it was. */
+  protected progress = 0;
+
   protected sendStatusUpdate(update: StatusUpdate): void {
+    this.progress = update.progressPct;
     const timestamp = new Date().toISOString();
     const message = this.buildMessage('STATUS_UPDATE', this.parentId ?? 'T1', update as unknown as Record<string, unknown>);
     this.emit('message', message);
