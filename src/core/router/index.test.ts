@@ -1866,7 +1866,7 @@ describe('CascadeRouter — a failed probe explains itself', () => {
     const failures = router.providerProbeFailures();
     expect(failures).toHaveLength(1);
     expect(failures[0]!.provider).toBe('gemini');
-    expect(failures[0]!.reason).toContain('API key not valid');
+    expect(failures[0]!.reason).toContain('refused the API key');
   });
 
   it('reports nothing when the probe passes', async () => {
@@ -1937,7 +1937,7 @@ describe('CascadeRouter — a transient probe failure does not erase a provider'
     await router.init(makeConfig({ providers: [{ type: 'gemini', apiKey: 'bad' }] }));
 
     expect(router.getAvailableModels().some((m) => m.provider === 'gemini')).toBe(false);
-    expect(router.providerProbeFailures()[0]?.reason).toContain('API key not valid');
+    expect(router.providerProbeFailures()[0]?.reason).toContain('refused access');
   });
 });
 

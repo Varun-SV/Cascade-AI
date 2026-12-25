@@ -6,6 +6,7 @@ import OpenAI from 'openai';
 import type { GenerateOptions, ModelInfo, ProviderConfig } from '../types.js';
 import { OpenAIProvider, chatToolsNeedNoReasoning } from './openai.js';
 import { isChatModel } from './model-filter.js';
+import { NotAvailableError } from './refusal.js';
 import { preferIpv4Host, nodeHttpFetch, type NodeHttpFetchOptions } from '../utils/net.js';
 import { isLocalEndpoint, withResolvedPricing } from '../core/router/pricing.js';
 
@@ -134,12 +135,15 @@ export class OpenAICompatibleProvider extends OpenAIProvider {
     }));
   }
 
-  async isAvailable(): Promise<boolean> {
+  override async isAvailable(): Promise<boolean> {
+    let res: Response;
     try {
-      const res = await nodeHttpFetch(this.modelsUrl(), { headers: this.authHeaders() }, 0, this.redirectPolicy());
-      return res.ok;
-    } catch {
-      return false;
+      res = await nodeHttpFetch(this.modelsUrl(), { headers: this.authHeaders() }, 0, this.redirectPolicy());
+    } catch (err) {
+      throw new NotAvailableError(this.config, undefined, err);
     }
+    if (res.ok) return true;
+    await res.body?.cancel().catch(() => undefined);
+    throw new NotAvailableError(this.config, res.status);
   }
 }

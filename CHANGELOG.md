@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Asking the strongest model how much work a request is.** The small one Cascade picks answers that as well (41 of 42 varied requests, against 42) in a third of the time. The strong one is still asked when the answer can't be read, when you chose the small model yourself, and when it runs on your own network.
   - **Asking at all for one short piece of writing,** such as an email, a poem or a regex. As with a short question, it goes straight to one agent.
 
+### Getting started
+- **The first key is the only thing to do.** On the web, the window for it now asks one thing at a time: choose your provider, follow the link to its own page to make a key, paste it. Web search and syncing come after. You can write your first message before you have a key; sending it opens that window, and the text stays. The desktop app and `cascade init` link to the same pages.
+- **A refused key is called that.** With a mistyped or expired key a run ended in "No model available for tier T2". It now stops at once and says which provider refused the key and where to fix it. A key pasted under the wrong provider is noticed before it is saved.
+- **The key window said the server never stores your keys.** It does when you choose to save one for scheduled tasks or connected apps, encrypted. It now says so.
+
 ### Security
 - **A hosted server keeps no record of a run but the chat.** Its log named the subtasks a run worked on, which says what was asked, and a record of every step, with what it produced, was kept on its disk for each user: encrypted, but with the key beside it, and still there after the chat was deleted. The titles of past work also reached the planner of later, unrelated chats, and the run's copy of each picture attached to a message was never removed. The server's log now holds only the engine's own diagnostics, and its runs leave no audit log, work record, resume file or copy of a picture. The CLI and the desktop app keep theirs, on your computer. For hosts: `createCascade(config, folder, { keepRecord: false })`.
 - **Records left from before can be removed.** On a server you host, `OLD_RUN_RECORDS=count` says at the next start how many there are, and `OLD_RUN_RECORDS=delete` removes them for good. Chats, files, memories and settings are not touched.

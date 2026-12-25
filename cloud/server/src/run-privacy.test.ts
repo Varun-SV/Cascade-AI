@@ -14,7 +14,7 @@ import { startStubOpenAIServer } from './test-support/stub-openai-server.js';
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); vi.restoreAllMocks(); });
 
-async function server() {
+async function server(say?: (last: string) => string | undefined) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-run-privacy-'));
   const store = new CloudStore(path.join(dir, 'cloud.db'));
   cleanup.push(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -22,6 +22,8 @@ async function server() {
   // A model that plans, works and checks, with the subject of the request in all it says.
   const stub = await startStubOpenAIServer({
     answer: (last) => {
+      const said = say?.(last);
+      if (said) return said;
       const subject = /MARMALADE/.test(last) ? 'MARMALADE' : 'something else';
       if (last.startsWith('Self-test')) return '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}';
       if (last.startsWith('Analyze this task and create an execution plan')) return JSON.stringify({
@@ -40,13 +42,14 @@ async function server() {
   });
   const logged: string[] = [];
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')); });
-  const ask = async (prompt: string, forceTier: 'T1' | 'T2', more: Record<string, unknown> = {}) => {
-    const wire = { on: () => wire, off: () => wire, emit: () => true };
+  const streamed: string[] = [];
+  const ask = async (prompt: string, forceTier: 'T1' | 'T2' | 'T3', more: Record<string, unknown> = {}) => {
+    const wire = { on: () => wire, off: () => wire, emit: (event: string, p?: { text?: string; primary?: boolean }) => { if (event === 'stream:token' && p?.primary) streamed.push(p.text ?? ''); return true; } };
     return runChatTurn(parseChatRunPayload({
       prompt, runId: `run-${prompt.length}`, forceTier, ...more, providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
     }), { env, store, userId: user.id, socket: new RebindableTransport(wire as unknown as Socket, () => {}, () => 'r') });
   };
-  return { dir, ask, logged, stub, store, userId: user.id };
+  return { dir, ask, logged, streamed, stub, store, userId: user.id };
 }
 
 describe('a run on the server', () => {
@@ -78,6 +81,18 @@ describe('a run on the server', () => {
     await s.ask('Plan a birthday for ten', 'T1');
     expect(s.stub.bodies.length).toBeGreaterThan(0);
     expect(s.stub.bodies.join('\n')).not.toContain('MARMALADE');
+  }, 30_000);
+});
+
+describe('what a run answers', () => {
+  it('is shown and saved as the model wrote it, though it speaks of a settings page as the engine does', async () => {
+    const said = 'Check in Settings > Providers that the key is there, or Add an API key in Settings > Providers.';
+    const s = await server((last) => (last.includes('my own app') && !last.startsWith('Self-test') ? said : undefined));
+    const got = await s.ask('Write the help text for the key page of my own app', 'T3');
+    expect(got.output).toBe(said);
+    expect(s.streamed.join('')).toBe(said);
+    const saved = s.store.getMessages(got.conversationId).filter((m) => m.role === 'assistant').map((m) => m.content);
+    expect(saved).toEqual([said]);
   }, 30_000);
 });
 

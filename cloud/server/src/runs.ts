@@ -715,6 +715,7 @@ export function buildCloudConfig(
   const ec = controls.extendedContext;
   return {
     providers,
+    keysPlace: 'Settings > API keys',
     cascadeAuto: true,
     autoBias: BIAS_BY_MODE[controls.routingMode ?? 'auto'] ?? 'balanced',
     routing: {
@@ -2514,8 +2515,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // A provider's account went out of service mid-run. The hosted client needs
   // this as much as the CLI does — more so, since the run continues on another
   // account and nobody is watching a terminal to notice.
-  const onProviderExhausted = (e: unknown) =>
-    socket.emit('provider:exhausted', { conversationId: conversation.id, ...(e as object) });
+  const onProviderExhausted = (e: unknown) => socket.emit('provider:exhausted', { conversationId: conversation.id, ...(e as Record<string, unknown>) });
   const onLog = (e: unknown) => {
     const line = describeRunLog(e);
     if (line) console.warn(`[run ${conversation.id}] ${line}`);

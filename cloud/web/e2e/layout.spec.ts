@@ -48,11 +48,10 @@ test('a long reply scrolls the thread, not the page; the account menu stays on s
 
     await page.getByRole('button', { name: 'Account' }).click();
     await page.getByRole('menuitem', { name: 'API keys' }).click();
-    await page.getByText('Add provider').click();
-    await page.locator('select').filter({ has: page.locator('option[value="openai-compatible"]') }).selectOption('openai-compatible');
-    await page.getByPlaceholder('https://...').fill(stub.url);
-    await page.getByText('Save').click();
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('radio', { name: /OpenAI-compatible endpoint/ }).check();
+    await page.getByLabel('Address (base URL)').fill(stub.url);
+    // The first key closes the window: there is nothing left to do in it.
+    await page.getByRole('button', { name: 'Save and start' }).click();
 
     await page.getByLabel('Message Cascade').fill('explain at length');
     await page.getByLabel('Send').click();

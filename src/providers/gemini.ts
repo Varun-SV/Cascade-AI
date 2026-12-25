@@ -24,6 +24,7 @@ import type {
 } from '../types.js';
 import { MODELS } from '../constants.js';
 import { BaseProvider, ProviderUnreachableError } from './base.js';
+import { NotAvailableError, refusal } from './refusal.js';
 import { withResolvedPricing } from '../core/router/pricing.js';
 import { isChatModel } from './model-filter.js';
 import { toGeminiParameters } from './gemini-schema.js';
@@ -198,24 +199,6 @@ export function toGeminiFunctionCalls(toolCalls: readonly ToolCall[]): Part[] {
  */
 function isGeminiAuthStatus(status: number): boolean {
   return status === 400 || status === 401 || status === 403;
-}
-
-/**
- * The API's own explanation, when it gives one.
- *
- * Google returns `{error:{message}}` with a genuinely useful string — "API key
- * not valid", "API has not been used in project X", "location is not
- * supported" — and each points at a different fix. Reporting only the status
- * code turns all of them into the same shrug.
- */
-async function describeGeminiError(resp: Response): Promise<string> {
-  try {
-    const body = await resp.json() as { error?: { message?: string; status?: string } };
-    const detail = body?.error?.message ?? body?.error?.status;
-    return detail ? ` — ${detail}` : '';
-  } catch {
-    return '';
-  }
 }
 
 export class GeminiProvider extends BaseProvider {
@@ -471,33 +454,34 @@ export class GeminiProvider extends BaseProvider {
    * and "bad key, wrong endpoint/deployment, or unreachable" — three guesses,
    * no answer — is what made this take a user report to find. A swallowed probe
    * error is the same defect that once hid a misconfigured Azure deployment.
+   * The reason is the status, never what the API said: that can quote the key.
    */
   async isAvailable(): Promise<boolean> {
-    if (!this.config.apiKey) throw new Error('no Gemini API key configured');
+    if (!this.config.apiKey) throw new NotAvailableError(this.config, 'no-key');
 
     let resp: Response;
     try {
       resp = await this.fetchModelList();
-    } catch (err) {
+    } catch {
       // Never reached the API — DNS, a proxy, a reset connection. That is not a
       // verdict on the key.
-      throw new ProviderUnreachableError(
-        `could not reach the Gemini API: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      throw new ProviderUnreachableError(refusal(this.config, undefined));
     }
     if (resp.ok) return true;
 
-    const status = `HTTP ${resp.status} ${resp.statusText}`.trim();
-    const detail = await describeGeminiError(resp);
     // Only an authentication or authorisation status is evidence about the key.
     // A 429 is a quota that will refill and a 5xx is Google's problem, and
     // calling either one "your key was rejected" sends the user to regenerate a
     // credential that was never the issue — the same class of misdirection this
     // whole change exists to remove, just with a more confident voice.
     if (isGeminiAuthStatus(resp.status)) {
-      throw new Error(`Gemini rejected the API key: ${status}${detail}`);
+      // Google answers a wrong key with a 400, and a country it does not serve with one too: only
+      // its fixed code tells them apart.
+      const body = await resp.json().catch(() => null) as { error?: { status?: unknown } } | null;
+      const refused = resp.status === 403 ? 403 : body?.error?.status === 'FAILED_PRECONDITION' ? 'no-access' : 401;
+      throw new NotAvailableError(this.config, refused);
     }
-    throw new ProviderUnreachableError(`Gemini model list failed: ${status}${detail}`);
+    throw new ProviderUnreachableError(refusal(this.config, resp.status));
   }
 
   // ── Private ──────────────────────────────────

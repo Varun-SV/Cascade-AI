@@ -21,6 +21,7 @@ import { useMediaQuery } from '../lib/useMediaQuery.js';
 import { BrowserLiveView } from './BrowserLiveView.js';
 import type { BrowserInputEvent } from './BrowserLiveView.js';
 import { ToolApprovalPrompt } from './ToolApprovalPrompt.js';
+import KeysText from './KeysText.js';
 import { ClarificationPrompt } from './ClarificationPrompt.js';
 import { takePendingPrompt } from '../lib/pendingPrompt.js';
 import { useEngineStatus } from '../lib/localModel/useEngineStatus.js';
@@ -316,7 +317,7 @@ export default function ChatPanel({
                   <div className={note}><Layers size={14} className="shrink-0 text-ink-500" /><span>{compactionNotice}</span></div>
                 )}
                 {providerNotice && (
-                  <div className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{providerNotice}</span></div>
+                  <div className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span><KeysText text={providerNotice} onOpen={onAddKey} /></span></div>
                 )}
                 {busy && browserDeviceNotice && (
                   <div role="status" className={note}>
@@ -387,7 +388,7 @@ export default function ChatPanel({
             {error && (
               <div className="flex items-center gap-2 rounded-xl bg-danger-500/[0.08] px-3 py-2 text-[13px] text-danger-300">
                 <AlertTriangle size={14} className="shrink-0" />
-                <span>{error}</span>
+                <span><KeysText text={error} onOpen={onAddKey} /></span>
               </div>
             )}
             {/* The run is BLOCKED on these, so they sit right above the composer. */}
@@ -402,7 +403,7 @@ export default function ChatPanel({
             {!hasProviders && (
               <div className={note}>
                 <KeyRound size={14} className="shrink-0 text-ink-500" />
-                <span className="flex-1">Add a provider key before starting a chat.</span>
+                <span className="flex-1">Add a key from OpenAI, Anthropic, Google or another AI provider to start.</span>
                 {onAddKey && <button type="button" onClick={onAddKey} className="cz-btn cz-btn-ghost cz-btn-sm">Add a key</button>}
               </div>
             )}
@@ -425,6 +426,7 @@ export default function ChatPanel({
               skillId={skillId}
               onSkillChange={onSkillChange}
               hasProviders={hasProviders}
+              onNeedsKey={onAddKey}
               thinkingUnavailable={thinkingUnavailable}
               thinking={thinking}
               onThinkingChange={onThinkingChange}

@@ -16,6 +16,7 @@ import type {
 } from '../types.js';
 import { MODELS } from '../constants.js';
 import { BaseProvider } from './base.js';
+import { NotAvailableError } from './refusal.js';
 import { withResolvedPricing } from '../core/router/pricing.js';
 import { isChatModel } from './model-filter.js';
 import { clientApiRoot, fetchSameOrigin, stripTrailingSlashes } from '../utils/net.js';
@@ -389,12 +390,9 @@ export class AnthropicProvider extends BaseProvider {
   }
 
   async isAvailable(): Promise<boolean> {
-    try {
-      // Available with either an API key or an OAuth bearer token.
-      return !!(this.config.apiKey || this.config.authToken);
-    } catch {
-      return false;
-    }
+    // Available with either an API key or an OAuth bearer token.
+    if (!this.config.apiKey && !this.config.authToken) throw new NotAvailableError(this.config, 'no-key');
+    return true;
   }
 
   private convertMessages(messages: ConversationMessage[]): Anthropic.MessageParam[] {

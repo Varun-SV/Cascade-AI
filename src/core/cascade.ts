@@ -82,6 +82,7 @@ import { ModelPerformanceTracker } from './router/model-performance-tracker.js';
 import { benchmarkScore01 } from './router/benchmarks.js';
 import { ToolCreator, sandboxModeOf } from '../tools/tool-creator.js';
 import { CascadeCancelledError } from '../utils/retry.js';
+import { NoUsableProviderError } from '../providers/refusal.js';
 import { WorldStateDB } from './knowledge/world-state.js';
 import { ResumeStore, summarizeCompleted, type CompletedNode, type ResumeReason } from './orchestration/resume-store.js';
 import { PrivacyPaths } from './privacy/paths.js';
@@ -2395,9 +2396,19 @@ ${prompt}`
   }
 
   private async runTask(options: CascadeRunOptions): Promise<CascadeRunResult> {
+    const begunEarlier = this.initialized;
     await this.init();
     // Reset the per-task budget allowance so this run starts with a fresh ceiling.
     this.router.beginRun();
+    // Said before anything is tried: further on it is only "No model available for tier T2".
+    let unusable = this.router.whyUnusable();
+    if (unusable && begunEarlier) {
+      // What could not be reached when the session began may be there by now.
+      await this.router.init(this.config);
+      this.router.beginRun();
+      unusable = this.router.whyUnusable();
+    }
+    if (unusable) throw new NoUsableProviderError(unusable);
     // Wire the abort signal into the router so a cancel aborts in-flight LLM
     // calls (not just the checkpoints between them) — i.e. near-instant cancel.
     // A multi-tier run fans the SAME signal out to many concurrent tier/provider
@@ -2635,7 +2646,7 @@ ${prompt}`
     // is failing every call — dead key, wrong id, exhausted quota — costs the
     // run a handful of calls to discover instead of one per subtask plus a
     // retry each.
-    const runBreaker = new RunBreaker(this.config.budget?.failureThreshold);
+    const runBreaker = new RunBreaker(this.config.budget?.failureThreshold, this.config.keysPlace);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let t2Results: any[] = [];
     let runError: unknown = null;

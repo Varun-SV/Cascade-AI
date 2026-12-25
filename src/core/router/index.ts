@@ -27,6 +27,7 @@ import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { OpenAIProvider } from '../../providers/openai.js';
 import { ProviderUnreachableError } from '../../providers/base.js';
+import { KEYS_PLACE, NoUsableProviderError, NotAvailableError, refusal } from '../../providers/refusal.js';
 import type { BaseProvider } from '../../providers/base.js';
 import { ModelSelector } from './selector.js';
 import { countScreenshots, fitScreenshots } from './screenshots.js';
@@ -873,6 +874,8 @@ export class CascadeRouter extends EventEmitter {
 
       const model = this.selector.selectForTier(tier, override);
       if (!model) {
+        const why = this.whyUnusable();
+        if (why) throw new NoUsableProviderError(why);
         const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt'];
         const hasProviderPrefix = override.includes(':') &&
           knownProviders.some(p => override.startsWith(p + ':'));
@@ -1842,7 +1845,7 @@ export class CascadeRouter extends EventEmitter {
           scope,
           // Kept so a later call refused on this verdict can say what actually
           // happened, instead of inventing its own vaguer explanation.
-          ...(doesNotEase ? { detail: describeProviderError(classified, model.id) } : {}),
+          ...(doesNotEase ? { detail: describeProviderError(classified, model.id, this.config.keysPlace) } : {}),
         });
         // For a vision call the recursive retry re-resolves through
         // selectVisionModel() and ignores the tier binding, so announcing the
@@ -1879,7 +1882,7 @@ export class CascadeRouter extends EventEmitter {
             provider: model.provider,
             modelId: model.id,
             kind: classified.kind,
-            message: describeProviderError(classified, model.id),
+            message: describeProviderError(classified, model.id, this.config.keysPlace),
             ...(fallback ? { failedOverTo: `${fallback.provider}:${fallback.id}` } : {}),
           });
         }
@@ -1997,7 +2000,7 @@ export class CascadeRouter extends EventEmitter {
       // about which of their accounts to go and look at. Scoped to the two kinds
       // this branch handles: the 404 path above builds a richer verdict of its
       // own, and a transient failure usually says what it is.
-      if (doesNotEase) throw enrichProviderError(err, classified, model.id);
+      if (doesNotEase) throw enrichProviderError(err, classified, model.id, this.config.keysPlace);
       throw err;
     } finally {
       releaseLocalSlot?.();
@@ -2563,6 +2566,19 @@ export class CascadeRouter extends EventEmitter {
   }
 
   /**
+   * Why a run can't start at all: not one provider set up can be used. In words for the person
+   * who set them up; undefined when any can, or when none was set up.
+   */
+  whyUnusable(): string | undefined {
+    const own = this.config.providers.filter((p) => !isImplicitDefaultProvider(p));
+    // By how each answered at the start, not by what a run made of it since: credit that ran out in one is asked for again in the next.
+    const asked = own.length ? own : this.config.providers;
+    if (!asked.length || !asked.every((p) => this.probeFailures.has(p.type)) || this.selector.getUsableModels().length) return undefined;
+    if (!own.length) return `No AI provider is set up yet. Add an API key in ${this.config.keysPlace ?? KEYS_PLACE}, or start Ollama to use a model on this computer.`;
+    return [...new Set(own.map((p) => this.probeFailures.get(p.type)).filter((r): r is string => !!r))].join(' ');
+  }
+
+  /**
    * Logs why a configured provider failed its availability probe — when the
    * user configured it. The bare `{ type: 'ollama' }` the config loader adds by
    * itself (to pick up a local Ollama if one happens to be running) is not
@@ -2600,9 +2616,14 @@ export class CascadeRouter extends EventEmitter {
         if (ok) {
           available.add(cfg.type);
           if (proof) provenProviders.set(proof, Date.now());
-        } else this.emitProbeFailure(cfg, configs, 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
+        } else {
+          this.emitProbeFailure(cfg, configs, cfg.type === 'ollama'
+            ? refusal({ ...cfg, baseUrl: cfg.baseUrl ?? OLLAMA_BASE_URL }, undefined, this.config.keysPlace)
+            : refusal(cfg, 'unclear', this.config.keysPlace));
+        }
       } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = err instanceof NotAvailableError ? refusal(cfg, err.status, this.config.keysPlace)
+          : err instanceof Error ? err.message : String(err);
         // A failure that says nothing about the credentials — a rate limit, a
         // 5xx, a DNS blip — leaves the provider USABLE. Erasing it for the whole
         // session over a momentary blip is the failure this file already

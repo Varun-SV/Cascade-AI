@@ -24,6 +24,7 @@ import { getTheme } from '../themes/index.js';
 import { Frame, FieldBox, TierCard } from './components.js';
 import { chatGptPlanReady } from '../../auth/chatgpt/store.js';
 import { signInChatGpt } from '../commands/chatgpt.js';
+import { KEY_PAGES } from '../../providers/key-pages.js';
 
 // ── Types ─────────────────────────────────────
 
@@ -702,6 +703,11 @@ export function SetupWizard({ workspacePath, onComplete }: SetupWizardProps): Re
             placeholder={isOllama ? 'http://localhost:11434' : ''}
           />
         </FieldBox>
+        {isMasked && KEY_PAGES[currentEntry.type] && (
+          <Text color={theme.colors.muted}>
+            No key yet? Get one at <Text color={theme.colors.accent}>{KEY_PAGES[currentEntry.type]!.url}</Text>
+          </Text>
+        )}
         {isMasked && (
           <Text color={theme.colors.muted} dimColor>
             Tip: Ctrl+V pastes from clipboard. Most terminals also support right-click paste.

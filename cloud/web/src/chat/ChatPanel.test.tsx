@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ChatPanel from './ChatPanel.js';
 import { messageSent, pageVoice, setAutoRead } from '@cascade/speech';
@@ -120,5 +120,28 @@ describe('ChatPanel — a prompt carried in from the landing page', () => {
   it('starts empty when nothing was carried in', () => {
     renderPanel({ messages: [], busy: false, approval: null, activity: [] });
     expect(document.querySelector('textarea')).toHaveValue('');
+  });
+});
+
+describe('ChatPanel — before there is a key', () => {
+  it('takes what is typed, and asks for a key when it is sent, keeping the text', () => {
+    const onSend = vi.fn(); const onAddKey = vi.fn();
+    const update = renderPanel({ messages: [], busy: false, approval: null, activity: [], hasProviders: false, onSend, onAddKey });
+    const box = screen.getByLabelText('Message Cascade');
+    fireEvent.change(box, { target: { value: 'What can you do?' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onAddKey).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+    update({ messages: [], busy: false, approval: null, activity: [], hasProviders: true, onSend, onAddKey });
+    expect(box).toHaveValue('What can you do?');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'What can you do?' }));
+  });
+
+  it('opens the keys from a message that says the key was refused', () => {
+    const onAddKey = vi.fn();
+    renderPanel({ busy: false, onAddKey, error: 'OpenAI refused the API key. Check in Settings > API keys that it was copied in full and is still active.' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings > API keys' }));
+    expect(onAddKey).toHaveBeenCalledTimes(1);
   });
 });

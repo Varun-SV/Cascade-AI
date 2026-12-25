@@ -49,7 +49,7 @@ export class RunBreaker {
   private counts = new Map<string, { kind: ClassifiedError['kind']; n: number; last: ClassifiedError }>();
   private trip: BreakerTrip | null = null;
 
-  constructor(threshold: number = DEFAULT_FAILURE_THRESHOLD) {
+  constructor(threshold: number = DEFAULT_FAILURE_THRESHOLD, private readonly keysPlace?: string) {
     this.threshold = Math.max(1, threshold);
   }
 
@@ -82,7 +82,7 @@ export class RunBreaker {
         modelId: id,
         kind: c.kind,
         failures: n,
-        message: describeProviderError(c, id),
+        message: describeProviderError(c, id, this.keysPlace),
       };
       return this.trip;
     }

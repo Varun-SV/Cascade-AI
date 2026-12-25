@@ -44,11 +44,10 @@ async function signInWithKey(page: Page, url: string) {
   await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
   await page.getByRole('button', { name: 'Account' }).click();
   await page.getByRole('menuitem', { name: 'API keys' }).click();
-  await page.getByText('Add provider').click();
-  await page.locator('select').filter({ has: page.locator('option[value="openai-compatible"]') }).selectOption('openai-compatible');
-  await page.getByPlaceholder('https://...').fill(url);
-  await page.getByText('Save').click();
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('radio', { name: /OpenAI-compatible endpoint/ }).check();
+  await page.getByLabel('Address (base URL)').fill(url);
+  // The first key closes the window: there is nothing left to do in it.
+  await page.getByRole('button', { name: 'Save and start' }).click();
 }
 
 test('a run lands in the spend report, reached from the account menu and from /why', async ({ page }) => {

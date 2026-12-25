@@ -335,6 +335,7 @@ export const CascadeConfigSchema = z.object({
   version: z.literal('1.0').default('1.0'),
   defaultIdentityId: z.string().optional(),
   providers: z.array(ProviderConfigSchema).default([]),
+  keysPlace: z.string().optional(),
   models: ModelOverridesSchema.prefault({}),
   tools: ToolsConfigSchema.prefault({}),
   hooks: HooksConfigSchema.prefault({}),

@@ -20,6 +20,8 @@
 //  wrong in that direction costs one extra call; being wrong the other way
 //  would abort a run over a transient blip.
 
+import { KEYS_PLACE } from '../../providers/refusal.js';
+
 /**
  * What kind of failure this is, and — crucially — whether retrying a DIFFERENT
  * subtask against the same model could plausibly succeed.
@@ -277,8 +279,8 @@ export function classifyProviderError(err: unknown): ClassifiedError {
  *
  * The original is kept as `cause` for anyone who wants the untouched object.
  */
-export function enrichProviderError(err: unknown, c: ClassifiedError, modelId?: string): Error {
-  const enriched = new Error(describeProviderError(c, modelId), { cause: err });
+export function enrichProviderError(err: unknown, c: ClassifiedError, modelId?: string, keysPlace?: string): Error {
+  const enriched = new Error(describeProviderError(c, modelId, keysPlace), { cause: err });
   if (typeof c.status === 'number') {
     (enriched as Error & { status?: number }).status = c.status;
   }
@@ -294,7 +296,7 @@ export function enrichProviderError(err: unknown, c: ClassifiedError, modelId?: 
  * wrong, and when someone is debugging a dead key they need the literal text to
  * search for. The added sentence says what to DO about it.
  */
-export function describeProviderError(c: ClassifiedError, modelId?: string): string {
+export function describeProviderError(c: ClassifiedError, modelId?: string, keysPlace = KEYS_PLACE): string {
   const on = modelId ? ` on ${modelId}` : '';
   const detail = c.raw ? ` Provider said: ${c.raw}` : '';
   // The ChatGPT plan's own message already says what to do and where.
@@ -309,7 +311,7 @@ export function describeProviderError(c: ClassifiedError, modelId?: string): str
         `billing page, or switch this tier to a different provider.${detail}`;
     case 'auth':
       return `Authentication failed${on}. The API key is missing, expired, or lacks access to this model — ` +
-        `re-check the key in Settings > Providers.${detail}`;
+        `re-check the key in ${keysPlace}.${detail}`;
     case 'model_unavailable':
       return `Model unavailable${on}. The id may be wrong, retired, or not enabled for this API key — ` +
         `pick a different model for this tier.${detail}`;
