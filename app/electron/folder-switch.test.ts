@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createFolderSwitch } from './folder-switch.js';
+import { createFolderSwitch, whyNotUnderATask } from './folder-switch.js';
 
 function app(over: { load?: (folder: string) => Promise<string>; problem?: (folder: string) => string | null; notNow?: (settings: string) => string | null } = {}) {
   let inUse = '/a';
@@ -53,5 +53,23 @@ describe('opening another folder', () => {
     slow();
     await Promise.all(both);
     expect(inUse()).toBe('/c');
+  });
+});
+
+describe('what is one for the whole app', () => {
+  const same = (a: { proxy?: { url?: string } }, b: { proxy?: { url?: string } }) => a.proxy?.url === b.proxy?.url;
+  const now = { proxy: { url: 'http://p:1' }, tools: { agentBrowserControl: true }, approvalTimeoutMs: 600_000 };
+
+  it('is not changed under a task: how it connects, and what it may do in the browser', () => {
+    expect(whyNotUnderATask(now, { ...now, proxy: {} }, same)).toMatch(/other proxy settings/);
+    // Switched off, it ends the browser action that is going on: only the user does that.
+    expect(whyNotUnderATask(now, { ...now, tools: { agentBrowserControl: false } }, same)).toMatch(/other settings for the built-in browser/);
+    expect(whyNotUnderATask(now, { ...now, approvalTimeoutMs: 60_000 }, same)).toMatch(/other settings for the built-in browser/);
+  });
+
+  it('says nothing against a folder that differs in the rest', () => {
+    const other = { ...now, budget: { maxCostPerRunUsd: 2 } };
+    expect(whyNotUnderATask(now, other, same)).toBeNull();
+    expect(whyNotUnderATask({ ...now, tools: {} }, { ...now, tools: { agentBrowserControl: false } }, same)).toBeNull(); // off either way
   });
 });

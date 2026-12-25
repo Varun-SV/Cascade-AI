@@ -265,8 +265,8 @@ export class DashboardServer {
   private workspacePath: string;
   /** The open folder's own store, for its identities. The chats stay in the one opened at the start. */
   private folderStore: MemoryStore;
-  /** Stores of folders opened since, closed at the end: a run going on may still read from one. */
-  private openedStores = new Set<MemoryStore>();
+  /** The one store of each folder that has been open. Kept until the end: a run going on may still read from it. */
+  private folderStores = new Map<string, MemoryStore>();
   /** Per project folder: its checkpoints (beginCheckpoint). */
   private checkpointsFor = new Map<string, Checkpoints>();
   /** Per project folder: the last run's checkpoint `end`, still finishing in the background. */
@@ -309,6 +309,7 @@ export class DashboardServer {
     this.config = config;
     this.store = store;
     this.folderStore = store;
+    this.folderStores.set(path.resolve(workspacePath), store);
     this.workspacePath = workspacePath;
     this.port = config.dashboard.port ?? DEFAULT_DASHBOARD_PORT;
     this.host = config.dashboard.host ?? '127.0.0.1';
@@ -665,8 +666,9 @@ export class DashboardServer {
     // safely reopen the dashboard or delete the underlying file.
     try { this.globalStore?.close(); } catch { /* ignore */ }
     this.globalStore = null;
-    for (const store of this.openedStores) { try { store.close(); } catch { /* ignore */ } }
-    this.openedStores.clear();
+    // All but the one it was given at the start, which is its host's.
+    for (const store of this.folderStores.values()) if (store !== this.store) { try { store.close(); } catch { /* ignore */ } }
+    this.folderStores.clear();
     await new Promise<void>((resolve, reject) => {
       this.httpServer.close((err) => (err ? reject(err) : resolve()));
     });
@@ -685,13 +687,17 @@ export class DashboardServer {
    *
    * Settings belong to a folder: `config` is the new one's own, and `store` holds its identities. A
    * task that is going on keeps those it was started with, so this is another object, not the old
-   * one with other contents. The server closes `store` when it stops.
+   * one with other contents. The server takes `store` over: it closes it when it stops, or at once
+   * where it has this folder's open already.
    */
   setWorkspacePath(workspacePath: string, config: CascadeConfig, store: MemoryStore): void {
     this.workspacePath = workspacePath;
     this.config = config;
-    this.folderStore = store;
-    this.openedStores.add(store);
+    const folder = path.resolve(workspacePath);
+    const kept = this.folderStores.get(folder);
+    if (kept && kept !== store) store.close();
+    this.folderStore = kept ?? store;
+    this.folderStores.set(folder, this.folderStore);
   }
 
   /** Whether a run is going on, or getting ready to. */

@@ -23,7 +23,7 @@ import { registerChatGptIpc } from './chatgpt-ipc';
 import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { folderProblem, startingFolder } from './workspace-folder';
-import { createFolderSwitch } from './folder-switch';
+import { createFolderSwitch, whyNotUnderATask } from './folder-switch';
 import { insideWorkspace, isRunnable } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
@@ -436,11 +436,10 @@ function registerIPC(): void {
   const openFolder = createFolderSwitch({
     inUse: () => (cascadeConfig ? workspaceInUse : null),
     load: (dir) => loadSettings(dir, false),
-    // The proxy is one for the whole app: put in place under a task, its next request went out by it.
     notNow: (manager) => {
-      if (!dashboardServer?.isWorking() || proxies().sameProxy(manager.getConfig(), cascadeConfig)) return null;
-      manager.getStore().close();
-      return 'A task is still at work, and this folder has other proxy settings, which would change how that task connects. Open the folder once the task is done.';
+      const why = dashboardServer?.isWorking() ? whyNotUnderATask(cascadeConfig, manager.getConfig(), proxies().sameProxy) : null;
+      if (why) manager.getStore().close();
+      return why;
     },
     use: async (dir, manager) => {
       saveDesktopMeta({ workspace: dir });

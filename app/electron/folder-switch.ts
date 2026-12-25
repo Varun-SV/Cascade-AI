@@ -39,3 +39,16 @@ export function createFolderSwitch<Settings>(deps: FolderSwitchDeps<Settings>, p
     return turn;
   };
 }
+
+interface Shared { proxy?: object; tools?: { agentBrowserControl?: boolean }; approvalTimeoutMs?: number }
+
+/**
+ * Why a folder can't be opened while a task is at work: some settings are one for the whole app, not
+ * for each task. Another proxy would take the task's next request, and the browser's switch, turned
+ * off, ends what a task is doing there. In Settings that is what the user means; here it is not.
+ */
+export function whyNotUnderATask<T extends Shared>(now: T, next: T, sameProxy: (a: T, b: T) => boolean): string | null {
+  const differs = !sameProxy(now, next) ? 'proxy settings'
+    : (now.tools?.agentBrowserControl === true) !== (next.tools?.agentBrowserControl === true) || now.approvalTimeoutMs !== next.approvalTimeoutMs ? 'settings for the built-in browser' : null;
+  return differs && `A task is still at work, and this folder has other ${differs}, which would reach into that task. Open the folder once the task is done.`;
+}

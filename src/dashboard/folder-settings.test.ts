@@ -97,6 +97,21 @@ describe('after another folder was opened', () => {
     await expect(server.runScheduledTask(task({ workspacePath: a.dir }))).rejects.toThrow('far enough');
   });
 
+  it('keeps one store open for each folder, however often they are switched, and none that a run reads is closed', async () => {
+    const { a, b, server } = await opened();
+    const running = server.cascadeFor(b.manager.getConfig(), b.dir) as unknown as { identities(): Identity[] };
+    const isOpen = (m: ConfigManager) => { try { m.getStore().listIdentities(); return true; } catch { return false; } };
+    const later: ConfigManager[] = [];
+    for (const f of [a, b, a, b, a]) {
+      const manager = new ConfigManager(f.dir, path.join(home, '.cascade-ai'));
+      await manager.load({ activateProxy: false });
+      server.setWorkspacePath(f.dir, manager.getConfig(), manager.getStore());
+      later.push(manager);
+    }
+    expect([isOpen(a.manager), isOpen(b.manager), ...later.map(isOpen)]).toEqual([true, true, false, false, false, false, false]);
+    expect(running.identities().map((i) => i.systemPrompt)).toContain('You work for B.');
+  });
+
   it('identities are listed, brought in and taken along with the folder that is open', async () => {
     const [a, b] = [await folder('a', 1), await folder('b', 2)];
     const port = await freePort();
