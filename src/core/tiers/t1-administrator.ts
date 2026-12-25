@@ -48,7 +48,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { LOOK_UNFINISHED, SECOND_LOOK_SECTION_ID, hasOpened, isText, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, workTouched } from './second-look.js';
+import { SECOND_LOOK_SECTION_ID, UNFINISHED_LOOK, beforeTheLook, hasOpened, isText, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -233,6 +233,8 @@ export class T1Administrator extends BaseTier implements Steerable {
   private testsOutOfDate = false;
   /** A second look was taken in this run, however it ended. */
   private lookBegun = false;
+  /** What is said of one that did not come to its end. */
+  private lookNote = UNFINISHED_LOOK;
   /** How many changes there have been to sections, so a review knows whether one came during it. */
   private changesHeard = 0;
   private escalations: EscalationPayload[] = [];
@@ -356,6 +358,7 @@ export class T1Administrator extends BaseTier implements Steerable {
     this.replaced.clear();
     this.testsOutOfDate = false;
     this.lookBegun = false;
+    this.lookNote = UNFINISHED_LOOK;
     this.setLabel('Administrator');
     const m = this.router.getModelForTier('T1');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
@@ -648,7 +651,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // Step 5: Compile final output
     const written = await this.compileFinalOutput(this.now(userPrompt), plan, allT2Results, plannedSections);
     // Not left to the model that writes the answer.
-    const output = this.lookBegun && !allT2Results.some((r) => r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) ? `${written}\n\n---\n\n${LOOK_UNFINISHED}` : written;
+    const output = this.lookBegun && !allT2Results.some((r) => r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) ? `${written}\n\n---\n\n${this.lookNote}` : written;
 
     this.setStatus('COMPLETED', output);
     this.sendStatusUpdate({ progressPct: 100, currentAction: 'Task complete', status: 'IN_PROGRESS', output });
@@ -677,8 +680,13 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     }, fix ? `-fix-${fix.pass}` : '');
     if (fix) section.sectionTitle = fixTitle(fix.pass, section.sectionTitle);
     // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
+    const kept = await beforeTheLook(this.router, this.toolRegistry);
+    const heard = this.changesHeard;
     const looks = await this.dispatchT2Managers([{ ...section, impliedRequirements: [] }]);
-    return this.cameToTheirEnd(looks) ? looks : [];
+    if (this.cameToTheirEnd(looks)) return looks;
+    // Others were at work meanwhile when the user asked for a change: what they did is not taken back.
+    if (this.changesHeard === heard) this.lookNote = await kept.undo();
+    return [];
   }
 
   /**

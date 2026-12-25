@@ -41,17 +41,17 @@ const looks = (r: Awaited<ReturnType<typeof start>>) => r.of('work', about(LOOK)
 
 describe('concernsTheWork', () => {
   const dir = '.cascade/acceptance/run1';
-  const work = { dir, files: ['src/claims.py', 'web/index.html', 'a.py'] };
+  const work = { dir, files: ['src/claims.js', 'claims.php', 'src/claims.py', 'web/index.html', 'a.py'] };
   const heredoc = (first: string, body: string, after = '') => `${first} <<'PY'\n${body}\nPY${after}`;
   it.each([
     `python3 ${dir}/check.py`, `PYTHONPATH=. timeout 60 python3 -B /work/${dir}/check.py --all`, `cd ${dir} && python3 check.py`, `bash ${dir}/run.sh`, `./${dir}/run.sh`,
     'python3.12 -m unittest -v test_claims', heredoc('python3 -', 'import claims\nclaims.approve(1)'), 'python3 -c "import claims; claims.approve(1)"', 'node check.mjs web/index.html',
     'npm test', 'npm run test:unit', 'python3 -m unittest', 'cd api && pytest -q', 'go test ./...', 'node --test', 'cargo test', 'python a.py', 'for seed in 0 1; do PYTHONHASHSEED=$seed python3 -m unittest || exit 1; done', 'if ! python3 a.py; then exit 1; fi', 'PYTHONDONTWRITEBYTECODE=1 python bin/test --no-colors core', 'python tests/runtests.py queries',
-    `set -eu\nchecks="/work/${dir}"\npython3 "$checks/check.py"`, `D=${dir}; python3 ${'${D}'}/check.py`, heredoc('python3 -', "open('x', 'w')", '\npython3 -m unittest'),
+    'python3 .cascade/acceptance/*/check.py', `set -eu\nchecks="/work/${dir}"\npython3 "$checks/check.py"`, `D=${dir}; python3 ${'${D}'}/check.py`, heredoc('python3 -', "open('x', 'w')", '\npython3 -m unittest'),
   ])('yes: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
     'node -e "process.exit(0)"', 'python3 -c "print(1)"', 'true', 'pip install pytest', 'echo reclaimsome', 'mkdir latest', 'python b.py',
-    `mkdir -p ${dir}`, `D=${dir}; mkdir -p $D`, 'for f in *.py; do cp $f /tmp; done', 'python setup.py install', heredoc(`cat > ${dir}/check.py`, 'import claims\nclaims.approve(1)'), heredoc(`mkdir -p ${dir} && cat > ${dir}/test_claims.py`, 'python3 -m unittest'), `chmod +x ${dir}/run.sh`,
+    `mkdir -p ${dir}`, `D=${dir}; mkdir -p $D`, 'for f in *.py; do cp $f /tmp; done', 'node --check src/claims.js', 'node -c claims.js', 'python3 -m py_compile src/claims.py', 'python3 -m compileall claims.py', `bash -n ${dir}/run.sh`, 'php -l claims.php', `python3 -B --version ${dir}/check.py`, 'python setup.py install', heredoc(`cat > ${dir}/check.py`, 'import claims\nclaims.approve(1)'), heredoc(`mkdir -p ${dir} && cat > ${dir}/test_claims.py`, 'python3 -m unittest'), `chmod +x ${dir}/run.sh`,
     'cp src/claims.py /tmp', "sed -i 's/a/b/' src/claims.py", 'git add src/claims.py', 'rm -f a.py', `python3 -c "open('${dir}/check.py', 'w').write('x')"`,
   ])('no: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it('takes the code of a script as it is', () => {
@@ -309,6 +309,44 @@ describe('the second look', () => {
       expect(seen, depth).toContain('claims.py');
       expect(seen, depth).not.toContain('.cascade/acceptance');
     }
+  });
+
+  it('that does not come to its end leaves every file as it was', async () => {
+    for (const depth of ['T1', 'T2'] as const) {
+      const half = steps(
+        write('claims.py', code('def approve(who): half_done(')), // changed, and
+        { toolCalls: [{ id: 'by', name: 'shell', input: { command: `node -e "require('fs').writeFileSync('rates.csv', 'broken')"` } }] },
+        write('extra.py', 'left behind = 1'),
+        REPORT, // never tried
+      );
+      const api = steps(write('claims.py', code('def approve(): pass')), write('rates.csv', 'travel,0.30'), 'Built.');
+      let begun = false;
+      const r = await start(depth, {
+        plan: () => plan([section('api', 'Backend', [piece('api-work')])]), split: () => JSON.stringify([piece('all')]),
+        work: (a) => { if (a.all.includes(LOOK)) return half(a); const first = !begun; begun = true; return first ? write('claims.py', code('def approve(): pass')) : api(a); },
+      }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toBe(code('def approve(): pass'));
+      expect(fs.readFileSync(path.join(r.dir, 'rates.csv'), 'utf8'), depth).toBe('travel,0.30');
+      expect(fs.existsSync(path.join(r.dir, 'extra.py')), depth).toBe(false);
+      expect(output, depth).toMatch(/could not be finished[^]*put back/);
+    }
+  });
+
+  it('that comes to its end keeps what it changed', async () => {
+    const r = await start('T2', { ...script(), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+    const { output } = await r.run;
+    expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8')).toContain('refuse_own');
+    expect(output).not.toContain('put back');
+  });
+
+  it('has its report held against what its tools did, and not against the whole assignment', async () => {
+    const r = await start('T2', { ...script(), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+    await r.run;
+    const check = r.of('check').find((a) => a.text.includes('Nobody can approve'))!.text;
+    expect(check).toMatch(/borne out by the tool calls/);
+    expect(check).not.toContain('Before you open their work, write down every rule');
+    expect(check).toContain('claims.py'); // the record of its tools is there
   });
 
   it('is not claimed when its own check turned its report down', async () => {

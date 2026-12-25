@@ -564,6 +564,8 @@ export interface T3SubtaskSpec {
   acceptance?: string[];
   /** False for a subtask that makes no file (it runs or checks something): no file is required of it, whatever paths its text names. */
   producesFiles?: boolean;
+  /** What its answer is checked against, where the description is not that: it says how to do the work. */
+  checkAs?: string;
   /** The ONLY background the worker needs — workers see nothing else, so the
    * planner must make it self-sufficient (keeps worker context minimal). */
   contextBrief?: string;
@@ -599,6 +601,8 @@ export interface T2ToT3Assignment {
   files?: string[];
   acceptance?: string[];
   producesFiles?: boolean;
+  /** See T3SubtaskSpec. */
+  checkAs?: string;
   contextBrief?: string;
   /**
    * The user's request this run is doing, whole. Shown to the manager or

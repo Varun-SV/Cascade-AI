@@ -50,8 +50,8 @@ export async function filesForReview(host: GuardedWriteHost, { theirs, maybe }: 
   // Names are told of files that don't fit: some room is kept for them.
   const forNames = Math.min(NAMES_ROOM, Math.floor(most / 3));
   let any = named.length > 0;
-  for (const { name, bytes, text: content } of elsewhere ? [] : await look(theirs, Math.min(ONE, most))) {
-    if (content !== undefined && text.add(`<file name="${name}">\n${content.trimEnd()}\n</file>`, forNames)) any = true;
+  for (const { name, bytes, data } of elsewhere ? [] : await look(theirs, Math.min(ONE, most))) {
+    if (data && text.add(`<file name="${name}">\n${data.toString('utf8').trimEnd()}\n</file>`, forNames)) any = true;
     else named.push(`${name} (${size(bytes)})`);
   }
   const others = elsewhere ? [...maybe] : (await look(maybe, -1)).map((f) => f.name);

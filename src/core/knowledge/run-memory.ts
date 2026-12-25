@@ -548,6 +548,7 @@ export class RunMemory {
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   private elsewhere = new Map<string, { chars: number; whole: boolean }>();
   private longestScript = 0;
+  private readonly byLook = new Map<string, boolean>();
   /** When commands ran that can write files. */
   private readonly commandSpans: Array<{ from: number; to: number }> = [];
   /**
@@ -882,6 +883,18 @@ export class RunMemory {
     if (!a) { a = { writers: new Set() }; this.authors.set(abs, a); }
     if (created && !a.writers.size) a.createdBy = worker;
     a.writers.add(worker);
+  }
+
+  /** A file that a second look changed, or made: what is put back when it does not come to its end. */
+  noteByLook(abs: string, made: boolean): void {
+    if (!this.byLook.has(abs)) this.byLook.set(abs, made);
+  }
+
+  /** Those files, by absolute path, since this was last asked. */
+  takeByLook(): Map<string, boolean> {
+    const all = new Map(this.byLook);
+    this.byLook.clear();
+    return all;
   }
 
   /** The workers other than `worker` that wrote this file in this run. */

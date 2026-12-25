@@ -15,7 +15,7 @@ function inProject(target: string): string | null {
   return place && file.join('') && !file.includes('..') ? file.join('/') : null;
 }
 
-export function plainFileLinks(answer: string): string {
+function inText(answer: string): string {
   let out = '';
   let at = 0;
   for (let i = answer.indexOf(START); i >= 0; i = answer.indexOf(START, at)) {
@@ -27,4 +27,39 @@ export function plainFileLinks(answer: string): string {
     at = file === null ? from : from + end + 1;
   }
   return out + answer.slice(at);
+}
+
+/** A line, but for the code in it: between two equally long rows of backticks. */
+function inLine(line: string): string {
+  if (!line.includes(START)) return line;
+  let out = '';
+  let from = 0;
+  const rows = [...line.matchAll(/`+/g)];
+  // For each row the next one of its length, found from the end in one go.
+  const next = new Map<number, number>();
+  const partner = rows.map(() => -1);
+  for (let i = rows.length - 1; i >= 0; i--) { partner[i] = next.get(rows[i]![0].length) ?? -1; next.set(rows[i]![0].length, i); }
+  for (let i = 0; i < rows.length; i++) {
+    const to = partner[i]!;
+    if (to < 0) continue;
+    const begin = rows[i]!.index;
+    const end = rows[to]!.index + rows[to]![0].length;
+    // A code's name that is itself the text of a link is no reason to leave the link.
+    out += inText(line.slice(from, begin)) + line.slice(begin, end);
+    from = end;
+    i = to;
+  }
+  return out + inText(line.slice(from));
+}
+
+/** The answer with such links led to the file. What stands in code, a block or in a line, is meant as it is. */
+export function plainFileLinks(answer: string): string {
+  if (!answer.includes(START)) return answer;
+  let fence = '';
+  return answer.split('\n').map((line) => {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) { if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = ''; return line; }
+    if (mark) { fence = mark; return line; }
+    return inLine(line);
+  }).join('\n');
 }

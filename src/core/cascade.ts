@@ -62,7 +62,7 @@ import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } f
 import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
 import { plainFileLinks } from './file-links.js';
 import { acceptanceDirFor, hideFromGit } from './tiers/acceptance-checks.js';
-import { LOOK_UNFINISHED, lookedThrough, mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
+import { beforeTheLook, lookedThrough, mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
@@ -2813,12 +2813,14 @@ ${prompt}`
       look.setPermissionEscalator(escalator);
       if (toolCreator) look.setToolCreator(toolCreator);
       bindTierEvents(look);
+      const before = await beforeTheLook(this.router, this.toolRegistry);
       const result = await look.execute({
         ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router, this.toolRegistry) }),
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       const said = typeof result.output === 'string' ? result.output.trim() : '';
-      return `${answer}\n\n---\n\n${said && lookedThrough(result, { dir: acceptanceDirFor(taskId), files: Object.values(workTouched(this.router, this.toolRegistry)).flat() }) ? said : LOOK_UNFINISHED}`;
+      const through = lookedThrough(result, { dir: acceptanceDirFor(taskId), files: Object.values(workTouched(this.router, this.toolRegistry)).flat() });
+      return `${answer}\n\n---\n\n${said && through ? said : await before.undo()}`;
     };
 
     try {

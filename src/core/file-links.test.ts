@@ -9,6 +9,16 @@ describe('plainFileLinks', () => {
     const text = 'See [docs](https://example.com/sandbox:/mnt/data/x), `sandbox:/mnt/data/x` and [up](sandbox:/mnt/data/../../etc/passwd).';
     expect(plainFileLinks(text)).toBe(text);
   });
+  it('leaves code as it is, in a line or a block', () => {
+    const block = '```js\nconst expected = "[report](sandbox:/mnt/data/report.pdf)";\n```';
+    expect(plainFileLinks(`${block}\n[a](sandbox:/mnt/data/a.md)`)).toBe(`${block}\n[a](a.md)`);
+    const open = 'See\n  ~~~\n[a](sandbox:/mnt/data/a.md)\n```\n[a](sandbox:/mnt/data/a.md)';
+    expect(plainFileLinks(open)).toBe(open);
+    expect(plainFileLinks('`[a](sandbox:/mnt/data/a.md)` and ``x ` [a](sandbox:/mnt/data/a.md)`` and [a](sandbox:/mnt/data/a.md)')).toBe('`[a](sandbox:/mnt/data/a.md)` and ``x ` [a](sandbox:/mnt/data/a.md)`` and [a](a.md)');
+    expect(plainFileLinks('a lone ` and [`a.md`](sandbox:/mnt/data/a.md)')).toBe('a lone ` and [`a.md`](a.md)');
+    const ticks = '`'.repeat(200_000) + ' ' + '` '.repeat(200_000);
+    expect(plainFileLinks(ticks)).toBe(ticks);
+  });
   it('finds a link after a broken one, and is not slowed down by thousands of those', () => {
     expect(plainFileLinks('](sandbox:/mnt/data/ [a](sandbox:/mnt/data/a.md)')).toBe('](sandbox:/mnt/data/ [a](a.md)');
     expect(plainFileLinks('[a](sandbox:/home/user/a.md) [b](sandbox:/mnt/data/) [c](sandbox:/etc/passwd)')).toBe('[a](a.md) [b](sandbox:/mnt/data/) [c](sandbox:/etc/passwd)');

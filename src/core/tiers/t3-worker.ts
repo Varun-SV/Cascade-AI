@@ -2155,12 +2155,13 @@ export class T3Worker extends BaseTier implements Steerable {
       }
       this.noteTried(tc, wentWell, changed.some(isProgram));
       if (wentWell && ((this.isFileOperation(tc.name) && tc.name !== 'file_delete') || changed.length)) this.wroteFiles = true;
-      if (wentWell && this.assignment?.subtaskId.startsWith(SECOND_LOOK_SECTION_ID)) this.opened.push(String(tc.input['path'] ?? tc.input['command'] ?? tc.input['code'] ?? '').slice(0, 4_000));
+      if (this.isSecondLook()) for (const file of changed) board?.noteByLook?.(path.join(this.artifactRoot(), file), false);
+      if (wentWell && this.isSecondLook()) this.opened.push(String(tc.input['path'] ?? tc.input['command'] ?? tc.input['code'] ?? '').slice(0, 4_000));
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
         const now = fileStamp(p);
-        if (now && now !== before.get(p)) board?.noteAuthor(this.id, p, !before.get(p));
+        if (now && now !== before.get(p)) { board?.noteAuthor(this.id, p, !before.get(p)); if (this.isSecondLook()) board?.noteByLook?.(p, !before.get(p)); }
       }
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
       // Judged now, not before the call: a read during it can make this subtask
@@ -2951,7 +2952,7 @@ ${current}`,
     const shownOutput = RedactionLayer.redactSecrets(output);
     const prompt = `Self-test this output against the assignment requirements.
 
-Assignment: ${assignment.description}
+Assignment: ${assignment.checkAs ?? assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
 ${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
@@ -3233,6 +3234,8 @@ Begin execution now.`;
       if (ok && !readsOnly) this.tried = [...this.tried, changedProgram ? afterItsChange(command) : command].filter(Boolean).slice(-20);
     } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
   }
+
+  private isSecondLook(): boolean { return this.assignment?.subtaskId.startsWith(SECOND_LOOK_SECTION_ID) ?? false; }
 
   /** The file a call writes whole (a rewrite, not an edit), absolute; undefined for any other call. */
   private rewriteTarget(tc: ToolCall): string | undefined {

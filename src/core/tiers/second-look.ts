@@ -20,6 +20,7 @@ import path from 'node:path';
 import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeRouter } from '../router/index.js';
+import { KeptFiles, type PutBack } from '../../tools/utils/keep-files.js';
 import { plannedCallUsd } from '../router/run-budget.js';
 
 export const SECOND_LOOK_SECTION_ID = 'second-look';
@@ -131,12 +132,17 @@ function names(text: string, files: readonly string[]): boolean {
   });
 }
 
+/** Ways to start those programs that run nothing: to check how a file is spelt, or say which version they are. */
+const RUNS_NOTHING = /^(?:node (?:--check|-c)|(?:python[\d.]*|py)(?: -\w+)* -m (?:py_compile|compileall)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)/;
+
 /**
  * Whether a command runs the work, its tests, or the worker's own script on it. To make the folder
  * for that script, write it or copy a file is none of these, though the same names stand in it.
  */
 export function concernsTheWork(command: string, { dir, files }: TheWork): boolean {
   let inDir = false;
+  // The run's folder, also when it is written with a star.
+  const isOurs = (text: string) => text.includes(dir) || text.includes(`${dir.slice(0, dir.lastIndexOf('/'))}/*`);
   // A folder that is kept in a variable first.
   const kept = new Map<string, string>();
   const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
@@ -145,13 +151,14 @@ export function concernsTheWork(command: string, { dir, files }: TheWork): boole
       const own = /^\s*(?:export )?(\w+)=["']?([^\s"']*)["']?\s*$/.exec(part);
       if (own) { kept.set(own[1]!, own[2]!); continue; }
       const run = spelt(part.trim().replace(/\s+/g, ' ')).replace(BEFORE_IT, '');
-      if (run.startsWith('cd ')) { inDir = run.includes(dir); continue; }
+      if (run.startsWith('cd ')) { inDir = isOurs(run); continue; }
+      if (RUNS_NOTHING.test(run)) continue;
       if (RUNS_TESTS.test(run)) return true;
       const [first = '', ...rest] = run.split(' ');
-      if (first.includes('/') && (first.includes(dir) || names(first, files))) return true;
+      if (first.includes('/') && (isOurs(first) || names(first, files))) return true;
       if (!RUNS_CODE.test(run)) continue;
       // As a script to run, not in the code of one, where it may be what is written.
-      if (rest.some((word) => !/[()]/.test(word) && (word.includes(dir) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
+      if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
       if (names(rest.join(' '), files) || names(given, files)) return true;
     }
   }
@@ -187,8 +194,23 @@ export function hasOpened(looks: ReadonlyArray<Pick<T3ResultPayload, 'opened'>>,
 export const settledLine = (files: readonly string[], sections: readonly string[]): string => `
 The rest of the work has been tried by running it, by somebody who made none of it: ${[...files.slice(0, MOST_FILES), ...sections.map((s) => `the section "${s}"`)].join(', ')}. It is settled and not shown here. Judge only what is shown here, and take nothing of the rest for missing.`;
 
-/** Said under the answer otherwise. */
-export const LOOK_UNFINISHED = '_A second look at the finished work was begun and could not be finished. Take the work as not checked a second time._';
+/** Said under the answer otherwise, with what became of the files it had changed. */
+const lookUnfinished = ({ back, left }: PutBack): string => `_A second look at the finished work was begun and could not be finished. ${back.length ? 'What it had changed was put back. ' : ''}${left.length ? `It may have left changes in ${left.slice(0, MOST_FILES).join(', ')}. ` : ''}Take the work as not checked a second time._`;
+
+export const UNFINISHED_LOOK = lookUnfinished({ back: [], left: [] });
+
+/**
+ * The files of the run before a second look, and what is said when it does not come to its end:
+ * every file it had changed is put back first. Half of its changes can be worse than none. One had
+ * begun to be stricter with old data, left half of the customers out, and the answer above it still
+ * told of all of them.
+ */
+export async function beforeTheLook(router: CascadeRouter, tools: ToolRegistry): Promise<{ undo(): Promise<string> }> {
+  const { sure, maybe } = workTouched(router, tools);
+  const kept = await KeptFiles.of(tools, [...sure, ...maybe]);
+  router.peekRunMemory?.()?.takeByLook?.();
+  return { undo: async () => lookUnfinished(await kept.putBack(router.peekRunMemory?.()?.takeByLook?.() ?? new Map())) };
+}
 
 export interface Look {
   request: string;
@@ -237,6 +259,13 @@ Leave nothing behind outside ${dir}/ that is not part of the work.`;
 /** The answer it gives: what the person reads about it. */
 const EXPECTED = 'For the person who asked, in their language and in plain words. First one short line in bold: that the finished work was gone over a second time. Then at most six short lines: what you put right and what it does now, and anything only they can decide. No list of what was fine already, and nothing about rules.md or your script. If there was nothing to put right, one line that says what you tried.';
 
+/** What the report is checked against: held against how to do the work, six lines on what came of it fell short. */
+const CHECK_AS = `Somebody has gone over finished work a second time, and this is the report on it for the person who had asked for that work. Check the report alone:
+- completeness: it says that the work was gone over again, and then what was put right, or what was tried when there was nothing to put right.
+- correctness: what it says was changed, tried or found is borne out by the tool calls.
+- compliance: it is a short text in the language of that person. Only a report of more than a page, or in another language, fails this. How it is worded, a count of tests in it or a hint on how to use something is no fault.
+How good the work itself is, or what else could have been looked at, is not judged here.`;
+
 /** The one subtask of the second look. */
 export function secondLookSubtask(look: Look): T3SubtaskSpec {
   return {
@@ -245,6 +274,7 @@ export function secondLookSubtask(look: Look): T3SubtaskSpec {
     description: secondLookPrompt(look),
     expectedOutput: EXPECTED,
     constraints: [],
+    checkAs: CHECK_AS,
     // The files its description names are there already, whoever made them.
     producesFiles: false,
     peerT3Ids: [],
