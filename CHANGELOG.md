@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Faster
+- **Everyday answers start sooner and cost less.** With an OpenAI key, the first words of a short email came after 0.6 s instead of 2.6, and those of "what should I cook tonight" after 1.5 s instead of 2.8. The email cost about a twentieth of what it did. Three waits are gone:
+  - **Asking the provider whether it is there.** Every message on the web did, twice for an OpenAI-compatible service, and on Azure with a paid call to the model. A provider that has just answered isn't asked again for a while. One that refuses a key, or can't be reached, is.
+  - **Asking the strongest model how much work a request is.** The small one Cascade picks answers that as well (41 of 42 varied requests, against 42) in a third of the time. The strong one is still asked when the answer can't be read, when you chose the small model yourself, and when it runs on your own network.
+  - **Asking at all for one short piece of writing,** such as an email, a poem or a regex. As with a short question, it goes straight to one agent.
+
 ### Security
 - **A hosted server keeps no record of a run but the chat.** Its log named the subtasks a run worked on, which says what was asked, and a record of every step, with what it produced, was kept on its disk for each user: encrypted, but with the key beside it, and still there after the chat was deleted. The titles of past work also reached the planner of later, unrelated chats, and the run's copy of each picture attached to a message was never removed. The server's log now holds only the engine's own diagnostics, and its runs leave no audit log, work record, resume file or copy of a picture. The CLI and the desktop app keep theirs, on your computer. For hosts: `createCascade(config, folder, { keepRecord: false })`.
 - **Records left from before can be removed.** On a server you host, `OLD_RUN_RECORDS=count` says at the next start how many there are, and `OLD_RUN_RECORDS=delete` removes them for good. Chats, files, memories and settings are not touched.

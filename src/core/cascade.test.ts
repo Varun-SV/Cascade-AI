@@ -332,7 +332,7 @@ describe('Cascade routing complexity', () => {
       finishReason: 'stop',
     });
 
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     const history: ConversationMessage[] = [
       { role: 'assistant', content: 'I can do a deep multi-agent research pass and generate a verified PDF report.' },
@@ -356,7 +356,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     const complexity = await (cascade as any).determineComplexity('refactor the parser and add tests', '/dummy');
 
@@ -371,7 +371,7 @@ describe('Cascade routing complexity', () => {
   it('records the heuristic short-circuit for casual greetings without a classifier call', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     const complexity = await (cascade as any).determineComplexity('hello!', '/dummy');
 
@@ -383,7 +383,7 @@ describe('Cascade routing complexity', () => {
   it('routes self-identity questions to Simple via heuristic, no classifier call', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     for (const q of ['who are you', 'who are you?', 'what can you do', 'who made you']) {
       const complexity = await (cascade as any).determineComplexity(q, '/dummy');
@@ -395,7 +395,7 @@ describe('Cascade routing complexity', () => {
   it('uses a caller complexity hint and skips the classifier LLM call', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     const complexity = await (cascade as any).determineComplexity(
       'refactor the parser and add tests', '/dummy', [], 'Moderate',
@@ -409,7 +409,7 @@ describe('Cascade routing complexity', () => {
   it('floors a too-low hint to Complex when the prompt clearly needs the full hierarchy', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     // Multiple system-level deliverables — the same floor the classifier path uses.
     const complexity = await (cascade as any).determineComplexity(
@@ -425,7 +425,7 @@ describe('Cascade routing complexity', () => {
   it('keeps a "Simple" hint on a single-deliverable build: one agent\'s work stays with one worker', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     const complexity = await (cascade as any).determineComplexity(
       'Build a todo list application for me', '/dummy', [], 'Simple',
@@ -443,7 +443,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     // An artifact verb ("implement") avoids the read-only/conversational
     // short-circuits, so the classifier (and its parser) actually runs.
@@ -460,7 +460,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
     const prompt = 'Research and compare the ten leading vector databases across licensing, hosting options, query latency, filtering support, ecosystem maturity and pricing, using vendor docs, independent benchmarks and community reports as sources, then write a report with a recommendation for a small team building a search feature.';
     expect(await (cascade as any).determineComplexity(prompt, '/dummy')).toBe('Complex');
   });
@@ -472,7 +472,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     // A single-target refactor with no scale-noun / multi-step signals: the
     // classifier reply is unparseable, so it defaults by length to Moderate —
@@ -491,7 +491,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     // Two distinct system-level components: a small classifier's garbled reply must not
     // strand genuinely complex build work at T2 — it reaches the full hierarchy.
@@ -509,7 +509,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     const complexity = await (cascade as any).determineComplexity(
       'build a full authentication system with a backend api, a database schema, and end-to-end tests',
@@ -527,7 +527,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     // "create ... app" used to floor to Complex, then to Moderate. One agent can build it,
     // and the side-by-side runs showed the extra manager only cost time and money.
@@ -548,7 +548,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
     expect(await (cascade as any).determineComplexity(prompt, '/dummy')).toBe('Simple');
   });
 
@@ -564,7 +564,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     // "test suite", "project", "codebase", "multiple files" and "end-to-end" no longer count
     // as system scale: they floored these to Complex, where the bare model solved each alone.
@@ -580,7 +580,7 @@ describe('Cascade routing complexity', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (cascade as any).router = { generate };
+    (cascade as any).router = { generate, quickTier: () => 'T1' };
 
     const complexity = await (cascade as any).determineComplexity(
       'create a small todo app for my browser homepage with a clean look', '/dummy');
@@ -833,7 +833,7 @@ describe('Small-talk gate (auto fast answer) + terse option replies', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
       finishReason: 'stop',
     });
-    (c as any).router = { generate };
+    (c as any).router = { generate, quickTier: () => 'T1' };
     const history: ConversationMessage[] = [
       { role: 'assistant', content: 'Which would you like? 1) a table 2) prose 3) a recommendation chart' },
     ];
@@ -847,7 +847,7 @@ describe('Small-talk gate (auto fast answer) + terse option replies', () => {
   it('still honours an on-device hint for a normal prompt', async () => {
     const c = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn();
-    (c as any).router = { generate };
+    (c as any).router = { generate, quickTier: () => 'T1' };
     const complexity = await (c as any).determineComplexity(
       'refactor the auth flow to use sessions', '/dummy', [], 'Moderate',
     );

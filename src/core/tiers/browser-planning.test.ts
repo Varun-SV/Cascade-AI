@@ -76,7 +76,7 @@ describe('the browser reaches every tier that shapes the run', () => {
         usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
         finishReason: 'stop',
       });
-      (cascade as unknown as { router: unknown }).router = { generate };
+      (cascade as unknown as { router: unknown }).router = { generate, quickTier: () => 'T1' };
       const registry = (cascade as unknown as { toolRegistry: { hasTool: (n: string) => boolean } }).toolRegistry;
       vi.spyOn(registry, 'hasTool').mockImplementation((n) => hasBrowser && n === 'browser_control');
       await (cascade as unknown as { determineComplexity: (p: string, w: string) => Promise<string> })
@@ -99,7 +99,7 @@ describe('the browser reaches every tier that shapes the run', () => {
         usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 },
         finishReason: 'stop',
       });
-      (cascade as unknown as { router: unknown }).router = { generate };
+      (cascade as unknown as { router: unknown }).router = { generate, quickTier: () => 'T1' };
       const registry = (cascade as unknown as { toolRegistry: { hasTool: (n: string) => boolean } }).toolRegistry;
       vi.spyOn(registry, 'hasTool').mockImplementation((n) => hasBrowser && n === 'browser_control');
       const verdict = await (cascade as unknown as {
