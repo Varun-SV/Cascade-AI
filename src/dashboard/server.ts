@@ -255,8 +255,8 @@ export class DashboardServer {
   private whyBySession = new Map<string, WhyReport>();
   /** How the last run of each session ended, and what became of what was said to it: for a window that was cut off then (showRun). */
   private readonly ends = new Map<string, { ended: 'well' | 'stopped' | 'failed'; steered?: readonly SteerUpdate[] }>();
-  /** What waited for a run and has been sent, by its name (admit). */
-  private readonly claimed = new Set<string>();
+  /** What is off every window's list, by its name, and its session: taken back, or sent (admit). */
+  private readonly gone = new Map<string, string>();
   /** Cron scheduler for the Schedules UI — runs tasks while this server is up. */
   private scheduler: TaskScheduler;
   private port: number;
@@ -1039,7 +1039,14 @@ export class DashboardServer {
     if (early) this.saidEarly.set(sessionId, early.filter((s) => s.id !== id));
     // One that waits from an earlier run is not known to this one: only a run that has started on it says no.
     const run = this.activeSessions.get(sessionId);
-    if (early || !run?.steered().some((s) => s.id === id) || run.unsteer(id)) this.socket.broadcast('session:unsteered', { sessionId, id });
+    if (early || !run?.steered().some((s) => s.id === id) || run.unsteer(id)) this.offTheLists(sessionId, id);
+  }
+
+  /** Every window lets go of it: those here now, and one that is cut off when it comes back (showRun). */
+  private offTheLists(sessionId: string, id: string): void {
+    this.gone.set(id, sessionId);
+    if (this.gone.size > 500) this.gone.delete(this.gone.keys().next().value!);
+    this.socket.broadcast('session:unsteered', { sessionId, id });
   }
 
   /**
@@ -1050,10 +1057,8 @@ export class DashboardServer {
    */
   private admit(sessionId: string, waited: string | undefined, socketId: string): boolean {
     if (!waited) return true;
-    if (this.claimed.has(waited)) { this.showRun(sessionId, socketId); return false; }
-    this.claimed.add(waited);
-    if (this.claimed.size > 500) this.claimed.delete(this.claimed.values().next().value!);
-    this.socket.broadcast('session:unsteered', { sessionId, id: waited });
+    if (this.gone.has(waited)) { this.showRun(sessionId, socketId); return false; }
+    this.offTheLists(sessionId, waited);
     return true;
   }
 
@@ -1062,6 +1067,7 @@ export class DashboardServer {
    * to it. Otherwise that none is, and how the last one ended, as the window may have missed that.
    */
   private showRun(sessionId: string, socketId: string): void {
+    for (const [id, of] of this.gone) if (of === sessionId) this.socket.emitToSocket(socketId, 'session:unsteered', { sessionId, id });
     const progress = this.progress.get(sessionId);
     if (progress) this.socket.emitToSocket(socketId, 'run:progress', { sessionId, ...progress.soFar(), steered: this.activeSessions.get(sessionId)?.steered() ?? [] });
     // Not while one is getting ready: it is told of that as it goes.

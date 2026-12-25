@@ -557,6 +557,21 @@ it('redoes a section before one that builds on it begins, also where one model d
   expect(most).toBe(1);
 });
 
+it('replaces the section an interrupted run would be resumed from, when it redoes it', async () => {
+  const stop = new AbortController();
+  const reviewing = gate<string>();
+  const r = await start('T1', { plan: () => plan([section('api', 'Backend')]), review: () => reviewing.passed, work: (a) => (a.text.includes(RUST) ? 'now in Rust' : 'written in Go'), summary: (a) => (a.text.includes('now in Rust') ? 'A backend in Rust' : 'A backend in Go') }, { signal: stop.signal });
+  await r.when('review');
+  const finished = () => (r.cascade as unknown as { currentRunCompleted: Array<{ id: string; output: string }> }).currentRunCompleted.map((n) => [n.id, n.output]);
+  expect(finished()).toEqual([['api', 'A backend in Go']]);
+  r.cascade.steer(RUST);
+  await vi.waitFor(() => expect(r.states().at(-1)).toBe('done'));
+  expect(finished()).toEqual([['api', 'A backend in Rust']]);
+  stop.abort();
+  reviewing.open('APPROVED');
+  await r.run;
+});
+
 describe('a change that comes while a piece is being put right', () => {
   it('is read by its worker as it goes again, and does not set it going twice', async () => {
     const deciding = gate<string>();

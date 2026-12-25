@@ -72,7 +72,8 @@ describe('something said to a run on the desktop', () => {
     const { server, told } = desktop();
     server.activeControllers.set('a', new AbortController()); // the first one's run is getting ready
     expect([server.admit('a', 'm1', 'w1'), server.admit('a', 'm1', 'w2'), server.admit('a', 'm2', 'w1'), server.admit('a', undefined, 'w1'), server.admit('a', undefined, 'w2')]).toEqual([true, false, true, true, true]);
-    expect(told).toEqual([['session:unsteered', { sessionId: 'a', id: 'm1' }], ['session:unsteered', { sessionId: 'a', id: 'm2' }]]);
+    const off = (id: string) => ['session:unsteered', { sessionId: 'a', id }];
+    expect(told).toEqual([off('m1'), [`w2 ${off('m1')[0]}`, off('m1')[1]], off('m2')]); // the second window again, as it cannot have heard
   });
 
   it('tells a window that sends it again how things stand: with the run it became, or after it', () => {
@@ -85,7 +86,19 @@ describe('something said to a run on the desktop', () => {
     server.activeSessions.clear(); server.progress.clear();
     server.noteEnd('a', 'well');
     expect(server.admit('a', 'm1', 'w3')).toBe(false); // long after: it shows a run of its own, which there is not
-    expect(told).toEqual([['w2 run:progress', expect.objectContaining({ sessionId: 'a', steered: [] })], ['w3 run:over', { sessionId: 'a', ended: 'well' }]]);
+    expect(told.filter(([e]) => !e.includes('unsteered'))).toEqual([['w2 run:progress', expect.objectContaining({ sessionId: 'a', steered: [] })], ['w3 run:over', { sessionId: 'a', ended: 'well' }]]);
+  });
+
+  it('is off the list of a window that comes back, when it was taken back or sent while that was away', () => {
+    const { server, told, run } = desktop();
+    server.activeSessions.set('a', { ...run(), steered: () => [] });
+    server.unsteer({ sessionId: 'a', id: 'removed' });
+    server.admit('b', 'elsewhere', 'w1');
+    told.length = 0;
+    server.showRun('a', 'w2');
+    expect(told).toEqual([['w2 session:unsteered', { sessionId: 'a', id: 'removed' }]]);
+    // Nor can that window send it, if it does so all the same.
+    expect(server.admit('a', 'removed', 'w2')).toBe(false);
   });
 
   it('waits for a run that is still getting ready, and can be taken back or put off meanwhile', () => {

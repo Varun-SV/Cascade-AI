@@ -2763,7 +2763,9 @@ ${prompt}`
       tier.on('tier:status', (e) => this.emit('tier:status', e));
       tier.on('tier:thinking', (e) => this.emit('tier:thinking', e));
       // Accumulate finished sections so an interruption can checkpoint them.
-      tier.on('section:complete', (e: CompletedNode) => {
+      tier.on('section:complete', ({ revised, ...e }: CompletedNode & { revised?: boolean }) => {
+        // Redone for a change the user asked for: what it came to before is not to be resumed from.
+        if (revised) this.currentRunCompleted = this.currentRunCompleted.filter((n) => n.id !== e.id);
         if (e.status !== 'COMPLETED' && e.status !== 'PARTIAL') return;
         this.currentRunCompleted.push(e);
         this.emit('section:complete', e);

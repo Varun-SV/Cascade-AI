@@ -672,6 +672,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     if (before && before !== result) {
       this.replaced.set(before, result);
       if (!isAcceptanceRun(part)) this.testsOutOfDate = true;
+      this.emit('section:complete', { id: part.section.sectionId, title: result.sectionTitle, status: result.status, output: result.sectionSummary, revised: true });
     }
     for (const c of result.changes ?? []) if (c.in) this.router.getSteering?.()?.workedIn(c.id, part.id);
   }
