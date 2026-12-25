@@ -70,6 +70,9 @@ import { dropNullOptionals } from '../../providers/strict-schema.js';
 import { noteRunCommand } from '../checkpoints-authorship.js';
 import { MAX_VIEWS_PER_STEP, mentionsAttachedImage, withViews } from '../attached-images.js';
 
+/** How a check says that a file is not there at all. */
+const NOT_CREATED = 'Required artifact was not created';
+
 /**
  * Thrown by executeTool() when the underlying tool error indicates a condition
  * this worker must not keep paying to rediscover — a systemic provider failure
@@ -626,6 +629,10 @@ export class T3Worker extends BaseTier implements Steerable {
   private store?: MemoryStore;
   private audit?: AuditLogger;
   private tools: ToolDefinition[] = [];
+  /** Tools that turned out not to work at all in this run, such as a web search nothing answers. */
+  private outOfReach = new Set<string>();
+  /** Files only read out of the request's words, which were asked about and are not to be made. */
+  private onlyMentioned = new Set<string>();
   /** Shell commands this worker ran and whether each exited successfully (T3Result.commandRuns). */
   private commandRuns: Array<{ command: string; ok: boolean }> = [];
   /** 0 = top-level worker (may request reinforcements); 1 = a spawned reinforcement (may not). */
@@ -723,6 +730,7 @@ export class T3Worker extends BaseTier implements Steerable {
     this.readForModel = new Set();
     this.readsUnseen = false;
     this.handedWork = [];
+    this.onlyMentioned.clear();
     this.changesRead = 0;
     if (this.earlyChanges.length) (assignment.changes ??= []).push(...this.earlyChanges.splice(0));
     this.setLabel(assignment.subtaskTitle);
@@ -1061,7 +1069,7 @@ export class T3Worker extends BaseTier implements Steerable {
       // is not met. So what looking at the workspace finds then is for the check below to weigh
       // against the change, and not a failure by itself.
       const changed = this.changesHere().length > 0;
-      const found: string[] = [];
+      const found: string[] = await this.leftOut(assignment);
       if (!artifactCheck.ok && changed) found.push(...artifactCheck.issues);
       else if (!artifactCheck.ok) {
         issues.push(...artifactCheck.issues);
@@ -1167,7 +1175,7 @@ export class T3Worker extends BaseTier implements Steerable {
         if (!revising && !testResult.ungraded) {
           correctionAttempts++;
           output = await this.correctOutput(output, testResult.failed, testResult.notes);
-          const stillFound = !changed ? [] : [
+          const stillFound = !changed ? await this.leftOut(assignment) : [
             ...(mustProduceArtifact ? (await this.verifyArtifacts(assignment)).issues : []),
             ...failures(await this.checkAcceptance(assignment)),
           ];
@@ -1697,6 +1705,17 @@ export class T3Worker extends BaseTier implements Steerable {
           }
 
           stalledArtifactIterations += 1;
+          // Nobody planned these: they were read out of the request's words, which also name files
+          // that are there to explain something. Demanded all the same, a worker that had fixed a
+          // bug went on to make the files of its steps to reproduce, builds and all. So it is asked,
+          // once, and what it says then stands; its check still judges whether the work is complete.
+          // Only of files that are not there at all: one it did make has to be sound.
+          const missing = artifactCheck.issues.filter((issue) => issue.startsWith(NOT_CREATED));
+          const guessed = !this.declaredFiles(this.assignment!).length && missing.length === artifactCheck.issues.length;
+          if (guessed && stalledArtifactIterations >= 2) {
+            for (const file of this.extractArtifactPaths(this.assignment!)) if (missing.some((issue) => issue.endsWith(`: ${file}`))) this.onlyMentioned.add(file);
+            return { output: result.content, toolCalls: allToolCalls };
+          }
           if (stalledArtifactIterations >= 2) {
             const partial = result.content || '';
             if (stalledArtifactIterations === 2) {
@@ -1712,7 +1731,9 @@ export class T3Worker extends BaseTier implements Steerable {
           }
           await this.context.addMessage({
             role: 'user',
-            content: `You have not yet created and verified the required artifact. Issues: ${artifactCheck.issues.join('; ')}. Use tools to create the file in the workspace, verify it exists, and inspect the result before concluding.`,
+            content: guessed
+              ? `The request names files that are not there as they should be if you were to make them: ${artifactCheck.issues.join('; ')}. If making one is part of what was asked, do it now with your tools, and check it. If it is only mentioned (in a bug report, as an example, or as something that is made later), leave it alone. Then give your whole answer again.`
+              : `You have not yet created and verified the required artifact. Issues: ${artifactCheck.issues.join('; ')}. Use tools to create the file in the workspace, verify it exists, and inspect the result before concluding.`,
           });
           continue;
         }
@@ -1759,6 +1780,7 @@ export class T3Worker extends BaseTier implements Steerable {
           toolCallId: tc.id,
         });
       }
+      if (this.outOfReach.size) tools = tools.filter((t) => !this.outOfReach.has(t.name));
     }
 
     const lastMsg = this.context.getMessages().slice().reverse().find((m) => m.role === 'assistant');
@@ -1918,6 +1940,8 @@ export class T3Worker extends BaseTier implements Steerable {
   }
 
   private async executeTool(tc: ToolCall, browserBatch?: ToolExecuteOptions['browserBatch']): Promise<string> {
+    // Found not to work in this run, and called all the same: not tried a second time.
+    if (this.outOfReach.has(tc.name)) return `Tool error: ${tc.name} does not work in this run, as you were told. Go on without it.`;
     // T3→T2 reinforcement: handle locally (record the request for the manager) —
     // it is a signal, not a real side-effecting tool, so it skips registry
     // validation and approval.
@@ -2148,6 +2172,14 @@ export class T3Worker extends BaseTier implements Steerable {
       // from file_read matches the auth-failure pattern and would otherwise
       // escalate the whole worker instead of letting it try a different file.
       const isTaggedSystemic = err instanceof Error && (err as Error & { systemic?: boolean }).systemic === true;
+      // Work can go on without a web search, unlike a picture without the model that draws it. Ending
+      // it here gave up on building a program because its worker had wanted to look something up.
+      if (isTaggedSystemic && tc.name === 'web_search') {
+        fallbackDone?.();
+        this.outOfReach.add(tc.name);
+        this.tools = this.tools.filter((t) => t.name !== tc.name);
+        return `Tool error: ${errMsg}\n\nWeb search does not work in this run, so it is not offered to you any more. Go on without it, with what you know and what is in the workspace. Where the task depends on something you could not look up, say so in your answer, and why. Never make up what you would have found.`;
+      }
       const isProviderBacked = PROVIDER_BACKED_TOOLS.has(tc.name);
       if (isTaggedSystemic || (isProviderBacked && classifyProviderError(err).systemic)) {
         fallbackDone?.();
@@ -2522,12 +2554,32 @@ export class T3Worker extends BaseTier implements Steerable {
     // "stores items in todo.json" (made when the app runs, not by the worker)
     // stalled a finished subtask, and "Node.js" was demanded as a file.
     if (assignment.producesFiles === false) return [];
-    const declared = (assignment.files ?? []).map((f) => f.trim()).filter((f) => f.includes('.'));
+    const declared = this.declaredFiles(assignment);
     if (declared.length) return [...new Set(declared)];
     const haystack = `${assignment.description}
 ${assignment.expectedOutput}`;
     const matches = haystack.match(new RegExp(ARTIFACT_FILE_RE.source, 'gi')) ?? [];
-    return [...new Set(matches.map((m) => m.trim()).filter((m) => !isProductName(m)))];
+    return [...new Set(matches.map((m) => m.trim()).filter((m) => !isProductName(m) && !this.onlyMentioned.has(m)))];
+  }
+
+  /**
+   * Files the request names and the worker left out as only mentioned, for its check to judge: a
+   * worker may also just say that it made one. One that is there by now is looked at like any other.
+   */
+  private async leftOut(assignment: T2ToT3Assignment): Promise<string[]> {
+    if (!this.onlyMentioned.size) return [];
+    const files = [...this.onlyMentioned];
+    this.onlyMentioned.clear();
+    const { issues } = await this.verifyArtifacts(assignment);
+    for (const file of files) if (issues.includes(`${NOT_CREATED}: ${file}`)) this.onlyMentioned.add(file);
+    return [
+      ...issues.filter((issue) => !issue.startsWith(NOT_CREATED)),
+      ...[...this.onlyMentioned].map((file) => `Named in the request, and not in the workspace: ${file}. That is right only if the request merely mentions it (in a bug report, as an example, or as something made later).`),
+    ];
+  }
+
+  private declaredFiles(assignment: T2ToT3Assignment): string[] {
+    return (assignment.files ?? []).map((f) => f.trim()).filter((f) => f.includes('.'));
   }
 
   /**
@@ -2553,7 +2605,7 @@ ${assignment.expectedOutput}`;
       const got = await this.readRemote(artifactPath);
       // Refused on the machine (protected, or local-only): not this check's to judge.
       if (got === null) continue;
-      if (got === MISSING) issues.push(`Expected artifact not found in the workspace: ${artifactPath}`);
+      if (got === MISSING) issues.push(`${NOT_CREATED}: ${artifactPath}`);
       else if (!got.cut && !got.text.trim()) issues.push(`Artifact is empty: ${artifactPath}`);
     }
     return { ok: issues.length === 0, issues };
@@ -2696,7 +2748,7 @@ ${assignment.expectedOutput}`;
           }
         }
       } catch {
-        issues.push(`Required artifact was not created: ${artifactPath}`);
+        issues.push(`${NOT_CREATED}: ${artifactPath}`);
       }
     }
 
@@ -2878,7 +2930,7 @@ ${acceptance.map((a) => `- ${a}`).join('\n')}
 ${this.acceptedLimits.map((l) => `- ${l}`).join('\n')}
 ` : ''}${found.length ? `Found by looking at the workspace, against the assignment as it was first given:
 ${found.map((f) => `- ${f}`).join('\n')}
-Each of these fails "completeness", unless the user's change is the reason for it.
+Each of these fails "completeness", unless it says when it is right and that is so, or the user's change is the reason for it.
 ` : ''}
 Output to test:
 ${shownOutput}

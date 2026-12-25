@@ -692,17 +692,22 @@ describe('T3Worker.executeTool — unified provider-error classification (used t
     expect(result).toContain('Tool error');
   });
 
-  it('also fast-fails a tool-tagged systemic error (e.g. web_search when every backend is down)', async () => {
-    // web-search.ts throws `Object.assign(new Error(...), { systemic: true })`
-    // when all backends fail — a shape classifyProviderError alone would not
-    // recognise (it is not a provider/model error), so executeTool checks the
-    // tag directly too.
-    const err = Object.assign(new Error('Web search for "x" failed across all backends'), { systemic: true });
+  it('also fast-fails a tool-tagged systemic error, which has no provider error\'s shape', async () => {
+    // generate-media.ts tags the error it throws once every provider has failed:
+    // classifyProviderError alone need not recognise that text, so executeTool
+    // checks the tag directly too.
+    const err = Object.assign(new Error('No provider could draw this'), { systemic: true });
     const worker = makeWorkerWithFailingTool(err);
-    const tc: ToolCall = { id: 'tc-4', name: 'web_search', input: {} };
+    const tc: ToolCall = { id: 'tc-4', name: 'generate_image', input: {} };
     await expect(
       (worker as unknown as { executeTool: (tc: ToolCall) => Promise<string> }).executeTool(tc),
     ).rejects.toMatchObject({ name: 'CriticalToolError' });
+  });
+
+  it('but not for a web search that nothing answers: the work goes on without it (named-files.test.ts)', async () => {
+    const worker = makeWorkerWithFailingTool(Object.assign(new Error('Web search for "x" failed across all backends'), { systemic: true }));
+    const result = await (worker as unknown as { executeTool: (tc: ToolCall) => Promise<string> }).executeTool({ id: 'tc-5', name: 'web_search', input: {} });
+    expect(result).toMatch(/failed across all backends[\s\S]*Go on without it/);
   });
 });
 
