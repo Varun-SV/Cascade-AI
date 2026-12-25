@@ -315,7 +315,9 @@ export class LiveDataProvider {
     return models.map((m) => {
       // Prefer the canonical base-model id so an Azure deployment (whose id is an
       // arbitrary deployment name) still resolves to the real model's live price.
-      const p = this.getLivePrice(m.baseModelId ?? m.id);
+      // A dated snapshot with no price of its own costs what the model it is one of does.
+      const p = this.getLivePrice(m.baseModelId ?? m.id)
+        ?? (m.pricingUnknown ? this.getLivePrice((m.baseModelId ?? m.id).replace(/-\d{4}-\d{2}-\d{2}$/, '')) : null);
       if (!p) return m;
       const reconciled = reconcilePrice(m, p);
       if (reconciled.disagreement) this.recordDisagreement(reconciled.disagreement);

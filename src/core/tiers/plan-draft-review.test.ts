@@ -126,3 +126,29 @@ describe('the router\'s planning pair', () => {
     expect(await pairWith({ runBudget: () => ({ workRemainingUsd: 5 }) }, [BIG, SMALL])).toEqual({ drafter: SMALL, reviewer: BIG });
   });
 });
+
+describe('a model there is no price for', () => {
+  const UNPRICED = { ...model('gpt-5.2-2025-12-11', 0, 0), pricingUnknown: true } as ModelInfo;
+  const LOCAL = { ...model('own', 0, 0), isLocal: true } as ModelInfo;
+  const pairOf = async (...ranked: ModelInfo[]) => {
+    const router = new CascadeRouter();
+    Object.assign(router, { config: { cascadeAuto: true }, taskAnalyzer: { rankByBelief: async () => ranked } });
+    const pair = await router.planningPair('Build an expense tool');
+    return pair && [pair.drafter.id, pair.reviewer.id];
+  };
+
+  it('is not taken for a cheap one to draft the plan with', async () => {
+    expect(await pairOf(BIG, UNPRICED, MID, SMALL)).toEqual(['small', 'big']);
+    expect(await pairOf(BIG, UNPRICED, MID)).toBeNull();
+    expect(await pairOf(BIG, UNPRICED, LOCAL)).toEqual(['own', 'big']); // that one is free
+  });
+});
+
+it('names the model that is at work on the plan, not the one that answered last', async () => {
+  const { t1 } = admin({ drafter: SMALL, reviewer: BIG }, (m) => (m === 'small' ? JSON.stringify(plan('Drafted')) : 'APPROVED'));
+  const seen: Array<[string | undefined, string | undefined]> = [];
+  (t1 as unknown as T1Administrator).on('tier:status', (e: { currentAction?: string; model?: string }) => { if (/the plan/.test(e.currentAction ?? '')) seen.push([e.currentAction, e.model]); });
+  await t1.planWithReview('Build an expense tool');
+  expect(seen).toEqual([['Drafting the plan (small)', 'openai:small'], ['Checking the plan (big)', 'openai:big']]);
+});
+
