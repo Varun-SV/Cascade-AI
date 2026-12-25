@@ -1,9 +1,10 @@
 // The final review reads what was made, not only what its makers say of it. Sent only their reports,
 // it turned down finished work because "the submission does not include the files".
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { gate, piece, plan, section, start } from '../test-support/engine.js';
 import { filesForReview } from './review-files.js';
@@ -86,6 +87,25 @@ describe('filesForReview', () => {
     expect(there).toMatch(/not shown here: notes\.md, app\.py\. They are not missing/);
     expect(there).not.toContain('of this machine');
     expect(await filesForReview(host(dir), { theirs: ['notes.md', 'app.py'], maybe: [] }, 9_000)).toMatch(/of this machine[^]*<\/file>$/);
+  }));
+
+  it('loses none of many files: it holds only a few open at a time', () => inFolder(async (dir) => {
+    const names = Array.from({ length: 300 }, (_, i) => `n${i}.md`);
+    for (const name of names) fs.writeFileSync(path.join(dir, name), 'x');
+    const real = fsp.open;
+    let open = 0;
+    let most = 0;
+    const spy = vi.spyOn(fsp, 'open').mockImplementation(async (...args: Parameters<typeof real>) => {
+      most = Math.max(most, ++open);
+      const handle = await real(...args);
+      const close = handle.close.bind(handle);
+      handle.close = async () => { open--; await close(); };
+      return handle;
+    });
+    const text = await filesForReview(host(dir), { theirs: names, maybe: [] }, 60_000);
+    spy.mockRestore();
+    expect(text.match(/<file name=/g)).toHaveLength(300);
+    expect([most <= 32, open]).toEqual([true, 0]);
   }));
 
   it('keeps to its room, names and all, however many files there are', () => inFolder(async (dir) => {

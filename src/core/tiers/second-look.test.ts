@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { afterItsChange, asCommand, concernsTheWork, secondLookPrompt, worthSecondLook } from './second-look.js';
+import { afterItsChange, asCommand, concernsTheWork, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
 
 const PROMPT = 'Build a small tool for our expense claims: staff submit them, a manager approves them. Save it as claims.py';
 const LOOK = '**Second look**';
@@ -64,6 +64,11 @@ describe('concernsTheWork', () => {
     expect([afterItsChange('python3 edit.py claims.py'), afterItsChange(heredoc('python3 -', 'import claims'))]).toEqual(['', '']);
   });
   it('is not slowed down by thousands of open heredocs', () => { expect(concernsTheWork("<<'A'\n".repeat(50_000), work)).toBe(false); });
+});
+
+it('a page with its scripts in it is a program: to change it takes back what was tried before', () => {
+  expect(['index.html', 'a.py', 'x.ts'].map(isProgram)).toEqual([true, true, true]);
+  expect(['fees.csv', 'out.json', 'letter.md'].map(isProgram)).toEqual([false, false, false]);
 });
 
 describe('worthSecondLook', () => {

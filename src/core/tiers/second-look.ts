@@ -31,7 +31,7 @@ const CAN_BE_TRIED = /\.(html?|py|ipynb|js|mjs|cjs|ts|mts|cts|tsx|jsx|vue|svelte
 const NOT_THE_WORK = /(^|\/)(package(-lock)?|tsconfig[^/]*|composer|\.[^/]*)\.json$|(^|\/)(node_modules|\.[^/]+|dist|build)\//i;
 export const canBeTried = (file: string): boolean => CAN_BE_TRIED.test(file) && !NOT_THE_WORK.test(file);
 /** Not data: a program writes that when it is run, which is no change of the work. */
-export const isProgram = (file: string): boolean => canBeTried(file) && !/\.(csv|tsv|json|xlsx|html?)$/i.test(file);
+export const isProgram = (file: string): boolean => canBeTried(file) && !/\.(csv|tsv|json|xlsx)$/i.test(file);
 /** Less than this is seen at a glance: about sixty lines. */
 const WORTH_CHARS = 2_500;
 /** Tables that documents go by are worth it sooner: a script can hold the one against the other. */
