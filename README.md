@@ -184,7 +184,7 @@ Workers on one run share a board so they don't each pay to find out the same thi
 ### Other ways to steer a run
 
 - **Boardroom plan review** (`planApproval: "always"`): Complex runs pause so you can approve or edit T1's sections, worker counts and estimated cost before anything spawns.
-- **Steering** (`/steer`, or the desktop Steer bar): send a correction to running workers.
+- **Say something while it works.** Type during a run, on the web, in the desktop app or in the terminal. A small model tells a change to the work from what comes next. A change goes to the managers whose part it touches, who adjust their workers, and to T1, so the final check counts it as part of the request. The rest waits and is sent by itself afterwards. `/steer` and `/next` say outright which it is.
 - **Resume** (`/continue`): pick a run back up after a token budget stop, a crash or Ctrl-C. Finished sections are restored and only the rest is re-planned.
 - **Work that falls short is put right by the run itself.** When an answer doesn't pass its check, the worker is told what was found; if that isn't enough, its manager rewrites the instructions and it goes on with a stronger model, twice at most. If it still falls short, the work is kept and the answer says what is missing.
 - **Paused sections** are the exception: a run stops for you only when it needs something nobody else has, such as a file or a choice that is yours, or when it has nothing at all to show. One card, with the question: answer it, Retry or Skip. With no answer in five minutes the run carries on with what it has.
@@ -558,8 +558,8 @@ Download from [cascadeai.in/download](https://cascadeai.in/download). Highlights
 
 - **Cockpit:** the live agent graph. Click a node to inspect its output, model, thinking and peer messages. Tool-approval modal, tier override, boardroom plan review, escalation cards for paused sections.
 - **Code view:** a Monaco editor with file tree and an integrated **terminal**. Previews open images (PNG, JPG, GIF, WebP, SVG, BMP, ICO, AVIF), PDFs (built-in viewer), audio and video; other binaries offer "Open in default app" and "Show in folder". Previews are read-only.
-- **Comms panel:** a live feed of worker-to-worker messages, broadcasts, file locks and your steering injections.
-- **Why panel** and a **Models used** section; **diff review** with per-file revert of what a session changed; **Steer bar**.
+- **Comms panel:** a live feed of worker-to-worker messages, broadcasts, file locks and the changes you ask for mid-run.
+- **Why panel** and a **Models used** section; **diff review** with per-file revert of what a session changed.
 - **Command palette** (Ctrl/Cmd+K) to jump to any view, action or past session.
 - **A browser inside the app** the agent can drive, with live view, take over and hand back, and `read_current_page` for the page you have open.
 - **Cloud runs on this computer:** Settings → Cloud runs (browser device) and Settings → Workspaces (folder serving), with a Stop button and an Undo banner.
@@ -668,7 +668,7 @@ Options: `-p, --prompt`, `-t, --theme`, `-w, --workspace <path>`, `-i, --identit
 | `/undo [n] [--force]` · `/checkpoints` · `/rollback` | Take back runs; list checkpoints; take back every run of this session |
 | **Running work** | |
 | `/plan <prompt>` · `/replan [guidance]` | Preview a plan; one corrective re-plan |
-| `/steer <correction>` | Correct running workers |
+| `/steer <change>` · `/next <request>` | Change the running task; say what comes after it |
 | `/depth [auto\|quick\|standard\|thorough]` | How much of the organization runs: Quick is one agent, Thorough adds a planner, review and a fix pass |
 | `/auto [on\|off\|status]` | Auto mode |
 | `/continue [tokens]` | Resume the last task that hit its token budget |
@@ -789,6 +789,8 @@ const out = await cascade.run({
   streamCallback: (chunk) => process.stdout.write(chunk.text),
 });
 ```
+
+`cascade.steer('Use Rust instead')` says something to the run that is going on: a change to it, or what comes next (`{ as: 'change' }` or `{ as: 'next' }` says which). `'steer'` events tell where each message stands, and the result's `steered` what became of it.
 
 An aborted run resolves (not rejects) with the partial output. Connect an MCP server programmatically with `McpClient`. Tools are added by extending `BaseTool` or bundling them as a `ToolPlugin` (see [Development](#development)).
 

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### While a run works
+- **Say something to it.** Type in the message box during a run and press Enter, on the web, in the desktop app (Chat, Code and Mission Control) or in the terminal. A small model on your own key, or your local one, tells in about a second whether it changes the work or comes next, and whose part of the work a change touches.
+  - **A change** goes to those managers, who work out what it means for each of their workers. The administrator is told at once and again when it is in, so the final check counts it as part of the request, not as a mistake. The desktop's Steer bar and `/steer` sent it to the workers alone, and the checks then failed work for following it.
+  - **What comes next** waits under **Up next** and is sent by itself when the run is over. In the terminal, a message typed during a run was only kept, and never sent.
+  - Each message says where it stands, and one that was taken the wrong way can be moved from one to the other. In the terminal `/steer` and the new `/next` do that. After **Stop**, what was waiting goes only when you send it.
+- **Mission Control's box no longer starts a second run in the same session** while one is going. The first could then not be stopped.
+- **For the SDK:** `cascade.steer(text)`, `cascade.unsteer(id)`, the `'steer'` event and the result's `steered`. `injectGuidance` is still there for a hint to workers that nothing else should count.
+
 ### Faster
 - **Everyday answers start sooner and cost less.** With an OpenAI key, the first words of a short email came after 0.6 s instead of 2.6, and those of "what should I cook tonight" after 1.5 s instead of 2.8. The email cost about a twentieth of what it did. Three waits are gone:
   - **Asking the provider whether it is there.** Every message on the web did, twice for an OpenAI-compatible service, and on Azure with a paid call to the model. A provider that has just answered isn't asked again for a while. One that refuses a key, or can't be reached, is.
