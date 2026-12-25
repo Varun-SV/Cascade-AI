@@ -56,6 +56,17 @@ export interface ConfigUpdateResult {
   error?: string;
 }
 
+/** A message for a run that is going on, as the desktop app or the API sends it. */
+export interface SaidToRun {
+  message: string;
+  sessionId?: string;
+  /** One worker of the run, and nobody else: a hint its managers are not told of. */
+  nodeId?: string;
+  /** The app's name for it, for its updates to go by. */
+  id?: string;
+  as?: 'change' | 'next';
+}
+
 export class DashboardSocket {
   private io: SocketServer;
   private authRequired: boolean;
@@ -82,7 +93,8 @@ export class DashboardSocket {
     return this.io.sockets.sockets.has(socketId);
   }
 
-  broadcastToRoom(room: string, event: string, data: unknown): void {
+  /** To everyone in a room, or in any of several: once to each. A socket's own id is a room with only it in. */
+  broadcastToRoom(room: string | string[], event: string, data: unknown): void {
     this.io.to(room).emit(event, data);
   }
 
@@ -260,12 +272,21 @@ export class DashboardSocket {
     });
   }
 
-  onSessionSteer(callback: (message: string, sessionId?: string, nodeId?: string) => void): void {
+  /**
+   * Something the user says to a run that is going on, or a new course for something they said before.
+   * `takenBack`: they take it back, while nobody has started on it.
+   */
+  onSessionSteer(callback: (said: SaidToRun) => void, takenBack: (said: { sessionId: string; id: string }) => void): void {
     this.io.on('connection', (socket) => {
-      socket.on('session:steer', (payload: { message?: string; sessionId?: string; nodeId?: string }) => {
-        if (typeof payload?.message === 'string' && payload.message.trim()) {
-          callback(payload.message.trim(), payload.sessionId, payload.nodeId);
-        }
+      socket.on('session:unsteer', (payload: { sessionId?: unknown; id?: unknown }) => {
+        if (typeof payload?.sessionId === 'string' && typeof payload.id === 'string') takenBack({ sessionId: payload.sessionId, id: payload.id });
+      });
+      socket.on('session:steer', (payload: Partial<Record<keyof SaidToRun, unknown>>) => {
+        const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+        const message = text(payload?.message);
+        if (!message) return;
+        const as = payload.as === 'change' || payload.as === 'next' ? payload.as : undefined;
+        callback({ message, sessionId: text(payload.sessionId), nodeId: text(payload.nodeId), id: text(payload.id), as });
       });
     });
   }
@@ -326,16 +347,17 @@ export class DashboardSocket {
     });
   }
 
-  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel) => void): void {
+  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel, waited?: string) => void): void {
     this.io.on('connection', (socket) => {
-      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown }) => {
+      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown; waited?: unknown }) => {
         if (typeof payload?.prompt === 'string' && payload.prompt.trim()) {
           const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim()
             ? payload.sessionId.trim()
             : undefined;
           const forceTier = ['T1', 'T2', 'T3'].includes(payload.forceTier as string) ? payload.forceTier : undefined;
           // The run's thinking level; anything else (or 'auto') leaves the models at their defaults.
-          callback(payload.prompt.trim(), payload.model ?? 'auto', socket.id, sessionId, forceTier, attachmentIdsFrom(payload.attachmentIds), thinkingLevelFrom(payload.thinking));
+          callback(payload.prompt.trim(), payload.model ?? 'auto', socket.id, sessionId, forceTier, attachmentIdsFrom(payload.attachmentIds), thinkingLevelFrom(payload.thinking),
+            typeof payload.waited === 'string' && payload.waited.length <= 100 ? payload.waited : undefined);
         }
       });
     });

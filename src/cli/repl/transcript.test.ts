@@ -93,3 +93,20 @@ describe('TUI wording', () => {
     expect(rootLabel('T3')).toBe('Worker');
   });
 });
+
+describe('what was asked for while a run was going', () => {
+  const during = (): TranscriptMessage[] => [
+    msg('user', 'Write a guide'), { ...msg('user', 'For small flats'), added: true }, { ...msg('user', 'With pictures'), added: true }, msg('assistant', 'The guide'), msg('user', 'Thanks'),
+  ];
+
+  it('is part of the request it changed, for the next model that reads it', () => {
+    expect(conversationHistory(during())).toEqual([
+      { role: 'user', content: 'Write a guide\n\n(Added while this was being worked on)\n- For small flats\n- With pictures' }, { role: 'assistant', content: 'The guide' }, { role: 'user', content: 'Thanks' },
+    ]);
+  });
+
+  it('is part of the prompt it changed when that is asked for again, and none of its own', () => {
+    expect(lastPrompt(during().slice(0, 4))).toBe('Write a guide\n\n(Added while this was being worked on)\n- For small flats\n- With pictures');
+    expect(lastPrompt(during())).toBe('Thanks');
+  });
+});

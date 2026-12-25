@@ -120,8 +120,10 @@ interface Props {
   hasProviders: boolean;
   /** Send was pressed with no key to run it on. What was typed stays. */
   onNeedsKey?: () => void;
-  /** A run is going in THIS chat: Stop takes Send's place. */
+  /** A run is going in THIS chat: Stop takes Send's place, and what is typed is for that run. */
   busy: boolean;
+  /** Says something to the run going on. Without it, typing waits for the run to end. */
+  onSay?: (text: string) => void;
   /**
    * Runs in OTHER chats of this window already use every run the plan allows at once:
    * Send waits for one to finish, and says so.
@@ -168,7 +170,7 @@ type MenuKey = 'plus' | 'tools' | 'mode' | 'env' | 'thinking';
 type SheetView = 'home' | 'env' | 'tools' | 'routing' | 'depth' | 'thinking' | 'skill';
 
 export default function Composer({
-  skills, skillId, onSkillChange, hasProviders, onNeedsKey, busy, elsewhereBusy = false, onSend, onStop,
+  skills, skillId, onSkillChange, hasProviders, onNeedsKey, busy, onSay, elsewhereBusy = false, onSend, onStop,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   browserMode, onBrowserModeChange, browserAvailable, browserOwnOnly = false, browserAllowance, thinkingUnavailable = false, thinking = 'auto', onThinkingChange,
   onManageSkills, onManageConnectors, draftRequest, workspace,
@@ -264,7 +266,14 @@ export default function Composer({
   }
 
   function submit() {
-    if (!input.trim() || busy || elsewhereBusy || uploading || dictation.pending) return;
+    if (busy) {
+      if (!canSay) return;
+      messageSent(dictation.takeDictated());
+      onSay!(input);
+      setInput('');
+      return;
+    }
+    if (!input.trim() || elsewhereBusy || uploading || dictation.pending) return;
     if (!hasProviders) { onNeedsKey?.(); return; }
     messageSent(dictation.takeDictated());
     onSend({
@@ -449,6 +458,8 @@ export default function Composer({
   // The thinking button names the level when it is not Auto, so it needs no chip of its own.
   const thinkingShown = thinkingUnavailable ? 'auto' : thinking;
   const routeLabel = ROUTING_MODES.find((m) => m.value === routingMode)?.label ?? 'Auto';
+  // To the run going on. A file cannot go with it: it stays here, with its message, until the run is over.
+  const canSay = busy && !!onSay && !uploading && !dictation.pending && !pending.length && input.trim().length > 0;
   const canSend = (hasProviders || !!onNeedsKey) && !busy && !elsewhereBusy && !uploading && !dictation.pending && input.trim().length > 0;
 
   // The phone's options chip names what is set, in place of the desktop's row of chips.
@@ -498,7 +509,24 @@ export default function Composer({
   }
   const openSheet = () => { workspace?.onOpen(); setSheet('home'); };
 
-  const sendOrStop = busy ? (
+  const sendButton = (can: boolean) => (
+    <button
+      type="button"
+      aria-label="Send"
+      data-composer-action=""
+      onClick={submit}
+      disabled={!can}
+      className={clsx(
+        'inline-flex shrink-0 items-center justify-center transition-colors',
+        compact ? 'h-[38px] w-[38px] rounded-full' : 'h-[34px] w-[34px] rounded-[10px]',
+        can ? 'bg-accent-500 text-white hover:bg-accent-600' : 'cursor-not-allowed bg-sunk text-ink-500',
+      )}
+    >
+      <ArrowUp size={compact ? 18 : 16} />
+    </button>
+  );
+  const sendOrStop = !busy ? sendButton(canSend) : (
+    <>
     <button
       type="button" aria-label="Stop" title="Stop this run" onClick={onStop} data-composer-action=""
       className={compact
@@ -507,21 +535,8 @@ export default function Composer({
     >
       <Square size={14} fill="currentColor" />
     </button>
-  ) : (
-    <button
-      type="button"
-      aria-label="Send"
-      data-composer-action=""
-      onClick={submit}
-      disabled={!canSend}
-      className={clsx(
-        'inline-flex shrink-0 items-center justify-center transition-colors',
-        compact ? 'h-[38px] w-[38px] rounded-full' : 'h-[34px] w-[34px] rounded-[10px]',
-        canSend ? 'bg-accent-500 text-white hover:bg-accent-600' : 'cursor-not-allowed bg-sunk text-ink-500',
-      )}
-    >
-      <ArrowUp size={compact ? 18 : 16} />
-    </button>
+    {canSay && sendButton(true)}
+    </>
   );
 
   return (
@@ -568,13 +583,14 @@ export default function Composer({
           )}
         </div>
       )}
+      {busy && onSay && pending.length > 0 && <div className="px-2 pt-1.5 text-[12px] text-ink-400">A message with a file can go once this answer is done.</div>}
       {uploadError && <div className="px-2 pt-1.5 text-[12px] text-danger-500">{uploadError}</div>}
 
       <textarea
         ref={textRef}
         aria-label="Message Cascade"
         className="max-h-[200px] min-h-12 w-full resize-none bg-transparent px-2 pb-1.5 pt-2 text-[15.5px] leading-[1.45] text-ink-50 outline-none placeholder:text-ink-500"
-        placeholder={elsewhereBusy ? 'Your other chats are using every run your plan allows at once. Send when one finishes.' : 'Ask Cascade anything'}
+        placeholder={elsewhereBusy ? 'Your other chats are using every run your plan allows at once. Send when one finishes.' : busy && onSay ? 'Change something, or say what comes next' : 'Ask Cascade anything'}
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={onKeyDown}

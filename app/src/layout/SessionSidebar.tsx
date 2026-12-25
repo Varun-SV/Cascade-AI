@@ -3,11 +3,11 @@ import type { Socket } from 'socket.io-client';
 import { Trash2, MessageSquare, PanelLeftClose, PanelLeftOpen, RotateCcw, Download, GitCompareArrows, MonitorSmartphone, Plus } from 'lucide-react';
 import {
   useAppDispatch, useAppSelector,
-  setActiveSessionId, removeSession, loadTranscript, setView,
+  removeSession, loadTranscript, setView,
   toggleSessionSidebar, setSessionSidebarCollapsed, setChangesSessionId, setShowContinue,
   type RuntimeSession,
 } from '../store/index.js';
-import { fetchSessionTranscript } from '../utils/sessionLoad.js';
+import { leaveSession, openSession } from '../utils/sessionLoad.js';
 import { PromptDialog } from '../components/PromptDialog.js';
 import { newChatView } from '../lib/new-chat.js';
 
@@ -181,7 +181,7 @@ export function SessionSidebar({ socket }: { socket: Socket | null }) {
   // still-streaming tokens don't land in the fresh transcript) and start an
   // empty one under a new id, which the first send persists.
   const handleNewChat = () => {
-    if (currentActiveId && socket) socket.emit('leave:session', { sessionId: currentActiveId });
+    if (currentActiveId) leaveSession(socket, currentActiveId);
     dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
     const next = newChatView(view);
     if (next) dispatch(setView(next));
@@ -190,14 +190,7 @@ export function SessionSidebar({ socket }: { socket: Socket | null }) {
   const handleSelect = async (session: RuntimeSession) => {
     // Picking a session tucks the list away so it stops taking real estate.
     dispatch(setSessionSidebarCollapsed(true));
-    if (session.sessionId === currentActiveId) return;
-    if (currentActiveId && socket) socket.emit('leave:session', { sessionId: currentActiveId });
-    if (socket) socket.emit('join:session', { sessionId: session.sessionId });
-    dispatch(setActiveSessionId(session.sessionId));
-    // Load the stored transcript so the Chat/Code panels show the session's
-    // history and the next send continues it (instead of starting fresh).
-    const messages = await fetchSessionTranscript(backendPort, authToken, session.sessionId);
-    if (messages) dispatch(loadTranscript({ sessionId: session.sessionId, messages }));
+    await openSession(socket, session.sessionId);
   };
 
   const handleDelete = (sessionId: string) => {

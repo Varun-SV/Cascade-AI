@@ -25,6 +25,7 @@
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import type { UserChange } from '../steering/steering.js';
 
 /** Bump when the on-disk shape changes incompatibly. Older files are ignored. */
 export const RESUME_SCHEMA_VERSION = 1;
@@ -38,6 +39,8 @@ export interface CompletedNode {
   title: string;
   status: 'COMPLETED' | 'PARTIAL';
   output: string;
+  /** What the user asked for since it was made that is not in it yet, in their words: it is not done. */
+  without?: string[];
 }
 
 export interface ResumeCheckpoint {
@@ -51,6 +54,8 @@ export interface ResumeCheckpoint {
   detail?: string;
   partialOutput: string;
   completed: CompletedNode[];
+  /** What the user asked for while the task was worked on, over all its runs. Part of the task. */
+  changes?: UserChange[];
 }
 
 export interface ResumeStoreOptions {
@@ -99,7 +104,28 @@ function isCheckpoint(value: unknown): value is ResumeCheckpoint {
     && typeof c.createdAt === 'string'
     && typeof c.partialOutput === 'string'
     && Array.isArray(c.completed)
+    && (c.changes === undefined || Array.isArray(c.changes))
   );
+}
+
+/**
+ * The finished sections of a task over all its runs: what a run goes on from, and what it finished.
+ *
+ * A section done again takes the place of its earlier copy, but never by accident: a re-run that came
+ * back PARTIAL replaced a COMPLETED one, so the recovery state moved backwards and every later resume
+ * inherited that. Only one that no longer has all the user asked for goes back.
+ *
+ * The same section has the same id and title. The id alone does not tell: a planner calls its first
+ * section `s1` each time, so the rest of a task, planned afresh, replaced what was finished before.
+ */
+export function mergeCompleted(inherited: readonly CompletedNode[], finished: readonly CompletedNode[]): CompletedNode[] {
+  const key = (n: CompletedNode) => JSON.stringify([n.id, n.title]);
+  const all = new Map(inherited.map((n) => [key(n), n] as const));
+  for (const node of finished) {
+    if (all.get(key(node))?.status === 'COMPLETED' && node.status !== 'COMPLETED' && !node.without) continue;
+    all.set(key(node), node);
+  }
+  return [...all.values()];
 }
 
 export class ResumeStore {
@@ -333,12 +359,17 @@ export class ResumeStore {
  * prompt (which is what the token budget was being spent on in the first place).
  */
 export function summarizeCompleted(completed: readonly CompletedNode[], perNodeChars = 500): string {
-  if (!completed.length) return '';
-  const lines = completed.map((node) => {
+  const list = (nodes: readonly CompletedNode[]) => nodes.map((node) => {
     const body = node.output.length > perNodeChars
       ? `${node.output.slice(0, perNodeChars)}…`
       : node.output;
-    return `- [${node.status}] ${node.title}\n  ${body.replace(/\n/g, '\n  ')}`;
-  });
-  return `ALREADY COMPLETED in a previous attempt — do NOT redo these:\n${lines.join('\n')}`;
+    const without = node.without?.length ? `, still without: ${node.without.map((c) => `"${c}"`).join(', ')}` : '';
+    return `- [${node.status}] ${node.title}${without}\n  ${body.replace(/\n/g, '\n  ')}`;
+  }).join('\n');
+  const open = completed.filter((n) => n.without?.length);
+  const done = completed.filter((n) => !n.without?.length);
+  return [
+    done.length ? `ALREADY COMPLETED in a previous attempt — do NOT redo these:\n${list(done)}` : '',
+    open.length ? `MADE in a previous attempt, but without what the user asked for since. Plan the work that brings it in, and keep the rest of them:\n${list(open)}` : '',
+  ].filter(Boolean).join('\n\n');
 }

@@ -4,6 +4,12 @@ import { computeAdaptiveLayoutMode, computeLiveAreaBudget, computeTranscriptRows
 const allPanels = { isTypingCommand: false, showCost: true, showDetails: true, showComms: true };
 
 describe('computeLiveAreaBudget', () => {
+  it('leaves room for what was typed during the run', () => {
+    const without = computeTranscriptRows(90, computeLiveAreaBudget(90, allPanels), { ...allPanels, treeVisible: true });
+    expect(computeTranscriptRows(90, computeLiveAreaBudget(90, allPanels), { ...allPanels, treeVisible: true, saidRows: 5 })).toBe(without - 5);
+    expect(computeLiveAreaBudget(65, { ...allPanels, saidRows: 20 }).collapsed).toBe(true);
+  });
+
   it('grants full sizes on a tall terminal', () => {
     const b = computeLiveAreaBudget(65, allPanels);
     expect(b).toEqual({ treeMaxRows: 10, showTimeline: true, costCompact: false, commsMaxEvents: 4, collapsed: false });

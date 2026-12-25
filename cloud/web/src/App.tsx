@@ -20,9 +20,9 @@ import ConversationSidebar from './chat/ConversationSidebar.js';
 import ChatPanel from './chat/ChatPanel.js';
 import ChatTopBar from './chat/ChatTopBar.js';
 import ContinueModal from './chat/ContinueModal.js';
-import { desktopHandoffNotice, handoffFileName, handoffFiles, switchThenSend } from './lib/desktopHandoff.js';
+import { useDesktopHandoff } from './chat/useDesktopHandoff.js';
+import { desktopHandoffNotice, handoffFileName } from './lib/desktopHandoff.js';
 import { chatLeft, pageDictation } from '@cascade/speech';
-import type { HandoffAttachment } from './lib/api.js';
 import ProjectDialog from './components/ProjectDialog.js';
 import SchedulesModal from './components/SchedulesModal.js';
 import ShareDialog from './components/ShareDialog.js';
@@ -245,45 +245,24 @@ export default function App() {
   const ownEndpoint = browserPrefs?.source === 'endpoint' && browserPrefs.endpoint !== null && browserPrefs.offers.endpoint;
   const toDesktop = browserPrefs?.source === 'desktop';
   // A message that needs the browser, under "Run on my desktop": handed to the desktop app.
-  // Its files go with it (images as bytes, documents as text); any that can't be read are named.
-  const [desktopHandoff, setDesktopHandoff] = useState<{
-    prompt: string; files: HandoffAttachment[]; missed: string[]; input: Parameters<typeof chat.send>[0];
-    /** Which dialog this is, and the chat it was opened from: a later answer checks both. */
-    seq: number; chatId: string | null;
-  } | null>(null);
-  const handoffSeqRef = useRef(0);
-  // The live chat and its send, for an answer that arrives after a render (see sendViaMyDevices).
-  const chatNowRef = useRef<{ id: string | null; send: typeof chat.send }>({ id: null, send: chat.send });
-  chatNowRef.current = { id: chat.conversationId ?? chat.activeConversation ?? null, send: chat.send };
-  const closeDesktopHandoff = () => { handoffSeqRef.current += 1; setDesktopHandoff(null); };
-  const send: typeof chat.send = (input) => {
-    if (chat.browserMode && toDesktop) {
-      const seq = ++handoffSeqRef.current;
-      const chatId = chatNowRef.current.id;
-      void handoffFiles(input.attachments ?? []).then(({ files, missed }) => {
-        if (handoffSeqRef.current === seq) setDesktopHandoff({ prompt: input.prompt, files, missed, input, seq, chatId });
-      });
-      return;
-    }
-    chat.send(input);
-  };
+  const toApp = useDesktopHandoff({ id: chat.conversationId ?? chat.activeConversation ?? null, send: chat.send, holdWaiting: chat.holdWaiting });
+  const desktopHandoff = toApp.handoff;
+  const send: typeof chat.send = (input) => { (chat.browserMode && toDesktop ? toApp.open : chat.send)(input); };
+  // What was said for after a run goes once its chat is free, as if it had been typed then.
+  const sendWaiting = (id: string) => { const prompt = chat.claimWaiting(id); if (prompt) send({ prompt, waited: id }); };
+  const nextToGo = chat.nextToGo?.id;
+  const waitsForOthers = chat.busy && !chat.busyHere && (chat.startWaits || (runLimit !== null && chat.runCount >= runLimit));
+  useEffect(() => {
+    if (nextToGo && !waitsForOthers && providers.length > 0) sendWaiting(nextToGo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by what decides it; the functions are new on every render
+  }, [nextToGo, waitsForOthers, providers.length]);
   // "Use my devices instead": switch Settings → Browser back to My devices and send the same
   // message here, so a paired extension, CLI or desktop app gets it through the relay. Only if
   // the dialog is still this one and the same chat is still on screen once the switch is saved.
   const sendViaMyDevices = async () => {
-    const pending = desktopHandoff;
-    if (!pending) return;
-    const outcome = await switchThenSend({
-      switchToDevices: async () => { setBrowserPrefs(await setBrowserSource('device')); },
-      stillWanted: () => handoffSeqRef.current === pending.seq && chatNowRef.current.id === pending.chatId,
-      send: () => { closeDesktopHandoff(); chatNowRef.current.send(pending.input); },
-    });
+    const outcome = await toApp.sendHere(async () => { setBrowserPrefs(await setBrowserSource('device')); });
     if (outcome === 'failed') toast('Could not switch to your devices. Try Settings → Browser.');
-    else if (outcome === 'dropped' && handoffSeqRef.current === pending.seq) {
-      // Still open, but another chat is on screen now: don't send into it.
-      closeDesktopHandoff();
-      toast('Switched to My devices. Send your message again in the chat you want it in.');
-    }
+    else if (outcome === 'elsewhere') toast('Switched to My devices. Send your message again in the chat you want it in.');
   };
   // The files in this chat's sandboxes, for a reply's backticked paths (Message.tsx). Kept the
   // same function while the chat and run are, so a reply doesn't read the sandbox every render.
@@ -594,7 +573,7 @@ export default function App() {
             // This chat's run only: a run left going in another chat is not this one's progress.
             busy={chat.busyHere}
             // Other chats may run alongside, up to the plan's limit: at the limit, this one waits.
-            elsewhereBusy={chat.busy && !chat.busyHere && (chat.startWaits || (runLimit !== null && chat.runCount >= runLimit))}
+            elsewhereBusy={waitsForOthers}
             error={chat.error}
             status={chat.status}
             hasProviders={providers.length > 0}
@@ -620,6 +599,12 @@ export default function App() {
             onSkillChange={setSkillId}
             onSend={send}
             onStop={chat.stop}
+            onSay={chat.say}
+            said={chat.said}
+            upNext={chat.upNext}
+            onSetCourse={chat.setCourse}
+            onTakeBack={chat.takeBack}
+            onSendWaiting={sendWaiting}
             browserLiveView={chat.browserLiveView}
             browserActive={chat.browserActive}
             browserFrame={chat.browserFrame}
@@ -808,7 +793,7 @@ export default function App() {
               ...continueTranscript,
               messages: [
                 ...continueTranscript.messages,
-                { role: 'user', content: desktopHandoff.prompt, ...(desktopHandoff.files.length ? { attachments: desktopHandoff.files } : {}) },
+                { role: 'user', content: desktopHandoff.input.prompt, ...(desktopHandoff.files.length ? { attachments: desktopHandoff.files } : {}) },
               ],
             }}
             notice={desktopHandoffNotice(desktopHandoff.files.map(handoffFileName), desktopHandoff.missed)}
@@ -819,7 +804,7 @@ export default function App() {
                 onChoose: sendViaMyDevices,
               },
             } : {})}
-            onClose={closeDesktopHandoff}
+            onClose={toApp.close}
             onRedeemed={handleRedeemed}
           />
         )}

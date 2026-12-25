@@ -25,6 +25,8 @@ import KeysText from './KeysText.js';
 import { ClarificationPrompt } from './ClarificationPrompt.js';
 import { takePendingPrompt } from '../lib/pendingPrompt.js';
 import { useEngineStatus } from '../lib/localModel/useEngineStatus.js';
+import { SaidInChat, UpNextList } from './SaidList.js';
+import type { Said, UpNext } from './useSaid.js';
 import type { ToolApproval } from './useChatSession.js';
 
 interface Props {
@@ -53,6 +55,14 @@ interface Props {
   onSkillChange: (id: string) => void;
   onSend: (input: SendInput) => void;
   onStop: () => void;
+  /** Say something to the run going on here. */
+  onSay?: (text: string) => void;
+  /** What was said to it, and what goes once it is over (useSaid.ts). */
+  said?: readonly Said[];
+  upNext?: readonly UpNext[];
+  onSetCourse?: (id: string, as: 'change' | 'next') => void;
+  onTakeBack?: (id: string) => void;
+  onSendWaiting?: (id: string) => void;
   onRegenerate: (assistantId?: string) => void;
   /** Branching: edit a user turn (forks a new branch and re-runs). */
   onEditMessage: (messageId: string, newText: string) => void;
@@ -138,6 +148,7 @@ interface Props {
 export default function ChatPanel({
   workspace, workspaceRun, openLocalFile, listLocalFiles,
   messages, busy, elsewhereBusy = false, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
+  onSay, said = [], upNext = [], onSetCourse, onTakeBack, onSendWaiting,
   onEditMessage, onDeleteMessage, onSelectSibling,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   clarifications, onAnswerClarification,
@@ -176,7 +187,7 @@ export default function ChatPanel({
     if (!el) return;
     if (el.scrollTo) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     else el.scrollTop = el.scrollHeight;
-  }, [messages, status]);
+  }, [messages, status, said.length]);
 
   // A run starting: a drop leaves the composer's button and falls into the
   // run's Cascade mark, so the hand-off from you to the organization is seen.
@@ -300,6 +311,10 @@ export default function ChatPanel({
                       exit={{ opacity: 0 }}
                       transition={m.role === 'user' ? { type: 'spring', stiffness: 380, damping: 26 } : { duration: 0.25, ease: 'easeOut' }}
                     >
+                      {/* What was asked for along the way, between the request and its answer. */}
+                      {m.role === 'assistant' && (m.streaming
+                        ? said.length > 0 && <div className="mb-[26px]"><SaidInChat items={said} live onLater={(id) => onSetCourse?.(id, 'next')} /></div>
+                        : m.steered && <SaidInChat items={m.steered} />)}
                       <Message
                         message={m}
                         busy={busy}
@@ -313,6 +328,7 @@ export default function ChatPanel({
                     </motion.div>
                   ))}
                 </AnimatePresence>
+                {busy && !last?.streaming && <SaidInChat items={said} live onLater={(id) => onSetCourse?.(id, 'next')} />}
                 {compactionNotice && (
                   <div className={note}><Layers size={14} className="shrink-0 text-ink-500" /><span>{compactionNotice}</span></div>
                 )}
@@ -421,7 +437,9 @@ export default function ChatPanel({
                 <span>This chat is filling the model's window — start a new chat to keep replies sharp.</span>
               </div>
             )}
+            <UpNextList items={upNext} onNow={(id) => onSetCourse?.(id, 'change')} onSend={(id) => onSendWaiting?.(id)} onRemove={(id) => onTakeBack?.(id)} />
             <Composer
+              onSay={onSay}
               skills={skills}
               skillId={skillId}
               onSkillChange={onSkillChange}

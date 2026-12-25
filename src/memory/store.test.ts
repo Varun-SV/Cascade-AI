@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MemoryStore } from './store.js';
 import { openSqlite } from '../utils/sqlite.js';
+import { conversationHistory, fromStore, lastPrompt } from '../cli/repl/transcript.js';
 
 // Node's own SQLite (utils/sqlite.ts) is always there: nothing native to be missing.
 const hasSqlite = (() => {
@@ -177,6 +178,30 @@ describe('MemoryStore export / import (v0.15.0)', () => {
     const merged = store.getModelProfile('my-custom.gguf', 'openai-compatible');
     expect(merged?.supportsToolUse).toBe(false);
     expect(merged?.specializations).toEqual(['code']);
+    store.close();
+  });
+});
+
+describe('something asked for while a run was going', () => {
+  it.skipIf(!hasSqlite)('is still part of the request before it once the session is opened again, branched or imported elsewhere', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-store-'));
+    tempDirs.push(dir);
+    // A database from before there was such a thing.
+    const old = openSqlite(path.join(dir, 'memory.db'));
+    old.exec('CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL, tokens TEXT, agent_messages TEXT)');
+    old.close();
+    const store = new MemoryStore(path.join(dir, 'memory.db'));
+    const at = '2026-12-25T10:00:00.000Z'; // all in one moment: they stay in order
+    store.createSession({ id: 's', title: 'API', createdAt: at, updatedAt: at, identityId: 'default', workspacePath: '/tmp/p', messages: [], metadata: { totalTokens: 0, totalCostUsd: 0, modelsUsed: [], toolsUsed: [], taskCount: 0 } });
+    for (const [id, role, content, more] of [['z', 'user', 'Build an API in Go', {}], ['b', 'user', 'Use Rust', { added: true }], ['a', 'assistant', 'Here it is', {}]] as const) store.addMessage({ id, sessionId: 's', role, content, timestamp: at, ...more });
+    const [copy] = store.importSessions(JSON.parse(JSON.stringify(store.exportSessions(['s']))));
+    store.branchSession('s', 'branch');
+    for (const id of ['s', copy!.id, 'branch']) {
+      const messages = fromStore(store.getSession(id)!.messages);
+      expect(messages.map((m) => [m.content, m.added])).toEqual([['Build an API in Go', undefined], ['Use Rust', true], ['Here it is', undefined]]);
+      expect(lastPrompt(messages)).toMatch(/^Build an API in Go\n[\s\S]*- Use Rust$/);
+      expect(conversationHistory(messages)).toHaveLength(2);
+    }
     store.close();
   });
 });

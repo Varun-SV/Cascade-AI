@@ -64,6 +64,8 @@ export interface CloudMessage {
   attachments?: MessageAttachment[];
   /** Branching: ids of this message and its siblings, oldest first (for < n/m >). */
   siblingIds?: string[];
+  /** What the user said to the run while it was writing this reply, and what came of it. */
+  steered?: import('../chat/useSaid.js').Said[];
 }
 
 export interface Skill {

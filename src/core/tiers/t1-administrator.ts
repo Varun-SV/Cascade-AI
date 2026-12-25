@@ -41,7 +41,10 @@ import { canProduceFiles, canProduceNonDiskDeliverables, hasFileWritingTool } fr
 import { planSpecShape, quotedFieldRules } from './plan-spec.js';
 import { REPORTING_INTEGRITY_RULE } from './integrity.js';
 import { describeBrowserForPlanner } from './browser-planning.js';
-import { acceptanceChecksPrompt, acceptanceDirFor, acceptanceStatus, parseAcceptanceChecks, withAcceptanceChecks, type AcceptanceChecks } from './acceptance-checks.js';
+import { ACCEPTANCE_SECTION_ID, acceptanceChecksPrompt, acceptanceDirFor, acceptanceStatus, parseAcceptanceChecks, withAcceptanceChecks, type AcceptanceChecks } from './acceptance-checks.js';
+import { baseFirst } from '../steering/adjust.js';
+import { withChanges } from '../steering/changes.js';
+import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
@@ -139,6 +142,17 @@ QUALITY RULES:
 - If the plan would naturally produce fewer than 2 independent sections, prefer Moderate routing (single T2).${generation ? `\n\n${generation}` : ''}${browser ? `\n\n${browser}` : ''}`;
 }
 
+/** A section given out, its manager and, once it is handed in, its result. */
+interface Part {
+  id: string;
+  section: T1ToT2Assignment;
+  manager: T2Manager;
+  work?: Promise<T2Result>;
+  result?: T2Result;
+}
+
+const RUN_TESTS_AGAIN = 'The other sections have worked it in. Run the acceptance tests again and put right what they find, as before. A test that contradicts this change is out of date: leave it failing, and say which one and why.';
+
 export interface TaskPlan {
   complexity: TaskComplexity;
   sections: T1ToT2Assignment[];
@@ -194,11 +208,22 @@ function sectionOutputs(result: T2Result): string {
     .join('\n\n');
 }
 
-export class T1Administrator extends BaseTier {
+export class T1Administrator extends BaseTier implements Steerable {
   protected router: CascadeRouter;
   private toolRegistry: ToolRegistry;
   private config: CascadeConfig;
   private t2Managers: Map<string, T2Manager> = new Map();
+  private parts: Part[] = [];
+  // ── What the user asks for while the run is going on (steering/) ──
+  /** Sections handed in before a change to them came: to be taken up again, and being so. */
+  private toTakeUp = new Set<Part>();
+  private takenUp = new Map<Part, Promise<void>>();
+  /** What a section's result became after that. */
+  private replaced = new Map<T2Result, T2Result>();
+  /** A section has been redone since the acceptance tests began. */
+  private testsOutOfDate = false;
+  /** How many changes there have been to sections, so a review knows whether one came during it. */
+  private changesHeard = 0;
   private escalations: EscalationPayload[] = [];
   /** When this run began: files changed after it are this run's, for the final answer. */
   private runStartedAt = 0;
@@ -314,6 +339,11 @@ export class T1Administrator extends BaseTier {
     this.signal = signal;
     this.taskId = taskId;
     this.runStartedAt = Date.now();
+    this.parts = [];
+    this.toTakeUp.clear();
+    this.takenUp.clear();
+    this.replaced.clear();
+    this.testsOutOfDate = false;
     this.setLabel('Administrator');
     const m = this.router.getModelForTier('T1');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
@@ -358,7 +388,7 @@ export class T1Administrator extends BaseTier {
 
     // Step 2: Decompose task into sections (drafted, then reviewed, where
     // Cascade Auto has a cheaper model to draft with: planWithReview).
-    let plan = await this.planWithReview(enrichedPrompt, systemContext);
+    let plan = await this.planned(() => this.planWithReview(this.now(enrichedPrompt), systemContext));
 
     this.sendStatusUpdate({
       progressPct: 10,
@@ -379,7 +409,7 @@ export class T1Administrator extends BaseTier {
       let round = 0;
       for (;;) {
         // Optional automated critique of the CURRENT plan, shown in the dialog.
-        const critique = reviewer ? (await this.reviewPlan(plan, enrichedPrompt)) ?? undefined : undefined;
+        const critique = reviewer ? (await this.reviewPlan(plan, this.now(enrichedPrompt))) ?? undefined : undefined;
         this.sendStatusUpdate({
           progressPct: 10,
           currentAction: 'Boardroom: waiting for plan approval',
@@ -405,10 +435,10 @@ export class T1Administrator extends BaseTier {
         if (decision.note?.trim() && round < maxRounds) {
           round++;
           this.log(`Boardroom note — re-planning (round ${round}/${maxRounds}): ${decision.note}`);
-          plan = await this.decomposeTask(
-            `${enrichedPrompt}\n\nBoard guidance (must be followed in the plan): ${decision.note}`,
+          plan = await this.planned(() => this.decomposeTask(
+            `${this.now(enrichedPrompt)}\n\nBoard guidance (must be followed in the plan): ${decision.note}`,
             systemContext,
-          );
+          ));
           this.emit('plan', { taskId: this.taskId, plan });
           continue; // re-ask with the revised plan
         }
@@ -422,7 +452,9 @@ export class T1Administrator extends BaseTier {
 
     // Check by running: acceptance tests written from the request and the
     // approved plan, before any worker starts (acceptance-checks.ts).
-    this.acceptance = await this.writeAcceptanceChecks(enrichedPrompt, plan);
+    const steering = this.router.getSteering?.();
+    const write = () => this.writeAcceptanceChecks(this.now(enrichedPrompt), plan);
+    this.acceptance = steering ? await steering.testWith(steering.changes().map((c) => c.id), write) : await write();
     if (this.acceptance) {
       plan = withAcceptanceChecks(plan, this.acceptance);
       this.emit('plan', { taskId: this.taskId, plan });
@@ -453,7 +485,14 @@ export class T1Administrator extends BaseTier {
     // are what a fix pass is shown as already on disk.
     const plannedSections = [...plan.sections];
     while (pass <= maxReplanPasses && !this.router.isWrappingUp?.()) {
-      const reviewResult = await this.reviewT2Outputs(enrichedPrompt, plan, allT2Results);
+      // What the user has asked for in sections already handed in, first.
+      await this.workChangesIn();
+      allT2Results = this.latest(allT2Results);
+      const heard = this.changesHeard;
+      const reviewResult = await this.reviewT2Outputs(this.now(enrichedPrompt), plan, allT2Results);
+      // Something was asked for while it was being reviewed: the work is not what the review saw.
+      await this.router.getSteering?.()?.settled();
+      if (this.changesHeard !== heard) continue;
       if (reviewResult.approved) {
         this.log('T1 Review passed.');
         // Sent so the UI can drop a rejection card from the previous pass.
@@ -497,12 +536,12 @@ export class T1Administrator extends BaseTier {
       const correctionContext = [systemContext, completedSummary, onDisk].filter(Boolean).join('\n\n') || undefined;
       let correctionPlan: TaskPlan;
       try {
-        correctionPlan = await this.decomposeTask(`The previous execution plan failed to fully satisfy the original goal or encountered errors.
+        correctionPlan = await this.planned(() => this.decomposeTask(`The previous execution plan failed to fully satisfy the original goal or encountered errors.
 Review reason: ${reviewResult.reason}
 
-Original goal: ${enrichedPrompt}
+Original goal: ${this.now(enrichedPrompt)}
 
-Create a CORRECTION PLAN that contains only the new sections needed to fix the issues. Do not repeat successful sections.${onDisk ? ' Files listed as already in the workspace are there now: plan to check, fix or finish them where they are, and write one again from scratch only when the review says it is wrong.' : ''}`, correctionContext);
+Create a CORRECTION PLAN that contains only the new sections needed to fix the issues. Do not repeat successful sections.${onDisk ? ' Files listed as already in the workspace are there now: plan to check, fix or finish them where they are, and write one again from scratch only when the review says it is wrong.' : ''}`, correctionContext));
       } catch (err) {
         // The budget ran down to the answer's reserve during the review: write
         // the answer from what is done rather than lose it.
@@ -530,6 +569,12 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       pass++;
     }
 
+    // The last word on the work. From here on the answer is written, and what the user sends is for
+    // the next run.
+    do await this.router.getSteering?.()?.settled(); while (await this.workChangesIn());
+    allT2Results = this.latest(allT2Results);
+    this.router.getSteering?.()?.close();
+
     this.sendStatusUpdate({
       progressPct: 95,
       currentAction: 'Compiling final output',
@@ -549,12 +594,115 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     });
 
     // Step 5: Compile final output
-    const output = await this.compileFinalOutput(userPrompt, plan, allT2Results, plannedSections);
+    const output = await this.compileFinalOutput(this.now(userPrompt), plan, allT2Results, plannedSections);
 
     this.setStatus('COMPLETED', output);
     this.sendStatusUpdate({ progressPct: 100, currentAction: 'Task complete', status: 'IN_PROGRESS', output });
 
     return { output, t2Results: allT2Results, taskId: this.taskId, complexity: plan.complexity };
+  }
+
+  // ── What the user asks for while the run is going on ──
+
+  /** The request as it stands: every plan, review and answer from now on is made from this. */
+  private now(request: string): string {
+    return withChanges(request, this.router.getSteering?.()?.changes());
+  }
+
+  /** Make a plan from the request as it stands, with all that was asked for so far in it. */
+  private planned(plan: () => Promise<TaskPlan>): Promise<TaskPlan> {
+    const steering = this.router.getSteering?.();
+    return steering ? steering.planWith(steering.changes().map((c) => c.id), plan) : plan();
+  }
+
+  workParts(): WorkPart[] {
+    return this.parts.filter((p) => !isAcceptanceRun(p)).map((p) => ({
+      id: p.id, title: p.section.sectionTitle, about: p.section.description,
+      state: this.takenUp.has(p) || (p.work && !p.result) ? 'working' : p.result ? 'done' : 'waiting',
+    }));
+  }
+
+  /** The user has asked for a change: known here at once, and passed to the managers it is for. */
+  takeChange(change: UserChange, ids: readonly string[]): void {
+    const parts = this.parts.filter((p) => ids.includes(p.id));
+    this.changesHeard += parts.length;
+    this.sendStatusUpdate({
+      progressPct: this.progress, status: 'IN_PROGRESS',
+      currentAction: parts.length ? `Passed your change to ${parts.map((p) => p.section.sectionTitle).join(' and ')}` : 'Your change goes into the plan',
+    });
+    for (const part of parts) if (!part.manager.takeChange(change)) this.toTakeUp.add(part);
+    // At once, where work goes on side by side. What is left is done before the next review.
+    if (this.router.getT3ExecutionMode?.() !== 'sequential') this.takeUpAgain();
+  }
+
+  private takeUpAgain(): void {
+    if (this.router.isWrappingUp?.()) return;
+    const oneByOne = this.router.getT3ExecutionMode?.() === 'sequential';
+    for (const part of baseFirst([...this.toTakeUp], (p) => p.section.sectionId, (p) => p.section.dependsOn ?? [])) {
+      if (this.takenUp.has(part)) continue;
+      this.toTakeUp.delete(part);
+      // After what it builds on, or after all before it where one model does all the work.
+      const first = [...this.takenUp].filter(([p]) => oneByOne || part.section.dependsOn?.includes(p.section.sectionId)).map(([, work]) => work);
+      const again = Promise.allSettled(first).then(() => this.takeUp(part)).finally(() => { this.takenUp.delete(part); });
+      this.takenUp.set(part, again);
+      again.catch(() => undefined); // awaited, and its failure dealt with, in workChangesIn
+    }
+  }
+
+  /**
+   * Until none of these sections is being taken up again, or waits to be: where one model does all
+   * the work, that is begun between two sections, here, and nothing else goes on meanwhile.
+   */
+  private async stillTakenUp(sectionIds: readonly string[] = []): Promise<void> {
+    const named = (p: Part) => sectionIds.includes(p.section.sectionId);
+    if ([...this.toTakeUp].some(named)) this.takeUpAgain();
+    const oneByOne = this.router.getT3ExecutionMode?.() === 'sequential';
+    await Promise.allSettled([...this.takenUp].filter(([p]) => oneByOne || named(p)).map(([, work]) => work));
+  }
+
+  private async takeUp(part: Part): Promise<void> {
+    const before = await part.work;
+    // A section with nothing to change yet: the review sends for it again, with the change in the request.
+    if (!before?.t3Results.length) return;
+    this.handIn(part, await part.manager.workIn(part.result ?? before), part.result ?? before);
+  }
+
+  private handIn(part: Part, result: T2Result, before?: T2Result): void {
+    part.result = result;
+    if (before && before !== result) {
+      this.replaced.set(before, result);
+      if (!isAcceptanceRun(part)) this.testsOutOfDate = true;
+      this.emit('section:complete', { id: part.id, title: result.sectionTitle, status: result.status, output: result.sectionSummary, revised: true });
+    }
+    for (const c of result.changes ?? []) if (c.in) this.router.getSteering?.()?.workedIn(c.id, part.id);
+  }
+
+  /** The changes to sections that had been handed in, worked in. False when there were none. */
+  private async workChangesIn(): Promise<boolean> {
+    let any = false;
+    while (this.takenUp.size || (this.toTakeUp.size && !this.router.isWrappingUp?.())) {
+      any = true;
+      this.throwIfCancelled();
+      this.takeUpAgain();
+      await Promise.all(this.takenUp.values());
+    }
+    // The tests ran on the work as it was before, whenever that was redone: a review may have gone on meanwhile.
+    const tests = this.parts.filter((p) => isAcceptanceRun(p) && p.result?.t3Results.length).at(-1);
+    const change = this.router.getSteering?.()?.changes().at(-1);
+    if (!this.testsOutOfDate || !tests || !change || this.router.isWrappingUp?.()) return any;
+    this.testsOutOfDate = false;
+    tests.manager.takeChange(change, RUN_TESTS_AGAIN);
+    await this.takeUp(tests);
+    return true;
+  }
+
+  /** Results as they are after what the user asked for was worked in. */
+  private latest(results: T2Result[]): T2Result[] {
+    return results.map((r) => {
+      let now = r;
+      for (let next = this.replaced.get(now); next; next = this.replaced.get(now)) now = next;
+      return now;
+    });
   }
 
   /** A section with the user's request and the planner's requirements, unless it carries its own. */
@@ -615,12 +763,16 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // correction plan that redoes exactly the work the user just chose to
     // stop. Kept IN the prompt (not filtered out) so its absence doesn't
     // itself read as a gap; the note tells the reviewer what the silence means.
+    const steering = this.router.getSteering?.();
     const sectionsText = t2Results
       .map((r) => {
         const skipNote = r.userSkipped
           ? '\n[The user was asked to retry or skip this section and explicitly chose to SKIP it. This is an intentional decision, not a failure — do not cite it as a reason to reject.]'
           : '';
-        return `**${r.sectionTitle}**\n${r.sectionSummary}${skipNote}`;
+        // Without one the user has taken back since the section was handed in.
+        const changeNotes = (r.changes ?? []).filter((c) => !steering || steering.stands(c.id)).map((c) => `\n[While the work was going on the user asked for: "${c.text}". ${c.in
+          ? 'This section has worked it in.' : 'Whether it is in this section could not be confirmed: look for it.'}]`).join('');
+        return `**${r.sectionTitle}**\n${r.sectionSummary}${skipNote}${changeNotes}`;
       })
       .join('\n\n');
 
@@ -1309,6 +1461,16 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
       if (node) section.dependsOn = [...node.dependsOn];
     }
 
+    // Someone the user's changes can go to, those from before there was a plan first. A fix pass may
+    // use a section's id again.
+    const parts = sections.map((section, i): Part => {
+      const taken = this.parts.some((p) => p.id === section.sectionId);
+      const part = { id: taken ? `${section.sectionId}-${this.parts.length}` : section.sectionId, section, manager: managers[i]! };
+      this.parts.push(part);
+      return part;
+    });
+    this.router.getSteering?.()?.planned();
+
     const resultMap = new Map<string, T2Result>();
     const totalSections = compiled.graph.nodes.length;
     let completedSections = 0;
@@ -1329,6 +1491,7 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
           // is what `managers` is parallel to — findIndex would be wrong if the
           // compiler ever dropped a malformed node.
           const manager = managers[node.ordinal]!;
+          const part = parts[node.ordinal]!;
 
           const progressPct = 10 + Math.floor((completedSections / totalSections) * 85);
           this.sendStatusUpdate({
@@ -1339,14 +1502,20 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
 
           this.throwIfCancelled();
 
+          // What it builds on as the user wants it now, not as it was first handed in.
+          await this.stillTakenUp(section.dependsOn);
+
           if (this.router.isWrappingUp?.()) return this.notStartedForBudget(section);
+          if (isAcceptanceRun(part)) this.testsOutOfDate = false;
 
           try {
-            const result = await manager.execute(
+            part.work = manager.execute(
               this.withRequestContext(section),
               taskId,
               this.signal,
             );
+            const result = await part.work;
+            this.handIn(part, result);
             manager.shareCompletedOutput(section.sectionId, result.sectionSummary);
             if (result.status === 'ESCALATED') {
               this.escalations.push({
@@ -1446,7 +1615,7 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
           // until the run returns would defeat the purpose: the cases worth
           // resuming from are exactly the ones where it never returns.
           this.emit('section:complete', {
-            id: node.id,
+            id: parts[node.ordinal]!.id,
             title: result.sectionTitle,
             status: result.status,
             output: result.sectionSummary,
@@ -1621,7 +1790,7 @@ Instructions:
    */
   private async evaluatePermissionAtT1(req: PermissionRequest): Promise<PermissionDecision | null> {
     const prompt = `You are T1 Administrator. Overall task goal:
-${this.taskGoal}
+${this.now(this.taskGoal)}
 
 A T3 Worker (inside section "${req.sectionContext}") wants to:
 Tool: ${req.toolName}
@@ -1656,6 +1825,9 @@ Reply with exactly one word: YES, NO, or UNSURE.
 }
 
 /** A fix pass's section title: "Fix 1 · <title>", never prefixed twice. */
+/** The section that runs the acceptance tests: the administrator's own, never a change's. */
+const isAcceptanceRun = (p: Part): boolean => p.section.sectionId.startsWith(ACCEPTANCE_SECTION_ID);
+
 export function fixTitle(pass: number, title: string): string {
   const bare = title.replace(/^Fix \d+ · /, '');
   return `Fix ${pass} · ${bare}`;

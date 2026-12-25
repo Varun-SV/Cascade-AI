@@ -11,11 +11,13 @@ import 'katex/dist/katex.min.css';
 import { MermaidBlock } from './MermaidBlock.js';
 import { CHAT_REHYPE_PLUGINS, CHAT_REMARK_PLUGINS, createAnswerPreparer, usePacedText } from '../lib/markdown.js';
 import { SessionRating } from './SessionRating.js';
-import { useAppDispatch, useAppSelector, appendMessage, finalizeLastMessage, setSessionId, loadTranscript, runStarted, clearComposerDraft, type ChatAttachmentRef } from '../store/index.js';
+import { useAppDispatch, useAppSelector, finalizeLastMessage, loadTranscript, clearComposerDraft, type ChatAttachmentRef } from '../store/index.js';
+import { useAsk } from '../lib/useAsk.js';
+import { SaidInChat, UpNextList } from './SaidList.js';
 import { composerStep } from '../lib/drafts.js';
-import { THINKING_LABELS, THINKING_LEVELS, loadThinkingLevel, saveThinkingLevel, thinkingField, thinkingUnavailable, type ThinkingLevel } from '../lib/thinking.js';
+import { THINKING_LABELS, THINKING_LEVELS, loadThinkingLevel, saveThinkingLevel, thinkingUnavailable, type ThinkingLevel } from '../lib/thinking.js';
 import { IMAGE_TYPES, MAX_FILES, attachmentName, readImageFile, uploadAttachment, useAttachmentImage } from '../lib/attachments.js';
-import { fetchSessionTranscript } from '../utils/sessionLoad.js';
+import { openSession } from '../utils/sessionLoad.js';
 
 // Reasoning-tuned models (Anthropic thinking_delta, OpenAI reasoning_content,
 // and local GGUF models that emit it natively) all surface their "thinking"
@@ -201,7 +203,7 @@ export function ChatPanel({ socket, compact }: Props) {
   const dispatch = useAppDispatch();
   const messages = useAppSelector((s) => s.app.messages);
   const sessionId = useAppSelector((s) => s.app.sessionId);
-  const { activeModel, sessions, activeSessionId, backendPort, authToken, forceTier } = useAppSelector((s) => s.app);
+  const { sessions, activeSessionId, backendPort, authToken } = useAppSelector((s) => s.app);
   // The run's thinking level: kept between launches, sent with every message.
   const [thinking, setThinking] = useState<ThinkingLevel>(() => loadThinkingLevel());
   const [noThinking, setNoThinking] = useState(false);
@@ -226,7 +228,7 @@ export function ChatPanel({ socket, compact }: Props) {
   // Run-in-flight lives in the STORE (runActive), not component state: views are
   // conditionally mounted, so local state died on view switch and took the Stop
   // button with it while the backend kept running.
-  const streaming = useAppSelector((s) => s.app.runActive);
+  const { ask, say, setCourse, takeBack, sendWaiting, running: streaming, saidHere } = useAsk(socket);
   const runSessionId = useAppSelector((s) => s.app.runSessionId);
   const [sessionDone, setSessionDone] = useState(false);
   const [costByFeature, setCostByFeature] = useState<Record<string, number> | null>(null);
@@ -243,22 +245,17 @@ export function ChatPanel({ socket, compact }: Props) {
   // Compact mode (Code view's docked panel): a small picker replaces the full
   // session sidebar — select a past session to load and continue it in place.
   const pickSession = async (id: string) => {
-    const current = activeSessionId ?? sessionId;
     if (!id) {
       // "New chat": fresh id now so the first send persists under it.
       dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
       return;
     }
-    if (id === current) return;
-    if (current && socket) socket.emit('leave:session', { sessionId: current });
-    if (socket) socket.emit('join:session', { sessionId: id });
-    const history = await fetchSessionTranscript(backendPort, authToken, id);
-    dispatch(loadTranscript({ sessionId: id, messages: history ?? [] }));
+    await openSession(socket, id);
   };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, saidHere.length]);
 
   useEffect(() => {
     if (!socket) return;
@@ -334,35 +331,21 @@ export function ChatPanel({ socket, compact }: Props) {
     }
   };
 
+  const canSend = !!input.trim() && !!socket && !uploading && !dictation.pending;
   const send = () => {
-    if (!input.trim() || !socket || streaming || uploading || dictation.pending) return;
+    if (!canSend) return;
+    if (streaming && pending.length) { setFileError('A message with a file can go once this answer is done.'); return; }
     messageSent(dictation.takeDictated());
-    // The client owns the session id: generate one on the first send of a
-    // fresh chat so the backend persists under it and the session appears in
-    // the list immediately; subsequent sends continue the same session.
-    let sid = sessionId;
-    if (!sid) { sid = crypto.randomUUID(); dispatch(setSessionId(sid)); }
-    const files = pending;
-    const userMsg = { id: crypto.randomUUID(), role: 'user' as const, content: input.trim(), timestamp: Date.now(), ...(files.length ? { attachments: files } : {}) };
-    const assistantMsg = { id: crypto.randomUUID(), role: 'assistant' as const, content: '', timestamp: Date.now(), streaming: true };
-    dispatch(appendMessage(userMsg));
-    dispatch(appendMessage(assistantMsg));
-    socket.emit('cascade:run', {
-      prompt: input.trim(), model: activeModel.chat, sessionId: sid,
-      ...(forceTier !== 'auto' ? { forceTier } : {}),
-      ...thinkingField(thinking, noThinking),
-      ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
-    });
+    const text = input.trim();
     setInput('');
-    setPending([]);
     setFileError(null);
+    if (streaming) { say(text); return; }
+    const sid = ask(text, { files: pending });
+    setPending([]);
     if (composerDrafts[sid]) dispatch(clearComposerDraft(sid));
     draftShownFor.current = null;
-    dispatch(runStarted({ sessionId: sid }));
     setSessionDone(false);
   };
-
-  const canSend = !!input.trim() && !!socket && !streaming && !uploading && !dictation.pending;
 
   const sortedSessions = [...sessions].sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
@@ -407,6 +390,7 @@ export function ChatPanel({ socket, compact }: Props) {
         {messages.map((msg) => (
           <MessageBubble key={msg.id} message={msg} compact={compact} />
         ))}
+        <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />
         {sessionDone && messages.length > 0 && (
           <div style={{ padding: '0 4px' }}>
             {costByFeature && Object.keys(costByFeature).length > 0 && (
@@ -429,6 +413,7 @@ export function ChatPanel({ socket, compact }: Props) {
         <div ref={bottomRef} />
       </div>
 
+      <UpNextList items={saidHere} onNow={(id) => setCourse(id, 'change')} onSend={sendWaiting} onRemove={takeBack} />
       {/* Files for the next message */}
       {(pending.length > 0 || uploading || fileError) && (
         <div style={{ padding: compact ? '8px 8px 0' : '10px 12px 0', borderTop: '1px solid var(--border)', background: 'var(--bg-surface)', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -481,7 +466,7 @@ export function ChatPanel({ socket, compact }: Props) {
             if (dictation.onKey(e.key)) e.preventDefault();
             else if (e.key === 'Enter') { e.preventDefault(); send(); }
           }}
-          placeholder="Message Cascade…  (Enter to send)"
+          placeholder={streaming ? 'Change something, or say what comes next' : 'Message Cascade…  (Enter to send)'}
           rows={compact ? 1 : 2}
           style={{
             flex: 1, resize: 'none', background: 'var(--bg-raised)',
@@ -494,7 +479,7 @@ export function ChatPanel({ socket, compact }: Props) {
           }}
         />
         <DictationButton control={dictation} size={compact ? 34 : 42} icon={compact ? 14 : 16} />
-        {streaming ? (
+        {streaming && (
           <button
             onClick={() => {
               // Target the actual in-flight run; the store's runActive is only
@@ -518,7 +503,8 @@ export function ChatPanel({ socket, compact }: Props) {
           >
             <Square size={compact ? 12 : 14} fill="currentColor" />
           </button>
-        ) : (
+        )}
+        {(!streaming || input.trim()) && (
           <button
             onClick={send}
             disabled={!canSend}

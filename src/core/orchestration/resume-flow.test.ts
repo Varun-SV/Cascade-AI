@@ -12,7 +12,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ResumeStore, summarizeCompleted, type CompletedNode } from './resume-store.js';
+import { ResumeStore, mergeCompleted, summarizeCompleted, type CompletedNode } from './resume-store.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -37,6 +37,16 @@ function buildResumePrompt(prompt: string, partialOutput: string, completed: rea
 }
 
 describe('durable resume flow', () => {
+  it('sets apart what was made without something the user asked for since', () => {
+    const text = summarizeCompleted([
+      { id: 's1', title: 'Backend', status: 'PARTIAL', output: 'A backend in Go', without: ['Use Rust', 'No database'] }, { id: 's2', title: 'Docs', status: 'COMPLETED', output: 'A README' },
+    ]);
+    const [done, open] = text.split('\n\n');
+    expect(done).toBe('ALREADY COMPLETED in a previous attempt — do NOT redo these:\n- [COMPLETED] Docs\n  A README');
+    expect(open).toMatch(/^MADE in a previous attempt, but without what the user asked for since[\s\S]*- \[PARTIAL\] Backend, still without: "Use Rust", "No database"\n {2}A backend in Go$/);
+    expect(summarizeCompleted([{ id: 's1', title: 'Backend', status: 'PARTIAL', output: 'x', without: ['Use Rust'] }])).toMatch(/^MADE in/);
+  });
+
   it('carries finished sections across a simulated process restart', async () => {
     // Run 1 gets two sections done, then the process dies.
     const dying = new ResumeStore({ dir });
@@ -107,21 +117,6 @@ describe('a resumed run must not lose the work it inherited', () => {
     id, title, status: 'COMPLETED', output: `output of ${id}`,
   });
 
-  /** Mirrors Cascade.checkpointRun's merge: inherited nodes + this attempt's. */
-  function cumulative(
-    inherited: readonly CompletedNode[],
-    thisAttempt: readonly CompletedNode[],
-  ): CompletedNode[] {
-    const merged = new Map<string, CompletedNode>();
-    for (const node of inherited) merged.set(node.id, node);
-    for (const node of thisAttempt) {
-      const existing = merged.get(node.id);
-      if (existing?.status === 'COMPLETED' && node.status !== 'COMPLETED') continue;
-      merged.set(node.id, node);
-    }
-    return [...merged.values()];
-  }
-
   it('carries earlier sections through resume -> partial -> interruption -> resume', async () => {
     const store = new ResumeStore({ dir });
 
@@ -143,7 +138,7 @@ describe('a resumed run must not lose the work it inherited', () => {
       prompt: claimed!.checkpoint.prompt,
       reason: 'cancelled',
       partialOutput: 'draft 2',
-      completed: cumulative(inherited, [node('s3', 'Draft')]),
+      completed: mergeCompleted(inherited, [node('s3', 'Draft')]),
     });
     await store.settle(claimed!.claimId);
 
@@ -161,16 +156,25 @@ describe('a resumed run must not lose the work it inherited', () => {
     // direction (PARTIAL -> COMPLETED), so it encoded the rule that caused this.
     const done: CompletedNode = { id: 's1', title: 'Research', status: 'COMPLETED', output: 'full' };
     const worse: CompletedNode = { id: 's1', title: 'Research', status: 'PARTIAL', output: 'thin' };
-    const merged = cumulative([done], [worse]);
+    const merged = mergeCompleted([done], [worse]);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.status).toBe('COMPLETED');
     expect(merged[0]?.output).toBe('full');
   });
 
+  it('keeps what was finished before when the rest is planned under the same names', () => {
+    expect(mergeCompleted([node('s1', 'Research'), node('s2', 'Pricing')], [node('s1', 'Draft')]).map((n) => n.title)).toEqual(['Research', 'Pricing', 'Draft']);
+  });
+
+  it('takes a finished section back once it lacks something the user asked for', () => {
+    const outdated: CompletedNode = { ...node('s1', 'Research'), status: 'PARTIAL', without: ['Only in Asia'] };
+    expect(mergeCompleted([node('s1', 'Research')], [outdated])).toEqual([outdated]);
+  });
+
   it('a re-run section supersedes its inherited copy rather than duplicating', async () => {
     const older: CompletedNode = { id: 's1', title: 'Research', status: 'PARTIAL', output: 'thin' };
     const newer: CompletedNode = { id: 's1', title: 'Research', status: 'COMPLETED', output: 'full' };
-    const merged = cumulative([older], [newer]);
+    const merged = mergeCompleted([older], [newer]);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.output).toBe('full');
   });
