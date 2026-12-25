@@ -7,9 +7,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CascadeRouter, credentialIdentityKeys, discoveryCacheKey, resetCredentialIdentitiesForTest } from './index.js';
 import crypto from 'node:crypto';
-import type { CascadeConfig } from '../../types.js';
+import type { CascadeConfig, ModelInfo } from '../../types.js';
 import { CascadeConfigSchema } from '../../config/schema.js';
-import { DEFAULT_PROVIDER_TPM, TpmLimiter } from './tpm-limiter.js';
+import { TpmLimiter } from './tpm-limiter.js';
 
 let server: http.Server;
 let baseUrl: string;
@@ -180,6 +180,111 @@ describe('CascadeRouter — rate-limit failover retry', () => {
   });
 });
 
+describe('CascadeRouter — a rate limit with one provider', () => {
+  const only = async (more: Partial<CascadeConfig> = {}) => {
+    const { OpenAIProvider } = await import('../../providers/openai.js');
+    const router = new CascadeRouter();
+    (router as unknown as Record<string, unknown>)['detectAvailableProviders'] = vi.fn().mockResolvedValue(new Set(['openai']));
+    await router.init(makeConfig({ providers: [{ type: 'openai', apiKey: 'sk-test' }], ...more }));
+    const limiter = (router as unknown as { tpmLimiter: TpmLimiter }).tpmLimiter;
+    return { router, limiter, stream: vi.spyOn(OpenAIProvider.prototype, 'generateStream'), pinned: router.getAvailableModels().find((m) => m.id === 'gpt-4o')! };
+  };
+  const ok = { content: 'ok', usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120, estimatedCostUsd: 0 }, finishReason: 'stop' } as never;
+  const refusal = (limit?: string) => Object.assign(new Error('429 Rate limit reached'), { status: 429, headers: new Headers(limit ? { 'x-ratelimit-limit-tokens': limit } : {}) });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  it('waits and asks again, rather than fail the work, and goes at the pace the provider names from then on', async () => {
+    const { router, limiter, stream, pinned } = await only();
+    stream.mockRejectedValueOnce(refusal('600000')).mockResolvedValue(ok);
+    vi.useFakeTimers();
+    const call = router.generate('T3', { messages: [{ role: 'user', content: 'hi' }], model: pinned, maxTokens: 1_000 });
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(stream).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await call).content).toBe('ok');
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(limiter.snapshot()['openai']!.tokensPerMinute).toBe(600_000);
+  });
+
+  it('asks the same one again for a call with a picture, which no text model gets instead', async () => {
+    const { AnthropicProvider } = await import('../../providers/anthropic.js');
+    for (const others of [false, true]) {
+      const { router, stream } = await only();
+      const inner = router as unknown as { selector: { selectVisionModel: () => ModelInfo | null; selectForTier: (t: string) => ModelInfo | null } };
+      const blind = { ...router.getAvailableModels().find((m) => m.id === 'gpt-4o')!, id: 'text-only', provider: 'anthropic' as const, isVisionCapable: false };
+      if (others) { const pick = inner.selector.selectForTier.bind(inner.selector); inner.selector.selectForTier = (t) => pick(t) ?? blind; }
+      const text = vi.spyOn(AnthropicProvider.prototype, 'generateStream').mockResolvedValue(ok);
+      const used: string[] = [];
+      let n = 0;
+      stream.mockImplementation(async function (this: { model: ModelInfo }) { used.push(this.model.id); if (!n++) throw refusal('600000'); return ok; });
+      vi.useFakeTimers();
+      const call = router.generate('T1', { messages: [{ role: 'user', content: 'What is this?' }], maxTokens: 100 }, undefined, true);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect((await call).content, String(others)).toBe('ok');
+      expect([used.length, used[0] === used[1], text.mock.calls.length]).toEqual([2, true, 0]);
+      vi.restoreAllMocks(); vi.useRealTimers();
+    }
+  });
+
+  it('says why when the model for a picture is gone for good by then, and gives it to no text model', async () => {
+    const { AnthropicProvider } = await import('../../providers/anthropic.js');
+    const { router, stream } = await only();
+    const inner = router as unknown as { selector: { selectForTier: (t: string) => ModelInfo | null }; failover: { recordFailure: (p: string, r: string, o: object) => void } };
+    const blind = { ...router.getAvailableModels().find((m) => m.id === 'gpt-4o')!, id: 'text-only', provider: 'anthropic' as const, isVisionCapable: false };
+    const text = vi.spyOn(AnthropicProvider.prototype, 'generateStream').mockResolvedValue(ok);
+    stream.mockRejectedValue(refusal('600000'));
+    vi.useFakeTimers();
+    const call = router.generate('T1', { messages: [{ role: 'user', content: 'What is this?' }], maxTokens: 100 }, undefined, true).catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(500);
+    inner.failover.recordFailure('openai', 'quota exhausted', { permanent: true, scope: 'openai', detail: 'Your OpenAI account is out of credit.' });
+    inner.selector.selectForTier = () => blind;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await call).toContain('out of credit');
+    expect([stream.mock.calls.length, text.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it('keeps what was set aside for a call whose provider does not say what it used', async () => {
+    const { router, stream } = await only();
+    const limiter = new TpmLimiter({ openai: 100_000 });
+    (router as unknown as { tpmLimiter: TpmLimiter }).tpmLimiter = limiter;
+    const left = () => limiter.snapshot()['openai']!.available;
+    stream.mockResolvedValue({ ...ok, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0 } });
+    await router.generate('T1', { messages: [{ role: 'user', content: 'Hi' }], maxTokens: 4_000 });
+    expect(left()).toBeLessThan(97_000);
+  });
+
+  it('gives up after a few times, and says what the provider said', async () => {
+    const { router, stream, pinned } = await only();
+    stream.mockRejectedValue(refusal('60000000'));
+    vi.useFakeTimers();
+    const ask = (signal?: AbortSignal) => router.generate('T3', { messages: [{ role: 'user', content: 'hi' }], model: pinned, maxTokens: 100, ...(signal ? { signal } : {}) }).catch((e: Error) => e);
+    const failed = ask();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(String(await failed)).toMatch(/Rate limit reached/);
+    expect(stream).toHaveBeenCalledTimes(4);
+    // Stop is not waited out.
+    const stop = new AbortController();
+    const stopped = ask(stop.signal);
+    await vi.advanceTimersByTimeAsync(500);
+    stop.abort();
+    expect((await stopped as Error).name).toBe('CascadeCancelledError');
+    expect(stream).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not hold back calls the provider takes, and keeps to a limit the user set', async () => {
+    const free = await only();
+    free.stream.mockResolvedValue(ok);
+    await Promise.all(Array.from({ length: 30 }, () => free.router.generate('T3', { messages: [{ role: 'user', content: 'hi' }], model: free.pinned })));
+    expect(free.stream).toHaveBeenCalledTimes(30);
+    vi.restoreAllMocks();
+    const capped = await only({ rateLimits: { providerTpm: { openai: 10_000 } } });
+    capped.stream.mockResolvedValue(ok);
+    await capped.router.generate('T3', { messages: [{ role: 'user', content: 'hi' }], model: capped.pinned, maxTokens: 4_096 });
+    expect(capped.limiter.snapshot()['openai']!.available).toBeGreaterThanOrEqual(9_880); // the 120 it used, not the 4,608 it could have
+    expect(capped.limiter.snapshot()['openai']!.available).toBeLessThan(10_000);
+  });
+});
+
 describe('CascadeRouter — exhausted quota is not a rate limit', () => {
   async function routerWithTwoProviders() {
     const router = new CascadeRouter();
@@ -291,10 +396,6 @@ describe('CascadeRouter — exhausted quota is not a rate limit', () => {
     const pinned = router.getAvailableModels().find((m) => m.provider === 'openai' && m.id === 'gpt-4o');
     // Two calls: a concurrent T3 wave is many workers discovering the same fact.
     //
-    // maxTokens is set only to keep the TpmLimiter out of the way. Left unset,
-    // the reservation defaults to the model's whole maxOutputTokens (~32k for
-    // opus), so the second call alone overruns anthropic's 40k/min bucket and
-    // genuinely waits a full refill interval before it is allowed to proceed.
     await router.generate('T1', { messages: [{ role: 'user', content: 'a' }], model: pinned, maxTokens: 64 });
     await router.generate('T1', { messages: [{ role: 'user', content: 'b' }], model: pinned, maxTokens: 64 });
 
@@ -1778,9 +1879,7 @@ describe('CascadeRouter — live-discovered provider wiring (openai-compatible)'
     // model's own cap (T1's final compilation step asks for 8,000, while an
     // endpoint's listModels() may report a much lower real per-request ceiling) inflated the TPM reservation past what the provider's
     // generateStream() override will actually clamp the request down to —
-    // silently reserving the bucket's ENTIRE 8,000-token default budget for
-    // one call instead of the intended ~4,512, exactly the invariant
-    // DEFAULT_PROVIDER_TPM['openai-compatible']'s own comment documents.
+    // setting aside 8,512 tokens for one call instead of the intended 4,512.
     const { OpenAICompatibleProvider } = await import('../../providers/openai-compatible.js');
     const avail = vi.spyOn(OpenAICompatibleProvider.prototype, 'isAvailable').mockResolvedValue(true);
     const list = vi.spyOn(OpenAICompatibleProvider.prototype, 'listModels').mockResolvedValue([{
@@ -1832,16 +1931,6 @@ describe('CascadeRouter — live-discovered provider wiring (openai-compatible)'
 
     const limiter = (router as unknown as { tpmLimiter: TpmLimiter }).tpmLimiter;
     expect(limiter.snapshot()['openai-compatible']!.tokensPerMinute).toBe(50_000);
-  });
-
-  it('falls back to the conservative default when no override is configured', async () => {
-    const router = new CascadeRouter();
-    (router as unknown as Record<string, unknown>)['detectAvailableProviders'] =
-      vi.fn().mockResolvedValue(new Set());
-    await router.init(makeConfig({ providers: [{ type: 'openai-compatible', apiKey: 'k', baseUrl: 'http://127.0.0.1:9999/v1' }] }));
-
-    const limiter = (router as unknown as { tpmLimiter: TpmLimiter }).tpmLimiter;
-    expect(limiter.snapshot()['openai-compatible']!.tokensPerMinute).toBe(DEFAULT_PROVIDER_TPM['openai-compatible']);
   });
 });
 
