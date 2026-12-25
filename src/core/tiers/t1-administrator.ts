@@ -47,6 +47,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
+import { SECOND_LOOK_SECTION_ID, mayLookAgain, secondLookIsOn, secondLookSection } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -157,6 +158,7 @@ interface Part {
   result?: T2Result;
 }
 
+const LOOK_ONCE_MORE = 'The others have worked it in. Go over it once more: what the change asks for, what it touches, and your script. Put right what does not hold, as before. A rule of yours that contradicts this change is out of date.';
 const RUN_TESTS_AGAIN = 'The other sections have worked it in. Run the acceptance tests again and put right what they find, as before. A test that contradicts this change is out of date: leave it failing, and say which one and why.';
 
 export interface TaskPlan {
@@ -474,6 +476,14 @@ export class T1Administrator extends BaseTier implements Steerable {
     // Step 3: Dispatch T2 managers in parallel
     let allT2Results = await this.dispatchT2Managers(plan.sections);
 
+    // Somebody who made none of it goes over the whole (second-look.ts), before the review reads it.
+    if (mayLookAgain(this.router, this.toolRegistry, this.config)) {
+      const rules = [...new Set([...checklistRules(latestMessage(userPrompt)), ...this.impliedRequirements])];
+      // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
+      const look = { ...secondLookSection(this.now(userPrompt), rules, acceptanceDirFor(this.taskId)), impliedRequirements: [] };
+      allT2Results = [...this.latest(allT2Results), ...await this.dispatchT2Managers([look])];
+    }
+
     // Step 4: T1 Reviewer Phase — corrective re-plan passes with early-stop.
     let pass = 1;
     const maxReplanPasses = this.config.maxReplanPasses ?? 2;
@@ -640,7 +650,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
   }
 
   workParts(): WorkPart[] {
-    return this.parts.filter((p) => !isAcceptanceRun(p)).map((p) => ({
+    return this.parts.filter((p) => !isCheck(p)).map((p) => ({
       id: p.id, title: p.section.sectionTitle, about: p.section.description,
       state: this.takenUp.has(p) || (p.work && !p.result) ? 'working' : p.result ? 'done' : 'waiting',
     }));
@@ -709,7 +719,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     part.result = result;
     if (before && before !== result) {
       this.replaced.set(before, result);
-      if (!isAcceptanceRun(part)) this.testsOutOfDate = true;
+      if (!isCheck(part)) this.testsOutOfDate = true;
       this.emit('section:complete', { id: part.id, title: result.sectionTitle, status: result.status, output: result.sectionSummary, revised: true });
     }
     for (const c of result.changes ?? []) if (c.in) this.router.getSteering?.()?.workedIn(c.id, part.id);
@@ -725,11 +735,11 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       await Promise.all(this.takenUp.values());
     }
     // The tests ran on the work as it was before, whenever that was redone: a review may have gone on meanwhile.
-    const tests = this.parts.filter((p) => isAcceptanceRun(p) && p.result?.t3Results.length).at(-1);
+    const tests = this.parts.filter((p) => isCheck(p) && p.result?.t3Results.length).at(-1);
     const change = this.router.getSteering?.()?.changes().at(-1);
     if (!this.testsOutOfDate || !tests || !change || this.router.isWrappingUp?.()) return any;
     this.testsOutOfDate = false;
-    tests.manager.takeChange(change, RUN_TESTS_AGAIN);
+    tests.manager.takeChange(change, isSecondLook(tests) ? LOOK_ONCE_MORE : RUN_TESTS_AGAIN);
     await this.takeUp(tests);
     return true;
   }
@@ -910,6 +920,8 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
    */
   private async writeAcceptanceChecks(goal: string, plan: TaskPlan): Promise<AcceptanceChecks | null> {
     if (this.config.acceptanceChecks === false || this.router.isWrappingUp?.()) return null;
+    // The work is tried afterwards, by somebody who sees more in it than a plan does.
+    if (secondLookIsOn(this.toolRegistry, this.config)) return null;
     const tools = this.toolRegistry.getToolDefinitions?.().map((t) => t.name) ?? [];
     if (!canProduceFiles(tools)) return null;
     if (this.toolRegistry.getTool?.('file_write')?.remote) return null;
@@ -1521,15 +1533,15 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
 
     // Someone the user's changes can go to, those from before there was a plan first. A fix pass may
     // use a section's id again.
-    const done = this.parts.filter((p) => !isAcceptanceRun(p));
+    const done = this.parts.filter((p) => !isCheck(p));
     const parts = sections.map((section, i): Part => {
       const taken = this.parts.some((p) => p.id === section.sectionId);
       const part: Part = { id: taken ? `${section.sectionId}-${this.parts.length}` : section.sectionId, section, manager: managers[i]!, base: [], handover: [] };
       this.parts.push(part);
       return part;
     });
-    // The tests run what is in the files: they are told nothing of it.
-    for (const part of parts) if (!isAcceptanceRun(part)) part.base = [...done, ...parts.filter((p) => part.section.dependsOn?.includes(p.section.sectionId))];
+    // The tests and the second look go by what is in the files: they are told nothing of it.
+    for (const part of parts) if (!isCheck(part)) part.base = [...done, ...parts.filter((p) => part.section.dependsOn?.includes(p.section.sectionId))];
     this.router.getSteering?.()?.planned();
 
     const resultMap = new Map<string, T2Result>();
@@ -1567,7 +1579,7 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
           await this.stillTakenUp(section.dependsOn);
 
           if (this.router.isWrappingUp?.()) return this.notStartedForBudget(section);
-          if (isAcceptanceRun(part)) this.testsOutOfDate = false;
+          if (isCheck(part)) this.testsOutOfDate = false;
           this.handOn(part);
 
           try {
@@ -1890,7 +1902,8 @@ Reply with exactly one word: YES, NO, or UNSURE.
 
 /** A fix pass's section title: "Fix 1 · <title>", never prefixed twice. */
 /** The section that runs the acceptance tests: the administrator's own, never a change's. */
-const isAcceptanceRun = (p: Part): boolean => p.section.sectionId.startsWith(ACCEPTANCE_SECTION_ID);
+const isCheck = (p: Part): boolean => p.section.sectionId.startsWith(ACCEPTANCE_SECTION_ID) || isSecondLook(p);
+const isSecondLook = (p: Part): boolean => p.section.sectionId === SECOND_LOOK_SECTION_ID;
 
 export function fixTitle(pass: number, title: string): string {
   const bare = title.replace(/^Fix \d+ · /, '');

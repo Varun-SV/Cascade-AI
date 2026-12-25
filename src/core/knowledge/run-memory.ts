@@ -546,6 +546,7 @@ export class RunMemory {
   private commandsRan = false;
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
+  private elsewhere = new Map<string, number>();
   /**
    * Per fact: whether the cheap check (stillTrue) is trusted to drop it. One found
    * in this run is checked only if the check agreed with it then; where it
@@ -930,6 +931,19 @@ export class RunMemory {
       .filter((abs) => { try { return fs.statSync(abs).isFile(); } catch { return false; } })
       .filter((abs) => !(rules?.hasPolicies() && rules.coversFile(abs, this.root)))
       .map((abs) => path.relative(this.root, abs).split(path.sep).join('/') || abs);
+  }
+
+  /** A file a worker wrote on another machine (a sandbox, a workspace the user serves): not to be seen from here. */
+  noteMadeElsewhere(file: string, chars: number): void {
+    if (file) this.elsewhere.set(file, chars);
+  }
+
+  /** The files that were not there before the run, with their size. On another machine, all that were written whole. */
+  filesCreated(): Array<{ path: string; chars: number }> {
+    if (this.elsewhere.size) return [...this.elsewhere].map(([file, chars]) => ({ path: file, chars }));
+    return this.filesWritten()
+      .filter((file) => this.authors.get(path.resolve(this.root, file))?.createdBy)
+      .map((file) => { try { return { path: file, chars: fs.statSync(path.resolve(this.root, file)).size }; } catch { return { path: file, chars: 0 }; } });
   }
 
   /** A file removed: whoever writes it next makes it anew. */

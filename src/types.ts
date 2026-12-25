@@ -992,6 +992,8 @@ export interface CascadeConfig {
   planDraftReview?: boolean;
   /** Thorough runs that build files: the planner writes acceptance tests, workers pass them, a last section runs them. Default: true. */
   acceptanceChecks?: boolean;
+  /** Another worker tries the finished work and puts right what does not hold, where it can be run. Default: true. */
+  secondLook?: boolean;
   /** Thorough (T1) runs list unstated requirements before planning and hold the work to them. Default: true. */
   impliedRequirements?: boolean;
   /** Reflection / self-critique: goal-alignment critique + revise after self-test. Off by default. */
