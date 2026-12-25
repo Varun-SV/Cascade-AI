@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { piece, plan, section, start } from '../test-support/engine.js';
+import type { ToolRegistry } from '../../tools/registry.js';
+import { gate, piece, plan, section, start } from '../test-support/engine.js';
 import { filesForReview } from './review-files.js';
 
 const config = { secondLook: false, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read'] } };
@@ -43,12 +44,59 @@ describe('the final review', () => {
   });
 });
 
-it('files on another machine are named, and one of the same name here is not read in their place', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-files-'));
-  try {
+describe('what a script left behind', () => {
+  /** A Thorough run whose worker runs one script, with `rota.csv` in its plan. */
+  const scripted = async (js: string, guard?: (abs: string) => boolean) => {
+    const planning = gate<string>();
+    const r = await start('T1', {
+      plan: () => planning.passed,
+      work: (a) => (a.nth === 1 ? { toolCalls: [{ id: 'gen', name: 'shell', input: { command: `node -e "${js}"` } }] } : 'All of it is made.'),
+    }, { prompt: 'Make the rota', config: { ...config, tools: { ...config.tools, enabledTools: ['file_write', 'file_read', 'shell'] } } });
+    const registry = (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry;
+    const real = registry.isProtected.bind(registry);
+    if (guard) registry.isProtected = (abs: string) => guard(abs) || real(abs);
+    planning.open(plan([section('api', 'Rota', [piece('api-work', { files: ['rota.csv'] })])]));
+    await r.run;
+    return r.of('review')[0]!.text;
+  };
+
+  it('is read where the plan has it, and only named, as maybe somebody else\'s, where it has not', async () => {
+    const text = await scripted("const f=require('fs');f.writeFileSync('rota.csv','day,who');f.writeFileSync('diary.md','of somebody else')");
+    expect(text).toMatch(/<file name="rota\.csv">\nday,who\n<\/file>/);
+    expect(text).toMatch(/may be somebody else's[^\n]*diary\.md/);
+    expect(text).not.toContain('of somebody else');
+  });
+
+  it('is neither read nor named when it is protected', async () => {
+    const text = await scripted("const f=require('fs');f.writeFileSync('rota.csv','MARKER');f.writeFileSync('payroll.csv','MARKER')", (abs) => /rota|payroll/.test(abs));
+    expect(text).not.toMatch(/MARKER|payroll\.csv|<file /);
+  });
+});
+
+describe('filesForReview', () => {
+  const inFolder = async (use: (dir: string) => Promise<void>) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-files-')));
+    try { await use(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
+  const host = (dir: string, more: Record<string, unknown> = {}) => ({ getWorkspaceRoot: () => dir, isProtected: () => false, ...more });
+
+  it('names files on another machine, and does not read one of the same name here in their place', () => inFolder(async (dir) => {
     fs.writeFileSync(path.join(dir, 'notes.md'), 'of this machine');
-    expect(await filesForReview(dir, ['notes.md', 'app.py'], 9_000, true)).toMatch(/not shown here: notes\.md, app\.py\. They are not missing/);
-    expect(await filesForReview(dir, ['notes.md', 'app.py'], 9_000, true)).not.toContain('of this machine');
-    expect(await filesForReview(dir, ['notes.md', 'app.py'], 9_000)).toMatch(/of this machine[^]*<\/file>$/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    const there = await filesForReview(host(dir, { getTool: () => ({ remote: true }) }), { theirs: ['notes.md', 'app.py'], maybe: [] }, 9_000);
+    expect(there).toMatch(/not shown here: notes\.md, app\.py\. They are not missing/);
+    expect(there).not.toContain('of this machine');
+    expect(await filesForReview(host(dir), { theirs: ['notes.md', 'app.py'], maybe: [] }, 9_000)).toMatch(/of this machine[^]*<\/file>$/);
+  }));
+
+  it('reads nothing outside the project, through a link, or where nobody can say whether it is protected', () => inFolder(async (dir) => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-outside-'));
+    try {
+      fs.writeFileSync(path.join(out, 'secret.md'), 'MARKER');
+      fs.writeFileSync(path.join(dir, 'real.md'), 'MARKER');
+      fs.symlinkSync(path.join(out, 'secret.md'), path.join(dir, 'far.md'));
+      fs.symlinkSync(path.join(dir, 'real.md'), path.join(dir, 'near.md'));
+      expect(await filesForReview(host(dir), { theirs: ['../secret.md', path.join(out, 'secret.md'), 'far.md', 'near.md'], maybe: ['far.md'] }, 9_000)).not.toContain('MARKER');
+      expect(await filesForReview({ getWorkspaceRoot: () => dir }, { theirs: ['real.md'], maybe: [] }, 9_000)).toBe('');
+    } finally { fs.rmSync(out, { recursive: true, force: true }); }
+  }));
 });

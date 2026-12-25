@@ -16,6 +16,7 @@
  * (domain-checklists.ts) and, in a Thorough run, those the planner listed. It gets nothing of
  * what the work's maker said about it.
  */
+import path from 'node:path';
 import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeRouter } from '../router/index.js';
@@ -70,14 +71,16 @@ export function mayLookAgain(router: CascadeRouter, tools: ToolRegistry, config:
   if (left != null && plannedCallUsd(router.getModelForTier?.('T3')) * CALLS > left) return false;
   const memory = router.peekRunMemory?.();
   const script = memory?.scriptElsewhere?.() ?? 0;
-  if (thorough) return script >= SCRIPT_CHARS || Object.values(workTouched(router)).flat().some(canBeTried);
+  if (thorough) return script >= SCRIPT_CHARS || Object.values(workTouched(router, tools)).flat().some(canBeTried);
   return script >= WORTH_CHARS || worthSecondLook(memory?.filesCreated?.() ?? []);
 }
 
 /** What the run made or changed (RunMemory.filesTouched), but for settings and what is Cascade's own. */
-export function workTouched(router: CascadeRouter): { sure: string[]; maybe: string[] } {
+export function workTouched(router: CascadeRouter, tools: ToolRegistry): { sure: string[]; maybe: string[] } {
   const { sure = [], maybe = [] } = router.peekRunMemory?.()?.filesTouched?.() ?? {};
-  const theirs = (files: string[]) => files.filter((f) => !NOT_THE_WORK.test(f));
+  // The names go into prompts: none of a file that no tool may touch.
+  const root = tools.getTool?.('file_write')?.remote ? undefined : tools.getWorkspaceRoot?.();
+  const theirs = (files: string[]) => files.filter((f) => !NOT_THE_WORK.test(f) && !(root && tools.isProtected?.(path.resolve(root, f))));
   return { sure: theirs(sure), maybe: theirs(maybe) };
 }
 

@@ -5,8 +5,8 @@
  * review answered that "the submission does not include the files", and work that was finished and
  * right was planned and done a second time.
  */
-import fs from 'node:fs/promises';
-import path from 'node:path';
+import { readGuardedWorkspaceFile } from '../../tools/utils/guarded-read.js';
+import type { GuardedWriteHost } from '../../tools/utils/guarded-write.js';
 
 /** All of them together, and one of them: a longer one is named with its size. */
 const MOST = 60_000;
@@ -16,29 +16,40 @@ const TEXT = /\.(md|markdown|txt|rst|adoc|csv|tsv|json|jsonl|ya?ml|toml|ini|xml|
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`);
 
+/** `theirs`: known to be the run's, or in its plan. `maybe`: changed while a script of the run ran. */
+export interface FilesOfRun {
+  theirs: readonly string[];
+  maybe: readonly string[];
+}
+
 /**
  * What the review is shown of them, the short ones first, in `room` characters. '' where there are
- * none. `elsewhere`: they are on another machine, and are only named. A file here that has the
- * same name is another one.
+ * none. Read as the file tools read, so nothing protected gets into the prompt, not even by name
+ * (readGuardedWorkspaceFile). What may be somebody else's is named, and not read. On another
+ * machine they are all only named: a file here that has the same name is another one.
  */
-export async function filesForReview(root: string, names: readonly string[], room: number, elsewhere = false): Promise<string> {
-  const files = elsewhere ? [] : (await Promise.all(names.map(async (name) => {
-    const stat = await fs.stat(path.resolve(root, name)).catch(() => null);
-    return stat?.isFile() ? [{ name, bytes: stat.size }] : [];
+export async function filesForReview(host: GuardedWriteHost, { theirs, maybe }: FilesOfRun, room: number): Promise<string> {
+  const elsewhere = host.getTool?.('file_write')?.remote === true;
+  const most = Math.min(MOST, room);
+  const look = async (names: readonly string[], max: number) => (await Promise.all(names.map(async (name) => {
+    const file = await readGuardedWorkspaceFile(host, name, TEXT.test(name) ? max : -1);
+    return file ? [{ name, ...file }] : [];
   }))).flat().sort((a, b) => a.bytes - b.bytes);
-  let left = Math.min(MOST, room);
+  let left = most;
   const shown: string[] = [];
-  const named: string[] = elsewhere ? [...names] : [];
-  for (const { name, bytes } of files) {
-    const text = TEXT.test(name) && bytes <= Math.min(ONE, left) ? await fs.readFile(path.resolve(root, name), 'utf8').catch(() => null) : null;
-    if (text === null) { named.push(`${name} (${size(bytes)})`); continue; }
+  const named: string[] = elsewhere ? [...theirs] : [];
+  for (const { name, bytes, text } of elsewhere ? [] : await look(theirs, Math.min(ONE, most))) {
+    if (text === undefined || text.length > left) { named.push(`${name} (${size(bytes)})`); continue; }
     shown.push(`<file name="${name}">\n${text.trimEnd()}\n</file>`);
     left -= text.length;
   }
-  if (!shown.length && !named.length) return '';
+  const others = elsewhere ? [...maybe] : (await look(maybe, -1)).map((f) => f.name);
+  if (!shown.length && !named.length && !others.length) return '';
+  const list = (names: readonly string[]) => `${names.slice(0, MOST_NAMES).join(', ')}${names.length > MOST_NAMES ? `, and ${names.length - MOST_NAMES} more` : ''}`;
   return [
     'THE FILES they made or changed, as they are in the workspace now. Go by these where a section only says what it did:',
     ...shown,
-    ...(named.length ? [`There as well, not shown here: ${named.slice(0, MOST_NAMES).join(', ')}${named.length > MOST_NAMES ? `, and ${named.length - MOST_NAMES} more` : ''}. They are not missing: go by what the sections say of them.`] : []),
+    ...(named.length ? [`There as well, not shown here: ${list(named)}. They are not missing: go by what the sections say of them.`] : []),
+    ...(others.length ? [`These changed while a script of theirs ran. They may be theirs, or may be somebody else's who works in the same folder: ${list(others)}. Go by what the sections say, and do not hold them against the work.`] : []),
   ].join('\n');
 }

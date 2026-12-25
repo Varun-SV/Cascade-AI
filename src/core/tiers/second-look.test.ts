@@ -143,6 +143,20 @@ describe('the second look', () => {
     expect(looks(r)[0]!.text).toMatch(/What was there before is not their work/);
   });
 
+  it('is not told the name of a protected file', async () => {
+    const planning = gate<string>();
+    const one = script();
+    const r = await start('T1', { ...one, plan: () => planning.passed, work: (a) => (a.nth === 1 ? { toolCalls: [...(write('claims.py', code('x = 1')).toolCalls), { id: 's', name: 'shell', input: { command: 'node -e "require(\'fs\').writeFileSync(\'payroll.csv\',\'1\')"' } }] } : one.work!({ ...a, nth: Math.max(2, a.nth) })) }, { prompt: PROMPT, config: withTools(tools) });
+    const registry = (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry;
+    const real = registry.isProtected.bind(registry);
+    registry.isProtected = (abs: string) => abs.includes('payroll') || real(abs);
+    planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
+    await r.run;
+    expect(fs.existsSync(path.join(r.dir, 'payroll.csv'))).toBe(true);
+    expect(looks(r)[0]!.text).toContain('They made or changed: claims.py');
+    expect(looks(r)[0]!.text).not.toContain('payroll');
+  });
+
   it('is taken again at what a fix after the review changed, from the rules and script of the first', async () => {
     const r = await start('T1', {
       ...script(), plan: (a) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Limits', [piece('fix-work')])]),

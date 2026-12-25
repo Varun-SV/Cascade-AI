@@ -659,7 +659,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       request: this.now(userPrompt),
       rules: [...new Set([...checklistRules(latestMessage(userPrompt)), ...this.impliedRequirements])],
       dir: acceptanceDirFor(this.taskId),
-      files: workTouched(this.router),
+      files: workTouched(this.router, this.toolRegistry),
       ...(fix?.before ? { since: fix.reason } : {}),
     }, fix ? `-fix-${fix.pass}` : '');
     if (fix) section.sectionTitle = fixTitle(fix.pass, section.sectionTitle);
@@ -859,10 +859,12 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     const beside = finalReviewPrompt(originalPrompt, '', { ...options, cut: true }).length + t2Results.length * 300;
     const window = this.router.getModelForTier?.('T1')?.contextWindow ?? 0;
     const room = reviewRoom(window, beside);
-    const files = await filesForReview(
-      this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd(), Object.values(workTouched(this.router)).flat(), Math.floor(room / 2),
-      this.toolRegistry.getTool?.('file_write')?.remote === true,
-    ).catch(() => '');
+    const { sure, maybe } = workTouched(this.router, this.toolRegistry);
+    // What the plan has them make is theirs, also when a script of theirs wrote it.
+    const planned = new Set(this.parts.flatMap((p) => p.section.t3Subtasks.flatMap((t) => t.files ?? [])).map((f) => f.replace(/\\/g, '/').replace(/^\.\//, '')));
+    const files = await filesForReview(this.toolRegistry, {
+      theirs: [...sure, ...maybe.filter((f) => planned.has(f))], maybe: maybe.filter((f) => !planned.has(f)),
+    }, Math.floor(room / 2)).catch(() => '');
     const work = workOf(t2Results, room - files.length, originalPrompt);
 
     // A section can be PARTIAL for two very different reasons: the pipeline
