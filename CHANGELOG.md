@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Mission Control's box no longer starts a second run in the same session** while one is going. The first could then not be stopped.
 - **For the SDK:** `cascade.steer(text)`, `cascade.unsteer(id)`, the `'steer'` event and the result's `steered`. `injectGuidance` is still there for a hint to workers that nothing else should count.
 
+### Reading an answer as it is written
+- **You can scroll up while it is still being written,** on the web and in the desktop app. Every new word used to pull the page back down. It now follows the text only while you are at the end of it, lets go as soon as you scroll up, and stays where you are. A button takes you back to the latest text; scrolling down to it does as well. The desktop's agent panel and activity feed do the same.
+- **New words fade in** and the page glides along with them. Neither happens where less motion is asked for, in your system's settings or in Cascade's.
+
 ### Faster
 - **Everyday answers start sooner and cost less.** With an OpenAI key, the first words of a short email came after 0.6 s instead of 2.6, and those of "what should I cook tonight" after 1.5 s instead of 2.8. The email cost about a twentieth of what it did. Three waits are gone:
   - **Asking the provider whether it is there.** Every message on the web did, twice for an OpenAI-compatible service, and on Azure with a paid call to the model. A provider that has just answered isn't asked again for a while. One that refuses a key, or can't be reached, is.

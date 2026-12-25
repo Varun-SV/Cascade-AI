@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { X } from 'lucide-react';
+import { useFollowEnd } from '@cascade/follow';
 import { useAppDispatch, useAppSelector, selectNode } from '../store/index.js';
 
 const TIER_COLORS: Record<string, string> = { T1: '#4c8dff', T2: '#38b0de', T3: '#2dd4bf' };
@@ -30,12 +31,8 @@ export function NodeDetailPanel() {
   const streamRef = useRef<HTMLDivElement>(null);
   const thinkingRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (streamRef.current) streamRef.current.scrollTop = streamRef.current.scrollHeight;
-  }, [node?.stream]);
-  useEffect(() => {
-    if (thinkingRef.current) thinkingRef.current.scrollTop = thinkingRef.current.scrollHeight;
-  }, [node?.thinking]);
+  useFollowEnd(streamRef, selectedId);
+  useFollowEnd(thinkingRef, selectedId);
 
   if (!selectedId || !node) return null;
 
@@ -77,14 +74,14 @@ export function NodeDetailPanel() {
             {node.status === 'ACTIVE' ? 'Thinking…' : 'Thought process'}
           </div>
           <div ref={thinkingRef} style={{ maxHeight: '35%', overflow: 'auto', padding: '2px 12px 8px', fontSize: 11.5, lineHeight: 1.55, color: 'var(--text-muted)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontStyle: 'italic', borderBottom: '1px solid var(--border)' }}>
-            {node.thinking}
+            <div>{node.thinking}</div>
           </div>
         </>
       )}
 
       <div style={{ padding: '6px 12px 2px', fontSize: 9.5, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--text-dim)' }}>Live output</div>
       <div ref={streamRef} style={{ flex: 1, overflow: 'auto', padding: '2px 12px 10px', fontSize: 11.5, lineHeight: 1.55, color: 'var(--text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'var(--font-mono)' }}>
-        {withoutThinking(node.stream ?? '') || <span style={{ color: 'var(--text-dim)' }}>No output captured yet.</span>}
+        <div>{withoutThinking(node.stream ?? '') || <span style={{ color: 'var(--text-dim)' }}>No output captured yet.</span>}</div>
       </div>
 
       {nodePeers.length > 0 && (
