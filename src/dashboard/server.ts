@@ -1712,7 +1712,7 @@ export class DashboardServer {
             ws.close();
           }
           if (Array.isArray(bundle.memories.identities)) {
-            identities = this.store.importIdentities(bundle.memories.identities);
+            identities = this.folderStore.importIdentities(bundle.memories.identities);
           }
         }
         this.socket.broadcast('runtime:refresh', { scope: 'workspace' });

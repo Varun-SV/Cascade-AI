@@ -88,6 +88,24 @@ describe('after another folder was opened', () => {
     expect(ran).toEqual([]);
   });
 
+  it('identities are listed, brought in and taken along with the folder that is open', async () => {
+    const [a, b] = [await folder('a', 1), await folder('b', 2)];
+    const port = await freePort();
+    const here = (config: CascadeConfig) => Object.assign(config, { dashboard: { ...config.dashboard, port, host: '127.0.0.1', auth: false } });
+    const server = new DashboardServer(here(a.manager.getConfig()), a.manager.getStore(), a.dir);
+    await server.start();
+    try {
+      server.setWorkspacePath(b.dir, here(b.manager.getConfig()), b.manager.getStore());
+      const api = async (at: string, body?: unknown) => (await fetch(`http://127.0.0.1:${port}/api/${at}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+      await api('import', { format: 'cascade-export@1', sessions: [], memories: { identities: [{ id: 'x', name: 'Reviewer', systemPrompt: 'You review.', isDefault: false, createdAt: '' }] } });
+      const names = (list: Identity[]) => list.map((i) => i.name);
+      expect(names(await api('identities') as Identity[])).toContain('Reviewer');
+      expect(names(((await api('export?memories=1')) as { memories: { identities: Identity[] } }).memories.identities)).toContain('Reviewer');
+      expect(names(b.manager.getStore().listIdentities())).toContain('Reviewer');
+      expect(names(a.manager.getStore().listIdentities())).not.toContain('Reviewer');
+    } finally { await server.stop(); }
+  });
+
   it('a run is given the identity of the folder it works in', async () => {
     const { b, server, ran } = await opened();
     await server.cascadeFor(b.manager.getConfig(), b.dir).run({ prompt: 'Hello' }).catch(() => undefined);
