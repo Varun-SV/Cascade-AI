@@ -121,6 +121,8 @@ async function rig() {
   let controls = 0;
   /** The control sockets, newest last, so a test can close one as a restarting server would. */
   const controlSockets: WebSocket[] = [];
+  /** The user has removed this browser on the server: it is not one of their devices any more. */
+  const known = { device: true };
   const hub: RelayHub = createRelayHub({ server, store: createMemoryNonceStore(Date.now), deviceKey: (id) => (id === 'dev-ext' ? deviceKey : null) });
   const httpServer = http.createServer();
   const wss = new WebSocketServer({ server: httpServer });
@@ -129,7 +131,7 @@ async function rig() {
     if (p === '/control') {
       controls++;
       controlSockets.push(ws);
-      void authenticateControl(ws, { serverId: server.id, device: (id) => (id === 'dev-ext' ? { userId: 'user-a', key: deviceKey } : null) })
+      void authenticateControl(ws, { serverId: server.id, device: (id) => (id === 'dev-ext' && known.device ? { userId: 'user-a', key: deviceKey } : null) })
         .then((who) => { if (who) hub.attachDevice(who, ws); });
     } else if (p === '/run') hub.attachRun(ws);
     else if (p.startsWith('/agent/')) hub.attachAgent(p.slice('/agent/'.length), ws);
@@ -197,7 +199,14 @@ async function rig() {
   /** The worker's own state and recent log, as DevTools on it would show. */
   const status = () => sw.evaluate<{ status: { run?: { runId: string; sites: string[] }; connection: string; notice?: string }; recent: string[] }>(
     () => JSON.parse(JSON.stringify((globalThis as unknown as { cascade: object }).cascade)) as never);
-  return { hub, ctx, sw, allowed, offlist, lan, downloads, answer, run, status, browserCdp, device, controls: () => controls, controlSockets };
+  /** As Chrome does to an idle MV3 worker: stop it, from outside. */
+  const stopWorker = async () => {
+    const cdp = await browserCdp();
+    const targets = (await cdp.send('Target.getTargets')).targetInfos as { targetId: string; type: string; url: string }[];
+    await cdp.send('Target.closeTarget', { targetId: targets.find((t) => t.type === 'service_worker' && t.url.endsWith('/background.js'))!.targetId });
+    return cdp;
+  };
+  return { hub, ctx, sw, allowed, offlist, lan, downloads, answer, run, status, browserCdp, stopWorker, device, controls: () => controls, controlSockets, known };
 }
 
 suite('the extension in a real Chromium', { timeout: 90_000 }, () => {
@@ -366,11 +375,7 @@ suite('the extension in a real Chromium', { timeout: 90_000 }, () => {
     const r = await rig();
     const { page, relayed } = await r.run('run-1');
     await page.goto('http://allowed.test/hello');
-    // As Chrome does to an idle MV3 worker: stop it, from outside.
-    const cdp = await r.browserCdp();
-    const targets = (await cdp.send('Target.getTargets')).targetInfos as { targetId: string; type: string; url: string }[];
-    const worker = targets.find((t) => t.type === 'service_worker' && t.url.endsWith('/background.js'))!;
-    await cdp.send('Target.closeTarget', { targetId: worker.targetId });
+    const cdp = await r.stopWorker();
     await Promise.race([relayed.closed, sleep(10_000).then(() => { throw new Error('the run did not end'); })]);
     await expect(page.goto('http://allowed.test/again', { timeout: 3000 })).rejects.toThrow();
     // Woken again, as an alarm or the toolbar button would: what the last worker left goes first.
@@ -532,6 +537,36 @@ suite('the extension in a real Chromium', { timeout: 90_000 }, () => {
     expect(r.controls() - before).toBe(0);
     await r.sw.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true }); dispatchEvent(new Event('online')); });
     await vi.waitFor(() => expect(r.hub.deviceOnline('user-a', 'dev-ext')).toBe(true), { timeout: 10_000 });
+  });
+
+  it('a browser the server has removed asks a few times and then stays quiet, also when Chrome wakes its worker, until the user tries again', async () => {
+    const r = await rig();
+    const extId = new URL(r.sw.url()).host;
+    const popup = r.ctx.pages()[0]!;
+    await popup.goto(`chrome-extension://${extId}/popup.html`);
+    const connection = () => popup.evaluate<string>('chrome.runtime.sendMessage({ type: "status" }).then((s) => (s.status ?? s).connection)');
+    const before = r.controls();
+    r.known.device = false;
+    r.controlSockets.at(-1)!.terminate();
+    await vi.waitFor(async () => expect(await connection()).toBe('refused'), { timeout: 20_000 });
+    expect(r.controls() - before).toBe(3);
+    // The alarm that wakes the worker every minute, now and after Chrome has stopped it.
+    const wake = () => popup.evaluate('chrome.alarms.create("wake", { when: Date.now() + 50 })');
+    await wake();
+    await sleep(1500);
+    await r.stopWorker();
+    await wake();
+    await sleep(4000);
+    expect(r.controls() - before).toBe(3);
+    expect(await connection()).toBe('refused');
+    // "Try again" in the popup asks once more, and a browser that is known again is back.
+    r.known.device = true;
+    await popup.evaluate('chrome.runtime.sendMessage({ type: "retry" })');
+    await vi.waitFor(() => expect(r.hub.deviceOnline('user-a', 'dev-ext')).toBe(true), { timeout: 10_000 });
+    await r.stopWorker();
+    await vi.waitFor(() => expect(r.hub.deviceOnline('user-a', 'dev-ext')).toBe(false), { timeout: 5000 });
+    await wake();
+    await vi.waitFor(() => expect(r.hub.deviceOnline('user-a', 'dev-ext')).toBe(true), { timeout: 15_000 });
   });
 
   it('a dropped connection is retried at once, as before', async () => {
