@@ -1069,7 +1069,7 @@ export class T3Worker extends BaseTier implements Steerable {
       // is not met. So what looking at the workspace finds then is for the check below to weigh
       // against the change, and not a failure by itself.
       const changed = this.changesHere().length > 0;
-      const found: string[] = [];
+      const found: string[] = await this.leftOut(assignment);
       if (!artifactCheck.ok && changed) found.push(...artifactCheck.issues);
       else if (!artifactCheck.ok) {
         issues.push(...artifactCheck.issues);
@@ -1175,7 +1175,7 @@ export class T3Worker extends BaseTier implements Steerable {
         if (!revising && !testResult.ungraded) {
           correctionAttempts++;
           output = await this.correctOutput(output, testResult.failed, testResult.notes);
-          const stillFound = !changed ? [] : [
+          const stillFound = !changed ? await this.leftOut(assignment) : [
             ...(mustProduceArtifact ? (await this.verifyArtifacts(assignment)).issues : []),
             ...failures(await this.checkAcceptance(assignment)),
           ];
@@ -1940,6 +1940,8 @@ export class T3Worker extends BaseTier implements Steerable {
   }
 
   private async executeTool(tc: ToolCall, browserBatch?: ToolExecuteOptions['browserBatch']): Promise<string> {
+    // Found not to work in this run, and called all the same: not tried a second time.
+    if (this.outOfReach.has(tc.name)) return `Tool error: ${tc.name} does not work in this run, as you were told. Go on without it.`;
     // T3→T2 reinforcement: handle locally (record the request for the manager) —
     // it is a signal, not a real side-effecting tool, so it skips registry
     // validation and approval.
@@ -2560,6 +2562,22 @@ ${assignment.expectedOutput}`;
     return [...new Set(matches.map((m) => m.trim()).filter((m) => !isProductName(m) && !this.onlyMentioned.has(m)))];
   }
 
+  /**
+   * Files the request names and the worker left out as only mentioned, for its check to judge: a
+   * worker may also just say that it made one. One that is there by now is looked at like any other.
+   */
+  private async leftOut(assignment: T2ToT3Assignment): Promise<string[]> {
+    if (!this.onlyMentioned.size) return [];
+    const files = [...this.onlyMentioned];
+    this.onlyMentioned.clear();
+    const { issues } = await this.verifyArtifacts(assignment);
+    for (const file of files) if (issues.includes(`${NOT_CREATED}: ${file}`)) this.onlyMentioned.add(file);
+    return [
+      ...issues.filter((issue) => !issue.startsWith(NOT_CREATED)),
+      ...[...this.onlyMentioned].map((file) => `Named in the request, and not in the workspace: ${file}. That is right only if the request merely mentions it (in a bug report, as an example, or as something made later).`),
+    ];
+  }
+
   private declaredFiles(assignment: T2ToT3Assignment): string[] {
     return (assignment.files ?? []).map((f) => f.trim()).filter((f) => f.includes('.'));
   }
@@ -2912,7 +2930,7 @@ ${acceptance.map((a) => `- ${a}`).join('\n')}
 ${this.acceptedLimits.map((l) => `- ${l}`).join('\n')}
 ` : ''}${found.length ? `Found by looking at the workspace, against the assignment as it was first given:
 ${found.map((f) => `- ${f}`).join('\n')}
-Each of these fails "completeness", unless the user's change is the reason for it.
+Each of these fails "completeness", unless it says when it is right and that is so, or the user's change is the reason for it.
 ` : ''}
 Output to test:
 ${shownOutput}

@@ -30,6 +30,18 @@ describe('a file the request names, and nobody planned', () => {
   });
 });
 
+it('is told to the self-check when it was not made: an answer that only says so does not pass', async () => {
+  const r = await start('T3', {
+    work: (a) => (a.text.startsWith('The following output failed') ? write('notes.md', 'Bring water.') : a.all.includes('The following output failed') ? 'Now it is in notes.md.' : 'Saved notes.md.'),
+    check: (a) => (/Named in the request, and not in the workspace: notes\.md/.test(a.text) ? '{"completeness":"fail","correctness":"pass","compliance":"pass","notes":"notes.md was asked for and is not there"}' : '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}'),
+  }, { prompt: 'Write a packing list and save it as notes.md', config: files });
+  const result = await r.run;
+  expect(r.of('check')[0]!.text).toMatch(/Named in the request, and not in the workspace: notes\.md[\s\S]*merely mentions/);
+  expect(fs.readFileSync(path.join(r.dir, 'notes.md'), 'utf8')).toBe('Bring water.');
+  expect(r.of('check').at(-1)!.text).not.toContain('not in the workspace');
+  expect(result.output).toBe('Now it is in notes.md.');
+});
+
 it('a file that was made and is broken is still demanded, whatever the worker says of it', async () => {
   const r = await start('T3', {
     work: (a) => (a.nth === 1 ? write('report.docx', 'Just text.') : 'The report is ready.'),
@@ -57,5 +69,19 @@ describe('a web search that cannot be reached', () => {
     expect(first!.tools).toContain('web_search');
     expect(second!.tools ?? []).not.toContain('web_search');
     expect(second!.text).toMatch(/fetch failed[\s\S]*Go on without it[\s\S]*could not look up/);
+  });
+
+  it('is not tried again when it is called all the same, in the same step or a later one', async () => {
+    const real = ToolRegistry.prototype.execute;
+    const search = vi.spyOn(ToolRegistry.prototype, 'execute').mockImplementation(function (this: ToolRegistry, name, ...rest) {
+      return name === 'web_search' ? Promise.reject(Object.assign(new Error('nothing across all backends'), { systemic: true })) : real.call(this, name, ...rest);
+    });
+    const ask = (id: string) => ({ id, name: 'web_search', input: { query: id } });
+    const r = await start('T3', { work: (a) => (a.nth === 1 ? { toolCalls: [ask('one'), ask('two')] } : a.nth === 2 ? { toolCalls: [ask('three')] } : 'Built from what I know.') }, {
+      prompt: 'Look up how a SQLite transaction works and explain it', config: { tools: { ...files.tools, enabledTools: ['web_search'] } },
+    });
+    expect((await r.run).output).toBe('Built from what I know.');
+    expect(search.mock.calls.filter(([name]) => name === 'web_search')).toHaveLength(1);
+    expect(r.of('work').every((a, i) => i === 0 || !(a.tools ?? []).includes('web_search'))).toBe(true);
   });
 });
