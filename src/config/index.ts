@@ -190,6 +190,8 @@ export class ConfigManager {
   private providersBase?: ProviderConfig[];
   /** Tier pins cleared by the revoked-credential migration this load. */
   private revokedPins: ClearedPin[] = [];
+  /** Loaded without putting its proxy in place, and so again after the question about its providers. */
+  private passive = false;
   /** Providers that came with the project and wait for the user, as of THIS load. */
   private held: ProviderConfig[] = [];
   /** What THIS load found when it opened the project's state folder. */
@@ -256,6 +258,7 @@ export class ConfigManager {
    * project (held-providers.ts): throws a ProvidersWaitingError while any wait.
    */
   async load(opts: { activateProxy?: boolean; refuseHeld?: boolean } = {}): Promise<void> {
+    this.passive = opts.activateProxy === false;
     this.migrateLegacyState();
     // Note: loadConfig() resets `retiredCleanup` on entry, so everything below
     // reads this load's result and never a previous one's.
@@ -443,7 +446,7 @@ export class ConfigManager {
     await fs.rm(statePath(this.workspacePath, STATE.heldProviders), { force: true });
     // What the load before this one had to tell is still to be shown.
     const earlier = this.otherNotice;
-    await this.load();
+    await this.load({ activateProxy: !this.passive });
     this.pendingRetiredNotice = [earlier, this.pendingRetiredNotice].filter(Boolean).join(' ') || undefined;
   }
 

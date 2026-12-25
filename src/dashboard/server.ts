@@ -15,6 +15,7 @@ import bcrypt from 'bcryptjs';
 import type { CascadeConfig } from '../types.js';
 import { MemoryStore } from '../memory/store.js';
 import { ConfigManager, hasProviderCredential } from '../config/index.js';
+import { sameProxy } from '../utils/proxy.js';
 import { explainRefusal } from '../config/credential-write.js';
 import { commitSettings, settingsSnapshot } from '../config/settings-payload.js';
 import { writeProjectConfig } from '../config/write-config.js';
@@ -693,6 +694,11 @@ export class DashboardServer {
     this.openedStores.add(store);
   }
 
+  /** Whether a run is going on, or getting ready to. */
+  isWorking(): boolean {
+    return this.activeSessions.size > 0 || this.activeControllers.size > 0;
+  }
+
   /** A run in a folder, by its settings and as one of its identities, its chat kept with the others. */
   private cascadeFor(config: CascadeConfig, folder: string, identities = this.folderStore): Cascade {
     const cascade = new Cascade(config, folder, this.store);
@@ -1145,6 +1151,11 @@ export class DashboardServer {
     const elsewhere = path.resolve(folder) === path.resolve(this.workspacePath) ? null : new ConfigManager(folder);
     try {
       await elsewhere?.load({ activateProxy: false, refuseHeld: true });
+      // The proxy is one for the whole process, the open folder's.
+      if (elsewhere && !sameProxy(elsewhere.getConfig(), this.config)) {
+        elsewhere.getStore().close();
+        throw new Error(`“${task.name}” did not run: ${folder} has proxy settings of its own, and another folder is open. Open that one for it to run.`);
+      }
     } catch (err) {
       this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
       this.socket.broadcast('session:error', { sessionId, error: err instanceof Error ? err.message : String(err) });

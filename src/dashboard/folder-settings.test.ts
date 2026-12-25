@@ -88,6 +88,15 @@ describe('after another folder was opened', () => {
     expect(ran).toEqual([]);
   });
 
+  it('a task scheduled in one with a proxy of its own does not go out by another\'s way', async () => {
+    const { a, b, server, ran } = await opened();
+    await a.manager.updateConfig({ proxy: { url: 'http://proxy.test:3128' } } as Partial<CascadeConfig>);
+    await expect(server.runScheduledTask(task({ workspacePath: a.dir }))).rejects.toThrow(/proxy settings of its own/);
+    expect(ran).toEqual([]);
+    server.setWorkspacePath(b.dir, { ...b.manager.getConfig(), proxy: { url: 'http://proxy.test:3128' } }, b.manager.getStore());
+    await expect(server.runScheduledTask(task({ workspacePath: a.dir }))).rejects.toThrow('far enough');
+  });
+
   it('identities are listed, brought in and taken along with the folder that is open', async () => {
     const [a, b] = [await folder('a', 1), await folder('b', 2)];
     const port = await freePort();

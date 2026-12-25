@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createFolderSwitch } from './folder-switch.js';
 
-function app(over: { load?: (folder: string) => Promise<string>; problem?: (folder: string) => string | null } = {}) {
+function app(over: { load?: (folder: string) => Promise<string>; problem?: (folder: string) => string | null; notNow?: (settings: string) => string | null } = {}) {
   let inUse = '/a';
   const used: string[] = [];
   const open = createFolderSwitch<string>({
     inUse: () => inUse,
     load: over.load ?? (async (folder) => `settings of ${folder}`),
+    notNow: over.notNow ?? (() => null),
     use: (folder, settings) => { inUse = folder; used.push(settings); },
   }, over.problem ?? (() => null));
   return { open, used, inUse: () => inUse };
@@ -33,6 +34,15 @@ describe('opening another folder', () => {
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/stays in the folder it was in: Unexpected token/) });
     expect([gone.inUse(), broken.inUse(), broken.used]).toEqual(['/a', '/a', []]);
     expect(await broken.open('/c')).toEqual({ ok: true }); // and the next one opens
+  });
+
+  it('waits where its settings would reach into a task that is going on', async () => {
+    let working = true;
+    const { open, inUse, used } = app({ notNow: (settings) => (working && settings.includes('/b') ? 'A task is still at work.' : null) });
+    expect(await open('/b')).toEqual({ ok: false, error: 'A task is still at work.' });
+    expect([inUse(), used]).toEqual(['/a', []]);
+    working = false;
+    expect(await open('/b')).toEqual({ ok: true });
   });
 
   it('ends in the last one chosen, however long the one before takes to load', async () => {

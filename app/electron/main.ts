@@ -151,10 +151,10 @@ async function syncChromiumProxy(): Promise<void> {
 
 /** A folder's settings, with the question about model providers its project came with. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function loadSettings(folder: string): Promise<any> {
+async function loadSettings(folder: string, activateProxy = true): Promise<any> {
   const { ConfigManager, describeProvider } = loadCore();
   const manager = new ConfigManager(folder);
-  await manager.load();
+  await manager.load({ activateProxy });
   // Asked before anything here calls a model: until then none of them is used.
   const held = manager.getHeldProviders();
   if (held.length) {
@@ -432,16 +432,15 @@ function registerIPC(): void {
   // the wrong directory. Persist the new workspace AND rebind the already-
   // running server's execution root — no restart, so the port/socket/auth
   // token (and anything in flight) survive. The folder's own settings come with it.
+  const proxies = () => loadCore() as unknown as { applyProxyConfig: (c: unknown) => void; sameProxy: (a: unknown, b: unknown) => boolean };
   const openFolder = createFolderSwitch({
     inUse: () => (cascadeConfig ? workspaceInUse : null),
-    load: async (dir) => {
-      try {
-        return await loadSettings(dir);
-      } catch (err) {
-        // Loading puts that folder's proxy in place before the rest: back to the one in use.
-        if (cascadeConfig) (loadCore() as unknown as { applyProxyConfig: (c: unknown) => void }).applyProxyConfig(cascadeConfig);
-        throw err;
-      }
+    load: (dir) => loadSettings(dir, false),
+    // The proxy is one for the whole app: put in place under a task, its next request went out by it.
+    notNow: (manager) => {
+      if (!dashboardServer?.isWorking() || proxies().sameProxy(manager.getConfig(), cascadeConfig)) return null;
+      manager.getStore().close();
+      return 'A task is still at work, and this folder has other proxy settings, which would change how that task connects. Open the folder once the task is done.';
     },
     use: async (dir, manager) => {
       saveDesktopMeta({ workspace: dir });
@@ -451,6 +450,7 @@ function registerIPC(): void {
       configManager = manager;
       cascadeConfig = manager.getConfig();
       atOurAddress(cascadeConfig);
+      proxies().applyProxyConfig(cascadeConfig);
       dashboardServer.setWorkspacePath(dir, cascadeConfig, manager.getStore()); // which closes it in the end
       syncBrowserGates(cascadeConfig);
       await syncChromiumProxy();
