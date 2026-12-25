@@ -91,8 +91,15 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends libnss3-tools
           echo "CHROMIUM=$(node -e "console.log(require('playwright').chromium.executablePath())")" >> "$GITHUB_ENV"
 
+      # The browser suites keep every core busy for minutes. Side by side with them,
+      # tests with a time limit starved: one that takes milliseconds took 7.6 s. So
+      # they run after the others, and also when one of those failed.
       - name: Test
-        run: npm test
+        run: npm test -- --exclude '**/*.browser.test.ts'
+
+      - name: Test in a browser
+        if: ${{ !cancelled() }}
+        run: npm test -- .browser.test.
 
       - name: Build (web + CLI)
         run: npm run build
