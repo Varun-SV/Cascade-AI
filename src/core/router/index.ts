@@ -2570,8 +2570,10 @@ export class CascadeRouter extends EventEmitter {
    * who set them up; undefined when any can, or when none was set up.
    */
   whyUnusable(): string | undefined {
-    if (!this.probeFailures.size || this.selector?.getUsableModels().length) return undefined;
     const own = this.config.providers.filter((p) => !isImplicitDefaultProvider(p));
+    // By how each answered at the start, not by what a run made of it since: credit that ran out in one is asked for again in the next.
+    const asked = own.length ? own : this.config.providers;
+    if (!asked.length || !asked.every((p) => this.probeFailures.has(p.type)) || this.selector.getUsableModels().length) return undefined;
     if (!own.length) return 'No AI provider is set up yet. Add an API key in Settings > Providers, or start Ollama to use a model on this computer.';
     const why = [...new Set(own.map((p) => this.probeFailures.get(p.type)).filter((r): r is string => !!r))].join(' ');
     return why.includes('Settings') ? why : `${why} Check it in Settings > Providers.`;

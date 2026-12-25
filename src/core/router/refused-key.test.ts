@@ -6,11 +6,24 @@ import { Cascade } from '../cascade.js';
 import type { CascadeConfig, ProviderConfig } from '../../types.js';
 
 let server: http.Server;
+/** Whether the account has any credit left, for a provider that takes the key. */
+let credit = true;
+function serve(req: http.IncomingMessage, res: http.ServerResponse): void {
+  if (req.url?.includes('/models')) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"data":[{"id":"gpt-6-luna"}]}'); return; }
+  if (!credit) { res.writeHead(429, { 'Content-Type': 'application/json', 'x-should-retry': 'false' }); res.end('{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","code":"insufficient_quota","type":"insufficient_quota"}}'); return; }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: 'Paris.' }, finish_reason: 'stop' }] })}\n\n`);
+  res.end('data: [DONE]\n\n');
+}
 let origin: string;
 let status = 401;
 let message = '';
 beforeAll(async () => {
-  server = http.createServer((req, res) => { req.resume(); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message, code: 'invalid_api_key' } })); });
+  server = http.createServer((req, res) => {
+    req.resume();
+    if (status === 200) return serve(req, res);
+    res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message, code: 'invalid_api_key' } }));
+  });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -47,6 +60,19 @@ describe('a run whose only provider refuses the key', () => {
 
   it('says one that is not there could not be reached', async () => {
     await expect(run([{ type: 'openai-compatible', label: 'My server', baseUrl: 'http://127.0.0.1:9/v1' }])).rejects.toThrow(/^My server could not be reached/);
+  });
+
+  it('is not said of one whose credit ran out in an earlier run of the session', async () => {
+    status = 200;
+    const cascade = new Cascade({
+      version: '1.0', defaultIdentityId: 'default', providers: [{ type: 'openai', apiKey: 'sk-topped-up', baseUrl: `${origin}/v1` }, { type: 'ollama' }], models: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false },
+      telemetry: { enabled: false }, memory: {}, workspace: {},
+    } as unknown as CascadeConfig, process.cwd());
+    const ask = () => cascade.run({ prompt: 'What is the capital of France?' }).then((r) => r.output, (e: Error) => e.message);
+    credit = false;
+    expect(await ask()).toMatch(/quota/i);
+    credit = true;
+    expect(await ask()).toBe('Paris.');
   });
 
   it('names each when there are several', async () => {

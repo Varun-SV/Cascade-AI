@@ -20,7 +20,8 @@ export function providerName(cfg: Pick<ProviderConfig, 'type' | 'label' | 'baseU
  */
 export function refusal(cfg: Pick<ProviderConfig, 'type' | 'label' | 'baseUrl'>, status: number | undefined, said: string): string {
   const name = providerName(cfg);
-  const reason = said.trim().replace(/[.\s]+$/, '').slice(0, 200);
+  let reason = said.trim().slice(0, 200);
+  while (reason.endsWith('.')) reason = reason.slice(0, -1);
   if (status === 401) return `${name} refused the API key. Check in Settings > Providers that it was copied in full and is still active.`;
   if (status === 403) return `${name} refused access${reason ? `: ${reason}` : ''}.`;
   if (status) return `${name} answered with an error (HTTP ${status})${reason ? `: ${reason}` : ''}.`;

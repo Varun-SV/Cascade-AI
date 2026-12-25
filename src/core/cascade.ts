@@ -2397,11 +2397,11 @@ ${prompt}`
 
   private async runTask(options: CascadeRunOptions): Promise<CascadeRunResult> {
     await this.init();
+    // Reset the per-task budget allowance so this run starts with a fresh ceiling.
+    this.router.beginRun();
     // Said before anything is tried: further on it is only "No model available for tier T2".
     const unusable = this.router.whyUnusable();
     if (unusable) throw new NoUsableProviderError(unusable);
-    // Reset the per-task budget allowance so this run starts with a fresh ceiling.
-    this.router.beginRun();
     // Wire the abort signal into the router so a cancel aborts in-flight LLM
     // calls (not just the checkpoints between them) — i.e. near-instant cancel.
     // A multi-tier run fans the SAME signal out to many concurrent tier/provider
