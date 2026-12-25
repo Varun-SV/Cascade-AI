@@ -110,39 +110,110 @@ const RUNS_CODE = /^(?:python[\d.]*|py|node|bun|deno|tsx|ts-node|npx|bash|sh|zsh
 /** The code of a script, as a command that runs it. */
 export const asCommand = (code: string): string => `run_code <<'END_OF_CODE'\n${code}\nEND_OF_CODE`;
 
-/** The lines of a command, each with the text that is handed to it (a heredoc). */
-function linesOf(command: string): Array<{ line: string; given: string }> {
-  const out: Array<{ line: string; given: string }> = [];
-  const lines = command.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const tag = /<<-?\s?["']?(\w+)/.exec(line)?.[1];
-    const from = i + 1;
-    if (tag) { i = from; while (i < lines.length && lines[i]!.trim() !== tag) i++; }
-    out.push({ line, given: tag ? lines.slice(from, i).join('\n') : '' });
-  }
-  return out;
-}
+/** One command of a longer one: what it is given (a heredoc), and what stands between it and the next. */
+interface Part { run: string; given: string; tag: string; then: '&&' | '||' | '|' | ';' }
 
-/** The commands that a line holds: split where one ends, and not inside of quotes, where it is the code of a script. */
-function partsOf(line: string, ends = /^(?:&&|\|\||[;|])/): string[] {
-  const parts: string[] = [];
+/** Where a line ends one command and starts the next: not inside of quotes or of `$(…)`. */
+function split(line: string): Array<{ run: string; then: Part['then'] | '' }> {
+  const parts: Array<{ run: string; then: Part['then'] | '' }> = [];
   let from = 0;
   let quote = '';
+  let deep = 0;
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
     if (c === '\\' && quote !== "'") i++;
     else if (quote) { if (c === quote) quote = ''; }
     else if (c === '"' || c === "'") quote = c;
-    else {
-      const end = ends.exec(line.slice(i, i + 2))?.[0];
-      if (end) { parts.push(line.slice(from, i)); from = i + end.length; i = from - 1; }
+    else if (c === '(' && (deep || line[i - 1] === '$')) deep++;
+    else if (c === ')' && deep) deep--;
+    else if (!deep && (c === ';' || c === '|' || (c === '&' && line[i + 1] === '&'))) {
+      const then = c === ';' ? ';' : line[i + 1] === c ? `${c}${c}` as '&&' | '||' : '|';
+      parts.push({ run: line.slice(from, i), then });
+      from = i + then.length;
+      i = from - 1;
     }
   }
-  // A quote that is never closed is an apostrophe, or so.
-  return quote ? line.split(new RegExp(ends.source.slice(1), 'g')) : [...parts, line.slice(from)];
+  return [...parts, { run: line.slice(from), then: '' }];
 }
 
+/** All that a command runs, in order. */
+function partsOf(command: string): Part[] {
+  const parts: Part[] = [];
+  const lines = command.replace(/\\\r?\n/g, ' ').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    const tag = /<<-?\s?["']?(\w+)/.exec(line)?.[1] ?? '';
+    const from = i + 1;
+    if (tag) { i = from; while (i < lines.length && lines[i]!.trim() !== tag) i++; }
+    const given = tag ? lines.slice(from, i).join('\n') : '';
+    const here = split(line);
+    here.forEach(({ run, then }, n) => {
+      if (!run.trim()) return; // The line ends with `&&`, and goes on in the next one.
+      const its = tag !== '' && /<</.test(run);
+      parts.push({ run: run.trim(), given: its ? given : '', tag: its ? tag : '', then: then || (n === here.length - 1 ? ';' : then || ';') });
+    });
+  }
+  return parts;
+}
+
+const ENDS_BADLY = /^(?:exit|return) (?:[1-9]|"?\$)|^false$/;
+/** What comes before a command whose outcome is not that of the whole, or that may not have run at all. */
+const MASKED = /^(?:if|elif|while|until|then|else|!)\s/;
+
+/**
+ * Whether this part has gone well, given that the whole command has. In `python3 -m unittest || true`
+ * and `python3 -m unittest | tail` nobody knows; nor in `python3 -m unittest; ls`, but for `set -e`.
+ */
+function wentWell(parts: readonly Part[], at: number): boolean {
+  const { run } = parts[at]!;
+  if (/^if ! /.test(run) && parts[at]!.then === ';') return ENDS_BADLY.test(parts[at + 1]?.run.replace(/^then\s+/, '') ?? '');
+  if (MASKED.test(run) || /[^&>]&$/.test(run) || parts[at - 1]?.then === '||') return false;
+  const before = parts.slice(0, at).map((p) => p.run).filter((r) => r.startsWith('set '));
+  let i = at;
+  let alone = true; // Nothing comes after it in its list (`a && b`) so far.
+  for (; i < parts.length && parts[i]!.then !== ';'; i++) {
+    const { then } = parts[i]!;
+    if (then === '|' && alone && !before.some((r) => r.includes('pipefail'))) return false;
+    if (then === '||') {
+      const instead = parts.slice(i + 1);
+      const block = instead[0]?.run.startsWith('{') ? instead.slice(0, instead.findIndex((p) => p.run === '}') + 1) : instead.slice(0, 1);
+      return block.some((p) => ENDS_BADLY.test(p.run.replace(/^\{\s*/, '')));
+    }
+    if (then === '&&') alone = false;
+  }
+  const rest = parts.slice(i + 1).filter((p) => !/^(?:fi|\}|\))$/.test(p.run));
+  if (!rest.length) return true;
+  if (alone && parts[at - 1]?.then !== '&&' && before.some((r) => /^set -\w*e/.test(r))) return true;
+  // Kept for later: `result=$?`, and in the end `exit $result`, or a test of it.
+  if (i !== at) return false;
+  if (/^exit "?\$\?"?$/.test(rest[0]!.run)) return true;
+  const name = /^(\w+)=\$\?$/.exec(rest[0]!.run)?.[1];
+  const last = rest.slice(rest.map((p) => p.then).lastIndexOf(';', rest.length - 2) + 1);
+  return name !== undefined && last.every((p) => /^(?:exit|test|\[\[?|\(\()/.test(p.run)) && last.some((p) => new RegExp(`\\b${name}\\b`).test(p.run));
+}
+
+/**
+ * What a command that went well as a whole says for certain to have gone well, each as a command of
+ * its own, with the folder and the names it goes by. Where it changed files (`changed`) of the work
+ * itself: only what it ran after the last part that wrote one of them, and nothing where no part can
+ * be made out that did.
+ */
+export function evidenceOf(command: string, changed?: readonly string[]): string[] {
+  const parts = partsOf(command);
+  if (parts.length > 500) return []; // Nobody's test run, and slow to go through.
+  const names = changed?.map((f) => f.split('/').at(-1)!);
+  const wrote = names ? parts.map((p) => (p.given || mayWrite(startOf(p.run))) && names.some((name) => p.run.includes(name) || p.given.includes(name))).lastIndexOf(true) : -1;
+  if (names && wrote < 0) return [];
+  const around: string[] = [];
+  return parts.flatMap((p, at) => {
+    if (/^(?:cd |(?:export )?\w+=\S*$)/.test(p.run)) around.push(p.run);
+    if (at <= wrote || !wentWell(parts, at)) return [];
+    return [[...around, p.run, ...(p.tag ? [p.given, p.tag] : [])].join('\n')];
+  });
+}
+
+const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
 const INLINE = /\s-(?:c|e|p|-eval|-print)\s+/;
 /** The code of a script that is typed into the command itself: `python3 -c "…"`. */
 function codeIn(run: string): string | undefined {
@@ -158,11 +229,14 @@ function codeIn(run: string): string | undefined {
 
 const LOADS = /(?:^|[\n;])[ \t]*(?:import|from)[ \t]+([^\n;()]*)|\b(?:require(?:_relative|_once)?|include(?:_once)?|import|import_module|__import__)[ \t]*\(?[ \t]*["'`]([^"'`]*)/g;
 const STARTS = /\b(?:run|call|check_call|check_output|Popen|system|spawn(?:Sync)?|exec(?:File)?(?:Sync)?|fork|goto|run_path|run_module)\s*\(/;
+/** To start it and not to look at how that went is not enough: `check=True`, or a call that fails by itself. */
+const FAILS_WITH_IT = /check\s*=\s*True|\b(?:check_call|check_output|exec(?:File)?Sync|goto|run_path|run_module)\s*\(/;
 const HOLDS_AGAINST = /\bassert|\braise\b|\bthrow\b|\bexit\s*\(|[=!]=/;
 /** Whether the code of a script does something with the work: loads it, starts it, or holds what is in it against something. To print it is to read it. */
 function triesTheWork(code: string, files: readonly string[]): boolean {
   if (!names(code, files)) return false;
-  return STARTS.test(code) || HOLDS_AGAINST.test(code) || names([...code.matchAll(LOADS)].map((m) => m[1] ?? m[2] ?? '').join(' '), files);
+  if (STARTS.test(code)) return HOLDS_AGAINST.test(code) || FAILS_WITH_IT.test(code);
+  return HOLDS_AGAINST.test(code) || names([...code.matchAll(LOADS)].map((m) => m[1] ?? m[2] ?? '').join(' '), files);
 }
 
 /** Whether a text names a file of the work, or as a module is imported: `claims.py` in `import claims`. */
@@ -179,37 +253,45 @@ function names(text: string, files: readonly string[]): boolean {
 const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_compile|compileall|ast|tokenize|pydoc|json\\.tool|pyflakes|flake8|pylint|mypy|ruff|black|isort)|npx (?:-\\S+ )*(?:eslint|prettier|tsc|stylelint|biome)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)`);
 
 /**
- * Whether a command runs the work, its tests, or the worker's own script on it. To make the folder
- * for that script, write it or copy a file is none of these, though the same names stand in it.
+ * Whether a command that went well has run the work, its tests, or the worker's own script on it,
+ * and these went well too. To make the folder for that script, write it or copy a file is none of
+ * these, though the same names stand in it.
  */
 export function concernsTheWork(command: string, { dir, files }: TheWork, deep = 0): boolean {
-  let inDir = false;
   // The run's folder, also when it is written with a star.
   const isOurs = (text: string) => text.includes(dir) || text.includes(`${dir.slice(0, dir.lastIndexOf('/'))}/*`);
-  // A folder that is kept in a variable first.
-  const kept = new Map<string, string>();
-  const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
-  for (const { line, given } of linesOf(command.replace(/\\/g, '/'))) {
-    for (const part of partsOf(line)) {
-      const own = /^\s*(?:export )?(\w+)=["']?([^\s"']*)["']?\s*$/.exec(part);
-      if (own) { kept.set(own[1]!, own[2]!); continue; }
-      const run = spelt(part.trim().replace(/[ \t]+/g, ' ')).replace(BEFORE_IT, '');
-      if (run.startsWith('cd ')) { inDir = isOurs(run); continue; }
-      if (RUNS_NOTHING.test(run)) continue;
-      if (RUNS_TESTS.test(run)) return true;
-      const [first = '', ...rest] = run.split(' ');
-      if (first.includes('/') && (isOurs(first) || names(first, files))) return true;
-      if (!RUNS_CODE.test(run)) continue;
-      // As a script to run, not in the code of one, where it may be what is written.
-      if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
-      const code = codeIn(run);
-      if (code === undefined && names(rest.join(' '), files)) return true;
-      // What a shell is given are commands again.
-      const tries = (text: string) => (/^(?:bash|sh|zsh) /.test(run) ? deep < 2 && concernsTheWork(text, { dir, files }, deep + 1) : triesTheWork(text, files));
-      if ((code && tries(code)) || (given && tries(given))) return true;
+  const again = (text: string) => deep < 2 && concernsTheWork(text, { dir, files }, deep + 1);
+  return evidenceOf(command).some((one) => {
+    let inDir = false;
+    // A folder that is kept in a variable first.
+    const kept = new Map<string, string>();
+    const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
+    const parts = partsOf(one);
+    const its = parts.pop();
+    for (const { run } of parts) {
+      const own = /^(?:export )?(\w+)=["']?([^\s"']*)["']?$/.exec(run);
+      if (own) kept.set(own[1]!, own[2]!.replace(/\\/g, '/'));
+      else if (run.startsWith('cd ')) inDir = isOurs(spelt(run.replace(/\\/g, '/')));
     }
-  }
-  return false;
+    if (!its) return false;
+    // What it prints is kept in a variable: `out=$(python3 check.py)`.
+    const inside = /^(?:export )?\w+="?\$\((.*)\)"?$/.exec(its.run)?.[1];
+    if (inside !== undefined) return again([...parts.map((p) => p.run), inside].join('\n'));
+    const run = startOf(its.run);
+    const code = codeIn(run);
+    const words = spelt((code === undefined ? run : run.slice(0, run.indexOf(code))).replace(/\\/g, '/')).split(' ');
+    const [first = '', ...rest] = words;
+    if (RUNS_NOTHING.test(words.join(' '))) return false;
+    if (RUNS_TESTS.test(words.join(' '))) return true;
+    if (first.includes('/') && (isOurs(first) || names(first, files))) return true;
+    if (!RUNS_CODE.test(run)) return false;
+    // As a script to run, not in the code of one, where it may be what is written.
+    if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
+    if (code === undefined && names(rest.join(' '), files)) return true;
+    // What a shell is given are commands again.
+    const tries = (text: string) => (/^(?:bash|sh|zsh) /.test(run) ? again(text) : triesTheWork(text, files));
+    return Boolean((code && tries(code)) || (its.given && tries(its.given)));
+  });
 }
 
 /** Ways to put something into a file without a program of the work. */
@@ -226,21 +308,7 @@ export function editsData(command: string, changed: readonly string[]): boolean 
   const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map((f) => f.split('/').at(-1)!);
   const named = (text: string) => data.some((name) => text.includes(name));
   if (!data.length) return false;
-  return linesOf(command).some(({ line, given }) => (given ? named(given) : false) || partsOf(line).some((part) => {
-    const run = part.trim().replace(/\s+/g, ' ').replace(BEFORE_IT, '');
-    return named(run) && mayWrite(run);
-  }));
-}
-
-/**
- * What is left as evidence of a command that changed these files itself: all that it ran after the
- * last part that wrote one of them. Nothing where no part can be made out that did.
- */
-export function afterItsChange(command: string, changed: readonly string[]): string {
-  const names = changed.map((f) => f.split('/').at(-1)!);
-  const parts = linesOf(command).flatMap(({ line, given }) => partsOf(line, /^(?:&&|;)/).map((part, i, all) => ({ run: part.trim(), given: i === all.length - 1 ? given : '' }))).filter((p) => p.run);
-  const wrote = parts.map(({ run, given }) => (given || mayWrite(run.replace(/\s+/g, ' ').replace(BEFORE_IT, ''))) && names.some((name) => run.includes(name) || given.includes(name))).lastIndexOf(true);
-  return wrote < 0 ? '' : parts.slice(wrote + 1).filter((p) => !p.given).map((p) => p.run).join(' && ');
+  return partsOf(command).some((p) => named(p.given) || (named(p.run) && mayWrite(startOf(p.run))));
 }
 
 /**
@@ -368,7 +436,7 @@ The rules and the script of that first look are in ${dir}/, as far as it got. St
 1. Before you open their work, write down every rule that finished work has to keep, in ${dir}/rules.md: the ones the request states, every file and part it asks for among them, and the ones it leaves unsaid because anyone with experience in that field takes them for granted. Go through everything that can be done with it, one by one, and ask of each: What if it is done twice, too late, in the wrong order, by somebody who should not do it, or by two people at the same moment? What if the thing it is done to is already finished, cancelled, or not there? What if something it needs is empty, only spaces, zero, negative, enormous, or no real date? What must never be lost, changed afterwards, or decided in silence without telling anybody?${rules.length ? `
    These are often left unsaid in work of this kind. Keep the ones that apply:
 ${rules.map((r) => `   - ${r}`).join('\n')}` : ''}
-2. Try every rule on the real work by running it: a script in ${dir}/ that prints for each rule whether it holds. Reading the work is not enough. Use only what is there: if something cannot be installed, do without it.
+2. Try every rule on the real work by running it: a script in ${dir}/ that prints for each rule whether it holds. Reading the work is not enough. Let it end with an exit code other than 0 when a rule does not hold, and run it so that this shows: no "|| true", and not piped into another command. Use only what is there: if something cannot be installed, do without it.
 3. Put right what does not hold, with as small a change as you can. A rule that the work can keep by itself, with what it is given (a name, a date, what happened before), it keeps by itself: do not leave it to the people who use it, or to a sentence in the README. Keep every name, format and behaviour the request asks for: where a rule of yours and the request disagree, the request wins. Leave alone what works. Guard against people's mistakes, not against a broken computer. What is absurd, such as a number with a hundred digits, is refused like any other wrong input: build nothing to make it work.
 4. Run your script and their own tests again until all of it holds, and add tests for what you put right to theirs.
 

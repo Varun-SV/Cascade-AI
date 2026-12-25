@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { LinesSeen, afterItsChange, asCommand, concernsTheWork, editsData, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
+import { LinesSeen, asCommand, concernsTheWork, editsData, evidenceOf, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
 
 const PROMPT = 'Build a small tool for our expense claims: staff submit them, a manager approves them. Save it as claims.py';
 const LOOK = '**Second look**';
@@ -58,25 +58,40 @@ describe('concernsTheWork', () => {
     `python3 -c "print(open('src/claims.py').read())"`, `node -e "console.log(require('fs').readFileSync('src/claims.js', 'utf8'))"`, `node -p "require('fs').readFileSync('src/claims.js', 'utf8')"`,
     heredoc('python3 -', "import ast\nprint(ast.dump(ast.parse(open('src/claims.py').read())))"), asCommand("from pathlib import Path\nprint(Path('src/claims.py').read_text())"),
     `python3 -c "print(open('a.py').read())"; exit 0`, 'bash -c "cat src/claims.py"', 'python3 -m json.tool src/claims.py', 'npx eslint src/claims.js', 'npx --yes prettier --check src/claims.js', 'python3 -m pyflakes src/claims.py', 'npx tsc --noEmit src/claims.js',
+    heredoc('python3 -', "import subprocess\nprint(subprocess.run(['python3', '-m', 'unittest', 'claims.py']))"),
   ])('to look at it is not to run it: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     `node -e "const c = require('./src/claims.js'); console.log(c.approve(1))"`, `node -e "import('./src/claims.js').then((c) => c.approve(1))"`, `python3 -c "import sys; sys.path.insert(0, 'src'); from claims import approve; print(approve(1))"`,
-    heredoc('python3 -', "import subprocess\nprint(subprocess.run(['python3', 'src/claims.py', 'list']))"), asCommand("page.goto('file:///work/web/index.html')"),
+    heredoc('python3 -', "import subprocess\nsubprocess.run(['python3', 'src/claims.py', 'list'], check=True)"), asCommand("page.goto('file:///work/web/index.html')"),
     'bash -c "cd src && python3 claims.py list"', `bash -s <<'PY'\nset -e\npython3 src/claims.py list\nPY`, `ruby -e "require_relative 'src/claims'; p approve(1)"`, `php -r "echo 1;" && php claims.php`,
     heredoc('python3 -', "text = open('web/index.html').read()\nassert 'Open on Saturday' in text"), `python3 -c "import csv; rows = list(csv.reader(open('a.py'))); print(len(rows) == 12)"`,
   ])('to load it, start it, or hold it against something is: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
+  const check = `python3 ${dir}/check.py`;
+  it.each([
+    'python3 -m unittest || true', 'python3 -m unittest | tail -5', `${check} 2>&1 | tee out.txt`, 'python3 -m unittest; ls', 'python3 -m unittest\necho done', `${check} && python3 -m unittest || echo failed`,
+    'if python3 -m unittest; then echo ok; else echo bad; fi', '! python3 -m unittest', 'python3 -m unittest &', 'test -f x || python3 -m unittest', 'if test -f x; then python3 -m unittest; fi',
+    `${check}; result=$?; echo $result`, `${check}; result=$?; python3 b.py; exit 0`, 'set -e\npython3 -m unittest | tail -5\nls', 'set -e\npython3 -m unittest && ls\necho done', 'set -e; test -f x && python3 -m unittest; ls',
+    'bash -c "python3 -m unittest || true"', 'out=$(python3 -m unittest; echo done)', 'for t in a b; do python3 -m unittest; done; echo done', 'if ! python3 -m unittest; then echo failed; fi',
+  ])('that it went well is not certain: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+  it.each([
+    'python3 -m unittest && ls', 'ls; python3 -m unittest', 'python3 -m unittest || exit 1', "python3 -m unittest || { echo 'it failed'; exit 1; }\necho done", 'python3 -m unittest &&\n  ls', 'python3 -m \\\n  unittest',
+    `set -e\n${check}\nls`, `set -euo pipefail\n${check} 2>&1 | tail -5\nls`, 'python3 -m unittest | tail -5 && python3 -m unittest', `${check}; result=$?; python3 b.py; exit "$result"`,
+    `${check}\nchecks=$?\npython3 b.py\ntests=$?\nfind . -type f\nexit $(( checks || tests ))`, `D=${dir}; python3 "$D/check.py"; acceptance=$?; python3 b.py; tests=$?; echo "$acceptance $tests"; test "$acceptance" -eq 0 && test "$tests" -eq 0`,
+    'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
+  ])('it surely went well: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it('takes the code of a script as it is', () => {
     expect(concernsTheWork(asCommand('import claims\nassert claims.approve'), work)).toBe(true);
     expect(concernsTheWork(asCommand('print(1)'), work)).toBe(false);
   });
   it('of a command that changed the work, only what it ran afterwards is left', () => {
-    const left = (command: string) => afterItsChange(command, ['src/claims.py']);
-    const check = `python3 ${dir}/check.py`;
+    const left = (command: string) => evidenceOf(command, ['src/claims.py']).join(' + ');
     expect(left(heredoc('python3 -', "open('src/claims.py', 'w')", '\npython3 -m unittest'))).toBe('python3 -m unittest');
+    expect(left("sed -i 's/a/b/' src/claims.py\npython3 -m unittest || true")).toBe('');
+    expect(left(`D=${dir}; sed -i 's/a/b/' src/claims.py; python3 $D/check.py`)).toBe(`D=${dir}\npython3 $D/check.py`);
     expect(left("sed -i 's/a/b/' src/claims.py && python3 -m unittest")).toBe('python3 -m unittest');
     expect(left(`python3 -c "open('claims.py','w').write('x')"; ${check}`)).toBe(check);
     // What it looked at in the end does not take back what it tried before that.
-    expect(left(`sed -i 's/a/b/' src/claims.py && ${check} > out.txt && cat out.txt && ls -a`)).toBe(`${check} > out.txt && cat out.txt && ls -a`);
+    expect(left(`sed -i 's/a/b/' src/claims.py && ${check} > out.txt && cat out.txt && ls -a`)).toBe(`${check} > out.txt + cat out.txt + ls -a`);
     // Tried first, and changed then.
     expect(left(`${check} && python3 -c "open('claims.py','w').write('broken')"`)).toBe('');
     expect(left('python3 -m unittest && echo broken > claims.py')).toBe('');
@@ -85,7 +100,7 @@ describe('concernsTheWork', () => {
     expect([left('python3 -m unittest && python3 edit.py claims.py'), left('python3 edit.py claims.py'), left(heredoc('python3 -', 'import claims'))]).toEqual(['', '', '']);
   });
   it('is not slowed down by long and odd code', () => {
-    for (const code of ['\n'.repeat(200_000), '; '.repeat(100_000), 'import '.repeat(50_000), "require('".repeat(50_000), '"'.repeat(200_001), 'bash -c '.repeat(5_000)]) {
+    for (const code of ['\n'.repeat(200_000), '; '.repeat(100_000), 'import '.repeat(50_000), "require('".repeat(50_000), '"'.repeat(200_001), 'ls; '.repeat(50_000), 'ls && '.repeat(50_000), '$('.repeat(50_000), 'bash -c '.repeat(5_000)]) {
       for (const as of [asCommand(`${code} claims.py`), `python3 -c "${code} claims.py"`, `${code} claims.py`]) concernsTheWork(as, work);
     }
   }, 5_000);
@@ -466,6 +481,17 @@ describe('the second look', () => {
       const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: r.dir, encoding: 'utf8' }).stdout;
       expect(seen, depth).toContain('claims.py');
       expect(seen, depth).not.toContain('.cascade/acceptance');
+    }
+  });
+
+  it('has not come to its end when its tests failed and the command said that all is well', async () => {
+    const run = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+    const check = 'node .cascade/acceptance/*/check.mjs';
+    for (const [command, ended] of [[`${check} || true`, false], [`${check} | cat`, false], [`${check}; node .cascade/acceptance/*/good.mjs && ls`, true]] as const) {
+      const look = steps(write('.cascade/acceptance/x/check.mjs', 'process.exit(1)'), write('.cascade/acceptance/x/good.mjs', 'process.exit(0)'), run(command), REPORT);
+      const r = await start('T2', { ...script(undefined, look), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      if (ended) expect(output, command).toContain(REPORT); else expect(output, command).toMatch(/could not be finished/);
     }
   });
 

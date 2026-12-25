@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, afterItsChange, asCommand, canBeTried, editsData, isProgram, isText, noteSeen, plainReport, textsRead } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, editsData, evidenceOf, isProgram, isText, noteSeen, plainReport, textsRead } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
@@ -3261,7 +3261,7 @@ Begin execution now.`;
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || editsData(command, changed);
       if (!ok ? compares || !readsOnly : changedTheWork) this.tried = [];
-      if (ok && !readsOnly) this.tried = [...this.tried, changedTheWork ? afterItsChange(command, [...changed, ...gone]) : command].filter(Boolean).slice(-20);
+      if (ok && !readsOnly) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined)].slice(-20);
     } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
   }
 
