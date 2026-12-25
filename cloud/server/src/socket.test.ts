@@ -469,6 +469,31 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     expect(resumed.at(-1)?.active).toBe(1);
   }, 30_000);
 
+  it('tells the page that comes back what the run is doing, right after saying it is still going', async () => {
+    await start(8_000);
+    stub = await startStubOpenAIServer({ delayMs: 1_500 });
+    const user = store.upsertUser({ provider: 'dev', providerId: 'grace-progress', email: null, name: 'Progress', avatar: null });
+    const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`;
+    const first = connect(cookie);
+    const seen: Array<Record<string, unknown>> = [];
+    first.on('tier:status', (e: Record<string, unknown>) => { seen.push(e); });
+    await connected(first);
+    first.emit('chat:run', { prompt: 'Write a novel', forceTier: 'T3', providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }] }, () => {});
+    expect(await until(() => seen.length > 0, 5_000)).toBe(true);
+    first.close();
+    await new Promise((r) => setTimeout(r, 100));
+
+    const second = connect(cookie);
+    const heard: Array<{ event: string; e: Record<string, unknown> }> = [];
+    second.onAny((event: string, e: Record<string, unknown>) => { heard.push({ event, e }); });
+    await connected(second);
+    expect(await until(() => heard.some((h) => h.event === 'run:progress'), 1_200)).toBe(true);
+    expect(heard.slice(0, 2).map((h) => h.event)).toEqual(['run:resumed', 'run:progress']);
+    const agents = heard[1]!.e['agents'] as Array<Record<string, unknown>>;
+    expect(agents.map((a) => a['tierId'])).toEqual([...new Set(seen.map((e) => e['tierId']))]);
+    expect(heard[1]!.e['conversationId']).toBe(seen[0]!['conversationId']);
+  }, 20_000);
+
   it('names the conversation that finished while nobody was connected', async () => {
     // Ending the client's wait is not enough when the run was a NEW chat: the
     // conversation id was created server-side and delivered only by the ack,
@@ -1944,6 +1969,60 @@ describe('rememberForReplay / replaySupervision — what a reload gets back', ()
     // transient reconnect has it taken down, and a page that reloaded is not
     // shown one it already answered.
     expect(emitted.map((e) => e.event), 'the ending, never the question').toEqual(['context:approval-closed']);
+  });
+
+  it('gives a page that comes back the work so far: each agent as it stands, what it thinks, and the words written', () => {
+    const run = freshRun({ runId: 'r1', conversationId: 'c1' });
+    const told = (event: string, payload: object) => rememberForReplay(run, event, { conversationId: 'c1', ...payload });
+    told('tier:status', { tierId: 't1', role: 'T1', label: 'Administrator', model: 'openai:big', status: 'ACTIVE' });
+    told('tier:status', { tierId: 't3-a', role: 'T3', label: 'Chapters', status: 'ACTIVE', currentAction: 'Drafting' });
+    told('tier:thinking', { tierId: 't3-a', role: 'T3', call: 0, text: 'The harbour ', done: false });
+    told('tier:thinking', { tierId: 't3-a', role: 'T3', call: 0, text: 'is empty', done: false });
+    // What an event leaves out, or leaves blank, stays as it was said before.
+    told('tier:status', { tierId: 't1', label: '', status: 'ACTIVE', currentAction: 'Reviewing' });
+    const back = recorder();
+    replaySupervision(run, back.socket);
+    expect(back.emitted).toHaveLength(1);
+    const [{ event, payload }] = back.emitted as [{ event: string; payload: Record<string, unknown> }];
+    expect(event).toBe('run:progress');
+    expect(payload).toMatchObject({ runId: 'r1', conversationId: 'c1', last: { tierId: 't1', currentAction: 'Reviewing' }, thinking: [{ tierId: 't3-a', role: 'T3', call: 0, text: 'The harbour is empty' }] });
+    expect(payload['agents']).toEqual([
+      { conversationId: 'c1', tierId: 't1', role: 'T1', label: 'Administrator', model: 'openai:big', status: 'ACTIVE', currentAction: 'Reviewing' },
+      { conversationId: 'c1', tierId: 't3-a', role: 'T3', label: 'Chapters', status: 'ACTIVE', currentAction: 'Drafting' },
+    ]);
+    expect(payload['text']).toBeUndefined();
+
+    // Only the answer's own words, and with them there is no "now doing" line any more.
+    told('stream:token', { tierId: 't3-a', text: 'a worker thinking aloud', primary: false });
+    told('stream:token', { tierId: 't1', text: 'Chapter one. ', primary: true });
+    told('stream:token', { tierId: 't1', text: 'The rain', primary: true });
+    const again = recorder();
+    replaySupervision(run, again.socket);
+    expect(again.emitted[0]!.payload).toMatchObject({ text: 'Chapter one. The rain' });
+    expect(again.emitted[0]!.payload).not.toHaveProperty('last');
+  });
+
+  it('keeps the end of long thinking, not all of it', () => {
+    const run = freshRun({ runId: 'r1' });
+    const think = (call: number, text: string, done = false) => rememberForReplay(run, 'tier:thinking', { tierId: 't3-a', call, text, done });
+    think(0, 'x'.repeat(3000), true);
+    for (let i = 0; i < 500; i++) think(1, `piece ${i} `);
+    const { emitted, socket } = recorder();
+    replaySupervision(run, socket);
+    const thinking = (emitted[0]!.payload as { thinking: Array<{ call: number; text: string }> }).thinking;
+    expect(thinking.map((t) => t.call)).toEqual([1]);
+    expect(thinking[0]!.text.length).toBeLessThanOrEqual(4000);
+    expect(thinking[0]!.text).toMatch(/^….*piece 499 $/);
+  });
+
+  it('says again what was said once and is still true of the run, before what it asks', () => {
+    const run = freshRun({ runId: 'r1', conversationId: 'c1' });
+    rememberForReplay(run, 'context:compacted', { runId: 'r1', kind: 'input', chunks: 3 });
+    rememberForReplay(run, 'provider:exhausted', { runId: 'r1', provider: 'openai', failedOverTo: 'gemini' });
+    rememberForReplay(run, 'context:approval-required', { runId: 'r1', inputTokens: 9 });
+    const { emitted, socket } = recorder();
+    replaySupervision(run, socket);
+    expect(emitted.map((e) => e.event)).toEqual(['context:compacted', 'provider:exhausted', 'context:approval-required']);
   });
 
   it('replays nothing for a run that never touched the browser or a dangerous tool', () => {

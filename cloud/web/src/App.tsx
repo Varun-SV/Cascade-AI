@@ -34,9 +34,12 @@ import Toaster from './components/Toaster.js';
 import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
 import { titleOf } from './lib/conversations.js';
+import { keepOpenChat } from './lib/openChat.js';
+import { leaveRunBehind } from './lib/client-id.js';
 import { useWorkspaceRun } from './chat/useWorkspaceRun.js';
 import { useChatSession, toChatMessage } from './chat/useChatSession.js';
 import { useAutoTitler } from './chat/useAutoTitler.js';
+import { useOpenChat } from './chat/useOpenChat.js';
 import { useBrowserAllowance } from './chat/browserAllowance.js';
 import { loadKeys, saveKeys, takeRetiredProviderNotice } from './keys/store.js';
 import { loadWebSearch, saveWebSearch, webSearchPayload } from './keys/webSearch.js';
@@ -47,7 +50,7 @@ import {
 } from './lib/prefs.js';
 import { initTheme, applyTheme, applyDensity } from './lib/theme.js';
 import {
-  deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, getMessages, listConversations, logout, renameConversation,
+  deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, listConversations, logout, renameConversation,
   type CloudConfig,
   fetchBrowserPrefs, setBrowserSource, type BrowserPrefs,
   fetchProjectChats, moveToProject, type Project,
@@ -325,35 +328,33 @@ export default function App() {
     saveWebSearch(next);
   }
 
-  async function selectConversation(id: string) {
-    const { conversation, messages } = await getMessages(id);
-    chatLeft();
-    pageDictation().leave(); // the message box is the same one in every chat
-    setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
-    setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
-    chat.setConversationId(id);
-    if (conversation?.skillId) setSkillId(conversation.skillId);
-    chat.loadMessages(messages.map(toChatMessage));
-  }
-
-  // A chat to open from outside: a notification, or a shared chat just copied to this account.
-  const selectRef = useRef(selectConversation);
-  selectRef.current = selectConversation;
-  const openFromOutside = useCallback((id: string) => {
-    selectRef.current(id).catch(() => toast('That chat is not there any more.'));
-  }, []);
+  const { open: selectConversation, openFromOutside, leave, opening, comingBack } = useOpenChat({
+    ready: !!user,
+    here: chat.conversationId ?? chat.activeConversation,
+    ranOn: !chat.conversationId && !chat.messages.some((m) => m.role === 'user') ? chat.activeConversation : undefined,
+    read: chat.readTranscript,
+    show: (id, { conversation, messages, asked }) => {
+      chatLeft();
+      pageDictation().leave(); // the message box is the same one in every chat
+      setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
+      setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
+      chat.setConversationId(id);
+      if (conversation?.skillId) setSkillId(conversation.skillId);
+      chat.loadMessages(messages.map(toChatMessage), asked);
+    },
+    gone: () => toast('That chat is not there any more.'),
+  });
   useEffect(() => onNotificationClick(openFromOutside), [openFromOutside]);
   useEffect(() => {
-    if (!user) return;
-    const wanted = new URLSearchParams(window.location.search).get('chat');
-    if (!wanted) return;
-    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
-    openFromOutside(wanted);
-  }, [user, openFromOutside]);
+    if (!chat.busy) return;
+    const leaving = () => { if (document.visibilityState === 'hidden') leaveRunBehind(); };
+    document.addEventListener('visibilitychange', leaving);
+    return () => document.removeEventListener('visibilitychange', leaving);
+  }, [chat.busy]);
 
   // A scheduled task ran, wherever the person is in the app.
   const openChatRef = useRef<string | undefined>(undefined);
-  openChatRef.current = chat.conversationId;
+  openChatRef.current = opening ?? chat.conversationId;
   useEffect(() => {
     if (!socket) return;
     const onDone = (e: { name: string; conversationId: string | null; error: string | null; paused: boolean }) => {
@@ -376,6 +377,7 @@ export default function App() {
   }
 
   function newChat() {
+    leave();
     chatLeft();
     pageDictation().leave();
     setOpened(null);
@@ -396,12 +398,13 @@ export default function App() {
     // While still signed in: the next person at this browser is not to be told of these runs.
     await turnOffNotifications().catch(() => {});
     await logout();
+    keepOpenChat(undefined);
     closeSocket();
     setUser(null);
     setConversations([]);
   }
 
-  if (user === undefined || config === null) {
+  if (user === undefined || config === null || (user && comingBack)) {
     return (
       <div className="flex h-dvh items-center justify-center text-ink-400">
         <motion.span
