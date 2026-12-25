@@ -483,11 +483,19 @@ const appSlice = createSlice({
       state.activeSessionId = action.payload.sessionId;
       showAnswerSoFar(state);
     },
-    finalizeLastMessage(state, action: PayloadAction<{ finalOutput?: string }>) {
+    /**
+     * The run is over: the answer is what it came to in the end. That can be more than was written
+     * out, as what follows it (the second look, a note on the budget) is added when it is done. A
+     * run that was stopped keeps what was written out.
+     */
+    finalizeLastMessage(state, action: PayloadAction<{ finalOutput?: string; stopped?: boolean }>) {
       const last = state.messages[state.messages.length - 1];
       if (last?.role === 'assistant') {
-        if (!last.content && action.payload.finalOutput) {
-          last.content = action.payload.finalOutput;
+        const { finalOutput, stopped } = action.payload;
+        if (finalOutput && !(stopped && last.content)) {
+          // What the model thought stands only in what was written out.
+          const thought = finalOutput.includes('<think>') ? '' : /^(?:\s*<think>[\s\S]*?<\/think>\s*)+/.exec(last.content)?.[0] ?? '';
+          last.content = thought + finalOutput;
         }
         last.streaming = false;
       }

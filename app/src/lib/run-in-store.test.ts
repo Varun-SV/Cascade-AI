@@ -28,6 +28,25 @@ describe('the run going on', () => {
     expect(said()).toHaveLength(2);
   });
 
+  it('ends with the whole answer, also what came under it after it was written out', () => {
+    const streamed = (content: string) => open('novel', [question, { id: 'a', role: 'assistant', content, timestamp: 2, streaming: true }]);
+    const whole = 'It is built.\n\n---\n\nGone over a second time.';
+    streamed('It is built.');
+    store.dispatch(finalizeLastMessage({ finalOutput: whole }));
+    expect(said().at(-1)).toEqual(['assistant', whole, false]);
+    // What the model thought is only in what was written out.
+    streamed('<think>First the tests.</think>\n\nIt is built.');
+    store.dispatch(finalizeLastMessage({ finalOutput: whole }));
+    expect(said().at(-1)![1]).toBe(`<think>First the tests.</think>\n\n${whole}`);
+    // One that was stopped keeps what was written out, without the engine's own note.
+    streamed('It is bu');
+    store.dispatch(finalizeLastMessage({ finalOutput: 'It is bu (cancelled)', stopped: true }));
+    expect(said().at(-1)).toEqual(['assistant', 'It is bu', false]);
+    streamed('It is built.');
+    store.dispatch(finalizeLastMessage({}));
+    expect(said().at(-1)).toEqual(['assistant', 'It is built.', false]);
+  });
+
   it('shows an answer that has not begun as one being worked on, so it has somewhere to arrive', () => {
     store.dispatch(runStarted({ sessionId: 'novel' }));
     open('novel', [question]);

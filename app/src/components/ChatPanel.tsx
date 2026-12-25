@@ -269,6 +269,7 @@ export function ChatPanel({ socket, compact }: Props) {
       result?: { output?: string; costByFeature?: Record<string, number> };
       /** What the run cost, as the cloud takes it with the copied chat. */
       cloud?: { costUsd: number; why: string };
+      stopped?: boolean;
     }) => {
       // Ignore completions for a session other than the one this panel is
       // currently showing — otherwise a background session finishing marked
@@ -276,7 +277,7 @@ export function ChatPanel({ socket, compact }: Props) {
       if (data?.sessionId && data.sessionId !== currentSessionIdRef.current) return;
       // runEnded/finalize are dispatched by the GLOBAL handler in App.tsx (it
       // survives view switches); here we only handle panel-local concerns.
-      dispatch(finalizeLastMessage({ finalOutput: data?.result?.output }));
+      dispatch(finalizeLastMessage({ finalOutput: data?.result?.output, stopped: data?.stopped }));
       setCostByFeature(data?.result?.costByFeature ?? null);
       setSessionDone(true);
       // Copying the run to the cloud account is App's job (lib/cloud-mirror),

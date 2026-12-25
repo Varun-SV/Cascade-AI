@@ -711,6 +711,8 @@ export interface T3ResultPayload {
    * program or data since. By what its tools did, not by what it says (second-look.ts).
    */
   tried?: boolean;
+  /** Its answer passed its self-test as it is, a correction included. Absent when the check was left out for the budget. */
+  checked?: boolean;
 }
 
 export interface T3Result extends T3ResultPayload { }

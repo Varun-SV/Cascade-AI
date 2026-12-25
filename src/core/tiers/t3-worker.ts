@@ -638,6 +638,8 @@ export class T3Worker extends BaseTier implements Steerable {
   private commandRuns: Array<{ command: string; ok: boolean }> = [];
   /** What it ran last went well, and it has changed no program or data since (T3Result.tried). */
   private tried = false;
+  /** Its answer, as it is now, passed its self-test (T3Result.checked). */
+  private checked = false;
   /** 0 = top-level worker (may request reinforcements); 1 = a spawned reinforcement (may not). */
   private reinforcementDepth = 0;
   /** Sibling-worker requests this worker made via request_workers (T3→T2). */
@@ -1029,6 +1031,7 @@ export class T3Worker extends BaseTier implements Steerable {
     const revising = earlier !== undefined;
     // Whatever it is told now, the work may have changed since it last ran anything.
     this.tried = false;
+    this.checked = false;
     let output = earlier ?? '';
     let toolCalls: ToolCall[] = [];
     // Counts every correction round this subtask actually took. It used to be
@@ -1196,6 +1199,7 @@ export class T3Worker extends BaseTier implements Steerable {
         }
         issues.push(describeFailedCheck(testResult));
       }
+      this.checked = true;
 
       // ── Reflection / self-critique (goal-alignment, opt-in) ──
       const reflectCfg = this.router.getReflectionConfig?.() ?? { enabled: false, maxRounds: 1 };
@@ -3205,12 +3209,17 @@ Begin execution now.`;
       reinforcements: this.pendingReinforcements.length ? this.pendingReinforcements : undefined,
       commandRuns: this.commandRuns.length ? [...this.commandRuns] : undefined,
       ...(this.tried ? { tried: true } : {}),
+      ...(this.checked ? { checked: true } : {}),
     });
   }
 
   /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
   private noteTried(tc: ToolCall, ok: boolean): void {
-    if (tc.name === 'shell' || tc.name === 'run_code') { if (!callReadsOnly(tc.name, tc.input)) this.tried = ok; }
+    if (tc.name === 'shell' || tc.name === 'run_code') {
+      // Two files that differ are a finding, though comparing them only reads.
+      const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(String(tc.input['command'] ?? ''));
+      if (!callReadsOnly(tc.name, tc.input) || (compares && !ok)) this.tried = ok;
+    }
     else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = false;
   }
 

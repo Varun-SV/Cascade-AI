@@ -2802,7 +2802,8 @@ ${prompt}`
     // Somebody who did not make it goes over what was made (tiers/second-look.ts), and says under
     // the answer what was put right. A Thorough run has it as a section of its own.
     const lookAgain = async (answer: string): Promise<string> => {
-      if (!mayLookAgain(this.router, this.toolRegistry, this.config)) return answer;
+      // Nor where the model fails every call: that is what the answer will say.
+      if (runBreaker.reason() || !mayLookAgain(this.router, this.toolRegistry, this.config)) return answer;
       const look = new T3Worker(this.router, this.toolRegistry, 'root');
       look.setHierarchyContext('You go over work that somebody else has finished. There is no manager in this run.');
       if (identityPrompt) look.setSystemPromptOverride(identityPrompt);
@@ -2850,7 +2851,8 @@ ${prompt}`
       steering?.attach(t3);
       const t3Result = await t3.execute(assignment, taskId, options.signal);
       finalOutput = typeof t3Result.output === 'string' ? t3Result.output : JSON.stringify(t3Result.output);
-      if (forceTier !== 'T3' && t3Result.status === 'COMPLETED') finalOutput = await lookAgain(finalOutput);
+      // Also, and most of all, when its own check still had doubts.
+      if (forceTier !== 'T3' && t3Result.status !== 'FAILED') finalOutput = await lookAgain(finalOutput);
       this.emit('tier:status', { tierId: 't3-root', status: 'COMPLETED', role: 'T3' });
     } else if (complexity === 'Moderate') {
       const t2 = new T2Manager(this.router, this.toolRegistry, 'root');
@@ -2915,7 +2917,6 @@ ${prompt}`
           t2Result,
           completed.map((r: T3Result) => (typeof r.output === 'string' ? r.output : JSON.stringify(r.output))),
         );
-        finalOutput = await lookAgain(finalOutput);
       } else {
         // Don't return a bare "Task failed" — surface whatever the worker(s)
         // produced plus the concrete reason(s), so the user (and logs) can see
@@ -2954,6 +2955,7 @@ ${prompt}`
             : 'The task could not be completed — the model returned no usable output.';
         }
       }
+      if (t2Result.t3Results.some((r: T3Result) => r.status !== 'FAILED')) finalOutput = await lookAgain(finalOutput);
     } else {
       const t1 = new T1Administrator(this.router, this.toolRegistry, this.config);
       t1.setRunBreaker(runBreaker);

@@ -71,6 +71,19 @@ describe('the second look', () => {
     expect(result.output).toMatch(/^Built\.[\s\S]*---\n\n\*\*Gone over a second time/);
   });
 
+  it('is taken most of all when the check of who made it still had doubts', async () => {
+    for (const how of [{ routing: {} }, { routing: { forceTier: 'T2' } }]) {
+      const one = script();
+      const r = await start('T2', {
+        ...one, split: () => JSON.stringify([piece('all')]), check: (a) => (a.text.includes('Nobody can approve') ? PASS : FAIL('approving is not checked')),
+        work: (a) => (!a.all.includes('Execute the following') ? 'Simple — one module' : one.work!({ ...a, nth: /\n---\n/.test(a.all) ? 2 : 1 })),
+      }, { prompt: PROMPT, config: withTools(tools, how) });
+      const { output } = await r.run;
+      expect(looks(r).length, JSON.stringify(how)).toBeGreaterThan(0);
+      expect(output).toContain('Nobody can approve their own claim any more');
+    }
+  });
+
   it('is a section of a Thorough run, before the review, in place of tests written before the work', async () => {
     const r = await start('T1', { ...script(), plan: () => plan([section('api', 'Backend', [piece('api-work')])]) }, { prompt: PROMPT, config: withTools(tools, { acceptanceChecks: true }) });
     await r.run;
@@ -134,6 +147,7 @@ describe('the second look', () => {
     ['only says that it tried', steps(REPORT)],
     ['changed something and did not try it after that', steps(ranIt, write('claims.py', code('def approve(who): refuse_own(who)')), REPORT)],
     ['only looked around', steps({ toolCalls: [{ id: 'ls', name: 'shell', input: { command: 'ls -la' } }] }, REPORT)],
+    ['compared two files in the end, and they differed', steps(ranIt, { toolCalls: [{ id: 'cmp', name: 'shell', input: { command: 'cmp claims.py package.json' } }] }, REPORT)],
     ['ran something that failed', steps({ toolCalls: [{ id: 'bad', name: 'shell', input: { command: 'node -e "process.exit(1)"' } }] }, REPORT)],
   ])('is not claimed when its worker %s', async (_, look) => {
     for (const depth of ['T1', 'T2'] as const) {
@@ -150,6 +164,17 @@ describe('the second look', () => {
     const { output } = await r.run;
     expect(output).not.toContain('Nobody can approve');
     expect(output).toMatch(/could not be finished/);
+  });
+
+  it('counts when its report was corrected and then passed, and not when nobody could check the correction', async () => {
+    for (const again of [() => PASS, () => { throw Object.assign(new Error('wrapping up'), { name: 'BudgetWrapUpError' }); }]) {
+      let checked = 0;
+      const r = await start('T2', { ...script(), split: () => JSON.stringify([piece('all')]), check: (a) => (!a.text.includes('Nobody can approve') ? PASS : ++checked === 1 ? FAIL('say what is still open') : again()) }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      expect(checked).toBe(2);
+      if (checked === 2 && again.toString().includes('PASS')) expect(output).toContain('Nobody can approve their own claim any more');
+      else expect(output).toMatch(/could not be finished/);
+    }
   });
 
   it('is not claimed when there was no money left to check its report', async () => {
