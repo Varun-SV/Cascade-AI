@@ -100,7 +100,7 @@ ${REVIEW_FORMAT_INSTRUCTIONS}`;
 }
 
 const CUT_NOTE = `
-Some of the work is too long to show whole, and says how much was left out. When you find no sign of something in what you see, and it could be in what was left out, write "CHECK: <the thing> → not shown" for it. Do not reject for it, and do not call it right.`;
+Some of the work is too long to show whole, and says how much was left out. When you find no sign of something in what you see, and it could be in what was left out, write "CHECK: <the thing> → not shown" for it. Do not reject for it, and do not call it right. When everything else is there and right, the verdict is APPROVED.`;
 
 /** The reviewer's requested answer: what it found first, which a verdict given first would only have to justify. */
 export const REVIEW_FORMAT_INSTRUCTIONS = `Reply in exactly this shape. First one line for each thing they asked for, with the words, names or figures of the work that show it, copied from where they stand, or what is wrong:
@@ -152,6 +152,15 @@ function parseSections(raw: string): string[] | undefined {
   return parts.length ? parts : undefined;
 }
 
+const NOT_SHOWN = /^not shown\b/i;
+
+/** Whether a gap names this thing: at least half of its words and figures. */
+function isAbout(gap: ReviewGap, thing: string): boolean {
+  const words = (text: string) => new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => /\d/.test(w) || w.length > 3));
+  const [named, wanted] = [words(`${gap.title} ${gap.detail ?? ''}`), words(thing)];
+  return wanted.size > 0 && [...wanted].filter((w) => named.has(w)).length * 2 >= wanted.size;
+}
+
 /**
  * Read the reviewer's answer into a verdict.
  *
@@ -165,10 +174,10 @@ export function parseReviewResponse(raw: string): ReviewVerdict {
   // The verdict comes after what it looked for.
   const all = raw.trim();
   const verdict = /^\W*(?:verdict\W*)?(approved|rejected)\b/im.exec(all);
-  if (verdict?.[1]!.toLowerCase() === 'approved') {
-    const unseen = [...all.matchAll(/^\W*check\s*:\s*(.+?)\s*(?:→|->|=>)\s*not shown\b/gim)].map((m) => tidy(m[1]!, SUMMARY_MAX));
-    return { approved: true, gaps: [], ...(unseen.length ? { unseen } : {}) };
-  }
+  const checks = [...all.matchAll(/^\W*check\s*:\s*(.+?)\s*(?:→|->|=>)\s*(.*)$/gim)].map((m) => ({ thing: tidy(m[1]!, SUMMARY_MAX), found: m[2]! }));
+  const unseen = checks.filter((c) => NOT_SHOWN.test(c.found)).map((c) => c.thing);
+  const passed: ReviewVerdict = { approved: true, gaps: [], ...(unseen.length ? { unseen } : {}) };
+  if (verdict?.[1]!.toLowerCase() === 'approved') return passed;
   // None at all: a model that thought or looked up to its limit. An empty reply was taken for a
   // rejection, with a pass for nothing it said.
   if (!verdict && (!all || /^\W*check\s*:/i.test(all))) return UNFINISHED;
@@ -207,6 +216,17 @@ export function parseReviewResponse(raw: string): ReviewVerdict {
     summary = summary || tidy(firstSentence, SUMMARY_MAX);
     const rest = tidy(body);
     if (rest) gaps.push({ title: rest.length > 400 ? tidy(rest, 400) : rest });
+  }
+
+  // Told not to reject for what it could not see, a model does so all the same. A fix pass for that
+  // would redo what may be right. Kept when it found something wrong that no gap names by itself.
+  if (unseen.length) {
+    const seen = gaps.filter((g) => !unseen.some((thing) => isAbout(g, thing)));
+    if (!seen.length && !checks.some((c) => !/^["'“”„«]/.test(c.found) && !NOT_SHOWN.test(c.found))) return passed;
+    if (seen.length && seen.length < gaps.length) {
+      gaps.splice(0, gaps.length, ...seen);
+      summary = '';
+    }
   }
 
   // A rejection with nothing in it — an empty or truncated response that got as

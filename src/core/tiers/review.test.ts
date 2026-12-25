@@ -205,4 +205,19 @@ describe('work that was too long to show whole', () => {
     expect(parseReviewResponse(said)).toEqual({ approved: true, gaps: [], unseen: ['the price of the cold brew', 'opening hours'] });
     expect(parseReviewResponse('CHECK: a name → "not shown on the sign"\nAPPROVED')).toEqual({ approved: true, gaps: [] });
   });
+
+  // What a real one replied: "not shown", and then a rejection for just that.
+  const head = 'CHECK: a long guide → "Staff guide"\nCHECK: the cold brew costs ₹220 → not shown\nCHECK: we close at 22:00 → not shown\n';
+
+  it('is not turned down for that alone', () => {
+    const only = `${head}REJECTED\nSummary: Missing the required cold brew price and closing time.\n- The cold brew price is missing || Guide || They asked for ₹220, and it is not in the shown work.\n- The closing time is missing || Guide || They asked that we close at 22:00.`;
+    expect(parseReviewResponse(only)).toEqual({ approved: true, gaps: [], unseen: ['the cold brew costs ₹220', 'we close at 22:00'] });
+    expect(parseReviewResponse(`${head}REJECTED\nSummary: The cold brew costs ₹220 and we close at 22:00 are both missing.`)).toMatchObject({ approved: true });
+  });
+
+  it('is turned down for what is wrong beside it, and only that', () => {
+    const v = parseReviewResponse(`${head}CHECK: a list of staff → nobody is named\nREJECTED\nSummary: Price and staff list are missing.\n- The cold brew price is missing || Guide || ₹220 is not there.\n- The staff list is missing || Guide || Nobody is named.`);
+    expect([v.approved, v.gaps.map((g) => g.title), v.summary]).toEqual([false, ['The staff list is missing'], 'The staff list is missing']);
+    expect(v.reason).not.toContain('220');
+  });
 });
