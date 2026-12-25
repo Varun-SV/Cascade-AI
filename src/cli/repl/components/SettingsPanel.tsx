@@ -38,7 +38,14 @@ type Editing = { item: SettingItem; buffer: string; passphrase: boolean } | null
 export function SettingsPanel({ config, theme, initialSection, initialSearch, onChange, onAction, onClose, active = true }: SettingsPanelProps): React.ReactElement {
   const [section, setSection] = useState(Math.max(0, SECTIONS.findIndex((s) => s.id === initialSection)));
   const [row, setRow] = useState(0);
-  const [search, setSearch] = useState<string | null>(initialSearch ?? null);
+  const [search, setSearchState] = useState<string | null>(initialSearch ?? null);
+  // Like the edited field below: letters typed right after "/" were taken for commands, and lost.
+  const searchRef = useRef<string | null>(initialSearch ?? null);
+  const setSearch = (next: string | null): void => {
+    searchRef.current = next;
+    setSearchState(next);
+    setRow(0);
+  };
   const [editing, setEditingState] = useState<Editing>(null);
   // Read by the key handler, which can run again before a redraw: Enter in the
   // same burst as the last characters typed (a pasted passphrase) must see them.
@@ -53,13 +60,14 @@ export function SettingsPanel({ config, theme, initialSection, initialSearch, on
   // Values are read from the config, which the REPL changes in place: a tick redraws.
   const [, setTick] = useState(0);
 
-  const items = useMemo(() => {
-    if (search !== null && search.trim()) {
-      const q = search.trim().toLowerCase();
-      return SETTINGS.filter((s) => `${s.label} ${s.id} ${s.help} ${SECTIONS.find((x) => x.id === s.section)?.title ?? ''}`.toLowerCase().includes(q));
-    }
-    return SETTINGS.filter((s) => s.section === SECTIONS[section]!.id);
-  }, [section, search]);
+  const itemsFor = (searched: string | null): SettingItem[] => {
+    const q = searched?.trim().toLowerCase();
+    return q
+      ? SETTINGS.filter((s) => `${s.label} ${s.id} ${s.help} ${SECTIONS.find((x) => x.id === s.section)?.title ?? ''}`.toLowerCase().includes(q))
+      : SETTINGS.filter((s) => s.section === SECTIONS[section]!.id);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const items = useMemo(() => itemsFor(search), [section, search]);
   const current = items[Math.min(row, Math.max(0, items.length - 1))];
 
   const report = async (work: Promise<string> | string, ok = true): Promise<void> => {
@@ -116,17 +124,19 @@ export function SettingsPanel({ config, theme, initialSection, initialSearch, on
       if (input && !key.ctrl && !key.meta) setEditing((e) => (e ? { ...e, buffer: e.buffer + input.replace(/[\r\n]/g, '') } : e));
       return;
     }
-    if (search !== null) {
-      if (key.escape) { setSearch(null); setRow(0); return; }
+    const typed = searchRef.current;
+    if (typed !== null) {
+      if (key.escape) { setSearch(null); return; }
       if (key.upArrow) { setRow((r) => Math.max(0, r - 1)); return; }
       if (key.downArrow) { setRow((r) => Math.min(items.length - 1, r + 1)); return; }
-      if (key.return) { if (current) choose(current); return; }
-      if (key.backspace || key.delete) { setSearch((q) => (q ?? '').slice(0, -1)); setRow(0); return; }
-      if (input && !key.ctrl && !key.meta && !key.tab) { setSearch((q) => (q ?? '') + input); setRow(0); }
+      // Before a redraw, what is marked on the screen is from the search before: the first hit is meant.
+      if (key.return) { const item = typed === search ? current : itemsFor(typed)[0]; if (item) choose(item); return; }
+      if (key.backspace || key.delete) { setSearch(typed.slice(0, -1)); return; }
+      if (input && !key.ctrl && !key.meta && !key.tab) setSearch(typed + input);
       return;
     }
     if (key.escape || input === 'q') { onClose(); return; }
-    if (input === '/') { setSearch(''); setRow(0); setStatus(null); return; }
+    if (input === '/') { setSearch(''); setStatus(null); return; }
     if (key.upArrow || input === 'k') { setRow((r) => Math.max(0, r - 1)); return; }
     if (key.downArrow || input === 'j') { setRow((r) => Math.min(items.length - 1, r + 1)); return; }
     if (key.leftArrow || (key.shift && key.tab)) { setSection((s) => (s + SECTIONS.length - 1) % SECTIONS.length); setRow(0); setStatus(null); return; }

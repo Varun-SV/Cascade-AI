@@ -130,4 +130,18 @@ describe('/settings panel', { timeout: 30_000 }, () => {
     expect(await p.until('search: budget')).toContain('search: budget');
     p.unmount();
   });
+
+  it('also with the key that opens the search, and Enter picks from what was found, not from the list before', async () => {
+    const p = mount(config());
+    await tick();
+    p.burst('/', 'the', 'me');
+    expect(await p.until('search: theme')).toContain('search: theme');
+    p.unmount();
+    const q = mount(config());
+    await tick();
+    q.burst('/', 'autonomy', '\r');
+    expect(await q.until('Mode saved')).toContain('Mode saved');
+    expect([q.changes, q.actions]).toEqual([[['autonomy', 'auto']], []]); // the first of the list before is an action
+    q.unmount();
+  });
 });
