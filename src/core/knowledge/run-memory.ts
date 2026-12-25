@@ -547,7 +547,8 @@ export class RunMemory {
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   private elsewhere = new Map<string, { chars: number; whole: boolean }>();
-  private readonly begun = Date.now();
+  /** When commands ran that can write files. */
+  private readonly commandSpans: Array<{ from: number; to: number }> = [];
   /**
    * Per fact: whether the cheap check (stillTrue) is trusted to drop it. One found
    * in this run is checked only if the check agreed with it then; where it
@@ -913,8 +914,13 @@ export class RunMemory {
    * whose names nothing inferred, so a planned file that changed may be its
    * work (T1's wroteThisRun; Codex on #400).
    */
-  noteCommandRan(): void {
+  noteCommandRan(readsOnly = false): () => void {
     this.commandsRan = true;
+    if (readsOnly) return () => {};
+    // Some filesystems lag a few milliseconds behind the clock.
+    const span = { from: Date.now() - 10, to: Number.POSITIVE_INFINITY };
+    this.commandSpans.push(span);
+    return () => { span.to = Date.now() + 10; };
   }
 
   /** Whether any command or script ran in this run. */
@@ -935,8 +941,14 @@ export class RunMemory {
   }
 
   /** A file a worker wrote on another machine (a sandbox, a workspace the user serves): not to be seen from here. */
-  noteMadeElsewhere(file: string, chars: number, whole = true): void {
-    if (file) this.elsewhere.set(file, { chars, whole: whole || this.elsewhere.get(file)?.whole === true });
+  noteMadeElsewhere(file: string, chars: number): void {
+    if (file) this.elsewhere.set(file, { chars, whole: true });
+  }
+
+  /** One it changed there, by so many characters more or less. */
+  noteEditedElsewhere(file: string, by: number): void {
+    const had = this.elsewhere.get(file);
+    if (file) this.elsewhere.set(file, { chars: Math.max(0, (had?.chars ?? 0) + by), whole: had?.whole ?? false });
   }
 
   /** The files that were not there before the run, with their size. On another machine, all that were written whole. */
@@ -947,20 +959,26 @@ export class RunMemory {
       if (!this.authors.get(path.resolve(this.root, file))?.createdBy) continue;
       try { made.set(file, fs.statSync(path.resolve(this.root, file)).size); } catch { /* gone since */ }
     }
-    // A script writes files under names it works out as it runs, which no record holds: those are
-    // told by when they came to be.
-    if (this.commandsRan) for (const [file, size] of this.touchedSince((stat) => stat.birthtimeMs || stat.ctimeMs)) made.set(file, size);
+    for (const [file, size] of this.fromCommands((stat) => stat.birthtimeMs || stat.ctimeMs)) if (!made.has(file)) made.set(file, size);
     return [...made].map(([file, chars]) => ({ path: file, chars }));
   }
 
-  /** The files this run made or changed, by their paths. */
-  filesTouched(): string[] {
-    if (this.elsewhere.size) return [...this.elsewhere.keys()];
-    return [...new Set([...this.filesWritten(), ...(this.commandsRan ? this.touchedSince((stat) => stat.mtimeMs).map(([file]) => file) : [])])];
+  /**
+   * The files this run made or changed. `maybe`: those that only came to be as they are while one
+   * of its commands ran. Most likely that wrote them, but somebody else may work in the folder.
+   */
+  filesTouched(): { sure: string[]; maybe: string[] } {
+    if (this.elsewhere.size) return { sure: [...this.elsewhere.keys()], maybe: [] };
+    const sure = this.filesWritten();
+    return { sure, maybe: this.fromCommands((stat) => stat.mtimeMs).map(([file]) => file).filter((file) => !sure.includes(file)) };
   }
 
-  /** Files of the project that are as young as the run: not hidden ones, nor what is installed or built. */
-  private touchedSince(when: (stat: fs.Stats) => number): Array<[string, number]> {
+  /**
+   * Files of the project from while a command ran that can write some, under names it works out
+   * itself and no record holds. Not hidden ones, nor what is installed or built.
+   */
+  private fromCommands(when: (stat: fs.Stats) => number): Array<[string, number]> {
+    if (!this.commandSpans.length) return [];
     const rules = this.privacy();
     const found: Array<[string, number]> = [];
     const folders = [this.root];
@@ -977,8 +995,8 @@ export class RunMemory {
         if (!entry.isFile()) continue;
         try {
           const stat = fs.statSync(abs);
-          // Some filesystems lag a few milliseconds behind the clock.
-          if (when(stat) >= this.begun - 10) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
+          const at = when(stat);
+          if (this.commandSpans.some((span) => at >= span.from && at <= span.to)) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
         } catch { /* gone since */ }
       }
     }

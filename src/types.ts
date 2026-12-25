@@ -706,6 +706,11 @@ export interface T3ResultPayload {
    * whether the acceptance tests passed (acceptance-checks.ts).
    */
   commandRuns?: Array<{ command: string; ok: boolean }>;
+  /**
+   * The last thing this worker ran (a listing does not count) went well, and it has changed no
+   * program or data since. By what its tools did, not by what it says (second-look.ts).
+   */
+  tried?: boolean;
 }
 
 export interface T3Result extends T3ResultPayload { }

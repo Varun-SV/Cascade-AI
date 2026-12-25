@@ -47,7 +47,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { SECOND_LOOK_SECTION_ID, mayLookAgain, secondLookIsOn, secondLookSection, workTouched } from './second-look.js';
+import { LOOK_UNFINISHED, SECOND_LOOK_SECTION_ID, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -230,6 +230,8 @@ export class T1Administrator extends BaseTier implements Steerable {
   private replaced = new Map<T2Result, T2Result>();
   /** A section has been redone since the acceptance tests began. */
   private testsOutOfDate = false;
+  /** A second look was taken in this run, however it ended. */
+  private lookBegun = false;
   /** How many changes there have been to sections, so a review knows whether one came during it. */
   private changesHeard = 0;
   private escalations: EscalationPayload[] = [];
@@ -352,6 +354,7 @@ export class T1Administrator extends BaseTier implements Steerable {
     this.takenUp.clear();
     this.replaced.clear();
     this.testsOutOfDate = false;
+    this.lookBegun = false;
     this.setLabel('Administrator');
     const m = this.router.getModelForTier('T1');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
@@ -477,8 +480,8 @@ export class T1Administrator extends BaseTier implements Steerable {
     let allT2Results = await this.dispatchT2Managers(plan.sections);
 
     // Somebody who made none of it goes over the whole (second-look.ts), before the review reads it.
-    const look = await this.lookAgain(userPrompt);
-    allT2Results = [...this.latest(allT2Results), ...look];
+    // Kept apart from the work: what it says holds only for the work as it saw it.
+    let looks = await this.lookAgain(userPrompt);
 
     // Step 4: T1 Reviewer Phase — corrective re-plan passes with early-stop.
     let pass = 1;
@@ -505,7 +508,8 @@ export class T1Administrator extends BaseTier implements Steerable {
       await this.workChangesIn();
       allT2Results = this.latest(allT2Results);
       const heard = this.changesHeard;
-      const reviewResult = await this.reviewT2Outputs(this.now(enrichedPrompt), plan, allT2Results, {
+      looks = this.stillHold(looks);
+      const reviewResult = await this.reviewT2Outputs(this.now(enrichedPrompt), plan, [...allT2Results, ...looks], {
         lastPass: this.latest(lastPass),
         // All of it is looked at again when the user has asked for something since.
         ...(rejected?.heard === heard ? { earlier: rejected.verdict } : {}),
@@ -589,6 +593,11 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       allT2Results = [...allT2Results, ...correctionResults];
       lastPass = correctionResults;
 
+      // What the fix changed has not been tried by anybody else yet, also when little came of it. A
+      // report on the work as it was before holds only together with one on what it is now.
+      const lookAtFix = await this.lookAgain(userPrompt, { reason: reviewResult.reason ?? '', pass, before: looks.length > 0 });
+      looks = lookAtFix.length ? [...this.stillHold(looks), ...lookAtFix] : [];
+
       // Early-stop: a corrective pass that produced NO new successful/partial
       // section isn't converging — stop now with the best partial result instead
       // of burning further passes (and tokens) toward the budget cap.
@@ -596,17 +605,13 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
         this.log('T1 Review: corrective pass made no net progress — stopping early with the best partial result.');
         break;
       }
-      // What the fix changed has not been tried by anybody else yet.
-      const lookAtFix = await this.lookAgain(userPrompt, { pass, reason: reviewResult.reason ?? '' });
-      allT2Results = [...this.latest(allT2Results), ...lookAtFix];
-      lastPass = [...correctionResults, ...lookAtFix];
       pass++;
     }
 
     // The last word on the work. From here on the answer is written, and what the user sends is for
     // the next run.
     do await this.router.getSteering?.()?.settled(); while (await this.workChangesIn());
-    allT2Results = this.latest(allT2Results);
+    allT2Results = [...this.latest(allT2Results), ...this.stillHold(looks)];
     this.router.getSteering?.()?.close();
 
     this.sendStatusUpdate({
@@ -628,7 +633,9 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     });
 
     // Step 5: Compile final output
-    const output = await this.compileFinalOutput(this.now(userPrompt), plan, allT2Results, plannedSections);
+    const written = await this.compileFinalOutput(this.now(userPrompt), plan, allT2Results, plannedSections);
+    // Not left to the model that writes the answer.
+    const output = this.lookBegun && !allT2Results.some((r) => r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) ? `${written}\n\n---\n\n${LOOK_UNFINISHED}` : written;
 
     this.setStatus('COMPLETED', output);
     this.sendStatusUpdate({ progressPct: 100, currentAction: 'Task complete', status: 'IN_PROGRESS', output });
@@ -640,25 +647,28 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
 
   /**
    * The second look, as a section of its own: at the whole, or after a fix pass at what that changed.
-   * One that comes to nothing is left out. It is no fault of the work, which the review would
-   * otherwise send back for it.
+   * [] when it is not taken, or did not come to its end (lookedThrough). That is no fault of the
+   * work, which the review would otherwise send back for it.
    */
-  private async lookAgain(userPrompt: string, fix?: { pass: number; reason: string }): Promise<T2Result[]> {
+  private async lookAgain(userPrompt: string, fix?: { pass: number; reason: string; before: boolean }): Promise<T2Result[]> {
     if (!mayLookAgain(this.router, this.toolRegistry, this.config, true)) return [];
-    const before = this.parts.some((p) => isSecondLook(p) && p.result && producedOutput(p.result));
+    this.lookBegun = true;
     const section = secondLookSection({
       request: this.now(userPrompt),
       rules: [...new Set([...checklistRules(latestMessage(userPrompt)), ...this.impliedRequirements])],
       dir: acceptanceDirFor(this.taskId),
       files: workTouched(this.router),
-      ...(fix && before ? { since: fix.reason } : {}),
+      ...(fix?.before ? { since: fix.reason } : {}),
     }, fix ? `-fix-${fix.pass}` : '');
     if (fix) section.sectionTitle = fixTitle(fix.pass, section.sectionTitle);
     // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
-    const results = await this.dispatchT2Managers([{ ...section, impliedRequirements: [] }]);
-    const useful = results.filter(producedOutput);
-    if (!useful.length) this.log('The second look came to nothing; going on with the work as it is.');
-    return useful;
+    return this.stillHold(await this.dispatchT2Managers([{ ...section, impliedRequirements: [] }]));
+  }
+
+  /** The second looks as they are after what the user asked for since: none, when one did not come to its end. */
+  private stillHold(looks: T2Result[]): T2Result[] {
+    const now = this.latest(looks);
+    return now.every((r) => producedOutput(r) && r.t3Results.some(lookedThrough)) ? now : [];
   }
 
   /** The request as it stands: every plan, review and answer from now on is made from this. */

@@ -1,8 +1,10 @@
 // Finished work is gone over by somebody who did not make it, where it can be tried by running it.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { about, gate, piece, plan, section, start, type Script } from '../test-support/engine.js';
+import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Say, type Script } from '../test-support/engine.js';
+import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { secondLookPrompt, worthSecondLook } from './second-look.js';
@@ -13,13 +15,18 @@ const code = (first: string) => `${first}\n${'# a line of the work\n'.repeat(200
 const write = (file: string, content: string) => ({ toolCalls: [{ id: `w-${file}-${content.length}`, name: 'file_write', input: { path: file, content } }] });
 const withTools = (enabledTools: string[], more: Record<string, unknown> = {}) => ({ tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools }, ...more });
 const tools = ['file_write', 'file_read', 'shell'];
-/** Someone builds it, and someone else puts one thing right. */
-const script = (made = code('def approve(): pass')): Script => ({
+const REPORT = '**Gone over a second time.** Nobody can approve their own claim any more.';
+/** What a worker does, step by step, each time it is given the second look or told to look again. */
+const steps = (...all: Say[]) => { let at = 0; return (a: Ask): Say => { if (a.text.includes(LOOK) || a.text.includes('Go over it once more')) at = 0; return all[Math.min(at++, all.length - 1)]!; }; };
+const ranIt = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: 'node -e "process.exit(0)"' } }] };
+/** Someone builds it, and someone else puts one thing right and tries it. */
+const script = (made = code('def approve(): pass'), look: (a: Ask) => Say = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, REPORT)): Script => ({
   work: (a) => {
-    if (a.all.includes(LOOK)) return a.text.includes(LOOK) ? write('claims.py', code('def approve(who): refuse_own(who)')) : '**Gone over a second time.** Nobody can approve their own claim any more.';
+    if (a.all.includes(LOOK)) return look(a);
     return a.nth === 1 ? write('claims.py', made) : 'Built. All of it is right, I am sure.';
   },
 });
+const said = script();
 const looks = (r: Awaited<ReturnType<typeof start>>) => r.of('work', about(LOOK));
 
 describe('worthSecondLook', () => {
@@ -41,7 +48,7 @@ describe('the second look', () => {
     const result = await r.run;
     const [first] = looks(r);
     expect(first!.text).toContain(PROMPT);
-    expect(first!.text).toContain('Nobody approves or signs off their own item'); // what such requests leave unsaid
+    expect(first!.text).toContain('Nobody approves, rejects, signs off or pays out their own item'); // what such requests leave unsaid
     expect(first!.text).toMatch(/Before you open their work, write down every rule/);
     expect(first!.all).not.toContain('I am sure'); // what the maker says of the work is not for its eyes
     expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8')).toContain('refuse_own');
@@ -49,7 +56,8 @@ describe('the second look', () => {
   });
 
   it('goes over what a single worker made, which Auto gave it all to', async () => {
-    const r = await start('T3', { ...script(), work: (a) => (a.text.includes('Respond with the verdict word') || !a.all.includes('Execute the following') ? 'Simple — one module' : script().work!({ ...a, nth: /\n---\n/.test(a.all) ? 2 : 1 })) }, { prompt: PROMPT, config: withTools(tools, { routing: {} }) });
+    const one = script();
+    const r = await start('T3', { ...one, work: (a) => (a.text.includes('Respond with the verdict word') || !a.all.includes('Execute the following') ? 'Simple — one module' : one.work!({ ...a, nth: /\n---\n/.test(a.all) ? 2 : 1 })) }, { prompt: PROMPT, config: withTools(tools, { routing: {} }) });
     const result = await r.run;
     expect(looks(r).length).toBeGreaterThan(0);
     expect(result.output).toMatch(/^Built\.[\s\S]*---\n\n\*\*Gone over a second time/);
@@ -114,6 +122,42 @@ describe('the second look', () => {
     expect([r.of('plan').length, r.of('review').length]).toEqual([1, 1]);
   });
 
+  it.each([
+    ['only says that it tried', steps(REPORT)],
+    ['changed something and did not try it after that', steps(ranIt, write('claims.py', code('def approve(who): refuse_own(who)')), REPORT)],
+    ['only looked around', steps({ toolCalls: [{ id: 'ls', name: 'shell', input: { command: 'ls -la' } }] }, REPORT)],
+    ['ran something that failed', steps({ toolCalls: [{ id: 'bad', name: 'shell', input: { command: 'node -e "process.exit(1)"' } }] }, REPORT)],
+  ])('is not claimed when its worker %s', async (_, look) => {
+    for (const depth of ['T1', 'T2'] as const) {
+      const r = await start(depth, { ...script(undefined, look), split: () => JSON.stringify([piece('all')]), plan: () => plan([section('api', 'Backend', [piece('api-work')])]) }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      expect(output, depth).not.toContain('second time.**');
+      expect(output, depth).toMatch(/second look[^.]*could not be finished/i);
+      if (depth === 'T1') expect(r.of('review')[0]!.text).not.toContain('Nobody can approve their own claim any more');
+    }
+  });
+
+  it('is not claimed when its own check turned its report down', async () => {
+    const r = await start('T2', { ...script(), split: () => JSON.stringify([piece('all')]), check: (a) => (a.text.includes('Nobody can approve') ? FAIL('the script was never run') : PASS) }, { prompt: PROMPT, config: withTools(tools) });
+    const { output } = await r.run;
+    expect(output).not.toContain('Nobody can approve');
+    expect(output).toMatch(/could not be finished/);
+  });
+
+  it('is not claimed any more for work that a fix has changed since, when nobody could look again', async () => {
+    let looked = 0;
+    const r = await start('T1', {
+      ...script(), plan: (a) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Limits', [piece('fix-work')])]),
+      review: (a) => (a.nth === 1 ? 'REJECTED\nSummary: No limit per claim\n- There is no limit per claim || Backend || They asked for one.' : 'APPROVED'),
+      work: (a) => { if (a.all.includes(LOOK) && a.text.includes(LOOK) && ++looked > 1) throw new Error('the model is gone'); if (looked > 1 && a.all.includes(LOOK)) throw new Error('the model is gone'); return said.work!(a); },
+    }, { prompt: PROMPT, config: withTools(tools) });
+    const { output } = await r.run;
+    expect(looked).toBeGreaterThan(1);
+    expect(r.of('review')[0]!.text).toContain('Nobody can approve their own claim any more');
+    expect(r.of('review')[1]!.text).not.toContain('Nobody can approve their own claim any more');
+    expect(output).toMatch(/could not be finished/);
+  });
+
   it('is taken at files on another machine as well, such as a sandbox of the hosted site', async () => {
     const there = new Map<string, string>();
     class There extends BaseTool {
@@ -130,6 +174,16 @@ describe('the second look', () => {
     await r.run;
     expect(looks(r).length).toBeGreaterThan(0);
     expect(there.get('claims.py')).toContain('refuse_own');
+    expect((await r.run).output).not.toContain('could not be finished');
+  });
+
+  it('counts a file on another machine by its size after it was edited, too', () => {
+    const mem = new RunMemory(os.tmpdir());
+    mem.noteMadeElsewhere('app.py', 4_000);
+    mem.noteEditedElsewhere('app.py', -100);
+    mem.noteEditedElsewhere('old.py', 9_000);
+    expect(mem.filesCreated()).toEqual([{ path: 'app.py', chars: 3_900 }]);
+    expect(mem.filesTouched()).toEqual({ sure: ['app.py', 'old.py'], maybe: [] });
   });
 
   it('is left out where nothing can be run, and a Thorough run writes its tests beforehand then', async () => {
@@ -151,5 +205,5 @@ describe('the second look', () => {
 });
 
 it('the prompt has no empty list where nothing is known of this kind of work', () => {
-  expect(secondLookPrompt({ request: 'Do it', rules: [], dir: '.cascade/x', files: [] })).not.toMatch(/often left unsaid|made or changed/);
+  expect(secondLookPrompt({ request: 'Do it', rules: [], dir: '.cascade/x', files: { sure: [], maybe: [] } })).not.toMatch(/often left unsaid|made or changed/);
 });

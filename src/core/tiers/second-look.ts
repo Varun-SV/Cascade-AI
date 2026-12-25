@@ -16,7 +16,7 @@
  * (domain-checklists.ts) and, in a Thorough run, those the planner listed. It gets nothing of
  * what the work's maker said about it.
  */
-import type { CascadeConfig, T1ToT2Assignment, T3SubtaskSpec } from '../../types.js';
+import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeRouter } from '../router/index.js';
 import { plannedCallUsd } from '../router/run-budget.js';
@@ -28,6 +28,7 @@ export const SECOND_LOOK_TITLE = 'Second look';
 const CAN_BE_TRIED = /\.(py|ipynb|js|mjs|cjs|ts|mts|cts|tsx|jsx|vue|svelte|go|rs|java|kt|kts|scala|cs|fs|rb|php|swift|c|cc|cpp|cxx|h|hpp|m|sh|bash|ps1|sql|r|jl|lua|dart|ex|exs|pl|hs|csv|tsv|json|xlsx)$/i;
 /** Settings and lock files say nothing about whether the work is right. */
 const NOT_THE_WORK = /(^|\/)(package(-lock)?|tsconfig[^/]*|composer|\.[^/]*)\.json$|(^|\/)(node_modules|\.[^/]+|dist|build)\//i;
+export const canBeTried = (file: string): boolean => CAN_BE_TRIED.test(file) && !NOT_THE_WORK.test(file);
 /** Less than this is seen at a glance: about sixty lines. */
 const WORTH_CHARS = 2_500;
 /** Tables that documents go by are worth it sooner: a script can hold the one against the other. */
@@ -65,14 +66,25 @@ export function mayLookAgain(router: CascadeRouter, tools: ToolRegistry, config:
   if (!secondLookIsOn(tools, config) || router.isWrappingUp?.()) return false;
   const left = router.runBudget?.().workRemainingUsd;
   if (left != null && plannedCallUsd(router.getModelForTier?.('T3')) * CALLS > left) return false;
-  if (thorough) return workTouched(router).some((f) => CAN_BE_TRIED.test(f));
+  if (thorough) return Object.values(workTouched(router)).flat().some(canBeTried);
   return worthSecondLook(router.peekRunMemory?.()?.filesCreated?.() ?? []);
 }
 
-/** What the run made or changed, but for settings and what is Cascade's own. */
-export function workTouched(router: CascadeRouter): string[] {
-  return (router.peekRunMemory?.()?.filesTouched?.() ?? []).filter((f) => !NOT_THE_WORK.test(f));
+/** What the run made or changed (RunMemory.filesTouched), but for settings and what is Cascade's own. */
+export function workTouched(router: CascadeRouter): { sure: string[]; maybe: string[] } {
+  const { sure = [], maybe = [] } = router.peekRunMemory?.()?.filesTouched?.() ?? {};
+  const theirs = (files: string[]) => files.filter((f) => !NOT_THE_WORK.test(f));
+  return { sure: theirs(sure), maybe: theirs(maybe) };
 }
+
+/**
+ * Whether a second look came to its end: its report passed its own check, and its worker did run
+ * something, after the last change it made. Only then is it said that the work was gone over.
+ */
+export const lookedThrough = (result: Pick<T3ResultPayload, 'status' | 'tried'>): boolean => result.status === 'COMPLETED' && result.tried === true;
+
+/** Said under the answer otherwise. */
+export const LOOK_UNFINISHED = '_A second look at the finished work was begun and could not be finished. Take the work as not checked a second time._';
 
 export interface Look {
   request: string;
@@ -80,8 +92,8 @@ export interface Look {
   rules: readonly string[];
   /** Cascade's own folder for this run, for what the worker needs while it works. */
   dir: string;
-  /** What the run made or changed. */
-  files: readonly string[];
+  /** What the run made or changed, for sure and maybe (workTouched). */
+  files: { sure: readonly string[]; maybe: readonly string[] };
   /** The work was looked at before, and changed since for this reason. */
   since?: string;
 }
@@ -91,7 +103,11 @@ const MOST_FILES = 40;
 
 /** What the worker is asked. */
 export function secondLookPrompt({ request, rules, dir, files, since }: Look): string {
-  const theirs = files.length ? `They made or changed: ${files.slice(0, MOST_FILES).join(', ')}${files.length > MOST_FILES ? `, and ${files.length - MOST_FILES} more` : ''}. ` : '';
+  const list = (names: readonly string[]) => `${names.slice(0, MOST_FILES).join(', ')}${names.length > MOST_FILES ? `, and ${names.length - MOST_FILES} more` : ''}`;
+  const theirs = [
+    files.sure.length ? `They made or changed: ${list(files.sure)}. ` : '',
+    files.maybe.length ? `These changed while a script of theirs ran, and are most likely theirs too: ${list(files.maybe)}. Somebody else may be working in this folder: change one of these only when it is clearly part of what was asked for. ` : '',
+  ].join('');
   return `Somebody was given the request below, and their finished work is in the workspace. You are the last one to look at it before it goes to the person who asked. You have years of experience in the field it is about, and you answer for it when something goes wrong later.
 
 <request>

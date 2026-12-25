@@ -24,7 +24,7 @@ const CHECKLISTS: ReadonlyArray<{ kind: string; words: RegExp; rules: readonly s
     kind: 'approvals and permissions',
     words: /\b(approv\w*|managers?|roles?|permissions?|admins?|owners?|access|authori[sz]\w*|reviewers?|sign[ -]?off)\b/,
     rules: [
-      'Nobody approves or signs off their own item',
+      'Nobody approves, rejects, signs off or pays out their own item, also when their name is written with other capitals or spaces',
       'Someone without the right role or relationship is refused, and nothing changes',
       'An item that is already decided cannot be decided again',
       'People browsing items see only their own and those of the people they manage; a report or view the request asks for keeps the scope the request gives it',
@@ -43,7 +43,7 @@ const CHECKLISTS: ReadonlyArray<{ kind: string; words: RegExp; rules: readonly s
     kind: 'input people type',
     words: /\b(forms?|inputs?|enter(s|ed)?|types?|submit\w*|fields?|uploads?|imports?|csv|careless|validat\w*)\b/,
     rules: [
-      'Required fields that are missing or blank are refused with a clear message',
+      'Required fields that are missing or blank are refused with a clear message; what the request names as part of a record is required unless it says otherwise',
       'Malformed input (wrong type, unreadable dates or numbers, broken JSON) is refused as a client error, never a crash',
       'Text is trimmed, and over-long input is refused rather than stored',
     ],

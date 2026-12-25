@@ -61,7 +61,7 @@ import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.j
 import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
 import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
 import { acceptanceDirFor } from './tiers/acceptance-checks.js';
-import { mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
+import { LOOK_UNFINISHED, lookedThrough, mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
@@ -2815,7 +2815,7 @@ ${prompt}`
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       const said = typeof result.output === 'string' ? result.output.trim() : '';
-      return said ? `${answer}\n\n---\n\n${said}` : answer;
+      return `${answer}\n\n---\n\n${said && lookedThrough(result) ? said : LOOK_UNFINISHED}`;
     };
 
     try {
