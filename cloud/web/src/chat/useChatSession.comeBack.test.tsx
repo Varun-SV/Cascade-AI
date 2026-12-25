@@ -125,6 +125,19 @@ describe('a page that comes back to a run', () => {
     expect(p.now().activity).toHaveLength(3);
   });
 
+  it('says that a chat was compacted in that chat alone', () => {
+    const p = page();
+    const other = { runId: 'r2', conversationId: 'other' };
+    p.open('other', PERSISTED['other']!);
+    p.fire('run:resumed', resumed(RUN, other));
+    p.fire('context:compacted', { ...RUN, kind: 'input', chunks: 3 }); // said again by the server, for a page that was away
+    expect(p.now().compactionNotice).toBeNull();
+    p.open('novel', [QUESTION]);
+    expect(p.now().compactionNotice).toMatch(/into 3 chunks/);
+    p.open('other', PERSISTED['other']!);
+    expect(p.now().compactionNotice).toBeNull();
+  });
+
   it('ends with the saved answer, once', async () => {
     const p = page();
     p.open('novel', [QUESTION]);

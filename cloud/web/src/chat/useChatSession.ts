@@ -821,6 +821,7 @@ export function useChatSession(
       setStatusBy(moveSlot);
       setApprovalBy(moveSlot);
       setActivityBy(moveSlot);
+      setCompactionBy(moveSlot);
       // And the run's own record: it is this conversation's run now. Without it a run
       // started on a blank pane stayed "the blank pane's" after the user opened a New
       // chat, which then showed that run's progress and Stop as its own.
@@ -1378,7 +1379,8 @@ export function useChatSession(
   );
   /** The first of them, kept for callers that only ever showed one. */
   const contextApproval = contextApprovals[0] ?? null;
-  const [compactionNotice, setCompactionNotice] = useState<string | null>(null);
+  /** What was compacted, per chat, like the status line. */
+  const [compactionBy, setCompactionBy] = useState<Record<string, string>>({});
   /**
    * A provider's account went out of service mid-run and the work moved
    * elsewhere. Hosted users need this MORE than CLI users, not less: nobody is
@@ -1770,11 +1772,10 @@ export function useChatSession(
       setContextApprovals((q) => q.filter((a) => (e?.runId
         ? a.runId !== e.runId
         : (a.conversationId ?? '') !== (e?.conversationId ?? ''))));
-      if (e.kind === 'input') {
-        setCompactionNotice(`Compacted a large input into ${e.chunks ?? 0} chunks${e.truncated ? ' (truncated at the cap)' : ''}.`);
-      } else if (e.kind === 'history') {
-        setCompactionNotice(`Folded ${e.foldedTurns ?? 'earlier'} turns into a summary to fit the context window.`);
-      }
+      const notice = e.kind === 'input' ? `Compacted a large input into ${e.chunks ?? 0} chunks${e.truncated ? ' (truncated at the cap)' : ''}.`
+        : e.kind === 'history' ? `Folded ${e.foldedTurns ?? 'earlier'} turns into a summary to fit the context window.` : null;
+      const key = slotFor(e.conversationId) ?? activeConversationId() ?? '';
+      if (notice) setCompactionBy((m) => ({ ...m, [key]: notice }));
     };
     /** Record a refusal against the conversation and run it belongs to. */
     const recordBrowserRefusal = (e: { conversationId?: string; taskId?: string }, text: string) => {
@@ -3051,7 +3052,7 @@ export function useChatSession(
       // This chat's own question only. A background conversation's context gate
       // is not resolved by somebody typing in a different chat.
       setContextApprovals((q) => q.filter((a) => (a.conversationId ?? '') !== (conversationIdRef.current ?? '')));
-      setCompactionNotice(null);
+      setCompactionBy(({ [activeConversationId() ?? '']: _earlier, ...others }) => others);
       setKnowledgeNotice(null);
       // The banner says "out for THIS run". Verdicts are cleared at the router's
       // run boundary, so carrying it into the next run would keep telling the
@@ -3670,7 +3671,7 @@ export function useChatSession(
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,
     escalation, escalations, escalationQueued: escalations.length, resolveEscalation, clearEscalation,
     skipAllEscalations,
-    contextApproval, contextApprovals, resolveContextApproval, compactionNotice, providerNotice, knowledgeNotice, browserRefusedNotice, browserDeviceNotice, activity,
+    contextApproval, contextApprovals, resolveContextApproval, compactionNotice: compactionBy[hereKey] ?? null, providerNotice, knowledgeNotice, browserRefusedNotice, browserDeviceNotice, activity,
     browserLiveView, browserActive, browserTaskId, browserFrame, browserStreaming,
     browserHuman, browserCapturing, browserConfirmed, browserNotice, stopBrowser,
     browserDevice, browserSteps, focusBrowser,

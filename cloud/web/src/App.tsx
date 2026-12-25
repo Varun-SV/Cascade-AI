@@ -34,11 +34,12 @@ import Toaster from './components/Toaster.js';
 import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
 import { titleOf } from './lib/conversations.js';
-import { keepOpenChat, openChat } from './lib/openChat.js';
+import { keepOpenChat } from './lib/openChat.js';
 import { leaveRunBehind } from './lib/client-id.js';
 import { useWorkspaceRun } from './chat/useWorkspaceRun.js';
 import { useChatSession, toChatMessage } from './chat/useChatSession.js';
 import { useAutoTitler } from './chat/useAutoTitler.js';
+import { useOpenChat } from './chat/useOpenChat.js';
 import { useBrowserAllowance } from './chat/browserAllowance.js';
 import { loadKeys, saveKeys, takeRetiredProviderNotice } from './keys/store.js';
 import { loadWebSearch, saveWebSearch, webSearchPayload } from './keys/webSearch.js';
@@ -327,42 +328,23 @@ export default function App() {
     saveWebSearch(next);
   }
 
-  async function selectConversation(id: string) {
-    const { conversation, messages } = await getMessages(id);
-    chatLeft();
-    pageDictation().leave(); // the message box is the same one in every chat
-    setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
-    setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
-    chat.setConversationId(id);
-    if (conversation?.skillId) setSkillId(conversation.skillId);
-    chat.loadMessages(messages.map(toChatMessage));
-  }
-
-  // A chat to open from outside: a notification, or a shared chat just copied to this account.
-  const selectRef = useRef(selectConversation);
-  selectRef.current = selectConversation;
-  const openFromOutside = useCallback((id: string) => {
-    selectRef.current(id).catch(() => toast('That chat is not there any more.'));
-  }, []);
+  const { open: selectConversation, openFromOutside, leave, opening, comingBack } = useOpenChat({
+    ready: !!user,
+    here: chat.conversationId ?? chat.activeConversation,
+    ranOn: !chat.conversationId && !chat.messages.some((m) => m.role === 'user') ? chat.activeConversation : undefined,
+    read: getMessages,
+    show: (id, { conversation, messages }) => {
+      chatLeft();
+      pageDictation().leave(); // the message box is the same one in every chat
+      setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
+      setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
+      chat.setConversationId(id);
+      if (conversation?.skillId) setSkillId(conversation.skillId);
+      chat.loadMessages(messages.map(toChatMessage));
+    },
+    gone: () => toast('That chat is not there any more.'),
+  });
   useEffect(() => onNotificationClick(openFromOutside), [openFromOutside]);
-  useEffect(() => {
-    if (!user) return;
-    const wanted = new URLSearchParams(window.location.search).get('chat');
-    if (!wanted) return;
-    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
-    openFromOutside(wanted);
-  }, [user, openFromOutside]);
-
-  // A refresh comes back to the chat this tab had open (unless a link names another).
-  const [comingBack, setComingBack] = useState(() => (new URLSearchParams(window.location.search).has('chat') ? null : openChat()));
-  useEffect(() => {
-    if (user && comingBack) void selectRef.current(comingBack).catch(() => {}).finally(() => setComingBack(null));
-  }, [user, comingBack]);
-  const chatHere = chat.conversationId ?? chat.activeConversation;
-  useEffect(() => { if (user && !comingBack) keepOpenChat(chatHere); }, [user, comingBack, chatHere]);
-  // And a run whose tab was closed comes back to a page with no chat on it: its chat opens.
-  const ranOn = !comingBack && !chat.conversationId && !chat.messages.some((m) => m.role === 'user') ? chat.activeConversation : undefined;
-  useEffect(() => { if (ranOn) openFromOutside(ranOn); }, [ranOn, openFromOutside]);
   useEffect(() => {
     if (!chat.busy) return;
     const leaving = () => { if (document.visibilityState === 'hidden') leaveRunBehind(); };
@@ -372,7 +354,7 @@ export default function App() {
 
   // A scheduled task ran, wherever the person is in the app.
   const openChatRef = useRef<string | undefined>(undefined);
-  openChatRef.current = chat.conversationId;
+  openChatRef.current = opening ?? chat.conversationId;
   useEffect(() => {
     if (!socket) return;
     const onDone = (e: { name: string; conversationId: string | null; error: string | null; paused: boolean }) => {
@@ -395,6 +377,7 @@ export default function App() {
   }
 
   function newChat() {
+    leave();
     chatLeft();
     pageDictation().leave();
     setOpened(null);
