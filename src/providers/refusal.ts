@@ -9,6 +9,8 @@ const NAMES: Record<ProviderType, string> = {
 export const KEYS_PLACE = 'Settings > Providers';
 
 type Provider = Pick<ProviderConfig, 'type' | 'label' | 'baseUrl'>;
+/** How a provider answered its availability check: an HTTP status, or none at all. */
+type Answer = number | 'no-key' | 'no-access' | 'unclear' | undefined;
 
 /** An address without the user name, password or query it may carry. */
 function hostOf(address: string | undefined): string | undefined {
@@ -21,14 +23,15 @@ export function providerName(cfg: Provider): string {
 }
 
 /**
- * Why a provider can't be used, for the person who set it up, by the status it answered with (none:
- * no answer). Never in its own words: they can quote back the key they were sent, and this ends up
- * in a chat and in the server's log.
+ * Why a provider can't be used, for the person who set it up, by how it answered. Never in its own
+ * words: they can quote back the key they were sent, and this ends up in a chat and in the server's log.
  */
-export function refusal(cfg: Provider, status: number | undefined, keysPlace = KEYS_PLACE): string {
+export function refusal(cfg: Provider, status: Answer, keysPlace = KEYS_PLACE): string {
   const name = providerName(cfg);
+  if (status === 'no-key') return `${name} has no API key. Add it in ${keysPlace}.`;
+  if (status === 'unclear') return `${name} did not answer as it should: the key, the address or the deployment may be wrong. Check it in ${keysPlace}.`;
   if (status === 401) return `${name} refused the API key. Check in ${keysPlace} that it was copied in full and is still active.`;
-  if (status === 403) return `${name} refused access (HTTP 403). The key may not be allowed to use this, or your region may not be supported. Check it in ${keysPlace}.`;
+  if (status === 403 || status === 'no-access') return `${name} refused access${status === 403 ? ' (HTTP 403)' : ''}. The key may not be allowed to use this, or your region may not be supported. Check it in ${keysPlace}.`;
   if (status === 429) return `${name} is turning requests away for now (HTTP 429). Try again in a minute.`;
   if (status && status >= 500) return `${name} is having problems of its own (HTTP ${status}). Try again in a minute.`;
   if (status) return `${name} answered with an error (HTTP ${status}). Check it in ${keysPlace}.`;
@@ -36,9 +39,9 @@ export function refusal(cfg: Provider, status: number | undefined, keysPlace = K
   return `${name} could not be reached${at && at !== name ? ` at ${at}` : ''}. Check it in ${keysPlace}.`;
 }
 
-/** A provider that answered its availability check with an error, or not at all (no status). */
+/** A provider that can't be used, by how it answered its availability check. */
 export class NotAvailableError extends Error {
-  constructor(cfg: Provider, readonly status: number | undefined, cause?: unknown) {
+  constructor(cfg: Provider, readonly status: Answer, cause?: unknown) {
     super(refusal(cfg, status), { cause });
     this.name = 'NotAvailableError';
   }

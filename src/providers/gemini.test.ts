@@ -274,19 +274,22 @@ describe('GeminiProvider — availability is about the KEY, not one model', () =
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('super-secret-key');
   });
 
-  it('reports what the API said instead of three guesses', async () => {
+  it('says which it was instead of three guesses, and nothing of what the API said', async () => {
     // "bad key, wrong endpoint/deployment, or unreachable" names three
-    // different fixes and identifies none of them. Google's own message does.
+    // different fixes and identifies none of them. The status does; the
+    // message can quote the key.
     const fetchMock = vi.fn(async () => ({
       ok: false,
       status: 400,
       statusText: 'Bad Request',
-      json: async () => ({ error: { message: 'API key not valid. Please pass a valid API key.' } }),
+      json: async () => ({ error: { message: 'API key not valid: AIzaQUOTED' } }),
     })) as unknown as typeof fetch;
     vi.stubGlobal('fetch', fetchMock);
 
     const provider = new GeminiProvider({ type: 'gemini', apiKey: 'bad' }, MODEL);
-    await expect(provider.isAvailable()).rejects.toThrow(/API key not valid/);
+    const err = await provider.isAvailable().catch((e: Error) => e) as Error;
+    expect(err.message).toMatch(/refused the API key/);
+    expect(err.message).not.toContain('QUOTED');
   });
 
   it('still fails a key the API rejects', async () => {
@@ -314,7 +317,7 @@ describe('GeminiProvider — availability is about the KEY, not one model', () =
     const provider = new GeminiProvider({ type: 'gemini', apiKey: 'fine' }, MODEL);
     const err = await provider.isAvailable().catch((e: Error) => e) as Error;
     expect(err).toBeInstanceOf(ProviderUnreachableError);
-    expect(err.message).not.toMatch(/rejected the API key/);
+    expect(err.message).not.toMatch(/refused/);
     expect(err.message).toContain(String(status));
   });
 
@@ -323,7 +326,7 @@ describe('GeminiProvider — availability is about the KEY, not one model', () =
     const provider = new GeminiProvider({ type: 'gemini', apiKey: 'fine' }, MODEL);
     const err = await provider.isAvailable().catch((e: Error) => e) as Error;
     expect(err).toBeInstanceOf(ProviderUnreachableError);
-    expect(err.message).toMatch(/could not reach/);
+    expect(err.message).toMatch(/could not be reached/);
   });
 
   it.each([400, 401, 403])('does blame the key for HTTP %i', async (status) => {
@@ -335,12 +338,12 @@ describe('GeminiProvider — availability is about the KEY, not one model', () =
     const provider = new GeminiProvider({ type: 'gemini', apiKey: 'bad' }, MODEL);
     const err = await provider.isAvailable().catch((e: Error) => e) as Error;
     expect(err).not.toBeInstanceOf(ProviderUnreachableError);
-    expect(err.message).toMatch(/rejected the API key/);
+    expect(err.message).toMatch(status === 403 ? /refused access/ : /refused the API key/);
   });
 
   it('says so plainly when no key is configured at all', async () => {
     const provider = new GeminiProvider({ type: 'gemini' }, MODEL);
-    await expect(provider.isAvailable()).rejects.toThrow(/no Gemini API key/);
+    await expect(provider.isAvailable()).rejects.toThrow(/Google Gemini has no API key/);
   });
 });
 

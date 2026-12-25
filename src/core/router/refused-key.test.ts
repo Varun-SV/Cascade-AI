@@ -18,18 +18,19 @@ function serve(req: http.IncomingMessage, res: http.ServerResponse): void {
 let origin: string;
 let status = 401;
 let message = '';
+let code = 'invalid_api_key';
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     req.resume();
     if (status === 200) return serve(req, res);
-    res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message, code: 'invalid_api_key' } }));
+    res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message, code, status: code } }));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }));
 let logged: string[] = [];
-beforeEach(() => { status = 401; message = 'Incorrect API key provided: sk-ab****wxyz.'; logged = []; vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')); }); });
+beforeEach(() => { status = 401; code = 'invalid_api_key'; message = 'Incorrect API key provided: sk-ab****wxyz.'; logged = []; vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')); }); });
 afterEach(() => vi.restoreAllMocks());
 
 const run = (providers: ProviderConfig[], prompt = 'Write a short email to my landlord about a broken heater.') => new Cascade({
@@ -65,6 +66,19 @@ describe('a run whose only provider refuses the key', () => {
     const gateway = await run([{ type: 'openai-compatible', label: 'Gateway', apiKey: 'sk-x', baseUrl: `${origin}/v1`, local: false }]).catch((e: Error) => e) as Error;
     expect(gateway.message).toBe(want.replace('OpenAI', 'Gateway'));
     expect(logged.length).toBeGreaterThan(0);
+    expect(logged.join('\n')).not.toContain('SENSITIVE');
+  });
+
+  it('holds for Gemini too, which answers a wrong key with a 400', async () => {
+    status = 400; message = 'API key not valid: AIzaSENSITIVE';
+    const gemini = (more: Partial<ProviderConfig> = {}) => run([{ type: 'gemini', apiKey: 'AIzaSENSITIVE', baseUrl: origin, ...more }]).catch((e: Error) => e) as Promise<Error>;
+    expect((await gemini()).message).toBe('Google Gemini refused the API key. Check in Settings > Providers that it was copied in full and is still active.');
+    status = 403;
+    expect((await gemini()).message).toMatch(/^Google Gemini refused access \(HTTP 403\)/);
+    // A country it does not serve is a 400 too, and no reason to doubt the key.
+    status = 400; code = 'FAILED_PRECONDITION';
+    expect((await gemini()).message).toBe('Google Gemini refused access. The key may not be allowed to use this, or your region may not be supported. Check it in Settings > Providers.');
+    expect((await gemini({ apiKey: undefined })).message).toBe('Google Gemini has no API key. Add it in Settings > Providers.');
     expect(logged.join('\n')).not.toContain('SENSITIVE');
   });
 

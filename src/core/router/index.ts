@@ -2619,7 +2619,7 @@ export class CascadeRouter extends EventEmitter {
         } else {
           this.emitProbeFailure(cfg, configs, cfg.type === 'ollama'
             ? refusal({ ...cfg, baseUrl: cfg.baseUrl ?? OLLAMA_BASE_URL }, undefined, this.config.keysPlace)
-            : 'availability check returned false (bad key, wrong endpoint/deployment, or unreachable)');
+            : refusal(cfg, 'unclear', this.config.keysPlace));
         }
       } catch (err) {
         const reason = err instanceof NotAvailableError ? refusal(cfg, err.status, this.config.keysPlace)
