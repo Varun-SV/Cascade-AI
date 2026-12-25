@@ -93,6 +93,18 @@ export function workOf(results: readonly T2Result[], room = MAX_HANDOVER_CHARS, 
   return all.map(({ shown }) => shown);
 }
 
+/** What was handed over, for a reader with less room: a manager plans with a model of its own. */
+export function withinRoom(handover: readonly Handover[] = [], room: number): Handover[] {
+  const all = handover.map((h) => ({ ...h }));
+  let left = room;
+  [...all].sort((a, b) => a.output.length - b.output.length).forEach((one, i) => {
+    const share = Math.floor(left / (all.length - i));
+    if (one.output.length > share) one.output = shortened('', one.output, share);
+    left -= Math.min(share, one.output.length);
+  });
+  return all;
+}
+
 /** The same, for a section that builds on them. */
 export function handOver(results: readonly T2Result[], room?: number): Handover[] {
   const work = workOf(results, room);

@@ -881,15 +881,18 @@ export class T3Worker extends BaseTier implements Steerable {
     else this.earlyChanges.push(change);
   }
 
-  /** Whether there is something it has not read: a change the user asked for, or what a section it builds on has become. */
-  hasUnreadChanges(): boolean {
-    return this.standing(this.assignment?.changes?.slice(this.changesRead)).length > 0 || this.rebuilt().length > 0;
+  /**
+   * Whether there is something it has not read: a change the user asked for, or what a section it
+   * builds on has become, or one of these pieces of its own section, which have been gone over.
+   */
+  hasUnreadChanges(goneOver?: ReadonlySet<string>): boolean {
+    return this.standing(this.assignment?.changes?.slice(this.changesRead)).length > 0 || this.rebuilt(goneOver).length > 0;
   }
 
-  /** What it builds on that is not as it was handed over any more: of other sections, and of its own with `pieces`. */
-  private rebuilt(pieces = false): HandedWork[] {
+  /** What it builds on that is not as it was handed over any more: of other sections, and of its own with `pieces` (all, or these). */
+  private rebuilt(pieces?: ReadonlySet<string> | 'all'): HandedWork[] {
     const had = new Map(this.handedWork.map((h) => [h.from, h.output]));
-    const own = !pieces ? [] : (this.assignment?.dependsOn ?? []).flatMap((id) => {
+    const own = (this.assignment?.dependsOn ?? []).filter((id) => pieces === 'all' || pieces?.has(id)).flatMap((id) => {
       const now = had.has(id) ? this.peerBus?.getOutput(id) : undefined;
       return now?.status === 'COMPLETED' ? [{ from: id, output: now.output }] : [];
     });
@@ -897,7 +900,7 @@ export class T3Worker extends BaseTier implements Steerable {
   }
 
   /** Read that. False when nothing has changed. */
-  private async readRebuilt(pieces = false): Promise<boolean> {
+  private async readRebuilt(pieces?: 'all'): Promise<boolean> {
     const now = this.rebuilt(pieces);
     this.handedWork = [...this.handedWork.filter((h) => !now.some((n) => n.from === h.from)), ...now];
     if (now.length) await this.context.addMessage({ role: 'user', content: `The work this builds on has changed since. It is now:\n\n${now.map((h) => `[${h.from}]:\n${h.output}`).join('\n\n')}\n\nBring your part in line with it.` });
@@ -933,7 +936,7 @@ export class T3Worker extends BaseTier implements Steerable {
     const draft = this.draft;
     this.setStatus('ACTIVE');
     // What it builds on may have changed for the same reason. It goes on from that as it is now.
-    await this.readRebuilt(true);
+    await this.readRebuilt('all');
     return this.untilAllRead(await this.attempt(assignment, async () => {
       // The loop reads the change before its first step.
       const result = await this.runAgentLoop(

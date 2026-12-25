@@ -161,11 +161,18 @@ const foundWrong = (found: string): boolean => !NOT_SHOWN.test(found)
 const LITTLE_WORDS = new Set(['the', 'and', 'our', 'for', 'has', 'have', 'that', 'with', 'its', 'they', 'are', 'say', 'says', 'was', 'were', 'not', 'missing', 'asked']);
 const telling = (text: string): Set<string> => new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => /\d/.test(w) || (w.length > 2 && !LITTLE_WORDS.has(w))));
 
-/** Whether a gap is about something that was not shown: it names at least half of that, and less of anything that was. */
-function isAboutUnseen(gap: ReviewGap, checks: ReadonlyArray<{ thing: string; found: string }>): boolean {
+interface Check { thing: string; found: string }
+
+/** How much of a check a gap names, from 0 to 1: of the thing, or of what was found wrong with it. */
+function shareNamed(gap: ReviewGap, check: Check): number {
   const named = telling(`${gap.title} ${gap.detail ?? ''}`);
-  const share = (thing: string) => { const words = [...telling(thing)]; return words.length ? words.filter((w) => named.has(w)).length / words.length : 0; };
-  const best = (shown: boolean) => Math.max(0, ...checks.filter((c) => NOT_SHOWN.test(c.found) !== shown).map((c) => share(c.thing)));
+  const share = (text: string) => { const words = [...telling(text)]; return words.length ? words.filter((w) => named.has(w)).length / words.length : 0; };
+  return Math.max(share(check.thing), foundWrong(check.found) ? share(check.found) : 0);
+}
+
+/** Whether a gap is about something that was not shown: it names at least half of that, and less of anything that was. */
+function isAboutUnseen(gap: ReviewGap, checks: readonly Check[]): boolean {
+  const best = (shown: boolean) => Math.max(0, ...checks.filter((c) => NOT_SHOWN.test(c.found) !== shown).map((c) => shareNamed(gap, c)));
   return best(false) >= 0.5 && best(false) > best(true);
 }
 
@@ -228,13 +235,16 @@ export function parseReviewResponse(raw: string): ReviewVerdict {
 
   // Told not to reject for what it could not see, a model does so all the same. A fix pass for that
   // would redo what may be right. Only a gap that is plainly about one of those things is let go of,
-  // and none of them when a check found something wrong and no gap that is left names it.
+  // and none of them unless the gaps that are left name each thing a check found wrong: more than
+  // half of it, since one word in common can be about something else.
   if (unseen.length) {
     const seen = gaps.filter((g) => !isAboutUnseen(g, checks));
-    if (!seen.length && !checks.some((c) => foundWrong(c.found))) return passed;
-    if (seen.length && seen.length < gaps.length) {
-      gaps.splice(0, gaps.length, ...seen);
-      summary = '';
+    if (checks.every((c) => !foundWrong(c.found) || seen.some((g) => shareNamed(g, c) > 0.5))) {
+      if (!seen.length) return passed;
+      if (seen.length < gaps.length) {
+        gaps.splice(0, gaps.length, ...seen);
+        summary = '';
+      }
     }
   }
 

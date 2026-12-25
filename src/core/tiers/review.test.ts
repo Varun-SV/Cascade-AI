@@ -230,6 +230,14 @@ describe('work that was too long to show whole', () => {
     expect(parseReviewResponse('CHECK: tea price → not shown\nCHECK: coffee price → "₹220"\nREJECTED\nSummary: A price is wrong.\n- A price is wrong || Menu ||').approved).toBe(false);
   });
 
+  it('never loses a fault it saw because another one is named beside it', () => {
+    const v = parseReviewResponse('CHECK: tea price → not shown\nCHECK: coffee amount → "₹290" instead of ₹220\nCHECK: logo → missing\nREJECTED\n- Price is wrong || Menu || ₹290 instead of ₹220\n- Logo is missing || Branding || No logo');
+    expect(v.gaps.map((g) => g.title)).toEqual(['Price is wrong', 'Logo is missing']);
+    // It says what is wrong in other words, and a gap that is left shares a word with it.
+    const other = parseReviewResponse('CHECK: tea price → not shown\nCHECK: coffee amount → differs from the request\nCHECK: coffee logo → missing\nREJECTED\n- Price is wrong || Menu || Not as asked.\n- Coffee logo is missing || Branding ||');
+    expect(other.gaps.map((g) => g.title)).toEqual(['Price is wrong', 'Coffee logo is missing']);
+  });
+
   it('is turned down for what is wrong beside it, and only that', () => {
     const v = parseReviewResponse(`${head}CHECK: a list of staff → nobody is named\nREJECTED\nSummary: Price and staff list are missing.\n- The cold brew price is missing || Guide || ₹220 is not there.\n- The staff list is missing || Guide || Nobody is named.`);
     expect([v.approved, v.gaps.map((g) => g.title), v.summary]).toEqual([false, ['The staff list is missing'], 'The staff list is missing']);

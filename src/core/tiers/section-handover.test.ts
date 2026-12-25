@@ -28,6 +28,18 @@ describe('a section that builds on another', () => {
     for (const id of ['one', 'two']) expect(r.of('work', about(`Do ${id}`))[0]!.all, id).toContain(MENU);
   });
 
+  it('is planned with as much of it as its manager can read, whatever its workers can', async () => {
+    const r = await start('T1', { plan: () => cafe(section('posts', 'Posts', [], { dependsOn: ['menu'] })), split: () => JSON.stringify([piece('one'), piece('two')]), work: (a) => (a.all.includes('Do menu-work') ? `Cold brew ₹220. ${'Filter coffee and more. '.repeat(1_500)}Chai ₹60.` : 'done') });
+    const tiers = r.router['tierModels'] as Map<string, ModelInfo>;
+    tiers.set('T2', { ...tiers.get('T2')!, contextWindow: 8_000 });
+    tiers.set('T3', { ...tiers.get('T3')!, contextWindow: 200_000 });
+    await r.run;
+    const [split, worker] = [r.of('split')[0]!.text, r.of('work', about('Do one'))[0]!.all];
+    expect(/<earlier_work from="Menu">([\s\S]*?)<\/earlier_work>/.exec(split)![1]!.length).toBeLessThan(5_000);
+    expect(split).toMatch(/Cold brew ₹220\.[\s\S]*characters left out here[\s\S]*Chai ₹60\./);
+    expect(/<earlier_work from="Menu">([\s\S]*?)<\/earlier_work>/.exec(worker)![1]!.length).toBeGreaterThan(20_000);
+  });
+
   it('is put right with it in view, so what was handed over is not taken for made up', async () => {
     let reviewed = false;
     const r = await start('T1', { plan: () => cafe(), work: (a) => (a.all.includes('Do menu-work') ? MENU : 'Come and try our cold brew for ₹220'), check: (a) => (a.text.includes('Do posts-work') && !reviewed ? FAIL('One post is missing.') : PASS), recover: () => { reviewed = true; return 'no idea'; } });
@@ -192,6 +204,23 @@ describe('a section that is redone for a change the user asks for', () => {
     const result = await r.run;
     expect(result.t2Results.find((t) => t.sectionId === 'posts')!.t3Results[0]!.output).toBe('Try our chai for ₹60');
     expect(r.of('review').at(-1)!.text).toContain('Try our chai for ₹60');
+  });
+
+  it('has a piece gone over again for what another piece became by it, also when it had read the change itself', async () => {
+    const poster = gate<string>();
+    const r = await start('T1', {
+      plan: () => cafe(section('posts', 'Posts', [piece('one'), piece('two', { dependsOn: ['one'] })], { dependsOn: ['menu'] })), sort,
+      work: (a) => redone(a) ?? (a.all.includes('Do two') ? (a.text.includes('Chai time') ? 'Poster: chai time, ₹60' : a.text.includes('Masala chai') ? 'Poster: brew time, ₹60' : poster.passed)
+        : a.text.includes('Masala chai') ? 'Chai time' : 'Brew time'),
+    });
+    await r.when('work', about('Do two')); // the first piece is done
+    r.cascade.steer(TEA);
+    await r.when('work', (a) => a.all.includes('Do menu-work') && a.text.includes(TEA));
+    await new Promise((s) => setTimeout(s, 60));
+    poster.open('Poster: brew time, ₹220');
+    const result = await r.run;
+    expect(result.t2Results.find((t) => t.sectionId === 'posts')!.t3Results.map((t) => t.output)).toEqual(['Chai time', 'Poster: chai time, ₹60']);
+    expect(r.of('work', (a) => a.all.includes('Do one') && !a.all.includes('Do two'))).toHaveLength(2);
   });
 
   it('and comes to nothing no longer stands for what builds on it', async () => {
