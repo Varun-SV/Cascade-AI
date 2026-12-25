@@ -560,6 +560,15 @@ export interface T3SubtaskSpec {
   contextBrief?: string;
 }
 
+/** A change the user asked for while a run was going on, as a worker is told of it (core/steering/). */
+export interface ChangeNote {
+  id: string;
+  /** The user's own words. */
+  text: string;
+  /** What it means for this subtask, where its manager said. */
+  means?: string;
+}
+
 export interface T2ToT3Assignment {
   subtaskId: string;
   subtaskTitle: string;
@@ -600,6 +609,11 @@ export interface T2ToT3Assignment {
    * shown after the request in a block of their own, below it.
    */
   impliedRequirements?: string[];
+  /**
+   * What the user has asked to have changed since the work began, as far as it touches this
+   * subtask. Added to while its worker works, which reads what is new before its next step.
+   */
+  changes?: ChangeNote[];
 }
 
 export interface StatusUpdate {
@@ -649,6 +663,8 @@ export interface T2Result {
    * that section, so it must stay eligible for the corrective pass.
    */
   userSkipped?: boolean;
+  /** Changes the user asked for that touched this section, and whether they are in. For the administrator. */
+  changes?: Array<{ id: string; text: string; in: boolean }>;
 }
 
 export interface T3ResultPayload {
@@ -1529,6 +1545,11 @@ export interface CascadeRunOptions {
 
 export interface CascadeRunResult {
   output: string;
+  /**
+   * The messages the user sent while the run was going on (`Cascade.steer`), and what became of
+   * each. One left at `next` was not for this run: send it as the next message.
+   */
+  steered?: import('./core/steering/steering.js').SteerUpdate[];
   sessionId: string;
   taskId: string;
   usage: TokenUsage;

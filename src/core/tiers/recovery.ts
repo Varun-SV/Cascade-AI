@@ -69,7 +69,7 @@ ${cut(request.trim(), MAX_REQUEST_CHARS)}
 
 ${stuck.map(({ assignment: a, result: r, work, tools }) => `=== PIECE ${a.subtaskId} ===
 Asked for: ${a.description}
-Expected: ${a.expectedOutput}${a.acceptance?.length ? `\nDone when:\n${a.acceptance.map((c) => `- ${c}`).join('\n')}` : ''}${a.constraints.length ? `\nConstraints: ${a.constraints.join('; ')}` : ''}
+Expected: ${a.expectedOutput}${a.changes?.length ? `\nChanged since by the user, which wins where it differs: ${a.changes.map((c) => `"${c.text}"${c.means ? ` (${c.means})` : ''}`).join('; ')}` : ''}${a.acceptance?.length ? `\nDone when:\n${a.acceptance.map((c) => `- ${c}`).join('\n')}` : ''}${a.constraints.length ? `\nConstraints: ${a.constraints.join('; ')}` : ''}
 Tools it has: ${tools.join(', ') || 'none'}
 What the check found:
 ${r.issues.map((i) => `- ${i}`).join('\n') || '- nothing recorded'}

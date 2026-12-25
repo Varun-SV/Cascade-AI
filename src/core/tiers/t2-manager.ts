@@ -22,6 +22,9 @@ import type { ToolRegistry } from '../../tools/registry.js';
 import { BaseTier } from './base.js';
 import { T3Worker, canProduceFiles, canProduceNonDiskDeliverables } from './t3-worker.js';
 import { originalRequestBlock } from './original-request.js';
+import { adjustPrompt, baseFirst, readAdjustment, tellEveryone, type Adjustment, type Piece } from '../steering/adjust.js';
+import { changesBlock, withChanges } from '../steering/changes.js';
+import { WHOLE_RUN, type UserChange, type WorkPart } from '../steering/steering.js';
 import { MemoryStore } from '../../memory/store.js';
 import { PeerBus } from '../peer/bus.js';
 import type { PermissionEscalator } from '../permissions/escalator.js';
@@ -126,6 +129,25 @@ export class T2Manager extends BaseTier {
   ) => Promise<{ approved: boolean; note?: string; keepSubtaskIds?: string[] }>;
   /** AbortController for the current T3 wave — aborted on cancel-and-respawn */
   private waveAbortController: AbortController | null = null;
+
+  /** This section's pieces of work, and what has come of each. */
+  private pieces = new Map<string, T2ToT3Assignment>();
+  private results = new Map<string, T3Result>();
+  // ── What the user asks for while the section is going on (steering/) ──
+  /** Every change that touches this section, in order: part of what it is asked for. */
+  private changes: Array<UserChange & { means?: string }> = [];
+  /** Those its workers have not been told of, and the telling, one lot after another. */
+  private untold: Array<UserChange & { means?: string }> = [];
+  private telling: Promise<void> = Promise.resolve();
+  private beingTold = 0;
+  /** New pieces a change called for, not started yet. */
+  private added: T2ToT3Assignment[] = [];
+  /** Pieces gone back to, or added, while the others are still being worked on. */
+  private again = new Map<string, Promise<void>>();
+  /** What did not pass is being put right (recover): its workers go again there, and read what is new. */
+  private puttingRight = false;
+  /** Its work is done and being summed up: a change from now on takes it up again (workIn). */
+  private handedIn = false;
 
   setPeerBus(bus: PeerBus): void {
     this.t2PeerBus = bus;
@@ -252,8 +274,13 @@ export class T2Manager extends BaseTier {
     this.setLabel(assignment.sectionTitle);
     const m = this.router.getModelForTier('T2');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
-    // A retry runs this again on the same instance: it starts with nothing done.
+    // A retry runs this again on the same instance: it starts with nothing done, and nobody told.
     this.partial = false;
+    this.pieces.clear();
+    this.results.clear();
+    this.added = [];
+    this.untold = [...this.changes];
+    this.handedIn = false;
     this.setStatus('ACTIVE');
 
     this.sendStatusUpdate({
@@ -325,7 +352,9 @@ export class T2Manager extends BaseTier {
       // ── Cancellation checkpoint: before T3 dispatch ──
       this.throwIfCancelled();
 
-      const { results: t3Results, question } = await this.recover(assignment, await this.executeSubtasks(subtasks, taskId), taskId);
+      await this.executeSubtasks(subtasks, taskId);
+      const question = await this.finishWork(assignment, taskId);
+      const t3Results = [...this.results.values()];
 
       this.sendStatusUpdate({
         progressPct: 90,
@@ -525,6 +554,7 @@ export class T2Manager extends BaseTier {
         sectionSummary: summary,
         issues,
         ...(userSkipped ? { userSkipped: true } : {}),
+        ...this.changesReport(),
       };
 
       this.publishSectionOutput(result); // ← now result exists to publish
@@ -532,6 +562,7 @@ export class T2Manager extends BaseTier {
       return result;
 
     } catch (err) {
+      this.handedIn = true;
       const errMsg = err instanceof Error ? err.message : String(err);
       this.setStatus('FAILED', errMsg);
 
@@ -548,6 +579,215 @@ export class T2Manager extends BaseTier {
 
       return failedResult;
     }
+  }
+
+  // ── What the user asks for while the section is going on ──
+
+  /** As the only manager of a run: all of it is its part. */
+  workParts(): WorkPart[] {
+    return [{ id: WHOLE_RUN, title: this.assignment?.sectionTitle ?? 'The work', about: 'One manager and its workers do all of it.', state: 'working' }];
+  }
+
+  /**
+   * A change the user asked for that touches this section; `means` is what the administrator adds to
+   * it. False once the section is handed in: the administrator then has it taken up again (workIn).
+   */
+  takeChange(change: UserChange, means?: string): boolean {
+    const asked = { ...change, ...(means ? { means } : {}) };
+    this.changes.push(asked);
+    this.untold.push(asked);
+    if (this.handedIn) return false;
+    if (this.pieces.size) this.tellLater();
+    return true;
+  }
+
+  /** Take the section up again, after it was handed in, for what the user has asked for since. */
+  async workIn(before: T2Result): Promise<T2Result> {
+    const assignment = this.assignment;
+    if (!assignment || !this.pieces.size) return before;
+    this.handedIn = false;
+    this.partial = false;
+    this.setStatus('ACTIVE');
+    this.sendStatusUpdate({ progressPct: 50, currentAction: 'Working in a change you asked for', status: 'IN_PROGRESS' });
+    try {
+      this.tellLater();
+      await this.finishWork(assignment, this.taskId);
+      const t3Results = [...this.results.values()];
+      const sectionSummary = await this.aggregateResults(assignment, t3Results, { includeEscalated: true });
+      const status = sectionNeedsDecision(t3Results) ? settledEscalationStatus(t3Results) : this.determineStatus(t3Results);
+      const result: T2Result = {
+        ...before, status, t3Results, sectionSummary,
+        issues: t3Results.filter((r) => r.status !== 'COMPLETED').flatMap((r) => r.issues),
+        ...this.changesReport(),
+      };
+      this.partial = status === 'PARTIAL';
+      this.setStatus(status === 'COMPLETED' || status === 'PARTIAL' ? 'COMPLETED' : 'FAILED', sectionSummary);
+      this.sendStatusUpdate({ progressPct: 100, currentAction: 'Section complete, with the change you asked for', status: 'IN_PROGRESS', output: sectionSummary });
+      this.publishSectionOutput(result);
+      return result;
+    } catch (err) {
+      this.handedIn = true;
+      this.throwIfCancelled();
+      // What was handed in before still stands; that the change is not in it is said with it.
+      const why = err instanceof Error ? err.message : String(err);
+      this.setStatus('COMPLETED', before.sectionSummary);
+      return { ...before, issues: [...before.issues, `A change you asked for could not be worked in: ${why}`], ...this.changesReport() };
+    }
+  }
+
+  /** The changes asked of this section, and whether each is in: its administrator reviews by them. */
+  private changesReport(): Pick<T2Result, 'changes'> {
+    const report = this.standing(this.changes).map(({ id, text }) => {
+      const told = [...this.pieces.values()].filter((p) => p.changes?.some((n) => n.id === id));
+      const isIn = (p: T2ToT3Assignment) => this.results.get(p.subtaskId)?.status === 'COMPLETED' && !this.t3Workers.get(p.subtaskId)?.hasUnreadChanges?.();
+      // Nobody was told of one the pieces were planned with: then it is in when they are done.
+      const concerned = told.length ? told : [...this.pieces.values()];
+      return { id, text, in: !this.untold.some((c) => c.id === id) && concerned.length > 0 && concerned.every(isIn) };
+    });
+    return report.length ? { changes: report } : {};
+  }
+
+  /** Without what the user has taken back. */
+  private standing<T extends UserChange>(changes: readonly T[]): T[] {
+    const steering = this.router.getSteering?.();
+    return changes.filter((c) => !steering || steering.stands(c.id));
+  }
+
+  private tellLater(): void {
+    this.beingTold++;
+    this.telling = this.telling.then(() => this.tellWorkers())
+      .catch((err: unknown) => this.log(`Could not pass a change on: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => { this.beingTold--; });
+  }
+
+  /**
+   * Tell whoever has to know what the user has asked for. One worker hears it as the user said it;
+   * with several, what it means for each is worked out first (steering/adjust.ts).
+   */
+  private async tellWorkers(): Promise<void> {
+    const changes = this.standing(this.untold.splice(0));
+    if (!changes.length) return;
+    const pieces: Piece[] = [...this.pieces.values()].map((assignment) => {
+      const result = this.again.has(assignment.subtaskId) ? undefined : this.results.get(assignment.subtaskId);
+      const started = this.t3Workers.get(assignment.subtaskId)?.getStatus() !== 'IDLE';
+      return { assignment, ...(result ? { state: 'finished', result } : { state: started ? 'working' : 'waiting' }) };
+    });
+    const { tell, add } = pieces.length > 1 && !changes.some((c) => c.means) ? await this.adjust(changes, pieces) : tellEveryone(pieces);
+    for (const [id, means] of tell) {
+      const notes = changes.map((c) => ({ ...c }));
+      if (means) notes.at(-1)!.means = means;
+      // Its worker reads what is new here before its next step, or when it starts.
+      (this.pieces.get(id)!.changes ??= []).push(...notes);
+    }
+    for (const work of add) {
+      const piece: T2ToT3Assignment = {
+        ...work, subtaskId: `added-${this.id}-${this.pieces.size + 1}`, constraints: [], peerT3Ids: [], parentT2: this.id,
+        ...(this.assignment ? { sectionTitle: this.assignment.sectionTitle } : {}), ...this.originalRequestFor({}), changes: changes.map((c) => ({ ...c })),
+      };
+      this.pieces.set(piece.subtaskId, piece);
+      this.added.push(piece);
+    }
+    // At once, where workers run side by side. What is left is done before the section is handed in.
+    if (this.puttingRight || this.router.getT3ExecutionMode?.() === 'sequential' || !this.mayWorkIn()) return;
+    for (const id of this.outOfDate()) void this.goOver(id);
+    for (const piece of this.startable()) void this.startAdded(piece);
+  }
+
+  private async adjust(changes: readonly UserChange[], pieces: readonly Piece[]): Promise<Adjustment> {
+    const section = this.assignment!;
+    this.sendStatusUpdate({ progressPct: this.progress, currentAction: 'Working out what a change you asked for means here', status: 'IN_PROGRESS' });
+    try {
+      const reply = await this.generateAuxiliary('T2', {
+        messages: [{ role: 'user', content: adjustPrompt(this.requestNow(changes), section, changes, pieces) }],
+        systemPrompt: `${this.systemPromptOverride}You manage workers. The user has changed what they want, and you see to it that everyone whose work it touches knows what to do.`,
+        maxTokens: 3000,
+        ...(this.sectionModel ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType } : {}),
+        ...(this.signal ? { signal: this.signal } : {}),
+      });
+      return readAdjustment(reply.content, pieces);
+    } catch (err) {
+      this.throwIfCancelled();
+      this.log(`Could not work out what a change means for each worker (${err instanceof Error ? err.message : String(err)}); telling them all.`);
+      return tellEveryone(pieces);
+    }
+  }
+
+  /** The request as it stands, but for `apart`. */
+  private requestNow(apart: readonly UserChange[] = []): string {
+    const since = this.router.getSteering?.()?.changes().filter((c) => !apart.some((a) => a.id === c.id));
+    return withChanges(this.assignment?.originalRequest ?? this.assignment?.description ?? '', since);
+  }
+
+  private mayWorkIn(): boolean {
+    return !this.router.isWrappingUp?.() && !this.runBreaker?.isOpen() && !this.signal?.aborted;
+  }
+
+  /** Finished pieces whose worker has not read all the user has asked for, each after what it builds on. */
+  private outOfDate(): string[] {
+    const stale = [...this.results].filter(([id, r]) => !r.blockedBy && !r.final && !this.again.has(id) && this.t3Workers.get(id)?.hasUnreadChanges?.()).map(([id]) => id);
+    return baseFirst(stale, (id) => id, (id) => this.pieces.get(id)?.dependsOn ?? []);
+  }
+
+  /** New pieces that can start: what they build on is done, or nothing is left to wait for. */
+  private startable(all = false): T2ToT3Assignment[] {
+    const ready = this.added.filter((a) => all || (a.dependsOn ?? []).every((d) => this.results.get(d)?.status === 'COMPLETED' && !this.again.has(d)));
+    this.added = this.added.filter((a) => !ready.includes(a));
+    return ready;
+  }
+
+  /** A finished piece goes back to its worker, after any piece it builds on that has gone before it. */
+  private goOver(id: string): Promise<void> {
+    return this.meanwhile(id, async () => {
+      await Promise.allSettled((this.pieces.get(id)?.dependsOn ?? []).map((d) => this.again.get(d)));
+      this.results.set(id, this.atBoundary(await this.t3Workers.get(id)!.workIn(this.signal)));
+    });
+  }
+
+  private startAdded(piece: T2ToT3Assignment): Promise<void> {
+    const worker = this.buildWorkerMap([piece], this.taskId).get(piece.subtaskId)!;
+    return this.meanwhile(piece.subtaskId, async () => { this.results.set(piece.subtaskId, this.atBoundary(await worker.execute(piece, this.taskId, this.signal))); });
+  }
+
+  private meanwhile(id: string, work: () => Promise<void>): Promise<void> {
+    const going = this.again.get(id) ?? work().finally(() => { this.again.delete(id); });
+    this.again.set(id, going);
+    going.catch(() => undefined); // awaited, and its failure dealt with, in workChangesIn
+    return going;
+  }
+
+  /** Work in what the user has asked for so far; `last` when no other work is left. False when there was nothing. */
+  private async workChangesIn(last: boolean): Promise<boolean> {
+    for (let any = false; ; any = true) {
+      await this.telling;
+      this.throwIfCancelled();
+      const stale = this.mayWorkIn() ? this.outOfDate() : [];
+      const fresh = this.mayWorkIn() ? this.startable(last && !stale.length && !this.again.size) : [];
+      if (!stale.length && !fresh.length && !this.again.size) return any;
+      await this.each(stale, (id) => this.goOver(id));
+      await this.each(fresh, (piece) => this.startAdded(piece));
+      await Promise.all(this.again.values());
+    }
+  }
+
+  /**
+   * All that is left before the section is summed up: what did not pass is put right, and what the
+   * user has asked for since is worked in, until there is none of either. Returns the question only
+   * the user can answer, if there is one.
+   */
+  private async finishWork(assignment: T1ToT2Assignment, taskId: string): Promise<string | undefined> {
+    const steering = this.router.getSteering?.();
+    let question = await this.recover(assignment, taskId);
+    do {
+      // This section is the answer: a message that is still being read may be about it.
+      if (this.isPresenter) await steering?.settled();
+      while (await this.workChangesIn(true)) question = await this.recover(assignment, taskId);
+    } while (this.mayWorkIn() && (this.beingTold > 0 || this.outOfDate().length > 0));
+    this.handedIn = true;
+    if (this.isPresenter) {
+      for (const c of this.changesReport().changes ?? []) if (c.in) steering?.workedIn(c.id, WHOLE_RUN);
+      steering?.close();
+    }
+    return question;
   }
 
   // ── Private ──────────────────────────────────
@@ -568,12 +808,16 @@ export class T2Manager extends BaseTier {
     // What workers have found about this machine so far, this run or earlier: the
     // subtasks it writes, and the briefs its workers get, take it into account.
     const found = this.router.getRunMemory?.(this.toolRegistry.getWorkspaceRoot?.() ?? process.cwd())?.known() ?? [];
+    // What the user has asked for since: this section's own is planned for here, so nobody has to
+    // be told of it after. The rest is context, like the request.
+    const asked = this.standing(this.changes);
+    const others = this.router.getSteering?.()?.changes().filter((c) => !asked.some((a) => a.id === c.id));
     const prompt = `Decompose this section into ${most === 1 ? '1 concrete subtask' : `1-${most} concrete subtasks`} for T3 workers — the FEWEST that fully cover it (one subtask is the correct answer for a small section).${most < 4 ? ' The task\'s budget pays for no more than that.' : ''}${spec.preamble ? `\n\n${spec.preamble}` : ''}
 
 ${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager', assignment.impliedRequirements)}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
+${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
 Return a JSON array of subtask objects, each with:
 - subtaskId: string (unique)
 - subtaskTitle: string
@@ -601,6 +845,8 @@ Return ONLY the JSON array.`;
     try {
       const parsed = parseModelJson<T2ToT3Assignment[]>(result.content, 'array');
       if (!parsed) throw new Error('No JSON array found');
+      this.untold = this.untold.filter((c) => !asked.includes(c));
+      this.router.getSteering?.()?.read(asked.map((c) => c.id));
       // Same class of bug as T1's plan (see T1Administrator.validatePlan):
       // the LLM's JSON doesn't honor `constraints: string[]` being required,
       // and every T3 prompt builder calls `.join`/`.map` on it unguarded.
@@ -639,10 +885,19 @@ Return ONLY the JSON array.`;
   /**
    * Put right what did not pass, without asking the person (recovery.ts): look at what was found,
    * change the instructions, and let the same workers go on with them. What waited for one of them
-   * starts once it is done. `question` is set when only the person can answer what is left.
+   * starts once it is done. Returns the question, when only the person can answer what is left.
    */
-  private async recover(assignment: T1ToT2Assignment, first: T3Result[], taskId: string): Promise<{ results: T3Result[]; question?: string }> {
-    const results = new Map(first.map((r) => [r.subtaskId, r]));
+  private async recover(assignment: T1ToT2Assignment, taskId: string): Promise<string | undefined> {
+    const results = this.results;
+    this.puttingRight = true;
+    try {
+      return await this.putRight(assignment, results, taskId);
+    } finally {
+      this.puttingRight = false;
+    }
+  }
+
+  private async putRight(assignment: T1ToT2Assignment, results: Map<string, T3Result>, taskId: string): Promise<string | undefined> {
     const questions = new Map<string, string>();
     const stop = () => this.runBreaker?.isOpen() || this.router.isWrappingUp?.() || escalationCannotRecover([...results.values()]) !== undefined;
     for (let round = 1; round <= MAX_RECOVERY_ROUNDS && !stop(); round++) {
@@ -674,7 +929,7 @@ Return ONLY the JSON array.`;
       await this.startUnblocked(results, taskId);
     }
     const left = [...questions].filter(([id]) => results.get(id)?.status === 'ESCALATED').map(([, q]) => q);
-    return { results: [...results.values()], ...(left.length ? { question: [...new Set(left)].join(' ') } : {}) };
+    return left.length ? [...new Set(left)].join(' ') : undefined;
   }
 
   /** The manager's look at the stuck work. Without one (the call failed), each is done again from what the check found. */
@@ -682,7 +937,7 @@ Return ONLY the JSON array.`;
     if (!stuck.length) return new Map();
     try {
       const reply = await this.generateAuxiliary('T2', {
-        messages: [{ role: 'user', content: reviewPrompt(assignment.originalRequest ?? assignment.description, stuck) }],
+        messages: [{ role: 'user', content: reviewPrompt(this.requestNow(), stuck) }],
         systemPrompt: `${this.systemPromptOverride}You manage workers and put their work right. You change what you ask of them when it did not work.`,
         maxTokens: 3000,
         ...(this.sectionModel ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType } : {}),
@@ -745,6 +1000,8 @@ Return ONLY the JSON array.`;
       worker.on('tier:thinking', (e) => this.emit('tier:thinking', e));
       worker.on('log', (e) => this.emit('log', e));
       worker.on('tier:status', (e) => this.emit('tier:status', e));
+      worker.on('tool:call', (e) => this.emit('tool:call', e));
+      worker.on('tool:result', (e) => this.emit('tool:result', e));
       worker.on('tool:approval-request', (e) => this.emit('tool:approval-request', {
         ...e,
         __cascadeResponder: (decision: { approved: boolean; always?: boolean }) =>
@@ -762,7 +1019,11 @@ Return ONLY the JSON array.`;
       ...s,
       parentT2: this.id,
       ...this.originalRequestFor(s),
+      // One list per piece, kept through every copy of it: a worker finds a new change there. Never
+      // what a plan says it holds: only the user's own words go in.
+      changes: [],
     }));
+    for (const a of assignments) this.pieces.set(a.subtaskId, a);
 
     // Wire peer IDs and sanitize dependencies
     const allKeys = new Set(assignments.map((a) => a.subtaskId));
@@ -810,6 +1071,9 @@ Return ONLY the JSON array.`;
 
       return worker;
     });
+
+    // Asked for since these pieces were planned: they hear of it before they start.
+    if (this.untold.length) { this.tellLater(); await this.telling; }
 
     // ── Dependency-aware execution ────────────
     return this.runWithDependencies(assignments, workerMap, taskId);
@@ -861,13 +1125,14 @@ Return ONLY the JSON array.`;
         && repaired.every((dependencyId, index) => dependencyId === original[index]);
       return unchanged ? assignment : { ...assignment, dependsOn: [...repaired] };
     });
+    for (const a of sanitizedAssignments) this.pieces.set(a.subtaskId, a);
 
     // adjacency: subtaskId → set of subtaskIds that depend on it
     const adj = new Map<string, Set<string>>();
     // inDegree: how many unresolved dependencies each task has
     const inDegree = new Map<string, number>();
     // resolved outputs
-    const resultMap = new Map<string, T3Result>();
+    const resultMap = this.results;
 
     for (const a of sanitizedAssignments) {
       if (!adj.has(a.subtaskId)) adj.set(a.subtaskId, new Set());
@@ -896,6 +1161,9 @@ Return ONLY the JSON array.`;
     let reinforcementsAdded = 0;
 
     while (remaining.size > 0) {
+      // What the user has asked for in finished work goes in before more is built on it.
+      await this.workChangesIn(false);
+
       // The breaker is open: the model these workers would use is failing every
       // call, so launching them buys nothing but latency and spend. Mark the
       // rest skipped — with the reason — instead of running them to watch them
@@ -1154,7 +1422,9 @@ Return ONLY the JSON array.`;
               subtaskId: `reinf-${this.id}-${reinforcementsAdded}`,
               dependsOn: [],
               peerT3Ids: [],
+              changes: [],
             };
+            this.pieces.set(assignment.subtaskId, assignment);
             sanitizedAssignments.push(assignment);
             adj.set(assignment.subtaskId, new Set());
             inDegree.set(assignment.subtaskId, 0);
@@ -1201,6 +1471,8 @@ Return ONLY the JSON array.`;
   private async retryT3(assignment: T2ToT3Assignment, taskId: string): Promise<T3Result> {
     this.log(`Retrying T3 for subtask: ${assignment.subtaskTitle}`);
     const worker = new T3Worker(this.router, this.toolRegistry, this.id);
+    // It has the subtask now: a review, or a change the user asks for, is for this one.
+    this.t3Workers.set(assignment.subtaskId, worker);
     if (this.store) worker.setStore(this.store, taskId);
     worker.setPeerBus(this.t3PeerBus); // ← wire bus on retry too
     // Bring this to parity with buildWorkerMap()'s wiring — without the
@@ -1377,7 +1649,7 @@ Return ONLY the JSON array.`;
       return `- ${why.length > 300 ? `${why.slice(0, 300)}…` : why}`;
     });
     const short = shortOf(included);
-    const request = assignment.description?.trim();
+    const request = withChanges(assignment.description?.trim() ?? '', this.router.getSteering?.()?.changes());
     const parts = included.map((r) => `---\n${text(r)}`).join('\n\n');
     const prompt = `Write the final answer to the user's request from the work below.${request ? `\n\nTHE USER'S REQUEST:\n${request}` : ''}
 
@@ -1447,7 +1719,7 @@ Write it for the user, as the answer itself:
 
     // Dangerous path: LLM inference (max 200 tokens)
     const prompt = `You are a T2 Manager for this section: "${this.assignment?.sectionTitle ?? req.sectionContext}".
-Section goal: ${this.assignment?.description ?? req.sectionContext}
+Section goal: ${withChanges(this.assignment?.description ?? req.sectionContext, this.standing(this.changes))}
 
 A T3 Worker wants to execute:
 Tool: ${req.toolName}

@@ -1,0 +1,237 @@
+// ─────────────────────────────────────────────
+//  Cascade AI — Messages sent while a run is going on
+// ─────────────────────────────────────────────
+//
+//  A message sent mid-run either changes the work going on, or is the next thing to do. A small
+//  model says which, and whose part of the work a change touches. The change goes to those
+//  managers, who work out what it means for each of their workers (adjust.ts). The administrator
+//  is told at once, and again when it is in, so every check from then on counts it as part of the
+//  request: work that follows it is not a mistake.
+//
+//  A message this run can no longer take in is never lost: it comes back as the next one to run.
+
+import { randomUUID } from 'node:crypto';
+import { parseModelJson } from '../../utils/json-extract.js';
+import { boundOriginalRequest } from '../tiers/original-request.js';
+
+/** Something the user asked to have changed while the run was going on. */
+export interface UserChange {
+  id: string;
+  /** Their own words. */
+  text: string;
+}
+
+/** Where a message sent mid-run stands. */
+export interface SteerUpdate extends UserChange {
+  /**
+   * `sorting`: being read. `passed`: a change, handed to whoever it is for. `working`: they have
+   * started on it. `done`: worked in. `next`: not for this run; the host sends it when the run is over.
+   */
+  status: 'sorting' | 'passed' | 'working' | 'done' | 'next';
+  /** Who has it, by the titles on screen. Absent where one agent does the whole run. */
+  to?: string[];
+  /** Meant for this run, which could no longer take it in. */
+  late?: boolean;
+}
+
+/** A part of the work going on, as the model that sorts messages sees it. */
+export interface WorkPart {
+  id: string;
+  title: string;
+  about: string;
+  state: 'waiting' | 'working' | 'done';
+}
+
+/** The tier at the top of a run: it takes changes in and passes them on. */
+export interface Steerable {
+  /** The parts a change can go to; none while they are still being planned. */
+  workParts(): WorkPart[];
+  /** A change the user asked for, and the parts it touches (none: they are not planned yet). */
+  takeChange(change: UserChange, parts: readonly string[]): unknown;
+}
+
+interface Entry extends SteerUpdate {
+  /** The parts it went to that have not said it is in. */
+  waitingOn: Set<string>;
+}
+
+/** The one part of a run done by a single agent or manager. */
+export const WHOLE_RUN = 'all';
+
+const STATES: Record<WorkPart['state'], string> = { waiting: 'not started', working: 'being worked on', done: 'finished' };
+const oneLine = (text: string, max: number): string => {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+};
+
+export class Steering {
+  private entries: Entry[] = [];
+  private root?: Steerable;
+  private over = false;
+  /** Messages are read one after another: a later one may be about an earlier one. */
+  private reading: Promise<void> = Promise.resolve();
+
+  constructor(
+    /** What the run was asked to do. */
+    public request: string,
+    /** Asks the small model, or the strongest one where the small one said nothing usable. */
+    private readonly ask: (prompt: string, strong: boolean) => Promise<string>,
+    private readonly say: (update: SteerUpdate) => void = () => {},
+  ) {}
+
+  /** The tier that takes changes in, from now on. */
+  attach(root: Steerable): void {
+    this.root = root;
+    this.planned();
+  }
+
+  /** A message from the user. `sure`: they said it is for this run, so only whose part it touches is open. */
+  take(text: string, sure = false): SteerUpdate {
+    const entry: Entry = { id: randomUUID(), text, status: this.over ? 'next' : 'sorting', waitingOn: new Set() };
+    this.entries.push(entry);
+    this.say(shown(entry));
+    if (!this.over) this.sortLater(entry, sure);
+    return shown(entry);
+  }
+
+  /** Take a change back before anyone has started on it. */
+  withdraw(id: string): boolean {
+    const entry = this.entries.find((e) => e.id === id);
+    if (!entry || (entry.status !== 'sorting' && entry.status !== 'passed')) return false;
+    this.entries = this.entries.filter((e) => e !== entry);
+    return true;
+  }
+
+  /** Whether a change still stands: the user may have taken it back. */
+  stands(id: string): boolean {
+    return this.entries.some((e) => e.id === id);
+  }
+
+  /** What the user has asked to have changed so far, in order: part of the request. */
+  changes(): UserChange[] {
+    return this.entries.filter((e) => e.status !== 'sorting' && e.status !== 'next').map(({ id, text }) => ({ id, text }));
+  }
+
+  /** The work has been planned: a change that came before that can go to whoever it is for. */
+  planned(): void {
+    if (!this.root?.workParts().length) return;
+    for (const entry of this.entries) if (entry.status === 'passed' && !entry.waitingOn.size) this.sortLater(entry, true);
+  }
+
+  /** Someone doing the work has read these. */
+  read(ids: readonly string[]): void {
+    for (const entry of this.entries) if (entry.status === 'passed' && ids.includes(entry.id)) this.move(entry, 'working');
+  }
+
+  /** A part says a change is in. */
+  workedIn(id: string, part: string): void {
+    const entry = this.entries.find((e) => e.id === id);
+    if (!entry?.waitingOn.delete(part) || entry.waitingOn.size) return;
+    if (entry.status === 'passed' || entry.status === 'working') this.move(entry, 'done');
+  }
+
+  /** Resolves when every message so far has been read. */
+  async settled(): Promise<void> {
+    for (let r = this.reading; ; r = this.reading) {
+      await r;
+      if (r === this.reading) return;
+    }
+  }
+
+  /** The answer is being written, or the run has ended: what nobody has started on is for the next run. */
+  close(): void {
+    if (this.over) return;
+    this.over = true;
+    for (const entry of this.entries) {
+      if (entry.status === 'sorting' || entry.status === 'passed') this.move(entry, 'next', { late: true, to: undefined });
+      else if (entry.status === 'working' && !entry.waitingOn.size) this.move(entry, 'done');
+    }
+  }
+
+  updates(): SteerUpdate[] {
+    return this.entries.map(shown);
+  }
+
+  private move(entry: Entry, status: Entry['status'], more: Partial<Entry> = {}): void {
+    Object.assign(entry, { status }, more);
+    this.say(shown(entry));
+  }
+
+  private sortLater(entry: Entry, sure: boolean): void {
+    this.reading = this.reading.then(() => this.sort(entry, sure)).catch(() => undefined);
+  }
+
+  private async sort(entry: Entry, sure: boolean): Promise<void> {
+    const gone = () => this.over || !this.entries.includes(entry);
+    if (gone()) return;
+    let parts = this.root?.workParts() ?? [];
+    let route = await this.route(entry, parts, sure);
+    if (gone()) return;
+    if (route === 'next') { this.move(entry, 'next'); return; }
+    // Planned while it was being read: now it can be said whose it is.
+    if (!parts.length && (parts = this.root?.workParts() ?? []).length) {
+      route = await this.route(entry, parts, true);
+      if (gone()) return;
+    }
+    const to = parts.filter((p) => route.includes(p.id));
+    for (const p of to) entry.waitingOn.add(p.id);
+    this.move(entry, 'passed', parts.length > 1 ? { to: to.map((p) => p.title) } : {});
+    this.root?.takeChange({ id: entry.id, text: entry.text }, to.map((p) => p.id));
+  }
+
+  /** Whose part a message touches, or that it is for the next run. */
+  private async route(entry: Entry, parts: readonly WorkPart[], sure: boolean): Promise<string[] | 'next'> {
+    if (sure && parts.length <= 1) return parts.map((p) => p.id);
+    const earlier = this.changes().filter((c) => c.id !== entry.id);
+    const prompt = sortPrompt(this.request, earlier, parts, entry.text, sure);
+    for (const strong of [false, true]) {
+      const said = readRoute(await this.ask(prompt, strong).catch(() => ''), parts);
+      if (said === 'next' && sure) break;
+      if (said) return said;
+    }
+    // Nobody could say. For this run, on the user's word: everyone hears it. Otherwise it waits
+    // its turn, which is never wrong, only slower.
+    return sure ? parts.map((p) => p.id) : 'next';
+  }
+}
+
+function shown({ id, text, status, to, late }: Entry): SteerUpdate {
+  return { id, text, status, ...(to?.length ? { to } : {}), ...(late ? { late } : {}) };
+}
+
+export function sortPrompt(request: string, earlier: readonly UserChange[], parts: readonly WorkPart[], message: string, sure = false): string {
+  return `A team is working on a request, and the user who made it has just sent another message.
+
+THE REQUEST:
+${boundOriginalRequest(request, 4_000)}
+${earlier.length ? `
+ASKED FOR SINCE:
+${earlier.map((c) => `- ${oneLine(c.text, 500)}`).join('\n')}
+` : ''}
+THE WORK GOING ON:
+${parts.length ? parts.map((p) => `[${p.id}] ${oneLine(p.title, 120)} (${STATES[p.state]}): ${oneLine(p.about, 300)}`).join('\n') : 'Still being planned.'}
+
+THE NEW MESSAGE:
+<message>
+${boundOriginalRequest(message, 4_000)}
+</message>
+
+"wants" says in a few words what the user wants from this message.
+${sure ? 'The message is for the work going on: "kind" is "change".' : `"kind" says what it is:
+- "change": the result of the work above has to be different. The message corrects it, narrows or widens it, adds or drops a part of it, sets its style, or gives a fact it needs.
+- "next": the result above stays as it is. The message wants another thing ("now do the same for cats"), a later step made from the finished result ("then print it", "turn it into slides after this", "send it to Ana when it is done"), an answer to a question, or nothing ("great").
+A message that starts with "then", "next", "after that" or "now ... another", or says "afterwards" or "when it is done", is "next". Only an order inside the result itself ("first the name, then the price") is a "change".`}
+"for" lists the parts, by id, whose own work has to be different because of the message: as few as cover it, whether they are finished or not. If it adds something no part covers, the one closest to it. Leave it empty for "next"${parts.length ? '' : ', and while the work is still being planned'}.
+
+Reply with JSON only: {"wants": "<a few words>", "kind": "change" or "next", "for": ["<id>"]}`;
+}
+
+/** What the model said, or null when it cannot be read. A change it names no known part for is everyone's. */
+export function readRoute(reply: string, parts: readonly WorkPart[]): string[] | 'next' | null {
+  const said = parseModelJson<{ kind?: unknown; for?: unknown }>(reply, 'object');
+  if (said?.kind === 'next') return 'next';
+  if (said?.kind !== 'change') return null;
+  const named = (Array.isArray(said.for) ? said.for : [said.for]).map(String);
+  const known = parts.filter((p) => named.includes(p.id)).map((p) => p.id);
+  return known.length ? known : parts.map((p) => p.id);
+}
