@@ -82,10 +82,12 @@ export function workTouched(router: CascadeRouter): { sure: string[]; maybe: str
 }
 
 /**
- * Whether a second look came to its end: its report passed its own check, and its worker did run
- * something, after the last change it made. Only then is it said that the work was gone over.
+ * Whether a second look came to its end: its report passed its own check, which was made and not
+ * left out for the budget, and its worker did run something, after the last change it made. Only
+ * then is it said that the work was gone over.
  */
-export const lookedThrough = (result: Pick<T3ResultPayload, 'status' | 'tried'>): boolean => result.status === 'COMPLETED' && result.tried === true;
+export const lookedThrough = ({ status, tried, testResults }: Pick<T3ResultPayload, 'status' | 'tried' | 'testResults'>): boolean =>
+  status === 'COMPLETED' && tried === true && testResults.passed.length > 0 && testResults.failed.length === 0;
 
 /** Said under the answer otherwise. */
 export const LOOK_UNFINISHED = '_A second look at the finished work was begun and could not be finished. Take the work as not checked a second time._';

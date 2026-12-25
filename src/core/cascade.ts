@@ -2811,7 +2811,7 @@ ${prompt}`
       if (toolCreator) look.setToolCreator(toolCreator);
       bindTierEvents(look);
       const result = await look.execute({
-        ...secondLookSubtask({ request: rootPrompt, rules: checklistRules(latestMessage(routingPrompt)), dir: acceptanceDirFor(taskId), files: workTouched(this.router) }),
+        ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router) }),
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       const said = typeof result.output === 'string' ? result.output.trim() : '';

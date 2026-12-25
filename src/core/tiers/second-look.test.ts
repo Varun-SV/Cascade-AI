@@ -152,6 +152,27 @@ describe('the second look', () => {
     expect(output).toMatch(/could not be finished/);
   });
 
+  it('is not claimed when there was no money left to check its report', async () => {
+    const r = await start('T2', { ...script(), split: () => JSON.stringify([piece('all')]), check: (a) => { if (a.text.includes('Nobody can approve')) throw Object.assign(new Error('wrapping up'), { name: 'BudgetWrapUpError' }); return PASS; } }, { prompt: PROMPT, config: withTools(tools) });
+    const { output } = await r.run;
+    expect(looks(r).length).toBeGreaterThan(0);
+    expect(output).not.toContain('Nobody can approve');
+    expect(output).toMatch(/could not be finished/);
+  });
+
+  it('goes by what the user has asked for since the run began', async () => {
+    const working = gate<Say>();
+    const one = script();
+    const r = await start('T2', { ...one, split: () => JSON.stringify([piece('all')]), work: (a) => (a.nth === 1 ? working.passed : one.work!(a)) }, { prompt: PROMPT, config: withTools(tools, { autonomy: 'auto' }) });
+    await r.when('work');
+    r.cascade.steer('Claims above 500 need two managers');
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    working.open(write('claims.py', code('def approve(): pass')));
+    await r.run;
+    expect(looks(r)[0]!.text).toMatch(/<request>[^]*Claims above 500 need two managers[^]*<\/request>/);
+  });
+
   it('is not claimed any more for work that a fix has changed since, when nobody could look again', async () => {
     let looked = 0;
     const r = await start('T1', {
