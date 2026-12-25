@@ -21,6 +21,7 @@ import {
   sessionMiddleware,
   parseCookies,
   type AuthedRequest,
+  sessionOf,
 } from './auth/session.js';
 import { providerIsUsable, providerRationsSessions } from './remote-browser.js';
 import { formatZodError, remoteBrowserControls } from './runs.js';
@@ -352,9 +353,12 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   });
   app.use('/auth', authLimiter);
 
+  // Counted per account: a household or an office shares one address, and a few open tabs reached 60
+  // together. By address only for whoever is not signed in.
   const apiLimiter = rateLimit({
     windowMs: 60 * 1000,
-    limit: 60,
+    limit: (req) => (sessionOf(req, env.SESSION_SECRET) ? 300 : 60),
+    keyGenerator: (req) => { const session = sessionOf(req, env.SESSION_SECRET); return session ? `user:${session.userId}` : `ip:${req.ip}`; },
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: 'Too many requests. Slow down.' },
