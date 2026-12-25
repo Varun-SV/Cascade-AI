@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import type { Database } from 'better-sqlite3';
 import type { Express, Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { asAsked } from './steer.js';
 import type { CloudEnv } from './env.js';
 import type { CloudMessage, CloudStore } from './db.js';
 import { sessionMiddleware, type AuthedRequest } from './auth/session.js';
@@ -119,7 +120,7 @@ const withoutThinking = (content: string): string => content.replace(/<think>[\s
 export function snapshotOf(title: string | null, messages: readonly CloudMessage[], attachmentsOf: (id: string) => number): Snapshot {
   return {
     title,
-    messages: messages.flatMap((m): SharedMessage[] => {
+    messages: asAsked(messages).flatMap((m): SharedMessage[] => {
       if (m.role !== 'user' && m.role !== 'assistant') return [];
       const attachments = m.role === 'user' ? attachmentsOf(m.id) : 0;
       return [{

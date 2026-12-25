@@ -97,7 +97,7 @@ import {
   estimateTokens, messagesTokens, needsCompaction, rollingSummary, mapReduceCompact, type Summarize,
 } from './context/compaction.js';
 import { GuidanceQueue } from './steering/guidance.js';
-import { Steering, type SteerUpdate } from './steering/steering.js';
+import { Steering, type SteerOptions, type SteerUpdate } from './steering/steering.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -328,26 +328,30 @@ export class Cascade extends EventEmitter {
 
   /**
    * Say something to the run that is going on. A small model tells whether it changes the work or is
-   * the next thing to do, and whose part of the work a change touches; `sure` skips the first
-   * question. A change goes to those managers, who adjust their workers, and the administrator
-   * counts it as part of the request from then on. How it goes on is told by 'steer' events and, at
-   * the end, by the result's `steered`. One whose status is `next` is not for this run: send it as
-   * the next message.
+   * the next thing to do, and whose part of the work a change touches, unless `as` says which it is.
+   * A change goes to those managers, who adjust their workers, and the administrator counts it as
+   * part of the request from then on. How it goes on is told by 'steer' events and, at the end, by
+   * the result's `steered`. One whose status is `next` is not for this run: send it as the next message.
    */
-  steer(text: string, options: { sure?: boolean } = {}): SteerUpdate {
+  steer(text: string, options: SteerOptions = {}): SteerUpdate {
     const said = text.trim();
-    if (!this.steering || !said) return { id: randomUUID(), text: said, status: 'next' };
+    if (!this.steering || !said) {
+      const update: SteerUpdate = { id: options.id ?? randomUUID(), text: said, status: 'next' };
+      this.emit('steer', update);
+      return update;
+    }
     this.encryptedAuditLogger?.logEvent('user_steer', '*', { text: said });
-    return this.steering.take(said, options.sure);
+    return this.steering.take(said, options);
   }
 
-  /** Take a change back before anyone has started on it. False when it is too late for that. */
+  /** Take a message back before anyone has started on it. False when it is too late for that. */
   unsteer(id: string): boolean {
     return this.steering?.withdraw(id) ?? false;
   }
 
   /** Reads a message sent mid-run: the small, quick model, or the strongest where that said nothing usable. */
   private async sortMessage(prompt: string, strong: boolean, signal?: AbortSignal): Promise<string> {
+    await this.init(); // it may come while the run is still starting
     const quick = this.router.quickTier();
     // What the ChatGPT plan can't answer isn't passed to a model the user pays for by the call.
     if (strong && this.router.getTierModel(quick)?.provider === 'chatgpt' && this.router.getTierModel('T1')?.provider !== 'chatgpt') return '';
@@ -2415,12 +2419,19 @@ ${prompt}`
    * ended, and changes nothing about it.
    */
   async run(options: CascadeRunOptions): Promise<CascadeRunResult> {
+    // From here until the answer is written, the user can say something to the run (steer).
+    const steering = new Steering(options.routingPrompt ?? options.prompt, (prompt, strong) => this.sortMessage(prompt, strong, options.signal), (update) => this.emit('steer', update));
+    this.steering = steering;
+    this.router.setSteering(steering);
     try {
-      return await this.runWithHooks(options);
+      const result = await this.runWithHooks(options);
+      steering.close();
+      const steered = steering.updates();
+      return steered.length ? { ...result, steered } : result;
     } finally {
-      this.steering?.close();
-      this.steering = undefined;
-      this.router.setSteering(undefined);
+      steering.close();
+      if (this.steering === steering) this.steering = undefined;
+      if (this.router.getSteering() === steering) this.router.setSteering(undefined);
     }
   }
 
@@ -2522,11 +2533,6 @@ ${prompt}`
         return this.runFastAnswer(options, startMs, taskId, { auto: true });
       }
     }
-
-    // From here on the user can say something to the run (steer).
-    const steering = new Steering(routingPrompt, (prompt, strong) => this.sortMessage(prompt, strong, options.signal), (update) => this.emit('steer', update));
-    this.steering = steering;
-    this.router.setSteering(steering);
 
     // Extended context: compact an over-budget history/input to fit the model
     // window before any tier sees it (no-op unless enabled + something overflows).
@@ -2668,7 +2674,8 @@ ${prompt}`
     // message (the classifier saw history, execution didn't) — so a short reply
     // like "1" ran as a standalone task. No-op when there's no history.
     let rootPrompt = buildContextualPrompt(options.prompt, options.conversationHistory);
-    steering.request = buildContextualPrompt(routingPrompt, options.conversationHistory);
+    const steering = this.steering;
+    if (steering) steering.request = buildContextualPrompt(routingPrompt, options.conversationHistory);
 
     // Notes on the craft of what the person asked for (a story, an illustrated PDF): read
     // from their own message, never from what a host put around it, and seen by every tier.
@@ -2806,7 +2813,7 @@ ${prompt}`
         // This worker is the answer: it sees the images as the model on its own would.
         ...(runImages?.length ? { images: runImages } : {}),
       };
-      steering.attach(t3);
+      steering?.attach(t3);
       const t3Result = await t3.execute(assignment, taskId, options.signal);
       finalOutput = typeof t3Result.output === 'string' ? t3Result.output : JSON.stringify(t3Result.output);
       this.emit('tier:status', { tierId: 't3-root', status: 'COMPLETED', role: 'T3' });
@@ -2861,7 +2868,7 @@ ${prompt}`
         // the manager's own prompt leaves it out, since its description is it.
         originalRequest: rootPrompt,
       };
-      steering.attach({ workParts: () => t2.workParts(), takeChange: (change) => t2.takeChange(change) });
+      steering?.attach({ workParts: () => t2.workParts(), takeChange: (change) => t2.takeChange(change) });
       const t2Result = await t2.execute(assignment, taskId, options.signal);
       this.emit('tier:status', { tierId: 't2-root', status: 'COMPLETED', role: 'T2' });
       t2Results = [t2Result];
@@ -2941,7 +2948,7 @@ ${prompt}`
       
       // `taskId` — the same id `run:started` announced. See T1's `execute`:
       // the hierarchy runs under the host's identity, not one of its own.
-      steering.attach(t1);
+      steering?.attach(t1);
       const result = await t1.execute(rootPrompt, taskId, runImages, undefined, options.signal);
       finalOutput = result.output;
       t2Results = result.t2Results;
@@ -3107,11 +3114,8 @@ ${prompt}`
       void this.rememberSession(options, finalOutput).catch(() => { /* best-effort */ });
     }
 
-    steering.close();
-    const steered = steering.updates();
     return {
       output: finalOutput,
-      ...(steered.length ? { steered } : {}),
       sessionId: options.sessionId ?? '',
       taskId,
       usage: {
@@ -3145,6 +3149,7 @@ ${prompt}`
     taskId: string,
     { auto = false }: { auto?: boolean } = {},
   ): Promise<CascadeRunResult> {
+    this.steering?.close(); // one call, with nobody to pass a change to: what is said now is for the next run
     const tier: TierRole = 'T2'; // mid quality/cost
     const selector = this.router.getSelector();
     const model = options.fastAnswerModel

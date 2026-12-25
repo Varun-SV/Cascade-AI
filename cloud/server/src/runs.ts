@@ -12,7 +12,7 @@ import {
   createCascade, useProjectStateDir, Retriever, chunkText, embedderFromProviders,
   LLMReranker, chatCompleterFromProviders, planRetrieval, cagCharBudget,
   distillSessionFacts, buildSessionTranscript, sessionWorthRemembering,
-  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia,
+  azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia, withAdded,
 } from '#cascade-ai';
 import type { Cascade, CascadeConfig, ConversationMessage, ImageAttachment, ApprovalRequest, ProviderConfig, BrowserAllowance, BrowserInput } from '#cascade-ai';
 import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from './remote-browser.js';
@@ -24,7 +24,8 @@ import { WorkspaceRunError, openWorkspaceForRun, type RunWorkspace, type Workspa
 import { decryptAtRest } from './secrets.js';
 import { checkEndpointUrl } from './user-endpoint.js';
 import type { BrowserPrefs } from './db.js';
-import type { ClarificationAnswer } from '#cascade-ai';
+import type { ClarificationAnswer, SteerUpdate } from '#cascade-ai';
+import { asAsked, listenToUser } from './steer.js';
 type RouterStats = ReturnType<ReturnType<Cascade['getRouter']>['getStats']>;
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -967,6 +968,8 @@ export interface ChatRunResult {
   savedPct: number;
   /** True when the user stopped the run — output is whatever completed first. */
   cancelled: boolean;
+  /** What the user said to the run while it was going on, and what came of it. */
+  steered?: SteerUpdate[];
 }
 
 // Picks the tier that did the most work as the "answering" tier: the one with
@@ -2020,6 +2023,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const { env, store, userId, socket, signal } = deps;
   const interactive = deps.interactive !== false;
   const accountContext = deps.accountContext !== false;
+  const user = listenToUser(socket, payload.runId);
+  holds.push(() => user.stop());
 
   // Reached only AFTER runChatTurn's admission guards, so nothing below is
   // persisted for a request the entitlements refused.
@@ -2109,7 +2114,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
 
   // History = the path from the root down to the branch point (excludes the
   // current user turn, which rides in as the prompt).
-  const conversationHistory: ConversationMessage[] = (branchParentId ? store.getPathToMessage(branchParentId) : [])
+  const conversationHistory: ConversationMessage[] = asAsked(branchParentId ? store.getPathToMessage(branchParentId) : [])
     .slice(-MAX_HISTORY_MESSAGES)
     .map((m) => ({ role: m.role as ConversationMessage['role'], content: m.content }));
 
@@ -2708,7 +2713,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   cascade.on('log', onLog);
 
   try {
-    const result = await cascade.run({
+    const running = cascade.run({
       approvalCallback,
       prompt: runPrompt,
       // Routing must see the user's actual message, not the augmented prompt —
@@ -2731,6 +2736,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       // run can be halted from the UI instead of burning the whole budget.
       signal,
     });
+    user.start(cascade, conversation.id);
+    const result = await running;
 
     // Build the run-explorer report the same way the desktop's captureWhy does:
     // the decision trail + delegation savings + per-tier economics, all from
@@ -2774,6 +2781,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       costUsd: result.usage.estimatedCostUsd,
       // A stopped run's partial reply keeps saying so after a reload.
       cancelled,
+      ...(result.steered ? { steered: result.steered } : {}),
     });
     store.incrementUsage(userId, todayKey());
 
@@ -2785,7 +2793,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     const remembered = payload.rememberSession && accountContext && !cancelled && sessionWorthRemembering(conversationHistory, payload.prompt, result.output)
       ? (async () => {
         try {
-          const transcript = buildSessionTranscript(conversationHistory, payload.prompt, result.output);
+          const transcript = buildSessionTranscript(conversationHistory, withAdded(payload.prompt, result.steered), result.output);
           const facts = await distillSessionFacts(transcript, async (p) => {
             const r = await cascade.getRouter().generate('T3', { messages: [{ role: 'user', content: p }], maxTokens: 300, temperature: 0 });
             return r.content;
@@ -2824,6 +2832,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       savedUsd: savings.savedUsd,
       savedPct: savings.savedPct,
       cancelled,
+      ...(result.steered ? { steered: result.steered } : {}),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

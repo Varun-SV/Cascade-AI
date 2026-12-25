@@ -1,0 +1,64 @@
+// What the user says to a run that is going on: over the socket to the engine (Cascade.steer), and
+// how each message stands back to the page.
+//
+//   chat:steer    { runId, id, text, as? }   the page names each message; its name again sets a new course for it
+//   chat:unsteer  { runId, id }              taken back, while nobody has started on it
+//   chat:steered  { runId, conversationId, id, text, status, to?, late? }
+//   chat:unsteered { runId, conversationId, id }
+
+import { withAdded, type Cascade, type SteerUpdate } from '#cascade-ai';
+import type { CloudMessage } from './db.js';
+import type { RunSocket } from './runs.js';
+
+/** Characters in one message, and messages in one run: each costs a call on the user's key. */
+const MAX_TEXT = 100_000;
+const MAX_MESSAGES = 100;
+
+/** Listens from the moment a run is asked for. What is said before the engine is at work waits until it is. */
+export function listenToUser(socket: RunSocket, runId: string | undefined): {
+  /** The engine is running, for this chat: it hears what was said so far, and what is said from now on. */
+  start(cascade: Pick<Cascade, 'on' | 'steer' | 'unsteer'>, conversationId: string): void;
+  stop(): void;
+} {
+  let act: ((what: () => void) => void) | undefined;
+  let engine: { cascade: Pick<Cascade, 'steer' | 'unsteer'>; conversationId: string } | undefined;
+  const early: Array<() => void> = [];
+  let heard = 0;
+  const later = (what: () => void) => { if (act) act(what); else early.push(what); };
+  const idOf = (d: unknown): string | undefined => {
+    const { runId: forRun, id } = (d ?? {}) as { runId?: unknown; id?: unknown };
+    return runId && forRun === runId && typeof id === 'string' && id && id.length <= 100 ? id : undefined;
+  };
+
+  const onSteer = (d: unknown) => {
+    const id = idOf(d);
+    const { text, as } = (d ?? {}) as { text?: unknown; as?: unknown };
+    if (!id || typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT || ++heard > MAX_MESSAGES) return;
+    later(() => { engine!.cascade.steer(text, { id, ...(as === 'change' || as === 'next' ? { as } : {}) }); });
+  };
+  const onUnsteer = (d: unknown) => {
+    const id = idOf(d);
+    if (!id) return;
+    later(() => { if (engine!.cascade.unsteer(id)) socket.emit('chat:unsteered', { conversationId: engine!.conversationId, runId, id }); });
+  };
+  socket.on('chat:steer', onSteer);
+  socket.on('chat:unsteer', onUnsteer);
+
+  return {
+    start(cascade, conversationId) {
+      engine = { cascade, conversationId };
+      cascade.on('steer', (update: SteerUpdate) => socket.emit('chat:steered', { conversationId, runId, ...update }));
+      act = (what) => what();
+      for (const what of early.splice(0)) what();
+    },
+    stop() {
+      socket.off('chat:steer', onSteer);
+      socket.off('chat:unsteer', onUnsteer);
+    },
+  };
+}
+
+/** A chat's messages with what the user added while an answer was being worked on, as part of what they had asked. */
+export function asAsked<T extends Pick<CloudMessage, 'role' | 'content' | 'steered'>>(messages: readonly T[]): T[] {
+  return messages.map((m, i) => (m.role === 'user' && messages[i + 1]?.steered ? { ...m, content: withAdded(m.content, messages[i + 1]!.steered) } : m));
+}

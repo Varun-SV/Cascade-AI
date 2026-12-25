@@ -353,6 +353,8 @@ export interface LiveRun {
    * must outlast whatever the log's bound evicts.
    */
   workspaceAttached?: unknown;
+  /** How each message the user sent to this run stands (steer.ts), by its name, as last said. */
+  steered?: Map<string, unknown>;
   terminal?: { conversationId?: string; error?: string };
 }
 
@@ -395,6 +397,12 @@ export function rememberForReplay(run: LiveRun, event: string, payload: unknown)
   }
   if (event === 'browser:device') {
     run.browserDevice = payload;
+    return;
+  }
+  if (event === 'chat:steered' || event === 'chat:unsteered') {
+    const id = String(p['id']);
+    if (event === 'chat:steered') (run.steered ??= new Map()).set(id, payload);
+    else run.steered?.delete(id);
     return;
   }
   if (event.startsWith('workspace:')) {
@@ -664,6 +672,7 @@ function replayRunState(run: LiveRun, socket: Pick<Socket, 'emit'>): void {
   if (run.contextApproval) socket.emit('context:approval-required', run.contextApproval);
   // In the order they happened: a result after its call, a wait before what answered it.
   if (run.workspaceAttached) socket.emit('workspace:attached', run.workspaceAttached);
+  for (const said of run.steered?.values() ?? []) socket.emit('chat:steered', said);
   for (const { event, payload } of run.workspaceLog ?? []) socket.emit(event, payload);
 }
 

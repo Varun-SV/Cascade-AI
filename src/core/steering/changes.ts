@@ -1,7 +1,7 @@
 // How a change the user asked for mid-run is said in each tier's prompts (see steering.ts).
 
 import type { ChangeNote } from '../../types.js';
-import type { UserChange } from './steering.js';
+import type { SteerUpdate, UserChange } from './steering.js';
 
 const list = (changes: readonly UserChange[]): string => changes.map((c) => `- "${c.text.trim()}"`).join('\n');
 
@@ -15,6 +15,12 @@ ${list(changes)}`;
 /** The request as it stands now. */
 export function withChanges(request: string, changes: readonly UserChange[] = []): string {
   return changes.length ? `${request}\n\n${changesBlock(changes)}` : request;
+}
+
+/** A message with what its sender added while it was being worked on: as later turns, and other readers, are shown it. */
+export function withAdded(message: string, steered: readonly SteerUpdate[] = []): string {
+  const added = steered.filter((s) => s.status !== 'next' && s.status !== 'sorting');
+  return added.length ? `${message}\n\n(Added while this was being worked on)\n${added.map((s) => `- ${s.text}`).join('\n')}` : message;
 }
 
 /** What a worker is told, in the user's words and, where its manager added them, in what they mean for it. */

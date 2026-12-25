@@ -46,7 +46,7 @@ function gate<T = void>() {
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
-async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean } = {}) {
+async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-steer-'));
   dirs.push(dir);
   const cascade = new Cascade({
@@ -79,7 +79,7 @@ async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prom
   cascade.on('steer', (u: SteerUpdate) => updates.push(u));
   const actions: string[] = [];
   cascade.on('tier:status', (e: { role?: string; currentAction?: string }) => { if (e.role === 'T1' && e.currentAction) actions.push(e.currentAction); });
-  const run: Promise<CascadeRunResult> = cascade.run({ prompt: more.prompt ?? 'Build me a small web service in Go, with documentation', approvalCallback: async () => ({ approved: true, always: true }), ...(more.signal ? { signal: more.signal } : {}) });
+  const run: Promise<CascadeRunResult> = more.hold ? new Promise(() => {}) : cascade.run({ prompt: more.prompt ?? 'Build me a small web service in Go, with documentation', approvalCallback: async () => ({ approved: true, always: true }), ...(more.signal ? { signal: more.signal } : {}) });
   run.catch(() => undefined);
   return {
     cascade, dir, run, asked, updates, actions, router,
@@ -586,7 +586,7 @@ describe('a message that is not for the run going on', () => {
     const slow = gate<string>();
     const r = await start('T1', { sort: () => '{"kind":"next"}', work: (a) => (a.all.includes('Do it quietly') ? 'done' : slow.passed) });
     await r.when('work', about('Do docs-work'));
-    r.cascade.steer('Do it quietly', { sure: true });
+    r.cascade.steer('Do it quietly', { as: 'change' });
     await r.when('sort');
     await new Promise((s) => setTimeout(s, 20));
     slow.open('done');
@@ -628,6 +628,72 @@ describe('a message that is not for the run going on', () => {
     stop.abort();
     slow.open('done');
     expect((await r.run).steered![0]).toMatchObject({ text: RUST, status: 'next', late: true });
+  });
+});
+
+describe('a message whose course the user sets', () => {
+  it('waits for the next run without being read, when they say so', async () => {
+    const slow = gate<string>();
+    const r = await start('T1', { work: () => slow.passed });
+    await r.when('work');
+    expect(r.cascade.steer('Then a tweet', { as: 'next', id: 'mine' })).toEqual({ id: 'mine', text: 'Then a tweet', status: 'next' });
+    slow.open('done');
+    expect((await r.run).steered).toEqual([{ id: 'mine', text: 'Then a tweet', status: 'next' }]);
+    expect(r.of('sort')).toEqual([]);
+  });
+
+  it('is put off until the run is over, while nobody has started on it', async () => {
+    const slow = gate<string>();
+    const r = await start('T1', { work: () => slow.passed });
+    await r.when('work', about('Do docs-work'));
+    r.cascade.steer(RUST, { id: 'a' });
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    expect(r.cascade.steer(RUST, { id: 'a', as: 'next' }).status).toBe('next');
+    slow.open('written in Go');
+    const result = await r.run;
+    expect(r.asked.filter((a) => a.kind !== 'sort' && a.all.includes(RUST))).toEqual([]);
+    expect(result.steered).toEqual([{ id: 'a', text: RUST, status: 'next' }]);
+  });
+
+  it('is brought into the run after all, and cannot be put off once it is being worked in', async () => {
+    const slow = gate<string>();
+    const more = gate<string>();
+    const r = await start('T1', { sort: (a) => (a.nth === 1 ? '{"kind":"next"}' : '{"kind":"change","for":["api"]}'), work: (a) => (a.text.includes(RUST) ? more.passed : a.all.includes('Do api-work') ? slow.passed : 'done') });
+    await r.when('work', about('Do api-work'));
+    r.cascade.steer(RUST, { id: 'a' });
+    await r.when('sort');
+    await new Promise((s) => setTimeout(s, 20));
+    expect(r.updates.at(-1)!.status).toBe('next');
+    r.cascade.steer(RUST, { id: 'a', as: 'change' });
+    await r.when('sort', (a) => a.nth === 2);
+    await new Promise((s) => setTimeout(s, 20));
+    slow.open('written in Go');
+    await r.when('work', (a) => a.text.includes(RUST));
+    expect(r.cascade.steer(RUST, { id: 'a', as: 'next' }).status).toBe('working');
+    more.open('now in Rust');
+    expect((await r.run).steered).toEqual([{ id: 'a', text: RUST, status: 'done', to: ['Backend'] }]);
+  });
+});
+
+describe('a message sent as a run begins', () => {
+  it('is not lost while the engine is still starting', async () => {
+    const r = await start('T1', {}, { hold: true });
+    const run = r.cascade.run({ prompt: 'Build it in Go' });
+    r.cascade.steer(RUST);
+    expect((await run).steered![0]).toMatchObject({ text: RUST, status: 'done' });
+    expect(r.of('work', about(RUST)).length).toBeGreaterThan(0);
+  });
+
+  it('is the next one when the run turns out to be a single quick answer', async () => {
+    const r = await start('T1', { work: () => 'Paris.' }, { hold: true, config: { routing: {} } });
+    r.router['ensureProvider'] = () => {};
+    r.router['getSelector'] = () => ({ getCandidatesForTier: () => [model('middle')], selectForTier: () => model('middle') });
+    const run = r.cascade.run({ prompt: 'What is the capital of France?' });
+    r.cascade.steer('And of Spain?');
+    const result = await run;
+    expect(result.output).toBe('Paris.');
+    expect(result.steered).toEqual([expect.objectContaining({ text: 'And of Spain?', status: 'next' })]);
   });
 });
 

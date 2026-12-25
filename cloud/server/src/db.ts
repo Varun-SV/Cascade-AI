@@ -14,7 +14,7 @@ import { ShareStore } from './shares.js';
 import Database from 'better-sqlite3';
 import path from 'node:path';
 import fs from 'node:fs';
-import { SqliteVectorStore, mcpServerPrefix } from '#cascade-ai';
+import { SqliteVectorStore, mcpServerPrefix, type SteerUpdate } from '#cascade-ai';
 import { randomUUID } from 'node:crypto';
 import {
   deviceRunSpendId,
@@ -143,6 +143,8 @@ export interface CloudMessage {
   createdAt: number;
   /** A reply from a run the user stopped: what it had written by then. */
   cancelled?: true;
+  /** What the user said to the run while it was writing this reply, and what came of it. */
+  steered?: SteerUpdate[];
 }
 
 export interface CloudMemory {
@@ -367,6 +369,7 @@ interface DbMessageRow {
   created_at: number;
   /** 1 for a reply from a run the user stopped. */
   cancelled?: number | null;
+  steered_json?: string | null;
 }
 
 export class CloudStore {
@@ -845,6 +848,8 @@ export class CloudStore {
       ON messages(conversation_id, client_run_id) WHERE client_run_id IS NOT NULL`);
     // A reply from a run the user stopped keeps saying so after a reload.
     if (!this.hasColumn('messages', 'cancelled')) this.db.exec('ALTER TABLE messages ADD COLUMN cancelled INTEGER');
+    // What the user said to the run while it was writing the reply.
+    if (!this.hasColumn('messages', 'steered_json')) this.db.exec('ALTER TABLE messages ADD COLUMN steered_json TEXT');
     // The last running total an old CLI sent for this chat (see appendTurn),
     // kept apart from its messages so deleting a reply cannot lower it.
     if (!this.hasColumn('conversations', 'legacy_cli_total')) {
@@ -1122,6 +1127,7 @@ export class CloudStore {
     costUsd?: number | null;
     /** A reply from a run the user stopped. */
     cancelled?: boolean;
+    steered?: readonly SteerUpdate[];
   }): CloudMessage {
     const row: DbMessageRow = {
       id: randomUUID(),
@@ -1135,13 +1141,14 @@ export class CloudStore {
       cost_usd: input.costUsd ?? null,
       created_at: Date.now(),
       cancelled: input.cancelled ? 1 : null,
+      steered_json: input.steered?.length ? JSON.stringify(input.steered) : null,
     };
     this.db
       .prepare(
-        `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, conversation_id, parent_id, role, content, model, tier, why_json, cost_usd, created_at, cancelled, steered_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled);
+      .run(row.id, row.conversation_id, row.parent_id, row.role, row.content, row.model, row.tier, row.why_json, row.cost_usd, row.created_at, row.cancelled, row.steered_json);
     // The newly appended message becomes the tip of the active path.
     this.db.prepare('UPDATE conversations SET active_leaf_id = ? WHERE id = ?').run(row.id, input.conversationId);
     this.touchConversation(input.conversationId);
@@ -2499,6 +2506,7 @@ export class CloudStore {
   }
 
   private deserializeMessage(row: DbMessageRow): CloudMessage {
+    const steered = parseJsonList<SteerUpdate>(row.steered_json ?? null, (s) => typeof s?.id === 'string' && typeof s?.text === 'string' && typeof s?.status === 'string');
     return {
       id: row.id,
       conversationId: row.conversation_id,
@@ -2511,6 +2519,7 @@ export class CloudStore {
       costUsd: row.cost_usd,
       createdAt: row.created_at,
       ...(row.cancelled ? { cancelled: true as const } : {}),
+      ...(steered?.length ? { steered } : {}),
     };
   }
 

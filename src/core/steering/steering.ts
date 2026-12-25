@@ -34,6 +34,14 @@ export interface SteerUpdate extends UserChange {
   late?: boolean;
 }
 
+/** How a message sent mid-run is to be taken, where the user or their app says so. */
+export interface SteerOptions {
+  /** A name for it, for its updates to go by. The name of one sent before sets a new course for that one. */
+  id?: string;
+  /** `change`: it is for this run; only whose part it touches is worked out. `next`: it waits for the run to end. */
+  as?: 'change' | 'next';
+}
+
 /** A part of the work going on, as the model that sorts messages sees it. */
 export interface WorkPart {
   id: string;
@@ -85,26 +93,34 @@ export class Steering {
     this.planned();
   }
 
-  /** A message from the user. `sure`: they said it is for this run, so only whose part it touches is open. */
-  take(text: string, sure = false): SteerUpdate {
-    const entry: Entry = { id: randomUUID(), text, status: this.over ? 'next' : 'sorting', waitingOn: new Set() };
-    this.entries.push(entry);
+  /** A message from the user, or a new course for one they sent before. */
+  take(text: string, { id = randomUUID(), as }: SteerOptions = {}): SteerUpdate {
+    const known = this.entries.find((e) => e.id === id);
+    // Someone has started on it, it is on that course already, or the run is over: it stays as it is.
+    if (known && (this.over || !as || known.status === 'working' || known.status === 'done' || (as === 'next') === (known.status === 'next'))) {
+      this.say(shown(known));
+      return shown(known);
+    }
+    const entry: Entry = { id, text: known?.text ?? text, status: this.over || as === 'next' ? 'next' : 'sorting', waitingOn: new Set() };
+    // A new one in its place: whoever was reading the old one finds it gone.
+    if (known) this.entries = this.entries.map((e) => (e === known ? entry : e));
+    else this.entries.push(entry);
     this.say(shown(entry));
-    if (!this.over) this.sortLater(entry, sure);
+    if (entry.status === 'sorting') this.sortLater(entry, as === 'change');
     return shown(entry);
   }
 
-  /** Take a change back before anyone has started on it. */
+  /** Take a message back before anyone has started on it. */
   withdraw(id: string): boolean {
     const entry = this.entries.find((e) => e.id === id);
-    if (!entry || (entry.status !== 'sorting' && entry.status !== 'passed')) return false;
+    if (!entry || entry.status === 'working' || entry.status === 'done') return false;
     this.entries = this.entries.filter((e) => e !== entry);
     return true;
   }
 
-  /** Whether a change still stands: the user may have taken it back. */
+  /** Whether a change still stands: the user may have taken it back, or put it off. */
   stands(id: string): boolean {
-    return this.entries.some((e) => e.id === id);
+    return this.entries.some((e) => e.id === id && e.status !== 'next');
   }
 
   /** What the user has asked to have changed so far, in order: part of the request. */
