@@ -154,6 +154,57 @@ describe('the second look', () => {
     expect(r.of('compile')[0]!.text).toMatch(/Nobody can approve their own claim any more/);
   });
 
+  describe('has the last word only on what it tried or opened', () => {
+    const GUIDE = `# Guide\n${'How claims are approved. '.repeat(40)}`;
+    const two = (a: Ask) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Repair', [piece('fix-work')]), ...(a.nth === 1 ? [section('docs', 'Guide', [piece('docs-work')])] : [])]);
+    const read = (file: string) => ({ toolCalls: [{ id: `r-${file}`, name: 'file_read', input: { path: file } }] });
+    /** Both sections do their part; `docs` is what the second one answers. */
+    const both = (docs: (a: Ask) => Say, look: (a: Ask) => Say): Script => {
+      const api = steps(write('claims.py', code('def approve(): pass')), 'Built.');
+      const made = new Set<string>();
+      return { plan: two, work: (a) => {
+        if (a.all.includes(LOOK)) return look(a);
+        if (a.all.includes('Do docs-work')) return docs(a);
+        if (a.all.includes('Do fix-work')) return 'Repaired.';
+        return made.has('api') ? 'Built.' : (made.add('api'), api(a));
+      } };
+    };
+    const guide = () => { let at = 0; return (): Say => (at++ ? 'The guide is in guide.md.' : write('guide.md', GUIDE)); };
+    const tried = [write('claims.py', code('def approve(who): refuse_own(who)')), ranIt];
+
+    it('a text that it never opened is still reviewed, and that alone', async () => {
+      const r = await start('T1', both(guide(), steps(...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(1);
+      const { text } = r.of('review')[0]!;
+      expect(text).toContain('How claims are approved.');
+      expect(text).toMatch(/tried by running it[^]*claims\.py[^]*not shown here[^]*[Jj]udge only/);
+      expect(text).not.toContain('# a line of the work');
+    });
+
+    it('one that it opened is not', async () => {
+      const r = await start('T1', both(guide(), steps(read('guide.md'), ...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(0);
+    });
+
+    it('a section whose answer is all that it made is reviewed, too', async () => {
+      const r = await start('T1', both(() => 'Three other tools for this, compared: …', steps(...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('review')).toHaveLength(1);
+      expect(r.of('review')[0]!.text).toContain('Three other tools for this, compared');
+      expect(r.of('review')[0]!.text).not.toContain('**Backend**');
+    });
+
+    it('a section that failed is done again, whatever it found of the others', async () => {
+      const r = await start('T1', both(() => { throw new Error('the model is gone'); }, steps(...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('plan')).toHaveLength(2);
+      expect(r.of('plan')[1]!.text).toMatch(/Guide failed/);
+      expect(r.of('work', about('Do fix-work')).length).toBeGreaterThan(0);
+    });
+  });
+
   it('looks again at a change that is worked in while it looks, and is no part a change is passed to', async () => {
     const looking = gate<Say>();
     const one = script();
@@ -200,8 +251,11 @@ describe('the second look', () => {
   it('that did not come to its end leaves the last word to the review, and is taken again after its fix', async () => {
     let looked = 0;
     const good = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, REPORT);
+    const one = script(undefined, (a) => { if (a.text.includes(LOOK)) looked++; return looked > 1 ? good(a) : REPORT; });
+    let fixed = false;
     const r = await start('T1', {
-      ...script(undefined, (a) => { if (a.text.includes(LOOK)) looked++; return looked > 1 ? good(a) : REPORT; }),
+      ...one,
+      work: (a) => { if (a.all.includes('Do fix-work') && !fixed) { fixed = true; return write('limits.py', 'LIMIT = 500'); } return one.work!(a); },
       plan: (a) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Limits', [piece('fix-work')])]),
       review: () => 'REJECTED\nSummary: No limit per claim\n- There is no limit per claim || Backend || They asked for one.',
     }, { prompt: PROMPT, config: withTools(tools) });

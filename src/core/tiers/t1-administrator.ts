@@ -48,7 +48,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { LOOK_UNFINISHED, SECOND_LOOK_SECTION_ID, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, workTouched } from './second-look.js';
+import { LOOK_UNFINISHED, SECOND_LOOK_SECTION_ID, hasOpened, isText, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -511,10 +511,12 @@ export class T1Administrator extends BaseTier implements Steerable {
       allT2Results = this.latest(allT2Results);
       const heard = this.changesHeard;
       looks = this.stillHold(looks);
-      // Whoever has tried all of it has the last word. A reader after that found nothing which made
-      // the work better in twelve measured runs, and in nine had it done again: what the one put in
-      // the other took out as not asked for, in turns.
-      if (looks.length) {
+      // Whoever has tried the work has the last word on it. A reader after that found nothing which
+      // made it better in twelve measured runs, and in nine had it done again: what the one put in
+      // the other took out as not asked for, in turns. Only what was neither tried nor opened is
+      // still for a reader, and a section that failed is done again in any case.
+      const unseen = looks.length ? this.unseenBy(looks, allT2Results) : undefined;
+      if (unseen && !unseen.texts.length && !unseen.sections.length && !this.latest(lastPass).some((r) => r.status === 'FAILED')) {
         await this.router.getSteering?.()?.settled();
         if (this.changesHeard !== heard) continue;
         this.log('Tried by somebody who made none of it; no review by reading.');
@@ -524,6 +526,7 @@ export class T1Administrator extends BaseTier implements Steerable {
         lastPass: this.latest(lastPass),
         // All of it is looked at again when the user has asked for something since.
         ...(rejected?.heard === heard ? { earlier: rejected.verdict } : {}),
+        ...(unseen ? { only: unseen } : {}),
       });
       // Something was asked for while it was being reviewed: the work is not what the review saw.
       await this.router.getSteering?.()?.settled();
@@ -692,6 +695,23 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     return looks.every((r) => producedOutput(r) && r.t3Results.some((w) => lookedThrough(w, work)));
   }
 
+  /** What a second look has not seen: texts it never opened, and sections whose answer is all they made. */
+  private unseenBy(looks: readonly T2Result[], results: readonly T2Result[]): { texts: string[]; sections: T2Result[] } {
+    const workers = looks.flatMap((r) => r.t3Results);
+    const makesNone = new Set(this.parts.filter((p) => p.section.t3Subtasks.length && p.section.t3Subtasks.every((t) => t.producesFiles === false)).map((p) => p.section.sectionId));
+    return {
+      texts: this.filesOfRun().theirs.filter((f) => isText(f) && !hasOpened(workers, f)),
+      sections: results.filter((r) => producedOutput(r) && !makesNone.has(r.sectionId) && !r.t3Results.some((w) => w.wroteFiles)),
+    };
+  }
+
+  private filesOfRun(): { theirs: string[]; maybe: string[] } {
+    const { sure, maybe } = workTouched(this.router, this.toolRegistry);
+    // What the plan has them make is theirs, also when a script of theirs wrote it.
+    const planned = new Set(this.parts.flatMap((p) => p.section.t3Subtasks.flatMap((t) => t.files ?? [])).map((f) => f.replace(/\\/g, '/').replace(/^\.\//, '')));
+    return { theirs: [...sure, ...maybe.filter((f) => planned.has(f))], maybe: maybe.filter((f) => !planned.has(f)) };
+  }
+
   /** The request as it stands: every plan, review and answer from now on is made from this. */
   private now(request: string): string {
     return withChanges(request, this.router.getSteering?.()?.changes());
@@ -832,7 +852,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     plan: TaskPlan,
     t2Results: T2Result[],
     /** After a fix pass: what that made, and what the last review found, for which it was made. */
-    { lastPass = t2Results, earlier }: { lastPass?: T2Result[]; earlier?: ReviewVerdict } = {},
+    { lastPass = t2Results, earlier, only }: { lastPass?: T2Result[]; earlier?: ReviewVerdict; /** All else is settled (unseenBy). */ only?: { texts: string[]; sections: T2Result[] } } = {},
   ): Promise<ReviewVerdict> {
     // FAILED only, deliberately not BLOCKED. A blocked section was never
     // attempted, so it has no error of its own to report — and the section that
@@ -864,19 +884,18 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     // The work itself, and its manager's summary only where the work is too long to show whole. A
     // summary leaves things out, and the review took what it left out for missing: a team of six
     // whose summary named two was sent back as incomplete, and the fix pass made up another four.
+    const made = this.filesOfRun();
+    const settled = only ? settledLine(made.theirs.filter((f) => !only.texts.includes(f)), t2Results.filter((r) => !only.sections.includes(r)).map((r) => r.sectionTitle)) : '';
     const options = {
       ...(earlier ? { earlier: earlier.gaps } : {}),
-      ...(this.acceptance ? { more: acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) } : {}),
+      more: `${this.acceptance ? acceptanceReviewLine(this.acceptance, acceptanceStatus(t2Results, this.acceptance)) : ''}${settled}`,
     };
+    // Only here, after the sections that failed: those are done again whoever has seen the others.
+    if (only) t2Results = only.sections;
     const beside = finalReviewPrompt(originalPrompt, '', { ...options, cut: true }).length + t2Results.length * 300;
     const window = this.router.getModelForTier?.('T1')?.contextWindow ?? 0;
     const room = reviewRoom(window, beside);
-    const { sure, maybe } = workTouched(this.router, this.toolRegistry);
-    // What the plan has them make is theirs, also when a script of theirs wrote it.
-    const planned = new Set(this.parts.flatMap((p) => p.section.t3Subtasks.flatMap((t) => t.files ?? [])).map((f) => f.replace(/\\/g, '/').replace(/^\.\//, '')));
-    const files = await filesForReview(this.toolRegistry, {
-      theirs: [...sure, ...maybe.filter((f) => planned.has(f))], maybe: maybe.filter((f) => !planned.has(f)),
-    }, Math.floor(room / 2)).catch(() => '');
+    const files = await filesForReview(this.toolRegistry, only ? { theirs: only.texts, maybe: [] } : made, Math.floor(room / 2)).catch(() => '');
     const work = workOf(t2Results, room - files.length, originalPrompt);
 
     // A section can be PARTIAL for two very different reasons: the pipeline

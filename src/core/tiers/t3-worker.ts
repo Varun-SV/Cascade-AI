@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { afterItsChange, asCommand, canBeTried, isProgram } from './second-look.js';
+import { SECOND_LOOK_SECTION_ID, afterItsChange, asCommand, canBeTried, isProgram } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
@@ -638,6 +638,9 @@ export class T3Worker extends BaseTier implements Steerable {
   private commandRuns: Array<{ command: string; ok: boolean }> = [];
   /** What it has run since it last changed a program or data, or since a run failed (T3Result.tried). */
   private tried: string[] = [];
+  /** See T3Result.wroteFiles and T3Result.opened. */
+  private wroteFiles = false;
+  private readonly opened: string[] = [];
   /** Its answer, as it is now, passed its self-test (T3Result.checked). */
   private checked = false;
   /** 0 = top-level worker (may request reinforcements); 1 = a spawned reinforcement (may not). */
@@ -2151,6 +2154,8 @@ export class T3Worker extends BaseTier implements Steerable {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
       this.noteTried(tc, wentWell, changed.some(isProgram));
+      if (wentWell && ((this.isFileOperation(tc.name) && tc.name !== 'file_delete') || changed.length)) this.wroteFiles = true;
+      if (wentWell && this.assignment?.subtaskId.startsWith(SECOND_LOOK_SECTION_ID)) this.opened.push(String(tc.input['path'] ?? tc.input['command'] ?? tc.input['code'] ?? '').slice(0, 4_000));
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
@@ -3212,6 +3217,8 @@ Begin execution now.`;
       commandRuns: this.commandRuns.length ? [...this.commandRuns] : undefined,
       ...(this.tried.length ? { tried: [...this.tried] } : {}),
       ...(this.checked ? { checked: true } : {}),
+      ...(this.wroteFiles ? { wroteFiles: true } : {}),
+      ...(this.opened.length ? { opened: [...this.opened] } : {}),
     });
   }
 

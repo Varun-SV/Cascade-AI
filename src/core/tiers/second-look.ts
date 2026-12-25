@@ -174,6 +174,19 @@ export function afterItsChange(command: string): string {
 export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 'status' | 'tried' | 'checked'>, work: TheWork): boolean =>
   status === 'COMPLETED' && checked === true && (tried ?? []).some((command) => concernsTheWork(command, work));
 
+/** Texts can't be tried: whether they are right shows only to who has read them. */
+export const isText = (file: string): boolean => PROSE.test(file) && !NOT_THE_WORK.test(file);
+
+/** Whether a second look has had a file open, by the paths and commands of its tools (T3Result.opened). */
+export function hasOpened(looks: ReadonlyArray<Pick<T3ResultPayload, 'opened'>>, file: string): boolean {
+  const name = file.split('/').at(-1)!;
+  return looks.some((l) => l.opened?.some((what) => what.split(/[^\w.-]+/).includes(name)));
+}
+
+/** For a review of the rest: what a second look has settled. */
+export const settledLine = (files: readonly string[], sections: readonly string[]): string => `
+The rest of the work has been tried by running it, by somebody who made none of it: ${[...files.slice(0, MOST_FILES), ...sections.map((s) => `the section "${s}"`)].join(', ')}. It is settled and not shown here. Judge only what is shown here, and take nothing of the rest for missing.`;
+
 /** Said under the answer otherwise. */
 export const LOOK_UNFINISHED = '_A second look at the finished work was begun and could not be finished. Take the work as not checked a second time._';
 
