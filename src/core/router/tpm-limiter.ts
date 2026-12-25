@@ -84,26 +84,27 @@ export class TpmLimiter {
   /**
    * Block until `estimatedTokens` can be subtracted from the provider's
    * bucket. The estimate is the longest answer the call could give; what it
-   * came to is put right by `settle`.
+   * came to is put right by `settle`. Returns what was set aside, which that
+   * and `refund` go by: less than asked for a call larger than the limit, and
+   * nothing where there is none.
    */
-  async acquire(provider: ProviderType, estimatedTokens: number, signal?: AbortSignal): Promise<void> {
+  async acquire(provider: ProviderType, estimatedTokens: number, signal?: AbortSignal): Promise<number> {
     const bucket = this.buckets.get(provider);
-    if (!bucket || bucket.tokensPerMinute === Number.POSITIVE_INFINITY) return;
+    if (!bucket || bucket.tokensPerMinute === Number.POSITIVE_INFINITY) return 0;
     // A caller can be held here for most of a refill interval. When the reason
     // it was waiting has gone away — the run cancelled, or its budget spent by
     // a sibling — it should stop waiting rather than sit out the full window
     // for a call that will be thrown away the moment it is admitted.
     if (signal?.aborted) throw abortReason(signal);
 
-    // Clamp a single request to the bucket capacity so it can never be
-    // impossible to fulfil.
-    const want = Math.min(estimatedTokens, bucket.tokensPerMinute);
-
     for (;;) {
       this.refill(bucket);
+      // Clamp a single request to the bucket capacity so it can never be
+      // impossible to fulfil: as it is now, since a refusal may lower it.
+      const want = Math.min(estimatedTokens, bucket.tokensPerMinute);
       if (bucket.available >= want) {
         bucket.available -= want;
-        return;
+        return want;
       }
       const deficit = want - bucket.available;
       // Wait just long enough to accumulate the deficit.

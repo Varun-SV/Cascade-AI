@@ -85,6 +85,38 @@ describe('TpmLimiter', () => {
   });
 });
 
+describe('a call larger than the limit', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('sets aside all there is, and no more is given back for it than that', async () => {
+    const limiter = new TpmLimiter({ openai: 1_000 });
+    const setAside = await limiter.acquire('openai', 4_608);
+    expect(setAside).toBe(1_000);
+    limiter.settle('openai', setAside, 700);
+    expect(limiter.snapshot()['openai']!.available).toBe(300);
+  });
+
+  it('that went out before there was a limit sets nothing aside: what it used counts', async () => {
+    const limiter = new TpmLimiter();
+    const setAside = await limiter.acquire('openai', 4_608);
+    expect(setAside).toBe(0);
+    limiter.slowDown('openai', 60_000);
+    limiter.settle('openai', setAside, 700);
+    expect(limiter.snapshot()['openai']!.available).toBe(-700);
+  });
+
+  it('goes through once the limit is lowered while it waits', async () => {
+    const limiter = new TpmLimiter();
+    limiter.slowDown('openai', 600_000);
+    let setAside = 0;
+    void limiter.acquire('openai', 128_000).then((n) => { setAside = n; });
+    limiter.slowDown('openai'); // names no limit: the careful one
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(setAside).toBe(30_000);
+  });
+});
+
 describe('the limit a refusal names', () => {
   it('is read from the headers of OpenAI and Anthropic, and is none where there is none', () => {
     const refused = (headers: unknown) => Object.assign(new Error('429'), { status: 429, headers });
@@ -123,6 +155,6 @@ describe('cancellation', () => {
 
   it('is unaffected when no signal is supplied', async () => {
     const limiter = new TpmLimiter({ anthropic: 1_000 });
-    await expect(limiter.acquire('anthropic', 10)).resolves.toBeUndefined();
+    await expect(limiter.acquire('anthropic', 10)).resolves.toBe(10);
   });
 });

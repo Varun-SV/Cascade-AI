@@ -440,7 +440,7 @@ describe('preflight budget', () => {
       runBudgetExceeded: boolean;
       runBudgetExceededReason: string;
       reservedCostUsd: number;
-      tpmLimiter: { acquire: (p: string, n: number) => Promise<void>; refund: (p: string, n: number) => void } | undefined;
+      tpmLimiter: { acquire: (p: string, n: number) => Promise<number>; refund: (p: string, n: number) => void } | undefined;
     };
     r.tierModels.set('T3', PRICED);
     let submitted = 0;
@@ -450,9 +450,10 @@ describe('preflight budget', () => {
     // Stand in for a long wait: the sibling trips the ceiling while parked.
     let refunded = 0;
     r.tpmLimiter = {
-      acquire: async () => {
+      acquire: async (_p: string, n: number) => {
         r.runBudgetExceeded = true;
         r.runBudgetExceededReason = 'Per-task cost cap reached';
+        return n;
       },
       refund: (_p: string, n: number) => { refunded += n; },
     };

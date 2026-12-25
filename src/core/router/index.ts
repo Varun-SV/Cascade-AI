@@ -1450,6 +1450,7 @@ export class CascadeRouter extends EventEmitter {
     // more than the call can ever actually consume.
     const requestedTokens = options.maxTokens ?? model.maxOutputTokens ?? 1024;
     const estimatedTokens = Math.min(requestedTokens, model.maxOutputTokens ?? requestedTokens) + 512;
+    let setAside = 0;
     if (this.tpmLimiter) {
       // Cancellable, on every signal that can make this call pointless — not
       // just the budget one. The bucket can hold a call for most of a refill
@@ -1460,7 +1461,7 @@ export class CascadeRouter extends EventEmitter {
       // nothing but the budget aborts that one.
       const wait = anySignal([options.signal, runAbort.signal]);
       try {
-        await this.tpmLimiter.acquire(model.provider, estimatedTokens, wait.signal);
+        setAside = await this.tpmLimiter.acquire(model.provider, estimatedTokens, wait.signal);
       } catch (err) {
         // The reservation is taken above and the try/finally that frees it does
         // not start until below, so bailing out here would strand it for the
@@ -1523,7 +1524,7 @@ export class CascadeRouter extends EventEmitter {
         // and the bucket outlives beginRun() — keeping tokens that were never
         // spent would throttle the NEXT run for up to a refill interval over a
         // request that was never submitted.
-        this.tpmLimiter?.refund(model.provider, estimatedTokens);
+        this.tpmLimiter?.refund(model.provider, setAside);
         throw new CascadeRouter.BudgetExceededError(
           this.runBudgetExceededReason ?? 'Per-task budget exceeded.',
         );
@@ -1540,7 +1541,7 @@ export class CascadeRouter extends EventEmitter {
         // Hand the rate-limit capacity back; this request is not being sent.
         // The local slot and the budget reservation are released by the
         // `finally` below.
-        this.tpmLimiter?.refund(model.provider, estimatedTokens);
+        this.tpmLimiter?.refund(model.provider, setAside);
         throw new Error(
           this.outReason(model)
           ?? `Provider ${model.provider} is unavailable for the rest of this run.`,
@@ -1555,7 +1556,7 @@ export class CascadeRouter extends EventEmitter {
       if (this.scopesFor(model).some((sc) => !this.failover.isProviderAvailable(sc))) {
         const alt = this.selector.selectForTier(tier);
         if (alt && alt.id !== model.id) {
-          this.tpmLimiter?.refund(model.provider, estimatedTokens);
+          this.tpmLimiter?.refund(model.provider, setAside);
           this.ensureProvider(alt, this.config.providers);
           this.emit('failover', {
             tier,
@@ -1744,7 +1745,7 @@ export class CascadeRouter extends EventEmitter {
         throw new Error(`Provider ${model.provider}:${model.id} returned an invalid generation result.`);
       }
 
-      this.tpmLimiter?.settle(model.provider, estimatedTokens, result.usage.inputTokens + result.usage.outputTokens);
+      this.tpmLimiter?.settle(model.provider, setAside, result.usage.inputTokens + result.usage.outputTokens);
       // Add to tracking
       this.recordStats(tier, model, result.usage, options.featureTag, runGeneration, finalCall);
       // On success, signal the failover manager so that a provider which
