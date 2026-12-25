@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { TpmLimiter, DEFAULT_PROVIDER_TPM } from './tpm-limiter.js';
+import { TpmLimiter, limitIn, waitBefore } from './tpm-limiter.js';
 
 describe('TpmLimiter', () => {
   beforeEach(() => {
@@ -52,9 +52,52 @@ describe('TpmLimiter', () => {
     expect(snap['openai']!.available).toBeLessThanOrEqual(500);
   });
 
-  it('exposes sensible provider defaults', () => {
-    expect(DEFAULT_PROVIDER_TPM['anthropic']).toBeGreaterThan(0);
-    expect(DEFAULT_PROVIDER_TPM['ollama']).toBe(Number.POSITIVE_INFINITY);
+  it('holds nobody back until a provider says it is too much', async () => {
+    const limiter = new TpmLimiter();
+    const start = Date.now();
+    for (let i = 0; i < 50; i++) await limiter.acquire('openai', 128_000);
+    expect(Date.now()).toBe(start);
+    limiter.slowDown('openai');
+    let through = 0;
+    for (let i = 0; i < 3; i++) void limiter.acquire('openai', 5_000).then(() => { through++; });
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(through).toBe(0); // it was just refused: from empty
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(through).toBe(3);
+    await limiter.acquire('anthropic', 1_000_000); // of that provider's calls only
+  });
+
+  it('paces to the limit the provider names, and never past the one the user set', async () => {
+    const limiter = new TpmLimiter({ anthropic: 1_000 });
+    limiter.slowDown('openai', 200_000);
+    limiter.slowDown('anthropic', 200_000);
+    expect(limiter.snapshot()).toMatchObject({ openai: { tokensPerMinute: 200_000, available: 0 }, anthropic: { tokensPerMinute: 1_000, available: 0 } });
+  });
+
+  it('counts what a call used, not the longest answer it could have given', async () => {
+    const limiter = new TpmLimiter({ openai: 10_000 });
+    await limiter.acquire('openai', 4_608);
+    limiter.settle('openai', 4_608, 700);
+    expect(limiter.snapshot()['openai']!.available).toBe(9_300);
+    await limiter.acquire('openai', 4_608);
+    limiter.settle('openai', 4_608, 12_000); // a long prompt: what follows waits for it
+    expect(limiter.snapshot()['openai']!.available).toBe(-2_700);
+  });
+});
+
+describe('the limit a refusal names', () => {
+  it('is read from the headers of OpenAI and Anthropic, and is none where there is none', () => {
+    const refused = (headers: unknown) => Object.assign(new Error('429'), { status: 429, headers });
+    expect(limitIn(refused(new Headers({ 'x-ratelimit-limit-tokens': '200000' })))).toBe(200_000);
+    expect(limitIn(refused({ 'Anthropic-Ratelimit-Tokens-Limit': '80000' }))).toBe(80_000);
+    expect(limitIn(refused({ 'anthropic-ratelimit-input-tokens-limit': '50000' }))).toBe(50_000);
+    for (const e of [refused(new Headers()), refused({ 'x-ratelimit-limit-tokens': '0' }), refused(undefined), new Error('429'), null, 'x']) expect(limitIn(e)).toBeUndefined();
+  });
+
+  it('says how long to wait, or a little longer each time where it does not, and never more than a minute', () => {
+    const refused = (after?: string) => Object.assign(new Error('429'), { headers: new Headers(after ? { 'retry-after': after } : {}) });
+    expect([1, 2, 3].map((n) => waitBefore(n, refused()))).toEqual([2_000, 8_000, 32_000]);
+    expect([waitBefore(1, refused('7')), waitBefore(1, refused('900')), waitBefore(2, refused('Wed, 21 Oct 2026 07:28:00 GMT'))]).toEqual([7_000, 60_000, 8_000]);
   });
 });
 

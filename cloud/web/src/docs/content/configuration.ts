@@ -76,7 +76,7 @@ export const CONFIGURATION: DocPage[] = [
         ['`t3Execution`', '`"auto"`', '`auto` runs workers one at a time on a local model and in parallel on a cloud model. `parallel` or `sequential` forces it.'],
         ['`localConcurrency`', '`1`', 'Most concurrent calls to a local model.'],
         ['`benchmarks`', '`live: true`', 'Fetch current benchmark scores and prices. `refreshHours` (24), `pricingLive`, `sourceUrl`.'],
-        ['`rateLimits.providerTpm`', 'unset', 'Per-provider tokens-per-minute overrides, such as `{ "openai": 200000 }`.'],
+        ['`rateLimits.providerTpm`', 'unset', 'Tokens a minute to keep to, per provider, such as `{ "openai": 200000 }`. Unset, Cascade goes as fast as the provider lets it, and slows down once one says it is too fast.'],
       ),
       h2('Autonomy and review'),
       table(

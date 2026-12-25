@@ -35,7 +35,7 @@ import { hasDefaultEndpoint, sameCredentialEndpoint } from '../../config/endpoin
 import { FailoverManager, failureScopeOf } from './failover.js';
 import { normalizeEndpoint } from '../../utils/net.js';
 import { classifyProviderError, describeProviderError, enrichProviderError } from './provider-errors.js';
-import { TpmLimiter } from './tpm-limiter.js';
+import { MAX_RATE_RETRIES, TpmLimiter, limitIn, sleepUnlessAborted, waitBefore } from './tpm-limiter.js';
 import { LocalRequestQueue } from './local-queue.js';
 import type { TaskAnalyzer } from './task-analyzer.js';
 import type { FeedbackSource } from './feedback-prior.js';
@@ -1742,6 +1742,7 @@ export class CascadeRouter extends EventEmitter {
         throw new Error(`Provider ${model.provider}:${model.id} returned an invalid generation result.`);
       }
 
+      this.tpmLimiter?.settle(model.provider, estimatedTokens, result.usage.inputTokens + result.usage.outputTokens);
       // Add to tracking
       this.recordStats(tier, model, result.usage, options.featureTag, runGeneration, finalCall);
       // On success, signal the failover manager so that a provider which
@@ -1833,6 +1834,7 @@ export class CascadeRouter extends EventEmitter {
        */
       const currentRun = runGeneration === this.runGeneration;
       if (currentRun && (doesNotEase || classified.kind === 'rate_limit' || this.isRateLimitError(errMsg))) {
+        if (!doesNotEase) this.tpmLimiter?.slowDown(model.provider, limitIn(err));
         const reasonLabel = classified.kind === 'quota_exhausted' ? 'quota exhausted'
           : classified.kind === 'auth' ? 'authentication failed'
           : 'rate limit';
@@ -1918,6 +1920,24 @@ export class CascadeRouter extends EventEmitter {
             ? { ...asOffered, model: undefined }
             : asOffered;
           return this.generate(tier, retryOpts, onChunk, requireVision);
+        }
+        // Nothing else can take it, and this eases with time: the same model again, after a wait.
+        // Failed at once, the work of everyone sharing the only key was lost to a busy minute.
+        const nth = ((options as GenerateOptions & { _rateRetry?: number })._rateRetry ?? 0) + 1;
+        if (!doesNotEase && nth <= MAX_RATE_RETRIES) {
+          releaseLocalSlot?.();
+          releaseLocalSlot = undefined;
+          releaseReservation?.();
+          releaseReservation = undefined;
+          const wait = anySignal([options.signal, runAbort.signal]);
+          try {
+            await sleepUnlessAborted(waitBefore(nth, err), wait.signal);
+            if (wait.signal?.aborted) throw this.asAbortFailure(wait.signal.reason, options.signal, runSignal);
+          } finally {
+            wait.release();
+          }
+          if (runGeneration !== this.runGeneration) throw err;
+          return this.generate(tier, { ...asOffered, _rateRetry: nth } as GenerateOptions, onChunk, requireVision);
         }
       }
       // Stale / invalid model id (e.g. a retired preview that 404s). Drop it so
