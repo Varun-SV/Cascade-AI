@@ -22,17 +22,38 @@
  */
 
 const STORAGE_KEY = 'cascade.clientId';
+/** The tab last left with a run going. The next one opened carries on as that tab, and is given its run. */
+const LEFT_KEY = 'cascade.leftRun';
+/** The longest the server keeps a run nobody watches (NOTIFIED_GRACE_MS in cloud/server/src/socket.ts). */
+const LEFT_FOR_MS = 15 * 60_000;
+
+/**
+ * This page may be closing with a run going. When it was only put in the background, the server finds
+ * it still connected and gives the new tab an identity of its own.
+ */
+export function leaveRunBehind(): void {
+  try { localStorage.setItem(LEFT_KEY, JSON.stringify({ id: clientId(), at: Date.now() })); } catch { /* the run waits for this tab alone */ }
+}
+
+function leftBehind(): string | undefined {
+  try {
+    const left = JSON.parse(localStorage.getItem(LEFT_KEY) ?? '{}') as { id?: unknown; at?: number };
+    return typeof left.id === 'string' && Date.now() - (left.at ?? 0) < LEFT_FOR_MS ? left.id : undefined;
+  } catch { return undefined; }
+}
 
 /** The id to connect with, minting and persisting one on first use. */
 export function clientId(): string | undefined {
+  const left = leftBehind();
+  let fresh: string;
   try {
     const existing = sessionStorage.getItem(STORAGE_KEY);
+    if (left && (!existing || existing === left)) localStorage.removeItem(LEFT_KEY); // taken up, by this tab or the next
     if (existing) return existing;
+    fresh = left ?? crypto.randomUUID();
   } catch {
     return undefined;
   }
-  let fresh: string;
-  try { fresh = crypto.randomUUID(); } catch { return undefined; }
   try { sessionStorage.setItem(STORAGE_KEY, fresh); } catch { return undefined; }
   return fresh;
 }

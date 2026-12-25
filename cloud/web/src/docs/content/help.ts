@@ -107,6 +107,7 @@ export const HELP: DocPage[] = [
       h2('A run stopped early, or the answer is short'),
       ul(
         'It may have reached its **cost or token cap**. At 80% it stops starting work and writes its answer from what is done. Raise the cap under **Settings**, then **Advanced** (web), or `/continue [tokens]` in the CLI.',
+        'Its page may have been **closed for too long**: a run goes on without one for a minute and a half, or 15 minutes with [notifications](/docs/notifications) on.',
         'A run that failed to produce output because several consecutive calls to one model failed stops launching work that would fail the same way. Check the key and the model for that tier.',
         'The model may have **no price** on record. It still runs, but its cost shows as unknown rather than $0.',
       ),

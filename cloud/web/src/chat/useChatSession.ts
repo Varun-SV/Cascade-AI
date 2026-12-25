@@ -245,9 +245,24 @@ function mergeActivity(prev: ActivityNode[], e: Record<string, unknown>): Activi
 }
 
 /**
+ * A call's thinking as this page has it, brought up to date by the server's copy. That one starts with
+ * "…" when it is only the end of a long call: it goes on from where the two overlap, or, when this page
+ * was away for longer than that, after what it has, with the "…" showing the gap.
+ */
+function withLatest(had: string, latest: string): string {
+  if (!latest.startsWith('…')) return latest;
+  const end = latest.slice(1);
+  for (let i = Math.max(0, had.length - end.length); i <= had.length - 20; i++) {
+    if (end.startsWith(had.slice(i))) return had.slice(0, i) + end;
+  }
+  return had + latest;
+}
+
+/**
  * Fold a `tier:thinking` event into the activity list. A streamed piece is
  * appended to its call; the call's `done` event carries all of it and replaces
- * what streamed, which a retry may have doubled.
+ * what streamed, which a retry may have doubled. `soFar` is what the server has
+ * of a call, for a page that was away.
  */
 export function mergeThinking(prev: ActivityNode[], e: Record<string, unknown>): ActivityNode[] {
   const tierId = typeof e['tierId'] === 'string' ? e['tierId'] : '';
@@ -259,7 +274,8 @@ export function mergeThinking(prev: ActivityNode[], e: Record<string, unknown>):
     ? prev[i]!
     : { tierId, role: String(e['role'] ?? '').toUpperCase(), status: 'ACTIVE', order: prev.length };
   const calls = { ...(cur.thinkingCalls ?? {}) };
-  calls[call] = e['done'] === true ? text.trim() : (calls[call] ?? '') + text;
+  const had = calls[call] ?? '';
+  calls[call] = e['done'] === true ? text.trim() : e['soFar'] === true ? withLatest(had, text) : had + text;
   const thinking = Object.keys(calls).map(Number).sort((a, b) => a - b)
     .map((k) => calls[k]!.trim()).filter(Boolean).join('\n\n');
   const node: ActivityNode = { ...cur, thinkingCalls: calls, thinking };
@@ -702,6 +718,14 @@ export function useChatSession(
    * which is the failure this shape removes rather than patches.
    */
   const knownRunsRef = useRef<Array<{ runId: string; conversationId?: string; mine?: boolean }>>([]);
+  /** New chat was pressed: a run that comes back meanwhile is another chat's, not this blank pane's. */
+  const blankByChoiceRef = useRef(false);
+  /**
+   * A chat's saved messages are read when it is opened, when a run of it ends and when the connection
+   * comes back, and may arrive in another order than they were asked for. Each read has a number, and
+   * one asked for before those on screen were is never shown.
+   */
+  const readsRef = useRef({ asked: 0, shown: 0 });
   /** The conversation this pane's events belong to — known, or adopted below. */
   const activeConversationId = (): string | undefined =>
     conversationIdRef.current ?? pendingConversationIdRef.current;
@@ -819,6 +843,7 @@ export function useChatSession(
       setStatusBy(moveSlot);
       setApprovalBy(moveSlot);
       setActivityBy(moveSlot);
+      setCompactionBy(moveSlot);
       // And the run's own record: it is this conversation's run now. Without it a run
       // started on a blank pane stayed "the blank pane's" after the user opened a New
       // chat, which then showed that run's progress and Stop as its own.
@@ -1269,6 +1294,7 @@ export function useChatSession(
    */
   const selectConversation = useCallback((id: string | undefined) => {
     pendingConversationIdRef.current = undefined;
+    blankByChoiceRef.current = id === undefined;
     // Whatever this pane was waiting to be told, it is not waiting for it here
     // any more. Leaving the window open let a run the user navigated away from
     // adopt the pane they navigated to.
@@ -1375,7 +1401,8 @@ export function useChatSession(
   );
   /** The first of them, kept for callers that only ever showed one. */
   const contextApproval = contextApprovals[0] ?? null;
-  const [compactionNotice, setCompactionNotice] = useState<string | null>(null);
+  /** What was compacted, per chat, like the status line. */
+  const [compactionBy, setCompactionBy] = useState<Record<string, string>>({});
   /**
    * A provider's account went out of service mid-run and the work moved
    * elsewhere. Hosted users need this MORE than CLI users, not less: nobody is
@@ -1594,6 +1621,17 @@ export function useChatSession(
       setStatus(statusLabel(e), key);
       setActivity((prev) => mergeActivity(prev, e), key);
     };
+    // This page was away (refreshed, or its connection dropped): all of a run so far, in one go.
+    const onProgress = (e: { conversationId?: string; runId?: string; agents?: unknown; thinking?: unknown; last?: Record<string, unknown>; text?: unknown }) => {
+      const key = slotFor(e?.conversationId);
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : []);
+      setActivity((prev) => list(e.thinking).reduce((all, t) => mergeThinking(all, { ...t, soFar: true }), list(e.agents).reduce(mergeActivity, prev)), key);
+      if (typeof e.text === 'string' && e.text) {
+        streamingRef.current.set(e.runId ?? '', e.text);
+        onToken({ text: '', conversationId: e.conversationId, runId: e.runId });
+      }
+      setStatus(e.last ? statusLabel(e.last) : null, key);
+    };
     const onThinking = (e: Record<string, unknown>) => {
       // Same keying as onStatus, for the same reasons.
       setActivity((prev) => mergeThinking(prev, e), slotFor(e['conversationId']));
@@ -1756,11 +1794,10 @@ export function useChatSession(
       setContextApprovals((q) => q.filter((a) => (e?.runId
         ? a.runId !== e.runId
         : (a.conversationId ?? '') !== (e?.conversationId ?? ''))));
-      if (e.kind === 'input') {
-        setCompactionNotice(`Compacted a large input into ${e.chunks ?? 0} chunks${e.truncated ? ' (truncated at the cap)' : ''}.`);
-      } else if (e.kind === 'history') {
-        setCompactionNotice(`Folded ${e.foldedTurns ?? 'earlier'} turns into a summary to fit the context window.`);
-      }
+      const notice = e.kind === 'input' ? `Compacted a large input into ${e.chunks ?? 0} chunks${e.truncated ? ' (truncated at the cap)' : ''}.`
+        : e.kind === 'history' ? `Folded ${e.foldedTurns ?? 'earlier'} turns into a summary to fit the context window.` : null;
+      const key = slotFor(e.conversationId) ?? activeConversationId() ?? '';
+      if (notice) setCompactionBy((m) => ({ ...m, [key]: notice }));
     };
     /** Record a refusal against the conversation and run it belongs to. */
     const recordBrowserRefusal = (e: { conversationId?: string; taskId?: string }, text: string) => {
@@ -2097,6 +2134,7 @@ export function useChatSession(
     socket.on('browser:step', onBrowserStep);
     socket.on('stream:token', onToken);
     socket.on('tier:status', onStatus);
+    socket.on('run:progress', onProgress);
     socket.on('run:conversation', onRunConversation);
     socket.on('tier:thinking', onThinking);
     socket.on('run:why', onWhy);
@@ -2122,6 +2160,7 @@ export function useChatSession(
       socket.off('browser:step', onBrowserStep);
       socket.off('stream:token', onToken);
       socket.off('tier:status', onStatus);
+      socket.off('run:progress', onProgress);
       socket.off('run:conversation', onRunConversation);
       socket.off('tier:thinking', onThinking);
       socket.off('run:why', onWhy);
@@ -2150,8 +2189,24 @@ export function useChatSession(
     };
   }, [socket]);
 
-  const loadMessages = useCallback((loaded: ChatMessage[]) => {
-    setMessages(loaded);
+  /** A chat's saved messages, and the answer still being written in it, which is not saved yet. */
+  const withAnswerSoFar = (saved: ChatMessage[], cid: string | undefined): ChatMessage[] => {
+    // Never on a blank pane: a run still going belongs to the chat it was left in.
+    const runs = cid && cid === conversationIdRef.current ? shownRuns() : [];
+    const soFar = runs.length === 1 ? streamingRef.current.get(runs[0]!) : undefined;
+    return soFar ? [...saved, { id: 'streaming', role: 'assistant', content: soFar, streaming: true }] : saved;
+  };
+
+  /** A chat's saved messages, to be opened: `asked` goes with them to `loadMessages`. */
+  const readTranscript = useCallback(async (cid: string) => {
+    const asked = ++readsRef.current.asked;
+    return { ...(await getMessages(cid)), asked };
+  }, []);
+
+  const loadMessages = useCallback((loaded: ChatMessage[], asked = ++readsRef.current.asked) => {
+    if (asked < readsRef.current.shown) return;
+    readsRef.current.shown = asked;
+    setMessages(withAnswerSoFar(loaded, conversationIdRef.current));
     setError(null);
     // The status line is kept per chat (statusBy), so opening a chat shows its own and
     // clears nobody's: a chat still running in the background keeps its line.
@@ -2163,14 +2218,17 @@ export function useChatSession(
   /** Transcripts on their way: what is to go next waits until the one it follows is on screen. */
   const [reloading, setReloading] = useState(0);
   const reloadActivePath = useCallback(async (cid: string) => {
+    const asked = ++readsRef.current.asked;
+    // Another chat was opened before these arrived, or this one was read again since.
+    const late = () => asked < readsRef.current.shown || conversationIdRef.current !== cid;
     setReloading((n) => n + 1);
     try {
       // More than once: for a page that was cut off, this is the only way the answer gets here.
       for (const wait of RELOAD_WAITS_MS) {
         if (wait) {
           await new Promise((r) => setTimeout(r, wait));
-          // Another chat is on screen by now, or this one has moved on and will be read again.
-          if (activeConversationId() !== cid || busyHereNow()) return;
+          // This one has moved on by now, and will be read again.
+          if (late() || busyHereNow()) return;
         }
         try {
           // Verdicts ride along with the transcript so a rated reply still shows
@@ -2180,18 +2238,23 @@ export function useChatSession(
             getMessages(cid),
             fetchFeedback(cid).catch(() => ({ feedback: {} as Record<string, 'good' | 'bad'> })),
           ]);
-          setMessages(rows.map((r) => {
+          if (late()) return;
+          readsRef.current.shown = asked;
+          setMessages(withAnswerSoFar(rows.map((r) => {
             const m = toChatMessage(r);
             const v = fb.feedback[m.id];
             return v ? { ...m, verdict: v } : m;
-          }));
+          }), cid));
           return;
-        } catch { /* keep the optimistic transcript, and try again */ }
+        } catch {
+          // Keep what is on screen, and try again. Words of a run that has ended are finished ones.
+          if (!late() && !shownRuns().length) setMessages((prev) => (prev.some((m) => m.streaming) ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : prev));
+        }
       }
     } finally {
       setReloading((n) => n - 1);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- both read refs, and are the same on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- these read refs, and are the same on every render
   }, []);
 
   /**
@@ -2356,10 +2419,11 @@ export function useChatSession(
     // second is still blocked on.
     setContextApprovals((q) => q.filter((a) => !settled.includes(a.conversationId ?? '')));
     // The streaming bubble is stitched from tokens that stopped arriving; the
-    // persisted answer replaces it. Also only once the last run is out — a
+    // persisted answer replaces it, and until that is read it stays on screen.
+    // Where none will be read it goes, also only once the last run is out — a
     // sibling still streaming into this pane must not have its bubble taken
     // away by another conversation's ending.
-    if (lastOneOut) setMessages((prev) => prev.filter((m) => !m.streaming));
+    const dropAnswerSoFar = () => { if (lastOneOut) setMessages((prev) => prev.filter((m) => !m.streaming)); };
     // Adopt the id as well as the transcript. On a first turn the client has
     // NO conversation id — the server creates it and the client learns it from
     // the ack, which is the one thing a reconnect is guaranteed to lose. Ending
@@ -2379,7 +2443,7 @@ export function useChatSession(
     // turn whose ack was lost is holding gates naming a conversation this pane
     // never learned, and nothing later can reach them. `settleConversation`
     // takes no-id as a case rather than a reason to do nothing.
-    if (ended.length === 0) { settleConversation(undefined); return; }
+    if (ended.length === 0) { dropAnswerSoFar(); settleConversation(undefined); return; }
     for (const id of settled) settleConversation(id);
     // Adoption and the reload are the PANE's business, and a different question
     // from which runs ended. Only this pane's own conversation, and only when
@@ -2399,7 +2463,7 @@ export function useChatSession(
     const show = mine
       ? (ended.includes(mine) ? mine : undefined)
       : waitingOnOwnFirstTurn ? undefined : (ended.length === 1 ? ended[0] : undefined);
-    if (!show) return;
+    if (!show) { dropAnswerSoFar(); return; }
     pendingConversationIdRef.current = undefined;
     awaitingFirstTurnRef.current = false;
     conversationIdRef.current = show;
@@ -2511,7 +2575,7 @@ export function useChatSession(
         // The typed turn is taken back off screen with it, which is the honest
         // outcome: it was never sent, and there is no room to send it.
         cancelPendingSend();
-        if (!conversationIdRef.current) {
+        if (!conversationIdRef.current && !blankByChoiceRef.current) {
           if (named.length > 1) {
             // Several runs came back at once, so this pane cannot know which of
             // them it is showing. Claim NOTHING: adopting the first id to
@@ -3021,6 +3085,7 @@ export function useChatSession(
       setBusy(true);
       setLastStart((s) => ({ key: conversationIdRef.current ?? '', seq: (s?.seq ?? 0) + 1 }));
       setError(null);
+      blankByChoiceRef.current = false; // it is this run's pane now
       setStatus('Sizing up the task…');
       // A fast answer cannot drive a browser, so the chip must stop saying it
       // will. Withholding `browserMode` from the payload — which is what the
@@ -3039,7 +3104,7 @@ export function useChatSession(
       // This chat's own question only. A background conversation's context gate
       // is not resolved by somebody typing in a different chat.
       setContextApprovals((q) => q.filter((a) => (a.conversationId ?? '') !== (conversationIdRef.current ?? '')));
-      setCompactionNotice(null);
+      setCompactionBy(({ [activeConversationId() ?? '']: _earlier, ...others }) => others);
       setKnowledgeNotice(null);
       // The banner says "out for THIS run". Verdicts are cleared at the router's
       // run boundary, so carrying it into the next run would keep telling the
@@ -3704,13 +3769,13 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, loadMessages, runningConversationIds,
+    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, runningConversationIds,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,
     escalation, escalations, escalationQueued: escalations.length, resolveEscalation, clearEscalation,
     skipAllEscalations,
-    contextApproval, contextApprovals, resolveContextApproval, compactionNotice, providerNotice, knowledgeNotice, browserRefusedNotice, browserDeviceNotice, activity,
+    contextApproval, contextApprovals, resolveContextApproval, compactionNotice: compactionBy[hereKey] ?? null, providerNotice, knowledgeNotice, browserRefusedNotice, browserDeviceNotice, activity,
     browserLiveView, browserActive, browserTaskId, browserFrame, browserStreaming,
     browserHuman, browserCapturing, browserConfirmed, browserNotice, stopBrowser,
     browserDevice, browserSteps, focusBrowser,
