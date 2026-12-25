@@ -6,7 +6,7 @@ import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import { Copy, Check, Download } from 'lucide-react';
 import 'katex/dist/katex.min.css';
-import { createMathNormalizer, usePacedText } from '@cascade/markdown';
+import { createMathNormalizer, rehypeFreshWords, usePacedText } from '@cascade/markdown';
 import Mermaid from './Mermaid.js';
 import { LocalFileContext, localFilePath } from './localFileLinks.js';
 
@@ -53,7 +53,7 @@ function useCopied(): [boolean, () => void] {
  * Raw HTML in the markdown is NOT rendered (no rehype-raw) — untrusted model
  * output must not inject markup.
  */
-export default function Markdown({ children }: { children: string }) {
+export default function Markdown({ children, streaming = false }: { children: string; /** It is being written: its newest words fade in. */ streaming?: boolean }) {
   // A streamed answer re-renders on every token, and each render parses all of
   // it: quadratic over a long answer. usePacedText renders the newest text as
   // often as its cost allows; the renders between reuse the memoised element.
@@ -67,6 +67,7 @@ export default function Markdown({ children }: { children: string }) {
       rehypePlugins={[
         rehypeKatex,
         [rehypeHighlight, { detect: true, ignoreMissing: true }],
+        ...(streaming ? [rehypeFreshWords] : []),
       ]}
       components={{
         pre: PreBlock,
@@ -77,7 +78,7 @@ export default function Markdown({ children }: { children: string }) {
     >
       {normalize(shown)}
     </ReactMarkdown>
-  ), [normalize, shown]);
+  ), [normalize, shown, streaming]);
 }
 
 // A fenced block. If it's ```mermaid, render a diagram (no code chrome);

@@ -9,7 +9,9 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import 'katex/dist/katex.min.css';
 import { MermaidBlock } from './MermaidBlock.js';
-import { CHAT_REHYPE_PLUGINS, CHAT_REMARK_PLUGINS, createAnswerPreparer, usePacedText } from '../lib/markdown.js';
+import { CHAT_REHYPE_PLUGINS, CHAT_REMARK_PLUGINS, STREAMING_REHYPE_PLUGINS, createAnswerPreparer, usePacedText } from '../lib/markdown.js';
+import { useFollowEnd } from '@cascade/follow';
+import { LatestButton } from './LatestButton.js';
 import { SessionRating } from './SessionRating.js';
 import { useAppDispatch, useAppSelector, finalizeLastMessage, loadTranscript, clearComposerDraft, type ChatAttachmentRef } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
@@ -146,8 +148,8 @@ function MessageBubble({ message, compact }: { message: { role: string; content:
   const shown = usePacedText(isUser ? '' : answer);
   const [prepare] = useState(createAnswerPreparer);
   const rendered = useMemo(() => (isUser ? null : (
-    <ReactMarkdown remarkPlugins={CHAT_REMARK_PLUGINS} rehypePlugins={CHAT_REHYPE_PLUGINS} components={markdownComponents}>{prepare(shown)}</ReactMarkdown>
-  )), [isUser, prepare, shown]);
+    <ReactMarkdown remarkPlugins={CHAT_REMARK_PLUGINS} rehypePlugins={message.streaming ? STREAMING_REHYPE_PLUGINS : CHAT_REHYPE_PLUGINS} components={markdownComponents}>{prepare(shown)}</ReactMarkdown>
+  )), [isUser, prepare, shown, message.streaming]);
 
   return (
     <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexDirection: isUser ? 'row-reverse' : 'row', animation: 'fadeIn 0.25s var(--ease)' }}>
@@ -232,7 +234,9 @@ export function ChatPanel({ socket, compact }: Props) {
   const runSessionId = useAppSelector((s) => s.app.runSessionId);
   const [sessionDone, setSessionDone] = useState(false);
   const [costByFeature, setCostByFeature] = useState<Record<string, number> | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  // The text is followed for as long as the reader is at its end.
+  const { following, toEnd } = useFollowEnd(threadRef, sessionId, messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0));
   // The socket-listener effect below only re-subscribes on [socket, dispatch]
   // (not on every session switch), so its handler needs the LIVE current
   // session id via a ref rather than a stale closure.
@@ -252,10 +256,6 @@ export function ChatPanel({ socket, compact }: Props) {
     }
     await openSession(socket, id);
   };
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, saidHere.length]);
 
   useEffect(() => {
     if (!socket) return;
@@ -370,7 +370,7 @@ export function ChatPanel({ socket, compact }: Props) {
         </div>
       )}
       {/* Messages */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: compact ? 12 : 18, display: 'flex', flexDirection: 'column', gap: compact ? 12 : 18 }}>
+      <div ref={threadRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: compact ? 12 : 18, display: 'flex', flexDirection: 'column', gap: compact ? 12 : 18 }}>
         {messages.length === 0 && (
           <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: compact ? 24 : 64, animation: 'fadeIn 0.3s var(--ease)' }}>
             {!compact && (
@@ -410,8 +410,8 @@ export function ChatPanel({ socket, compact }: Props) {
             <SessionRating socket={socket} sessionId={sessionId} />
           </div>
         )}
-        <div ref={bottomRef} />
       </div>
+      <LatestButton shown={!following && messages.length > 0} onClick={toEnd} />
 
       <UpNextList items={saidHere} onNow={(id) => setCourse(id, 'change')} onSend={sendWaiting} onRemove={takeBack} />
       {/* Files for the next message */}

@@ -569,6 +569,7 @@ export default function App() {
         />
         <div className="min-h-0 flex-1">
           <ChatPanel
+            chatId={chat.conversationId}
             messages={chat.messages}
             // This chat's run only: a run left going in another chat is not this one's progress.
             busy={chat.busyHere}
