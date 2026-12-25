@@ -166,6 +166,24 @@ const telling = (text: string): Set<string> => new Set(text.toLowerCase().split(
 
 interface Check { thing: string; found: string }
 
+const checksIn = (text: string): Check[] =>
+  [...text.matchAll(/^\W*check\s*:\s*(.+?)\s*(?:→|->|=>)\s*(.*)$/gim)].map((m) => ({ thing: tidy(m[1]!, SUMMARY_MAX), found: m[2]! }));
+
+/**
+ * What a review found, in as many characters as there are for it: what is wrong or was not shown
+ * always, then what is right while it fits. Null when even the first does not: a verdict given
+ * without it could pass a fault that was seen.
+ */
+export function findingsWithin(said: string, room: number): string | null {
+  if (said.length <= room) return said;
+  const lines = said.split('\n').filter((l) => l.trim());
+  const right = (line: string) => { const [check] = checksIn(line); return !!check && !NOT_SHOWN.test(check.found) && !foundWrong(check.found); };
+  let left = room - 50 - lines.filter((l) => !right(l)).reduce((n, l) => n + l.length + 1, 0);
+  if (left < 0) return null;
+  const kept = lines.filter((l) => !right(l) || (left -= l.length + 1) >= 0);
+  return `${kept.join('\n')}\n(${lines.length - kept.length} more were found, and right.)`;
+}
+
 /** How much of a check a gap names, from 0 to 1: of the thing, or of what was found wrong with it. */
 function shareNamed(gap: ReviewGap, check: Check): number {
   const named = telling(`${gap.title} ${gap.detail ?? ''}`);
@@ -192,7 +210,7 @@ export function parseReviewResponse(raw: string): ReviewVerdict {
   // The verdict comes after what it looked for.
   const all = raw.trim();
   const verdict = /^\W*(?:verdict\W*)?(approved|rejected)\b/im.exec(all);
-  const checks = [...all.matchAll(/^\W*check\s*:\s*(.+?)\s*(?:→|->|=>)\s*(.*)$/gim)].map((m) => ({ thing: tidy(m[1]!, SUMMARY_MAX), found: m[2]! }));
+  const checks = checksIn(all);
   const unseen = checks.filter((c) => NOT_SHOWN.test(c.found)).map((c) => c.thing);
   const passed: ReviewVerdict = { approved: true, gaps: [], ...(unseen.length ? { unseen } : {}) };
   if (verdict?.[1]!.toLowerCase() === 'approved') return passed;

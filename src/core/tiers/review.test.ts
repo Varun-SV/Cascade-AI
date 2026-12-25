@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { describe, expect, it } from 'vitest';
-import { finalReviewPrompt, parseReviewResponse, reviewStatusLine } from './review.js';
+import { findingsWithin, finalReviewPrompt, parseReviewResponse, reviewStatusLine } from './review.js';
 
 /** The shape the reviewer is asked for. */
 const structured = `REJECTED
@@ -242,5 +242,26 @@ describe('work that was too long to show whole', () => {
     const v = parseReviewResponse(`${head}CHECK: a list of staff → nobody is named\nREJECTED\nSummary: Price and staff list are missing.\n- The cold brew price is missing || Guide || ₹220 is not there.\n- The staff list is missing || Guide || Nobody is named.`);
     expect([v.approved, v.gaps.map((g) => g.title), v.summary]).toEqual([false, ['The staff list is missing'], 'The staff list is missing']);
     expect(v.reason).not.toContain('220');
+  });
+});
+
+describe('what a review found, for a model with little room', () => {
+  const right = Array.from({ length: 20 }, (_, i) => `CHECK: drink ${i} → "Drink ${i}, ₹${i}0"`);
+  const wrong = ['CHECK: coffee price → "₹290" instead of ₹220', 'CHECK: closing time → not shown'];
+
+  it('is all of it where it fits', () => {
+    expect(findingsWithin([...right, ...wrong].join('\n'), 10_000)).toBe([...right, ...wrong].join('\n'));
+  });
+
+  it('is first what is wrong or was not shown, each whole, then as much of the rest as there is room for', () => {
+    const kept = findingsWithin([...right, ...wrong].join('\n'), 400)!;
+    expect(kept.length).toBeLessThanOrEqual(400);
+    for (const line of wrong) expect(kept).toContain(line);
+    expect(kept).toContain(right[0]);
+    expect(kept).toMatch(/\(1\d more were found, and right\.\)$/);
+  });
+
+  it('is nothing when what is wrong does not fit: no verdict can be given without it', () => {
+    expect(findingsWithin([...right, ...wrong].join('\n'), 60)).toBeNull();
   });
 });

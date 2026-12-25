@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { writeGuardedWorkspaceFile } from '../../tools/utils/guarded-write.js';
-import { UNFINISHED, VERDICT_PROMPT, WORK_LEFT_OUT, parseReviewResponse, reviewStatusLine, finalReviewPrompt, type ReviewVerdict } from './review.js';
+import { UNFINISHED, VERDICT_PROMPT, WORK_LEFT_OUT, findingsWithin, parseReviewResponse, reviewStatusLine, finalReviewPrompt, type ReviewVerdict } from './review.js';
 import type {
   Handover,
   ModelInfo,
@@ -847,7 +847,8 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       const whole = prompt.length + said.length + VERDICT_PROMPT.length <= promptRoom(window, REVIEW_TOKENS);
       const answer = whole ? REVIEW_TOKENS : Math.min(REVIEW_TOKENS, Math.floor(window / 4));
       const again = whole ? prompt : finalReviewPrompt(originalPrompt, WORK_LEFT_OUT, options);
-      const found = whole ? said : said.slice(0, Math.max(2_000, promptRoom(window, answer) - again.length - VERDICT_PROMPT.length));
+      const found = whole ? said : findingsWithin(said, promptRoom(window, answer) - again.length - VERDICT_PROMPT.length);
+      if (found === null) return UNFINISHED;
       // Read together with what it had found: also what it could not see.
       return parseReviewResponse(`${said}\n${await ask([{ role: 'user', content: again }, { role: 'assistant', content: found }, { role: 'user', content: VERDICT_PROMPT }], answer)}`);
     } catch {

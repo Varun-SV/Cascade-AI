@@ -166,6 +166,19 @@ describe('a final review that breaks off before its verdict', () => {
     expect(again.all).not.toContain('Cold brew and filter coffee.');
   });
 
+  it('keeps what it found wrong in view for that, however late it found it', async () => {
+    const found = `${Array.from({ length: 150 }, (_, i) => `CHECK: price ${i} → "Cold brew ₹${i}", copied as it stands there in the work`).join('\n')}\nCHECK: coffee price → "₹290" instead of ₹220`;
+    let plans = 0;
+    const r = await start('T1', {
+      plan: () => (plans++ ? plan([section('fix', 'Prices')]) : once), work, review: (a) => (a.nth === 1 ? found : 'APPROVED'),
+      verdict: (a) => (a.all.includes('₹290') ? 'REJECTED\nSummary: The coffee is too dear.\n- The coffee price is wrong || Menu || It says ₹290.' : 'APPROVED'),
+    }, { prompt: `Make me a menu for my café. ${'Every drink has a price of its own, as we agreed on the phone. '.repeat(130)}` });
+    const tiers = r.router['tierModels'] as Map<string, ModelInfo>;
+    tiers.set('T1', { ...tiers.get('T1')!, contextWindow: 8_000 });
+    const result = await r.run;
+    expect(result.t2Results.map((t) => t.sectionTitle)).toEqual(['Menu', 'Fix 1 · Prices']);
+  });
+
   it('still says what it could not see when the verdict comes afterwards', async () => {
     const r = await start('T1', { plan: () => once, work, review: () => 'CHECK: a menu → "Cold brew"\nCHECK: a price → not shown' });
     await r.run;
