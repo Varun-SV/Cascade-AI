@@ -511,6 +511,13 @@ export type MessagePayload =
   | EscalationPayload
   | PeerSyncPayload;
 
+/** What a section came to, as one that builds on it is given it (core/tiers/handover.ts). */
+export interface Handover {
+  /** Its title. */
+  from: string;
+  output: string;
+}
+
 export interface T1ToT2Assignment {
   sectionId: string;
   sectionTitle: string;
@@ -538,6 +545,8 @@ export interface T1ToT2Assignment {
    * shown after the request in a block of their own, below it.
    */
   impliedRequirements?: string[];
+  /** The work it builds on, done by now. */
+  handover?: Handover[];
 }
 
 export interface T3SubtaskSpec {
@@ -609,6 +618,8 @@ export interface T2ToT3Assignment {
    * shown after the request in a block of their own, below it.
    */
   impliedRequirements?: string[];
+  /** What its section builds on. Replaced when that has changed: its worker is told before its next step. */
+  handover?: Handover[];
   /**
    * What the user has asked to have changed since the work began, as far as it touches this
    * subtask. Added to while its worker works, which reads what is new before its next step.

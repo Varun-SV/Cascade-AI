@@ -21,6 +21,7 @@ import type {
   T2ToT3Assignment,
   T3Result,
   ChangeNote,
+  Handover,
   TaskType,
   ToolCall,
   ToolDefinition,
@@ -50,6 +51,7 @@ import { classifyProviderError } from '../router/provider-errors.js';
 import {
   evaluateAcceptance, failures, undecided, type AcceptanceResult,
 } from '../verification/acceptance.js';
+import { handoverBlock } from './handover.js';
 import { ACTING_INTEGRITY_RULE, appendToolRecord, describeHandedWork, describeToolRecord, recordToolCall, type HandedWork, type ToolRecordEntry } from './integrity.js';
 import { originalRequestBlock } from './original-request.js';
 import { changeMessage, changesBlock, changesForCheck } from '../steering/changes.js';
@@ -562,6 +564,9 @@ Reply with the whole answer, not only the changes.`;
 /** Steps a worker always has left for a change the user asks for, however many it took before. */
 const STEPS_FOR_A_CHANGE = 10;
 
+/** Work handed over by another section, under a name no piece of this one has. */
+const fromSection = ({ from, output }: Handover): HandedWork => ({ from: `section "${from}"`, output });
+
 export class T3Worker extends BaseTier implements Steerable {
   /** The last answer written, passed or not, and what was held against it. */
   private draft = '';
@@ -764,7 +769,14 @@ export class T3Worker extends BaseTier implements Steerable {
       }];
     }
 
-    // ── Step 0: Wait for dependencies ──────────
+    // ── Step 0: What it builds on ──────────────
+    // From other sections, done before this one began.
+    if (assignment.handover?.length) {
+      this.handedWork.push(...assignment.handover.map(fromSection));
+      await this.context.addMessage({ role: 'user', content: handoverBlock(assignment.handover, 'Keep to what it settled: use its names, figures and decisions as they are, and say so where something you need is not in it, rather than making up your own.') });
+    }
+
+    // From its own section: wait for it.
     if (assignment.dependsOn?.length && this.peerBus) {
       this.sendStatusUpdate({
         progressPct: 0,
@@ -869,9 +881,30 @@ export class T3Worker extends BaseTier implements Steerable {
     else this.earlyChanges.push(change);
   }
 
-  /** Whether the user has asked for something here that it has not read. */
-  hasUnreadChanges(): boolean {
-    return this.standing(this.assignment?.changes?.slice(this.changesRead)).length > 0;
+  /**
+   * Whether there is something it has not read: a change the user asked for, or what a section it
+   * builds on has become, or one of these pieces of its own section, which have been gone over.
+   */
+  hasUnreadChanges(goneOver?: ReadonlySet<string>): boolean {
+    return this.standing(this.assignment?.changes?.slice(this.changesRead)).length > 0 || this.rebuilt(goneOver).length > 0;
+  }
+
+  /** What it builds on that is not as it was handed over any more: of other sections, and of its own with `pieces` (all, or these). */
+  private rebuilt(pieces?: ReadonlySet<string> | 'all'): HandedWork[] {
+    const had = new Map(this.handedWork.map((h) => [h.from, h.output]));
+    const own = (this.assignment?.dependsOn ?? []).filter((id) => pieces === 'all' || pieces?.has(id)).flatMap((id) => {
+      const now = had.has(id) ? this.peerBus?.getOutput(id) : undefined;
+      return now?.status === 'COMPLETED' ? [{ from: id, output: now.output }] : [];
+    });
+    return [...(this.assignment?.handover ?? []).map(fromSection), ...own].filter((h) => had.get(h.from) !== h.output);
+  }
+
+  /** Read that. False when nothing has changed. */
+  private async readRebuilt(pieces?: 'all'): Promise<boolean> {
+    const now = this.rebuilt(pieces);
+    this.handedWork = [...this.handedWork.filter((h) => !now.some((n) => n.from === h.from)), ...now];
+    if (now.length) await this.context.addMessage({ role: 'user', content: `The work this builds on has changed since. It is now:\n\n${now.map((h) => `[${h.from}]:\n${h.output}`).join('\n\n')}\n\nBring your part in line with it.` });
+    return now.length > 0;
   }
 
   /** The changes it has read, and works to. */
@@ -903,18 +936,11 @@ export class T3Worker extends BaseTier implements Steerable {
     const draft = this.draft;
     this.setStatus('ACTIVE');
     // What it builds on may have changed for the same reason. It goes on from that as it is now.
-    const rebuilt: string[] = [];
-    for (const had of this.handedWork) {
-      const now = this.peerBus?.getOutput(had.from);
-      if (now?.status !== 'COMPLETED' || now.output === had.output) continue;
-      had.output = now.output;
-      rebuilt.push(`[${had.from}]:\n${now.output}`);
-    }
-    if (rebuilt.length) await this.context.addMessage({ role: 'user', content: `The work this builds on has changed since. It is now:\n\n${rebuilt.join('\n\n')}` });
+    await this.readRebuilt('all');
     return this.untilAllRead(await this.attempt(assignment, async () => {
       // The loop reads the change before its first step.
       const result = await this.runAgentLoop(
-        `You had finished a subtask, and the user has asked for a change since. Work it in, using your tools, and reply with the whole answer as it is now, not only what changed.\n\n${ACTING_INTEGRITY_RULE}`
+        `You had finished a subtask, and the user has asked for a change since, to it or to what it builds on. Work it in, using your tools, and reply with the whole answer as it is now, not only what changed.\n\n${ACTING_INTEGRITY_RULE}`
           + (this.hierarchyContext ? `\n\nHIERARCHY CONTEXT: ${this.hierarchyContext}` : ''),
         this.tools,
       );
@@ -973,6 +999,9 @@ export class T3Worker extends BaseTier implements Steerable {
 
   /** What this worker's tools did, for its manager. Nothing for a local-only subtask. */
   describeWork(): string { return this.localOnlyMatch || !this.toolRecord.length ? '' : describeToolRecord(this.toolRecord, this.draft); }
+
+  /** What it was handed, as far as its answer uses it, for a manager to tell that from what is made up. */
+  describeHanded(): string { return this.localOnlyMatch || !this.handedWork.length ? '' : describeHandedWork(this.handedWork, this.draft); }
 
   toolNames(): string[] { return this.tools.map((t) => t.name); }
 
@@ -1522,7 +1551,9 @@ export class T3Worker extends BaseTier implements Steerable {
         });
       }
 
-      const changes = this.router.isWrappingUp?.() ? [] : this.readChanges();
+      const wrappingUp = this.router.isWrappingUp?.();
+      if (!wrappingUp && await this.readRebuilt()) iterations = Math.min(iterations, MAX_ITERATIONS - STEPS_FOR_A_CHANGE);
+      const changes = wrappingUp ? [] : this.readChanges();
       if (changes.length) {
         this.log('Working in a change the user asked for.');
         this.sendStatusUpdate({ progressPct: 50, currentAction: 'Working in a change you asked for', status: 'IN_PROGRESS' });

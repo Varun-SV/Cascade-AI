@@ -59,6 +59,8 @@ export interface StuckWork {
   /** What its tools did, and which it has. */
   work: string;
   tools: string[];
+  /** What it was handed to build on, as far as its answer uses it. */
+  given?: string;
 }
 
 export function reviewPrompt(request: string, stuck: readonly StuckWork[]): string {
@@ -67,14 +69,14 @@ export function reviewPrompt(request: string, stuck: readonly StuckWork[]): stri
 THE REQUEST THIS IS PART OF:
 ${cut(request.trim(), MAX_REQUEST_CHARS)}
 
-${stuck.map(({ assignment: a, result: r, work, tools }) => `=== PIECE ${a.subtaskId} ===
+${stuck.map(({ assignment: a, result: r, work, tools, given }) => `=== PIECE ${a.subtaskId} ===
 Asked for: ${a.description}
 Expected: ${a.expectedOutput}${a.changes?.length ? `\nChanged since by the user, which wins where it differs: ${a.changes.map((c) => `"${c.text}"${c.means ? ` (${c.means})` : ''}`).join('; ')}` : ''}${a.acceptance?.length ? `\nDone when:\n${a.acceptance.map((c) => `- ${c}`).join('\n')}` : ''}${a.constraints.length ? `\nConstraints: ${a.constraints.join('; ')}` : ''}
 Tools it has: ${tools.join(', ') || 'none'}
 What the check found:
 ${r.issues.map((i) => `- ${i}`).join('\n') || '- nothing recorded'}
 What its tools did:
-${cut(work, MAX_WORK_CHARS) || 'It used none.'}
+${cut(work, MAX_WORK_CHARS) || 'It used none.'}${given ? `\nWhat it was handed by the work it builds on, which its answer may pass on:\n${cut(given, MAX_WORK_CHARS)}` : ''}
 Its answer so far:
 ${hasAnswer(r) ? cut(text(r), MAX_DRAFT_CHARS) : '(none)'}`).join('\n\n')}
 === END ===
