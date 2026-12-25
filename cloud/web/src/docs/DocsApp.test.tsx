@@ -5,6 +5,8 @@ import '@testing-library/jest-dom/vitest';
 // The chat app is not under test, and the 3D scene has no WebGL in jsdom: its failure to
 // start is what the hero is built for (the static mark stays).
 vi.mock('../App.js', () => ({ default: () => <div data-testid="chat-app">chat app</div> }));
+// Whoever is signed in gets it at / (Start.test.tsx has the rest).
+vi.mock('../lib/api.js', async (real) => ({ ...(await real<object>()), fetchMe: async () => ({ user: { id: 'u1', name: 'Ada' } }), fetchConfig: async () => ({}) }));
 vi.mock('./heroScene.js', () => ({ createDocsHero: () => null }));
 
 import Root from '../Root.js';

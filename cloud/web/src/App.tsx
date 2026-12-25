@@ -6,7 +6,6 @@ import { listSandboxFiles, openSandboxFile } from './sandbox/openFile.js';
 import { saveBytes } from './chat/SandboxFiles.js';
 import clsx from 'clsx';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import LandingPage from './components/LandingPage.js';
 import { takeOAuthReturn } from './lib/oauthReturn.js';
 import Modal from './components/Modal.js';
 import UpgradeModal from './components/UpgradeModal.js';
@@ -48,9 +47,9 @@ import {
   themeMode, setThemeMode, density, setDensity, runDetail, setRunDetail,
   type ThemeMode, type Density,
 } from './lib/prefs.js';
-import { initTheme, applyTheme, applyDensity } from './lib/theme.js';
+import { applyTheme, applyDensity } from './lib/theme.js';
 import {
-  deleteConversation, fetchConfig, fetchMe, fetchSkills, fetchUsage, listConversations, logout, renameConversation,
+  deleteConversation, fetchSkills, fetchUsage, listConversations, logout, renameConversation,
   type CloudConfig,
   fetchBrowserPrefs, setBrowserSource, type BrowserPrefs,
   fetchProjectChats, moveToProject, type Project,
@@ -61,9 +60,14 @@ import type { CloudConversation, CloudUser, ProviderConfig, Skill } from './lib/
 const SIDEBAR_OPEN_KEY = 'cascade-cloud-sidebar-open';
 const DEFAULT_SKILL = 'general';
 
-export default function App() {
-  const [config, setConfig] = useState<CloudConfig | null>(null);
-  const [user, setUser] = useState<CloudUser | null | undefined>(undefined);
+interface Props {
+  user: CloudUser;
+  config: CloudConfig;
+  onSignedOut: () => void;
+}
+
+/** The chat app, for whoever is signed in (Start). */
+export default function App({ user, config, onSignedOut }: Props) {
   const [conversations, setConversations] = useState<CloudConversation[]>([]);
   const [providers, setProviders] = useState<ProviderConfig[]>(() => loadKeys());
   // loadKeys() migrates retired provider types out of the vault as a side
@@ -116,10 +120,6 @@ export default function App() {
     return stored !== null ? stored !== '0' : window.innerWidth >= 768;
   });
 
-  // Apply the stored theme + density on mount and follow the OS while in
-  // "system" mode (initTheme returns the listener-cleanup).
-  useEffect(() => initTheme(), []);
-
   function changeTheme(m: ThemeMode) { setTheme(m); setThemeMode(m); applyTheme(m); }
   function changeDensity(d: Density) { setDensityMode(d); setDensity(d); applyDensity(d); }
   function changeDetail(on: boolean) { setDetail(on); setRunDetail(on); }
@@ -145,24 +145,11 @@ export default function App() {
     fetchSkills().then((r) => setSkills(r.skills)).catch(() => setSkills([]));
   }, []);
 
-  useEffect(() => {
-    fetchConfig()
-      .then(setConfig)
-      .catch(() => setConfig({ githubEnabled: false, googleEnabled: false, googleClientId: null, devLoginEnabled: false }));
-    refreshSkills();
-  }, [refreshSkills]);
-
-  const refreshMe = useCallback(() => {
-    fetchMe().then((r) => setUser(r.user)).catch(() => setUser(null));
-  }, []);
-
-  useEffect(() => { refreshMe(); }, [refreshMe]);
   // Back to an app's "Sign in with Cascade" page, when signing in was a step on the way there.
   useEffect(() => {
-    if (!user) return;
     const back = takeOAuthReturn();
     if (back) window.location.replace(back);
-  }, [user]);
+  }, []);
 
   const refreshConversations = useCallback(() => {
     listConversations().then((r) => { setConversations(r.conversations); setProjects(r.projects ?? []); }).catch(() => {});
@@ -176,16 +163,11 @@ export default function App() {
   }, [projectId, conversations]);
 
   useEffect(() => {
-    if (user) refreshConversations();
-  }, [user, refreshConversations]);
+    refreshConversations();
+    refreshSkills();
+  }, [refreshConversations, refreshSkills]);
 
-  // Re-fetch once logged in so the user's own custom skills join the built-ins
-  // (the pre-login fetch only sees the public catalog).
-  useEffect(() => {
-    if (user) refreshSkills();
-  }, [user, refreshSkills]);
-
-  const socket = user ? getSocket() : null;
+  const socket = getSocket();
   // Routing, web and browser are always a menu away now (there is no Simple
   // view that hides them), so the controls are always visible to the session.
   // Where a run works: the user's own computer, when the server has the workspace relay and
@@ -308,7 +290,7 @@ export default function App() {
   }
 
   const { open: selectConversation, openFromOutside, leave, opening, comingBack } = useOpenChat({
-    ready: !!user,
+    ready: true,
     here: chat.conversationId ?? chat.activeConversation,
     ranOn: !chat.conversationId && !chat.messages.some((m) => m.role === 'user') ? chat.activeConversation : undefined,
     read: chat.readTranscript,
@@ -379,11 +361,10 @@ export default function App() {
     await logout();
     keepOpenChat(undefined);
     closeSocket();
-    setUser(null);
-    setConversations([]);
+    onSignedOut();
   }
 
-  if (user === undefined || config === null || (user && comingBack)) {
+  if (comingBack) {
     return (
       <div className="flex h-dvh items-center justify-center text-ink-400">
         <motion.span
@@ -395,10 +376,6 @@ export default function App() {
         </motion.span>
       </div>
     );
-  }
-
-  if (!user) {
-    return <LandingPage config={config} onDevLogin={refreshMe} reduceMotion={reduceMotion} />;
   }
 
   // A first turn's chat is known by its adopted id until the run ends.
