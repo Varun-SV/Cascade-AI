@@ -3,6 +3,8 @@
 
 import type { SteerUpdate } from './steering.js';
 
+export { withLatest } from '../run-progress.js'; // for the same apps: what a run has done, after a gap
+
 /** One message to a run. */
 export type Said = SteerUpdate;
 

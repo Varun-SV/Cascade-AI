@@ -52,3 +52,17 @@ export class RunProgress {
     };
   }
 }
+
+/**
+ * What an agent thought in one call, as a window has it, brought up to date by the copy above. That
+ * one starts with "…" when it is only the end of a long call: it goes on from where the two overlap,
+ * or, when the window was away for longer than that, after what it has, with the "…" for the gap.
+ */
+export function withLatest(had: string, latest: string): string {
+  if (!latest.startsWith('…')) return latest;
+  const end = latest.slice(1);
+  for (let i = Math.max(0, had.length - end.length); i <= had.length - 20; i++) {
+    if (end.startsWith(had.slice(i))) return had.slice(0, i) + end;
+  }
+  return had + latest;
+}

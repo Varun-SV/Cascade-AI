@@ -5,6 +5,7 @@ import { plainAction } from '../lib/plainStatus.js';
 import type { Socket } from 'socket.io-client';
 import type { ProviderConfig, WhyReport } from '../lib/types.js';
 import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback, dropSteered } from '../lib/api.js';
+import { withLatest } from '@cascade/steering';
 import { useSaid, type Said, type UpNext } from './useSaid.js';
 import { estimateConversationTokens, contextWindowFor } from '../lib/tokens.js';
 import {
@@ -244,20 +245,6 @@ function mergeActivity(prev: ActivityNode[], e: Record<string, unknown>): Activi
   };
   if (i >= 0) { const copy = [...prev]; copy[i] = node; return copy; }
   return [...prev, node];
-}
-
-/**
- * A call's thinking as this page has it, brought up to date by the server's copy. That one starts with
- * "…" when it is only the end of a long call: it goes on from where the two overlap, or, when this page
- * was away for longer than that, after what it has, with the "…" showing the gap.
- */
-function withLatest(had: string, latest: string): string {
-  if (!latest.startsWith('…')) return latest;
-  const end = latest.slice(1);
-  for (let i = Math.max(0, had.length - end.length); i <= had.length - 20; i++) {
-    if (end.startsWith(had.slice(i))) return had.slice(0, i) + end;
-  }
-  return had + latest;
 }
 
 /**

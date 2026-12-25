@@ -1,6 +1,6 @@
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
-import { saidReducer, tookIn, type SaidAction, type SaidState } from '@cascade/steering';
+import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -344,6 +344,23 @@ function showAnswerSoFar(state: AppState): void {
   else if (last?.role === 'user') state.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: state.answerSoFar, timestamp: Date.now(), streaming: true });
 }
 
+/** An agent as it stands now. What a status update leaves out stays: its stream and thinking, never sent again, and its model, sent once known. */
+function takeAgent(state: AppState, now: AgentNode): void {
+  const i = state.agents.findIndex((a) => a.id === now.id);
+  const had = state.agents[i];
+  if (!had) { state.agents.push(now); return; }
+  state.agents[i] = { ...now, stream: had.stream, thinking: had.thinking, thinkingCalls: had.thinkingCalls, model: now.model ?? had.model };
+}
+
+/** What an agent thinks, call by call, for its detail panel. */
+function takeThought(state: AppState, id: string, call: number, now: (had: string) => string): void {
+  const node = state.agents.find((a) => a.id === id);
+  if (!node) return;
+  const calls = { ...node.thinkingCalls, [call]: now(node.thinkingCalls?.[call] ?? '') };
+  node.thinkingCalls = calls;
+  node.thinking = Object.keys(calls).map(Number).sort((a, b) => a - b).map((k) => calls[k]!.trim()).filter(Boolean).join('\n\n');
+}
+
 // ─── Slice ────────────────────────────────────────────────────────────────────
 const appSlice = createSlice({
   name: 'app',
@@ -381,23 +398,7 @@ const appSlice = createSlice({
     setAgents(state, action: PayloadAction<AgentNode[]>) {
       state.agents = action.payload;
     },
-    upsertAgent(state, action: PayloadAction<AgentNode>) {
-      const idx = state.agents.findIndex((a) => a.id === action.payload.id);
-      // Preserve accumulated per-node fields across status updates that arrive
-      // without them: the stream (never re-sent) and the serving model (only
-      // sent once the tier resolves it).
-      if (idx >= 0) {
-        state.agents[idx] = {
-          ...action.payload,
-          stream: state.agents[idx]!.stream,
-          thinking: state.agents[idx]!.thinking,
-          thinkingCalls: state.agents[idx]!.thinkingCalls,
-          model: action.payload.model ?? state.agents[idx]!.model,
-        };
-      } else {
-        state.agents.push(action.payload);
-      }
-    },
+    upsertAgent(state, action: PayloadAction<AgentNode>) { takeAgent(state, action.payload); },
     // Per-node live output (every tier), shown in the Cockpit node-detail panel.
     appendAgentStream(state, action: PayloadAction<{ id: string; text: string }>) {
       const node = state.agents.find((a) => a.id === action.payload.id);
@@ -406,14 +407,8 @@ const appSlice = createSlice({
     // A streamed piece of a call's thinking is appended; the call's `done`
     // event carries all of it and replaces what streamed.
     mergeAgentThinking(state, action: PayloadAction<{ id: string; call: number; text: string; done: boolean }>) {
-      const node = state.agents.find((a) => a.id === action.payload.id);
-      if (!node) return;
-      const calls = { ...(node.thinkingCalls ?? {}) };
-      const { call, text, done } = action.payload;
-      calls[call] = done ? text.trim() : (calls[call] ?? '') + text;
-      node.thinkingCalls = calls;
-      node.thinking = Object.keys(calls).map(Number).sort((a, b) => a - b)
-        .map((k) => calls[k]!.trim()).filter(Boolean).join('\n\n');
+      const { id, call, text, done } = action.payload;
+      takeThought(state, id, call, (had) => (done ? text.trim() : had + text));
     },
     selectNode(state, action: PayloadAction<string | null>) {
       state.selectedNodeId = action.payload;
@@ -460,13 +455,9 @@ const appSlice = createSlice({
       state.runSessionId = sessionId;
       state.answerSoFar = text;
       showAnswerSoFar(state);
-      for (const agent of agents) if (!state.agents.some((a) => a.id === agent.id)) state.agents.push(agent);
-      for (const { id, call, text: thought } of thinking) {
-        const node = state.agents.find((a) => a.id === id);
-        if (!node || node.thinkingCalls?.[call]) continue; // this window saw it being thought
-        node.thinkingCalls = { ...node.thinkingCalls, [call]: thought };
-        node.thinking = Object.keys(node.thinkingCalls).map(Number).sort((a, b) => a - b).map((k) => node.thinkingCalls![k]!.trim()).filter(Boolean).join('\n\n');
-      }
+      // A window that saw the start of it may have missed the rest: its line was down.
+      for (const agent of agents) takeAgent(state, agent);
+      for (const { id, call, text: latest } of thinking) takeThought(state, id, call, (had) => withLatest(had, latest));
     },
     saidChanged(state, action: PayloadAction<SaidAction>) {
       const act = action.payload;
