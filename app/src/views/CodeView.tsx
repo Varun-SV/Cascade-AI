@@ -142,16 +142,17 @@ export function CodeView({ socket }: { socket: Socket | null }) {
     try { localStorage.setItem('cascade.recentFolders', JSON.stringify(next)); } catch { /* ignore */ }
     return next;
   });
-  const openWorkspace = (dir: string) => {
-    dispatch(setWorkspacePath(dir)); setReloadToken((t) => t + 1); setMode('files'); pushRecent(dir);
+  const openWorkspace = async (dir: string) => {
     // Make this the backend's actual task-execution root too — otherwise
     // file-creating runs kept landing wherever onboarding originally pointed,
-    // one level off from whatever folder looked "open" here.
-    void window.cascade?.setWorkspace(dir);
+    // one level off from whatever folder looked "open" here. First, since it
+    // loads that folder's settings: when it can't (it has said why), all stays.
+    if (!((await window.cascade?.setWorkspace(dir)) ?? { ok: true }).ok) return;
+    dispatch(setWorkspacePath(dir)); setReloadToken((t) => t + 1); setMode('files'); pushRecent(dir);
   };
   const openFolder = async () => {
     const dir = await window.cascade?.selectDirectory();
-    if (dir) openWorkspace(dir);
+    if (dir) await openWorkspace(dir);
   };
 
   const runSearch = async () => {
@@ -320,7 +321,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
                   <div style={{ marginTop: 8, width: '100%', maxWidth: 360 }}>
                     <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--text-dim)', marginBottom: 8, textAlign: 'center' }}>Recent</div>
                     {recent.map((p) => (
-                      <div key={p} onClick={() => openWorkspace(p)} title={p}
+                      <div key={p} onClick={() => { void openWorkspace(p); }} title={p}
                         style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 'var(--radius-sm)', cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)', border: '1px solid var(--border)', marginBottom: 6, background: 'var(--bg-surface)' }}
                         onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)'; }}
                         onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--bg-surface)'; }}>

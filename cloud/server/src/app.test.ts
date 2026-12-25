@@ -14,7 +14,7 @@ import { DOCX_MIME, expandingDocx } from './test-support/expanding-docx.js';
 import { MAX_CONCURRENT_EXTRACTIONS, MAX_QUEUED_EXTRACTION_BYTES, withExtractionSlot } from './documents.js';
 import { limitsForPlan, ORPHAN_UPLOAD_TTL_MS } from './entitlements.js';
 import type { CloudEnv } from './env.js';
-import { SESSION_COOKIE_NAME } from './auth/session.js';
+import { createSessionToken, SESSION_COOKIE_NAME } from './auth/session.js';
 
 function extractCookie(res: Response, name: string): string | null {
   // Node's fetch Headers only exposes one "set-cookie" value via get(); use
@@ -915,6 +915,20 @@ describe('cloud/server app', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'x' }] }),
     });
     expect(res.status).toBe(401);
+  });
+
+  it('counts requests per account, not for everyone behind one address together', async () => {
+    const cookies = ['limit-a', 'limit-b'].map((providerId) => `${SESSION_COOKIE_NAME}=${createSessionToken({ userId: store.upsertUser({ provider: 'dev', providerId, email: null, name: providerId, avatar: null }).id }, env.SESSION_SECRET)}`);
+    const ask = async (times: number, headers: Record<string, string> = {}) => {
+      const all = await Promise.all(Array.from({ length: times }, () => fetch(`${baseUrl}/api/me`, { headers }).then((r) => r.status)));
+      return all.filter((s) => s === 429).length;
+    };
+    expect(await ask(70)).toBe(10); // signed in to nothing: by address, as before
+    expect(await ask(300, { Cookie: cookies[0]! })).toBe(0);
+    expect(await ask(5, { Cookie: cookies[0]! })).toBe(5);
+    expect(await ask(5, { Cookie: cookies[1]! })).toBe(0);
+    expect(await ask(5, { Authorization: `Bearer ${cookies[1]!.split('=')[1]}` })).toBe(0); // a desktop app
+    expect(await ask(5, { Cookie: `${SESSION_COOKIE_NAME}=made-up` })).toBe(5); // no name of its own for one that is not real
   });
 
   it('rate-limits repeated hits on unauthenticated /auth endpoints', async () => {

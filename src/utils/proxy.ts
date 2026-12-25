@@ -503,3 +503,8 @@ export function redactProxyUrl(raw: string | undefined): string {
   if (url.password) url.password = '••••';
   return url.href.replace(/\/$/, '');
 }
+
+/** Whether two configs send their requests the same way. */
+export function sameProxy(a: { proxy?: ProxySettings } | undefined, b: { proxy?: ProxySettings } | undefined): boolean {
+  return JSON.stringify(normalizeProxySettings(a?.proxy)) === JSON.stringify(normalizeProxySettings(b?.proxy));
+}

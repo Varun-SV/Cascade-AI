@@ -104,15 +104,19 @@ export function bearerToken(header: string | undefined): string | null {
   return token;
 }
 
+/**
+ * Who a request is from, or null. Web clients present the session cookie; native (desktop/CLI)
+ * clients present the same-shaped JWT as `Authorization: Bearer`. Either verifies through one path,
+ * so every authed route serves both without changes.
+ */
+export function sessionOf(req: Pick<Request, 'headers'>, secret: string): CloudSession | null {
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME] ?? bearerToken(req.headers.authorization);
+  return token ? verifySessionToken(token, secret) : null;
+}
+
 export function sessionMiddleware(secret: string, required = true) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
-    // Web clients present the session cookie; native (desktop/CLI) clients
-    // present the same-shaped JWT as `Authorization: Bearer`. Either verifies
-    // through one path, so every authed route serves both without changes.
-    const cookies = parseCookies(req.headers.cookie);
-    const token = cookies[SESSION_COOKIE_NAME] ?? bearerToken(req.headers.authorization) ?? undefined;
-
-    const session = token ? verifySessionToken(token, secret) : null;
+    const session = sessionOf(req, secret);
     if (!session) {
       if (!required) { req.session = undefined; next(); return; }
       res.status(401).json({ error: 'Not signed in' });

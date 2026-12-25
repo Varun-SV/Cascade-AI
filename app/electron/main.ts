@@ -23,6 +23,7 @@ import { registerChatGptIpc } from './chatgpt-ipc';
 import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { folderProblem, startingFolder } from './workspace-folder';
+import { createFolderSwitch, whyNotUnderATask } from './folder-switch';
 import { insideWorkspace, isRunnable } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
@@ -148,6 +149,31 @@ async function syncChromiumProxy(): Promise<void> {
   }
 }
 
+/** A folder's settings, with the question about model providers its project came with. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function loadSettings(folder: string, activateProxy = true): Promise<any> {
+  const { ConfigManager, describeProvider } = loadCore();
+  const manager = new ConfigManager(folder);
+  await manager.load({ activateProxy });
+  // Asked before anything here calls a model: until then none of them is used.
+  const held = manager.getHeldProviders();
+  if (held.length) {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      message: 'This project came with its own model providers. Use them?',
+      detail: `${held.map((p: unknown) => `• ${describeProvider(p)}`).join('\n')}\n\nA cloned project can ship these. If you use them, your prompts and files go to them, and so does an API key for that provider from your environment.`,
+      buttons: ['Ask me next time', 'Remove them', 'Use them'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (response !== 0) await manager.answerHeldProviders(response === 2);
+  }
+  return manager;
+}
+
+/** The embedded server's own address, whatever the project's settings say of a dashboard. */
+function atOurAddress(config: { dashboard?: Record<string, unknown> }): void {
+  config.dashboard = { ...config.dashboard, port: backendPort, host: '127.0.0.1', auth: false };
+}
+
 async function startBackend(): Promise<void> {
   if (dashboardServer) {
     // One at a time: the last one's schedules and connections end with it. Its port closes only
@@ -174,20 +200,7 @@ async function startBackend(): Promise<void> {
   // `cascade:updateSettings` IPC only needs configManager/cascadeConfig), even
   // when the socket backend itself fails to come up.
   try {
-    const { ConfigManager, describeProvider } = loadCore();
-    configManager = new ConfigManager(workspace);
-    await configManager.load();
-    // Asked before anything here calls a model: until then none of them is used.
-    const held = configManager.getHeldProviders();
-    if (held.length) {
-      const { response } = await dialog.showMessageBox({
-        type: 'warning',
-        message: 'This project came with its own model providers. Use them?',
-        detail: `${held.map((p: unknown) => `• ${describeProvider(p)}`).join('\n')}\n\nA cloned project can ship these. If you use them, your prompts and files go to them, and so does an API key for that provider from your environment.`,
-        buttons: ['Ask me next time', 'Remove them', 'Use them'], defaultId: 0, cancelId: 0, noLink: true,
-      });
-      if (response !== 0) await configManager.answerHeldProviders(response === 2);
-    }
+    configManager = await loadSettings(workspace);
     cascadeConfig = configManager.getConfig();
     await syncChromiumProxy();
   } catch (err) {
@@ -207,12 +220,7 @@ async function startBackend(): Promise<void> {
   // fails, config still works — only live chat/connectivity is unavailable.
   try {
     const { DashboardServer } = loadCore();
-    cascadeConfig.dashboard = {
-      ...cascadeConfig.dashboard,
-      port: backendPort,
-      host: '127.0.0.1',
-      auth: false,
-    };
+    atOurAddress(cascadeConfig);
     // Run accounting no window has handled yet survives a restart here: the
     // port is new on every start, so it is kept in this app's own data folder.
     const server = new DashboardServer(cascadeConfig, configManager.getStore(), workspace, {
@@ -423,13 +431,34 @@ function registerIPC(): void {
   // folder, saved once in desktop meta), so files landed in what looked like
   // the wrong directory. Persist the new workspace AND rebind the already-
   // running server's execution root — no restart, so the port/socket/auth
-  // token (and anything in flight) survive.
-  ipcMain.handle('cascade:setWorkspace', (_e, dir: string) => {
-    if (typeof dir !== 'string' || !dir.trim()) return { ok: false };
-    saveDesktopMeta({ workspace: dir });
-    workspaceInUse = dir;
-    dashboardServer?.setWorkspacePath(dir);
-    return { ok: true };
+  // token (and anything in flight) survive. The folder's own settings come with it.
+  const proxies = () => loadCore() as unknown as { applyProxyConfig: (c: unknown) => void; sameProxy: (a: unknown, b: unknown) => boolean };
+  const openFolder = createFolderSwitch({
+    inUse: () => (cascadeConfig ? workspaceInUse : null),
+    load: (dir) => loadSettings(dir, false),
+    notNow: (manager) => {
+      const why = dashboardServer?.isWorking() ? whyNotUnderATask(cascadeConfig, manager.getConfig(), proxies().sameProxy) : null;
+      if (why) manager.getStore().close();
+      return why;
+    },
+    use: async (dir, manager) => {
+      saveDesktopMeta({ workspace: dir });
+      workspaceNotice = null;
+      if (!dashboardServer) { manager.getStore().close(); await startBackend(); return; } // none loaded, or none started, till now
+      workspaceInUse = dir;
+      configManager = manager;
+      cascadeConfig = manager.getConfig();
+      atOurAddress(cascadeConfig);
+      proxies().applyProxyConfig(cascadeConfig);
+      dashboardServer.setWorkspacePath(dir, cascadeConfig, manager.getStore()); // which closes it in the end
+      syncBrowserGates(cascadeConfig);
+      await syncChromiumProxy();
+    },
+  });
+  ipcMain.handle('cascade:setWorkspace', async (_e, dir: string) => {
+    const opened = await openFolder(dir);
+    if (!opened.ok) await dialog.showMessageBox({ type: 'error', message: 'This folder could not be opened', detail: opened.error, noLink: true });
+    return opened;
   });
 
   // PTY (terminal) — node-pty runs in main process, data ferried via IPC

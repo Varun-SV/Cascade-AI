@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { glob } from 'glob';
 import type { EscalationContext,
+  Identity,
   EscalationDecision,
   ApprovalRequest,
   ApprovalResponse,
@@ -198,6 +199,8 @@ export class Cascade extends EventEmitter {
   private currentRunCompleted: CompletedNode[] = [];
   private initPromise?: Promise<void>;
   private store?: MemoryStore;
+  /** Who a run can be: its identities, by default those kept with its chats. */
+  private identities: () => Identity[] = () => this.store?.listIdentities() ?? [];
   private audit?: AuditLogger;
   private telemetry: Pick<Telemetry, 'capture' | 'shutdown'>;
   private taskAnalyzer?: TaskAnalyzer;
@@ -1274,6 +1277,11 @@ export class Cascade extends EventEmitter {
    * refactor adds without noticing. Stated and enforced instead.
    */
   private unattended = false;
+
+  /** Where its identities are kept, when that is not with its chats: they belong to the project's folder. */
+  setIdentities(list: () => Identity[]): void {
+    this.identities = list;
+  }
 
   /**
    * Declare that no human is watching this run, so capabilities that depend on
@@ -2727,14 +2735,11 @@ ${prompt}`
 
     // ── Fetch Identity System Prompt ────────────
     let identityPrompt = '';
-    if (this.store) {
-      const identityId = options.identityId || this.config.defaultIdentityId;
-      if (identityId) {
-        const identities = this.store.listIdentities();
-        const identity = identities.find(i => i.id === identityId);
-        if (identity?.systemPrompt) {
-          identityPrompt = identity.systemPrompt + '\n\n';
-        }
+    const identityId = options.identityId || this.config.defaultIdentityId;
+    if (identityId) {
+      const identity = this.identities().find(i => i.id === identityId);
+      if (identity?.systemPrompt) {
+        identityPrompt = identity.systemPrompt + '\n\n';
       }
     }
 
@@ -3213,12 +3218,10 @@ ${prompt}`
 
     // Persona parity with the worker path: an active identity speaks here too.
     let identityPrompt = '';
-    if (this.store) {
-      const identityId = options.identityId || this.config.defaultIdentityId;
-      if (identityId) {
-        const identity = this.store.listIdentities().find((i) => i.id === identityId);
-        if (identity?.systemPrompt) identityPrompt = identity.systemPrompt + '\n\n';
-      }
+    const identityId = options.identityId || this.config.defaultIdentityId;
+    if (identityId) {
+      const identity = this.identities().find((i) => i.id === identityId);
+      if (identity?.systemPrompt) identityPrompt = identity.systemPrompt + '\n\n';
     }
 
     const history = (options.conversationHistory ?? []).slice(-10);
