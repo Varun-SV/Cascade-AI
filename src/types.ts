@@ -706,6 +706,13 @@ export interface T3ResultPayload {
    * whether the acceptance tests passed (acceptance-checks.ts).
    */
   commandRuns?: Array<{ command: string; ok: boolean }>;
+  /**
+   * The last thing this worker ran (a listing does not count) went well, and it has changed no
+   * program or data since. By what its tools did, not by what it says (second-look.ts).
+   */
+  tried?: boolean;
+  /** Its answer passed its self-test as it is, a correction included. Absent when the check was left out for the budget. */
+  checked?: boolean;
 }
 
 export interface T3Result extends T3ResultPayload { }
@@ -992,6 +999,8 @@ export interface CascadeConfig {
   planDraftReview?: boolean;
   /** Thorough runs that build files: the planner writes acceptance tests, workers pass them, a last section runs them. Default: true. */
   acceptanceChecks?: boolean;
+  /** Another worker tries the finished work and puts right what does not hold, where it can be run. Default: true. */
+  secondLook?: boolean;
   /** Thorough (T1) runs list unstated requirements before planning and hold the work to them. Default: true. */
   impliedRequirements?: boolean;
   /** Reflection / self-critique: goal-alignment critique + revise after self-test. Off by default. */

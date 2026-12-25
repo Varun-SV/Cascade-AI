@@ -546,6 +546,14 @@ export const CascadeConfigSchema = z.object({
    */
   acceptanceChecks: z.boolean().default(true),
   /**
+   * When a run has made something that can be tried by running it, another
+   * worker goes over the finished work before it is handed over: it writes
+   * down the rules the work has to keep, said or not, tries each, and puts
+   * right what does not hold (core/tiers/second-look.ts). Not at the Quick
+   * depth. A Thorough run that has it writes no acceptance tests beforehand.
+   */
+  secondLook: z.boolean().default(true),
+  /**
    * Thorough (T1) runs list the requirements a careful engineer would follow
    * though the request doesn't state them (input to refuse, who may do what,
    * exact money, data that must not be lost) before planning, and hold the

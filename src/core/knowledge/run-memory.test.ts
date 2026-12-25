@@ -1011,3 +1011,45 @@ describe('filesWritten leaves out local-only files (Codex on #402)', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('the files a run made', () => {
+  const put = (name: string, content = 'x'.repeat(50)) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), content); };
+
+  it('are those that were not there before, also when a script wrote them under a name nobody recorded', async () => {
+    put('old.csv'); put('edited.py'); put('touched.csv');
+    await new Promise((r) => setTimeout(r, 30));
+    const mem = new RunMemory(root);
+    put('new.py', 'print(1)'); mem.noteAuthor('w', path.join(root, 'new.py'), true);
+    put('edited.py', 'changed'); mem.noteAuthor('w', path.join(root, 'edited.py'), false);
+    const over = mem.noteCommandRan();
+    put('out/rota.csv'); put('touched.csv', 'by the script'); put('node_modules/a/index.js'); put('.cascade/x.py');
+    over();
+    expect(mem.filesCreated()).toEqual([{ path: 'new.py', chars: 8 }, { path: 'out/rota.csv', chars: 50 }]);
+    // By time alone they may be somebody else's: said apart from what is known to be the run's.
+    expect(mem.filesTouched()).toEqual({ sure: ['new.py', 'edited.py'], maybe: ['touched.csv', 'out/rota.csv'] });
+  });
+
+  it('are not what somebody else writes while nothing of the run runs, or while it only looks around', async () => {
+    const mem = new RunMemory(root);
+    const looking = mem.noteCommandRan(true);
+    put('unrelated.py');
+    looking();
+    mem.noteCommandRan()();
+    await new Promise((r) => setTimeout(r, 40));
+    put('later.py');
+    expect([mem.filesCreated().filter((f) => f.path === 'later.py'), mem.filesTouched().maybe.includes('later.py')]).toEqual([[], false]);
+    const quiet = new RunMemory(root);
+    quiet.noteCommandRan(true)();
+    expect([quiet.filesCreated(), quiet.filesTouched()]).toEqual([[], { sure: [], maybe: [] }]);
+    expect(quiet.ranCommands()).toBe(true);
+  });
+
+  it('leave out what a privacy rule keeps on this machine', () => {
+    const mem = new RunMemory(root, undefined, () => true, () => ({ hasPolicies: () => true, coversFile: (abs: string) => abs.includes('secret') }) as never);
+    const over = mem.noteCommandRan();
+    put('secret/pay.csv'); put('open.csv');
+    over();
+    expect(mem.filesCreated().map((f) => f.path)).toEqual(['open.csv']);
+    expect(mem.filesTouched()).toEqual({ sure: [], maybe: ['open.csv'] });
+  });
+});

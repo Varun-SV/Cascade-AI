@@ -283,6 +283,7 @@ export function applySettingsPayload(
     if (a['cloudStallTimeoutMs'] === null) delete config.cloudStallTimeoutMs;
     else { const n = num(a['cloudStallTimeoutMs'], 1000, 3_600_000); if (n !== undefined) config.cloudStallTimeoutMs = Math.floor(n); }
     if (typeof a['reflectionEnabled'] === 'boolean') config.reflection = { ...(config.reflection ?? {}), enabled: a['reflectionEnabled'] };
+    if (typeof a['secondLook'] === 'boolean') config.secondLook = a['secondLook'];
     if (typeof a['cascadeAuto'] === 'boolean') config.cascadeAuto = a['cascadeAuto'];
     if (['auto', 'T1', 'T2', 'T3'].includes(a['forceTier'] as string)) config.routing = { ...(config.routing ?? {}), forceTier: a['forceTier'] as NonNullable<CascadeConfig['routing']>['forceTier'] };
     if (typeof a['benchmarksLive'] === 'boolean') config.benchmarks = { ...(config.benchmarks ?? {}), live: a['benchmarksLive'] };
@@ -411,6 +412,7 @@ export function settingsSnapshot(config: CascadeConfig): SettingsSnapshot {
       cloudInferenceTimeoutMs: config.cloudInferenceTimeoutMs,
       cloudStallTimeoutMs: config.cloudStallTimeoutMs,
       reflectionEnabled: config.reflection?.enabled,
+      secondLook: config.secondLook,
       cascadeAuto: config.cascadeAuto,
       forceTier: config.routing?.forceTier,
       benchmarksLive: config.benchmarks?.live,

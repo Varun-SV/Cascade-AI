@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,6 +61,23 @@ describe('acceptanceChecksPrompt', () => {
     expect(p).toContain('files: api.py');
     expect(p).toMatch(/Invent no names/);
     expect(p).toContain('{"skip": true}');
+  });
+
+  it('asks for Python tests that run with nothing installed, and the command it names does', () => {
+    const p = acceptanceChecksPrompt('Build an expense tool', { sections: [section('api')] }, `${ACCEPTANCE_DIR}/run1`);
+    expect(p).not.toMatch(/pytest: /);
+    const command = /for Python, (python3? -m unittest discover -s \S+?)[;)]/.exec(p)![1]!;
+    // From the workspace, with the work under test beside Cascade's own folder.
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-unittest-'));
+    try {
+      fs.mkdirSync(path.join(ws, ACCEPTANCE_DIR, 'run1'), { recursive: true });
+      fs.writeFileSync(path.join(ws, 'work.py'), 'def two():\n    return 2\n');
+      const test = path.join(ws, ACCEPTANCE_DIR, 'run1', 'test_acceptance.py');
+      const run = (expected: number) => { fs.writeFileSync(test, `import unittest\nimport work\nclass T(unittest.TestCase):\n    def test_two(self):\n        self.assertEqual(work.two(), ${expected})\n`); return spawnSync('sh', ['-c', command], { cwd: ws, encoding: 'utf8' }); };
+      const good = run(2);
+      expect([good.status, good.stderr]).toEqual([0, expect.stringContaining('Ran 1 test')]);
+      expect(run(333).status).not.toBe(0);
+    } finally { fs.rmSync(ws, { recursive: true, force: true }); }
   });
 });
 

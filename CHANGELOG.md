@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Better work, not just more of it
+- **Finished work gets a second look.** When a run has made a program or data that can be tried, another worker goes over it before you get it. It is not told what the makers say about their work. It first writes down every rule the work has to keep, said or not, then tries each on the real thing, puts right what does not hold, and says under the answer what that was. On our own test requests, one strong model alone, and Cascade too, kept missing the same few things: a claim approved by the person who made it, a payment dated next year, an appointment moved after it was over.
+  - It happens at every depth but **Quick**. A few lines of code get it only in a Thorough run. It takes a few more minutes and cents. Switch it off under **Second look** in the settings (`/settings` in the terminal), or with `secondLook: false`.
+  - A Thorough run no longer writes tests before the work when it has one: those cost more and found less.
+- **The desktop app shows the whole answer when a run is over.** It kept only what had been written out live, and lost what came under it at the end, such as the note that a run's budget was used up.
+- **Tests that Cascade writes for Python need nothing installed.** They asked for pytest. Where that was missing, workers spent most of a run trying to get it.
+
 ### While a run works
 - **Say something to it.** Type in the message box during a run and press Enter, on the web, in the desktop app (Chat, Code and Mission Control) or in the terminal. A small model on your own key, or your local one, tells in about a second whether it changes the work or comes next, and whose part of the work a change touches.
   - **A change** goes to those managers, who work out what it means for each of their workers. The administrator is told at once and again when it is in, so the final check counts it as part of the request, not as a mistake. The desktop's Steer bar and `/steer` sent it to the workers alone, and the checks then failed work for following it.

@@ -120,6 +120,7 @@ export const SETTINGS: SettingItem[] = [
   { id: 'depth', section: 'models', label: 'Depth', help: RUN_DEPTHS.map((d) => `${d.depth}: ${d.help.toLowerCase()}`).join('. ') + '.', kind: 'choice', choices: RUN_DEPTHS.map((d) => d.depth),
     get: (c) => depthForTier(c.routing?.forceTier),
     set: (c, v) => { c.routing = { ...(c.routing ?? {}), forceTier: tierForDepth(parseDepth(String(v)) ?? 'auto') }; } },
+  { id: 'secondLook', section: 'models', label: 'Second look', help: 'Another worker tries the finished work and puts right what does not hold. For programs and data; not at the Quick depth. Costs a few more minutes and cents.', kind: 'toggle', ...field('secondLook', true) },
 
   // ── Account & sync ──
   { id: 'login', section: 'account', label: 'Sign in to Cascade Cloud', help: 'Continue your web chats here and sync settings between machines.', kind: 'action', action: 'login' },

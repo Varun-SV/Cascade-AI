@@ -546,7 +546,7 @@ export function App() {
       dispatch(clearEscalationForSession(data?.sessionId));
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
       if (!data?.sessionId || data.sessionId === sessionIdRef.current) {
-        dispatch(finalizeLastMessage({ finalOutput: data?.result?.output }));
+        dispatch(finalizeLastMessage({ finalOutput: data?.result?.output, stopped: data?.stopped }));
         if (data?.result?.output) answerArrived(splitThinking(data.result.output).answer);
       }
       if (data?.sessionId) dispatch(saidChanged({ type: 'over', sessionId: data.sessionId, steered: data.result?.steered, well: !data.stopped }));

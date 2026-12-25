@@ -1071,7 +1071,7 @@ describe('the acceptance tests', () => {
       plan: () => plan([section('api', 'Backend')]), review: (a) => (a.nth === 1 ? review.passed : 'APPROVED'),
       tests: (a) => { const dir = /Put the file under (\S+)\//.exec(a.text)![1]; return JSON.stringify({ path: `${dir}/test_it.py`, command: `python3 -m pytest -q ${dir}/test_it.py`, content: 'def test_it(): assert True' }); },
       work: (a) => (a.text.includes(RUST) ? 'now in Rust' : 'done'),
-    }, { config: { acceptanceChecks: true, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
+    }, { config: { acceptanceChecks: true, secondLook: false, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
     await r.when('review');
     const before = r.of('work').length;
     return { ...r, approve: () => review.open('APPROVED'), since: () => r.of('work').slice(before).map((a) => a.text) };
@@ -1093,7 +1093,7 @@ describe('the acceptance tests', () => {
   it('hold on to a change they are written with, which still goes to whose part it is', async () => {
     const planning = gate<string>();
     const writing = gate<string>();
-    const r = await start('T1', { plan: () => planning.passed, tests: () => writing.passed, work: () => 'done' }, { config: { acceptanceChecks: true, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
+    const r = await start('T1', { plan: () => planning.passed, tests: () => writing.passed, work: () => 'done' }, { config: { acceptanceChecks: true, secondLook: false, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
     await r.when('plan');
     const { id } = r.cascade.steer(RUST);
     await r.when('sort');
@@ -1113,7 +1113,7 @@ describe('the acceptance tests', () => {
   it('let go of it when none come of that', async () => {
     const planning = gate<string>();
     const writing = gate<string>();
-    const r = await start('T1', { plan: () => planning.passed, tests: () => writing.passed, work: () => new Promise((s) => setTimeout(() => s('done'), 60)) }, { config: { acceptanceChecks: true, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
+    const r = await start('T1', { plan: () => planning.passed, tests: () => writing.passed, work: () => new Promise((s) => setTimeout(() => s('done'), 60)) }, { config: { acceptanceChecks: true, secondLook: false, autonomy: 'auto', tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: ['file_write', 'file_read', 'shell'] } } });
     await r.when('plan');
     const { id } = r.cascade.steer(RUST);
     await r.when('sort');

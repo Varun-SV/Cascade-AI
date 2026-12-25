@@ -4,7 +4,8 @@
 
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
-import { formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
+import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
+import { canBeTried } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
@@ -635,6 +636,10 @@ export class T3Worker extends BaseTier implements Steerable {
   private onlyMentioned = new Set<string>();
   /** Shell commands this worker ran and whether each exited successfully (T3Result.commandRuns). */
   private commandRuns: Array<{ command: string; ok: boolean }> = [];
+  /** What it ran last went well, and it has changed no program or data since (T3Result.tried). */
+  private tried = false;
+  /** Its answer, as it is now, passed its self-test (T3Result.checked). */
+  private checked = false;
   /** 0 = top-level worker (may request reinforcements); 1 = a spawned reinforcement (may not). */
   private reinforcementDepth = 0;
   /** Sibling-worker requests this worker made via request_workers (T3→T2). */
@@ -1024,6 +1029,9 @@ export class T3Worker extends BaseTier implements Steerable {
     earlier?: string,
   ): Promise<T3Result> {
     const revising = earlier !== undefined;
+    // Whatever it is told now, the work may have changed since it last ran anything.
+    this.tried = false;
+    this.checked = false;
     let output = earlier ?? '';
     let toolCalls: ToolCall[] = [];
     // Counts every correction round this subtask actually took. It used to be
@@ -1191,6 +1199,7 @@ export class T3Worker extends BaseTier implements Steerable {
         }
         issues.push(describeFailedCheck(testResult));
       }
+      this.checked = true;
 
       // ── Reflection / self-critique (goal-alignment, opt-in) ──
       const reflectCfg = this.router.getReflectionConfig?.() ?? { enabled: false, maxRounds: 1 };
@@ -2042,7 +2051,7 @@ export class T3Worker extends BaseTier implements Steerable {
     // the board then knows who made each file (see authorize's delete check).
     const touches = board ? assessRisk(tc.name, tc.input, this.artifactRoot()) : undefined;
     // Its writes may not all be named (a script's own filenames): see RunMemory.noteCommandRan.
-    if (tc.name === 'shell' || tc.name === 'run_code') board?.noteCommandRan?.();
+    const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input)) : undefined;
     const writes = touches?.writes ?? [];
     const before = new Map(writes.map((p) => [p, fileStamp(p)] as const));
 
@@ -2107,6 +2116,7 @@ export class T3Worker extends BaseTier implements Steerable {
         } : {}),
       });
       commandEnded?.();
+      commandOver?.();
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -2128,6 +2138,19 @@ export class T3Worker extends BaseTier implements Steerable {
       if (this.isFileOperation(tc.name) && typeof tc.input['path'] === 'string') {
         try { board?.noteWritten(this.id, resolveInWorkspace(this.artifactRoot(), tc.input['path']), heldWasCurrent); } catch { /* outside the workspace: not tracked */ }
       }
+      // On another machine there is nothing to look at from here: what it was sent is what is known.
+      if (this.isFileOperation(tc.name) && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !/^(Tool error|Error:)/.test(text)) {
+        const there = this.router.getRunMemory?.(this.artifactRoot());
+        const long = (field: string) => String(tc.input[field] ?? '').length;
+        if (tc.name === 'file_write') there?.noteMadeElsewhere?.(String(tc.input['path'] ?? ''), long('content'));
+        if (tc.name === 'file_edit') there?.noteEditedElsewhere?.(String(tc.input['path'] ?? ''), long('new_string') - long('old_string'));
+      }
+      const wentWell = !/^(Tool error|Error:|Exit (?!0\b)|Execution (failed|timed out))/.test(text);
+      // What a script wrote there can't be seen from here. The script itself says how much it may be.
+      if (wentWell && (tc.name === 'shell' || tc.name === 'run_code') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !callReadsOnly(tc.name, tc.input)) {
+        this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
+      }
+      this.noteTried(tc, wentWell);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
@@ -2144,9 +2167,11 @@ export class T3Worker extends BaseTier implements Steerable {
       return rewriteNote ? `${text}${rewriteNote}` : text;
     } catch (err) {
       commandEnded?.();
+      commandOver?.();
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });
+      this.noteTried(tc, false);
       if (tc.name === 'shell' && typeof tc.input['command'] === 'string') this.commandRuns.push({ command: tc.input['command'], ok: false });
       this.callsOpen = Math.max(0, this.callsOpen - 1);
       // The fallback below runs other tools in this one's place, which the board
@@ -3183,7 +3208,19 @@ Begin execution now.`;
       ...(final ? { final: true } : {}),
       reinforcements: this.pendingReinforcements.length ? this.pendingReinforcements : undefined,
       commandRuns: this.commandRuns.length ? [...this.commandRuns] : undefined,
+      ...(this.tried ? { tried: true } : {}),
+      ...(this.checked ? { checked: true } : {}),
     });
+  }
+
+  /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
+  private noteTried(tc: ToolCall, ok: boolean): void {
+    if (tc.name === 'shell' || tc.name === 'run_code') {
+      // Two files that differ are a finding, though comparing them only reads.
+      const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(String(tc.input['command'] ?? ''));
+      if (!callReadsOnly(tc.name, tc.input) || (compares && !ok)) this.tried = ok;
+    }
+    else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = false;
   }
 
   /** The file a call writes whole (a rewrite, not an edit), absolute; undefined for any other call. */

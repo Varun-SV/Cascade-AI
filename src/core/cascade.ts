@@ -59,7 +59,9 @@ import { buildMediaTools, type AssetSink, type MediaMirror } from '../tools/gene
 import { buildReportImageTools, type ImageSink } from '../tools/report-images.js';
 import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.js';
 import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
-import { craftNotes, looksLikeBuildRequest } from './tiers/domain-checklists.js';
+import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
+import { acceptanceDirFor } from './tiers/acceptance-checks.js';
+import { LOOK_UNFINISHED, lookedThrough, mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
@@ -2797,6 +2799,26 @@ ${prompt}`
       });
     };
 
+    // Somebody who did not make it goes over what was made (tiers/second-look.ts), and says under
+    // the answer what was put right. A Thorough run has it as a section of its own.
+    const lookAgain = async (answer: string): Promise<string> => {
+      // Nor where the model fails every call: that is what the answer will say.
+      if (runBreaker.reason() || !mayLookAgain(this.router, this.toolRegistry, this.config)) return answer;
+      const look = new T3Worker(this.router, this.toolRegistry, 'root');
+      look.setHierarchyContext('You go over work that somebody else has finished. There is no manager in this run.');
+      if (identityPrompt) look.setSystemPromptOverride(identityPrompt);
+      if (this.store) look.setStore(this.store, taskId);
+      look.setPermissionEscalator(escalator);
+      if (toolCreator) look.setToolCreator(toolCreator);
+      bindTierEvents(look);
+      const result = await look.execute({
+        ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router) }),
+        parentT2: 'root', askedFor: '',
+      }, taskId, options.signal);
+      const said = typeof result.output === 'string' ? result.output.trim() : '';
+      return `${answer}\n\n---\n\n${said && lookedThrough(result) ? said : LOOK_UNFINISHED}`;
+    };
+
     try {
     if (complexity === 'Simple') {
       const t3 = new T3Worker(this.router, this.toolRegistry, 'root');
@@ -2829,6 +2851,8 @@ ${prompt}`
       steering?.attach(t3);
       const t3Result = await t3.execute(assignment, taskId, options.signal);
       finalOutput = typeof t3Result.output === 'string' ? t3Result.output : JSON.stringify(t3Result.output);
+      // Also, and most of all, when its own check still had doubts.
+      if (forceTier !== 'T3' && t3Result.status !== 'FAILED') finalOutput = await lookAgain(finalOutput);
       this.emit('tier:status', { tierId: 't3-root', status: 'COMPLETED', role: 'T3' });
     } else if (complexity === 'Moderate') {
       const t2 = new T2Manager(this.router, this.toolRegistry, 'root');
@@ -2931,6 +2955,7 @@ ${prompt}`
             : 'The task could not be completed — the model returned no usable output.';
         }
       }
+      if (t2Result.t3Results.some((r: T3Result) => r.status !== 'FAILED')) finalOutput = await lookAgain(finalOutput);
     } else {
       const t1 = new T1Administrator(this.router, this.toolRegistry, this.config);
       t1.setRunBreaker(runBreaker);

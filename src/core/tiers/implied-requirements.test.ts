@@ -106,7 +106,7 @@ describe('a Thorough run', () => {
     const { t1, inner } = admin({}, async () => { throw new Error('rate limited'); });
     await expect(t1.execute(GOAL, 'task')).resolves.toMatchObject({ output: 'the answer' });
     const planned = vi.mocked(inner.decomposeTask).mock.calls[0]![0];
-    expect(planned).toContain('Nobody approves or signs off their own item');
+    expect(planned).toContain('Nobody approves, rejects, signs off or pays out their own item');
     expect(planned).toContain('never as floating point');
   });
 
@@ -150,7 +150,7 @@ describe('a Thorough run', () => {
       await t1.execute(GOAL, 'task');
       expect(vi.mocked(router.generate).mock.calls.length > 0).toBe(called);
       // Skipped for the budget, the free checklists stand in.
-      if (!called) expect(vi.mocked(inner.decomposeTask).mock.calls[0]![0]).toContain('Nobody approves or signs off their own item');
+      if (!called) expect(vi.mocked(inner.decomposeTask).mock.calls[0]![0]).toContain('Nobody approves, rejects, signs off or pays out their own item');
     }
   });
 

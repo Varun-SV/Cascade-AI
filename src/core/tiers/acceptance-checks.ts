@@ -22,6 +22,8 @@ import type { T1ToT2Assignment, T2Result } from '../../types.js';
 /** Where the tests go, relative to the workspace: inside Cascade's own folder, readable by workers. */
 export const ACCEPTANCE_DIR = '.cascade/acceptance';
 const MAX_TEST_CHARS = 60_000;
+/** Python by the name it has on this system. Its unittest is always there; pytest often is not, and workers spent most of a run trying to get it. */
+const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
 const MAX_COMMAND_CHARS = 300;
 /** Section id of the step that runs the tests; a fix pass adds its own. */
 export const ACCEPTANCE_SECTION_ID = 'acceptance-checks';
@@ -61,8 +63,8 @@ Write ONE test file that checks the finished work from the outside, the way the 
 Rules:
 - Test only what the request, its unstated requirements or the plan say. Invent no names: where the request leaves a name open, use the plan's.
 - Small tests, each named for the one requirement it checks. At most 25.
-- Use the language and the usual test runner of what is being built (for Python, pytest; for JavaScript or TypeScript, node:test), and only the standard library besides the code under test.
-- Put the file under ${dir}/ and give the one command that runs it from the workspace root (for pytest: python3 -m pytest -q ${dir}/test_acceptance.py).
+- Use the language of what is being built, and a test runner that comes with it: for Python, unittest; for JavaScript or TypeScript, node:test. Only the standard library besides the code under test. Nothing may have to be installed: whether it is, and can be, is not known here.
+- Put the file under ${dir}/ and give the one command that runs it from the workspace root (for Python, ${PYTHON} -m unittest discover -s ${dir}; the file is then ${dir}/test_acceptance.py, and imports the work as from the workspace root).
 - If nothing is being built that a test can run (a question, writing, research, a design, a document), skip.
 
 Reply with only JSON, one of:
