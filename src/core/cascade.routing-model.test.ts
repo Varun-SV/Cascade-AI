@@ -15,7 +15,7 @@ const LAN: ProviderConfig = { type: 'openai-compatible', baseUrl: 'http://192.16
 const ASK = 'implement the new caching layer for the parser module with thorough coverage';
 
 /** Which models are asked how deep a run should go, in order, and what came of it. */
-async function route(t1: ModelInfo, t3: ModelInfo, says: Record<string, string>, more: { pinned?: string[]; providers?: ProviderConfig[] } = {}) {
+async function route(t1: ModelInfo, t3: ModelInfo, says: Record<string, string | Error>, more: { pinned?: string[]; providers?: ProviderConfig[] } = {}) {
   const cascade = new Cascade({
     version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false },
     telemetry: { enabled: false }, memory: { maxSessionMessages: 1000, autoSummarizeAt: 150000, retentionDays: 90 }, workspace: {},
@@ -28,7 +28,7 @@ async function route(t1: ModelInfo, t3: ModelInfo, says: Record<string, string>,
   for (const tier of more.pinned ?? []) (router['pinnedTiers'] as Map<string, unknown>).set(tier, { pin: tiers.get(tier)!.id, model: tiers.get(tier)!.id });
   const asked: string[] = [];
   router['getProvider'] = (m: ModelInfo) => ({
-    generate: async () => { asked.push(m.id); return { content: says[m.id] ?? 'Complex', finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } }; },
+    generate: async () => { asked.push(m.id); const said = says[m.id] ?? 'Complex'; if (said instanceof Error) throw said; return { content: said, finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } }; },
   });
   const verdict = await (cascade as unknown as { determineComplexity(p: string, w: string): Promise<string> }).determineComplexity(ASK, '/dummy');
   return { asked, verdict };
@@ -41,6 +41,16 @@ describe('the model that decides how much a request needs', () => {
 
   it('gives way to the strong one when its answer cannot be read', async () => {
     expect(await route(model('strong'), model('small'), { small: 'Well, that depends on a few things.', strong: 'Moderate' })).toEqual({ asked: ['small', 'strong'], verdict: 'Moderate' });
+  });
+
+  it('gives way to the strong one when it fails, as when a long conversation does not fit it', async () => {
+    const tooLong = Object.assign(new Error("This model's maximum context length is 128000 tokens. However, your messages resulted in 190000 tokens."), { status: 400 });
+    expect(await route(model('strong'), model('small'), { small: tooLong, strong: 'Complex' })).toEqual({ asked: ['small', 'strong'], verdict: 'Complex' });
+  });
+
+  it('does not when the run was stopped meanwhile', async () => {
+    const stopped = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+    expect((await route(model('strong'), model('small'), { small: stopped })).asked).toEqual(['small']);
   });
 
   it('is not a small model the user pinned, which they chose for other work', async () => {

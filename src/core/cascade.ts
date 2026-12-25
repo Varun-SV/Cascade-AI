@@ -2311,7 +2311,13 @@ ${prompt}`
 
     try {
       const quick = this.router.quickTier();
-      let { content, match } = await ask(quick);
+      let { content, match } = await ask(quick).catch((err: unknown) => {
+        const stopped = err instanceof CascadeCancelledError
+          || (err instanceof Error && (err.name === 'BudgetExceededError' || err.name === 'BudgetWrapUpError'));
+        if (quick === 'T1' || stopped) throw err;
+        // A small model fails where the strong one need not: a long conversation doesn't fit it.
+        return { content: '', match: null };
+      });
       if (!match && quick !== 'T1') ({ content, match } = await ask('T1'));
       const reason = content.replace(/^\S+\s*[—–-]*\s*/, '').trim();
       let verdict: TaskComplexity;
