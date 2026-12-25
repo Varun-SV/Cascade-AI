@@ -913,15 +913,21 @@ export class RunMemory {
   /**
    * A command or script ran in this run (shell, run_code): it can write files
    * whose names nothing inferred, so a planned file that changed may be its
-   * work (T1's wroteThisRun; Codex on #400).
+   * work (T1's wroteThisRun; Codex on #400). To be called again when it is over: that gives the
+   * files that changed meanwhile.
    */
-  noteCommandRan(readsOnly = false): () => void {
+  noteCommandRan(readsOnly = false): () => string[] {
     this.commandsRan = true;
-    if (readsOnly) return () => {};
+    if (readsOnly) return () => [];
+    const began = Date.now();
     // Some filesystems lag a few milliseconds behind the clock.
-    const span = { from: Date.now() - 10, to: Number.POSITIVE_INFINITY };
+    const span = { from: began - 10, to: Number.POSITIVE_INFINITY };
     this.commandSpans.push(span);
-    return () => { span.to = Date.now() + 10; };
+    return () => {
+      span.to = Date.now() + 10;
+      // Without that slack: what was written right before it is not its doing.
+      return this.fromCommands((stat) => stat.mtimeMs, [{ ...span, from: began }]).map(([file]) => file);
+    };
   }
 
   /** Whether any command or script ran in this run. */
@@ -988,8 +994,8 @@ export class RunMemory {
    * Files of the project from while a command ran that can write some, under names it works out
    * itself and no record holds. Not hidden ones, nor what is installed or built.
    */
-  private fromCommands(when: (stat: fs.Stats) => number): Array<[string, number]> {
-    if (!this.commandSpans.length) return [];
+  private fromCommands(when: (stat: fs.Stats) => number, spans: ReadonlyArray<{ from: number; to: number }> = this.commandSpans): Array<[string, number]> {
+    if (!spans.length) return [];
     const rules = this.privacy();
     const found: Array<[string, number]> = [];
     const folders = [this.root];
@@ -1007,7 +1013,7 @@ export class RunMemory {
         try {
           const stat = fs.statSync(abs);
           const at = when(stat);
-          if (this.commandSpans.some((span) => at >= span.from && at <= span.to)) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
+          if (spans.some((span) => at >= span.from && at <= span.to)) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
         } catch { /* gone since */ }
       }
     }

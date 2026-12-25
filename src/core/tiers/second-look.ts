@@ -30,6 +30,8 @@ const CAN_BE_TRIED = /\.(html?|py|ipynb|js|mjs|cjs|ts|mts|cts|tsx|jsx|vue|svelte
 /** Settings and lock files say nothing about whether the work is right. */
 const NOT_THE_WORK = /(^|\/)(package(-lock)?|tsconfig[^/]*|composer|\.[^/]*)\.json$|(^|\/)(node_modules|\.[^/]+|dist|build)\//i;
 export const canBeTried = (file: string): boolean => CAN_BE_TRIED.test(file) && !NOT_THE_WORK.test(file);
+/** Not data: a program writes that when it is run, which is no change of the work. */
+export const isProgram = (file: string): boolean => canBeTried(file) && !/\.(csv|tsv|json|xlsx|html?)$/i.test(file);
 /** Less than this is seen at a glance: about sixty lines. */
 const WORTH_CHARS = 2_500;
 /** Tables that documents go by are worth it sooner: a script can hold the one against the other. */
@@ -87,7 +89,7 @@ export function workTouched(router: CascadeRouter, tools: ToolRegistry): { sure:
 /** Commands that run a project's tests, whatever they name. */
 const RUNS_TESTS = new RegExp(`^(?:${[
   '(?:npm|pnpm|yarn|bun)(?: run)? test\\b', '(?:python[\\d.]*|py)(?: -\\w+)* -m (?:unittest|pytest)\\b', '(?:npx )?(?:pytest|vitest|jest|mocha|ava|playwright|phpunit|rspec)\\b',
-  '(?:go|cargo|dotnet|deno|swift|mix|flutter|zig) test\\b', 'node(?: --[\\w-]+)*? --test\\b', '(?:mvn|gradle|\\./gradlew|make)\\b.*\\b(?:test|check|verify)\\b',
+  '(?:go|cargo|dotnet|deno|swift|mix|flutter|zig) test\\b', '(?:python[\\d.]*|py)(?: -\\w+)* (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?: |$)', 'node(?: --[\\w-]+)*? --test\\b', '(?:mvn|gradle|\\./gradlew|make)\\b.*\\b(?:test|check|verify)\\b',
 ].join('|')})`);
 
 /** What the work is, to tell whether a command had to do with it. */
@@ -97,18 +99,71 @@ export interface TheWork {
   files: readonly string[];
 }
 
-/** Whether a command (or a script's code) runs the work, its tests or the worker's own script on it. */
-export function concernsTheWork(command: string, { dir, files }: TheWork): boolean {
-  const text = command.replace(/\\/g, '/');
-  if (text.includes(dir)) return true;
-  if (text.split(/&&|\|\||[;|\n]/).some((part) => RUNS_TESTS.test(part.trim().replace(/\s+/g, ' ')))) return true;
-  // By its name, or as a module is imported: `claims.py` in `import claims`.
-  const words = new Set(text.split(/[^\w.-]+/).flatMap((w) => [w, w.replace(/^\.+|\.+$/g, ''), ...w.split('.')]));
+/** What comes before the program a command starts. */
+const BEFORE_IT = /^(?:(?:env|sudo|time|exec|do|then|else|if|while|!|\(|\{|timeout(?: -\S+)* \S+|\w+=\S*) )+/;
+/** Programs that run what they are given: a script, or code. */
+const RUNS_CODE = /^(?:python[\d.]*|py|node|bun|deno|tsx|ts-node|npx|bash|sh|zsh|ruby|php|perl|java|Rscript|julia|lua|go run|cargo run|dotnet run|run_code)(?: |$)/;
+
+/** The code of a script, as a command that runs it. */
+export const asCommand = (code: string): string => `run_code <<'END_OF_CODE'\n${code}\nEND_OF_CODE`;
+
+/** The lines of a command, each with the text that is handed to it (a heredoc). */
+function linesOf(command: string): Array<{ line: string; given: string }> {
+  const out: Array<{ line: string; given: string }> = [];
+  const lines = command.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const tag = /<<-?\s?["']?(\w+)/.exec(line)?.[1];
+    const from = i + 1;
+    if (tag) { i = from; while (i < lines.length && lines[i]!.trim() !== tag) i++; }
+    out.push({ line, given: tag ? lines.slice(from, i).join('\n') : '' });
+  }
+  return out;
+}
+
+/** Whether a text names a file of the work, or as a module is imported: `claims.py` in `import claims`. */
+function names(text: string, files: readonly string[]): boolean {
+  const words = new Set(text.split(/[^\w.-]+/).flatMap((w) => [w, w.replace(/^\.+/, ''), ...w.split('.')]));
   return files.some((file) => {
     const name = file.split('/').at(-1)!;
     const stem = name.replace(/\.[^.]*$/, '');
     return words.has(name) || (stem.length > 2 && (words.has(stem) || words.has(`test_${stem}`)));
   });
+}
+
+/**
+ * Whether a command runs the work, its tests, or the worker's own script on it. To make the folder
+ * for that script, write it or copy a file is none of these, though the same names stand in it.
+ */
+export function concernsTheWork(command: string, { dir, files }: TheWork): boolean {
+  let inDir = false;
+  // A folder that is kept in a variable first.
+  const kept = new Map<string, string>();
+  const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
+  for (const { line, given } of linesOf(command.replace(/\\/g, '/'))) {
+    for (const part of line.split(/&&|\|\||[;|]/)) {
+      const own = /^\s*(?:export )?(\w+)=["']?([^\s"']*)["']?\s*$/.exec(part);
+      if (own) { kept.set(own[1]!, own[2]!); continue; }
+      const run = spelt(part.trim().replace(/\s+/g, ' ')).replace(BEFORE_IT, '');
+      if (run.startsWith('cd ')) { inDir = run.includes(dir); continue; }
+      if (RUNS_TESTS.test(run)) return true;
+      const [first = '', ...rest] = run.split(' ');
+      if (first.includes('/') && (first.includes(dir) || names(first, files))) return true;
+      if (!RUNS_CODE.test(run)) continue;
+      // As a script to run, not in the code of one, where it may be what is written.
+      if (rest.some((word) => !/[()]/.test(word) && (word.includes(dir) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
+      if (names(rest.join(' '), files) || names(given, files)) return true;
+    }
+  }
+  return false;
+}
+
+/** What is left as evidence of a command that changed a program itself: what it ran after that. */
+export function afterItsChange(command: string): string {
+  const lines = linesOf(command);
+  const last = lines.at(-1)!;
+  const parts = last.line.split(/&&|;/);
+  return last.given || (lines.length === 1 && parts.length === 1) ? '' : parts.at(-1)!.trim();
 }
 
 /**

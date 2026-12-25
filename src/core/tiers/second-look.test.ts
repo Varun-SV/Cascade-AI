@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { concernsTheWork, secondLookPrompt, worthSecondLook } from './second-look.js';
+import { afterItsChange, asCommand, concernsTheWork, secondLookPrompt, worthSecondLook } from './second-look.js';
 
 const PROMPT = 'Build a small tool for our expense claims: staff submit them, a manager approves them. Save it as claims.py';
 const LOOK = '**Second look**';
@@ -40,12 +40,30 @@ const useThere = (r: Awaited<ReturnType<typeof start>>, says?: string) => { for 
 const looks = (r: Awaited<ReturnType<typeof start>>) => r.of('work', about(LOOK));
 
 describe('concernsTheWork', () => {
-  const work = { dir: '.cascade/acceptance/run1', files: ['src/claims.py', 'web/index.html', 'a.py'] };
+  const dir = '.cascade/acceptance/run1';
+  const work = { dir, files: ['src/claims.py', 'web/index.html', 'a.py'] };
+  const heredoc = (first: string, body: string, after = '') => `${first} <<'PY'\n${body}\nPY${after}`;
   it.each([
-    'python3 .cascade/acceptance/run1/check.py', 'python3.12 -m unittest -v test_claims', "python - <<'PY'\nimport claims\nPY", 'node check.mjs web/index.html',
-    'npm test', 'npm run test:unit', 'python3 -m unittest', 'cd api && pytest -q', 'go test ./...', 'node --test', 'cargo test', 'python a.py',
+    `python3 ${dir}/check.py`, `PYTHONPATH=. timeout 60 python3 -B /work/${dir}/check.py --all`, `cd ${dir} && python3 check.py`, `bash ${dir}/run.sh`, `./${dir}/run.sh`,
+    'python3.12 -m unittest -v test_claims', heredoc('python3 -', 'import claims\nclaims.approve(1)'), 'python3 -c "import claims; claims.approve(1)"', 'node check.mjs web/index.html',
+    'npm test', 'npm run test:unit', 'python3 -m unittest', 'cd api && pytest -q', 'go test ./...', 'node --test', 'cargo test', 'python a.py', 'for seed in 0 1; do PYTHONHASHSEED=$seed python3 -m unittest || exit 1; done', 'if ! python3 a.py; then exit 1; fi', 'PYTHONDONTWRITEBYTECODE=1 python bin/test --no-colors core', 'python tests/runtests.py queries',
+    `set -eu\nchecks="/work/${dir}"\npython3 "$checks/check.py"`, `D=${dir}; python3 ${'${D}'}/check.py`, heredoc('python3 -', "open('x', 'w')", '\npython3 -m unittest'),
   ])('yes: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
-  it.each(['node -e "process.exit(0)"', 'python3 -c "print(1)"', 'true', 'pip install pytest', 'echo reclaimsome', 'mkdir latest', 'python b.py'])('no: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+  it.each([
+    'node -e "process.exit(0)"', 'python3 -c "print(1)"', 'true', 'pip install pytest', 'echo reclaimsome', 'mkdir latest', 'python b.py',
+    `mkdir -p ${dir}`, `D=${dir}; mkdir -p $D`, 'for f in *.py; do cp $f /tmp; done', 'python setup.py install', heredoc(`cat > ${dir}/check.py`, 'import claims\nclaims.approve(1)'), heredoc(`mkdir -p ${dir} && cat > ${dir}/test_claims.py`, 'python3 -m unittest'), `chmod +x ${dir}/run.sh`,
+    'cp src/claims.py /tmp', "sed -i 's/a/b/' src/claims.py", 'git add src/claims.py', 'rm -f a.py', `python3 -c "open('${dir}/check.py', 'w').write('x')"`,
+  ])('no: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+  it('takes the code of a script as it is', () => {
+    expect(concernsTheWork(asCommand('import claims\nassert claims.approve'), work)).toBe(true);
+    expect(concernsTheWork(asCommand('print(1)'), work)).toBe(false);
+  });
+  it('of a command that changed the work, only what it ran afterwards is left', () => {
+    expect(afterItsChange(heredoc('python3 -', "open('src/claims.py', 'w')", '\npython3 -m unittest'))).toBe('python3 -m unittest');
+    expect(afterItsChange("sed -i 's/a/b/' src/claims.py && python3 -m unittest")).toBe('python3 -m unittest');
+    expect([afterItsChange('python3 edit.py claims.py'), afterItsChange(heredoc('python3 -', 'import claims'))]).toEqual(['', '']);
+  });
+  it('is not slowed down by thousands of open heredocs', () => { expect(concernsTheWork("<<'A'\n".repeat(50_000), work)).toBe(false); });
 });
 
 describe('worthSecondLook', () => {
@@ -205,6 +223,7 @@ describe('the second look', () => {
   it.each([
     ['only says that it tried', steps(REPORT)],
     ['changed something and did not try it after that', steps(ranIt, write('claims.py', code('def approve(who): refuse_own(who)')), REPORT)],
+    ['changed the work by a script, and did not try it after that', steps(ranIt, { toolCalls: [{ id: 'by', name: 'shell', input: { command: `node -e "const f = require('fs'); f.writeFileSync('claims.py', f.readFileSync('claims.py', 'utf8') + 'x = 1')"` } }] }, REPORT)],
     ['ran something that has nothing to do with the work', steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranNothing, REPORT)],
     ['only looked around', steps({ toolCalls: [{ id: 'ls', name: 'shell', input: { command: 'ls -la' } }] }, REPORT)],
     ['compared two files in the end, and they differed', steps(ranIt, { toolCalls: [{ id: 'cmp', name: 'shell', input: { command: 'cmp claims.py package.json' } }] }, REPORT)],

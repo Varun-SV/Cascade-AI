@@ -1021,9 +1021,11 @@ describe('the files a run made', () => {
     const mem = new RunMemory(root);
     put('new.py', 'print(1)'); mem.noteAuthor('w', path.join(root, 'new.py'), true);
     put('edited.py', 'changed'); mem.noteAuthor('w', path.join(root, 'edited.py'), false);
+    await new Promise((r) => setTimeout(r, 15));
     const over = mem.noteCommandRan();
+    await new Promise((r) => setTimeout(r, 15)); // a program takes that long to start
     put('out/rota.csv'); put('touched.csv', 'by the script'); put('node_modules/a/index.js'); put('.cascade/x.py');
-    over();
+    expect(over().sort()).toEqual(['out/rota.csv', 'touched.csv']);
     expect(mem.filesCreated()).toEqual([{ path: 'new.py', chars: 8 }, { path: 'out/rota.csv', chars: 50 }]);
     // By time alone they may be somebody else's: said apart from what is known to be the run's.
     expect(mem.filesTouched()).toEqual({ sure: ['new.py', 'edited.py'], maybe: ['touched.csv', 'out/rota.csv'] });

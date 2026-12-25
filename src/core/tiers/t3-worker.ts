@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { canBeTried } from './second-look.js';
+import { afterItsChange, asCommand, canBeTried, isProgram } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import fs from 'node:fs/promises';
@@ -2116,7 +2116,7 @@ export class T3Worker extends BaseTier implements Steerable {
         } : {}),
       });
       commandEnded?.();
-      commandOver?.();
+      const changed = commandOver?.() ?? [];
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -2150,7 +2150,7 @@ export class T3Worker extends BaseTier implements Steerable {
       if (wentWell && (tc.name === 'shell' || tc.name === 'run_code') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !callReadsOnly(tc.name, tc.input)) {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
-      this.noteTried(tc, wentWell);
+      this.noteTried(tc, wentWell, changed.some(isProgram));
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
@@ -3216,14 +3216,15 @@ Begin execution now.`;
   }
 
   /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
-  private noteTried(tc: ToolCall, ok: boolean): void {
+  private noteTried(tc: ToolCall, ok: boolean, changedProgram = false): void {
     if (tc.name === 'shell' || tc.name === 'run_code') {
+      const command = tc.name === 'shell' ? String(tc.input['command'] ?? '') : asCommand(String(tc.input['code'] ?? ''));
+      const readsOnly = callReadsOnly(tc.name, tc.input);
       // Two files that differ are a finding, though comparing them only reads.
-      const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(String(tc.input['command'] ?? ''));
-      if (!ok && (compares || !callReadsOnly(tc.name, tc.input))) this.tried = [];
-      else if (ok && !callReadsOnly(tc.name, tc.input)) this.tried = [...this.tried, String(tc.input['command'] ?? tc.input['code'] ?? '')].slice(-20);
-    }
-    else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
+      const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
+      if (!ok ? compares || !readsOnly : changedProgram) this.tried = [];
+      if (ok && !readsOnly) this.tried = [...this.tried, changedProgram ? afterItsChange(command) : command].filter(Boolean).slice(-20);
+    } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
   }
 
   /** The file a call writes whole (a rewrite, not an edit), absolute; undefined for any other call. */
