@@ -2818,7 +2818,7 @@ ${prompt}`
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       const said = typeof result.output === 'string' ? result.output.trim() : '';
-      return `${answer}\n\n---\n\n${said && lookedThrough(result) ? said : LOOK_UNFINISHED}`;
+      return `${answer}\n\n---\n\n${said && lookedThrough(result, { dir: acceptanceDirFor(taskId), files: Object.values(workTouched(this.router, this.toolRegistry)).flat() }) ? said : LOOK_UNFINISHED}`;
     };
 
     try {

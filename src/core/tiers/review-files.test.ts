@@ -88,6 +88,20 @@ describe('filesForReview', () => {
     expect(await filesForReview(host(dir), { theirs: ['notes.md', 'app.py'], maybe: [] }, 9_000)).toMatch(/of this machine[^]*<\/file>$/);
   }));
 
+  it('keeps to its room, names and all, however many files there are', () => inFolder(async (dir) => {
+    const names = Array.from({ length: 600 }, (_, i) => `generated/packages/component-with-a-long-name-${i}/index.ts`);
+    for (const name of names) { fs.mkdirSync(path.join(dir, path.dirname(name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), ''); }
+    for (const room of [0, 100, 500, 3_000, 20_000]) {
+      const text = await filesForReview(host(dir), { theirs: names, maybe: [] }, room);
+      expect(text.length, String(room)).toBeLessThanOrEqual(room);
+      if (room >= 500) expect(text).toMatch(/not shown here: [^\n]*and \d+ more\. They are not missing/);
+      const both = await filesForReview(host(dir), { theirs: names.slice(0, 300), maybe: names.slice(300) }, room);
+      expect(both.length, String(room)).toBeLessThanOrEqual(room);
+    }
+    const there = await filesForReview(host(dir, { getTool: () => ({ remote: true }) }), { theirs: names, maybe: names }, 1_000);
+    expect(there.length).toBeLessThanOrEqual(1_000);
+  }));
+
   it('reads nothing outside the project, through a link, or where nobody can say whether it is protected', () => inFolder(async (dir) => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-outside-'));
     try {

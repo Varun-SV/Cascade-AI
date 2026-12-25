@@ -12,6 +12,7 @@ import type { GuardedWriteHost } from '../../tools/utils/guarded-write.js';
 const MOST = 60_000;
 const ONE = 20_000;
 const MOST_NAMES = 60;
+const NAMES_ROOM = 4_000;
 const TEXT = /\.(md|markdown|txt|rst|adoc|csv|tsv|json|jsonl|ya?ml|toml|ini|xml|svg|html?|css|scss|py|js|mjs|cjs|ts|mts|cts|tsx|jsx|vue|svelte|go|rs|java|kts?|scala|cs|fs|rb|php|swift|c|cc|cpp|h|hpp|m|sh|bash|ps1|sql|r|jl|lua|dart|exs?|pl|hs|tex|graphql|proto|tf)$|(^|\/)(Dockerfile|Makefile|LICENSE)$/i;
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`);
@@ -35,21 +36,48 @@ export async function filesForReview(host: GuardedWriteHost, { theirs, maybe }: 
     const file = await readGuardedWorkspaceFile(host, name, TEXT.test(name) ? max : -1);
     return file ? [{ name, ...file }] : [];
   }))).flat().sort((a, b) => a.bytes - b.bytes);
-  let left = most;
-  const shown: string[] = [];
+  const text = new Within(most);
+  if (!text.add(HEADING)) return '';
   const named: string[] = elsewhere ? [...theirs] : [];
-  for (const { name, bytes, text } of elsewhere ? [] : await look(theirs, Math.min(ONE, most))) {
-    if (text === undefined || text.length > left) { named.push(`${name} (${size(bytes)})`); continue; }
-    shown.push(`<file name="${name}">\n${text.trimEnd()}\n</file>`);
-    left -= text.length;
+  // Names are told of files that don't fit: some room is kept for them.
+  const forNames = Math.min(NAMES_ROOM, Math.floor(most / 3));
+  let any = named.length > 0;
+  for (const { name, bytes, text: content } of elsewhere ? [] : await look(theirs, Math.min(ONE, most))) {
+    if (content !== undefined && text.add(`<file name="${name}">\n${content.trimEnd()}\n</file>`, forNames)) any = true;
+    else named.push(`${name} (${size(bytes)})`);
   }
   const others = elsewhere ? [...maybe] : (await look(maybe, -1)).map((f) => f.name);
-  if (!shown.length && !named.length && !others.length) return '';
-  const list = (names: readonly string[]) => `${names.slice(0, MOST_NAMES).join(', ')}${names.length > MOST_NAMES ? `, and ${names.length - MOST_NAMES} more` : ''}`;
-  return [
-    'THE FILES they made or changed, as they are in the workspace now. Go by these where a section only says what it did:',
-    ...shown,
-    ...(named.length ? [`There as well, not shown here: ${list(named)}. They are not missing: go by what the sections say of them.`] : []),
-    ...(others.length ? [`These changed while a script of theirs ran. They may be theirs, or may be somebody else's who works in the same folder: ${list(others)}. Go by what the sections say, and do not hold them against the work.`] : []),
-  ].join('\n');
+  if (!any && !named.length && !others.length) return '';
+  text.addNames('There as well, not shown here: ', named, '. They are not missing: go by what the sections say of them.', others.length ? Math.floor(forNames / 2) : 0);
+  text.addNames("These changed while a script of theirs ran. They may be theirs, or may be somebody else's who works in the same folder: ", others, '. Go by what the sections say, and do not hold them against the work.');
+  return text.toString();
+}
+
+const HEADING = 'THE FILES they made or changed, as they are in the workspace now. Go by these where a section only says what it did:';
+
+/** Text of at most so many characters, all that joins its parts included. */
+class Within {
+  private readonly parts: string[] = [];
+  private used = 0;
+  constructor(private readonly most: number) {}
+
+  /** Add it if it fits, with `keep` characters left over. */
+  add(part: string, keep = 0): boolean {
+    const more = part.length + (this.parts.length ? 1 : 0);
+    if (this.used + more + keep > this.most) return false;
+    this.parts.push(part);
+    this.used += more;
+    return true;
+  }
+
+  /** As many of the names as fit between the two, and how many more there are. */
+  addNames(before: string, names: readonly string[], after: string, keep = 0): void {
+    for (let n = Math.min(names.length, MOST_NAMES); n > 0; n = Math.floor(n / 2)) {
+      const rest = names.length - n;
+      if (this.add(`${before}${names.slice(0, n).join(', ')}${rest ? `, and ${rest} more` : ''}${after}`, keep)) return;
+    }
+    if (names.length) this.add(`${before}${names.length} files${after}`, keep);
+  }
+
+  toString(): string { return this.parts.join('\n'); }
 }

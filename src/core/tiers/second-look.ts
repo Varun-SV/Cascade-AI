@@ -84,20 +84,40 @@ export function workTouched(router: CascadeRouter, tools: ToolRegistry): { sure:
   return { sure: theirs(sure), maybe: theirs(maybe) };
 }
 
-/**
- * Whether a second look came to its end: its report passed its own check, which was made and not
- * left out for the budget, and its worker did run something, after the last change it made. Only
- * then is it said that the work was gone over.
- */
-export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 'status' | 'tried' | 'checked'>): boolean =>
-  status === 'COMPLETED' && tried === true && checked === true;
+/** Commands that run a project's tests, whatever they name. */
+const RUNS_TESTS = new RegExp(`^(?:${[
+  '(?:npm|pnpm|yarn|bun)(?: run)? test\\b', '(?:python[\\d.]*|py)(?: -\\w+)* -m (?:unittest|pytest)\\b', '(?:npx )?(?:pytest|vitest|jest|mocha|ava|playwright|phpunit|rspec)\\b',
+  '(?:go|cargo|dotnet|deno|swift|mix|flutter|zig) test\\b', 'node(?: --[\\w-]+)*? --test\\b', '(?:mvn|gradle|\\./gradlew|make)\\b.*\\b(?:test|check|verify)\\b',
+].join('|')})`);
+
+/** What the work is, to tell whether a command had to do with it. */
+export interface TheWork {
+  /** The run's folder for its checks, where the worker's script is. */
+  dir: string;
+  files: readonly string[];
+}
+
+/** Whether a command (or a script's code) runs the work, its tests or the worker's own script on it. */
+export function concernsTheWork(command: string, { dir, files }: TheWork): boolean {
+  const text = command.replace(/\\/g, '/');
+  if (text.includes(dir)) return true;
+  if (text.split(/&&|\|\||[;|\n]/).some((part) => RUNS_TESTS.test(part.trim().replace(/\s+/g, ' ')))) return true;
+  // By its name, or as a module is imported: `claims.py` in `import claims`.
+  const words = new Set(text.split(/[^\w.-]+/).flatMap((w) => [w, w.replace(/^\.+|\.+$/g, ''), ...w.split('.')]));
+  return files.some((file) => {
+    const name = file.split('/').at(-1)!;
+    const stem = name.replace(/\.[^.]*$/, '');
+    return words.has(name) || (stem.length > 2 && (words.has(stem) || words.has(`test_${stem}`)));
+  });
+}
 
 /**
- * For the review, when one did. Reading that tests passed, it asked for proof: finished work was
- * planned and done again, for more than the work itself had cost.
+ * Whether a second look came to its end: its report passed its own check, which was made and not
+ * left out for the budget, and its worker ran the work or a check of it, successfully, after the
+ * last change it made. Only then is it said that the work was gone over.
  */
-export const LOOKED_THROUGH_LINE = `
-Somebody who made none of this has tried all of it by running it, after the last change. That they did is on record, and not only said: see the section "${SECOND_LOOK_TITLE}". So that something is "not verified", "not shown" or "only reported" is no reason to reject. What you can see to be missing or wrong still is.`;
+export const lookedThrough = ({ status, tried, checked }: Pick<T3ResultPayload, 'status' | 'tried' | 'checked'>, work: TheWork): boolean =>
+  status === 'COMPLETED' && checked === true && (tried ?? []).some((command) => concernsTheWork(command, work));
 
 /** Said under the answer otherwise. */
 export const LOOK_UNFINISHED = '_A second look at the finished work was begun and could not be finished. Take the work as not checked a second time._';
@@ -134,13 +154,13 @@ ${theirs}What was there before is not their work: leave it as it is, unless the 
 ${since ? `
 The work was looked at once already, and changed after that for this reason:
 ${since}
-The rules and the script of that first look are in ${dir}/. Start from them: go through steps 1 to 4 for what was changed and what it touches, and run the whole script again.
+The rules and the script of that first look are in ${dir}/, as far as it got. Start from them: go through steps 1 to 4 for what was changed and what it touches, and run the whole script again. What was changed for that reason stays changed.
 ` : ''}
-1. Before you open their work, write down every rule that finished work has to keep, in ${dir}/rules.md: the ones the request states, and the ones it leaves unsaid because anyone with experience in that field takes them for granted. Go through everything that can be done with it, one by one, and ask of each: What if it is done twice, too late, in the wrong order, by somebody who should not do it, or by two people at the same moment? What if the thing it is done to is already finished, cancelled, or not there? What if something it needs is empty, only spaces, zero, negative, enormous, or no real date? What must never be lost, changed afterwards, or decided in silence without telling anybody?${rules.length ? `
+1. Before you open their work, write down every rule that finished work has to keep, in ${dir}/rules.md: the ones the request states, every file and part it asks for among them, and the ones it leaves unsaid because anyone with experience in that field takes them for granted. Go through everything that can be done with it, one by one, and ask of each: What if it is done twice, too late, in the wrong order, by somebody who should not do it, or by two people at the same moment? What if the thing it is done to is already finished, cancelled, or not there? What if something it needs is empty, only spaces, zero, negative, enormous, or no real date? What must never be lost, changed afterwards, or decided in silence without telling anybody?${rules.length ? `
    These are often left unsaid in work of this kind. Keep the ones that apply:
 ${rules.map((r) => `   - ${r}`).join('\n')}` : ''}
 2. Try every rule on the real work by running it: a script in ${dir}/ that prints for each rule whether it holds. Reading the work is not enough. Use only what is there: if something cannot be installed, do without it.
-3. Put right what does not hold, with as small a change as you can. A rule that the work can keep by itself, with what it is given (a name, a date, what happened before), it keeps by itself: do not leave it to the people who use it, or to a sentence in the README. Keep every name, format and behaviour the request asks for. Leave alone what works. Guard against people's mistakes, not against a broken computer. What is absurd, such as a number with a hundred digits, is refused like any other wrong input: build nothing to make it work.
+3. Put right what does not hold, with as small a change as you can. A rule that the work can keep by itself, with what it is given (a name, a date, what happened before), it keeps by itself: do not leave it to the people who use it, or to a sentence in the README. Keep every name, format and behaviour the request asks for: where a rule of yours and the request disagree, the request wins. Leave alone what works. Guard against people's mistakes, not against a broken computer. What is absurd, such as a number with a hundred digits, is refused like any other wrong input: build nothing to make it work.
 4. Run your script and their own tests again until all of it holds, and add tests for what you put right to theirs.
 
 Leave nothing behind outside ${dir}/ that is not part of the work.`;

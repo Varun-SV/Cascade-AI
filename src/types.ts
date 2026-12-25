@@ -707,10 +707,11 @@ export interface T3ResultPayload {
    */
   commandRuns?: Array<{ command: string; ok: boolean }>;
   /**
-   * The last thing this worker ran (a listing does not count) went well, and it has changed no
-   * program or data since. By what its tools did, not by what it says (second-look.ts).
+   * What this worker has run (commands, and the code of scripts) since it last changed a program or
+   * data, and since anything it ran failed. By what its tools did, not by what it says. A listing
+   * is not among them (second-look.ts).
    */
-  tried?: boolean;
+  tried?: string[];
   /** Its answer passed its self-test as it is, a correction included. Absent when the check was left out for the budget. */
   checked?: boolean;
 }

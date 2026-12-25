@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { secondLookPrompt, worthSecondLook } from './second-look.js';
+import { concernsTheWork, secondLookPrompt, worthSecondLook } from './second-look.js';
 
 const PROMPT = 'Build a small tool for our expense claims: staff submit them, a manager approves them. Save it as claims.py';
 const LOOK = '**Second look**';
@@ -19,9 +19,10 @@ const tools = ['file_write', 'file_read', 'shell'];
 const REPORT = '**Gone over a second time.** Nobody can approve their own claim any more.';
 /** What a worker does, step by step, each time it is given the second look or told to look again. */
 const steps = (...all: Say[]) => { let at = 0; return (a: Ask): Say => { if (a.text.includes(LOOK) || a.text.includes('Go over it once more')) at = 0; return all[Math.min(at++, all.length - 1)]!; }; };
-const ranIt = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: 'node -e "process.exit(0)"' } }] };
+const ranIt = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: `node -e "if (!require('fs').readFileSync('claims.py', 'utf8').includes('refuse_own')) process.exit(1)"` } }] };
+const ranNothing = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: 'node -e "process.exit(0)"' } }] };
 /** Someone builds it, and someone else puts one thing right and tries it. */
-const script = (made = code('def approve(): pass'), look: (a: Ask) => Say = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, REPORT)): Script => ({
+const script = (made = code('def approve(): pass'), look: (a: Ask) => Say | Promise<Say> = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, REPORT)): Script => ({
   work: (a) => {
     if (a.all.includes(LOOK)) return look(a);
     return a.nth === 1 ? write('claims.py', made) : 'Built. All of it is right, I am sure.';
@@ -37,6 +38,15 @@ class There extends BaseTool {
 }
 const useThere = (r: Awaited<ReturnType<typeof start>>, says?: string) => { for (const name of [...tools, 'run_code']) (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry.register(new There(name, name === 'run_code' ? says : undefined)); };
 const looks = (r: Awaited<ReturnType<typeof start>>) => r.of('work', about(LOOK));
+
+describe('concernsTheWork', () => {
+  const work = { dir: '.cascade/acceptance/run1', files: ['src/claims.py', 'web/index.html', 'a.py'] };
+  it.each([
+    'python3 .cascade/acceptance/run1/check.py', 'python3.12 -m unittest -v test_claims', "python - <<'PY'\nimport claims\nPY", 'node check.mjs web/index.html',
+    'npm test', 'npm run test:unit', 'python3 -m unittest', 'cd api && pytest -q', 'go test ./...', 'node --test', 'cargo test', 'python a.py',
+  ])('yes: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
+  it.each(['node -e "process.exit(0)"', 'python3 -c "print(1)"', 'true', 'pip install pytest', 'echo reclaimsome', 'mkdir latest', 'python b.py'])('no: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+});
 
 describe('worthSecondLook', () => {
   it('takes programs and data of some size, and neither prose, settings nor a few lines', () => {
@@ -72,23 +82,29 @@ describe('the second look', () => {
     expect(result.output).toMatch(/^Built\.[\s\S]*---\n\n\*\*Gone over a second time/);
   });
 
-  it('is not claimed for work that was changed after it, when the budget left no room to look again', async () => {
-    const review = gate<string>();
+  it('is not claimed for work that was changed while it looked, when the budget left no room to look again', async () => {
+    const looking = gate<Say>();
     const one = script();
+    let begun = false;
     let last = false;
     const r = await start('T1', {
-      ...one, plan: () => plan([section('api', 'Backend', [piece('api-work')])]), review: (a) => (a.nth === 1 ? review.passed : 'APPROVED'),
-      work: (a) => { if (!a.all.includes(LOOK) && a.text.includes('two managers')) { last = true; return 'Two managers now.'; } return one.work!(a); },
+      ...one, plan: () => plan([section('api', 'Backend', [piece('api-work')])]),
+      work: (a) => {
+        if (!a.all.includes(LOOK) && a.text.includes('two managers')) return 'Two managers now.';
+        if (a.text.includes(LOOK) && !begun) { begun = true; void one.work!(a); return looking.passed; }
+        return one.work!(a);
+      },
+      // The money runs out with the report of the look.
+      check: (a) => { if (a.text.includes('Nobody can approve')) last = true; return PASS; },
     }, { prompt: PROMPT, config: withTools(tools, { autonomy: 'auto' }) });
     r.router['isWrappingUp'] = () => last;
-    await r.when('review');
-    const before = looks(r).length;
+    await r.when('work', (a) => a.text.includes(LOOK));
     r.cascade.steer('A claim needs two managers');
-    await r.when('sort');
-    review.open('APPROVED');
+    await r.when('work', (a) => !a.all.includes(LOOK) && a.text.includes('two managers'));
+    looking.open(write('claims.py', code('def approve(who): refuse_own(who)')));
     const { output } = await r.run;
     expect(last).toBe(true);
-    expect(looks(r)).toHaveLength(before);
+    expect(looks(r).some((a) => /Go over it once more/.test(a.text))).toBe(false);
     expect(r.of('compile').at(-1)?.text ?? '').not.toContain('Nobody can approve their own claim any more');
     expect(output).toMatch(/could not be finished/);
   });
@@ -106,31 +122,32 @@ describe('the second look', () => {
     }
   });
 
-  it('is a section of a Thorough run, before the review, in place of tests written before the work', async () => {
+  it('has the last word in a Thorough run: nobody writes tests before the work, or reads it once more after', async () => {
     const r = await start('T1', { ...script(), plan: () => plan([section('api', 'Backend', [piece('api-work')])]) }, { prompt: PROMPT, config: withTools(tools, { acceptanceChecks: true }) });
     await r.run;
     expect(r.of('tests')).toHaveLength(0);
     expect(looks(r).length).toBeGreaterThan(0);
-    expect(r.of('review')).toHaveLength(1);
-    expect(r.of('review')[0]!.text).toMatch(/Nobody can approve their own claim any more/);
-    expect(r.of('review')[0]!.text).toMatch(/has tried all of it by running it[^]*not verified[^]*no reason to reject/);
-    expect(r.asked.indexOf(r.of('review')[0]!)).toBeGreaterThan(r.asked.indexOf(looks(r).at(-1)!));
+    expect([r.of('review').length, r.of('plan').length]).toEqual([0, 1]);
+    expect(r.of('compile')[0]!.text).toMatch(/Nobody can approve their own claim any more/);
   });
 
-  it('looks again at a change that is worked in after it looked, and is no part a change is passed to', async () => {
-    const review = gate<string>();
+  it('looks again at a change that is worked in while it looks, and is no part a change is passed to', async () => {
+    const looking = gate<Say>();
+    const one = script();
+    let begun = false;
     const r = await start('T1', {
-      ...script(), plan: () => plan([section('api', 'Backend', [piece('api-work')])]), review: (a) => (a.nth === 1 ? review.passed : 'APPROVED'),
+      ...one, plan: () => plan([section('api', 'Backend', [piece('api-work')])]),
+      work: (a) => { if (a.text.includes(LOOK) && !begun) { begun = true; void one.work!(a); return looking.passed; } return one.work!(a); },
     }, { prompt: PROMPT, config: withTools(tools, { autonomy: 'auto' }) });
-    await r.when('review');
-    const before = looks(r).length;
+    await r.when('work', (a) => a.text.includes(LOOK));
     r.cascade.steer('A claim needs two managers');
     expect((await r.when('sort')).text).not.toContain('Second look');
-    review.open('APPROVED');
-    await r.run;
-    const again = looks(r).slice(before);
-    expect(again[0]!.text).toMatch(/A claim needs two managers[\s\S]*Go over it once more/);
-    expect(r.asked.indexOf(again[0]!)).toBeGreaterThan(r.asked.findIndex((a) => a.kind === 'work' && !a.all.includes(LOOK) && a.text.includes('two managers')));
+    await r.when('work', (a) => !a.all.includes(LOOK) && a.text.includes('two managers'));
+    looking.open(write('claims.py', code('def approve(who): refuse_own(who)')));
+    const { output } = await r.run;
+    const again = looks(r).find((a) => /A claim needs two managers[^]*Go over it once more/.test(a.text));
+    expect(again).toBeDefined();
+    expect(output).not.toMatch(/could not be finished/);
   });
 
   it('is taken in a Thorough run at a few changed lines too, and leaves alone what was there before', async () => {
@@ -157,17 +174,22 @@ describe('the second look', () => {
     expect(looks(r)[0]!.text).not.toContain('payroll');
   });
 
-  it('is taken again at what a fix after the review changed, from the rules and script of the first', async () => {
+  it('that did not come to its end leaves the last word to the review, and is taken again after its fix', async () => {
+    let looked = 0;
+    const good = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, REPORT);
     const r = await start('T1', {
-      ...script(), plan: (a) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Limits', [piece('fix-work')])]),
-      review: (a) => (a.nth === 1 ? 'REJECTED\nSummary: No limit per claim\n- There is no limit per claim || Backend || They asked for one.' : 'APPROVED'),
+      ...script(undefined, (a) => { if (a.text.includes(LOOK)) looked++; return looked > 1 ? good(a) : REPORT; }),
+      plan: (a) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Limits', [piece('fix-work')])]),
+      review: () => 'REJECTED\nSummary: No limit per claim\n- There is no limit per claim || Backend || They asked for one.',
     }, { prompt: PROMPT, config: withTools(tools) });
-    await r.run;
+    const { output } = await r.run;
     const starts = looks(r).filter((a) => a.text.includes(LOOK));
     expect(starts).toHaveLength(2);
-    expect(starts[1]!.text).toMatch(/There is no limit per claim[\s\S]*rules\.md/);
+    expect(starts[1]!.text).toMatch(/There is no limit per claim[^]*rules and the script of that first look are in/);
     expect(r.asked.indexOf(starts[1]!)).toBeGreaterThan(r.asked.findIndex((a) => a.kind === 'work' && a.all.includes('Do fix-work')));
-    expect(r.asked.indexOf(starts[1]!)).toBeLessThan(r.asked.indexOf(r.of('review')[1]!));
+    // It came to its end this time: no second review.
+    expect(r.of('review')).toHaveLength(1);
+    expect(output).not.toMatch(/could not be finished/);
   });
 
   it('that fails is no fault of the work: nothing is planned again for it', async () => {
@@ -183,6 +205,7 @@ describe('the second look', () => {
   it.each([
     ['only says that it tried', steps(REPORT)],
     ['changed something and did not try it after that', steps(ranIt, write('claims.py', code('def approve(who): refuse_own(who)')), REPORT)],
+    ['ran something that has nothing to do with the work', steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranNothing, REPORT)],
     ['only looked around', steps({ toolCalls: [{ id: 'ls', name: 'shell', input: { command: 'ls -la' } }] }, REPORT)],
     ['compared two files in the end, and they differed', steps(ranIt, { toolCalls: [{ id: 'cmp', name: 'shell', input: { command: 'cmp claims.py package.json' } }] }, REPORT)],
     ['ran something that failed', steps({ toolCalls: [{ id: 'bad', name: 'shell', input: { command: 'node -e "process.exit(1)"' } }] }, REPORT)],
@@ -193,7 +216,6 @@ describe('the second look', () => {
       expect(output, depth).not.toContain('second time.**');
       expect(output, depth).toMatch(/second look[^.]*could not be finished/i);
       if (depth === 'T1') expect(r.of('review')[0]!.text).not.toContain('Nobody can approve their own claim any more');
-      if (depth === 'T1') expect(r.of('review')[0]!.text).not.toMatch(/has tried all of it/);
     }
   });
 
@@ -250,20 +272,6 @@ describe('the second look', () => {
     expect(looks(r)[0]!.text).toMatch(/<request>[^]*Claims above 500 need two managers[^]*<\/request>/);
   });
 
-  it('is not claimed any more for work that a fix has changed since, when nobody could look again', async () => {
-    let looked = 0;
-    const r = await start('T1', {
-      ...script(), plan: (a) => plan([a.nth === 1 ? section('api', 'Backend', [piece('api-work')]) : section('fix', 'Limits', [piece('fix-work')])]),
-      review: (a) => (a.nth === 1 ? 'REJECTED\nSummary: No limit per claim\n- There is no limit per claim || Backend || They asked for one.' : 'APPROVED'),
-      work: (a) => { if (a.all.includes(LOOK) && a.text.includes(LOOK) && ++looked > 1) throw new Error('the model is gone'); if (looked > 1 && a.all.includes(LOOK)) throw new Error('the model is gone'); return said.work!(a); },
-    }, { prompt: PROMPT, config: withTools(tools) });
-    const { output } = await r.run;
-    expect(looked).toBeGreaterThan(1);
-    expect(r.of('review')[0]!.text).toContain('Nobody can approve their own claim any more');
-    expect(r.of('review')[1]!.text).not.toContain('Nobody can approve their own claim any more');
-    expect(output).toMatch(/could not be finished/);
-  });
-
   it('is taken at files on another machine as well, such as a sandbox of the hosted site', async () => {
     there.clear();
     // Held until its tools are the other machine's.
@@ -295,7 +303,7 @@ describe('the second look', () => {
 
   it.each(['Execution timed out after 30s', 'Execution failed (3ms):\nError: exited with code 1', 'Error: Python interpreter not found.', 'Exit null:\n'])('is not claimed when what its worker ran ended with "%s"', async (says) => {
     const planning = gate<string>();
-    const tries = { toolCalls: [{ id: 'try', name: 'run_code', input: { language: 'python', code: 'import check' } }] };
+    const tries = { toolCalls: [{ id: 'try', name: 'run_code', input: { language: 'python', code: 'import claims' } }] };
     const r = await start('T1', { ...script(undefined, steps(tries, REPORT)), plan: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'run_code']) });
     useThere(r, says);
     planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
