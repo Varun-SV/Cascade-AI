@@ -45,6 +45,17 @@ let connectEpoch = 0;
 /** An attempt arrived while one was in flight: look again if that one ends with no client. */
 let connectAgain = false;
 let refusals = 0;
+/**
+ * The device the server has turned away for good, by id: the user removed it there. Kept in storage,
+ * as Chrome stops this worker after half a minute and wakes it every minute: from memory alone, each
+ * one began to ask again. Asked once more when the user tries again, or Chrome is started.
+ */
+const turnedAway = {
+  is: async (device: PairedDevice): Promise<boolean> => (await chrome.storage.local.get('refused') as { refused?: string }).refused === device.deviceId,
+  set: (device: PairedDevice): Promise<void> => chrome.storage.local.set({ refused: device.deviceId }),
+  clear: (): Promise<void> => { refusals = 0; return chrome.storage.local.remove('refused'); },
+};
+const TURNED_AWAY = 'The server does not accept this browser any more. It may have been removed: forget it and pair again.';
 let backoffMs = 1000;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 /**
@@ -192,9 +203,11 @@ async function connect(): Promise<void> {
   };
   const epoch = connectEpoch;
   let device: PairedDevice | null;
-  try { device = await loadDevice(); } catch (e) { giveUp(); throw e; }
+  let refused = false;
+  try { device = await loadDevice(); refused = !!device && await turnedAway.is(device); } catch (e) { giveUp(); throw e; }
   if (epoch !== connectEpoch) { giveUp(); return; }
   if (!device) { status.connection = 'unpaired'; delete status.device; publish(); giveUp(); return; }
+  if (refused) { Object.assign(status, { connection: 'refused' as Connection, notice: TURNED_AWAY, device: { name: device.name, server: device.serverUrl } }); publish(); giveUp(); return; }
   const serverKey = publicKeyFromText(device.serverKey);
   if (!serverKey) { status.connection = 'refused'; status.notice = 'The saved server key is unreadable. Pair this browser again.'; publish(); giveUp(); return; }
   status.connection = 'connecting';
@@ -286,8 +299,9 @@ async function connect(): Promise<void> {
     delete status.run;
     // Only the server turning this browser away counts; an outage is waited out.
     if (!welcomed && c.rejected() && ++refusals >= 3) {
+      await turnedAway.set(device);
       status.connection = 'refused';
-      status.notice = 'The server does not accept this browser any more. It may have been removed: forget it and pair again.';
+      status.notice = TURNED_AWAY;
       publish();
       return;
     }
@@ -381,7 +395,7 @@ async function handle(msg: Message): Promise<unknown> {
         await chrome.storage.local.set({ device });
         delete status.pairing;
         delete status.notice;
-        refusals = 0;
+        await turnedAway.clear();
         await connect();
       }, (e: unknown) => {
         if (pairing !== ctl) return;
@@ -413,13 +427,14 @@ async function handle(msg: Message): Promise<unknown> {
       return { ok: true };
     }
     case 'retry':
-      refusals = 0;
+      await turnedAway.clear();
+      delete status.notice;
       await connect();
       return { ok: true };
     case 'forget': {
       connectEpoch++;
       pairing?.abort();
-      await chrome.storage.local.remove('device');
+      await chrome.storage.local.remove(['device', 'refused']);
       const c = client;
       client = null;
       await c?.close();
@@ -452,4 +467,4 @@ self.addEventListener('online', () => { backoffMs = 1000; nextAttemptAt = 0; voi
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes['device']?.newValue) { refusals = 0; void started.then(() => connect()); }
 });
-chrome.runtime.onStartup.addListener(() => { void started.then(() => connect()); });
+chrome.runtime.onStartup.addListener(() => { void started.then(() => turnedAway.clear()).then(() => connect()); });
