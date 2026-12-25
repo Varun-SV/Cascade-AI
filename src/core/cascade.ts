@@ -2314,7 +2314,10 @@ ${prompt}`
       let { content, match } = await ask(quick).catch((err: unknown) => {
         const stopped = err instanceof CascadeCancelledError
           || (err instanceof Error && (err.name === 'BudgetExceededError' || err.name === 'BudgetWrapUpError'));
-        if (quick === 'T1' || stopped) throw err;
+        // What the ChatGPT plan refuses isn't passed to a model the user pays for by the call.
+        const plan = (err as { servedBy?: { provider?: string } } | null)?.servedBy?.provider === 'chatgpt'
+          && this.router.getTierModel('T1')?.provider !== 'chatgpt';
+        if (quick === 'T1' || stopped || plan) throw err;
         // A small model fails where the strong one need not: a long conversation doesn't fit it.
         return { content: '', match: null };
       });

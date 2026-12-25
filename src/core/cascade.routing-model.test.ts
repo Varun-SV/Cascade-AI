@@ -48,6 +48,13 @@ describe('the model that decides how much a request needs', () => {
     expect(await route(model('strong'), model('small'), { small: tooLong, strong: 'Complex' })).toEqual({ asked: ['small', 'strong'], verdict: 'Complex' });
   });
 
+  it('does not when it is the ChatGPT plan that refuses, and the strong one is paid for by the call', async () => {
+    const limit = () => Object.assign(new Error('429 Too Many Requests'), { status: 429 });
+    expect((await route(model('strong'), model('plan-small', 'chatgpt'), { 'plan-small': limit() })).asked).toEqual(['plan-small']);
+    const tooLong = Object.assign(new Error("This model's maximum context length is 128000 tokens."), { status: 400 });
+    expect((await route(model('plan-strong', 'chatgpt'), model('plan-small', 'chatgpt'), { 'plan-small': tooLong, 'plan-strong': 'Simple' })).asked).toEqual(['plan-small', 'plan-strong']);
+  });
+
   it('does not when the run was stopped meanwhile', async () => {
     const stopped = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
     expect((await route(model('strong'), model('small'), { small: stopped })).asked).toEqual(['small']);
