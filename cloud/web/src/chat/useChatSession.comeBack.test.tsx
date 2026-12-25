@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io-client';
 import { useChatSession } from './useChatSession.js';
-import { getMessages } from '../lib/api.js';
+import { deleteMessage, getMessages, selectBranch } from '../lib/api.js';
 
 const QUESTION = { id: 'm1', role: 'user', content: 'Write a novel' };
 const PERSISTED: Record<string, unknown[]> = { novel: [QUESTION], other: [{ id: 'o1', role: 'user', content: 'Hi' }] };
@@ -171,6 +171,34 @@ describe('a page that comes back to a run', () => {
       p.fire('session:complete', RUN); // read again, for the answer
       for (const which of order) await act(async () => { arrive[which]!(); await new Promise((r) => setTimeout(r, 0)); });
       expect(p.said(), order.join(' then ')).toEqual([['user', 'Write a novel'], ['assistant', 'The end.']]);
+      p.view.unmount();
+    }
+  });
+
+  it('does not keep the next chat out, though the one being left is read again while that loads', async () => {
+    const p = page();
+    p.open('novel', [QUESTION]);
+    p.fire('run:resumed', resumed(RUN));
+    let arrive!: () => void;
+    vi.mocked(getMessages).mockImplementationOnce(() => new Promise((r) => { arrive = () => r({ messages: PERSISTED['other'] } as never); }));
+    void p.now().readTranscript('other').then(({ messages, asked }) => act(() => { p.now().setConversationId('other'); p.now().loadMessages(messages as never, asked); }));
+    vi.mocked(getMessages).mockResolvedValueOnce({ messages: [QUESTION, { id: 'm2', role: 'assistant', content: 'The end.' }] } as never);
+    p.fire('session:complete', RUN); // asked for later, and here first
+    await waitFor(() => expect(p.said().at(-1)).toEqual(['assistant', 'The end.']));
+    await act(async () => { arrive(); await new Promise((r) => setTimeout(r, 0)); });
+    expect([p.now().conversationId, p.said()]).toEqual(['other', [['user', 'Hi']]]);
+  });
+
+  it('shows what a deletion, or another version, leaves in that chat alone', async () => {
+    for (const what of ['delete', 'switch'] as const) {
+      const p = page();
+      p.open('novel', [QUESTION]);
+      let arrive!: () => void;
+      vi.mocked(what === 'delete' ? deleteMessage : selectBranch).mockImplementationOnce(() => new Promise((r) => { arrive = () => r({ messages: [] } as never); }));
+      act(() => { void (what === 'delete' ? p.now().deleteMessage('m1') : p.now().selectSibling('m1')); });
+      p.open('other', PERSISTED['other']!);
+      await act(async () => { arrive(); await new Promise((r) => setTimeout(r, 0)); });
+      expect(p.said(), what).toEqual([['user', 'Hi']]);
       p.view.unmount();
     }
   });

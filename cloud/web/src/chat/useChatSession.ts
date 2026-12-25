@@ -723,9 +723,10 @@ export function useChatSession(
   /**
    * A chat's saved messages are read when it is opened, when a run of it ends and when the connection
    * comes back, and may arrive in another order than they were asked for. Each read has a number, and
-   * one asked for before those on screen were is never shown.
+   * one asked for before those on screen were, of the same chat, is never shown.
    */
-  const readsRef = useRef({ asked: 0, shown: 0 });
+  const readsRef = useRef<{ asked: number; shown: { cid?: string; asked: number } }>({ asked: 0, shown: { asked: 0 } });
+  const readBefore = (cid: string | undefined, asked: number): boolean => readsRef.current.shown.cid === cid && asked < readsRef.current.shown.asked;
   /** The conversation this pane's events belong to — known, or adopted below. */
   const activeConversationId = (): string | undefined =>
     conversationIdRef.current ?? pendingConversationIdRef.current;
@@ -2203,10 +2204,16 @@ export function useChatSession(
     return { ...(await getMessages(cid)), asked };
   }, []);
 
+  /** Puts a chat's saved messages on screen, unless another chat is there by now or it was read again since. */
+  const showSaved = (cid: string | undefined, asked: number, saved: ChatMessage[]): boolean => {
+    if (conversationIdRef.current !== cid || readBefore(cid, asked)) return false;
+    readsRef.current.shown = { cid, asked };
+    setMessages(withAnswerSoFar(saved, cid));
+    return true;
+  };
+
   const loadMessages = useCallback((loaded: ChatMessage[], asked = ++readsRef.current.asked) => {
-    if (asked < readsRef.current.shown) return;
-    readsRef.current.shown = asked;
-    setMessages(withAnswerSoFar(loaded, conversationIdRef.current));
+    if (!showSaved(conversationIdRef.current, asked, loaded)) return;
     setError(null);
     // The status line is kept per chat (statusBy), so opening a chat shows its own and
     // clears nobody's: a chat still running in the background keeps its line.
@@ -2219,8 +2226,7 @@ export function useChatSession(
   const [reloading, setReloading] = useState(0);
   const reloadActivePath = useCallback(async (cid: string) => {
     const asked = ++readsRef.current.asked;
-    // Another chat was opened before these arrived, or this one was read again since.
-    const late = () => asked < readsRef.current.shown || conversationIdRef.current !== cid;
+    const gone = () => conversationIdRef.current !== cid || readBefore(cid, asked);
     setReloading((n) => n + 1);
     try {
       // More than once: for a page that was cut off, this is the only way the answer gets here.
@@ -2228,7 +2234,7 @@ export function useChatSession(
         if (wait) {
           await new Promise((r) => setTimeout(r, wait));
           // This one has moved on by now, and will be read again.
-          if (late() || busyHereNow()) return;
+          if (gone() || busyHereNow()) return;
         }
         try {
           // Verdicts ride along with the transcript so a rated reply still shows
@@ -2238,17 +2244,15 @@ export function useChatSession(
             getMessages(cid),
             fetchFeedback(cid).catch(() => ({ feedback: {} as Record<string, 'good' | 'bad'> })),
           ]);
-          if (late()) return;
-          readsRef.current.shown = asked;
-          setMessages(withAnswerSoFar(rows.map((r) => {
+          showSaved(cid, asked, rows.map((r) => {
             const m = toChatMessage(r);
             const v = fb.feedback[m.id];
             return v ? { ...m, verdict: v } : m;
-          }), cid));
+          }));
           return;
         } catch {
           // Keep what is on screen, and try again. Words of a run that has ended are finished ones.
-          if (!late() && !shownRuns().length) setMessages((prev) => (prev.some((m) => m.streaming) ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : prev));
+          if (!gone() && !shownRuns().length) setMessages((prev) => (prev.some((m) => m.streaming) ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : prev));
         }
       }
     } finally {
@@ -3662,18 +3666,20 @@ export function useChatSession(
       setMessages((prev) => prev.filter((m) => m.id !== messageId));
       return;
     }
+    const asked = ++readsRef.current.asked;
     try {
       const { messages: rows } = await apiDeleteMessage(conversationId, messageId);
-      setMessages(rows.map(toChatMessage));
+      showSaved(conversationId, asked, rows.map(toChatMessage));
     } catch { /* leave the transcript as-is on failure */ }
   }, [conversationId]);
 
   // Switch the active path to a sibling branch (the < n/m > arrows).
   const selectSibling = useCallback(async (messageId: string) => {
     if (!conversationId || busy) return;
+    const asked = ++readsRef.current.asked;
     try {
       const { messages: rows } = await apiSelectBranch(conversationId, messageId);
-      setMessages(rows.map(toChatMessage));
+      showSaved(conversationId, asked, rows.map(toChatMessage));
     } catch { /* keep the current path on failure */ }
   }, [conversationId, busy]);
 
