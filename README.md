@@ -231,10 +231,22 @@ Checks missed in each of the three runs, where 0 is a run with nothing missed:
 
 - **Cascade is more careful, not cleverer.** What the model alone misses is rarely the main thing. It is the roofer who clocks on twice, the show on a day that doesn't exist, the member who may have paid after all. A second worker tries what the first one made and puts right what it finds.
 - **It isn't perfect.** It missed something in 5 of 21 runs. In the class trip it did no better than the model alone: the letter never said clearly what the price covers.
-- **It takes about four times as long and costs five to six times as much.** For a quick answer, choose **Quick** depth.
+- **It takes about four times as long and costs five to six times as much** on jobs like these. For a quick answer, choose **Quick** depth.
 - **Job by job,** Cascade had more runs with nothing missed in five of the seven, and as many in the other two. These are repeats of only seven jobs, chosen by us, on one model: they say nothing certain about how large the difference is elsewhere.
 
-On small tasks that are described exactly, a good model alone already gets everything right, and Cascade only costs more. Those measurements, and all from earlier versions, are in [docs/benchmarks.md](docs/benchmarks.md).
+### Where it doesn't help: one bug, described exactly
+
+[SWE-bench Verified](https://www.swebench.com) gives a model one known bug in an open-source project, and hidden tests decide. We took 45 of its tasks at random, once each, with the same model and the same Cascade. Three were left out before either side ran, as the official solution doesn't pass on our machine.
+
+| 42 tasks | Cascade | Model alone |
+|---|---|---|
+| **Bugs fixed** | 34 | **36** |
+| Cost of a task, on average | $0.13 | $0.04 |
+| Time of a task, on average | 1.3 min | 0.6 min |
+
+Cascade fixed no bug that the model alone didn't, and failed on two that it did. Where the request says exactly what is wrong and tests decide, a strong model alone is the better choice. **Quick** depth comes closest to it: one agent, and no second look.
+
+Every result and both sides' fixes are in [`benchmarks/2026-12/swe-bench`](benchmarks/2026-12/swe-bench). Measurements from earlier versions are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Install and quick start
 

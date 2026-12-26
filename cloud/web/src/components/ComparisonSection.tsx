@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { COMPARED, COMPARED_WITH, tally, type Side } from '../lib/comparison.js';
+import { BUGS, COMPARED, COMPARED_WITH, tally, type Side } from '../lib/comparison.js';
 
 const README = 'https://github.com/Varun-SV/Cascade-AI#how-cascade-compares-with-a-model-on-its-own';
 const SIDES: ReadonlyArray<[Side, string]> = [['cascade', 'Cascade'], ['alone', 'Model alone']];
@@ -78,7 +78,10 @@ export default function ComparisonSection({ h2 }: { h2: string }) {
         </div>
       </div>
 
-      <p className="mt-4 max-w-[78ch] text-[13px] text-ink-300">
+      <p className="mt-4 max-w-[78ch] text-[14.5px] text-ink-300">
+        <b className="font-semibold text-ink-100">Where it doesn’t help:</b> a single bug that is described exactly. Of {BUGS.tasks} from SWE-bench Verified, Cascade fixed {BUGS.cascade} and the model alone {BUGS.alone}, for less. For those, choose Quick.
+      </p>
+      <p className="mt-3 max-w-[78ch] text-[13px] text-ink-300">
         {COMPARED_WITH} on both sides, December 2026. We wrote the jobs ourselves and never used them to tune Cascade. In the class trip, neither side got everything right.
         {' '}{cascade.runs + alone.runs} runs of {COMPARED.length} jobs are still a small test.{' '}
         <a href={README} target="_blank" rel="noopener noreferrer" className="text-ink-100 underline decoration-elev/30 underline-offset-2 hover:decoration-current">How we measured</a>

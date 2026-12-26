@@ -1,4 +1,5 @@
 import results from '../../../../benchmarks/2026-12/results.json';
+import swe from '../../../../benchmarks/2026-12/swe-bench/results.json';
 
 /**
  * Cascade against the same model on its own: seven jobs that Cascade was never
@@ -38,3 +39,10 @@ export function tally(side: Side): Tally {
     usd: sum((run) => run.usd) / runs.length, minutes: Math.round(sum((run) => run.seconds) / runs.length / 30) / 2,
   };
 }
+
+/** Single bugs from SWE-bench Verified, described exactly: here Cascade was no better, and the page says so. */
+export const BUGS = {
+  tasks: swe.runs.filter((run) => run.side === 'cascade').length,
+  cascade: swe.runs.filter((run) => run.side === 'cascade' && run.solved).length,
+  alone: swe.runs.filter((run) => run.side === 'alone' && run.solved).length,
+};
