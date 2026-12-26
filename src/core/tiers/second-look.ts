@@ -16,7 +16,7 @@
  * (domain-checklists.ts) and, in a Thorough run, those the planner listed. It gets nothing of
  * what the work's maker said about it.
  */
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
@@ -251,7 +251,7 @@ const BY_NPX = /^npx (?:(?:-y|--yes) )?(tsx|ts-node|vite-node)(?:@[\w.-]+)?(?= )
 const A_FILE = /^(?:\/|[a-z]:\/)?(?:[\w.@][\w./@+~:-]*\/\*\/)?[\w.@][\w./@+~:-]*$/i;
 
 /** What a program is given to run, a file or a module of Python's, and what that is given in turn. undefined where it is not plain that it runs it. */
-function givenToRun(run: string): { file?: string; module?: string; given: string[] } | undefined {
+function givenToRun(run: string): { by: string; file?: string; module?: string; given: string[] } | undefined {
   const words = wordsOf(run.replace(BY_NPX, '$1'));
   const own = LEAVES_A_RUN.find(({ program }) => program.test(words[0] ?? ''));
   if (!own) return undefined;
@@ -262,8 +262,8 @@ function givenToRun(run: string): { file?: string; module?: string; given: strin
   }
   const given = words.slice(at + 1);
   // With `-P`, `-I` or `-E` Python looks for a module elsewhere.
-  if (/^py/.test(words[0]!) && words[at] === '-m') return /^\w[\w.]*$/.test(given[0] ?? '') && !words.slice(1, at).some((word) => /^-\w*[PIE]/.test(word) && !/^-[WX]/.test(word)) ? { module: given[0]!, given: given.slice(1) } : undefined;
-  return A_FILE.test((words[at] ?? '').replace(/ /g, '_')) ? { file: words[at]!, given } : undefined;
+  if (/^py/.test(words[0]!) && words[at] === '-m') return /^\w[\w.]*$/.test(given[0] ?? '') && !words.slice(1, at).some((word) => /^-\w*[PIE]/.test(word) && !/^-[WX]/.test(word)) ? { by: words[0]!, module: given[0]!, given: given.slice(1) } : undefined;
+  return A_FILE.test((words[at] ?? '').replace(/ /g, '_')) ? { by: words[0]!, file: words[at]!, given } : undefined;
 }
 /** `bash -c "…"`, also behind other options: `bash -euo pipefail -c`, `sh -lc`. */
 const GIVES_COMMANDS = /^(?:bash|sh|zsh)(?: -[euxl]+(?= )| -[eux]*o (?:pipefail|errexit|nounset))* -[euxl]*c /;
@@ -367,11 +367,29 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   if (isShell(run) && given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(given))) return { given: [], commands: `${around.map((one) => `${one}\n`).join('')}${given}` };
   const plain = givenToRun(line);
   if (!plain || asksHow(plain.given)) return undefined;
-  if (plain.file !== undefined) return { files: [at(plain.file)], given: plain.given.map(at) };
+  if (plain.file !== undefined) return { files: startedBy(plain.by, at(plain.file), work.root), given: plain.given.map(at) };
   // Python looks for a module from the folder it is in, and in those it is told of.
   const also = /(?:^|\s)PYTHONPATH=["']?([^\s"']*)/.exec(spelt(text))?.[1] ?? kept.get('PYTHONPATH') ?? '';
   const file = moduleIn(['.', ...also.split(':').filter(Boolean)].map((at) => (/[$`*?~"']/.test(at) ? undefined : isAt(folder, at, work.root))), plain.module!, work.root);
   return file === undefined ? undefined : { given: [], files: [file] };
+}
+
+/**
+ * The files that run when a program is given this one, or a folder: which that starts there is up
+ * to the program, and for Node also to a `package.json`, which may name any. None where it is not certain.
+ */
+function startedBy(program: string, at: string, root: string | undefined): string[] {
+  const folder = isAbsolute(at) || !root ? at : `${root}/${at}`;
+  let there: string[];
+  try { there = root ? readdirSync(folder) : []; } catch { return [at]; } // A file, as most are.
+  if (!root) return [at];
+  const one = (names: readonly string[]): string[] => (names.length === 1 ? [`${folder}/${names[0]}`] : []);
+  if (/^py/.test(program)) return one(there.filter((name) => name === '__main__.py'));
+  // All of a package are built into what runs.
+  if (program === 'go') return there.filter((name) => name.endsWith('.go') && !name.endsWith('_test.go')).map((name) => `${folder}/${name}`);
+  if (there.includes('package.json')) return [];
+  if (program === 'node') return one(there.filter((name) => name === 'index.js'));
+  return /^(?:tsx|ts-node|vite-node|bun)$/.test(program) ? one(there.filter((name) => /^index\.[cm]?[jt]sx?$/.test(name))) : [];
 }
 
 /**
@@ -401,13 +419,12 @@ function inProject(file: string, root?: string): string {
   const at = [root, real(root) ?? root].map((one) => `${alike(one).replace(/\/$/, '')}/`).find((one) => `${alike(file)}/`.startsWith(one));
   return at ? file.slice(at.length) || '.' : file;
 }
-/** Whether a path that a command names is this file, or the folder it is started by. */
+/** Whether a path that a command names is this file. */
 function leadsToFile(at: string, file: string, root?: string): boolean {
   const is = alike(inProject(at, root)).replace(/(?<=.)\/$/, '');
   // One of the work may be a link itself, or in a folder that is one.
   const names = [path.posix.normalize(file), ...(root ? [inProject(real(`${root}/${file}`) ?? file, root)] : [])].map(alike);
-  return names.some((its) => is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`))
-    || (/(?:^|\/)(?:__main__\.py|index\.[cm]?[jt]s|main\.go)$/.test(its) && path.posix.dirname(its) === is));
+  return names.some((its) => is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`)));
 }
 /** Whether a file is in the run's own folder, also when that is written with a star. */
 function isOurs(at: string, { dir, root }: TheWork): boolean {

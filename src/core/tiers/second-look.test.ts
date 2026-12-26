@@ -64,7 +64,7 @@ describe('concernsTheWork', () => {
   it.each([
     'D=src; ls; export D; python3 $D/claims.py', 'D=src; echo "in $D"; python3 "$D/claims.py"', 'D=src; (read D < y); python3 $D/claims.py', 'D=src; read X < y; python3 $D/claims.py', 'D=old; D=src; python3 $D/claims.py',
     'cd src && python3 claims.py', 'cd /work/src && python3 claims.py', 'python3 /work/src/claims.py', 'cd web && python3 ../src/claims.py', 'cd src && cd ../web && python3 ../a.py', 'python3 ./src/../src/claims.py', 'D=src; python3 $D/claims.py', 'D=src; cd $D && python3 claims.py', 'cd "my files" && python3 "../a.py"', './src/claims.py list',
-    'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', 'python3 pay', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
+    'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
   ])('the work, from wherever: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
     'cd old && python3 -m unittest', 'cd "$X" && python3 -m unittest', 'cd /tmp && pytest', 'cd .. && npm test', 'cd src/../old && go test ./...', 'pytest old', 'pytest old/tests/test_a.py', 'python3 -m pytest /work/old/tests', 'python3 -m unittest old.test_a', 'python3 -m unittest discover -s old/tests', 'cd old/tests && python3 -m unittest', 'python3 old/tests/run_tests.py',
@@ -249,6 +249,26 @@ it('follows a link as the computer does: to where it leads, and not by its name'
     for (const file of ['index.js', '__main__.py', 'main.go', 'lib/__main__.py', 'web/index.js']) put(file);
     for (const [command, file] of [['node .', 'index.js'], ['python3 .', '__main__.py'], ['python3 ./', '__main__.py'], ['go run .', 'main.go'], [`node ${root}`, 'index.js'], [`cd ${root} && node .`, 'index.js'], ['cd web && node ..', 'index.js'], ['cd web && node .', 'web/index.js'], ['python3 lib', 'lib/__main__.py'], ['python3 bin', 'lib/__main__.py'], ['python3 lib', 'bin/__main__.py'], ['python3 -m lib', 'bin/__main__.py']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(true);
     for (const [command, file] of [['node .', 'web/index.js'], ['cd web && node .', 'index.js'], ['node .', 'src/claims.py'], ['cd link && node ..', 'index.js']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('credits a folder that is started to the file that runs then, and to none where that is not certain', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-entry-'));
+  try {
+    const put = (file: string, text = '') => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
+    // It has two that it could be started by, and really runs the other one.
+    put('two/package.json', '{ "main": "old.js" }'); put('two/old.js', 'process.exit(0)'); put('two/index.js', 'process.exit(1)');
+    expect(spawnSync('node', ['.'], { cwd: path.join(root, 'two') }).status).toBe(0);
+    for (const file of ['web/index.js', 'web/__main__.py', 'web/main.go', 'web/serve.go', 'web/serve_test.go', 'ts/index.ts', 'both/index.ts', 'both/index.js', 'none/claims.py', 'mod/index.mjs']) put(file);
+    const runs = (command: string, file: string) => concernsTheWork(command, { dir: '.cascade/acceptance/run1', files: [file], root });
+    for (const [command, file] of [['node web', 'web/index.js'], ['cd web && node .', 'web/index.js'], ['python3 web', 'web/__main__.py'], ['go run ./web', 'web/main.go'], ['cd web && go run .', 'web/serve.go'], ['npx tsx ts', 'ts/index.ts'], ['bun run ts', 'ts/index.ts'], ['node both', 'both/index.js'], ['python3 two/../web', 'web/__main__.py']] as const) expect(runs(command, file), `${command} for ${file}`).toBe(true);
+    for (const [command, file] of [
+      ['cd two && node .', 'two/index.js'], ['node two', 'two/index.js'], ['node two', 'two/old.js'],
+      // Not what this program starts there.
+      ['python3 web', 'web/index.js'], ['node web', 'web/__main__.py'], ['node web', 'web/main.go'], ['go run ./web', 'web/index.js'], ['go run ./web', 'web/serve_test.go'], ['node ts', 'ts/index.ts'], ['node mod', 'mod/index.mjs'], ['npx tsx both', 'both/index.ts'], ['python3 none', 'none/claims.py'], ['ruby web', 'web/index.js'], ['bash web', 'web/index.js'], ['deno run web', 'web/index.js'], ['node check.mjs web', 'web/index.js'],
+    ] as const) expect(runs(command, file), `${command} for ${file}`).toBe(false);
+    // Nobody can look there on another machine.
+    expect(concernsTheWork('node web', { dir: '.cascade/acceptance/run1', files: ['web/index.js'] })).toBe(false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
