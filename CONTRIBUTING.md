@@ -76,3 +76,4 @@ and the exact steps. **Redact your API keys** from any logs you paste.
 
 Be decent to each other. Assume good faith, keep criticism about the code, and
 remember that the person on the other end is doing this in their spare time.
+The long form, and where to report a problem: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

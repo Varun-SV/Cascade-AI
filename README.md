@@ -904,7 +904,7 @@ To add a tool, extend `BaseTool` in `src/tools/`, register it in `src/tools/regi
 
 ### Contributing
 
-Bug reports, docs fixes and features are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first (and open an issue before anything big). For security problems, use [SECURITY.md](SECURITY.md), not a public issue. Planned work is in [docs/ROADMAP.md](docs/ROADMAP.md). To cite Cascade, see [CITATION.cff](CITATION.cff).
+Bug reports, docs fixes and features are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first (and open an issue before anything big). For security problems, use [SECURITY.md](SECURITY.md), not a public issue. We follow a [code of conduct](CODE_OF_CONDUCT.md), and [ACCESSIBILITY.md](ACCESSIBILITY.md) says how accessible Cascade is and how to report a barrier. Planned work is in [docs/ROADMAP.md](docs/ROADMAP.md). To cite Cascade, see [CITATION.cff](CITATION.cff).
 
 ---
 
