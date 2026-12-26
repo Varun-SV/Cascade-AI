@@ -927,7 +927,7 @@ export class RunMemory {
    * work (T1's wroteThisRun; Codex on #400). To be called again when it is over: that gives the
    * files that changed meanwhile.
    */
-  noteCommandRan(readsOnly = false): () => string[] {
+  noteCommandRan(readsOnly = false, closely = false): () => string[] {
     this.commandsRan = true;
     if (readsOnly) return () => [];
     const turn = this.turn++;
@@ -936,7 +936,7 @@ export class RunMemory {
     this.commandSpans.push(span);
     // The files that are known are looked at one by one: the walk through the folder may end before
     // it comes to them, leaves some folders out, and goes by a date that a file can bring along.
-    const known = this.watchKnown();
+    const known = this.watchKnown(closely);
     return () => {
       span.to = Date.now() + 10;
       // What a file tool has written, or a command that was over before, right before it: not its doing.
@@ -953,11 +953,13 @@ export class RunMemory {
 
   /**
    * The files this run is known to have made or changed, and the project's settings at its top, as
-   * they are now. To be called again later: that gives those that have changed meanwhile, whatever did it.
+   * they are now; `closely`, all of the project, as far as it is gone through. To be called again
+   * later: that gives those that have changed meanwhile or are gone, whatever did it.
    */
-  watchKnown(): () => string[] {
+  watchKnown(closely = false): () => string[] {
     const settings = (): string[] => {
-      try { return fs.readdirSync(this.root).filter(isSetting).map((name) => path.join(this.root, name)); } catch { return []; }
+      const all = closely ? [...this.filesThere()] : [];
+      try { return [...all, ...fs.readdirSync(this.root).filter(isSetting).map((name) => path.join(this.root, name))]; } catch { return all; }
     };
     const known = new Map([...this.authors.keys(), ...this.accounted.keys(), ...settings()].map((abs) => [abs, snapshot(abs)] as const));
     // Of the run's own files the worker keeps count itself: one that is gone may have been a scratch file.
@@ -1053,8 +1055,20 @@ export class RunMemory {
    */
   private fromCommands(when: (stat: fs.Stats) => number, spans: ReadonlyArray<{ from: number; to: number }> = this.commandSpans): Array<[string, number]> {
     if (!spans.length) return [];
-    const rules = this.privacy();
     const found: Array<[string, number]> = [];
+    for (const abs of this.filesThere()) {
+      try {
+        const stat = fs.statSync(abs);
+        const at = when(stat);
+        if (spans.some((span) => at >= span.from && at <= span.to)) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
+      } catch { /* gone since */ }
+    }
+    return found;
+  }
+
+  /** The files of the project, but for hidden ones, those a policy covers, and what is installed or built. */
+  private *filesThere(): Generator<string> {
+    const rules = this.privacy();
     const folders = [this.root];
     // Enough for a project; a home folder is not walked to its end.
     for (let seen = 0; folders.length && seen < 5_000;) {
@@ -1066,15 +1080,9 @@ export class RunMemory {
         const abs = path.join(dir, entry.name);
         if (entry.name.startsWith('.') || (rules?.hasPolicies() && rules.coversFile(abs, this.root))) continue;
         if (entry.isDirectory()) { if (!/^(node_modules|__pycache__|venv|dist|build|target)$/.test(entry.name)) folders.push(abs); continue; }
-        if (!entry.isFile()) continue;
-        try {
-          const stat = fs.statSync(abs);
-          const at = when(stat);
-          if (spans.some((span) => at >= span.from && at <= span.to)) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
-        } catch { /* gone since */ }
+        if (entry.isFile()) yield abs;
       }
     }
-    return found;
   }
 
   /** A file removed: whoever writes it next makes it anew. */

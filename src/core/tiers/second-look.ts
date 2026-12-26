@@ -16,7 +16,7 @@
  * (domain-checklists.ts) and, in a Thorough run, those the planner listed. It gets nothing of
  * what the work's maker said about it.
  */
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
@@ -120,7 +120,7 @@ const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegEx
   { starts: new RegExp(`${FROM_NPX}ava(?= |$)`), alone: /^(?:-v|--verbose|--serial)$/, fails: true },
   { starts: new RegExp(`${FROM_NPX}phpunit(?= |$)`), alone: /^(?:-v|--verbose|--testdox|--colors(?:=\w+)?|--stop-on-failure)$/, before: /^(?:-c|--configuration) [^-]/, named: A_NAME, shows: /\bOK \([1-9]\d* tests?\b|\bTests: [1-9]/ },
   { starts: /^(?:bundle exec )?rspec(?= |$)/, alone: /^(?:-b|--backtrace|--(?:no-)?color|--fail-fast)$/, before: /^(?:-f|--format) \w/, named: A_NAME, shows: /\b[1-9]\d* examples?\b/ },
-  { starts: /^go test(?= |$)/, alone: /^-(?:v|race|failfast|cover|json|count=[1-9]\d*|(?:timeout|parallel|vet|shuffle|p)=\w+)$/, before: /^-(?:count [1-9]|(?:timeout|p) \w)/, named: A_NAME, shows: /^ok\s+\S+\s+(?:[\d.]+m?s|\(cached\))(?!.*\[no tests to run\])|^\s*--- PASS|"Action":"pass",.*"Test":/m },
+  { starts: /^go test(?= |$)/, alone: /^-(?:v|race|failfast|cover|json|count=[1-9]\d*|(?:timeout|parallel|vet|shuffle|p)=\w+)$/, before: /^-(?:count [1-9]|(?:timeout|p) \w)/, named: /^(?:\.{1,2}(?:\/[\w./@+-]*)?|\/[\w./@+-]+|[\w./@+-]+\.go)$/, shows: /^ok\s+\S+\s+(?:[\d.]+m?s|\(cached\))(?!.*\[no tests to run\])|^\s*--- PASS|"Action":"pass",.*"Test":/m },
   { starts: /^cargo test(?= |$)/, alone: /^(?:-[qv]+|--(?:release|quiet|verbose|all|workspace|all-targets|all-features|locked|offline))$/, shows: /\btest result: ok\. [1-9]\d* passed\b/ },
   { starts: /^dotnet test(?= |$)/, alone: /^--(?:nologo|no-restore)$/, before: /^(?:-[cv]|--configuration|--verbosity) \w/, named: A_NAME, shows: /\bPassed:\s*[1-9]|\bTotal tests:\s*[1-9]/ },
   { starts: /^deno test(?= |$)/, alone: /^(?:-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/, named: A_NAME, shows: /\b[1-9]\d* passed\b/ },
@@ -229,20 +229,23 @@ export function evidenceOf(command: string): string[] {
 
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
 
+/** A path or the name of a file, where a word alone (`bun build`, `deno fmt`) is something to do, or a script of the project. */
+const A_PATH = /^(?:\.{1,2}(?:\/|$)|\/|[a-z]:\/)|\.\w+$/i;
 /**
  * The options of each program that leave a run as it is: `alone`, and with a value after them. Any
  * other may have it run nothing (`--check`), something else (`-c "…"`) or end well after an error.
  */
-const LEAVES_A_RUN: ReadonlyArray<{ program: RegExp; alone?: RegExp; before?: RegExp }> = [
+const LEAVES_A_RUN: ReadonlyArray<{ program: RegExp; alone?: RegExp; before?: RegExp; run?: true; spelt?: RegExp }> = [
   { program: /^(?:python[\d.]*|py)$/, alone: /^-(?:[BuEsSIqbdv]+|[WX].+)$/, before: /^-[WX] [^-]/ },
-  { program: /^(?:node|tsx|ts-node|vite-node)$/, alone: new RegExp(`^${NODE_OPTION}$`), before: /^(?:-r|--require|--import|--loader) @?\w[\w/-]*$/ },
+  { program: /^(?:node|tsx|ts-node|vite-node)$/, alone: new RegExp(`^${NODE_OPTION}$`), before: /^(?:-r|--require|--import|--loader) @?\w[\w/-]*$/, spelt: /^(?!(?:inspect|watch)$)/ },
   { program: /^(?:bash|sh|zsh)$/, alone: /^-[euxl]+$/, before: /^-[eux]*o (?:pipefail|errexit|nounset)$/ },
   { program: /^ruby$/, alone: /^-w$/ },
   { program: /^perl$/, alone: /^-w$/ },
   { program: /^java$/, alone: /^-(?:ea|jar)$/, before: /^-(?:cp|classpath) [^-]/ },
-  { program: /^deno$/, alone: /^(?:run|-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/ },
-  { program: /^bun$/, alone: /^run$/ },
-  { program: /^(?:go|cargo|dotnet)$/, alone: /^(?:run|-race|--release|-q|--quiet|--)$/ },
+  { program: /^deno$/, alone: /^(?:run|-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/, spelt: A_PATH },
+  { program: /^bun$/, alone: /^run$/, spelt: A_PATH },
+  { program: /^go$/, alone: /^-race$/, run: true, spelt: /^(?:\.{1,2}(?:\/|$)|\/|[a-z]:\/)|\.go$/i },
+  { program: /^(?:cargo|dotnet)$/, alone: /^(?:--release|-q|--quiet|--)$/, run: true },
   { program: /^(?:php|Rscript|julia|lua)$/ },
 ];
 /** Of what npx starts, only what runs a script. */
@@ -251,19 +254,21 @@ const BY_NPX = /^npx (?:(?:-y|--yes) )?(tsx|ts-node|vite-node)(?:@[\w.-]+)?(?= )
 const A_FILE = /^(?:\/|[a-z]:\/)?(?:[\w.@][\w./@+~:-]*\/\*\/)?[\w.@][\w./@+~:-]*$/i;
 
 /** What a program is given to run, a file or a module of Python's, and what that is given in turn. undefined where it is not plain that it runs it. */
-function givenToRun(run: string): { file?: string; module?: string; given: string[] } | undefined {
+function givenToRun(run: string): { by: string; file?: string; module?: string; given: string[] } | undefined {
   const words = wordsOf(run.replace(BY_NPX, '$1'));
   const own = LEAVES_A_RUN.find(({ program }) => program.test(words[0] ?? ''));
   if (!own) return undefined;
-  let at = 1;
+  // Others of what these can do build, check or add what they are given.
+  if (own.run && words[1] !== 'run') return undefined;
+  let at = own.run ? 2 : 1;
   for (; at < words.length; at++) {
     if (own.before?.test(`${words[at]} ${words[at + 1] ?? ''}`)) at++;
     else if (!own.alone?.test(words[at]!)) break;
   }
   const given = words.slice(at + 1);
   // With `-P`, `-I` or `-E` Python looks for a module elsewhere.
-  if (/^py/.test(words[0]!) && words[at] === '-m') return /^\w[\w.]*$/.test(given[0] ?? '') && !words.slice(1, at).some((word) => /^-\w*[PIE]/.test(word) && !/^-[WX]/.test(word)) ? { module: given[0]!, given: [] } : undefined;
-  return A_FILE.test((words[at] ?? '').replace(/ /g, '_')) ? { file: words[at]!, given } : undefined;
+  if (/^py/.test(words[0]!) && words[at] === '-m') return /^\w[\w.]*$/.test(given[0] ?? '') && !words.slice(1, at).some((word) => /^-\w*[PIE]/.test(word) && !/^-[WX]/.test(word)) ? { by: words[0]!, module: given[0]!, given: given.slice(1) } : undefined;
+  return A_FILE.test((words[at] ?? '').replace(/ /g, '_')) && (own.spelt?.test(words[at]!) ?? true) ? { by: words[0]!, file: words[at]!, given } : undefined;
 }
 /** `bash -c "…"`, also behind other options: `bash -euo pipefail -c`, `sh -lc`. */
 const GIVES_COMMANDS = /^(?:bash|sh|zsh)(?: -[euxl]+(?= )| -[eux]*o (?:pipefail|errexit|nounset))* -[euxl]*c /;
@@ -286,6 +291,8 @@ const isShell = (run: string): boolean => /^(?:bash|sh|zsh) /.test(run);
 
 /** A program that is only asked about itself. */
 const ASKS_IT = /(?:^| )(?:--version|--help)(?: |$)/;
+/** What a program is given then, by most: `-h` may be a host to a few, which are to be tried in another way. */
+const asksHow = (given: readonly string[]): boolean => given.some((word) => /^-[h?V]$/.test(word)) || /^(?:help|usage|version)$/.test(given[0] ?? '');
 
 /** Options with which a shell still reads its commands from what it is given. */
 const STILL_READS = /^-(?:[eux]*s?)$/;
@@ -306,6 +313,26 @@ const isAbsolute = (file: string): boolean => /^(?:\/|[a-z]:\/)/i.test(file);
 /** Where a path leads from a folder. undefined where the folder is not known. */
 const leadsTo = (folder: string | undefined, to: string): string | undefined =>
   isAbsolute(to) ? path.posix.normalize(to) : folder === undefined ? undefined : path.posix.join(folder, to);
+
+/**
+ * Where a file is that a program is given from a folder. A shell goes back over a link the way it
+ * came (`cd link && cd ..`), but a program that is given `../a.py` there gets the one beside what
+ * the link leads to.
+ */
+function isAt(folder: string | undefined, to: string, root: string | undefined): string | undefined {
+  const named = leadsTo(folder, to);
+  if (!root || named === undefined) return named;
+  const from = isAbsolute(to) ? to : `${isAbsolute(folder!) ? folder : `${root}/${folder}`}/${to}`;
+  const [, inside = '', name = ''] = /^(.*)\/([^/]*)$/.exec(from.replace(/\/+$/, '')) ?? [];
+  // It may be gone by now, and what it was in still there.
+  const there = real(from) ?? (/^\.{1,2}$|^$/.test(name) ? undefined : real(inside)?.replace(/$/, `/${name}`));
+  // By its name alone nobody can say where one leads that goes back.
+  return there ?? (/(?:^|\/)\.\.(?:\/|$)/.test(to) && real(root) ? undefined : named);
+}
+/** Where the links in a path lead, as the system follows them. undefined when there is nothing. */
+function real(file: string): string | undefined {
+  try { return realpathSync.native(file).replace(/\\/g, '/'); } catch { return undefined; }
+}
 
 /** The folder a part of a command is in, undefined where that is not known, and the names that are kept in variables before it. */
 function whereItIs(around: readonly string[], from = ''): { folder: string | undefined; kept: Map<string, string>; spelt: (as: string) => string } {
@@ -336,20 +363,41 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   const line = spelt(run.replace(/\\(?=\w)/g, '/'));
   if (ASKS_IT.test(line)) return undefined;
   const tests = runsTests(line);
-  if (tests) return { given: [], tests: tests.map((at) => leadsTo(folder, at) ?? '\0') };
-  const first = wordsOf(line)[0] ?? '';
-  if (first.includes('/') && !/^\w+=/.test(first)) return { files: [leadsTo(folder, first) ?? ''], given: [] };
+  if (tests) return { given: [], tests: [...new Set(tests)].map((to) => isAt(folder, to, work.root) ?? '\0') };
+  const [first = '', ...others] = wordsOf(line);
+  const at = (to: string): string => isAt(folder, to, work.root) ?? '\0';
+  if (first.includes('/') && !/^\w+=/.test(first)) return asksHow(others) ? undefined : { files: [at(first)], given: [] };
   const commands = GIVES_COMMANDS.exec(run);
   if (commands) return { given: [], commands: `${around.map((one) => `${one} && `).join('')}${commandsIn(run.slice(commands[0].length))}` };
   if (isShell(run) && given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(given))) return { given: [], commands: `${around.map((one) => `${one}\n`).join('')}${given}` };
   const plain = givenToRun(line);
-  if (!plain) return undefined;
-  const all = plain.given.map((word) => leadsTo(folder, word) ?? '');
-  if (plain.file !== undefined) return { files: [leadsTo(folder, plain.file) ?? ''], given: all };
+  if (!plain || asksHow(plain.given)) return undefined;
+  if (plain.file !== undefined) return { files: startedBy(plain.by, [at(plain.file), leadsTo(folder, plain.file) ?? '\0'], work.root), given: [...new Set(plain.given)].map(at) };
   // Python looks for a module from the folder it is in, and in those it is told of.
   const also = /(?:^|\s)PYTHONPATH=["']?([^\s"']*)/.exec(spelt(text))?.[1] ?? kept.get('PYTHONPATH') ?? '';
-  const file = moduleIn(['.', ...also.split(':').filter(Boolean)].map((at) => (/[$`*?~"']/.test(at) ? undefined : leadsTo(folder, at))), plain.module!, work.root);
-  return file === undefined ? undefined : { given: all, files: [file] };
+  const file = moduleIn(['.', ...also.split(':').filter(Boolean)].map((at) => (/[$`*?~"']/.test(at) ? undefined : isAt(folder, at, work.root))), plain.module!, work.root);
+  return file === undefined ? undefined : { given: [], files: [file] };
+}
+
+/**
+ * The files that run when a program is given this one, or a folder: which that starts there is up
+ * to the program, and for Node also to a `package.json`, which may name any. None where it is not certain.
+ */
+function startedBy(program: string, [at, named]: readonly [string, string], root: string | undefined): string[] {
+  if (!root) return [at];
+  const [folder, asNamed] = [at, named].map((one) => path.posix.normalize(isAbsolute(one) ? one : `${root}/${one}`).replace(/\/$/, '')) as [string, string];
+  const isIn = (where: string): string[] => { try { return readdirSync(where); } catch { return []; } };
+  let there: string[];
+  try { there = readdirSync(folder); } catch { return [at]; } // A file, as most are.
+  const one = (names: readonly string[]): string[] => (names.length === 1 ? [`${folder}/${names[0]}`] : []);
+  if (/^py/.test(program)) return one(there.filter((name) => name === '__main__.py'));
+  // Go leaves out files for another system or a tag that was not given, and fails when nothing is left: only a single one has surely run.
+  if (program === 'go') return one(there.filter((name) => /^[^._].*\.go$/.test(name) && !name.endsWith('_test.go')));
+  // Before what is in a folder comes a file of its name that lies beside it: `web.js` for `node web`.
+  const beside = [folder, asNamed].some((one) => isIn(path.posix.dirname(one)).some((name) => name.startsWith(`${nameOf(one)}.`) && /\.(?:[cm]?[jt]sx?|json|node)$/.test(name)));
+  if (beside || there.includes('package.json')) return [];
+  if (program === 'node') return one(there.filter((name) => name === 'index.js'));
+  return /^(?:tsx|ts-node|vite-node|bun)$/.test(program) ? one(there.filter((name) => /^index\.[cm]?[jt]sx?$/.test(name))) : [];
 }
 
 /**
@@ -365,7 +413,7 @@ function moduleIn(folders: ReadonlyArray<string | undefined>, module: string, ro
     if (!has(`${top}.py`) && !has(top)) continue;
     const at = module.replace(/\./g, '/');
     const file = has(`${at}/__init__.py`) || !has(`${at}.py`) ? `${at}/__main__.py` : `${at}.py`;
-    return has(file) ? path.posix.join(folder, file) : undefined;
+    return has(file) ? isAt(folder, file, root) : undefined;
   }
   return undefined;
 }
@@ -373,36 +421,44 @@ function moduleIn(folders: ReadonlyArray<string | undefined>, module: string, ro
 const nameOf = (file: string): string => file.split('/').at(-1)!;
 /** On Windows a path is one however its letters are written, and Git's shell has its own way to begin it. */
 const alike = (file: string): string => (process.platform === 'win32' ? file.replace(/\\/g, '/').replace(/^\/([a-z])\//i, '$1:/').toLowerCase() : file);
-/** Where a file is in the project. As it is, where it is not in there or nobody knows. */
-function inProject(file: string, root?: string): string {
-  if (!root || !isAbsolute(file)) return file;
-  let real = root;
-  try { real = realpathSync(root); } catch { /* as it is named */ }
-  const at = [root, real].map((one) => `${alike(one).replace(/\/$/, '')}/`).find((one) => alike(file).startsWith(one));
-  return at ? file.slice(at.length) : file;
-}
-/** Whether a path that a command names is this file, or the folder it is started by. */
-function leadsToFile(at: string, file: string, root?: string): boolean {
-  const [is, its] = [alike(inProject(at, root)), alike(path.posix.normalize(file))];
-  return is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`)) || (/(?:^|\/)(?:__main__\.py|index\.[cm]?[jt]s|main\.go)$/.test(its) && path.posix.dirname(its) === is.replace(/(?<=.)\/$/, ''));
-}
-/** Whether a file is in the run's own folder, also when that is written with a star. */
-function isOurs(at: string, { dir, root }: TheWork): boolean {
-  const is = inProject(at, root);
-  return [dir, `${dir.slice(0, dir.lastIndexOf('/'))}/*`].some((ours) => is.startsWith(`${ours}/`) || (!root && isAbsolute(is) && is.includes(`/${ours}/`)));
+/**
+ * Tells what a path is that a command names: a file of the work, in the run's own folder, or tests.
+ * Where the work itself is gets looked up once for them all, as a command may name thousands.
+ */
+function knowsPaths({ dir, files, root }: TheWork): { isTheWork: (at: string) => boolean; isOurs: (at: string) => boolean; areForTheWork: (at: string) => boolean } {
+  const places = (root ? [root, real(root) ?? root] : []).map((one) => `${alike(one).replace(/\/$/, '')}/`);
+  /** Where a file is in the project. As it is, where it is not in there or nobody knows. */
+  const inProject = (file: string): string => {
+    const at = isAbsolute(file) ? places.find((one) => `${alike(file)}/`.startsWith(one)) : undefined;
+    return at ? file.slice(at.length) || '.' : file;
+  };
+  // Each may be a link itself, or in a folder that is one.
+  const linked = (file: string): string[] => (root ? [inProject(real(`${root}/${file}`) ?? file)] : []);
+  const theirs = [...new Set(files.flatMap((file) => [path.posix.normalize(file), ...linked(file)]).map(alike))];
+  const ours = [dir, `${dir.slice(0, dir.lastIndexOf('/'))}/*`, ...linked(dir)];
+  const isTheWork = (at: string): boolean => {
+    const is = alike(inProject(at)).replace(/(?<=.)\/$/, '');
+    return theirs.some((its) => is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`)));
+  };
+  /** Also when it is written with a star. */
+  const isOurs = (at: string): boolean => {
+    const is = inProject(at);
+    return ours.some((its) => is.startsWith(`${its}/`) || (!root && isAbsolute(is) && is.includes(`/${its}/`)));
+  };
+  /** Whether tests are those of the project the work is in, or the worker's own, by where they are. Those of the whole project are. */
+  const areForTheWork = (at: string): boolean => {
+    const is = inProject(`${at.replace(/\/$/, '')}/`).replace(/\/$/, '') || '.';
+    if (is === '\0' || isAbsolute(is) || /^\.\.(?:\/|$)/.test(is)) return false;
+    const parts = is.split('/');
+    const first = parts.findIndex((part) => FOR_TESTS.test(part) || /[a-z]Tests?(?:\.|$)/.test(part));
+    const project = (first < 0 ? parts : parts.slice(0, first)).join('/') || '.';
+    return project === '.' || isOurs(`${project}/test`) || theirs.some((its) => `${its}/`.startsWith(`${alike(project)}/`));
+  };
+  return { isTheWork, isOurs, areForTheWork };
 }
 
 /** A folder or a file for tests, by its name: what stands before it is the project they are for. */
 const FOR_TESTS = /^(?:tests?|specs?|__tests__|e2e)$|^(?:run_?)?tests?[_.-]|[_.-](?:tests?|spec)(?:[_.-]|$)/i;
-/** Whether tests are those of the project the work is in, or the worker's own, by where they are. Those of the whole project are. */
-function areForTheWork(at: string, work: TheWork): boolean {
-  const is = inProject(`${at.replace(/\/$/, '')}/`, work.root).replace(/\/$/, '') || '.';
-  if (is === '\0' || isAbsolute(is) || /^\.\.(?:\/|$)/.test(is)) return false;
-  const parts = is.split('/');
-  const first = parts.findIndex((part) => FOR_TESTS.test(part) || /[a-z]Tests?(?:\.|$)/.test(part));
-  const project = (first < 0 ? parts : parts.slice(0, first)).join('/') || '.';
-  return project === '.' || isOurs(`${project}/test`, work) || work.files.some((file) => `${alike(path.posix.normalize(file))}/`.startsWith(`${alike(project)}/`));
-}
 
 /**
  * Whether a command that went well has run the work, its tests, or the worker's own script on it,
@@ -418,8 +474,9 @@ export function concernsTheWork(command: string, work: TheWork, deep = 0): boole
     const runs = its && whatRuns(parts.map((p) => p.run), its, work);
     if (!runs) return false;
     if (runs.commands !== undefined) return deep < 2 && concernsTheWork(runs.commands, work, deep + 1);
+    const { isTheWork, isOurs, areForTheWork } = knowsPaths(work);
     // Or another script, that is given a file of the work.
-    return Boolean(runs.tests?.some((at) => areForTheWork(at, work))) || Boolean(runs.files?.some((at) => isOurs(at, work))) || [...(runs.files ?? []), ...runs.given].some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
+    return Boolean(runs.tests?.some(areForTheWork)) || Boolean(runs.files?.some(isOurs)) || [...(runs.files ?? []), ...runs.given].some(isTheWork);
   });
 }
 
@@ -461,10 +518,10 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
     const runs = whatRuns(p.around, p, work);
     if (runs?.commands !== undefined) return deep < 2 ? whoWroteData(runs.commands, changed, work, deep + 1) : 'something else';
     if (RUNS_WITHIN.test(p.run)) return 'something else';
-    if (runs?.tests) return runs.tests.some((at) => areForTheWork(at, work)) ? 'the work' : 'something else';
-    if (runs?.files?.some((at) => isOurs(at, work))) return 'a check';
-    const itself = runs?.files?.some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
-    return itself ? 'the work' : LEAVES_DATA.test(run) ? 'nothing' : 'something else';
+    const { isTheWork, isOurs, areForTheWork } = knowsPaths(work);
+    if (runs?.tests) return runs.tests.some(areForTheWork) ? 'the work' : 'something else';
+    if (runs?.files?.some(isOurs)) return 'a check';
+    return runs?.files?.some(isTheWork) ? 'the work' : LEAVES_DATA.test(run) ? 'nothing' : 'something else';
   }
 }
 
@@ -480,7 +537,8 @@ export function showsThatTestsRan(command: string, said: string, deep = 0): bool
     const runs = whatRuns(p.around, p, { dir: '\0', files: [] });
     if (runs?.commands !== undefined) return deep >= 2 || showsThatTestsRan(runs.commands, said, deep + 1);
     const line = startOf(p.run);
-    if (!runsTests(line)) return true;
+    // What it says is how it is used.
+    if (!runsTests(line)) return !runs?.files || !/^\s*usage\b/i.test(said);
     const { shows, fails } = RUNS_TESTS.find(({ starts }) => starts.test(line))!;
     return fails || (shows ? shows.test(said) : !wordsAndGoals(line).to.length && !ranNoTests(said));
   });
@@ -504,8 +562,9 @@ export function mayHaveChangedIt(command: string, work: TheWork, deep = 0): bool
     const { words, to } = wordsAndGoals(spelt(run));
     const goals = REMOVES.test(run) ? [...to, ...words.slice(1).filter((word) => !/^-[rfv]+$/.test(word))] : to;
     if (!goals.every((goal) => A_FILE.test(goal) && /^\/(?:dev\/null$|tmp\/)|(?:^|\/)\.cascade\//.test(leadsTo(folder, goal) ?? ''))) return true;
-    if (runs?.tests) return !runs.tests.some((at) => areForTheWork(at, work));
-    if (runs?.files) return !runs.files.some((at) => isOurs(at, work) || work.files.some((file) => leadsToFile(at, file, work.root)));
+    const { isTheWork, isOurs, areForTheWork } = knowsPaths(work);
+    if (runs?.tests) return !runs.tests.some(areForTheWork);
+    if (runs?.files) return !runs.files.some((at) => isOurs(at) || isTheWork(at));
     return !LEAVES_DATA.test(run);
   }) ?? true;
 }
