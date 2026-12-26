@@ -2399,6 +2399,10 @@ export class CloudStore {
     return (this.db.prepare('SELECT login, blob FROM copilot_accounts WHERE user_id = ?').get(userId) as { login: string; blob: string | null } | undefined) ?? null;
   }
 
+  hasCopilotAccounts(): boolean {
+    return this.db.prepare('SELECT 1 FROM copilot_accounts WHERE blob IS NOT NULL LIMIT 1').get() !== undefined;
+  }
+
   deleteCopilotAccount(userId: string): boolean {
     return this.db.prepare('DELETE FROM copilot_accounts WHERE user_id = ?').run(userId).changes > 0;
   }

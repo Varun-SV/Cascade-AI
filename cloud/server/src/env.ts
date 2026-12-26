@@ -163,6 +163,9 @@ const EnvSchema = z.object({
   // which what GitHub gives is encrypted with. Any of the three unset: the feature is off.
   GITHUB_COPILOT_CLIENT_ID: z.string().trim().optional(),
   GITHUB_COPILOT_CLIENT_SECRET: z.string().trim().optional(),
+  // Where GitHub's kit for it is kept, some 450 MB while it is fetched and 275 MB after. Default: the
+  // system's temporary folder. Not on the disk of the database, unless that has room to spare.
+  COPILOT_KIT_DIR: z.string().trim().optional(),
   // How many runs a Pro account may have going at once (default 3). A whole number, 1 to 20.
   PRO_MAX_CONCURRENT_RUNS: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
