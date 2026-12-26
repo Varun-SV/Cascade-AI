@@ -126,7 +126,7 @@ const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegEx
   { starts: new RegExp(`^node(?: ${NODE_OPTION})* --test(?= |$)`), alone: new RegExp(`^(?:${NODE_OPTION}|--test-(?:reporter|concurrency|timeout)=\\w+)$`), named: A_NAME },
   { starts: /^mvn(?= |$)/, alone: /^(?:-[qBoeU]+|-ntp|--batch-mode|--no-transfer-progress)$/, before: /^-(?:pl|f) [^-]/, named: A_NAME, needs: /^(?:test|verify)$/ },
   { starts: /^(?:\.\/gradlew|gradle)(?= |$)/, alone: /^(?:-q|--(?:quiet|no-daemon|info|stacktrace|console=plain|rerun-tasks|continue))$/, named: A_NAME, needs: /^(?:[\w:-]*:)?(?:test|check)$/ },
-  { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /^(?:[\w.]+[-_:.])*(?:tests?|check|verify)(?:[-_:.]\w+)*$/ },
+  { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /(?:^|[-_:.])(?:tests?|check|verify)(?:$|[-_:.])/ },
 ];
 /** The words of a command as its program gets them, up to where its input or output goes. */
 function wordsOf(line: string): string[] {

@@ -166,6 +166,13 @@ describe('concernsTheWork', () => {
       for (const as of [asCommand(`${code} claims.py`), `python3 -c "${code} claims.py"`, `${code} claims.py`]) concernsTheWork(as, work);
     }
   }, 5_000);
+  it('is not slowed down by odd names and options of any runner', () => {
+    for (const runner of ['make', 'make -s check', './gradlew', 'gradle test', 'mvn', 'npm test', 'python3 -m unittest', 'pytest', 'npx vitest run', 'npx mocha', 'npx playwright test', 'phpunit', 'rspec', 'go test', 'cargo test', 'dotnet test', 'deno test', 'python3 tests/run_tests.py', 'node --test', 'node', 'python3', 'bash', 'npx --yes tsx', 'java', 'curl']) {
+      // Short ones, where what grows with every letter would never end, and long ones.
+      for (const n of [40, 3_000]) for (const odd of ['..', '0_', 'check-', 'a:', 'a/', '-a', '--a-', '=', '@a/', '~', "a'b'"]) for (const end of ['', '!', ' x']) concernsTheWork(`${runner} check-${odd.repeat(n)}${end}`, work);
+      for (const odd of ['-W x ', '-v ', '-C a ', '-- ', '--a ', 'a ', '"a b" ']) concernsTheWork(`${runner} ${odd.repeat(2_000)}!`, work);
+    }
+  }, 10_000);
   it('is not slowed down by thousands of open heredocs or options', () => { expect(concernsTheWork(`python3 ${'-W -X '.repeat(50_000)}`, work)).toBe(false); expect(concernsTheWork("<<'A'\n".repeat(50_000), work)).toBe(false); });
 });
 
