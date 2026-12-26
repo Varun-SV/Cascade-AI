@@ -226,6 +226,8 @@ export interface GenerateResult {
    * performance history learns something untrue about both.
    */
   servedBy?: { provider: ProviderType; id: string };
+  /** Where `servedBy` stands for a choice of the provider's own, such as Copilot's `auto`: the model it chose. */
+  chosen?: string;
   /** Browser screenshots included in the successful provider request, after router filtering. */
   screenshotsSent?: number;
 }

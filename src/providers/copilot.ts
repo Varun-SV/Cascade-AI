@@ -100,7 +100,8 @@ export class CopilotProvider extends BaseProvider {
     } else void turn.close();
     const usage = this.makeUsage(answer.input, answer.output, answer.cached);
     onChunk({ text: '', finishReason, usage });
-    return { content, usage, finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
+    const chosen = answer.model && answer.model !== copilotModelId(this.model.id) ? { chosen: answer.model } : {};
+    return { content, usage, finishReason, ...chosen, ...(toolCalls.length ? { toolCalls } : {}) };
   }
 
   private sessionFor(options: GenerateOptions, signIn: CopilotSignIn): CopilotSessionOptions {
@@ -133,14 +134,23 @@ export class CopilotProvider extends BaseProvider {
     return Math.ceil(text.length / 4);
   }
 
-  /** What this person's plan offers. There is no list to fall back on. */
-  override async listModels(): Promise<ModelInfo[]> {
+  /**
+   * What this person's plan offers. There is no list to fall back on: who has to know why there is
+   * none asks with `staticFallback: false`, and is told.
+   */
+  override async listModels(options: { staticFallback?: boolean } = {}): Promise<ModelInfo[]> {
     try {
       const { accessToken } = await this.deps.signIn.token();
       const { models } = await this.host.use((client) => client.rpc.models.list({ gitHubToken: accessToken }));
       for (const model of models) efforts.set(model.id, model.supportedReasoningEfforts ?? []);
-      return models.flatMap(toModelInfo);
-    } catch {
+      const usable = usableModels(models);
+      if (!usable.length) {
+        throw new CopilotError(models.length ? `None of the models that GitHub offers on this Copilot plan can be used here (${models.slice(0, 8).map((model) => model.id).join(', ')}).`
+          : 'GitHub offers no model on this Copilot plan.', 'not_eligible');
+      }
+      return usable;
+    } catch (e) {
+      if (options.staticFallback === false) throw e;
       return [];
     }
   }
@@ -157,13 +167,26 @@ export function effortFor(thinking: GenerateOptions['thinking'], known: readonly
   return wanted.find((one) => known.includes(one));
 }
 
-/** `auto` and its like stand for a choice of Copilot's own: Cascade couldn't say, or learn, which model did the work. */
+/** `auto` and its like stand for a choice of Copilot's own. Where there are models to choose from, Cascade does that. */
 const PICKS_ITSELF = /^(?:auto|fusion)\b/;
 
+/** What Cascade offers of a plan's models. Copilot Free and Student have `auto` and nothing else: then it is that. */
+export function usableModels(models: readonly CopilotModel[]): ModelInfo[] {
+  const usable = models.flatMap(toModelInfo);
+  const auto = models.find((model) => model.id === 'auto' && model.policy?.state !== 'disabled');
+  if (usable.length || !auto) return usable;
+  // Not known by a name that something else could have.
+  const { baseModelId: _, ...info } = infoOf(auto);
+  return [{ ...info, name: 'Auto (GitHub chooses)' }];
+}
+
 export function toModelInfo(model: CopilotModel): ModelInfo[] {
-  if (!model.id || PICKS_ITSELF.test(model.id) || model.policy?.state === 'disabled') return [];
+  return !model.id || PICKS_ITSELF.test(model.id) || model.policy?.state === 'disabled' ? [] : [infoOf(model)];
+}
+
+function infoOf(model: CopilotModel): ModelInfo {
   const { supports = {}, limits = {} } = model.capabilities ?? {};
-  return [{
+  return {
     id: `${COPILOT_MODEL_PREFIX}${model.id}`,
     name: model.name || model.id,
     provider: 'copilot',
@@ -178,5 +201,5 @@ export function toModelInfo(model: CopilotModel): ModelInfo[] {
     supportsStreaming: true,
     supportsToolUse: supports.toolCalls !== false,
     isLocal: false,
-  }];
+  };
 }

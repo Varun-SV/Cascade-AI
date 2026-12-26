@@ -1899,6 +1899,9 @@ export class Cascade extends EventEmitter {
       this.router.on('failover', (e: { tier: string; from: string; to: string; reason: string }) => {
         this.recordDecision('failover', `${e.tier} ${e.from} → ${e.to} (${e.reason})`);
       });
+      this.router.on('model:chosen', (e: { tier: string; by: string; model: string }) => {
+        this.recordDecision('model', `${e.tier} ${e.by} → ${e.model}, chosen by GitHub`);
+      });
 
       // A model the user pinned could not be used and the run went on with
       // another: said once per run, where the user sees it — not only in /why.

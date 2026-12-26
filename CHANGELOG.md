@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Your GitHub Copilot plan
 - **Continue with GitHub Copilot,** in the terminal, the desktop app and on the web: use the models of your own Copilot plan instead of an API key. What you ask then goes to GitHub and counts against your plan, and Cascade says so before you connect, also that GitHub may train on it on a plan of your own unless you switch that off.
   - Copilot only supplies the model. Planning, workers, checks, tools and permission questions stay Cascade's.
+  - Copilot Free and Student work too. GitHub offers only its own choice of model there ("Auto"); **Why?** says which one it was.
   - When the plan is used up, Cascade says so and never goes on with a provider that costs you money.
   - GitHub's official kit is fetched when you connect, about 110 MB, in a fixed version with known checksums. Who doesn't use Copilot gets none of it.
   - It is only fetched where there is room for it, and on a server never to the disk of the database.

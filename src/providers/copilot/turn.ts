@@ -63,7 +63,7 @@ export function handOver(options: Pick<GenerateOptions, 'messages' | 'systemProm
 const markOf = (messages: readonly ConversationMessage[], options: GenerateOptions): string =>
   createHash('sha256').update(JSON.stringify([options.systemPrompt ?? '', options.tools?.map((tool) => tool.name) ?? [], messages])).digest('hex');
 
-export interface Answer { content: string; toolCalls: ToolCall[]; finishReason: 'stop' | 'length' | 'tool_use'; input: number; cached: number; output: number }
+export interface Answer { content: string; toolCalls: ToolCall[]; finishReason: 'stop' | 'length' | 'tool_use'; input: number; cached: number; output: number; /** Which model it was, as the kit says. */ model?: string }
 
 export class CopilotTurn {
   private readonly events: CopilotEvent[] = [];
@@ -169,7 +169,7 @@ export class CopilotTurn {
     const { signal } = options;
     const said = new Map<string, string>();
     const calls = new Map<string, ToolCall & { state: 'asked' | 'ours' | 'theirs' }>();
-    const used = { input: 0, cached: 0, output: 0 };
+    const used: Pick<Answer, 'input' | 'cached' | 'output' | 'model'> = { input: 0, cached: 0, output: 0 };
     // The runtime also says that nothing goes on before it has begun: only after a turn is that the end.
     let [streamed, over, cut] = ['', false, false];
     const count = (value: unknown): number => (typeof value === 'number' && value > 0 ? value : 0);
@@ -182,6 +182,7 @@ export class CopilotTurn {
         else if (type === 'assistant.usage') {
           used.input += count(data['inputTokens']); used.cached += count(data['cacheReadTokens']); used.output += count(data['outputTokens']);
           cut = data['finishReason'] === 'length';
+          if (typeof data['model'] === 'string' && data['model'] !== 'auto') used.model = data['model'];
         } else if (type === 'assistant.message') {
           said.set(String(data['messageId']), String(data['content'] ?? ''));
           for (const call of (data['toolRequests'] ?? []) as Array<{ toolCallId: string; name: string; arguments?: unknown }>) {
