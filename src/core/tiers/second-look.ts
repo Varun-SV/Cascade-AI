@@ -194,6 +194,20 @@ const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_comp
 /** A test runner that is asked for its tests, or to get them ready, and runs none; or is content when there are none. */
 const ONLY_LISTS = / (?:--co(?:llect-?only)?|--list(?:-?tests)?|-list|--fixtures(?:-per-test)?|--markers|--setup-(?:plan|only)|--dry-run|--no-run|--passWithNoTests|-DskipTests|-Dmaven\.test\.skip|-run ["']?\^\$)(?:[ ="']|$)|^(?:npx )?vitest list\b|^make (?:\S+ )*(?:-n|--just-print)\b/i;
 
+/** A program's own options that have it say something about itself, and run nothing. */
+const ASKS_IT = new RegExp(`^${PYTHON} -\\w*[Vh]\\w*(?: |$)|^(?:node|php|perl) (?:-\\S+ )*-[vh](?: |$)`);
+/** Options with which a program still reads its script from what it is given. */
+const STILL_READS = /^(?:-|-[BuEsSIOqex]+|--no-warnings|--input-type=\w+)$/;
+/** A heredoc is the script of a program that gets nothing else to run, and that nothing else is given to read. */
+function readsItsHeredoc(run: string): boolean {
+  const bare = run.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'Q');
+  const inputs = [...bare.matchAll(/(?:(?:^|\s)(\d+))?(<<<|<<-?|<>|<&|<)/g)];
+  if (inputs.length !== 1 || !inputs[0]![2]!.startsWith('<<') || inputs[0]![2] === '<<<' || !/^0*$/.test(inputs[0]![1] ?? '')) return false;
+  const rest = bare.replace(/(?:\s\d+)?<<-?\s*[\w.-]+/, ' ').replace(/(?:\s\d+)?>{1,2}(?:&\s*[\d-]+|\s*\S+)/g, ' ');
+  const words = rest.trim().split(/\s+/).slice(1);
+  return words.every((word, i) => STILL_READS.test(word) || /^-[WX]$/.test(word) || /^-[WX]$/.test(words[i - 1] ?? ''));
+}
+
 /**
  * Whether a command that went well has run the work, its tests, or the worker's own script on it,
  * and these went well too. To make the folder for that script, write it or copy a file is none of
@@ -223,8 +237,9 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     const code = codeIn(run);
     const words = spelt((code === undefined ? run : run.slice(0, INLINE.exec(run)!.index)).replace(/\\/g, '/')).split(' ');
     const [first = '', ...rest] = words;
-    if (RUNS_NOTHING.test(words.join(' '))) return false;
-    if (RUNS_TESTS.test(words.join(' '))) return !ONLY_LISTS.test(words.join(' '));
+    const line = words.join(' ');
+    if (RUNS_NOTHING.test(line) || ASKS_IT.test(line)) return false;
+    if (RUNS_TESTS.test(line)) return !ONLY_LISTS.test(line) && !/ -[hV](?: |$)/.test(line);
     if (first.includes('/') && (isOurs(first) || names(first, files))) return true;
     if (!RUNS_CODE.test(run)) return false;
     // As a script to run, not in the code of one, where it may be what is written.
@@ -233,7 +248,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     // What a shell is given are commands again.
     const tries = (text: string) => (isShell(run) ? again(text) : triesTheWork(text, files));
     // A heredoc is a script for a program that has no other, and input for one that has.
-    const itsScript = its.given && code === undefined && (!isShell(run) || /<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given)) && !/^\S+(?:\s+-\S*)*\s+[^\s<>&|-]/.test(run.replace(/\d?(?:<<-?\s?["']?[\w.-]+["']?|&?[<>]{1,2}&?\s?\S+)/g, ' ').trim());
+    const itsScript = its.given && code === undefined && readsItsHeredoc(run) && (!isShell(run) || /<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given));
     return Boolean((code && tries(code)) || (itsScript && tries(its.given)));
   });
 }
