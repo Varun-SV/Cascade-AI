@@ -1015,6 +1015,33 @@ describe('filesWritten leaves out local-only files (Codex on #402)', () => {
 describe('the files a run made', () => {
   const put = (name: string, content = 'x'.repeat(50)) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), content); };
 
+  it('sees a change of a file it knows in a folder that is too big to be gone through, and one that keeps its old date', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-big-'));
+    try {
+      for (let i = 0; i < 5_050; i++) fs.writeFileSync(path.join(dir, `n${i}.txt`), '');
+      const mem = new RunMemory(dir);
+      const file = path.join(dir, 'src', 'claims.py');
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, 'x = 1'); mem.noteAuthor('w1', file, true);
+      expect(mem.noteCommandRan()()).not.toContain('src/claims.py');
+      const over = mem.noteCommandRan();
+      fs.writeFileSync(file, 'broken');
+      expect(over()).toContain('src/claims.py');
+      // Moved into its place, with the date it had there.
+      const moved = mem.noteCommandRan();
+      fs.writeFileSync(path.join(dir, 'old.py'), 'older'); fs.utimesSync(path.join(dir, 'old.py'), 1, 1); fs.renameSync(path.join(dir, 'old.py'), file);
+      expect(moved()).toContain('src/claims.py');
+      expect(mem.noteCommandRan()()).not.toContain('src/claims.py');
+      // Made executable, it is what it was. What a file tool writes meanwhile is that tool's.
+      const run = mem.noteCommandRan();
+      fs.chmodSync(file, 0o755);
+      expect(run()).not.toContain('src/claims.py');
+      const beside = mem.noteCommandRan();
+      fs.writeFileSync(file, 'right again'); mem.noteAuthor('w2', file, false);
+      expect(beside()).not.toContain('src/claims.py');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('does not take what a file tool wrote right before a command, or beside it, for the work of that command', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-span-'));
     try {

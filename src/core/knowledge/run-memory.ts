@@ -933,6 +933,9 @@ export class RunMemory {
     // Some filesystems lag a few milliseconds behind the clock.
     const span = { from: Date.now() - 10, to: Number.POSITIVE_INFINITY };
     this.commandSpans.push(span);
+    // The files that are known are looked at one by one: the walk through the folder may end before
+    // it comes to them, leaves some folders out, and goes by a date that a file can bring along.
+    const known = [...new Set([...this.authors.keys(), ...this.accounted.keys()])].map((abs) => [abs, snapshot(abs)] as const);
     return () => {
       span.to = Date.now() + 10;
       // What a file tool has written, or a command that was over before, right before it: not its doing.
@@ -940,7 +943,16 @@ export class RunMemory {
         const had = this.accounted.get(abs);
         return Boolean(had && (had.byTool || had.turn < turn) && sameSnapshot(had.now, snapshot(abs)));
       };
-      const mine = this.fromCommands((stat) => stat.mtimeMs, [span]).map(([file]) => file).filter((file) => !others(path.resolve(this.root, file)));
+      const found = new Set(this.fromCommands((stat) => stat.mtimeMs, [span]).map(([file]) => file));
+      const rules = this.privacy();
+      for (const [abs, was] of known) {
+        const now = snapshot(abs);
+        // Not by its ctime: to make a file executable leaves what is in it.
+        if (!now || (was && was.mtimeMs === now.mtimeMs && was.size === now.size && was.ino === now.ino)) continue;
+        const file = path.relative(this.root, abs).split(path.sep).join('/');
+        if (!/^(?:\.\.|\.cascade)(?:\/|$)/.test(file) && !path.isAbsolute(file) && !(rules?.hasPolicies() && rules.coversFile(abs, this.root))) found.add(file);
+      }
+      const mine = [...found].filter((file) => !others(path.resolve(this.root, file)));
       for (const file of mine) this.accountFor(path.resolve(this.root, file), false);
       return mine;
     };

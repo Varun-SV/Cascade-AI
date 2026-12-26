@@ -22,7 +22,9 @@ const tools = ['file_write', 'file_read', 'shell'];
 const REPORT = '**Gone over a second time.** Nobody can approve their own claim any more.';
 /** What a worker does, step by step, each time it is given the second look or told to look again. */
 const steps = (...all: Say[]) => { let at = 0; return (a: Ask): Say => { if (a.text.includes(LOOK) || a.text.includes('Go over it once more')) at = 0; return all[Math.min(at++, all.length - 1)]!; }; };
-const ranIt = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: `node -e "if (!require('fs').readFileSync('claims.py', 'utf8').includes('refuse_own')) process.exit(1)"` } }] };
+/** A check of its own in Cascade's folder, run on a file of the work: `body` is what it does with `text`. */
+const checkOf = (file: string, body: string) => `mkdir -p .cascade/acceptance/x && cat > .cascade/acceptance/x/check.cjs <<'JS'\nconst text = require('fs').readFileSync(process.argv[2], 'utf8');\n${body}\nJS\nnode .cascade/acceptance/x/check.cjs ${file}`;
+const ranIt = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: checkOf('claims.py', "if (!text.includes('refuse_own')) process.exit(1);") } }] };
 const ranNothing = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: 'node -e "process.exit(0)"' } }] };
 /** Someone builds it, and someone else puts one thing right and tries it. */
 const script = (made = code('def approve(): pass'), look: (a: Ask) => Say | Promise<Say> = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, REPORT)): Script => ({
@@ -48,7 +50,7 @@ describe('concernsTheWork', () => {
   const heredoc = (first: string, body: string, after = '') => `${first} <<'PY'\n${body}\nPY${after}`;
   it.each([
     `python3 ${dir}/check.py`, `PYTHONPATH=. timeout 60 python3 -B /work/${dir}/check.py --all`, `cd ${dir} && python3 check.py`, `bash ${dir}/run.sh`, `./${dir}/run.sh`,
-    'python3.12 -m unittest -v test_claims', heredoc('python3 -', 'import claims\nclaims.approve(1)'), 'python3 -c "import claims; claims.approve(1)"', 'node check.mjs web/index.html',
+    'python3.12 -m unittest -v test_claims', 'python3 check.py src/claims.py', 'node check.mjs web/index.html',
     'npm test', 'npm run test:unit', 'python3 -m unittest', 'cd api && pytest -q', 'go test ./...', 'node --test', 'cargo test', 'python a.py', 'for seed in 0 1; do PYTHONHASHSEED=$seed python3 -m unittest || exit 1; done', 'if ! python3 a.py; then exit 1; fi', 'PYTHONDONTWRITEBYTECODE=1 python bin/test --no-colors core', 'python tests/runtests.py queries',
     'python3.12 -W error -m unittest', 'python3 -X dev -B -m pytest -q', 'python3 .cascade/acceptance/*/check.py', `set -eu\nchecks="/work/${dir}"\npython3 "$checks/check.py"`, `D=${dir}; python3 ${'${D}'}/check.py`, heredoc('python3 -', "open('x', 'w')", '\npython3 -m unittest'),
   ])('yes: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
@@ -58,34 +60,26 @@ describe('concernsTheWork', () => {
     'cp src/claims.py /tmp', "sed -i 's/a/b/' src/claims.py", 'git add src/claims.py', 'rm -f a.py', `python3 -c "open('${dir}/check.py', 'w').write('x')"`,
   ])('no: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
-    `python3 -c "print(open('src/claims.py').read())"`, `node -e "console.log(require('fs').readFileSync('src/claims.js', 'utf8'))"`, `node -p "require('fs').readFileSync('src/claims.js', 'utf8')"`,
-    heredoc('python3 -', "import ast\nprint(ast.dump(ast.parse(open('src/claims.py').read())))"), asCommand("from pathlib import Path\nprint(Path('src/claims.py').read_text())"),
+    `python3 -c "print(open('src/claims.py').read())"`, `node -p "require('fs').readFileSync('src/claims.js', 'utf8')"`, heredoc('python3 -', "import ast\nprint(ast.dump(ast.parse(open('src/claims.py').read())))"), asCommand("from pathlib import Path\nprint(Path('src/claims.py').read_text())"),
+    // It may well try the work. Whether it does, and would fail with it, its text does not say for certain.
+    `python3 -c "import claims; claims.approve(1)"`, `python3 -Bc "import claims; assert claims.approve(1)"`, `node -e "import('./src/claims.js').then((c) => c.approve(1))"`, `ruby -e "require_relative 'src/claims'; p approve(1)"`, `php -r "if (!str_contains(file_get_contents('claims.php'), 'x')) exit(1);"`,
+    ...["import claims\nassert claims.approve(1)", "def check():\n    import claims\n    assert False", "import subprocess, sys\nsubprocess.run(['python3', 'src/claims.py']); sys.exit(0)", "import subprocess\nsubprocess.run(['python3', 'src/claims.py', 'list'], check=True)"].flatMap((code) => [heredoc('python3 -', code), heredoc('python3', code), asCommand(code)]),
+    asCommand("page.goto('file:///work/web/index.html')"), asCommand("require('child_process').execFileSync('node', ['src/claims.js']);"), "python3 - <<'PY' < /dev/null\nimport claims\nassert False\nPY", 'bash -c "python3 -c \'import claims\'"', `python3 -c "import claims" ${dir}/check.py`,
+    `npx tsx -e "import('./src/claims.js')"`, `npx --yes tsx@4.19 -e "import('./src/claims.js')"`, `node -r ./setup.js -e "require('./src/claims.js')"`, `node --import ./src/claims.js -e "1"`, `python3 -W ignore -c "import claims"`, `python3 b.py -c "import claims"`, `bash b.sh -c 'python3 src/claims.py'`,
+    // Only read, or looked at by a tool that runs nothing of it.
     `python3 -c "print(open('a.py').read())"; exit 0`, 'bash -c "cat src/claims.py"', 'python3 -m json.tool src/claims.py', 'npx eslint src/claims.js', 'npx --yes prettier --check src/claims.js', 'python3 -m pyflakes src/claims.py', 'npx tsc --noEmit src/claims.js',
-    heredoc('python3 -', "import subprocess\nprint(subprocess.run(['python3', '-m', 'unittest', 'claims.py']))"),
-    // Without its assertions, or one that ends well after an error.
-    ...['python3 -O -', 'python3 -OO', 'python3 -BO -', 'PYTHONOPTIMIZE=1 python3 -', 'env PYTHONOPTIMIZE=2 python3', 'export PYTHONOPTIMIZE=1; python3 -', 'python3 -i -', 'PYTHONINSPECT=1 python3'].map((first) => `${first} <<'PY'\nimport subprocess\nassert subprocess.run(['python3', 'claims.py']).returncode == 0\nPY`),
-    `python3 -O ${dir}/check.py`, 'python3 -O -m unittest', 'python3 -OO -m pytest -q', 'PYTHONOPTIMIZE=1 python3 -m unittest', 'python3 -O -c "import claims; assert claims.approve(1)"', 'python3 -i src/claims.py', 'python3 -Bi src/claims.py',
-    asCommand("const text = require('fs').readFileSync('web/index.html', 'utf8');\nconsole.assert(text.includes('Open'));"), `php -r "assert(str_contains(file_get_contents('claims.php'), 'x'));"`,
-    // The heredoc is not what the program reads, or the program reads nothing.
-    ...["python3 - <<'PY' < /dev/null", "python3 - < /dev/null <<'PY'", "python3 3<<'PY'", "python3 - <<'PY' 0<&3", "python3 b.py <<'PY'", "python3 -V <<'PY'", "python3 -h - <<'PY'", "python3 -c 'pass' <<'PY'", "python3 -m json.tool <<'PY'", "node -v <<'PY'"].map((first) => `${first}\nimport claims\nassert claims.approve(1)\nPY`),
-    'python3 -V src/claims.py', 'python3 -Bh src/claims.py', 'node -v src/claims.js', 'node -h src/claims.js', 'php -v claims.php', 'pytest -h', 'python3 -m unittest -h', "cat <<'A' <<'B' | python3 b.py\nimport claims\nA\nimport claims\nB",
-    `python3 -c "import csv; rows = list(csv.reader(open('a.py'))); print(len(rows) == 12)"`,
-    // Started, and nobody looks at how that went; or it ends well by itself, whatever was found.
-    ...["subprocess.run(['python3', 'claims.py']); sys.exit(0)", "subprocess.run(['python3', 'claims.py']); assert True", "r = subprocess.run(['python3', 'claims.py'])\nprint(r.returncode == 0)", "r = subprocess.run(['python3', 'claims.py'])\nif r.returncode: print('failed')", "os.system('python3 claims.py'); assert 1 == 1",
-      "subprocess.run(['python3', 'claims.py'], check=True)\nsubprocess.run(['python3', '-m', 'unittest'])", "sys.exit(0)\nimport claims\nassert claims.approve(1)", "try:\n  import claims\nexcept Exception:\n  print('no')"].map((code) => heredoc('python3 -', `import os, subprocess, sys\n${code}`)),
-    asCommand("require('child_process').spawnSync('node', ['claims.js']); process.exit(0)"), asCommand("import('./src/claims.js').then((c) => c.approve(1)).catch(() => {})"), asCommand("const r = require('child_process').spawnSync('node', ['claims.js']); console.log(r.status === 0)"),
-  ])('to look at it is not to run it: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+    'python3 -V src/claims.py', 'python3 -Bh src/claims.py', 'node -v src/claims.js', 'node -h src/claims.js', 'php -v claims.php', 'pytest -h', 'python3 -m unittest -h',
+    // Without its assertions, or it ends well after an error.
+    `python3 -O ${dir}/check.py`, 'python3 -O -m unittest', 'python3 -OO -m pytest -q', 'python3 -BO src/claims.py', 'PYTHONOPTIMIZE=1 python3 -m unittest', `export PYTHONOPTIMIZE=1; python3 ${dir}/check.py`, 'env PYTHONINSPECT=1 python3 src/claims.py', 'python3 -i src/claims.py', 'python3 -Bi src/claims.py',
+    // A shell that is not given these commands to read.
+    ...['bash < /dev/null', 'bash 3', 'bash b.sh', 'bash -n', 'bash - 0<&3'].map((first) => `${first}<<'PY'\npython3 src/claims.py\nPY`),
+  ])('to look at it, or to type code in for once, is no evidence: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
-    `node -e "const c = require('./src/claims.js'); console.log(c.approve(1))"`, `node -e "import('./src/claims.js').then((c) => c.approve(1))"`, `python3 -c "import sys; sys.path.insert(0, 'src'); from claims import approve; print(approve(1))"`,
-    heredoc('python3 -', "import subprocess\nsubprocess.run(['python3', 'src/claims.py', 'list'], check=True)"), asCommand("page.goto('file:///work/web/index.html')"),
-    'bash -c "cd src && python3 claims.py list"', `bash -s <<'PY'\nset -e\npython3 src/claims.py list\nPY`, `ruby -e "require_relative 'src/claims'; p approve(1)"`, `php -r "echo 1;" && php claims.php`,
-    heredoc('python3 -', "text = open('web/index.html').read()\nassert 'Open on Saturday' in text"), `python3 -c "import csv; rows = list(csv.reader(open('a.py'))); assert len(rows) == 12"`,
-    ...["python3 <<'PY'", "python3 -B - <<'PY' > out.txt 2>&1", "python3 -W error -u - <<'PY'", "cat a.py | python3 - <<'PY'", "python3 - <<-'PY'", "PYTHONPATH=src python3 -X dev <<'PY'"].map((first) => `${first}\nimport claims\nassert claims.approve(1)\nPY`), 'python3 -B src/claims.py -v', 'python3 -Wignore src/claims.py -O -i', 'python3 -W ignore -m unittest', `php -r "if (!str_contains(file_get_contents('claims.php'), 'x')) exit(1);"`, 'node --no-warnings src/claims.js -h x',
-    // Started, and it is looked at how that went.
-    ...["r = subprocess.run(['python3', 'claims.py'])\nassert r.returncode == 0, r", "r = subprocess.run(['python3', 'claims.py'])\nif r.returncode: raise SystemExit(1)", "sys.exit(subprocess.run(['python3', 'claims.py']).returncode)", "subprocess.run(['python3', 'claims.py']).check_returncode()", "assert os.system('python3 claims.py') == 0",
-      "def go(*a):\n  return subprocess.run(['python3', 'claims.py', *a], capture_output=True)\nassert go('list').returncode == 0\nassert go('x').returncode == 2", "import claims\ntry:\n  claims.approve('me')\nexcept ValueError:\n  pass\nelse:\n  raise AssertionError('own claim')", "import claims\nassert claims.approve(1)\nsys.exit(0)"].map((code) => heredoc('python3 -', `import os, subprocess, sys\n${code}`)),
-    asCommand("const { spawnSync } = require('child_process');\nconst r = spawnSync('node', ['claims.js']);\nif (r.status !== 0) process.exit(1);"), asCommand("require('assert').equal(require('child_process').spawnSync('node', ['claims.js']).status, 0)"), asCommand("require('child_process').execFileSync('node', ['src/claims.js']);\nprocess.exit(0);"),
-  ])('to load it, start it, or hold it against something is: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
+    'bash -c "cd src && python3 claims.py list"', `bash -s <<'PY'\nset -e\npython3 src/claims.py list\nPY`, "sh <<'PY'\npython3 src/claims.py\nPY", "bash -eu <<'PY' > out.txt 2>&1\npython3 src/claims.py\nPY", `php -r "echo 1;" && php claims.php`,
+    'python3 -B src/claims.py -v', 'python3 -Wignore src/claims.py -O -i', 'python3 -W ignore -m unittest', 'node --no-warnings src/claims.js -h x', "python3 src/claims.py <<'PY'\n1\nPY",
+    // An option of the script, not of what runs it.
+    'python3 src/claims.py add -e 5', 'python3 -B src/claims.py -c x.ini', 'python3 -W ignore src/claims.py -p 1', 'node src/claims.js -p 8080', `python3 ${dir}/check.py -e "1 2"`, `bash ${dir}/run.sh -c all`, `cd ${dir} && python3 check.py -e x`,
+  ])('what a shell is given are commands, and a file is run: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   const check = `python3 ${dir}/check.py`;
   it.each([
     'python3 -m unittest || true', 'python3 -m unittest | tail -5', `${check} 2>&1 | tee out.txt`, 'python3 -m unittest; ls', 'python3 -m unittest\necho done', `${check} && python3 -m unittest || echo failed`,
@@ -118,17 +112,13 @@ describe('concernsTheWork', () => {
     `set -e\n${check}\nls`, 'set +e; ls; set -e; python3 -m unittest; ls', 'set -o errexit; python3 -m unittest; ls', 'set -e -u; python3 -m unittest; ls', `set -euo pipefail\n${check} 2>&1 | tail -5\nls`, 'python3 -m unittest | tail -5 && python3 -m unittest', `${check}; result=$?; python3 b.py; exit "$result"`,
     `${check}\nchecks=$?\npython3 b.py\ntests=$?\nfind . -type f\nexit $(( checks || tests ))`, `D=${dir}; python3 "$D/check.py"; acceptance=$?; python3 b.py; tests=$?; echo "$acceptance $tests"; test "$acceptance" -eq 0 && test "$tests" -eq 0`,
     'python3 b.py & python3 -m unittest', 'python3 -m unittest 2>&1', 'python3 -m unittest >&2', 'source venv/bin/activate && python3 -m unittest', '. .venv/bin/activate; python3 -m unittest', "python3 -m unittest # it's the whole of it",
-    `python3 -c "\nimport claims\nassert claims.approve(1); print('ok')\n"`, "python3 - <<'A' && python3 -m unittest\nprint(1)\nA", "cat <<'A' <<B\nx\nA\ny\nB\npython3 -m unittest", "cat > n.txt <<'A'\nit's || true\nA\npython3 -m unittest",
+    `bash -c "\npython3 src/claims.py\n"`, "python3 - <<'A' && python3 -m unittest\nprint(1)\nA", "cat <<'A' <<B\nx\nA\ny\nB\npython3 -m unittest", "cat > n.txt <<'A'\nit's || true\nA\npython3 -m unittest",
     "bash -lc 'cd src && python3 claims.py list'", "sh -c 'python3 -m unittest; r=$?; exit $r'", 'sh -c "python3 -m unittest; r=\\$?; exit \\$r"', `bash -e ${dir}/run.sh`, "sh <<'A'\npython3 -m unittest; r=$?; exit $r\nA",
     'python3 -m unittest; r=$?; echo "it was $r (${r})"; exit $r', 'echo $(( 1 + 2 )); python3 -m unittest', 'python3 -m unittest; r=$?; [ $r -eq 0 ] || echo failed; exit $r',
     'pytest -n 4 -q', 'pytest --color=no tests', 'go test -run TestApprove ./...', 'python3 src/claims.py --list', 'npx vitest run --config x.ts',
     'if test -f x; then echo x; fi; python3 -m unittest', 'test -f x || exit 1; python3 -m unittest', '{ echo a; python3 -m unittest; }', 'for t in a b; do echo $t; python3 -m unittest || exit 1; done; ls', 'set -e; if test -f x; then echo x; fi; python3 -m unittest; ls',
     'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
   ])('it surely went well: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
-  it('takes the code of a script as it is', () => {
-    expect(concernsTheWork(asCommand('import claims\nassert claims.approve'), work)).toBe(true);
-    expect(concernsTheWork(asCommand('print(1)'), work)).toBe(false);
-  });
   it('of a command that changed the work, only what it ran afterwards is left', () => {
     const left = (command: string) => evidenceOf(command, ['src/claims.py']).join(' + ');
     expect(left(heredoc('python3 -', "open('src/claims.py', 'w')", '\npython3 -m unittest'))).toBe('python3 -m unittest');
@@ -175,7 +165,7 @@ describe('editsData', () => {
 describe('triedIt', () => {
   const files = ['old/claims.db', 'new/claims.db', 'claims.db', 'data/rates.db'];
   const tried = (command: string, file: string) => triedIt([{ tried: evidenceOf(command) }], file, { root: '/work', files });
-  const count = (at: string) => `python3 -c "import sqlite3; assert sqlite3.connect('${at}').execute('select 1')"`;
+  const count = (at: string) => `python3 count.py ${at}`;
   it('goes by the path of the file, from the folder that the command was in', () => {
     expect(files.filter((f) => tried(count('old/claims.db'), f))).toEqual(['old/claims.db']);
     expect(files.filter((f) => tried(count('./new/../old/claims.db'), f))).toEqual(['old/claims.db']);
@@ -198,8 +188,7 @@ describe('triedIt', () => {
     expect(triedIt([{ tried: evidenceOf(`cd 'my files' && ${check}`) }], 'my files/claims.db', { root: '/work', files: ['my files/claims.db', 'claims.db'] })).toBe(true);
     for (const command of [`pushd new && ${check}`, `pushd new && popd && ${check}`, `x=1 cd new && ${check}`, `cd - && ${check}`, `cd && ${check}`, `cd -P new && ${check}`, `CDPATH=old cd new && ${check}`, `CDPATH=old; cd new && ${check}`, `command pushd new && ${check}`,
       // Inside of the code that it runs.
-      `sh -c 'cd new && python3 -c "import sqlite3; assert sqlite3.connect(\\"claims.db\\")"'`, `sh <<'A'\ncd new\n${check}\nA`, `python3 -c "import os, sqlite3; os.chdir('new'); assert sqlite3.connect('claims.db')"`,
-      `python3 -c "import subprocess; subprocess.run(['sqlite3', 'claims.db', 'select 1'], cwd='new', check=True)"`, `node -e "require('child_process').execFileSync('sqlite3', ['claims.db'], { cwd: 'new' })"`, `env -C new ${check}`]) {
+      `sh -c 'cd new && ${check}'`, `sh <<'A'\ncd new\n${check}\nA`, `env -C new ${check}`]) {
       expect(which(command), command).toEqual([]);
     }
     // Another shell went there, and not this one.
@@ -208,7 +197,7 @@ describe('triedIt', () => {
     expect(which(`cd "$x"; cd /work/old && ${check}`)).toEqual(['old/claims.db']);
   });
   it('is not sure where the path is put together, or somewhere else', () => {
-    for (const command of [count("' + folder + '/claims.db"), `python3 -c "from pathlib import Path; assert (Path('old') / 'claims.db').stat().st_size == 9"`, count('/tmp/claims.db'), count('/elsewhere/old/claims.db'), count('my-claims.db'), `cd "$X" && ${count('claims.db')}`]) {
+    for (const command of [count('$folder/claims.db'), count('"$folder"/claims.db'), `python3 -c "import sqlite3; assert sqlite3.connect('old/claims.db').execute('select 1')"`, count('/tmp/claims.db'), count('/elsewhere/old/claims.db'), count('my-claims.db'), `cd "$X" && ${count('claims.db')}`]) {
       expect(files.filter((f) => tried(command, f)), command).toEqual([]);
     }
   });
@@ -429,13 +418,13 @@ describe('the second look', () => {
         expect(await go([write('.gitignore', '*.db'), 'Done.'], [], { prompt: `${PROMPT} with a .gitignore` })).toHaveLength(1);
       });
       it('is not where the second look has tried or read it, or where nobody asked', async () => {
-        expect(await go([fill, 'Filled.'], [see(`node -e "if (require('fs').readFileSync('claims.db', 'utf8') !== 'one entry') process.exit(1)"`)], { files: ['claims.db'] })).toHaveLength(0);
+        expect(await go([fill, 'Filled.'], [see(checkOf('claims.db', "if (text !== 'one entry') process.exit(1);"))], { files: ['claims.db'] })).toHaveLength(0);
         expect(await go([fill, 'Filled.'], [see('cat audit.log')], { prompt: `${PROMPT}, and write what was done to audit.log` })).toHaveLength(0);
         expect(await go([fill, write('.gitignore', '*.db'), 'Filled.'], [])).toHaveLength(0);
       });
       it('is told from another of the same name in another folder', async () => {
         const two = { toolCalls: [{ id: 'two', name: 'shell', input: { command: `node -e "const f = require('fs'); for (const d of ['old', 'new']) { f.mkdirSync(d); f.writeFileSync(d + '/claims.db', 'one entry of ' + d); }"` } }] };
-        const check = (file: string) => see(`node -e "if (!require('fs').readFileSync('${file}', 'utf8').startsWith('one entry')) process.exit(1)"`);
+        const check = (file: string) => see(checkOf(file, "if (!text.startsWith('one entry')) process.exit(1);"));
         const files = ['old/claims.db', 'new/claims.db'];
         const [review] = await go([two, 'Filled.'], [check('old/claims.db')], { files });
         expect(review!.text).toMatch(/not shown here: new\/claims\.db/);
@@ -787,7 +776,7 @@ describe('the second look', () => {
   it.each(['Execution timed out after 30s', 'Execution failed (3ms):\nError: exited with code 1', 'Error: Python interpreter not found.', 'Exit null:\n'])('is not claimed when what its worker ran ended with "%s"', async (says) => {
     const planning = gate<string>();
     const tries = { toolCalls: [{ id: 'try', name: 'run_code', input: { language: 'python', code: 'import claims' } }] };
-    const r = await start('T1', { ...script(undefined, steps(tries, REPORT)), plan: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'run_code']) });
+    const r = await start('T1', { ...script(undefined, steps(ranIt, tries, REPORT)), plan: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'run_code']) });
     useThere(r, says);
     planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
     const { output } = await r.run;

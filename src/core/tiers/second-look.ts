@@ -130,14 +130,16 @@ export function evidenceOf(command: string, changed?: readonly string[]): string
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
 /** Also behind other options: `bash -lc`, `python3 -Bc`. */
 const INLINE = /\s-(?:[BuEsSIOqeulx]*c|[wnlp]*e|p|r|-eval|-print)\s+/;
+const TAKES_A_VALUE = /^(?:-[WXrIC]|--[^=]+)$/;
+/** Whether these words name a script to run, so that an option after them is one of that script. */
+const nameAScript = (words: readonly string[]): boolean =>
+  words.some((word, i) => /^[^-@][^@]*(?:\.[a-z]\w*$|\/)/i.test(word) && !TAKES_A_VALUE.test(words[i - 1] ?? ''));
+
 /**
- * The code of a script that is typed into the command itself: `python3 -c "…"`. '' where it can't
- * be told what it is: put together from pieces, or filled in by the shell around it (`"… $? …"`).
+ * The commands a shell is given with `-c "…"`. '' where it can't be told what they are: put
+ * together from pieces, or filled in by the shell around it (`"… $? …"`).
  */
-function codeIn(run: string): string | undefined {
-  const at = RUNS_CODE.test(run) ? INLINE.exec(run) : null;
-  if (!at) return undefined;
-  const rest = run.slice(at.index + at[0].length);
+function commandsIn(rest: string): string {
   const quote = rest[0];
   if (quote !== '"' && quote !== "'") return /^[^\s"'\\$]*(?=\s|$)/.exec(rest)?.[0] ?? '';
   let i = 1;
@@ -145,39 +147,9 @@ function codeIn(run: string): string | undefined {
   if (/\S/.test(rest[i + 1] ?? ' ')) return '';
   const code = rest.slice(1, i);
   if (quote === "'") return code;
-  return isShell(run) && /(?:^|[^\\])(?:\\\\)*\$/.test(code) ? '' : code.replace(/\\(["\\$`])/g, '$1');
+  return /(?:^|[^\\])(?:\\\\)*\$/.test(code) ? '' : code.replace(/\\(["\\$`])/g, '$1');
 }
 const isShell = (run: string): boolean => /^(?:bash|sh|zsh) /.test(run);
-
-const LOADS = /(?:^|[\n;])[ \t]*(?:import|from)[ \t]+([^\n;()]*)|\b(?:require(?:_relative|_once)?|include(?:_once)?|import|import_module|__import__)[ \t]*\(?[ \t]*["'`]([^"'`]*)/g;
-/** They start something and go on when it fails. */
-const STARTS = /(?<!\basyncio\.)\b(?:run|call|Popen|system|spawn(?:Sync)?|exec(?:File)?|fork)\s*\(/g;
-/** They end with it when it fails. */
-const FAILS_WITH_IT = /\b(?:check_call|check_output|exec(?:File)?Sync|goto|run_path|run_module|check_returncode)\s*\(/;
-const CHECKED = /\bcheck\s*=\s*True\b/g;
-const HOW_IT_WENT = '(?:returncode|exitCode|status|system\\s*\\()';
-/** What makes the script itself fail. `exit(0)` does not. */
-const FAILS = /\bassert|\b(?:raise|throw)\b|\bexit\s*\(\s*[^)\s0]/;
-const LOOKS_AT_IT = new RegExp(`(?:\\bassert\\w*\\b|\\bexit\\s*\\(|\\bexpect\\b|\\b(?:equal|strictEqual|ok)\\s*\\()[^\\n]{0,400}\\b${HOW_IT_WENT}|\\bcheck_returncode\\s*\\(`);
-const ASKS_FOR_IT = new RegExp(`\\bif\\b[^\\n]{0,400}\\b${HOW_IT_WENT}`);
-/** It ends well by itself, and not in its last line. */
-const ENDS_WELL = /\bexit\s*\(\s*0?\s*\)(?![\s;)}]*$)/;
-const HIDES_ERRORS = /\bexcept\b|\bcatch\b|\bsuppress\s*\(/;
-
-/**
- * Whether the code of a script does something with the work, and would have failed with it: loads it,
- * starts it, or holds what is in it against something. To print it is to read it. What code does is
- * not to be known for certain from its text. This asks for the plain signs, and for more of them
- * where a failure could go by unseen.
- */
-function triesTheWork(script: string, files: readonly string[]): boolean {
-  const code = script.replace(/\bconsole\s?\.\s?assert\b/g, 'console.log'); // It only says so.
-  if (!names(code, files) || ENDS_WELL.test(code)) return false;
-  const started = code.match(STARTS)?.length ?? 0;
-  if (started > (code.match(CHECKED)?.length ?? 0)) return LOOKS_AT_IT.test(code) || (ASKS_FOR_IT.test(code) && FAILS.test(code));
-  if (started || FAILS_WITH_IT.test(code)) return !HIDES_ERRORS.test(code) || FAILS.test(code);
-  return FAILS.test(code) || (!HIDES_ERRORS.test(code) && names([...code.matchAll(LOADS)].map((m) => m[1] ?? m[2] ?? '').join(' '), files));
-}
 
 /** Whether a text names a file of the work, or as a module is imported: `claims.py` in `import claims`. */
 function names(text: string, files: readonly string[]): boolean {
@@ -202,22 +174,24 @@ const ONLY_LISTS = / (?:--co(?:llect-?only)?|--list(?:-?tests)?|-list|--fixtures
 const ASKS_IT = new RegExp(`^${PYTHON} -(?![WXcm])\\w*[VhOi]\\w*(?: |$)|^(?:node|php|perl) (?:-\\S+ )*-[vh](?: |$)`);
 /** The same by its environment. */
 const BY_ENVIRONMENT = /\bPYTHON(?:OPTIMIZE|INSPECT)\b/;
-/** Options with which a program still reads its script from what it is given. */
-const STILL_READS = /^(?:-|-[BuEsSIqex]+|--no-warnings|--input-type=\w+)$/;
-/** A heredoc is the script of a program that gets nothing else to run, and that nothing else is given to read. */
+/** Options with which a shell still reads its commands from what it is given. */
+const STILL_READS = /^-(?:[eux]*s?)$/;
+/** A heredoc holds the commands of a shell that gets nothing else to run, and that nothing else is given to read. */
 function readsItsHeredoc(run: string): boolean {
   const bare = run.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'Q');
   const inputs = [...bare.matchAll(/(?:(?:^|\s)(\d+))?(<<<|<<-?|<>|<&|<)/g)];
   if (inputs.length !== 1 || !inputs[0]![2]!.startsWith('<<') || inputs[0]![2] === '<<<' || !/^0*$/.test(inputs[0]![1] ?? '')) return false;
   const rest = bare.replace(/(?:\s\d+)?<<-?\s*[\w.-]+/, ' ').replace(/(?:\s\d+)?>{1,2}(?:&\s*[\d-]+|\s*\S+)/g, ' ');
   const words = rest.trim().split(/\s+/).slice(1);
-  return words.every((word, i) => STILL_READS.test(word) || /^-[WX]$/.test(word) || /^-[WX]$/.test(words[i - 1] ?? ''));
+  return words.every((word) => STILL_READS.test(word));
 }
 
 /**
  * Whether a command that went well has run the work, its tests, or the worker's own script on it,
  * and these went well too. To make the folder for that script, write it or copy a file is none of
- * these, though the same names stand in it.
+ * these, though the same names stand in it. Nor is code that is typed into the command itself
+ * (`python3 -c "…"`, a heredoc, run_code): whether that tries the work, and would fail with it,
+ * can't be told from its text. Only what a shell is given are commands again.
  */
 export function concernsTheWork(command: string, { dir, files }: TheWork, deep = 0): boolean {
   // The run's folder, also when it is written with a star.
@@ -241,22 +215,19 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(its.run)?.[1];
     if (inside !== undefined) return again(`${parts.map((p) => `${p.run} && `).join('')}${inside}`);
     const run = startOf(its.run);
-    const code = codeIn(run);
-    const words = spelt((code === undefined ? run : run.slice(0, INLINE.exec(run)!.index)).replace(/\\/g, '/')).split(' ');
+    const option = RUNS_CODE.test(run) ? INLINE.exec(run) : null;
+    const words = spelt(run.slice(0, option?.index).replace(/\\/g, '/')).split(' ');
     const [first = '', ...rest] = words;
     const line = words.join(' ');
     if (RUNS_NOTHING.test(line) || ASKS_IT.test(line)) return false;
     if (RUNS_TESTS.test(line)) return !ONLY_LISTS.test(line) && !/ -[hV](?: |$)/.test(line);
     if (first.includes('/') && (isOurs(first) || names(first, files))) return true;
     if (!RUNS_CODE.test(run)) return false;
+    if (option && !nameAScript(rest)) return isShell(run) && again(commandsIn(run.slice(option.index + option[0].length)));
+    if (isShell(run) && its.given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given))) return again(its.given);
     // As a script to run, not in the code of one, where it may be what is written.
     if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
-    if (code === undefined && names(rest.join(' '), files)) return true;
-    // What a shell is given are commands again.
-    const tries = (text: string) => (isShell(run) ? again(text) : triesTheWork(/^php /.test(run) ? text.replace(/\bassert\b/g, '') : text, files));
-    // A heredoc is a script for a program that has no other, and input for one that has.
-    const itsScript = its.given && code === undefined && readsItsHeredoc(run) && (!isShell(run) || /<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given));
-    return Boolean((code && tries(code)) || (itsScript && tries(its.given)));
+    return names(rest.join(' '), files);
   });
 }
 
