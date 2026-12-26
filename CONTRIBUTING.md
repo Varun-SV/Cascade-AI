@@ -37,6 +37,14 @@ The repo is a small monorepo:
 
 Each workspace has its own `npm test` / `npx tsc --noEmit`.
 
+The hosted app also has end-to-end tests in a browser (`cloud/web/e2e`). They use what is built, so build first:
+
+```bash
+npm run build -w cascade-cloud-server && npm run build -w cascade-cloud-web
+npx playwright install chromium   # once
+npm run e2e -w cascade-cloud-web
+```
+
 ## Making a change
 
 1. **Branch** off `main`.

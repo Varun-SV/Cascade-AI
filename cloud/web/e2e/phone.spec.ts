@@ -13,7 +13,7 @@ test('on a phone the text box has its own line above the controls, and no sidewa
   await expect(box).toBeVisible({ timeout: 15_000 });
   const text = (await box.boundingBox())!;
   const send = (await page.getByLabel('Send').boundingBox())!;
-  const plus = (await page.getByLabel('Attach and skills').boundingBox())!;
+  const plus = (await page.getByLabel('Attach files').boundingBox())!;
 
   // The text box sits above the row of controls and spans the composer.
   expect(text.y + text.height).toBeLessThanOrEqual(send.y);

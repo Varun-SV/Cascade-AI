@@ -151,6 +151,15 @@ jobs:
       - name: Web build
         run: npm run build -w cascade-cloud-web
 
+      # What was just built, used in a browser: signing in, adding a key, a chat, the
+      # spend report, a phone. A stand-in on the runner plays the model.
+      # Playwright's version in the lockfile pins the browser.
+      - name: Install the pinned Chromium for the end-to-end tests
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: End-to-end tests
+        run: npm run e2e -w cascade-cloud-web -- --trace off
+
   # The self-host path is a supported deployment surface, so it gets built and
   # booted rather than assumed. Nothing else in this workflow touches the
   # Dockerfile: the other two jobs run the build commands directly, which

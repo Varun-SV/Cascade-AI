@@ -56,7 +56,8 @@ test('dev login -> add a key -> pick a skill -> attach an image -> send -> reply
 
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
-    await page.getByPlaceholder('Your name').fill('E2E Tester');
+    // A new account each time: the e2e DB is reused across runs, and an account's runs are counted by the day.
+    await page.getByPlaceholder('Your name').fill(`E2E Tester ${Date.now()}`);
     await page.getByText('Dev login').click();
     // Logged in — the account button (your name, bottom-left) shows.
     await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
@@ -106,12 +107,13 @@ test('dev login -> add a key -> pick a skill -> attach an image -> send -> reply
     await expect(page.locator('span.whitespace-pre-wrap', { hasText: memory })).toBeVisible();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
-    // Routing sits behind the composer's mode menu: Auto is selected by
-    // default, and the Tools menu has Web search OFF (hosted chat is pure
+    // Routing and depth sit behind the composer's mode menu: both are on Auto
+    // by default, and the Tools menu has Web search OFF (hosted chat is pure
     // conversation unless the user opts in).
     await page.getByRole('button', { name: /^Auto/ }).click();
-    await expect(page.getByRole('menuitemradio', { name: /^Auto/ })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByRole('menuitemradio', { name: 'Let Cascade decide' })).toHaveAttribute('aria-checked', 'true');
+    const mode = page.getByRole('menu', { name: 'Routing and depth' });
+    await expect(mode.getByRole('menuitemradio', { name: 'Auto Best value per step' })).toHaveAttribute('aria-checked', 'true');
+    await expect(mode.getByRole('menuitemradio', { name: 'Auto Cascade decides for each request' })).toHaveAttribute('aria-checked', 'true');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Tools' }).click();
     await expect(page.getByRole('menuitemcheckbox', { name: /Web search/ })).toHaveAttribute('aria-checked', 'false');
