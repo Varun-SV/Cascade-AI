@@ -82,14 +82,23 @@ export class CopilotTurn {
     return new CopilotTurn(client, signIn, await client.createSession(session));
   }
 
+  /**
+   * Right before anything goes out: getting there takes a while, and meanwhile somebody may have
+   * stopped it, who is not to pay for an answer, or disconnected the account.
+   */
+  private mayGoOn(options: GenerateOptions): void {
+    options.signal?.throwIfAborted();
+    if (!this.signIn.ready()) throw new CopilotError('GitHub Copilot was disconnected while this was running.', 'sign_in_required');
+  }
+
   /** The conversation so far is handed over, and the last message asked. */
   async begin(options: GenerateOptions, onText: (text: string) => void): Promise<Answer> {
     const { events, prompt, attachments } = handOver(options);
+    this.mayGoOn(options);
     if (events.length) await this.session.rpc.history.importConversation({ events });
     // What came until now, such as word that nothing goes on yet, isn't about this question.
     this.events.length = 0;
-    // Getting this far takes a while. Who has stopped it by now is not to pay for an answer.
-    options.signal?.throwIfAborted();
+    this.mayGoOn(options);
     await this.session.send({ prompt, ...(attachments.length ? { attachments } : {}) });
     return this.listen(options, onText);
   }
@@ -113,7 +122,7 @@ export class CopilotTurn {
     const waiting = this.waitingFor;
     this.waitingFor = new Map();
     for (const message of options.messages.slice(-waiting.size)) {
-      options.signal?.throwIfAborted();
+      this.mayGoOn(options);
       await this.session.rpc.tools.handlePendingToolCall({ requestId: waiting.get(message.toolCallId!)!, result: textOf(message.content) || '(no output)' });
     }
     return this.listen(options, onText);

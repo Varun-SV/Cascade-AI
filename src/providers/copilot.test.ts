@@ -17,7 +17,7 @@ type Said = { say?: string; calls?: Array<[string, string, unknown]>; unknownToo
 
 /** Stands in for GitHub's kit: answers with what it is told to, in the events the real one was seen to send. */
 function fakeKit(...script: Said[]) {
-  const seen = { options: [] as CopilotSessionOptions[], imported: [] as HandedOver[][], prompts: [] as string[], attachments: [] as unknown[], results: [] as unknown[], deleted: [] as string[], aborted: 0, stopped: 0, client: undefined as CopilotClientOptions | undefined, refuseResults: false, pingFails: false, onOpen: undefined as (() => void) | undefined };
+  const seen = { options: [] as CopilotSessionOptions[], imported: [] as HandedOver[][], prompts: [] as string[], attachments: [] as unknown[], results: [] as unknown[], deleted: [] as string[], aborted: 0, stopped: 0, client: undefined as CopilotClientOptions | undefined, refuseResults: false, pingFails: false, onOpen: undefined as (() => void) | undefined, onImport: undefined as (() => void) | undefined, onResult: undefined as (() => void) | undefined };
   let sessions = 0;
   class CopilotClient {
     constructor(options: CopilotClientOptions) { seen.client = options; }
@@ -57,10 +57,10 @@ function fakeKit(...script: Said[]) {
         send: async ({ prompt, attachments }: { prompt: string; attachments?: unknown }) => { seen.prompts.push(prompt); seen.attachments.push(attachments); void answer(); return 'id'; },
         abort: async () => { seen.aborted++; }, disconnect: async () => {},
         rpc: {
-          history: { importConversation: async ({ events }: { events: HandedOver[] }) => { seen.imported.push(events); } },
+          history: { importConversation: async ({ events }: { events: HandedOver[] }) => { seen.imported.push(events); seen.onImport?.(); await Promise.resolve(); } },
           tools: { handlePendingToolCall: async (p: { requestId: string; result?: string }) => {
             if (seen.refuseResults || !open.delete(p.requestId)) throw new Error('No such request');
-            seen.results.push([p.requestId, p.result]); if (!open.size) void answer();
+            seen.results.push([p.requestId, p.result]); seen.onResult?.(); await Promise.resolve(); if (!open.size) void answer();
           } },
         },
       };
@@ -68,7 +68,7 @@ function fakeKit(...script: Said[]) {
   }
   const host = new CopilotHost({ load: async () => ({ CopilotClient, RuntimeConnection: { forSpawnedStdio: (o: unknown) => o } }) as never, env: { PATH: '/bin', HTTPS_PROXY: 'http://proxy', OPENAI_API_KEY: 'sk-secret', GITHUB_TOKEN: 'ghp_other' } });
   hosts.push(host);
-  const signIn = { ready: () => true, token: vi.fn(async () => ({ kind: 'token' as const, accessToken: 'ghu_mine', expiresIn: 28_000 })) };
+  const signIn = { ready: vi.fn(() => true), token: vi.fn(async () => ({ kind: 'token' as const, accessToken: 'ghu_mine', expiresIn: 28_000 })) };
   return { seen, host, signIn, provider: new CopilotProvider({ type: 'copilot' }, model, { host, signIn }) };
 }
 const hosts: CopilotHost[] = [];
@@ -190,6 +190,25 @@ describe('CopilotProvider', () => {
     await expect(provider.generate({ messages: [user('Hi'), { role: 'assistant', content: first.content, toolCalls: first.toolCalls! }, { role: 'tool', content: 'seen', toolCallId: 'c1' }], tools })).rejects.toMatchObject({ kind: 'sign_in_required' });
     expect([seen.results, seen.prompts, seen.options.length]).toEqual([[], ['Hi'], 1]);
     await vi.waitFor(() => expect(seen.deleted).toEqual(['s1']));
+  });
+
+  it.each(['onOpen', 'onImport'] as const)('sends nothing when it is disconnected while the conversation is being made ready (%s)', async (when) => {
+    const { provider, seen, signIn } = fakeKit();
+    seen[when] = () => { signIn.ready.mockReturnValue(false); };
+    await expect(provider.generate({ messages: [user('One'), { role: 'assistant', content: 'Two' }, user('Three')] })).rejects.toMatchObject({ kind: 'sign_in_required' });
+    expect([seen.options.length, seen.prompts]).toEqual([1, []]);
+    if (when === 'onOpen') expect(seen.imported).toEqual([]);
+    await vi.waitFor(() => expect(seen.deleted).toEqual(['s1']));
+  });
+
+  it('hands back no further result when it is disconnected in between', async () => {
+    const { provider, seen, signIn } = fakeKit({ calls: [['c1', 'look', {}], ['c2', 'look', {}]] });
+    const first = await provider.generate({ messages: [user('Hi')], tools });
+    seen.onResult = () => { signIn.ready.mockReturnValue(false); };
+    const result = (toolCallId: string): ConversationMessage => ({ role: 'tool', content: `of ${toolCallId}`, toolCallId });
+    await expect(provider.generate({ messages: [user('Hi'), { role: 'assistant', content: first.content, toolCalls: first.toolCalls! }, result('c1'), result('c2')], tools })).rejects.toMatchObject({ kind: 'sign_in_required' });
+    // Nor is the conversation opened anew.
+    expect([seen.results, seen.prompts, seen.options.length]).toEqual([[['r-c1', 'of c1']], ['Hi'], 1]);
   });
 
   it('never gives a conversation the token of a sign-in that came later', async () => {
