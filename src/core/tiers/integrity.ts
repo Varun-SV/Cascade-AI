@@ -63,15 +63,19 @@ const MAX_RECORD_ENTRIES = 12;
 /** Calls before those that keep what they were asked, with the outcome only. */
 const MAX_OUTLINE_ENTRIES = 48;
 const MAX_RESULT_CHARS = 160;
+/** Of a command, the end as well: "Ran 12 tests … OK" is the last thing a test run says. */
+const COMMAND_END_CHARS = 240;
 /**
  * How much of an argument is redacted before it is clipped. Enough that the
  * clipped part lies well inside it, without scanning a whole large file.
  */
 const MAX_SCAN_CHARS = 4096;
 
-function clip(result: string): string {
+function clip(name: string, result: string): string {
+  const end = name === 'shell' || name === 'run_code' ? COMMAND_END_CHARS : 0;
   const flat = result.replace(/\s+/g, ' ').trim();
-  return flat.length > MAX_RESULT_CHARS ? `${flat.slice(0, MAX_RESULT_CHARS)}…` : flat;
+  // What is clipped already stays as it is.
+  return flat.length > MAX_RESULT_CHARS + end + 2 ? `${flat.slice(0, MAX_RESULT_CHARS)}…${end ? ` ${flat.slice(-end)}` : ''}` : flat;
 }
 
 /**
@@ -140,7 +144,7 @@ export function recordToolCall(
 ): ToolRecordEntry {
   const args = describeArgs(input);
   const evidence = shownEvidence(result);
-  const head = clip(evidence);
+  const head = clip(ranAs ?? name, evidence);
   return {
     name,
     result: head,
@@ -350,7 +354,7 @@ export function describeToolRecord(record: readonly ToolRecordEntry[], output?: 
   const outlined = before.slice(-MAX_OUTLINE_ENTRIES);
   const oldest = before.slice(0, before.length - outlined.length);
   const call = (entry: ToolRecordEntry) => `- ${entry.name}${entry.args ? `(${entry.args})` : ''}${entry.ranAs ? ` [ran as ${entry.ranAs}]` : ''}`;
-  const detail = recent.map((entry) => `${call(entry)} → ${clip(entry.result) || '(empty result)'}`);
+  const detail = recent.map((entry) => `${call(entry)} → ${clip(entry.ranAs ?? entry.name, entry.result) || '(empty result)'}`);
   const recentFrom = record.length - recent.length;
   const passages = output
     ? passagesFrom(record.map((entry, i) => ({

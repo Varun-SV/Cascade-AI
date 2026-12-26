@@ -43,7 +43,7 @@ const CHECKLISTS: ReadonlyArray<{ kind: string; words: RegExp; rules: readonly s
     kind: 'input people type',
     words: /\b(forms?|inputs?|enter(s|ed)?|types?|submit\w*|fields?|uploads?|imports?|csv|careless|validat\w*)\b/,
     rules: [
-      'Required fields that are missing or blank are refused with a clear message; what the request names as part of a record is required unless it says otherwise',
+      'Required fields that are missing or blank are refused with a clear message',
       'Malformed input (wrong type, unreadable dates or numbers, broken JSON) is refused as a client error, never a crash',
       'Text is trimmed, and over-long input is refused rather than stored',
     ],

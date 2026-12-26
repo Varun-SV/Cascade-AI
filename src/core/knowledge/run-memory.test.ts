@@ -1015,15 +1015,94 @@ describe('filesWritten leaves out local-only files (Codex on #402)', () => {
 describe('the files a run made', () => {
   const put = (name: string, content = 'x'.repeat(50)) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), content); };
 
+  it('sees a change of a file it knows in a folder that is too big to be gone through, and one that keeps its old date', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-big-'));
+    try {
+      for (let i = 0; i < 5_050; i++) fs.writeFileSync(path.join(dir, `n${i}.txt`), '');
+      const mem = new RunMemory(dir);
+      const file = path.join(dir, 'src', 'claims.py');
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, 'x = 1'); mem.noteAuthor('w1', file, true);
+      expect(mem.noteCommandRan()()).not.toContain('src/claims.py');
+      const over = mem.noteCommandRan();
+      fs.writeFileSync(file, 'broken');
+      expect(over()).toContain('src/claims.py');
+      // Moved into its place, with the date it had there.
+      const moved = mem.noteCommandRan();
+      fs.writeFileSync(path.join(dir, 'old.py'), 'older'); fs.utimesSync(path.join(dir, 'old.py'), 1, 1); fs.renameSync(path.join(dir, 'old.py'), file);
+      expect(moved()).toContain('src/claims.py');
+      expect(mem.noteCommandRan()()).not.toContain('src/claims.py');
+      // Written over in place by as much, with its old date put back.
+      fs.writeFileSync(file, 'x = 1'); fs.utimesSync(file, 1, 1); mem.noteAuthor('w1', file, false);
+      const inode = fs.statSync(file).ino;
+      const inPlace = mem.noteCommandRan();
+      const until = Date.now() + 20; while (Date.now() < until) { /* the clock of the file system */ }
+      fs.writeFileSync(file, 'x = 2'); fs.utimesSync(file, 1, 1);
+      expect(fs.statSync(file)).toMatchObject({ ino: inode, size: 5, mtimeMs: 1000 });
+      expect(inPlace()).toContain('src/claims.py');
+      // Read, it is what it was. What a file tool writes meanwhile is that tool's.
+      const run = mem.noteCommandRan();
+      fs.readFileSync(file);
+      expect(run()).not.toContain('src/claims.py');
+      const beside = mem.noteCommandRan();
+      fs.writeFileSync(file, 'right again'); mem.noteAuthor('w2', file, false);
+      expect(beside()).not.toContain('src/claims.py');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('sees that a setting at the top is gone, also one it never touched, and leaves its own files to who counts those', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-gone-'));
+    try {
+      const at = (file: string) => path.join(dir, file);
+      for (const file of ['package.json', '.env', 'notes.txt', 'probe.py']) fs.writeFileSync(at(file), 'x');
+      const mem = new RunMemory(dir);
+      mem.noteAuthor('w1', at('probe.py'), true);
+      for (const watch of [() => mem.watchKnown(), () => mem.noteCommandRan()]) {
+        fs.writeFileSync(at('package.json'), 'x'); fs.writeFileSync(at('.env'), 'x'); fs.writeFileSync(at('notes.txt'), 'x'); fs.writeFileSync(at('probe.py'), 'x'); mem.noteAuthor('w1', at('probe.py'), true);
+        const over = watch();
+        for (const file of ['package.json', '.env', 'notes.txt', 'probe.py']) fs.rmSync(at(file));
+        expect(over().sort()).toEqual(['.env', 'package.json']);
+        expect(watch()()).toEqual([]);
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('does not take what a file tool wrote right before a command, or beside it, for the work of that command', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-span-'));
+    try {
+      const mem = new RunMemory(dir);
+      const write = (name: string, text: string) => { fs.writeFileSync(path.join(dir, name), text); mem.noteAuthor('w1', path.join(dir, name), true); };
+      for (let i = 0; i < 300; i++) {
+        write('tool.py', `x = ${i}`);
+        const over = mem.noteCommandRan();
+        write('beside.py', `y = ${i}`);
+        fs.writeFileSync(path.join(dir, 'made.csv'), `n\n${i}`);
+        expect(over()).toEqual(['made.csv']);
+      }
+      // Two commands at once: what was written while both ran may be the work of either.
+      const [one, two] = [mem.noteCommandRan(), mem.noteCommandRan()];
+      fs.writeFileSync(path.join(dir, 'either.csv'), 'n');
+      expect([two(), one()]).toEqual([['either.csv'], ['either.csv']]);
+      expect(mem.noteCommandRan()()).toEqual([]);
+      // Written by a tool, and changed by the command then.
+      write('tool.py', 'a');
+      const over = mem.noteCommandRan();
+      fs.writeFileSync(path.join(dir, 'tool.py'), 'changed');
+      expect(over()).toContain('tool.py');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('are those that were not there before, also when a script wrote them under a name nobody recorded', async () => {
     put('old.csv'); put('edited.py'); put('touched.csv');
     await new Promise((r) => setTimeout(r, 30));
     const mem = new RunMemory(root);
     put('new.py', 'print(1)'); mem.noteAuthor('w', path.join(root, 'new.py'), true);
     put('edited.py', 'changed'); mem.noteAuthor('w', path.join(root, 'edited.py'), false);
+    await new Promise((r) => setTimeout(r, 15));
     const over = mem.noteCommandRan();
+    await new Promise((r) => setTimeout(r, 15)); // a program takes that long to start
     put('out/rota.csv'); put('touched.csv', 'by the script'); put('node_modules/a/index.js'); put('.cascade/x.py');
-    over();
+    expect(over().sort()).toEqual(['out/rota.csv', 'touched.csv']);
     expect(mem.filesCreated()).toEqual([{ path: 'new.py', chars: 8 }, { path: 'out/rota.csv', chars: 50 }]);
     // By time alone they may be somebody else's: said apart from what is known to be the run's.
     expect(mem.filesTouched()).toEqual({ sure: ['new.py', 'edited.py'], maybe: ['touched.csv', 'out/rota.csv'] });

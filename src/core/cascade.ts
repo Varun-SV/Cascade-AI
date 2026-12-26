@@ -60,8 +60,9 @@ import { buildReportImageTools, type ImageSink } from '../tools/report-images.js
 import { ImageAssets, type WorkspaceImageReader } from '../media/report-images.js';
 import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } from './attached-images.js';
 import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
-import { acceptanceDirFor } from './tiers/acceptance-checks.js';
-import { LOOK_UNFINISHED, lookedThrough, mayLookAgain, secondLookSubtask, workTouched } from './tiers/second-look.js';
+import { plainFileLinks } from './file-links.js';
+import { acceptanceDirFor, hideFromGit } from './tiers/acceptance-checks.js';
+import { theWork, lookedThrough, mayLookAgain, secondLookSubtask, unfinishedNote, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
@@ -2804,6 +2805,7 @@ ${prompt}`
     const lookAgain = async (answer: string): Promise<string> => {
       // Nor where the model fails every call: that is what the answer will say.
       if (runBreaker.reason() || !mayLookAgain(this.router, this.toolRegistry, this.config)) return answer;
+      await hideFromGit(this.toolRegistry);
       const look = new T3Worker(this.router, this.toolRegistry, 'root');
       look.setHierarchyContext('You go over work that somebody else has finished. There is no manager in this run.');
       if (identityPrompt) look.setSystemPromptOverride(identityPrompt);
@@ -2812,11 +2814,12 @@ ${prompt}`
       if (toolCreator) look.setToolCreator(toolCreator);
       bindTierEvents(look);
       const result = await look.execute({
-        ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router) }),
+        ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router, this.toolRegistry) }),
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       const said = typeof result.output === 'string' ? result.output.trim() : '';
-      return `${answer}\n\n---\n\n${said && lookedThrough(result) ? said : LOOK_UNFINISHED}`;
+      const through = lookedThrough(result, theWork(taskId, this.router, this.toolRegistry));
+      return `${answer}\n\n---\n\n${said && through ? said : unfinishedNote([result])}`;
     };
 
     try {
@@ -3144,6 +3147,7 @@ ${prompt}`
 
     const stats = this.router.getRunStats();
     const durationMs = Date.now() - startMs;
+    finalOutput = plainFileLinks(finalOutput);
 
     // Opt-in: distill this finished session into durable project knowledge so
     // future runs remember it. Fire-and-forget after the result is ready — it

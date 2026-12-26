@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { statePath, STATE } from '../../config/project-state.js';
 import { ownerState, ownerToken, STALE_LOCK_MS } from '../../utils/file-lock.js';
+import { isSetting } from './project-settings.js';
 import { factMayLeave, type FactPrivacy, type WorldStateDB } from './world-state.js';
 import { noteRunWrote } from '../checkpoints-authorship.js';
 
@@ -544,6 +545,9 @@ export class RunMemory {
   private readsBy = new Map<string, Map<string, Snapshot>>();
   /** Whether a command or script ran in this run. See noteCommandRan. */
   private commandsRan = false;
+  /** Files as they were left by the last known write to them (accountFor), in the order of the writes and commands. */
+  private readonly accounted = new Map<string, { now: Snapshot; byTool: boolean; turn: number }>();
+  private turn = 0;
   /** Per file: the workers that wrote it in this run, and the one that made it (it wasn't there before). */
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   private elsewhere = new Map<string, { chars: number; whole: boolean }>();
@@ -882,6 +886,13 @@ export class RunMemory {
     if (!a) { a = { writers: new Set() }; this.authors.set(abs, a); }
     if (created && !a.writers.size) a.createdBy = worker;
     a.writers.add(worker);
+    this.accountFor(abs, true);
+  }
+
+  /** What a file is like now is known to be somebody's work: a file tool's, or (`byTool` false) a command's that is over. */
+  private accountFor(abs: string, byTool: boolean): void {
+    const now = snapshot(abs);
+    if (now) this.accounted.set(abs, { now, byTool, turn: this.turn++ });
   }
 
   /** The workers other than `worker` that wrote this file in this run. */
@@ -913,15 +924,56 @@ export class RunMemory {
   /**
    * A command or script ran in this run (shell, run_code): it can write files
    * whose names nothing inferred, so a planned file that changed may be its
-   * work (T1's wroteThisRun; Codex on #400).
+   * work (T1's wroteThisRun; Codex on #400). To be called again when it is over: that gives the
+   * files that changed meanwhile.
    */
-  noteCommandRan(readsOnly = false): () => void {
+  noteCommandRan(readsOnly = false): () => string[] {
     this.commandsRan = true;
-    if (readsOnly) return () => {};
+    if (readsOnly) return () => [];
+    const turn = this.turn++;
     // Some filesystems lag a few milliseconds behind the clock.
     const span = { from: Date.now() - 10, to: Number.POSITIVE_INFINITY };
     this.commandSpans.push(span);
-    return () => { span.to = Date.now() + 10; };
+    // The files that are known are looked at one by one: the walk through the folder may end before
+    // it comes to them, leaves some folders out, and goes by a date that a file can bring along.
+    const known = this.watchKnown();
+    return () => {
+      span.to = Date.now() + 10;
+      // What a file tool has written, or a command that was over before, right before it: not its doing.
+      const others = (abs: string) => {
+        const had = this.accounted.get(abs);
+        return Boolean(had && (had.byTool || had.turn < turn) && sameSnapshot(had.now, snapshot(abs)));
+      };
+      const found = new Set([...this.fromCommands((stat) => stat.mtimeMs, [span]).map(([file]) => file), ...known()]);
+      const mine = [...found].filter((file) => !others(path.resolve(this.root, file)));
+      for (const file of mine) this.accountFor(path.resolve(this.root, file), false);
+      return mine;
+    };
+  }
+
+  /**
+   * The files this run is known to have made or changed, and the project's settings at its top, as
+   * they are now. To be called again later: that gives those that have changed meanwhile, whatever did it.
+   */
+  watchKnown(): () => string[] {
+    const settings = (): string[] => {
+      try { return fs.readdirSync(this.root).filter(isSetting).map((name) => path.join(this.root, name)); } catch { return []; }
+    };
+    const known = new Map([...this.authors.keys(), ...this.accounted.keys(), ...settings()].map((abs) => [abs, snapshot(abs)] as const));
+    // Of the run's own files the worker keeps count itself: one that is gone may have been a scratch file.
+    const own = new Set([...this.authors.keys(), ...this.accounted.keys()]);
+    return () => {
+      const rules = this.privacy();
+      return [...new Set([...known.keys(), ...settings()])].flatMap((abs) => {
+        const was = known.get(abs) ?? null;
+        const now = snapshot(abs);
+        // Also by its ctime, though that changes when a file is only made executable: a date and a size
+        // can be put back, and to check once more costs less than to miss a change.
+        if (now ? sameSnapshot(was, now) : !was || own.has(abs)) return [];
+        const file = path.relative(this.root, abs).split(path.sep).join('/');
+        return /^(?:\.\.|\.cascade)(?:\/|$)/.test(file) || path.isAbsolute(file) || (rules?.hasPolicies() && rules.coversFile(abs, this.root)) ? [] : [file];
+      });
+    };
   }
 
   /** Whether any command or script ran in this run. */
@@ -950,6 +1002,17 @@ export class RunMemory {
   noteEditedElsewhere(file: string, by: number): void {
     const had = this.elsewhere.get(file);
     if (file) this.elsewhere.set(file, { chars: Math.max(0, (had?.chars ?? 0) + by), whole: had?.whole ?? false });
+  }
+
+  /** One that was removed there, or a folder with all that is in it. Gives the ones that were known, as they were named. */
+  noteGoneElsewhere(file: string): string[] {
+    const plain = (name: string) => path.posix.normalize(name.replace(/\\/g, '/')).replace(/\/$/, '');
+    const gone = plain(file);
+    // One may be named from the top, and the other from the project.
+    const is = (name: string) => name === gone || name.startsWith(`${gone}/`) || (path.posix.isAbsolute(gone) !== path.posix.isAbsolute(name) && (gone.endsWith(`/${name}`) || name.endsWith(`/${gone}`)));
+    const known = [...this.elsewhere.keys()].filter((name) => is(plain(name)));
+    for (const name of known) this.elsewhere.delete(name);
+    return known;
   }
 
   /** A script that ran on another machine, by its length: which files it wrote is not known here. */
@@ -988,8 +1051,8 @@ export class RunMemory {
    * Files of the project from while a command ran that can write some, under names it works out
    * itself and no record holds. Not hidden ones, nor what is installed or built.
    */
-  private fromCommands(when: (stat: fs.Stats) => number): Array<[string, number]> {
-    if (!this.commandSpans.length) return [];
+  private fromCommands(when: (stat: fs.Stats) => number, spans: ReadonlyArray<{ from: number; to: number }> = this.commandSpans): Array<[string, number]> {
+    if (!spans.length) return [];
     const rules = this.privacy();
     const found: Array<[string, number]> = [];
     const folders = [this.root];
@@ -1007,7 +1070,7 @@ export class RunMemory {
         try {
           const stat = fs.statSync(abs);
           const at = when(stat);
-          if (this.commandSpans.some((span) => at >= span.from && at <= span.to)) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
+          if (spans.some((span) => at >= span.from && at <= span.to)) found.push([path.relative(this.root, abs).split(path.sep).join('/'), stat.size]);
         } catch { /* gone since */ }
       }
     }
