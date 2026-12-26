@@ -64,7 +64,7 @@ describe('concernsTheWork', () => {
   it.each([
     'D=src; ls; export D; python3 $D/claims.py', 'D=src; echo "in $D"; python3 "$D/claims.py"', 'D=src; (read D < y); python3 $D/claims.py', 'D=src; read X < y; python3 $D/claims.py', 'D=old; D=src; python3 $D/claims.py',
     'cd src && python3 claims.py', 'cd /work/src && python3 claims.py', 'python3 /work/src/claims.py', 'cd web && python3 ../src/claims.py', 'cd src && cd ../web && python3 ../a.py', 'python3 ./src/../src/claims.py', 'D=src; python3 $D/claims.py', 'D=src; cd $D && python3 claims.py', 'cd "my files" && python3 "../a.py"', './src/claims.py list',
-    'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', 'python3 pay', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
+    'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
   ])('the work, from wherever: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
     'cd old && python3 -m unittest', 'cd "$X" && python3 -m unittest', 'cd /tmp && pytest', 'cd .. && npm test', 'cd src/../old && go test ./...', 'pytest old', 'pytest old/tests/test_a.py', 'python3 -m pytest /work/old/tests', 'python3 -m unittest old.test_a', 'python3 -m unittest discover -s old/tests', 'cd old/tests && python3 -m unittest', 'python3 old/tests/run_tests.py',
@@ -116,6 +116,8 @@ describe('concernsTheWork', () => {
     // Only read, or looked at by a tool that runs nothing of it.
     `python3 -c "print(open('a.py').read())"; exit 0`, 'bash -c "cat src/claims.py"', 'python3 -m json.tool src/claims.py', 'npx eslint src/claims.js', 'npx --yes prettier --check src/claims.js', 'python3 -m pyflakes src/claims.py', 'npx tsc --noEmit src/claims.js',
     'python3 -V src/claims.py', 'python3 -Bh src/claims.py', 'node -v src/claims.js', 'node -h src/claims.js', 'php -v claims.php', 'pytest -h', 'python3 -m unittest -h',
+    // It only says how it is used.
+    'python3 src/claims.py -h', 'python3 src/claims.py add -h', 'python3 src/claims.py -h | head', './src/claims.py -h', 'python3 src/claims.py help', 'python3 src/claims.py -?', 'python3 src/claims.py -V', 'python3 src/claims.py version', `python3 ${dir}/check.py -h`, 'cd src && node claims.js -h', 'npx tsx src/claims.js -h', 'python3 src/claims.py add --help',
     // Without its assertions, or it ends well after an error.
     `python3 -O ${dir}/check.py`, 'python3 -O -m unittest', 'python3 -OO -m pytest -q', 'python3 -BO src/claims.py', 'PYTHONOPTIMIZE=1 python3 -m unittest', `export PYTHONOPTIMIZE=1; python3 ${dir}/check.py`, 'env PYTHONINSPECT=1 python3 src/claims.py', 'python3 -i src/claims.py', 'python3 -Bi src/claims.py',
     // Without the first line of it.
@@ -125,7 +127,7 @@ describe('concernsTheWork', () => {
   ])('to look at it, or to type code in for once, is no evidence: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     'bash -c "cd src && python3 claims.py list"', `bash -s <<'PY'\nset -e\npython3 src/claims.py list\nPY`, "sh <<'PY'\npython3 src/claims.py\nPY", "bash -eu <<'PY' > out.txt 2>&1\npython3 src/claims.py\nPY", `php -r "echo 1;" && php claims.php`,
-    'python3 -B src/claims.py -v', 'python3 -Wignore src/claims.py -O -i', 'python3 -W ignore -m unittest', 'python3.12 -m unittest discover -s . -p test_inventory.py -v', 'node --no-warnings src/claims.js -h x', "python3 src/claims.py <<'PY'\n1\nPY",
+    'python3 -B src/claims.py -v', 'python3 -Wignore src/claims.py -O -i', 'python3 -W ignore -m unittest', 'python3.12 -m unittest discover -s . -p test_inventory.py -v', 'node --no-warnings src/claims.js -v x', "python3 src/claims.py <<'PY'\n1\nPY",
     'python3 -Wignore -X dev -bb src/claims.py', 'python3 "src/claims.py" list', 'node --enable-source-maps --max-old-space-size=512 src/claims.js', 'node --import tsx src/claims.js', 'npx tsx src/claims.js', 'npx --yes tsx@4 src/claims.js', 'deno run --allow-read src/claims.js', 'bun run src/claims.js', 'bash -euo pipefail -c "python3 src/claims.py"', `bash -eo pipefail ${dir}/run.sh`, 'ruby -w check.rb src/claims.py', 'node --no-warnings --test',
     // An option of the script, not of what runs it.
     'python3 src/claims.py add -e 5', 'python3 -B src/claims.py -c x.ini', 'python3 -W ignore src/claims.py -p 1', 'node src/claims.js -p 8080', `python3 ${dir}/check.py -e "1 2"`, `bash ${dir}/run.sh -c all`, `cd ${dir} && python3 check.py -e x`,
@@ -220,6 +222,69 @@ it('follows a module to the file that Python loads, and to none where that is no
     for (const command of yes) expect(runs(command, { dir, files }), `on another machine: ${command}`).toBe(false);
     expect(whoWroteData('python3 -m clean', ['rates.csv'], { dir, files, root })).toBe('the work');
     expect(whoWroteData('PYTHONPATH=old:src python3 -m claims', ['rates.csv'], { dir, files, root })).toBe('something else');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('follows a link as the computer does: to where it leads, and not by its name', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-link-'));
+  const dir = '.cascade/acceptance/run1';
+  try {
+    const put = (file: string) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), ''); };
+    for (const file of ['src/claims.py', 'old/src/claims.py', 'old/deep/x.py', 'old/tests/test_a.py', 'web/index.html', `${dir}/check.py`, `old/${dir}/check.py`]) put(file);
+    fs.symlinkSync(path.join(root, 'old/deep'), path.join(root, 'link'));
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'same'));
+    fs.symlinkSync(path.join(root, 'old/src/claims.py'), path.join(root, 'claims.py'));
+    fs.symlinkSync(path.join(root, 'old'), path.join(root, 'project'));
+    const work = { dir, files: ['src/claims.py', 'web/index.html'], root };
+    for (const command of ['cd link && python3 ../src/claims.py', 'python3 link/../src/claims.py', 'python3 claims.py', 'cd project && python3 src/claims.py', 'cd project && python3 -m unittest', 'pytest project/tests', `cd link && python3 ../${dir}/check.py`, 'node check.mjs link/../web/index.html']) expect(concernsTheWork(command, work), command).toBe(false);
+    // A shell itself goes back to where it came from.
+    for (const command of ['cd same && python3 claims.py', 'python3 same/claims.py', 'cd link && cd .. && python3 src/claims.py', 'cd same && python3 -m unittest', 'cd link && python3 ../../src/claims.py', `cd link && cd .. && python3 ${dir}/check.py`, 'python3 src/../src/claims.py']) expect(concernsTheWork(command, work), command).toBe(true);
+    expect(concernsTheWork('python3 claims.py', { ...work, files: ['claims.py'] }), 'a link that is of the work itself').toBe(true);
+    // Also one that leads to a file of another name, out of a folder of another name, or out of the project.
+    put('lib/actual.py'); fs.symlinkSync(path.join(root, 'lib/actual.py'), path.join(root, 'run.py')); fs.symlinkSync(path.join(root, 'lib'), path.join(root, 'bin'));
+    fs.symlinkSync(path.join(root, 'web/index.html'), path.join(root, 'page.html'));
+    for (const [command, file] of [['python3 run.py', 'run.py'], ['./run.py add', 'run.py'], ['python3 lib/actual.py', 'run.py'], ['python3 bin/actual.py', 'lib/actual.py'], ['node check.mjs page.html', 'page.html'], ['python3 -m run', 'run.py']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(true);
+    expect(concernsTheWork('python3 run.py', { ...work, files: ['src/claims.py'] })).toBe(false);
+    // A folder that is started by what is in it, the project's own among them.
+    for (const file of ['index.js', '__main__.py', 'main.go', 'lib/__main__.py', 'web/index.js']) put(file);
+    for (const [command, file] of [['node .', 'index.js'], ['python3 .', '__main__.py'], ['python3 ./', '__main__.py'], ['go run .', 'main.go'], [`node ${root}`, 'index.js'], [`cd ${root} && node .`, 'index.js'], ['cd web && node ..', 'index.js'], ['cd web && node .', 'web/index.js'], ['python3 lib', 'lib/__main__.py'], ['python3 bin', 'lib/__main__.py'], ['python3 lib', 'bin/__main__.py'], ['python3 -m lib', 'bin/__main__.py']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(true);
+    for (const [command, file] of [['node .', 'web/index.js'], ['cd web && node .', 'index.js'], ['node .', 'src/claims.py'], ['cd link && node ..', 'index.js']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('takes a file as run only from a program that runs it, not from one that builds, looks over or adds it', () => {
+  const files = ['claims.go', 'claims.ts', 'src/claims.rs', 'claims.cs', 'claims.js', 'build'];
+  const runs = (command: string) => concernsTheWork(command, { dir: '.cascade/acceptance/run1', files });
+  for (const command of ['go run claims.go', 'go run -race ./claims.go', 'dotnet run claims.cs', 'deno run claims.ts', 'deno run -A claims.ts', 'deno claims.ts', 'bun claims.ts', 'bun run ./claims.ts', 'cargo run --release -- claims.ts', 'npx tsx claims.ts', 'node claims.js']) expect(runs(command), command).toBe(true);
+  for (const command of ['go vet claims.go', 'go build claims.go', 'go fmt claims.go', 'go claims.go', 'cargo build src/claims.rs', 'cargo test src/claims.rs', 'cargo fmt -- src/claims.rs', 'cargo src/claims.rs', 'dotnet build claims.cs', 'dotnet format claims.cs', 'dotnet claims.cs', 'deno lint claims.ts', 'deno fmt claims.ts', 'deno check claims.ts', 'deno cache claims.ts', 'bun build claims.ts', 'bun install claims.ts', 'bun add claims.ts', 'bun run build claims.ts', 'bun run build', 'npx tsx watch claims.ts', 'node inspect claims.js'])
+    expect(runs(command), command).toBe(false);
+});
+
+it('credits a folder that is started to the file that runs then, and to none where that is not certain', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-entry-'));
+  try {
+    const put = (file: string, text = '') => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
+    // It has two that it could be started by, and really runs the other one.
+    put('two/package.json', '{ "main": "old.js" }'); put('two/old.js', 'process.exit(0)'); put('two/index.js', 'process.exit(1)');
+    expect(spawnSync('node', ['.'], { cwd: path.join(root, 'two') }).status).toBe(0);
+    for (const file of ['web/index.js', 'web/__main__.py', 'web/main.go', 'web/serve_windows.go', 'cmd/serve.go', 'cmd/serve_test.go', 'cmd/_old.go', 'ts/index.ts', 'both/index.ts', 'both/index.js', 'none/claims.py', 'mod/index.mjs', 'near/index.js', 'near.js', 'nearts/index.ts', 'nearts.ts', 'server/serve.go', 'test/only.go']) put(file);
+    fs.symlinkSync(path.join(root, 'web'), path.join(root, 'also')); put('also.js');
+    const runs = (command: string, file: string) => concernsTheWork(command, { dir: '.cascade/acceptance/run1', files: [file], root });
+    for (const [command, file] of [['node web', 'web/index.js'], ['cd web && node .', 'web/index.js'], ['python3 web', 'web/__main__.py'], ['go run ./cmd', 'cmd/serve.go'], ['cd cmd && go run .', 'cmd/serve.go'], ['go run web/main.go', 'web/main.go'], ['npx tsx ts', 'ts/index.ts'], ['bun run ./ts', 'ts/index.ts'], ['go run ./server', 'server/serve.go'], ['go test ./server', 'server/serve.go'], ['node both', 'both/index.js'], ['python3 two/../web', 'web/__main__.py']] as const) expect(runs(command, file), `${command} for ${file}`).toBe(true);
+    for (const [command, file] of [
+      ['cd two && node .', 'two/index.js'], ['node two', 'two/index.js'], ['node two', 'two/old.js'],
+      // Not what this program starts there.
+      ['python3 web', 'web/index.js'], ['node web', 'web/__main__.py'], ['node web', 'web/main.go'], ['go run ./web', 'web/index.js'], ['go run ./cmd', 'cmd/serve_test.go'], ['go run ./cmd', 'cmd/_old.go'],
+      // Go leaves out what is for another system, or for a tag that is not given.
+      ['go run ./web', 'web/serve_windows.go'], ['go run ./web', 'web/main.go'], ['node ts', 'ts/index.ts'], ['node mod', 'mod/index.mjs'], ['npx tsx both', 'both/index.ts'], ['python3 none', 'none/claims.py'], ['ruby web', 'web/index.js'], ['bash web', 'web/index.js'], ['deno run web', 'web/index.js'],
+      // A name alone is a package to Go, and to Bun first a script of the project.
+      ['go run server', 'server/serve.go'], ['go test server', 'server/serve.go'], ['go test server', 'test/only.go'], ['bun run ts', 'ts/index.ts'], ['bun ts', 'ts/index.ts'],
+      // `near.js` comes before what is in the folder `near`.
+      ['node near', 'near/index.js'], ['cd near && node .', 'near/index.js'], ['npx tsx nearts/', 'nearts/index.ts'], ['node also', 'web/index.js'],
+      ['node check.mjs web', 'web/index.js'],
+    ] as const) expect(runs(command, file), `${command} for ${file}`).toBe(false);
+    // Nobody can look there on another machine.
+    expect(concernsTheWork('node web', { dir: '.cascade/acceptance/run1', files: ['web/index.js'] })).toBe(false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -865,14 +930,15 @@ describe('the second look', () => {
     const shell = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
     const edit = (path: string) => ({ toolCalls: [{ id: `e-${path}`, name: 'file_edit', input: { path, old_string: 'one', new_string: 'two' } }] });
     for (const [last, ended] of [
-      [edit('package.json'), false], [edit('requirements.txt'), false], [write('setup.cfg', '[tool:pytest]\naddopts = --co'), false], [write('.github/workflows/ci.yml', 'on: push'), false], [shell("sed -i 's/one/two/' package.json"), false], [shell("sed -i 's/one/two/' .env"), false], [shell("sed -i 's/one/two/' Makefile"), false], [shell('mv new.json package.json'), false], [shell(`node -e "require('fs').unlinkSync('package.json')"`), false], [shell(`node -e "require('fs').unlinkSync('.env')"`), false], [shell('mv Makefile old.mk && mv package.json old/ 2>/dev/null || true'), false], [shell(`node -e "require('fs').unlinkSync('words.txt')"`), false], [edit('words.txt'), false],
+      [edit('package.json'), false], [edit('requirements.txt'), false], [write('setup.cfg', '[tool:pytest]\naddopts = --co'), false], [write('.github/workflows/ci.yml', 'on: push'), false], [shell("sed -i 's/one/two/' package.json"), false], [shell("sed -i 's/one/two/' .env"), false], [shell("sed -i 's/one/two/' Makefile"), false], [shell('mv new.json package.json'), false], [shell(`node -e "require('fs').unlinkSync('package.json')"`), false], [shell(`node -e "require('fs').unlinkSync('.env')"`), false], [shell(`node -e "require('fs').unlinkSync('api/settings.json')"`), false], [shell(`node -e "require('fs').unlinkSync('api/helper.py')"`), false], [shell("sed -i 's/one/two/' api/settings.json"), false], [shell(`node -e "require('fs').unlinkSync('api/notes.md')"`), true], [shell('mv Makefile old.mk && mv package.json old/ 2>/dev/null || true'), false], [shell(`node -e "require('fs').unlinkSync('words.txt')"`), false], [edit('words.txt'), false],
       [edit('README.md'), true], [write('style.css', 'a {}'), true], [shell('echo fine > out.txt'), true], [shell('cat package.json .env'), true], [write('.cascade/acceptance/x/notes.json', '{}'), true],
     ] as const) {
       const planning = gate<string>();
       const build = steps(write('claims.py', code('def approve(): pass')), write('words.txt', 'one'), write('README.md', 'one'), 'Built. All of it is right, I am sure.');
       const look = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, last, REPORT);
       const r = await start('T2', { work: (a) => (a.all.includes(LOOK) ? look(a) : build(a)), split: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'file_edit']) });
-      for (const file of ['package.json', 'new.json', 'requirements.txt', '.env', 'Makefile']) fs.writeFileSync(path.join(r.dir, file), '{ "one": 1 }');
+      fs.mkdirSync(path.join(r.dir, 'api'));
+      for (const file of ['package.json', 'new.json', 'requirements.txt', '.env', 'Makefile', 'api/settings.json', 'api/helper.py', 'api/notes.md']) fs.writeFileSync(path.join(r.dir, file), '{ "one": 1 }');
       planning.open(JSON.stringify([piece('all')]));
       const { output } = await r.run;
       const what = JSON.stringify(last.toolCalls[0]!.input);

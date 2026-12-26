@@ -2097,9 +2097,9 @@ export class T3Worker extends BaseTier implements Steerable {
       const { sure = [], maybe = [] } = board?.filesTouched?.() ?? {};
       this.workThere = [...sure, ...maybe].filter((file) => isSetting(file) || canBeTried(file) || isToRead(file));
     }
-    const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input)) : undefined;
+    const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input), this.isSecondLook()) : undefined;
     // What any other tool changes, a document's, git's or a server's, was tried before that change.
-    const watched = !commandOver && this.isSecondLook() ? board?.watchKnown?.() : undefined;
+    const watched = !commandOver && this.isSecondLook() && !callReadsOnly(tc.name, tc.input) ? board?.watchKnown?.(true) : undefined;
     const writes = touches?.writes ?? [];
     const before = new Map(writes.map((p) => [p, fileStamp(p)] as const));
 
