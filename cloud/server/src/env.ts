@@ -17,6 +17,8 @@ function isPathAtOrUnder(child: string, parent: string): boolean {
 // deploy, so callers treat it as boolean-string ("1"/"true") and default off.
 const EnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(8787),
+  // The address to listen on. Unset, or empty: all of them, which a host and a container need.
+  LISTEN_HOST: z.string().trim().optional().transform((v) => v || undefined),
   SESSION_SECRET: z.string().min(16, 'SESSION_SECRET must be at least 16 characters'),
   // Where the SQLite DB + per-tenant uploads live. Defaults to ./data for local
   // dev; on Railway it's resolved to the attached persistent volume in loadEnv()

@@ -74,6 +74,7 @@ docker compose up
         ['Variable', 'Default', 'What it does'],
         ['`SESSION_SECRET`', 'required', 'Signs sessions. At least 16 characters. Use a long random string, for example `openssl rand -hex 32`.'],
         ['`PORT`', '`8787`', 'The port to listen on. Railway sets it for you.'],
+        ['`LISTEN_HOST`', 'all addresses', 'The address to listen on. `127.0.0.1` makes the server reachable from the same computer alone. Leave it unset in a container and on a host.'],
         ['`DATA_DIR`', '`./data`', 'Where the SQLite database and users\' uploads live. Must be durable storage. On Railway it defaults to the attached volume.'],
         ['`WEB_ORIGIN`', '`http://localhost:5173`', 'The web app\'s public address. Cross-origin requests with credentials are allowed only from here.'],
         ['`OAUTH_REDIRECT_BASE_URL`', '`http://localhost:8787`', 'The address sign-in redirects back to. Callback URLs are `<this>/auth/github/callback` and `<this>/auth/google/callback`.'],

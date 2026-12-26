@@ -3,8 +3,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 // An OpenAI-compatible stub that reports its token usage, so the run has
-// something to put in the spend ledger. It has no published price, so the
-// report shows its tokens and "no price".
+// something to put in the spend ledger. It runs on this computer, where a
+// model is free, so the report shows its tokens and $0.00.
 function startStubLLM(): Promise<{ url: string; close: () => Promise<void> }> {
   const server = http.createServer((req, res) => {
     if (req.method === 'GET' && req.url?.endsWith('/models')) {
@@ -38,7 +38,7 @@ function startStubLLM(): Promise<{ url: string; close: () => Promise<void> }> {
 
 async function signInWithKey(page: Page, url: string) {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByPlaceholder('Your name').fill(`Spender ${Date.now()}`);
   await page.getByText('Dev login').click();
   await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
@@ -56,7 +56,9 @@ test('a run lands in the spend report, reached from the account menu and from /w
     await signInWithKey(page, stub.url);
     await page.getByPlaceholder('Ask Cascade anything').fill('hello there');
     await page.keyboard.press('Enter');
-    await expect(page.getByText('Hello from the spend stub.')).toBeVisible({ timeout: 20_000 });
+    // Done once it has its receipt. For a moment the answer that was being written is still there beside it.
+    await expect(page.getByRole('button', { name: /\/why/ }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Hello from the spend stub.')).toHaveCount(1);
 
     // From the account menu.
     await page.getByRole('button', { name: 'Account' }).click();
@@ -64,18 +66,17 @@ test('a run lands in the spend report, reached from the account menu and from /w
     const report = page.getByRole('dialog', { name: 'Spend & savings' });
     await expect(report).toBeVisible();
     await expect(report.getByText('52 tokens')).toBeVisible();
-    // The stub has no published price: its tokens show, marked "no price".
+    // The model that answered, with its one run, its tokens and what it cost.
     const tier = report.getByRole('button', { name: /T\d · / }).first();
     await tier.click();
-    await expect(report.getByText('no price').first()).toBeVisible();
-    await expect(report.getByText(/stub-model/).first()).toBeVisible();
+    await expect(report.getByRole('listitem').filter({ hasText: 'stub-model' })).toHaveText(/stub-model\s*1\s*52\s*\$0\.00/);
 
     await report.getByRole('button', { name: 'Today' }).click();
     await expect(report.getByText('Spent and saved by hour')).toBeVisible();
     await page.screenshot({ path: process.env.SPEND_SHOTS ? `${process.env.SPEND_SHOTS}/report-today.png` : undefined, fullPage: false });
 
     // A chat in the list opens it and closes the report.
-    await report.getByRole('button', { name: /hello there/ }).click();
+    await report.getByRole('button', { name: /Hello there/ }).click();
     await expect(report).toBeHidden();
     await expect(page.getByText('Hello from the spend stub.')).toBeVisible();
 

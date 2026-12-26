@@ -1,40 +1,38 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 
-// Requires the core SDK to be built first (npm run build:cli at the repo
-// root) — cloud/server depends on the "cascade-ai" workspace package, same
-// as the desktop app's predev step.
+// The tests run against what goes live: the built server, which serves the built app. Build both first,
+// at the repository's root:
+//   npm run build -w cascade-cloud-server && npm run build -w cascade-cloud-web
+const cloud = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+for (const file of ['server/dist/index.js', 'web/dist/index.html']) {
+  if (!fs.existsSync(path.join(cloud, file))) {
+    throw new Error(`cloud/${file} is missing. Build first, at the repository's root: npm run build -w cascade-cloud-server && npm run build -w cascade-cloud-web`);
+  }
+}
+
+// The browser: the one Playwright installs (npx playwright install chromium), or the one CHROMIUM names, as for
+// the relay's tests, or the one that is there already where this repository is worked on in the cloud.
+const chromium = [process.env.CHROMIUM, '/opt/pw-browsers/chromium'].find((file) => file && fs.existsSync(file));
+
+// A port of its own, so that a server somebody has running for development is neither used nor in the way.
+const origin = 'http://127.0.0.1:18787';
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 30_000,
   fullyParallel: false,
   workers: 1,
-  use: {
-    baseURL: 'http://127.0.0.1:5173',
-    // Pinned pre-installed browser for this environment — avoids Playwright
-    // fetching a headless-shell revision that doesn't match what's cached.
-    launchOptions: { executablePath: '/opt/pw-browsers/chromium' },
+  forbidOnly: !!process.env.CI,
+  use: { baseURL: origin, ...(chromium ? { launchOptions: { executablePath: chromium } } : {}) },
+  webServer: {
+    command: `node e2e/server.mjs ${new URL(origin).port}`,
+    url: `${origin}/health`,
+    reuseExistingServer: false,
+    timeout: 30_000,
+    // It takes its database with it.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
   },
-  webServer: [
-    {
-      command: 'npm run dev -w cascade-cloud-server',
-      cwd: '../..',
-      env: {
-        CLOUD_DEV_BYPASS: '1',
-        SESSION_SECRET: 'e2e-test-session-secret-value',
-        PORT: '8787',
-        WEB_ORIGIN: 'http://localhost:5173',
-        DATA_DIR: './e2e-data',
-      },
-      url: 'http://127.0.0.1:8787/health',
-      reuseExistingServer: !process.env.CI,
-      timeout: 30_000,
-    },
-    {
-      command: 'npm run dev',
-      cwd: '.',
-      url: 'http://127.0.0.1:5173',
-      reuseExistingServer: !process.env.CI,
-      timeout: 30_000,
-    },
-  ],
 });
