@@ -28,17 +28,11 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   use: { baseURL: origin, ...(chromium ? { launchOptions: { executablePath: chromium } } : {}) },
   webServer: {
-    command: 'node dist/index.js',
-    cwd: path.join(cloud, 'server'),
-    env: {
-      CLOUD_DEV_BYPASS: '1',
-      SESSION_SECRET: 'e2e-test-session-secret-value',
-      PORT: new URL(origin).port,
-      WEB_ORIGIN: origin,
-      DATA_DIR: './e2e-data',
-    },
+    command: `node e2e/server.mjs ${new URL(origin).port}`,
     url: `${origin}/health`,
     reuseExistingServer: false,
     timeout: 30_000,
+    // It takes its database with it.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
   },
 });
