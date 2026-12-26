@@ -10,7 +10,7 @@ import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopilotError, type ProviderConfig } from '#cascade-ai';
 import { SESSION_COOKIE_NAME, createSessionToken } from './auth/session.js';
-import { CopilotAccounts, registerCopilotRoutes, type CopilotGitHub } from './copilot.js';
+import { CopilotAccounts, clearKitFromData, kitFolder, registerCopilotRoutes, type CopilotGitHub } from './copilot.js';
 import { CloudStore } from './db.js';
 import type { CloudEnv } from './env.js';
 import { parseChatRunPayload } from './runs.js';
@@ -60,7 +60,7 @@ describe('GitHub Copilot on a server', () => {
 
   it('connects through GitHub, and keeps the token where only that person\'s runs reach it', async () => {
     const ann = user('ann');
-    expect(await (await call('/api/copilot', ann.cookie)).json()).toEqual({ offered: true, login: null, ready: false, preparing: false });
+    expect(await (await call('/api/copilot', ann.cookie)).json()).toEqual({ offered: true, login: null, ready: false, preparing: false, failed: false });
     const { to, state, cookie, setCookie } = await start(ann.cookie);
     expect(to.origin + to.pathname).toBe('https://github.com/login/oauth/authorize');
     expect(Object.fromEntries(to.searchParams)).toMatchObject({ client_id: 'Iv1', redirect_uri: 'https://web.example/auth/copilot/callback', code_challenge_method: 'S256' });
@@ -71,7 +71,7 @@ describe('GitHub Copilot on a server', () => {
     expect([app, code]).toEqual([{ clientId: 'Iv1', clientSecret: 'the-secret', redirectUri: 'https://web.example/auth/copilot/callback' }, 'abc']);
     expect(createHash('sha256').update(verifier).digest('base64url')).toBe(to.searchParams.get('code_challenge'));
     const seen = await (await call('/api/copilot', ann.cookie)).text();
-    expect(JSON.parse(seen)).toEqual({ offered: true, login: 'octo', ready: true, preparing: false });
+    expect(JSON.parse(seen)).toEqual({ offered: true, login: 'octo', ready: true, preparing: false, failed: false });
     expect(seen).not.toContain('ghu_');
     // In the database it can't be read, nor be used as another person's.
     const row = store.getCopilotAccount(ann.id)!;
@@ -94,6 +94,50 @@ describe('GitHub Copilot on a server', () => {
     expect((await call(`/auth/copilot/callback?error=access_denied&state=${state}`, `${ann.cookie}; ${cookie}`)).headers.get('location')).toBe('https://web.example/?copilot=cancelled');
     expect(github.tokenForCode).not.toHaveBeenCalled();
     expect((await fetch(`${base}/auth/copilot`, { redirect: 'manual' })).status).toBe(401);
+  });
+
+  it('never keeps the kit on the disk of the database, and removes the one that an earlier version left there', async () => {
+    const tmp = path.join(dir, 'tmp'); const data = path.join(dir, 'data');
+    await fs.mkdir(tmp); await fs.mkdir(path.join(data, 'copilot', 'kit-2.0.16', 'node_modules'), { recursive: true });
+    await fs.mkdir(path.join(data, 'copilot', 'download')); await fs.writeFile(path.join(data, 'copilot', 'kit.lock'), 'x');
+    await fs.writeFile(path.join(data, 'cloud.db'), 'the database');
+    const at = { DATA_DIR: data, COPILOT_KIT_DIR: undefined };
+    expect(kitFolder(at, tmp)).toBe(kitFolder(at, tmp)); // the same after a restart
+    expect(path.dirname(kitFolder(at, tmp))).toBe(tmp);
+    expect([clearKitFromData(at), clearKitFromData(at)]).toEqual([true, false]);
+    expect(await fs.readdir(data)).toEqual(['cloud.db']);
+    // Where the operator put it, it stays, and what else is in a folder of that name as well.
+    await fs.mkdir(path.join(data, 'copilot', 'kit-2.0.16'), { recursive: true });
+    expect([kitFolder({ COPILOT_KIT_DIR: data }), clearKitFromData({ DATA_DIR: data, COPILOT_KIT_DIR: data })]).toEqual([data, false]);
+    await fs.writeFile(path.join(data, 'copilot', 'mine.txt'), 'mine');
+    clearKitFromData(at);
+    expect(await fs.readdir(path.join(data, 'copilot'))).toEqual(['mine.txt']);
+  });
+
+  it.runIf(process.platform !== 'win32')('takes no kit from a folder that somebody else could have filled', async () => {
+    const own = kitFolder({ COPILOT_KIT_DIR: undefined }, dir);
+    expect((await fs.stat(own)).mode & 0o777).toBe(0o700);
+    await fs.chmod(own, 0o777);
+    const other = kitFolder({ COPILOT_KIT_DIR: undefined }, dir);
+    expect(other).not.toBe(own);
+    await fs.rm(own, { recursive: true });
+    await fs.symlink(other, own);
+    expect(kitFolder({ COPILOT_KIT_DIR: undefined }, dir)).not.toBe(own);
+  });
+
+  it('says when the kit could not be fetched, and fetches it at the next start where somebody is connected', async () => {
+    const ann = user('ann');
+    github.kitIsIn.mockReturnValue(false);
+    await copilot.prepareIfUsed();
+    expect(github.fetchKit).not.toHaveBeenCalled(); // nobody uses it
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    github.fetchKit.mockRejectedValueOnce(new Error('no room'));
+    await copilot.connect(ann.id, 'c', 'v');
+    await vi.waitFor(() => expect(copilot.view(ann.id)).toMatchObject({ ready: false, preparing: false, failed: true }));
+    const again = copilot.prepareIfUsed();
+    expect(copilot.view(ann.id)).toMatchObject({ preparing: true, failed: false });
+    await again;
+    expect(github.fetchKit).toHaveBeenCalledTimes(2);
   });
 
   it('gives a run the Copilot of the person whose run it is, whatever the browser says, and only for that run', async () => {
@@ -128,7 +172,7 @@ describe('GitHub Copilot on a server', () => {
     expect(copilot.view(ann.id).ready).toBe(true);
     github.renew.mockRejectedValueOnce(new CopilotError('has run out', 'sign_in_required'));
     await expect(copilot.signIn(ann.id).token()).rejects.toMatchObject({ kind: 'sign_in_required' });
-    expect(copilot.view(ann.id)).toEqual({ offered: true, login: 'octo', ready: false, preparing: false });
+    expect(copilot.view(ann.id)).toEqual({ offered: true, login: 'octo', ready: false, preparing: false, failed: false });
     expect(store.getCopilotAccount(ann.id)!.blob).toBeNull();
     expect((await call('/api/copilot/left', ann.cookie)).status).toBe(409);
   });
@@ -201,7 +245,7 @@ describe('GitHub Copilot on a server', () => {
     const ann = user('ann');
     await copilot.connect(ann.id, 'c', 'v');
     for (const missing of ['GITHUB_COPILOT_CLIENT_ID', 'GITHUB_COPILOT_CLIENT_SECRET', 'APP_PROVIDER_KEYS_SECRET'] as const) {
-      expect(new CopilotAccounts(env({ [missing]: undefined }), store, github as unknown as CopilotGitHub).view(ann.id)).toEqual({ offered: false, login: null, ready: false, preparing: false });
+      expect(new CopilotAccounts(env({ [missing]: undefined }), store, github as unknown as CopilotGitHub).view(ann.id)).toEqual({ offered: false, login: null, ready: false, preparing: false, failed: false });
     }
   });
 

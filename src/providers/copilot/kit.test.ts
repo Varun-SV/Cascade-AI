@@ -59,6 +59,30 @@ describe('the Copilot kit', () => {
       fs.writeFileSync(path.join(dir, 'copilot', 'download', `vscode-jsonrpc-${good.version}.tgz`), bodies.get('vscode-jsonrpc')!);
       asked.length = 0;
       fs.mkdirSync(path.join(dir, 'copilot', 'kit-1.0.0'), { recursive: true });
+      // Not begun where there is no room, whatever else is on that disk.
+      const disk = vi.spyOn(fs.promises, 'statfs').mockResolvedValueOnce({ bavail: 0, bsize: 4096 } as fs.StatsFs);
+      const askedBefore = asked.length;
+      await expect(fetchCopilotKit()).rejects.toThrow(/needs \d+ MB of room, and 0 MB are free/);
+      expect(asked).toHaveLength(askedBefore);
+      disk.mockRestore();
+      // Full halfway: nothing of it stays.
+      const full = vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, ...rest) => {
+        if (String(file).endsWith('complete')) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+        return void fs.writeFileSync(file as string, ...(rest as [string]));
+      });
+      await expect(fetchCopilotKit()).rejects.toThrow(/ENOSPC/);
+      full.mockRestore();
+      expect(fs.readdirSync(path.join(dir, 'copilot')).filter((name) => name !== 'kit-1.0.0')).toEqual([]);
+      fs.mkdirSync(path.join(dir, 'copilot', 'download'), { recursive: true });
+      fs.writeFileSync(left, swapped);
+      fs.writeFileSync(path.join(dir, 'copilot', 'download', `vscode-jsonrpc-${good.version}.tgz`), bodies.get('vscode-jsonrpc')!);
+      asked.length = 0;
+      // Just enough room, with what an interrupted download has already put there.
+      const cut = packages.find((p) => p.name === 'koffi')!;
+      const begun = bodies.get('koffi')!.subarray(0, 50);
+      fs.writeFileSync(path.join(dir, 'copilot', 'download', `koffi-${cut.version}.tgz.part`), begun);
+      const there = swapped.length + bodies.get('vscode-jsonrpc')!.length + begun.length;
+      vi.spyOn(fs.promises, 'statfs').mockResolvedValueOnce({ bavail: packages.reduce((sum, p) => sum + p.bytes, 0) * 4 - there, bsize: 1 } as fs.StatsFs);
       const shares: number[] = [];
       await fetchCopilotKit((share) => shares.push(share));
       expect(shares.at(-1)).toBe(1);

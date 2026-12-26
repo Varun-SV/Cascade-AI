@@ -9,6 +9,8 @@ export interface CopilotView {
   ready: boolean;
   /** Connected, and the server is still fetching GitHub's kit. */
   preparing: boolean;
+  /** Connected, but the kit could not be fetched. It is tried again with the next run. */
+  failed?: boolean;
 }
 const NONE: CopilotView = { offered: false, login: null, ready: false, preparing: false };
 /** Whether runs in this browser use it. Kept here like the keys, so each device has its own say. */
@@ -62,6 +64,8 @@ export function useCopilot(offered: boolean): Copilot {
   };
 }
 
+export const isConnected = (view: CopilotView): boolean => view.ready || view.preparing || view.failed === true;
+
 /** What a run is sent: the keys of this browser, and, where it is connected and on, that Copilot may be used. Whose, the server knows. */
 export const withCopilot = (keys: ProviderConfig[], { view, on }: Pick<Copilot, 'view' | 'on'>): ProviderConfig[] =>
-  on && (view.ready || view.preparing) ? [...keys, { type: 'copilot' }] : keys;
+  on && isConnected(view) ? [...keys, { type: 'copilot' }] : keys;

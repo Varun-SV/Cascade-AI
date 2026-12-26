@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chatGptDir as cascadeDir } from '../../auth/chatgpt/store.js';
-import { alone, fetchPinned } from '../../utils/fetch-file.js';
+import { alone, fetchPinned, sizeOf } from '../../utils/fetch-file.js';
 import { unpackNpm } from '../../utils/unpack-npm.js';
 import kit from './kit.json' with { type: 'json' };
 import type { CopilotKit } from './kit-types.js';
@@ -19,7 +19,7 @@ export const COPILOT_KIT_VERSION: string = kit.version;
 const COMPLETE = 'complete';
 
 let home: string | undefined;
-/** For a server, which keeps it with its data: its own home folder may not be there, or be gone after a restart. */
+/** For a server, whose own home folder may not be there. Not beside its database: that disk may be small. */
 export function keepCopilotKitIn(dir: string): void { home = dir; }
 const root = (dir = home ?? cascadeDir()): string => path.join(dir, 'copilot');
 export const copilotKitDir = (dir?: string): string => path.join(root(dir), `kit-${kit.version}`);
@@ -48,6 +48,16 @@ export const isCopilotKitHere = async (): Promise<boolean> => copilotKitIsIn();
 const BUSY = 'Another Cascade on this computer is downloading the Copilot kit. Wait for it to finish, then try again.';
 const lockFile = (): string => path.join(root(), 'kit.lock');
 
+/** What it takes to fetch and unpack it, for each byte that is fetched: the archives, 2.5 times that unpacked, and some to spare. */
+const ROOM = 4;
+const inMB = (bytes: number): string => `${Math.ceil(bytes / 1e6)} MB`;
+/** Said before anything is written: whatever else is on that disk must not be left without room. */
+async function needRoom(bytes: number): Promise<void> {
+  const disk = await fs.statfs(root()).catch(() => null);
+  const free = disk ? disk.bavail * disk.bsize : Infinity;
+  if (free < bytes) throw new Error(`GitHub's Copilot kit needs ${inMB(bytes)} of room, and ${inMB(free)} are free on the disk of ${root()}.`);
+}
+
 export async function fetchCopilotKit(onProgress: (share: number) => void = () => {}, signal?: AbortSignal): Promise<void> {
   if (await isCopilotKitHere()) return;
   const packages = kitPackages();
@@ -58,11 +68,15 @@ export async function fetchCopilotKit(onProgress: (share: number) => void = () =
     const target = copilotKitDir();
     await fs.mkdir(parts, { recursive: true });
     await fs.rm(target, { recursive: true, force: true });
+    const archiveOf = (one: KitPackage): string => path.join(parts, `${one.name.replace(/[^\w.-]/g, '-')}-${one.version}.tgz`);
+    // What is there already, an interrupted download included, is not needed again.
+    const there = (await Promise.all(packages.map(async (one) => Math.min(one.bytes, await sizeOf(archiveOf(one)) || await sizeOf(`${archiveOf(one)}.part`))))).reduce((sum, bytes) => sum + bytes, 0);
+    await needRoom(all * ROOM - there);
     let before = 0;
     const archives: Array<[KitPackage, string]> = [];
     for (const one of packages) {
       const short = one.name.split('/').at(-1)!;
-      const archive = path.join(parts, `${one.name.replace(/[^\w.-]/g, '-')}-${one.version}.tgz`);
+      const archive = archiveOf(one);
       const [algorithm, value] = [one.integrity.slice(0, 6), one.integrity.slice(7)] as ['sha512', string];
       await fetchPinned({
         url: `https://registry.npmjs.org/${one.name}/-/${short}-${one.version}.tgz`, target: archive, bytes: one.bytes,
@@ -72,8 +86,15 @@ export async function fetchCopilotKit(onProgress: (share: number) => void = () =
       onProgress(before / all);
       archives.push([one, archive]);
     }
-    for (const [one, archive] of archives) await unpackNpm(archive, path.join(target, 'node_modules', one.name), signal);
-    await fs.writeFile(path.join(target, COMPLETE), `${new Date().toISOString()}\n`);
+    try {
+      for (const [one, archive] of archives) await unpackNpm(archive, path.join(target, 'node_modules', one.name), signal);
+      await fs.writeFile(path.join(target, COMPLETE), `${new Date().toISOString()}\n`);
+    } catch (e) {
+      // Half a kit is of no use, and it is big. The archives stay for the next attempt, unless they are what fills the disk.
+      await fs.rm(target, { recursive: true, force: true });
+      if ((e as NodeJS.ErrnoException).code === 'ENOSPC') await fs.rm(parts, { recursive: true, force: true });
+      throw e;
+    }
     // The archives, and an older kit, are of no more use, and they are big.
     for (const name of await fs.readdir(root())) {
       if (name === 'download' || (/^kit-\d/.test(name) && name !== path.basename(target))) await fs.rm(path.join(root(), name), { recursive: true, force: true });
