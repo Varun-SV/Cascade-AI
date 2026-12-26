@@ -376,6 +376,13 @@ describe('reconcileStream', () => {
     expect(reconcileStream('', 'Hello world.')).toEqual({ kind: 'append', text: 'Hello world.' });
   });
 
+  it('gives a picture that was put back between the paragraphs under them', () => {
+    expect(reconcileStream('Seven hills.\n\nTrams.', 'Seven hills.\n\n![hills](/api/files/1.png)\n\nTrams.'))
+      .toEqual({ kind: 'append', text: '\n\n![hills](/api/files/1.png)' });
+    // With other words too, it is another answer.
+    expect(reconcileStream('Seven hills.\n\nTrams.', 'Eight hills.\n\n![hills](/api/files/1.png)\n\nTrams.')).toEqual({ kind: 'diverged' });
+  });
+
   it('reports divergence instead of patching it from the common prefix', () => {
     // The case that must never become an append: emitting "world." after
     // "Hello there" makes a client assemble "Hello thereworld." — and SSE has

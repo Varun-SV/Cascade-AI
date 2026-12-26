@@ -28,6 +28,7 @@ import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
+import { putBackInto } from '#cascade-ai';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
@@ -460,6 +461,9 @@ export type StreamReconciliation =
 export function reconcileStream(streamed: string, output: string): StreamReconciliation {
   if (output === streamed) return { kind: 'complete' };
   if (output.startsWith(streamed)) return { kind: 'append', text: output.slice(streamed.length) };
+  // Pictures and charts the last pass had left out stand between its paragraphs: here they come under them.
+  const putBack = putBackInto(streamed, output);
+  if (putBack) return { kind: 'append', text: `\n\n${putBack}` };
   return { kind: 'diverged' };
 }
 

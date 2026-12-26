@@ -2525,6 +2525,10 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const onToken = (e: { text: string; tierId: string; primary?: boolean }) => {
     socket.emit('stream:token', { conversationId: conversation.id, ...e });
   };
+  // The answer was corrected: this takes the place of what was written.
+  const onReplace = (e: { text: string; tierId: string; primary?: boolean }) => {
+    socket.emit('stream:replace', { conversationId: conversation.id, ...e });
+  };
   const onStatus = (e: unknown) => {
     const ev = e as { role?: string; model?: string };
     if (ev.role && ev.model) tierModels[ev.role] = ev.model;
@@ -2734,6 +2738,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   });
 
   cascade.on('stream:token', onToken);
+  cascade.on('stream:replace', onReplace);
   cascade.on('tier:status', onStatus);
   cascade.on('tier:thinking', onThinking);
   // The plan gate resolves inline (onPlan calls resolvePlanApproval(true)), so
@@ -2895,6 +2900,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     cascade.off('provider:exhausted', onProviderExhausted);
     cascade.off('log', onLog);
     cascade.off('stream:token', onToken);
+    cascade.off('stream:replace', onReplace);
     cascade.off('tier:status', onStatus);
     cascade.off('tier:thinking', onThinking);
     cascade.off('plan:approval-required', onPlan);

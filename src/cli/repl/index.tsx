@@ -250,6 +250,7 @@ type ReplAction =
   /** A message that arrives mid-run: unlike ADD_MESSAGE, it leaves the reply being streamed alone. */
   | { type: 'ADD_NOTICE'; message: ReplMessage }
   | { type: 'APPEND_STREAM'; text: string }
+  | { type: 'REPLACE_STREAM'; text: string }
   | { type: 'COMMIT_STREAM'; finalText: string; timestamp?: string; thumbnails?: Thumbnails }
   | { type: 'SET_TREE'; tree: TierNode | null }
   | { type: 'UPDATE_COST'; tokens: number; costUsd: number; byProvider: Record<string,number>; byTier: Record<string,number>; costByTier: Record<string,number>; tokensByTier: Record<string,number>; costByFeature: Record<string,number>; savedUsd: number; savedPct: number; unpricedByModel: Record<string,number> }
@@ -275,6 +276,8 @@ function replReducer(state: ReplState, action: ReplAction): ReplState {
       return { ...state, messages: [...state.messages, action.message], isStreaming: false, streamBuffer: '' };
     case 'APPEND_STREAM':
       return { ...state, isStreaming: true, streamBuffer: state.streamBuffer + action.text };
+    case 'REPLACE_STREAM':
+      return { ...state, streamBuffer: action.text };
     case 'COMMIT_STREAM': {
       const msg: ReplMessage = {
         id: randomUUID(),
@@ -1366,6 +1369,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     attachCostNotice(cascade.getRouter(), config, dispatch);
     cascade.on('tier:root', onRoot);
     cascade.on('stream:token', onStream);
+    // Corrected: this takes the place of what was written, or what comes next does.
+    const onReplace = ({ text }: { text: string }) => { currentStreamBuffer = ''; dispatch({ type: 'REPLACE_STREAM', text }); };
+    cascade.on('stream:replace', onReplace);
     cascade.on('steer', (update: SteerUpdate) => mark({ type: 'stands', said: { ...update, sessionId: TERMINAL } }));
     cascade.on('tier:status', (ev: TierStatusEvent) => {
       pendingStatusEvents.push(ev);

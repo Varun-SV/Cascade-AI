@@ -2758,6 +2758,7 @@ ${prompt}`
     // Helper to bind standard events to any tier
     type TierEventSource = EventEmitter & {
       on(event: 'stream:token', listener: (event: { text: string }) => void): TierEventSource;
+      on(event: 'stream:replace', listener: (event: unknown) => void): TierEventSource;
       on(event: 'log', listener: (event: unknown) => void): TierEventSource;
       on(event: 'tier:status', listener: (event: unknown) => void): TierEventSource;
       on(event: 'tier:thinking', listener: (event: unknown) => void): TierEventSource;
@@ -2776,6 +2777,7 @@ ${prompt}`
         this.emit('stream:token', e);
         options.streamCallback?.({ text: e.text, finishReason: null });
       });
+      tier.on('stream:replace', (e) => this.emit('stream:replace', e));
       tier.on('log', (e) => this.emit('log', e));
       tier.on('tier:status', (e) => this.emit('tier:status', e));
       tier.on('tier:thinking', (e) => this.emit('tier:thinking', e));

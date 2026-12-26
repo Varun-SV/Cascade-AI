@@ -2077,7 +2077,10 @@ describe('privacy.paths, enforced when a file is read', () => {
           return makeResult('{"completeness":"pass","correctness":"pass","compliance":"pass","notes":"ok"}');
         }
         turns += 1;
-        if (turns === 1) return makeResult('', [{ id: 'tc-1', name: 'file_read', input: { path: 'secret/plan.md' } }], 'tool_use');
+        if (turns === 1) {
+          onChunk?.({ text: 'I will read the plan.' });
+          return makeResult('I will read the plan.', [{ id: 'tc-1', name: 'file_read', input: { path: 'secret/plan.md' } }], 'tool_use');
+        }
         if (turns === 2) return makeResult('', [{ id: 'tc-2', name: 'file_read', input: { path: 'notes.md', note: SECRET } }], 'tool_use');
         // A name it was never given, and a value the schema refuses, each
         // chosen to carry what it read.
@@ -2088,8 +2091,9 @@ describe('privacy.paths, enforced when a file is read', () => {
       }),
     } as unknown as CascadeRouter;
     const worker = new T3Worker(router, registry, 't2-parent');
+    worker.setPresenter(true);
     const events: string[] = [];
-    for (const name of ['tier:status', 'status', 'stream:token', 'tool:call', 'tool:result', 'log', 'message']) {
+    for (const name of ['tier:status', 'status', 'stream:token', 'stream:replace', 'tool:call', 'tool:result', 'log', 'message']) {
       worker.on(name, (e: unknown) => { events.push(`${name} ${JSON.stringify(e)}`); });
     }
     const result = await worker.execute(makeAssignment({ description: 'Summarize the plan' }), 'task-events');

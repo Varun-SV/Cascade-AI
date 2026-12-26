@@ -11,7 +11,7 @@ import type {
   TierStatus,
 } from '../../types.js';
 import { CascadeCancelledError } from '../../utils/retry.js';
-import { ReasoningStream, splitReasoning } from '../../utils/reasoning.js';
+import { ReasoningStream, splitReasoning, withoutReasoning } from '../../utils/reasoning.js';
 // Type-only: the router imports tiers, so a value import here would close a
 // cycle. Nothing at runtime depends on it.
 import type { CascadeRouter } from '../router/index.js';
@@ -220,6 +220,42 @@ export abstract class BaseTier extends EventEmitter {
     // have missed thinking that began before the reply did.
     if (reasoning && this.showsThinking()) this.emitThinking(call, reasoning, true);
     return this.answerOnly(result);
+  }
+
+  // ── The answer on screen, written by the run's presenter ──
+
+  /** What the person has in front of them of it. */
+  private onScreen = '';
+  /** Those were words on the way to it: whatever is written next takes their place. */
+  private onTheWay = false;
+
+  /** Writes on. */
+  protected write(text: string): void {
+    if (this.onTheWay) {
+      if (!text.trim()) return;
+      this.replaceWith('');
+    }
+    this.onScreen += text;
+    this.emit('stream:token', { tierId: this.id, text, primary: true });
+  }
+
+  /** What was written since was said on the way ("I'll look that up"), and is no part of the answer. */
+  protected wasOnTheWay(): void {
+    this.onTheWay = this.onScreen !== '';
+  }
+
+  /**
+   * The answer reads like this now: corrected, or put together differently than it was written. It takes the
+   * place of what is on screen, whole, rather than being written below it. Nothing where that is the same.
+   */
+  protected nowReads(answer: string): void {
+    if (this.onScreen && answer.trim() && withoutReasoning(this.onScreen).trim() !== answer.trim()) this.replaceWith(answer);
+  }
+
+  private replaceWith(text: string): void {
+    this.onTheWay = false;
+    this.onScreen = text;
+    this.emit('stream:replace', { tierId: this.id, text, primary: true });
   }
 
   /** Calls this tier has made, numbering each one's thinking. */

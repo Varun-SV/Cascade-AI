@@ -20,7 +20,7 @@ import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, runShown,
+  setConnected, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, answerReplaced, runShown,
   setSessions, removeSession, setOnboardingDone,
   enqueueApproval, clearApprovals, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, appendCommsEvent,
@@ -439,6 +439,11 @@ export function App() {
       // Every tier's tokens also accumulate on its node for the detail panel —
       // unscoped, since that just feeds the (also session-tagged) node data.
       if (data.tierId) dispatch(appendAgentStream({ id: data.tierId, text: data.text }));
+    });
+
+    socket.on('stream:replace', (data: { text: string; primary?: boolean; sessionId?: string }) => {
+      const sessionId = data.sessionId ?? runSessionIdRef.current;
+      if (data.primary && sessionId && typeof data.text === 'string') dispatch(answerReplaced({ sessionId, text: data.text }));
     });
 
     // Peer coordination (T3↔T3 / T2↔T2) — draw a transient edge in the graph

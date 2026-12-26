@@ -406,7 +406,7 @@ export class DashboardServer {
       this.saidEarly.set(sessionId, []);
       const progress = new RunProgress();
       this.progress.set(sessionId, progress);
-      for (const event of ['stream:token', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
+      for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
       if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
       if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
@@ -415,6 +415,9 @@ export class DashboardServer {
       // the old one vanish (see emitToSessionClients).
       cascade.on('stream:token', (e: { text: string; tierId: string; primary?: boolean }) => {
         this.emitToSessionClients(socketId, sessionId, 'stream:token', { sessionId, tierId: e.tierId, text: e.text, primary: e.primary });
+      });
+      cascade.on('stream:replace', (e: { text: string; tierId: string; primary?: boolean }) => {
+        this.emitToSessionClients(socketId, sessionId, 'stream:replace', { sessionId, tierId: e.tierId, text: e.text, primary: e.primary });
       });
       cascade.on('tier:status', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'tier:status', { sessionId, ...(e as object) });
@@ -1977,12 +1980,15 @@ export class DashboardServer {
         this.saidEarly.set(sessionId, []);
         const progress = new RunProgress();
         this.progress.set(sessionId, progress);
-        for (const event of ['stream:token', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
+        for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
         if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
         if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
         cascade.on('stream:token', (e: { text: string; tierId: string; primary?: boolean }) => {
           this.socket.broadcastToRoom(`session:${sessionId}`, 'stream:token', { sessionId, tierId: e.tierId, text: e.text, primary: e.primary });
+        });
+        cascade.on('stream:replace', (e: { text: string; tierId: string; primary?: boolean }) => {
+          this.socket.broadcastToRoom(`session:${sessionId}`, 'stream:replace', { sessionId, tierId: e.tierId, text: e.text, primary: e.primary });
         });
         cascade.on('tier:status', (e: unknown) => {
           this.socket.broadcastToRoom(`session:${sessionId}`, 'tier:status', { sessionId, ...(e as object) });

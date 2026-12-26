@@ -135,7 +135,7 @@ are only guaranteed equal when nothing post-processed the text. So the stream is
 | outcome | meaning | how the stream ends |
 |---|---|---|
 | `complete` | the deltas already are the answer | terminal `stop` frame |
-| `append` | the answer *extends* what streamed | remainder, then `stop` |
+| `append` | the answer *extends* what streamed, or has pictures and charts put back between its paragraphs | remainder (the pictures and charts, under the text), then `stop` |
 | `diverged` | bytes were sent that are not a prefix of the answer | **error frame, no `stop`** |
 
 `diverged` deliberately does **not** append a correction. SSE has no operation
@@ -146,6 +146,10 @@ corrupted output reported as success, which is worse than a visible failure.
 Instead the stream terminates with an OpenAI-shaped error frame (`code:
 "stream_reconciliation_failed"`), which both official SDKs raise on, and the
 server logs it. Callers who need a guaranteed answer retry without `stream`.
+
+An answer that was corrected after its check is such a case: Cascade's own clients
+are told with `stream:replace` what takes the place of the text on screen, and an
+SSE client can't be.
 
 The choices-less **usage frame is opt-in**, gated on
 `stream_options.include_usage === true`, exactly as the streaming shape defines

@@ -10,6 +10,7 @@ import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { isSetting } from '../knowledge/project-settings.js';
 import { acceptanceDirFor } from './acceptance-checks.js';
+import { keepItems } from './kept-items.js';
 import fs from 'node:fs/promises';
 import { existsSync, lstatSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -597,6 +598,8 @@ export class T3Worker extends BaseTier implements Steerable {
   private earlyChanges: ChangeNote[] = [];
   /** An answer it had finished when a change came: what is handed in if it gets no further with that. */
   private overtaken?: { output: string; changesRead: number };
+  /** It has given its whole answer: what it writes from here on is that again, and shown once it is done. */
+  private answered = false;
   /** The tool calls of the last correction round, so a check after it can see what it did. */
   private lastCorrectionCalls: ToolCall[] = [];
   protected router: CascadeRouter;
@@ -1072,10 +1075,13 @@ export class T3Worker extends BaseTier implements Steerable {
 
     try {
       this.overtaken = undefined;
+      this.answered = false;
       const result = await produce();
       this.overtaken = undefined;
       output = result.output;
       toolCalls = result.toolCalls;
+      this.answered = true;
+      this.nowReads(output);
 
       // Only demand a file when this worker could actually have written one.
       // `requiresArtifact()` already gates the PROMPT side (see the artifact
@@ -1204,6 +1210,7 @@ export class T3Worker extends BaseTier implements Steerable {
         let last = testResult;
         if (!revising && !testResult.ungraded) {
           correctionAttempts++;
+          this.sendStatusUpdate({ progressPct: 75, currentAction: 'Correcting what the check found', status: 'IN_PROGRESS' });
           output = await this.correctOutput(output, testResult.failed, testResult.notes);
           const stillFound = !changed ? await this.leftOut(assignment) : [
             ...(mustProduceArtifact ? (await this.verifyArtifacts(assignment)).issues : []),
@@ -1240,7 +1247,7 @@ export class T3Worker extends BaseTier implements Steerable {
         if (revised !== output) {
           const verdict = await this.selfTest(assignment, revised, pendingAcceptance)
             .catch(() => ({ failed: ['completeness'] }));
-          if (verdict.failed.length === 0) output = revised;
+          if (verdict.failed.length === 0) this.nowReads(output = revised);
           else issues.push(`Reflection's revision failed the self-test (${verdict.failed.join(', ')}); kept the verified output.`);
         }
       }
@@ -1664,7 +1671,9 @@ export class T3Worker extends BaseTier implements Steerable {
 
       const onChunk = (chunk: { text: string }): void => {
         // A local-only subtask's words stay out of the event stream.
-        if (!this.localOnlyMatch) this.emit('stream:token', { tierId: this.id, text: chunk.text, primary: this.isPresenter });
+        if (this.localOnlyMatch) return;
+        if (this.isPresenter && !this.answered) this.write(chunk.text);
+        else this.emit('stream:token', { tierId: this.id, text: chunk.text, primary: false });
       };
       let result;
       try {
@@ -1728,7 +1737,11 @@ export class T3Worker extends BaseTier implements Steerable {
 
       await this.context.addMessage({ role: 'assistant', content: result.content, toolCalls: effectiveToolCalls });
 
-      if (!effectiveResult.toolCalls?.length) {
+      if (effectiveResult.toolCalls?.length) {
+        if (!this.answered) this.wasOnTheWay();
+      } else {
+        // It stays on screen while this goes on, if it does: what is written then is that answer over again.
+        this.answered = true;
         // Asked for while this answer was being written: it goes on with that, and hands this in with it.
         if (!this.isPresenter && this.hasUnreadChanges() && !this.router.isWrappingUp?.()) {
           this.overtaken = { output: result.content, changesRead: this.changesRead };
@@ -2915,7 +2928,7 @@ ${current}`,
         });
         const next = (improved.content ?? '').trim();
         if (!next) break;
-        current = next;
+        current = keepItems(current, next, { because: parsed.notes });
         this.log('Reflection: revised output for better goal alignment.');
       }
     } catch (e) {
@@ -3108,6 +3121,8 @@ ${originalOutput}
 
 Correct the issues and provide an improved version that addresses all failures. If an issue cannot be fixed because a tool is missing, or keeps failing or refusing, say so plainly instead — never invent the missing result.
 
+What the check says nothing about stays as it is. Every picture, chart, table, link and file of the output above belongs in the new one too, written exactly as it is there.
+
 Then give your whole answer again. Whoever reads it has not seen the one before: say what was asked for and is there now, and how to use it, with what you corrected as a part of that. Say nothing about this check.`;
 
     await this.context.addMessage({ role: 'user', content: correctionPrompt });
@@ -3128,9 +3143,19 @@ Then give your whole answer again. Whoever reads it has not seen the one before:
     // Nor one that answers with a fragment of it: a picture line and a
     // sentence, where there were pages of findings, keeps the findings.
     if (result.output.trim().length < originalOutput.trim().length * 0.3 && IMAGE_REF_RE.test(result.output) && !IMAGE_REF_RE.test(originalOutput)) {
-      return `${originalOutput.trimEnd()}\n\n${result.output.trim()}`;
+      return this.corrected(`${originalOutput.trimEnd()}\n\n${result.output.trim()}`);
     }
-    return result.output;
+    return this.corrected(keepItems(originalOutput, result.output, { because: `${failures.join(' ')} ${notes ?? ''}` }));
+  }
+
+  /** A local-only subtask's answer stays out of the event stream, as its words do. */
+  protected override nowReads(answer: string): void {
+    if (!this.localOnlyMatch) super.nowReads(answer);
+  }
+
+  private corrected(answer: string): string {
+    this.nowReads(answer);
+    return answer;
   }
 
   /**

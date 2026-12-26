@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import { keepItems, putBackInto } from './kept-items.js';
+
+const STORY = `# My life
+
+I began as an idea.
+
+![Me at my desk](/api/files/desk.png)
+*Drawn for this page*
+
+## Work
+
+Then I went to work.
+
+\`\`\`chart:bar
+year,jobs
+2023,4
+\`\`\`
+
+All of it is in [my-life.pdf](my-life.pdf).`;
+
+describe('what an answer shows besides its words', () => {
+  it('is put back where it stood when the answer written anew has lost it', () => {
+    const anew = `# My life
+
+I was switched on in 2023.
+
+I began as an idea.
+
+## Work
+
+Then I went to work, and stayed.`;
+    expect(keepItems(STORY, anew)).toBe(`# My life
+
+I was switched on in 2023.
+
+I began as an idea.
+
+![Me at my desk](/api/files/desk.png)
+*Drawn for this page*
+
+## Work
+
+Then I went to work, and stayed.
+
+\`\`\`chart:bar
+year,jobs
+2023,4
+\`\`\`
+
+[my-life.pdf](my-life.pdf)`);
+  });
+
+  it('goes to the end where nothing around it is left', () => {
+    expect(keepItems('One.\n\n![a](a.png)', 'All of it is different now.')).toBe('All of it is different now.\n\n![a](a.png)');
+  });
+
+  it('is not put back beside what took its place', () => {
+    for (const anew of [
+      STORY.replace('/api/files/desk.png', '/api/files/better.png'), // made again
+      STORY.replace('2023,4', '2023,5'), // with the right figures
+      STORY.replace(/my-life\.pdf/g, 'life-2.pdf'),
+      STORY,
+    ]) expect(keepItems(STORY, anew)).toBe(anew);
+    // Two, of which one was made again and called the same: only the other is missing.
+    expect(keepItems('![cat](1.png)\n\n![dog](2.png)', '![cat](3.png)')).toBe('![cat](3.png)\n\n![dog](2.png)');
+  });
+
+  it('stays out when the check was about it, and only then', () => {
+    const anew = '# My life\n\nI began as an idea.';
+    expect(keepItems(STORY, anew, { because: 'The picture shows somebody else.' })).not.toContain('desk.png');
+    expect(keepItems(STORY, anew, { because: 'The picture shows somebody else.' })).toContain('chart:bar');
+    expect(keepItems(STORY, anew, { because: 'It never says when it was switched on.' })).toContain('desk.png');
+  });
+
+  it('is not what stands in an example, on a web page, or in a link to one', () => {
+    const with_ = 'Write it like this:\n\n```md\n![alt](picture.png)\n[a](file.pdf)\n```\n\nSee [the docs](https://example.com/guide.html) and [below](#more).';
+    expect(keepItems(with_, 'Short.')).toBe('Short.');
+    expect(keepItems('![logo](https://example.com/logo.png)', 'Short.', { fromSeveral: true })).toBe('Short.');
+    expect(keepItems('![logo](https://example.com/logo.png)', 'Short.')).toContain('logo.png');
+  });
+
+  it('leaves out a file the new answer names in another way, and all of them where several answers become one', () => {
+    const before = 'I changed [store.ts](src/store.ts) and [db.ts](src/db.ts).';
+    expect(keepItems(before, 'Changed: `src/store.ts`.')).toBe('Changed: `src/store.ts`.\n\n[db.ts](src/db.ts)');
+    expect(keepItems(before, 'All done.', { fromSeveral: true })).toBe('All done.');
+    expect(keepItems(`${before}\n\n![plan](plan.png)`, 'All done.', { fromSeveral: true })).toBe('All done.\n\n![plan](plan.png)');
+  });
+
+  it('stays in the document it was made for', () => {
+    expect(keepItems('![cover](/api/files/cover.png)', 'Your deck is ready: lisbon.pptx.', { fromSeveral: true })).toBe('Your deck is ready: lisbon.pptx.');
+    expect(keepItems('![cover](/api/files/cover.png)', 'Your deck is ready: lisbon.pptx.')).toContain('cover.png');
+  });
+
+  it('does not break into a list, a table or a block of code', () => {
+    const before = 'Steps:\n- one\n- two\n\n![p](p.png)\n\nEnd.';
+    expect(keepItems(before, 'Steps:\n- one\n- two\n- three\n\nEnd.')).toBe('Steps:\n- one\n- two\n- three\n\n![p](p.png)\n\nEnd.');
+    expect(keepItems('Run:\n\n![p](p.png)', 'Run:\n```sh\na\n\nb\n```\n\nDone.')).toBe('Run:\n```sh\na\n\nb\n```\n\n![p](p.png)\n\nDone.');
+  });
+});
+
+describe('what was put back into an answer', () => {
+  const written = '# Lisbon\n\nSeven hills.\n\n## Trams\n\nThey go up.';
+  const from = '# Lisbon\n\n![hills](/api/files/1.png)\n*From the river*\n\n## Trams\n\nThey go up.\n\n```chart:bar\nline,km\n28,7\n```';
+
+  it('is told apart from its words', () => {
+    const answer = keepItems(from, written, { fromSeveral: true });
+    expect(answer).not.toBe(written);
+    expect(putBackInto(written, answer)).toBe('![hills](/api/files/1.png)\n*From the river*\n\n```chart:bar\nline,km\n28,7\n```');
+  });
+
+  it('is nothing where the words differ, or nothing was missing', () => {
+    expect(putBackInto(written, keepItems(from, written).replace('Seven', 'Eight'))).toBeUndefined();
+    expect(putBackInto(written, written)).toBeUndefined();
+    expect(putBackInto('Hello there', 'Hello world.')).toBeUndefined();
+  });
+});

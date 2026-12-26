@@ -1297,6 +1297,7 @@ export type CascadeEventType =
   | 'tier:root'
   | 'tier:thinking'
   | 'stream:token'
+  | 'stream:replace'
   | 'stream:done'
   | 'tool:approval-request'
   | 'tool:approval-response'
