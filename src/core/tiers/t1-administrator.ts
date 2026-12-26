@@ -218,7 +218,7 @@ function sectionOutputs(result: T2Result): string {
 }
 
 /** What is left for a review by reading after a second look (unseenBy). */
-interface Unseen { texts: string[]; gone: string[]; sections: T2Result[] }
+interface Unseen { texts: string[]; /** Most likely theirs, by a script of theirs. Named to the review with the work of who ran it. */ unsure: string[]; gone: string[]; sections: T2Result[] }
 
 export class T1Administrator extends BaseTier implements Steerable {
   protected router: CascadeRouter;
@@ -522,7 +522,7 @@ export class T1Administrator extends BaseTier implements Steerable {
       // the other took out as not asked for, in turns. Only what was neither tried nor opened is
       // still for a reader, and a section that failed is done again in any case.
       const unseen = looks.length ? this.unseenBy(looks, allT2Results, this.now(enrichedPrompt)) : undefined;
-      if (unseen && !unseen.texts.length && !unseen.gone.length && !unseen.sections.length && !this.latest(lastPass).some((r) => r.status === 'FAILED')) {
+      if (unseen && !unseen.texts.length && !unseen.unsure.length && !unseen.gone.length && !unseen.sections.length && !this.latest(lastPass).some((r) => r.status === 'FAILED')) {
         await this.router.getSteering?.()?.settled();
         if (this.changesHeard !== heard) continue;
         this.log('Tried by somebody who made none of it; no review by reading.');
@@ -717,8 +717,11 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     const texts = theirs.filter((f) => isToRead(f) && asked(f) && !read.has(f) && !(isLeftBehind(f) && triedIt(workers, f, { root: this.toolRegistry.getWorkspaceRoot?.() ?? '', files: [...theirs, ...maybe] })));
     const there = new Set([...theirs, ...maybe]);
     const gone = [...new Set(workers.flatMap((w) => w.removed ?? []))].filter((f) => !there.has(f) && asked(f));
+    const wrote = new Set(results.filter((r) => !r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)).flatMap((r) => r.t3Results.flatMap((w) => w.wrote ?? [])));
+    const unsure = maybe.filter((f) => wrote.has(f) && isToRead(f) && !isLeftBehind(f) && !read.has(f));
+    const left = new Set([...texts, ...gone, ...unsure]);
     return {
-      texts, gone,
+      texts, gone, unsure,
       // Of a section only the workers that this is so of: its programs have been tried.
       sections: results.flatMap((r) => {
         if (r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) return [];
@@ -726,8 +729,8 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
         // been tried. A repair of the other does not mean that somebody has done this one since.
         if (r.status === 'BLOCKED' || r.status === 'ESCALATED') return r.userSkipped ? [] : [r];
         if (!producedOutput(r)) return [];
-        const left = r.t3Results.filter((w) => !w.wrote?.length || w.wrote.some((f) => texts.includes(f) || gone.includes(f)));
-        return left.length === r.t3Results.length ? [r] : left.length ? [{ ...r, t3Results: left, sectionSummary: '' }] : [];
+        const open = r.t3Results.filter((w) => !w.wrote?.length || w.wrote.some((f) => left.has(f)));
+        return open.length === r.t3Results.length ? [r] : open.length ? [{ ...r, t3Results: open, sectionSummary: '' }] : [];
       }),
     };
   }
@@ -929,7 +932,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     const beside = finalReviewPrompt(originalPrompt, '', { ...options, cut: true }).length + t2Results.length * 300;
     const window = this.router.getModelForTier?.('T1')?.contextWindow ?? 0;
     const room = reviewRoom(window, beside);
-    const files = await filesForReview(this.toolRegistry, only ? { theirs: only.texts, maybe: [] } : made, Math.floor(room / 2)).catch(() => '');
+    const files = await filesForReview(this.toolRegistry, only ? { theirs: only.texts, maybe: only.unsure } : made, Math.floor(room / 2)).catch(() => '');
     const work = workOf(t2Results, room - files.length, originalPrompt);
 
     // A section can be PARTIAL for two very different reasons: the pipeline

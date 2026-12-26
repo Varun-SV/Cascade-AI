@@ -79,6 +79,8 @@ describe('concernsTheWork', () => {
     "cat <<'END'\n END\npython3 -m unittest || exit 1\nEND\necho done", "cat <<END\nx\\\nEND\npython3 -m unittest\nEND\nls", 'python3 -m unittest &> out.txt && ls', 'python3 -m unittest\u00a0; ls', 'true;# && python3 -m unittest', '(! (python3 -m unittest) )', 'tr\\\nap "exit 0" EXIT; python3 -m unittest',
     // What the inner shell is given is not certain, or not certain to go well.
     "bash -ec 'python3 src/claims.py || true'", "bash -lc 'python3 src/claims.py; ls'", 'sh -c "python3 -m unittest; r=$?; exit $r"', 'sh <<A\npython3 -m unittest; r=$?; exit $r\nA', `sh -c 'python3 -m unittest'" || true"`, 'sh -c python3 -m unittest', 'sh -c "python3 -m unittest $x"',
+    // The result that was kept is given another value.
+    'python3 -m unittest; r=$?; echo $((r=0)); exit $r', 'python3 -m unittest; r=$?; r=0 && exit $r', 'python3 -m unittest; r=$?; echo $((r>>=1)); exit $r', 'python3 -m unittest; r=$?; let "r=0"; exit $r', 'python3 -m unittest; r=$?; printf -v r 0; exit $r', 'python3 -m unittest; r=$?; v=r; export "$v=0"; exit $r', 'python3 -m unittest; r=$?; : $((r--)); exit $r',
     // In the background, or in something that is not taken apart here.
     'python3 -m unittest & wait', 'python3 -m unittest & python3 b.py; wait', 'cd api && python3 -m unittest & wait', 'python3 -m unittest &\nwait', 'python3 -m unittest |& tail -5', 'python3 -m unittest > >(tail -5)', 'eval "python3 -m unittest || true"', 'alias python3=true; python3 -m unittest', 'source env.sh; python3 -m unittest',
     'echo "\npython3 -m unittest\n"', "echo '; python3 -m unittest'", 'cat <<EOF\npython3 -m unittest\nEOF', 'python3 -m unittest || true # && exit 1', '# python3 -m unittest', "echo it's; python3 -m unittest", 'coproc python3 -m unittest', '`python3 -m unittest`; ls',
@@ -101,6 +103,7 @@ describe('concernsTheWork', () => {
     'python3 b.py & python3 -m unittest', 'python3 -m unittest 2>&1', 'python3 -m unittest >&2', 'source venv/bin/activate && python3 -m unittest', '. .venv/bin/activate; python3 -m unittest', "python3 -m unittest # it's the whole of it",
     `python3 -c "\nimport claims\nassert claims.approve(1); print('ok')\n"`, "python3 - <<'A' && python3 -m unittest\nprint(1)\nA", "cat <<'A' <<B\nx\nA\ny\nB\npython3 -m unittest", "cat > n.txt <<'A'\nit's || true\nA\npython3 -m unittest",
     "bash -lc 'cd src && python3 claims.py list'", "sh -c 'python3 -m unittest; r=$?; exit $r'", 'sh -c "python3 -m unittest; r=\\$?; exit \\$r"', `bash -e ${dir}/run.sh`, "sh <<'A'\npython3 -m unittest; r=$?; exit $r\nA",
+    'python3 -m unittest; r=$?; echo "it was $r (${r})"; exit $r', 'echo $(( 1 + 2 )); python3 -m unittest', 'python3 -m unittest; r=$?; [ $r -eq 0 ] || echo failed; exit $r',
     'pytest -n 4 -q', 'pytest --color=no tests', 'go test -run TestApprove ./...', 'python3 src/claims.py --list', 'npx vitest run --config x.ts',
     'if test -f x; then echo x; fi; python3 -m unittest', 'test -f x || exit 1; python3 -m unittest', '{ echo a; python3 -m unittest; }', 'for t in a b; do echo $t; python3 -m unittest || exit 1; done; ls', 'set -e; if test -f x; then echo x; fi; python3 -m unittest; ls',
     'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
@@ -174,6 +177,14 @@ describe('triedIt', () => {
     expect(which(`cd new || exit 1; ${check}`)).toEqual(['new/claims.db']);
     expect(which(`set -e\ncd new\n${check}`)).toEqual(['new/claims.db']);
     expect(which(`if true; then ls; fi; ${check}`)).toEqual(['claims.db']);
+    expect(which(`command cd new && ${check}`)).toEqual(['new/claims.db']);
+    expect(triedIt([{ tried: evidenceOf(`cd 'my files' && ${check}`) }], 'my files/claims.db', { root: '/work', files: ['my files/claims.db', 'claims.db'] })).toBe(true);
+    for (const command of [`pushd new && ${check}`, `pushd new && popd && ${check}`, `x=1 cd new && ${check}`, `cd - && ${check}`, `cd && ${check}`, `cd -P new && ${check}`, `CDPATH=old cd new && ${check}`, `CDPATH=old; cd new && ${check}`, `command pushd new && ${check}`,
+      // Inside of the code that it runs.
+      `sh -c 'cd new && python3 -c "import sqlite3; assert sqlite3.connect(\\"claims.db\\")"'`, `sh <<'A'\ncd new\n${check}\nA`, `python3 -c "import os, sqlite3; os.chdir('new'); assert sqlite3.connect('claims.db')"`,
+      `python3 -c "import subprocess; subprocess.run(['sqlite3', 'claims.db', 'select 1'], cwd='new', check=True)"`, `node -e "require('child_process').execFileSync('sqlite3', ['claims.db'], { cwd: 'new' })"`, `env -C new ${check}`]) {
+      expect(which(command), command).toEqual([]);
+    }
     // Another shell went there, and not this one.
     for (const command of [`cd new & ${check}`, `cd new | cat; ${check}`, `{ cd new; } | cat; ${check}`, `(cd new); ${check}`]) expect(which(command), command).toEqual(['claims.db']);
     // Known again.
@@ -420,6 +431,17 @@ describe('the second look', () => {
         const [review] = await go([fill, 'Filled.'], [see(`node -e "require('fs').unlinkSync('claims.db')"`)], { files: ['claims.db'] });
         expect(review!.text).toMatch(/not there any more: claims\.db/);
       });
+    });
+
+    it('one that a script wrote, under a name that nobody had given, is asked after with who wrote it', async () => {
+      const byScript = { toolCalls: [{ id: 's', name: 'shell', input: { command: `node -e "require('fs').writeFileSync('handbook.md', 'How claims are approved.')"` } }] };
+      const writes = () => { let at = 0; return (): Say => (at++ ? 'The guide for staff is done.' : byScript); };
+      for (const [look, reviews] of [[tried, 1], [[...tried, read('handbook.md')], 0]] as const) {
+        const r = await start('T1', both(writes(), steps(...look, REPORT)), { prompt: `${PROMPT}, and a guide for staff`, config: withTools(tools) });
+        await r.run;
+        expect(r.of('review')).toHaveLength(reviews);
+        if (reviews) expect(r.of('review')[0]!.text).toMatch(/The guide for staff is done\.[^]*may be somebody else's[^\n]*handbook\.md/);
+      }
     });
 
     it('one that it removed is asked after, with the section that wrote it', async () => {

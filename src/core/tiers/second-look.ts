@@ -253,6 +253,8 @@ export const isToRead = (file: string): boolean => !canBeTried(file) && !NOT_THE
 /** By its name alone: it can be what somebody asked for all the same. */
 export const isLeftBehind = (file: string): boolean => LEFT_BEHIND.test(file);
 
+/** The code that is run goes to another folder itself, or has something run there. */
+const GOES_ELSEWHERE = /\b(?:chdir|pushd|popd)\b|\bcwd\s*[:=]|(?:^|[\s;&|"'({])cd\s|\s(?:-C|--chdir|--directory)\b/;
 /** The files that a command names, by their path in the project, as far as that is certain. */
 function pathsIn(command: string, root: string, several: boolean): Set<string> {
   const lines = readCommand(command)?.all ?? [];
@@ -266,6 +268,7 @@ function pathsIn(command: string, root: string, several: boolean): Set<string> {
     folder = path.posix.resolve(folder, to);
   }
   const text = `${its.run}\n${its.given}`;
+  if (GOES_ELSEWHERE.test(text)) return found;
   // Put together, or from another folder: a name alone does not say which of several files it is.
   const byName = !several || !/\b(?:join|Path|chdir|resolve|dirname)\b/.test(text);
   for (const [word] of text.matchAll(/[^\s"'`()[\]{},;:=<>|&]+/g)) {

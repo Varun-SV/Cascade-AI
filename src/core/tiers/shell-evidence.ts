@@ -36,15 +36,17 @@ const HAS_WORDS = /^\w+\s+in\s+(?=\S)[^$*?[`~{}]+$/;
 const ODD_SPACE = /[\0\r\f\v\u0085\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f\u3000\ufeff]/;
 /** `<<'END'`, and what may come after it. */
 const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\$`\n]+)"|([\w.-]+))(?=[\s;&|<>()]|$)/y;
-/** `${name}`, without anything in it that would have to be read as well. */
-const NAMED = /\$\{[^{}"'`\\;|&()<>\s]*\}/y;
+/** `${name}`, without anything in it that would have to be read as well, or that sets it. */
+const NAMED = /\$\{[^{}"'`\\;|&()<>\s=!]*\}/y;
+/** `$(( a + 1 ))`: a sum that changes nothing. */
+const SUM = /\$\(\((?:[^=+\-<>!()"'`\\]|[=!<>]=|[<>!](?![=<>])|\+(?!\+)|-(?!-))*\)\)/y;
 const matchAt = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => { pattern.lastIndex = at; return pattern.exec(text); };
 
 interface Heredoc { of: Simple | null; tag: string; tabs: boolean; raw: boolean }
 
 /** The words, operators and commands of it. Null where a quote is not closed, or something is not known here. */
 function tokensOf(command: string): Token[] | null {
-  if (ODD_SPACE.test(command)) return null;
+  if (ODD_SPACE.test(command) || /\bCDPATH\b/.test(command)) return null;
   const out: Token[] = [];
   let waiting: Heredoc[] = [];
   let run = '';
@@ -93,6 +95,13 @@ function tokensOf(command: string): Token[] | null {
     }
     if (quote) { if (c === quote) quote = ''; else if (c === '$' && next === '(') return null; add(c); continue; }
     if (c === '$' && (next === "'" || next === '"')) return null;
+    if (c === '$' && next === '(' && command[i + 2] === '(') {
+      const sum = matchAt(SUM, command, i)?.[0];
+      if (!sum) return null;
+      add(sum);
+      i += sum.length - 1;
+      continue;
+    }
     if (c === '"' || c === "'") { quote = c; add(c); continue; }
     const begins = !last || ' \t\n(;|&'.includes(last); // Whether a word begins here.
     if (c === '(' && (deep || last === '$')) { deep++; add(c); continue; }
@@ -324,12 +333,17 @@ function keptAndTested(chains: readonly Item[][], n: number): boolean {
   // Nothing in between may give it another value.
   const after = chains.slice(n + 2);
   if (after.some((chain) => chain.some((item) => item.pipe.some((c) => !('simple' in c))))) return false;
-  if (after.some((chain) => [...everyOf(chain)].some(({ run }) => !/^(?:exit|test|\[|echo)(?:\s|$)/.test(run) && new RegExp(`(?:^|\\s)${name}(?:=|\\s|$)`).test(run)))) return false;
+  const leaves = ({ run }: Simple): boolean => {
+    if (/^(?:read|readarray|mapfile|let|getopts|unset|export|printf\s+-v)\b/.test(itself(run)) && /[$"']/.test(run)) return false;
+    return !new RegExp(`\\b${name}\\b`).test(run.replace(new RegExp(`\\$(?:${name}\\b|\\{${name}\\})`, 'g'), ''));
+  };
+  if (after.slice(0, -1).some((chain) => ![...everyOf(chain)].every(leaves))) return false;
   const last = chains.at(-1)!.filter((item, i, all) => !(i === all.length - 1 && all[i - 1]?.op === '||' && endsBadly(item)));
   if (last.some((item, i) => i < last.length - 1 && item.op !== '&&')) return false;
   const v = `"?\\$\\{?${name}\\}?"?`;
   const zero = new RegExp(`^(?:test ${v} (?:-eq|=) "?0"?|\\[ ${v} (?:-eq|==?) "?0"? \\]|exit ${v}|exit "?\\$\\(\\( ?(?:\\$?\\w+ ?\\|\\|? ?)*\\$?${name}(?: ?\\|\\|? ?\\$?\\w+)* ?\\)\\)"?)$`);
-  return last.some((item) => zero.test(only(item)?.run ?? ''));
+  const tested = (item: Item) => zero.test(only(item)?.run ?? '');
+  return last.some(tested) && last.every((item) => tested(item) || [...everyOf([item])].every(leaves));
 }
 
 /** All commands of it in the order they are written, and which of them surely ran and went well. Null where it is not understood in full. */
@@ -362,7 +376,9 @@ export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>
   return { all, sure, behind: hasBehind(list) };
 }
 
-const GOES = /^cd(?:\s|$)/;
+/** They change the folder. Only a plain `cd new` says to which one. */
+const GOES = /^(?:cd|pushd|popd)(?:\s|$)/;
+const GOES_TO = /^(?:command )?cd ("[^"-][^"]*"|'[^'-][^']*'|[^\s"'-][^\s"']*)$/;
 const SETS_NAME = /^(?:export )?(\w+)=\S*$/;
 /**
  * The folder it is in by then, and the names that are set. Where it may not have come to that (in a
@@ -379,10 +395,10 @@ function setAround(list: readonly Item[], around: string[], sure: ReadonlySet<Si
         simple.around = [...around];
         const name = SETS_NAME.exec(simple.run)?.[1];
         if (own) continue;
-        if (GOES.test(simple.run)) {
-          const known = sure.has(simple);
-          if (!known || /^cd ["']?\//.test(simple.run)) around.splice(0, around.length, ...around.filter((a) => !GOES.test(a)));
-          around.push(known ? simple.run : 'cd "$elsewhere"');
+        if (GOES.test(itself(simple.run))) {
+          const to = sure.has(simple) ? GOES_TO.exec(simple.run)?.[1] : undefined;
+          if (!to || /^["']?\//.test(to)) around.splice(0, around.length, ...around.filter((a) => !GOES.test(a)));
+          around.push(to ? `cd ${to}` : 'cd "$elsewhere"');
         } else if (name) around.push(sure.has(simple) || (runs && first && !simple.run.includes('$(')) ? simple.run : `${name}="$elsewhere"`);
       } else {
         const here = own || ('group' in c && c.own) ? [...around] : around;
