@@ -960,6 +960,8 @@ export class RunMemory {
       try { return fs.readdirSync(this.root).filter(isSetting).map((name) => path.join(this.root, name)); } catch { return []; }
     };
     const known = new Map([...this.authors.keys(), ...this.accounted.keys(), ...settings()].map((abs) => [abs, snapshot(abs)] as const));
+    // Of the run's own files the worker keeps count itself: one that is gone may have been a scratch file.
+    const own = new Set([...this.authors.keys(), ...this.accounted.keys()]);
     return () => {
       const rules = this.privacy();
       return [...new Set([...known.keys(), ...settings()])].flatMap((abs) => {
@@ -967,7 +969,7 @@ export class RunMemory {
         const now = snapshot(abs);
         // Also by its ctime, though that changes when a file is only made executable: a date and a size
         // can be put back, and to check once more costs less than to miss a change.
-        if (!now || sameSnapshot(was, now)) return [];
+        if (now ? sameSnapshot(was, now) : !was || own.has(abs)) return [];
         const file = path.relative(this.root, abs).split(path.sep).join('/');
         return /^(?:\.\.|\.cascade)(?:\/|$)/.test(file) || path.isAbsolute(file) || (rules?.hasPolicies() && rules.coversFile(abs, this.root)) ? [] : [file];
       });

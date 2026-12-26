@@ -529,12 +529,12 @@ const MOST_TO_SEARCH = 1_000_000;
 /**
  * Whether the work can do without a file that was added to it and is gone again: a scratch file
  * that none of the `others` names, by its name or as a module. One in a folder of the work may be
- * found by that folder alone, as a migration is, and one that is named in what was `asked` for is
- * wanted. Where one of the others can't be read, or is not to be, nobody knows.
+ * found by that folder alone, as a migration is, and a setting by its name; one that is named in
+ * what was `asked` for is wanted. Where one of the others can't be read, or is not to be, nobody knows.
  */
 export async function wasOnlyScratch(file: string, others: readonly string[], tools: ToolRegistry, asked = ''): Promise<boolean> {
   const name = nameOf(file);
-  if (!FOR_A_MOMENT.test(file) || asked.includes(name)) return false;
+  if (!FOR_A_MOMENT.test(file) || isSetting(file) || asked.includes(name)) return false;
   const called = new Set([name, name.replace(/\.[^.]*$/, '')]);
   for (const other of others) {
     if (NAMES_NOTHING.test(other) || isLeftBehind(other)) continue;

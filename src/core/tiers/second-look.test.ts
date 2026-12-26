@@ -234,6 +234,8 @@ it('takes a file for scratch only where every other could be read and names it n
     const scratch = (others: string[], file = 'probe.py') => wasOnlyScratch(file, others, host);
     expect(await scratch(['claims.py', 'long.db', 'photo.png', '.cascade/x/check.py'])).toBe(true);
     expect(await scratch(['claims.py', 'long.db'], 'src/probe.py')).toBe(false);
+    // No file has to name a setting: a tool looks for it by its name.
+    for (const setting of ['package.json', 'setup.cfg', '.env', 'Makefile']) expect(await scratch(['claims.py'], setting), setting).toBe(false);
     // One names it; the others can't be read, so nobody knows.
     for (const other of ['uses.py', 'secret.py', 'long.py', 'folder.py', 'link.py', 'broken.py', 'not-there.py']) expect(await scratch(['claims.py', other]), other).toBe(false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(out, { force: true }); }
@@ -863,7 +865,7 @@ describe('the second look', () => {
     const shell = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
     const edit = (path: string) => ({ toolCalls: [{ id: `e-${path}`, name: 'file_edit', input: { path, old_string: 'one', new_string: 'two' } }] });
     for (const [last, ended] of [
-      [edit('package.json'), false], [edit('requirements.txt'), false], [write('setup.cfg', '[tool:pytest]\naddopts = --co'), false], [write('.github/workflows/ci.yml', 'on: push'), false], [shell("sed -i 's/one/two/' package.json"), false], [shell("sed -i 's/one/two/' .env"), false], [shell("sed -i 's/one/two/' Makefile"), false], [shell('mv new.json package.json'), false], [shell(`node -e "require('fs').unlinkSync('words.txt')"`), false], [edit('words.txt'), false],
+      [edit('package.json'), false], [edit('requirements.txt'), false], [write('setup.cfg', '[tool:pytest]\naddopts = --co'), false], [write('.github/workflows/ci.yml', 'on: push'), false], [shell("sed -i 's/one/two/' package.json"), false], [shell("sed -i 's/one/two/' .env"), false], [shell("sed -i 's/one/two/' Makefile"), false], [shell('mv new.json package.json'), false], [shell(`node -e "require('fs').unlinkSync('package.json')"`), false], [shell(`node -e "require('fs').unlinkSync('.env')"`), false], [shell('mv Makefile old.mk && mv package.json old/ 2>/dev/null || true'), false], [shell(`node -e "require('fs').unlinkSync('words.txt')"`), false], [edit('words.txt'), false],
       [edit('README.md'), true], [write('style.css', 'a {}'), true], [shell('echo fine > out.txt'), true], [shell('cat package.json .env'), true], [write('.cascade/acceptance/x/notes.json', '{}'), true],
     ] as const) {
       const planning = gate<string>();

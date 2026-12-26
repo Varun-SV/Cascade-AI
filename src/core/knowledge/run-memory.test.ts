@@ -1050,6 +1050,23 @@ describe('the files a run made', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('sees that a setting at the top is gone, also one it never touched, and leaves its own files to who counts those', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-gone-'));
+    try {
+      const at = (file: string) => path.join(dir, file);
+      for (const file of ['package.json', '.env', 'notes.txt', 'probe.py']) fs.writeFileSync(at(file), 'x');
+      const mem = new RunMemory(dir);
+      mem.noteAuthor('w1', at('probe.py'), true);
+      for (const watch of [() => mem.watchKnown(), () => mem.noteCommandRan()]) {
+        fs.writeFileSync(at('package.json'), 'x'); fs.writeFileSync(at('.env'), 'x'); fs.writeFileSync(at('notes.txt'), 'x'); fs.writeFileSync(at('probe.py'), 'x'); mem.noteAuthor('w1', at('probe.py'), true);
+        const over = watch();
+        for (const file of ['package.json', '.env', 'notes.txt', 'probe.py']) fs.rmSync(at(file));
+        expect(over().sort()).toEqual(['.env', 'package.json']);
+        expect(watch()()).toEqual([]);
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('does not take what a file tool wrote right before a command, or beside it, for the work of that command', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-span-'));
     try {
