@@ -9,7 +9,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Express, Response } from 'express';
 import {
-  CopilotError, CopilotProvider, copilotHost, copilotKitIsIn, copilotTokenForCode, copilotWhoIs, fetchCopilotKit, keepCopilotKitIn, lendCopilot, quotaText, renewCopilotToken,
+  CopilotError, CopilotProvider, copilotHost, copilotKitIsIn, copilotSecondsLeft, copilotTokenForCode, copilotTokenLasts, copilotWhoIs, fetchCopilotKit, keepCopilotKitIn, lendCopilot, quotaText, renewCopilotToken,
   type CopilotGitHubToken, type CopilotSignIn, type ModelInfo, type ProviderConfig,
 } from '#cascade-ai';
 import { sessionMiddleware, type AuthedRequest } from './auth/session.js';
@@ -19,8 +19,6 @@ import { decryptAtRest, encryptAtRest } from './secrets.js';
 
 const PURPOSE = 'cascade-copilot-v1' as const;
 const contextOf = (userId: string): string => `copilot:${userId}`;
-/** GitHub's kit takes only a token that is good for more than an hour. */
-const RENEW_BEFORE_MS = 70 * 60_000;
 const CHANGED = 'GitHub Copilot was disconnected, or connected with another account, while this was running. Start it again.';
 const STATE_COOKIE = 'cascade_copilot_state';
 const STATE_TTL_MS = 10 * 60_000;
@@ -100,14 +98,14 @@ export class CopilotAccounts {
    */
   signIn(userId: string): CopilotSignIn {
     const connection = this.read(userId)?.connection;
-    const give = (token: CopilotGitHubToken) => ({ kind: 'token' as const, accessToken: token.accessToken, expiresIn: Math.floor((token.expiresAt - Date.now()) / 1000) });
+    const give = (token: CopilotGitHubToken) => ({ kind: 'token' as const, accessToken: token.accessToken, expiresIn: copilotSecondsLeft(token) });
     return {
       ready: () => connection !== undefined && this.read(userId)?.connection === connection,
       token: async () => {
         const token = this.read(userId);
         if (!token) throw new CopilotError('GitHub Copilot is not connected. Connect it under Settings > API keys.', 'sign_in_required');
         if (token.connection !== connection) throw new CopilotError(CHANGED, 'sign_in_required');
-        if (token.expiresAt - Date.now() > RENEW_BEFORE_MS) return give(token);
+        if (copilotTokenLasts(token)) return give(token);
         let going = this.renewing.get(connection);
         if (!going) {
           going = this.renew(userId, token).finally(() => { this.renewing.delete(connection); });

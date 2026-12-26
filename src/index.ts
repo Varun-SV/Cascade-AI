@@ -51,7 +51,7 @@ export * from './auth/chatgpt/index.js';
 export { connectCopilotHere, copilotClientId, copilotQuotas, copilotUsable, disconnectCopilotHere, readCopilotAccount, type CopilotStep } from './auth/copilot/index.js';
 export { copilotHost } from './providers/copilot/host.js';
 // For a server, where each person has a sign-in of their own.
-export { lendCopilot, quotaText, renew as renewCopilotToken, tokenForCode as copilotTokenForCode, whoIs as copilotWhoIs, type GitHubToken as CopilotGitHubToken } from './auth/copilot/index.js';
+export { lendCopilot, quotaText, renew as renewCopilotToken, lastsLongEnough as copilotTokenLasts, secondsLeft as copilotSecondsLeft, tokenForCode as copilotTokenForCode, whoIs as copilotWhoIs, type GitHubToken as CopilotGitHubToken } from './auth/copilot/index.js';
 export { copilotKitIsIn, fetchCopilotKit, keepCopilotKitIn } from './providers/copilot/kit.js';
 export { CopilotError } from './providers/copilot/errors.js';
 export { CopilotProvider, type CopilotSignIn } from './providers/copilot.js';

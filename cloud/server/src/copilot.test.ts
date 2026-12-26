@@ -150,6 +150,16 @@ describe('GitHub Copilot on a server', () => {
     expect([copilot.view(ann.id).login, (await copilot.signIn(ann.id).token()).accessToken]).toEqual(['hubot', 'ghu_9']);
   });
 
+  it('goes on for good with a token that doesn\'t run out', async () => {
+    const ann = user('ann');
+    github.tokenForCode.mockResolvedValueOnce({ accessToken: 'ghu_ever', expiresAt: null });
+    await copilot.connect(ann.id, 'c', 'v');
+    vi.useFakeTimers({ now: Date.now() + 400 * 24 * HOUR, toFake: ['Date'] });
+    try { expect(await copilot.signIn(ann.id).token()).toEqual({ kind: 'token', accessToken: 'ghu_ever', expiresIn: 8 * 3600 }); } finally { vi.useRealTimers(); }
+    expect(github.renew).not.toHaveBeenCalled();
+    expect(copilot.view(ann.id).ready).toBe(true);
+  });
+
   it('gives a run only the account it began with, however often that is renewed', async () => {
     const ann = user('ann');
     github.tokenForCode.mockResolvedValueOnce(token('ghu_1', 1));

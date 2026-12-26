@@ -156,6 +156,29 @@ describe('the account of this computer', () => {
     expect(fs.readdirSync(dir)).toEqual(['copilot-account.json']);
   });
 
+  it('goes on for good with a token that doesn\'t run out, and asks for nothing to renew it', async () => {
+    const forGood = github({ access_token: 'ghu_ever', token_type: 'bearer', scope: '' }, { login: 'octo' });
+    const got = await awaitDevice('Iv1', { deviceCode: 'd', userCode: 'u', url: '', expiresAt: 9e15, intervalMs: 1 }, { fetch: forGood.fetchIt, sleep: async () => {}, now: () => 0 });
+    const at = { now: 0 };
+    const account = new CopilotAccount(dir, { fetch: forGood.fetchIt, now: () => at.now });
+    await account.signIn('Iv1', got);
+    at.now = 400 * 24 * HOUR;
+    expect(await account.token()).toEqual({ kind: 'token', accessToken: 'ghu_ever', expiresIn: 8 * 3600 });
+    expect(copilotReady(dir, at.now)).toBe(true);
+    expect(forGood.asked).toHaveLength(2);
+  });
+
+  it('is not there any more once a token that can\'t be renewed is too short for the kit, so that connecting again helps', async () => {
+    const { fetchIt } = github({ login: 'octo' });
+    const at = { now: 0 };
+    const account = new CopilotAccount(dir, { fetch: fetchIt, now: () => at.now });
+    await account.signIn('Iv1', { accessToken: 'ghu_1', expiresAt: 8 * HOUR });
+    expect(copilotReady(dir, 6 * HOUR)).toBe(true);
+    at.now = 7 * HOUR;
+    expect(copilotReady(dir, at.now)).toBe(false);
+    await expect(account.token()).rejects.toMatchObject({ kind: 'sign_in_required' });
+  });
+
   it('stays with a run for as long as it is the same sign-in, renewed or not, and never becomes another', async () => {
     const { account, at } = await signedIn([renewed, { login: 'hubot' }]);
     const run = account.hold();

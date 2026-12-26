@@ -12,7 +12,7 @@ import { proxyFetch } from '../../utils/proxy.js';
 import { ChatGptAuthError } from '../chatgpt/errors.js';
 import { withAsyncLock } from '../chatgpt/lock.js';
 import { chatGptDir as cascadeDir, writeAtomic } from '../chatgpt/store.js';
-import { renew, whoIs, type FetchLike, type GitHubToken } from './github.js';
+import { lastsLongEnough, renew, secondsLeft, whoIs, type FetchLike, type GitHubToken } from './github.js';
 
 /**
  * Cascade's own registration with GitHub (a GitHub App without any permission on repositories).
@@ -20,9 +20,6 @@ import { renew, whoIs, type FetchLike, type GitHubToken } from './github.js';
  */
 const CASCADE_CLIENT_ID = 'Iv23lilx42V4twr8sXOz';
 export const copilotClientId = (): string => process.env['CASCADE_COPILOT_CLIENT_ID'] ?? CASCADE_CLIENT_ID;
-
-/** GitHub's kit takes only a token that is good for more than an hour: with less than this left it is renewed. */
-const RENEW_BEFORE_MS = 70 * 60_000;
 
 interface Account extends Partial<GitHubToken> { login: string; clientId: string; savedAt: string; /** Made up when somebody signs in, and kept when the token is renewed. */ id?: string; signedOut?: 'renewal_refused' }
 
@@ -38,7 +35,7 @@ export function readCopilotAccount(dir = cascadeDir()): Account | undefined {
 /** Local, and quick: whether a sign-in is there that is still good, or can be renewed. */
 export function copilotReady(dir = cascadeDir(), now = Date.now()): boolean {
   const one = readCopilotAccount(dir);
-  return Boolean(one && !one.signedOut && (one.refreshToken || (one.accessToken && (one.expiresAt ?? 0) > now)));
+  return Boolean(one && !one.signedOut && (one.refreshToken || (one.accessToken && one.expiresAt !== undefined && lastsLongEnough({ expiresAt: one.expiresAt }, now))));
 }
 
 /** Whether a request could go to Copilot now: somebody is signed in, and GitHub's kit is here. */
@@ -104,8 +101,8 @@ export class CopilotAccount implements CopilotSignIn {
       throw new CopilotError(id === undefined || one?.id === id ? 'GitHub Copilot is not connected. Connect it first (in the terminal: cascade copilot signin).'
         : one ? 'Cascade was connected with another GitHub account meanwhile. Start this again to use it.' : 'GitHub Copilot was disconnected meanwhile.', 'sign_in_required');
     };
-    const give = (one: Account) => ({ kind: 'token' as const, accessToken: one.accessToken!, expiresIn: Math.floor((one.expiresAt! - this.now()) / 1000) });
-    const given = (one: Account | undefined) => (one?.accessToken && !one.signedOut && (one.expiresAt ?? 0) - this.now() > RENEW_BEFORE_MS ? give(one) : undefined);
+    const give = (one: Account) => ({ kind: 'token' as const, accessToken: one.accessToken!, expiresIn: secondsLeft({ expiresAt: one.expiresAt === undefined ? 0 : one.expiresAt }, this.now()) });
+    const given = (one: Account | undefined) => (one?.accessToken && !one.signedOut && one.expiresAt !== undefined && lastsLongEnough({ expiresAt: one.expiresAt }, this.now()) ? give(one) : undefined);
     const current = given(mine());
     if (current) return current;
     if (!copilotReady(this.dir, this.now())) throw new CopilotError('GitHub Copilot is not connected. Connect it first (in the terminal: cascade copilot signin).', 'sign_in_required');

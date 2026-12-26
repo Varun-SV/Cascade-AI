@@ -10,16 +10,23 @@ export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Res
 const DEVICE_URL = 'https://github.com/login/device/code';
 const TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
-/** For an app whose tokens don't run out: how long one is taken as good before GitHub is asked again. */
+/** What the kit, which wants to hear a time, is told of a token that doesn't run out. It asks again after that. */
 const NO_END_SECONDS = 8 * 3600;
+/** The kit takes only a token that is good for more than an hour: with less than this left it is renewed. */
+const RENEW_BEFORE_MS = 70 * 60_000;
 
 export interface GitHubToken {
   accessToken: string;
-  /** When it runs out, in ms since 1970. */
-  expiresAt: number;
+  /** When it runs out, in ms since 1970; null where the app's tokens don't. */
+  expiresAt: number | null;
   /** For the next one. Missing where the app's tokens don't run out. */
   refreshToken?: string;
 }
+type Lasting = Pick<GitHubToken, 'expiresAt'>;
+/** How long the kit is told that a token is good for. */
+export const secondsLeft = ({ expiresAt }: Lasting, now = Date.now()): number => (expiresAt === null ? NO_END_SECONDS : Math.floor((expiresAt - now) / 1000));
+/** Whether a token is good for long enough as it is. */
+export const lastsLongEnough = ({ expiresAt }: Lasting, now = Date.now()): boolean => expiresAt === null || expiresAt - now > RENEW_BEFORE_MS;
 export interface DeviceCode { deviceCode: string; userCode: string; url: string; expiresAt: number; intervalMs: number }
 
 async function ask(url: string, body: Record<string, string>, fetchIt: FetchLike, signal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -45,7 +52,9 @@ const inMs = (seconds: unknown, otherwise: number): number => (typeof seconds ==
 function tokenFrom(answer: Record<string, unknown>, now: number): GitHubToken | undefined {
   const { access_token: accessToken, refresh_token: refreshToken } = answer;
   if (typeof accessToken !== 'string' || !accessToken) return undefined;
-  return { accessToken, expiresAt: now + inMs(answer['expires_in'], NO_END_SECONDS), ...(typeof refreshToken === 'string' && refreshToken ? { refreshToken } : {}) };
+  const next = typeof refreshToken === 'string' && refreshToken ? { refreshToken } : {};
+  const ends = typeof answer['expires_in'] === 'number' || 'refreshToken' in next;
+  return { accessToken, expiresAt: ends ? now + inMs(answer['expires_in'], NO_END_SECONDS) : null, ...next };
 }
 const refused = (answer: Record<string, unknown>): string => String(answer['error_description'] ?? answer['error'] ?? 'no reason given').slice(0, 200);
 
