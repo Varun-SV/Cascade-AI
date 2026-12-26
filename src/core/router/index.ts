@@ -338,6 +338,8 @@ function guardTokens(text: string): number {
 
 const DISCOVERY_TTL_MS = 15 * 60 * 1000;
 const DISCOVERY_TIMEOUT_MS = 4_000;
+/** For a plan's own list, which nothing stands in for. Copilot's comes from a program that may have to start first. */
+const PLAN_DISCOVERY_TIMEOUT_MS = 20_000;
 interface DiscoveryEntry { ids: string[]; models: ModelInfo[]; at: number }
 const cloudDiscoveryCache = new Map<string, DiscoveryEntry>();
 /**
@@ -1110,8 +1112,13 @@ export class CascadeRouter extends EventEmitter {
       // account, and its model list is per account, so it is never served from
       // the per-process cache (an account switch must show the new list).
       if (!cfg || (!isPlanBilled({ provider: type }) && !hasProviderCredential(cfg))) return;
-      const entry = await withTimeout(this.listedModels(cfg), DISCOVERY_TIMEOUT_MS, `${type} model discovery timed out`)
-        .catch(() => undefined); // best-effort — offline/error leaves today's behaviour intact
+      const entry = await withTimeout(this.listedModels(cfg), type === 'copilot' ? PLAN_DISCOVERY_TIMEOUT_MS : DISCOVERY_TIMEOUT_MS, `${type === 'copilot' ? 'GitHub Copilot' : type} model discovery timed out`)
+        .catch((e: unknown) => {
+          // Best-effort: offline/error leaves today's behaviour intact. Copilot has no bundled list, so
+          // without its own there is nothing to run on, and whoever asks why no model is there is told.
+          if (type === 'copilot') this.emitProbeFailure(cfg, config.providers, e instanceof Error ? e.message : String(e));
+          return undefined;
+        });
       if (!entry) return; // empty/unreachable → keep the static catalog
       for (const m of entry.models) this.selector.addDynamicModel(m);
       this.selector.setValidatedModels(type, entry.ids);
@@ -1746,6 +1753,11 @@ export class CascadeRouter extends EventEmitter {
 
       if (!result || typeof result.content !== 'string' || !result.usage) {
         throw new Error(`Provider ${model.provider}:${model.id} returned an invalid generation result.`);
+      }
+
+      if (result.chosen && this.lastChosen.get(tier) !== result.chosen) {
+        this.lastChosen.set(tier, result.chosen);
+        this.emit('model:chosen', { tier, by: `${model.provider}:${model.id}`, model: result.chosen });
       }
 
       // None at all is an endpoint that does not say what it used: what was set aside stays counted.
@@ -2876,6 +2888,9 @@ export class CascadeRouter extends EventEmitter {
     return this.copilotOfRun.signIn;
   }
 
+  /** What a provider's own choice (Copilot's `auto`) last came to, for each tier of this run: said when it changes. */
+  private lastChosen = new Map<TierRole, string>();
+
   private getProvider(model: ModelInfo): BaseProvider | undefined {
     return this.providers.get(`${model.provider}:${model.id}`);
   }
@@ -3101,6 +3116,7 @@ export class CascadeRouter extends EventEmitter {
     const copilot = this.config?.providers.find((one) => one.type === 'copilot');
     if (copilot) this.copilotFor(copilot).begin();
     this.restoreRunTextTools();
+    this.lastChosen.clear();
     // A new board each run: its stored answers belong to the run that got them.
     // The facts that last carry over through the project's knowledge.
     this.runMemory = undefined;
