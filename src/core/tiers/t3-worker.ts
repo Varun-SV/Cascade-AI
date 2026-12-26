@@ -3279,7 +3279,8 @@ Begin execution now.`;
       const by = whoWroteData(command, changed, { dir: acceptanceDirFor(this.taskId), files: this.workThere ?? [], root: this.artifactRoot().replace(/\\/g, '/'), from: typeof tc.input['cwd'] === 'string' ? tc.input['cwd'].replace(/\\/g, '/') : undefined });
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || by === 'something else';
       if (!ok ? compares || !readsOnly : changedTheWork || by === 'a check') this.tried = [];
-      if (ok && !readsOnly && !ranNoTests(said)) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
+      // What changed the work is no check of it as well, in whatever order that stands there: a worker that has no other is asked for one.
+      if (ok && !readsOnly && !changedTheWork && !ranNoTests(said)) this.tried = [...this.tried, ...evidenceOf(command).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
     } else if (gone.length || changed.some(canBeTried) || (ok && canBeTried(this.writtenBy(tc)))) this.tried = [];
   }
 

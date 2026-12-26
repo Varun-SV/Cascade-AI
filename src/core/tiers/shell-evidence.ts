@@ -346,8 +346,12 @@ function keptAndTested(chains: readonly Item[][], n: number): boolean {
   return last.some(tested) && last.every((item) => tested(item) || [...everyOf([item])].every(leaves));
 }
 
-/** All commands of it in the order they are written, and which of them surely ran and went well. Null where it is not understood in full. */
-export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>; behind: boolean } | null {
+/**
+ * All commands of it in the order they are written, which of them surely ran and went well, and
+ * which run side by side: in one pipeline, or all where one is in the background. Null where it
+ * is not understood in full.
+ */
+export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>; together: Simple[][] } | null {
   let list: Item[];
   try {
     const tokens = tokensOf(command);
@@ -361,9 +365,11 @@ export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>
   // One that ends it all well, or as nobody knows, in the middle: what comes after it may not have run.
   const atTheEnd = only(list.at(-1));
   const guards = new Set<Simple>();
+  const together: Simple[][] = hasBehind(list) ? [all] : [];
   const look = (items: readonly Item[]) => items.forEach((item, i) => {
     const run = only(item);
     if (run && items[i - 1]?.op === '||' && SAME_STATUS.test(run.run)) guards.add(run);
+    if (item.pipe.length > 1) together.push([...everyOf([item])]);
     for (const c of item.pipe) for (const part of inside(c)) look(part);
   });
   look(list);
@@ -373,7 +379,7 @@ export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>
   if (all.some((s) => /^set(?:\s|$)/.test(itself(s.run)) && !(plainSets.has(s) && SETS.test(s.run)))) return null;
   const sure = new Set(sureOf(list, { errexit: false, pipefail: false }, true));
   setAround(list, [], sure, true);
-  return { all, sure, behind: hasBehind(list) };
+  return { all, sure, together };
 }
 
 /** They change the folder. Only a plain `cd new` says to which one. */

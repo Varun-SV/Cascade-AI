@@ -128,11 +128,17 @@ const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegEx
   { starts: /^(?:\.\/gradlew|gradle)(?= |$)/, alone: /^(?:-q|--(?:quiet|no-daemon|info|stacktrace|console=plain|rerun-tasks|continue))$/, named: A_NAME, needs: /^(?:[\w:-]*:)?(?:test|check)$/ },
   { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /(?:^|[-_:.])(?:tests?|check|verify)(?:$|[-_:.])/ },
 ];
-/** The words of a command as its program gets them, up to where its input or output goes. */
+/** The words of a command as its program gets them, without where its input and output go: that may stand between them. */
 function wordsOf(line: string): string[] {
-  const words = line.match(/(?:[^\s"']|"[^"]*"|'[^']*')+/g) ?? [];
-  const until = words.findIndex((word) => /^\d?&?[<>]/.test(word));
-  return words.slice(0, until < 0 ? undefined : until).map((word) => /^(["'])([^"']*)\1$/.exec(word)?.[2] ?? word);
+  const words: string[] = [];
+  let goes = false;
+  for (const [word] of line.matchAll(/(?:[^\s"']|"[^"]*"|'[^']*')+/g)) {
+    const to = /^\d*(?:<<-?|<>|>>|>\||[<>]&?)(.*)$/s.exec(word);
+    if (to) goes = !to[1]; // `> out.txt` is two words.
+    else if (goes) goes = false;
+    else words.push(/^(["'])([^"']*)\1$/.exec(word)?.[2] ?? word);
+  }
+  return words;
 }
 /** Whether a command is a run of all the tests it names, and not of what an option may leave of them. */
 function runsTests(line: string): boolean {
@@ -179,17 +185,10 @@ export const asCommand = (code: string): string => `run_code <<'END_OF_CODE'\n${
 /**
  * What a command that went well as a whole says for certain to have run and gone well
  * (shell-evidence.ts), each as a command of its own, with the folder and the names it goes by.
- * Where it changed files (`changed`) of the work itself: only what it ran after the last part that
- * wrote one of them, and nothing where no part can be made out that did.
  */
-export function evidenceOf(command: string, changed?: readonly string[]): string[] {
+export function evidenceOf(command: string): string[] {
   const read = readCommand(command);
-  if (!read) return [];
-  const names = changed?.map((f) => f.split('/').at(-1)!);
-  const wrote = names ? read.all.map((p) => (p.given || mayWrite(startOf(p.run))) && names.some((name) => p.run.includes(name) || p.given.includes(name))).lastIndexOf(true) : -1;
-  // One in the background may still have been at it.
-  if (names && (wrote < 0 || read.behind)) return [];
-  return read.all.slice(wrote + 1).filter((p) => read.sure.has(p)).map((p) => `${[...p.around, p.run].join(' && ')}${p.tag ? `\n${p.given}\n${p.tag}` : ''}`);
+  return (read?.all ?? []).filter((p) => read!.sure.has(p)).map((p) => `${[...p.around, p.run].join(' && ')}${p.tag ? `\n${p.given}\n${p.tag}` : ''}`);
 }
 
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
@@ -372,7 +371,15 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
   const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map(nameOf);
   const named = (text: string) => data.some((name) => text.includes(name));
   if (!data.length) return 'the work';
-  const by = (readCommand(command)?.all ?? []).map((p) => {
+  const read = readCommand(command);
+  if (!read) return 'something else';
+  const by = new Map(read.all.map((p) => [p, hand(p)] as const));
+  const hands = [...by.values()];
+  // Of what runs side by side, the check may have been over before the other wrote.
+  if (!hands.length || hands.includes('something else') || read.together.some((parts) => parts.some((p) => by.get(p) === 'a check') && parts.filter((p) => by.get(p) !== 'nothing').length > 1)) return 'something else';
+  return hands.includes('a check') ? 'a check' : 'the work';
+
+  function hand(p: Simple): 'the work' | 'a check' | 'something else' | 'nothing' {
     const run = startOf(p.run);
     if (named(p.given) || (named(p.run) && mayWrite(run))) return 'something else';
     const runs = whatRuns(p.around, p, work.from);
@@ -382,9 +389,8 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
     if (runs?.tests) return 'the work';
     if (runs?.files?.some((at) => isOurs(at, work))) return 'a check';
     const itself = runs?.files?.some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
-    return itself || LEAVES_DATA.test(run) ? 'the work' : 'something else';
-  });
-  return !by.length || by.includes('something else') ? 'something else' : by.includes('a check') ? 'a check' : 'the work';
+    return itself ? 'the work' : LEAVES_DATA.test(run) ? 'nothing' : 'something else';
+  }
 }
 
 /** Files that are only there for a moment, by where they are: beside the work, or in a folder for that. */

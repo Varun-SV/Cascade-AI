@@ -62,10 +62,12 @@ describe('concernsTheWork', () => {
   it.each([
     "go test -run='^$' ./...", 'go test -run=Nope ./...', 'go test -run TestNope ./...', 'go test -skip=. ./...', 'go test -count=0 ./...', 'go test -exec=true ./...', 'cargo test nope', 'cargo test -- --skip a', 'cargo test --lib', 'npx jest -t nope', 'npx jest --testNamePattern=nope', 'npx vitest run -t nope', 'npx mocha -g nope', 'npx mocha --grep=nope', 'npm test -- -t nope', 'npm test --if-present', 'npm test --ignore-scripts',
     'node --test --test-name-pattern=nope', 'node --test --test-only', 'npx playwright install', 'npx playwright --version', 'npx playwright test --pass-with-no-tests', 'python3 -m unittest -k nope', "python3 -m unittest discover -p 'nope*.py'", 'pytest --collect-only=1', 'pytest --deselect a.py', 'pytest --ignore=tests', 'pytest -p no:python', 'dotnet test --filter nope', 'dotnet test -t', 'rspec -e nope', 'phpunit --filter=nope', 'mvn test -Dtest=Nope -DfailIfNoTests=false', 'mvn -fae -Dmaven.test.failure.ignore test', 'make -i test', 'make test TESTS=', 'make -t check', 'make -q test', 'gradle test -x test', './gradlew -m test', 'gradle latest', 'npm run test-data', 'deno test --no-run', 'deno test --filter=nope',
+    // An option stands behind where its output goes, too.
+    'python3 -m pytest > /dev/null --collect-only', 'python3 -m pytest >/dev/null --collect-only', 'pytest 2>&1 --co', 'pytest > out.txt 2>&1 --co -q', 'go test ./... >> log.txt -run=Nope', 'npx jest 2> err.txt -t nope', 'make test > out.txt -i', 'python3 -m unittest < /dev/null -k nope', 'pytest > out.txt > more.txt --co',
   ])('a test run that may leave out every test: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     'go test ./...', 'go test -v -race -count=1 ./...', 'cargo test --release -q', 'npx jest --ci --runInBand', 'npx jest src/claims.test.js', 'npx vitest run src', 'npx mocha --bail', 'npm test -- --run', 'npm test --silent', 'pnpm test', 'yarn test --ci', 'npm run test:unit -- --verbose', 'node --test --test-reporter=spec test/', 'npx playwright test', 'npx playwright test e2e --workers=1',
-    "python3 -m unittest discover -s tests -p 'test_*.py' -v", 'python3 -m unittest tests.test_claims.Claims.test_own', 'pytest -vv --tb=short -x tests/test_a.py::test_b', 'pytest -k own -m "slow"', 'python3 -m pytest -q --maxfail=1 --cov=src', 'dotnet test --nologo -c Release', 'mvn -q -B test', 'mvn clean verify', 'make -C api -j4 check', 'make -s test', './gradlew test --no-daemon', 'deno test --allow-read', 'phpunit tests', 'rspec spec/a_spec.rb', 'python3 -m unittest > out.txt 2>&1',
+    "python3 -m unittest discover -s tests -p 'test_*.py' -v", 'python3 -m unittest tests.test_claims.Claims.test_own', 'pytest -vv --tb=short -x tests/test_a.py::test_b', 'pytest -k own -m "slow"', 'python3 -m pytest -q --maxfail=1 --cov=src', 'dotnet test --nologo -c Release', 'mvn -q -B test', 'mvn clean verify', 'make -C api -j4 check', 'make -s test', './gradlew test --no-daemon', 'deno test --allow-read', 'phpunit tests', 'rspec spec/a_spec.rb', 'python3 -m unittest > out.txt 2>&1', 'python3 -m pytest > out.txt -q', 'pytest 2>&1 tests', 'python3 > out.txt src/claims.py', 'python3 src/claims.py < in.txt list',
   ])('a whole test run: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
     `python3 ${dir}/check.py`, `PYTHONPATH=. timeout 60 python3 -B /work/${dir}/check.py --all`, `cd ${dir} && python3 check.py`, `bash ${dir}/run.sh`, `./${dir}/run.sh`,
@@ -143,23 +145,9 @@ describe('concernsTheWork', () => {
     'if test -f x; then echo x; fi; python3 -m unittest', 'test -f x || exit 1; python3 -m unittest', '{ echo a; python3 -m unittest; }', 'for t in a b; do echo $t; python3 -m unittest || exit 1; done; ls', 'set -e; if test -f x; then echo x; fi; python3 -m unittest; ls',
     'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
   ])('it surely went well: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
-  it('of a command that changed the work, only what it ran afterwards is left', () => {
-    const left = (command: string) => evidenceOf(command, ['src/claims.py']).join(' + ');
-    expect(left(heredoc('python3 -', "open('src/claims.py', 'w')", '\npython3 -m unittest'))).toBe('python3 -m unittest');
-    expect(left("sed -i 's/a/b/' src/claims.py\npython3 -m unittest || true")).toBe('');
-    expect(left(`D=${dir}; sed -i 's/a/b/' src/claims.py; python3 $D/check.py`)).toBe(`D=${dir} && python3 $D/check.py`);
+  it('goes by names that surely have the value they are given', () => {
     expect(evidenceOf(`D=a; if false; then D=${dir}; fi; python3 $D/check.py`).some((one) => concernsTheWork(one, work))).toBe(false);
-    expect(left("sed -i 's/a/b/' src/claims.py && python3 -m unittest")).toBe('python3 -m unittest');
-    expect(left(`python3 -c "open('claims.py','w').write('x')"; ${check}`)).toBe(check);
-    // What it looked at in the end does not take back what it tried before that.
-    expect(left(`sed -i 's/a/b/' src/claims.py && ${check} > out.txt && cat out.txt && ls -a`)).toBe(`${check} > out.txt + cat out.txt + ls -a`);
-    // Tried first, and changed then.
-    expect(left(`${check} && python3 -c "open('claims.py','w').write('broken')"`)).toBe('');
-    expect(left('python3 -m unittest && echo broken > claims.py')).toBe('');
-    expect(left(`python3 -m unittest && rm src/claims.py`)).toBe('');
-    expect(left(`sed -i 's/a/b/' src/claims.py && ${check} && python3 -c'open("src/claims.py", "w")'`)).toBe('');
-    // Which part changed it can't be told.
-    expect([left('python3 -m unittest && python3 edit.py claims.py'), left('python3 edit.py claims.py'), left(heredoc('python3 -', 'import claims'))]).toEqual(['', '', '']);
+    expect(evidenceOf(`D=${dir}; python3 $D/check.py && ls`)).toEqual([`D=${dir} && python3 $D/check.py`, `D=${dir} && ls`]);
   });
   it('is not slowed down by long and odd code', () => {
     for (const code of ['\n'.repeat(200_000), '; '.repeat(100_000), 'import '.repeat(50_000), 'assert run('.repeat(30_000), 'if exit('.repeat(30_000), 'exit() '.repeat(30_000), 'check = '.repeat(30_000), 'python3' + ' -u'.repeat(40_000), 'python3 <<A' + ' -h'.repeat(40_000), 'node' + ' -x'.repeat(40_000), "require('".repeat(50_000), '"'.repeat(200_001), 'ls; '.repeat(50_000), 'ls && '.repeat(50_000), '$('.repeat(50_000), 'bash -c '.repeat(5_000)]) {
@@ -210,12 +198,12 @@ describe('whoWroteData', () => {
     heredoc('python3 -', "open('rates.csv', 'w').write('x')"), `python3 -c "open('rates.csv', 'w')"`, `node -e "fs.writeFileSync('rates.csv', '')"`, asCommand('import clean\nclean.main()'),
     // It need not name what it writes.
     'python3 .cascade/tmp/rewrite.py', 'python3 rewrite.py', 'python3 rewrite.py clean.py', 'python3 .cascade/tmp/clean.py', 'python3 /tmp/clean.py', './rewrite.sh', 'make rates', 'npm run seed', 'cp -r backup/. data/', 'tar xf old.tar', 'python3 -m rewrite',
-    'python3 clean.py && python3 rewrite.py', 'python3 rewrite.py; python3 clean.py', 'bash -c "python3 rewrite.py"', 'x=$(python3 rewrite.py)', 'echo $(python3 rewrite.py)', 'export X=`python3 rewrite.py`', 'python3 clean.py "$(node rewrite.js)"', 'python3 rewrite.py & python3 clean.py', `python3 ${dir}/check.py && python3 rewrite.py`, 'eval "$x"',
+    'python3 clean.py && python3 rewrite.py', 'python3 rewrite.py; python3 clean.py', 'bash -c "python3 rewrite.py"', 'x=$(python3 rewrite.py)', 'echo $(python3 rewrite.py)', 'export X=`python3 rewrite.py`', 'python3 clean.py "$(node rewrite.js)"', 'python3 rewrite.py & python3 clean.py', `python3 clean.py | python3 ${dir}/check.py`, `python3 ${dir}/check.py | node src/claims.js`, `python3 clean.py & python3 ${dir}/check.py`, `(python3 clean.py; ls) | python3 ${dir}/check.py`, `python3 ${dir}/check.py && python3 rewrite.py`, 'eval "$x"',
   ])('has not been tried since: %s', (command) => { expect(who(command)).toBe('something else'); });
   it.each([
     'python3 clean.py', 'cd data && python3 ../clean.py', 'python3 clean.py rates.csv 2>&1', 'python3 -m clean', 'python3 -m unittest', 'mkdir -p /tmp/x; python3 clean.py && cat rates.csv', 'node src/claims.js add | tail -3', 'bash -c "python3 clean.py"', 'out=$(python3 clean.py); echo "$out"', 'for r in 1 2; do python3 clean.py $r; done', 'X=1 node src/claims.js & sleep 1; curl -s localhost:3000/rates; kill $!',
   ])('written by the work: %s', (command) => { expect(who(command)).toBe('the work'); });
-  it.each([`python3 ${dir}/check.py`, `python3 ${dir}/check.py && python3 clean.py`, `cd ${dir} && python3 check.py`, `D=${dir}; python3 $D/check.py`])('a check has seen it as it is: %s', (command) => { expect(who(command)).toBe('a check'); });
+  it.each([`python3 ${dir}/check.py`, `python3 ${dir}/check.py && python3 clean.py`, `cd ${dir} && python3 check.py`, `D=${dir}; python3 $D/check.py`, `python3 ${dir}/check.py 2>&1 | tail -20`, `python3 clean.py; python3 ${dir}/check.py | grep ok`])('a check has seen it as it is: %s', (command) => { expect(who(command)).toBe('a check'); });
   it('says nothing of a program or a text', () => { expect(who('echo bad > a.py', ['a.py', 'b.md'])).toBe('the work'); });
 });
 
@@ -675,6 +663,7 @@ describe('the second look', () => {
     ['changed the work by a script, and did not try it after that', steps(ranIt, { toolCalls: [{ id: 'by', name: 'shell', input: { command: `node -e "const f = require('fs'); f.writeFileSync('claims.py', f.readFileSync('claims.py', 'utf8') + 'x = 1')"` } }] }, REPORT)],
     ['ran something that has nothing to do with the work', steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranNothing, REPORT)],
     ['ran tests of which there were none', steps({ toolCalls: [{ id: 'none', name: 'shell', input: { command: 'node --test' } }] }, REPORT)],
+    ['changed the work while its check was running', steps(write('.cascade/acceptance/x/check.cjs', "if (require('fs').readFileSync('claims.py', 'utf8') === 'broken') process.exit(1);"), { toolCalls: [{ id: 'both', name: 'shell', input: { command: `node -e "setTimeout(() => require('fs').writeFileSync('claims.py', 'broken'), 700)" | node .cascade/acceptance/x/check.cjs claims.py` } }] }, REPORT)],
     ['only looked around', steps({ toolCalls: [{ id: 'ls', name: 'shell', input: { command: 'ls -la' } }] }, REPORT)],
     ['compared two files in the end, and they differed', steps(ranIt, { toolCalls: [{ id: 'cmp', name: 'shell', input: { command: 'cmp claims.py package.json' } }] }, REPORT)],
     ['ran something that failed', steps({ toolCalls: [{ id: 'bad', name: 'shell', input: { command: 'node -e "process.exit(1)"' } }] }, REPORT)],
