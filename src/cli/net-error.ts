@@ -62,7 +62,7 @@ export function cloudErrorText(err: unknown, serverUrl: string, env: NodeJS.Proc
 /** The settings section a key is entered in (the old name, "Settings > Providers", is gone). */
 export const KEYS_SECTION = '/settings → Models & keys';
 
-const KEY_ENV: Partial<Record<string, string>> = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GOOGLE_API_KEY' };
+const KEY_ENV: Partial<Record<string, string>> = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GOOGLE_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
 
 /** The request that lists a cloud provider's models: answered only with a working key. */
 export function modelsRequestFor(p: Pick<ProviderConfig, 'type' | 'apiKey' | 'authToken' | 'baseUrl'>): { url: string; headers: Record<string, string> } | null {
@@ -79,6 +79,9 @@ export function modelsRequestFor(p: Pick<ProviderConfig, 'type' | 'apiKey' | 'au
     }
     case 'gemini':
       return { url: 'https://generativelanguage.googleapis.com/v1beta/models', headers: { 'x-goog-api-key': p.apiKey ?? '' } };
+    // Its list of models is open to anybody; this is not.
+    case 'openrouter':
+      return { url: 'https://openrouter.ai/api/v1/key', headers: { authorization: `Bearer ${p.apiKey ?? ''}` } };
     default:
       return null;
   }

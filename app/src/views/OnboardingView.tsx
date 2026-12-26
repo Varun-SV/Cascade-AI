@@ -3,6 +3,7 @@ import { Check, Eye, EyeOff, ChevronRight, FolderOpen } from 'lucide-react';
 import { useAppDispatch, setOnboardingDone, setWorkspacePath } from '../store/index.js';
 import { ChatGptPrivacyNote } from '../components/ChatGptPlan.js';
 import { CopilotConnect, useCopilotPlan } from '../components/CopilotPlan.js';
+import { OpenRouterConnect, useOpenRouter } from '../components/OpenRouterAccount.js';
 import { KeyHelp } from '../components/KeyHelp.js';
 
 type Step = 'welcome' | 'provider' | 'apikey' | 'workspace' | 'done';
@@ -31,6 +32,13 @@ const PROVIDERS: Provider[] = [
     description: 'Cascade benchmarks your configured keys and auto-selects the best model per tier',
     keyPlaceholder: '',
     noKey: true,
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    description: 'Free models to start with, no card and no key: sign in with your browser',
+    keyPlaceholder: '',
+    viaSignIn: true,
   },
   {
     id: 'openai',
@@ -255,6 +263,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
   const canSaveKey = selectedProvider?.noKey || !!apiKey;
   const signedInWithChatGpt = !!chatgptDone;
   const copilot = useCopilotPlan();
+  const openrouter = useOpenRouter();
 
   return (
     <div style={{
@@ -355,7 +364,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
         {step === 'provider' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
-              {PROVIDERS.filter((p) => p.id !== 'copilot' || copilot?.offered).map((p) => (
+              {PROVIDERS.filter((p) => (p.id !== 'copilot' || copilot?.offered) && (p.id !== 'openrouter' || openrouter)).map((p) => (
                 <div
                   key={p.id}
                   onClick={() => chooseProvider(p)}
@@ -397,6 +406,9 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
         {/* Step: API key */}
         {step === 'apikey' && selectedProvider?.id === 'copilot' && copilot && (
           <CopilotConnect view={copilot} onBack={() => setStep('provider')} onDone={() => setStep('workspace')} />
+        )}
+        {step === 'apikey' && selectedProvider?.id === 'openrouter' && openrouter && (
+          <OpenRouterConnect view={openrouter} onBack={() => setStep('provider')} onDone={() => setStep('workspace')} />
         )}
         {step === 'apikey' && selectedProvider?.id === 'chatgpt' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

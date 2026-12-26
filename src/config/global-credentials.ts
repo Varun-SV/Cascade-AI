@@ -17,12 +17,17 @@
 //  keys moved here stay that project's own, under `projects[<project>]`: it
 //  goes on using them ahead of the machine-wide ones and of the environment,
 //  as it did when they were in its config.
+//
+//  One key has a second place, a file like this one beside it: OpenRouter's,
+//  where another compatible endpoint is set up too. Versions up to 1.4 keep
+//  one such endpoint, and would lose a key (see auth/openrouter/older.ts).
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { hasOtherEndpoint, openRouterRowsForOlder, openRouterRowsFromOlder } from '../auth/openrouter/older.js';
 import type { ProviderConfig } from '../types.js';
-import { GLOBAL_CREDENTIALS_FILE } from '../constants.js';
+import { GLOBAL_CREDENTIALS_FILE, OPENROUTER_CREDENTIALS_FILE } from '../constants.js';
 import { normalizeAzureEndpoint } from './azure-endpoint.js';
 import { credentialEndpointsConflict, dropEndpointClaims } from './endpoint-identity.js';
 import { withLock } from '../utils/file-lock.js';
@@ -123,12 +128,11 @@ const isProvider = (p: unknown): p is ProviderConfig =>
   Boolean(p) && typeof (p as { type?: unknown }).type === 'string';
 
 /**
- * The whole file. Missing → empty. One that is there but cannot be read —
+ * One file as it is. Missing → empty. One that is there but cannot be read —
  * cut short, edited by hand — reads as empty too, unless `strict`: a change
  * written over it would lose every key it holds, so a change throws instead.
  */
-function readCredentialsFile(globalDir: string, strict = false): CredentialsFile {
-  const file = credentialsPath(globalDir);
+function readRows(file: string, strict: boolean): Required<CredentialsFile> {
   let parsed: Partial<CredentialsFile>;
   try {
     parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<CredentialsFile>;
@@ -136,43 +140,97 @@ function readCredentialsFile(globalDir: string, strict = false): CredentialsFile
       throw new Error('it is not a list of providers');
     }
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || !strict) return { version: 1, providers: [] };
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || !strict) return { version: 1, providers: [], projects: {} };
     throw new Error(`The provider keys were not saved: ${file} cannot be read (${err instanceof Error ? err.message : String(err)}), and saving would replace every key in it. Fix the file, or move it aside to start afresh.`);
   }
   const projects: Record<string, ProviderConfig[]> = {};
   for (const [id, rows] of Object.entries(parsed.projects ?? {})) {
     if (Array.isArray(rows)) projects[id] = rows.filter(isProvider);
   }
-  return {
-    version: 1,
-    providers: Array.isArray(parsed.providers) ? parsed.providers.filter(isProvider) : [],
-    ...(Object.keys(projects).length ? { projects } : {}),
-  };
+  return { version: 1, providers: Array.isArray(parsed.providers) ? parsed.providers.filter(isProvider) : [], projects };
+}
+
+/** What a file says now; undefined where it can't be read. */
+function textOf(file: string): string | undefined {
+  try { return fs.readFileSync(file, 'utf-8'); } catch { return undefined; }
+}
+
+const openRouterPath = (globalDir: string): string => path.join(globalDir, OPENROUTER_CREDENTIALS_FILE);
+
+/** Every key there is. What is in the main file goes before the key kept apart: an older version may have put it there since. */
+function readCredentialsFile(globalDir: string, strict = false): CredentialsFile {
+  // Whoever loads doesn't take the lock. A key that is moved from one file to the other meanwhile would be
+  // missed in both, but then the main file is not what it was before the second look.
+  let main: Required<CredentialsFile>;
+  let apart: Required<CredentialsFile>;
+  let tries = 0;
+  let was: string | undefined;
+  do {
+    was = textOf(credentialsPath(globalDir));
+    main = readRows(credentialsPath(globalDir), strict);
+    apart = readRows(openRouterPath(globalDir), strict);
+  } while (textOf(credentialsPath(globalDir)) !== was && ++tries < 5);
+  const projects = Object.fromEntries([...new Set([...Object.keys(main.projects), ...Object.keys(apart.projects)])]
+    .map((id) => [id, openRouterRowsFromOlder(main.projects[id] ?? [], apart.projects[id])]));
+  return { version: 1, providers: openRouterRowsFromOlder(main.providers, apart.providers), ...(Object.keys(projects).length ? { projects } : {}) };
+}
+
+/** Puts `content` there, or removes the file. Written through a file of this writer's own and a rename, so a reader never sees half of it. */
+function put(filePath: string, content: string | Buffer | undefined): void {
+  if (content === undefined) { fs.rmSync(filePath, { force: true }); return; }
+  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, content, { mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+  // rename preserves the tmp file's 0600; chmod again defensively in case an
+  // older file existed with looser permissions.
+  try { fs.chmodSync(filePath, 0o600); } catch { /* best-effort */ }
+}
+
+/** All of these changes, in this order, or none: when one fails, those before it are taken back. */
+function putAll(changes: Array<{ file: string; body?: CredentialsFile }>): void {
+  const before = changes.map(({ file }) => (fs.existsSync(file) ? fs.readFileSync(file) : undefined));
+  changes.forEach(({ file, body }, i) => {
+    try {
+      put(file, body && JSON.stringify(body, null, 2));
+    } catch (err) {
+      for (let done = i - 1; done >= 0; done--) {
+        try { put(changes[done]!.file, before[done]); } catch { /* the failure that led here is the one to tell */ }
+      }
+      throw err;
+    }
+  });
 }
 
 /**
  * Change the file: read it and write it back holding its lock, so two
  * processes saving at once — two projects, or the desktop and the CLI — each
  * start from what the other wrote, rather than the last one dropping the
- * other's change. The write goes through a file of this writer's own and a
- * rename, so a reader never sees half of it.
+ * other's change.
  */
 function updateCredentialsFile(globalDir: string, change: (file: CredentialsFile) => CredentialsFile): void {
   fs.mkdirSync(globalDir, { recursive: true, mode: 0o700 });
   const filePath = credentialsPath(globalDir);
   withLock(`${filePath}.lock`, 'save the provider keys', () => {
-    const body = change(readCredentialsFile(globalDir, true));
-    const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { encoding: 'utf-8', mode: 0o600 });
-      fs.renameSync(tmp, filePath);
-    } catch (err) {
-      fs.rmSync(tmp, { force: true });
-      throw err;
-    }
-    // rename preserves the tmp file's 0600; chmod again defensively in case an
-    // older file existed with looser permissions.
-    try { fs.chmodSync(filePath, 0o600); } catch { /* best-effort */ }
+    const changed = change(readCredentialsFile(globalDir, true));
+    const own = Object.entries(changed.projects ?? {});
+    const other = [changed.providers, ...own.map(([, rows]) => rows)].some(hasOtherEndpoint);
+    const shared = openRouterRowsForOlder(changed.providers, other);
+    const projects = own.map(([id, rows]) => [id, openRouterRowsForOlder(rows, other)] as const);
+    const file = (rows: ProviderConfig[], of: Array<readonly [string, ProviderConfig[]]>): CredentialsFile => {
+      const filled = of.filter(([, some]) => some.length);
+      return { version: 1, providers: rows, ...(filled.length ? { projects: Object.fromEntries(filled) } : {}) };
+    };
+    const main = file(shared.rows, projects.map(([id, split]) => [id, split.rows]));
+    const apart = file(shared.apart, projects.map(([id, split]) => [id, split.apart]));
+    // Whichever of the two gets the key is written first, so that at no moment neither has it.
+    putAll(apart.providers.length || apart.projects
+      ? [{ file: openRouterPath(globalDir), body: apart }, { file: filePath, body: main }]
+      : [{ file: filePath, body: main }, { file: openRouterPath(globalDir) }]);
   });
 }
 

@@ -204,9 +204,9 @@ export async function setModelCommand(
 }
 
 /** The providers a tier can be pinned to: `models set` refuses any other. */
-export const SUPPORTED_PROVIDERS: readonly ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt', 'copilot'];
+export const SUPPORTED_PROVIDERS: readonly ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot'];
 /** Providers whose models are whatever the endpoint, or the person's plan, serves: there's no catalogue to check an id against. */
-const OPEN_ENDED: ReadonlySet<string> = new Set(['azure', 'openai-compatible', 'ollama', 'copilot']);
+const OPEN_ENDED: ReadonlySet<string> = new Set(['azure', 'openai-compatible', 'openrouter', 'ollama', 'copilot']);
 
 /**
  * Checks a `provider:model` (or bare model id) for `models set`. An unknown

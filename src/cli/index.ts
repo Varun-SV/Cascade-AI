@@ -37,6 +37,7 @@ import {
 } from './commands/chatgpt.js';
 import { copilotSigninCommand, copilotSignoutCommand, copilotStatusCommand } from './commands/copilot.js';
 import { copilotClientId } from '../auth/copilot/index.js';
+import { openRouterSigninCommand, openRouterSignoutCommand, openRouterStatusCommand } from './commands/openrouter.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { askAboutHeldProviders, providersCommand } from './commands/providers.js';
 import { statsCommand } from './commands/stats.js';
@@ -334,6 +335,16 @@ const copilot = program
 copilot.command('signin').description('Continue with GitHub Copilot: sign in with a code at github.com').action(copilotSigninCommand);
 copilot.command('signout').description('Disconnect GitHub Copilot on this computer').action(copilotSignoutCommand);
 copilot.command('status').description('Who is connected, and what is left of the plan').action(copilotStatusCommand);
+
+// ── Your OpenRouter account ──
+const openrouter = program
+  .command('openrouter')
+  .description('Sign in to OpenRouter: many makers\' models behind one account, some of them free');
+openrouter.command('signin').description('Sign in with your browser; no key to copy')
+  .option('--code', 'Show a code to copy instead, for a browser on another computer (the default over SSH)')
+  .action(openRouterSigninCommand);
+openrouter.command('signout').description('Remove the key from this computer').action(openRouterSignoutCommand);
+openrouter.command('status').description('Whether the account is free, and what is left for today').action(openRouterStatusCommand);
 
 // ── This machine's browser, for your cloud runs ──
 const relay = program

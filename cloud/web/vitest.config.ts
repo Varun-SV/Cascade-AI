@@ -21,6 +21,7 @@ const speech = path.resolve(
 );
 
 const keyPages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/providers/key-pages.ts');
+const openrouter = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/auth/openrouter/browser.ts');
 const steering = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/core/steering/standing.ts');
 
 // Staying at the end of an answer while it is written, shared with the desktop app.
@@ -29,7 +30,7 @@ const follow = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/follow': follow, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/steering': steering },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/follow': follow, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/openrouter': openrouter, '@cascade/steering': steering },
   },
   test: {
     globals: true,

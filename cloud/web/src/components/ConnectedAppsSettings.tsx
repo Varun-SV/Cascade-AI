@@ -18,7 +18,7 @@ function when(ts: number, now: number): string {
 }
 
 const PROVIDER_NAMES: Record<string, string> = {
-  anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', azure: 'Azure OpenAI', 'openai-compatible': 'OpenAI-compatible', ollama: 'Ollama',
+  anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', azure: 'Azure OpenAI', 'openai-compatible': 'OpenAI-compatible', openrouter: 'OpenRouter', ollama: 'Ollama',
 };
 
 function providerLine(p: SavedProviderSummary): string {

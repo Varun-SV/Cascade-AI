@@ -10,8 +10,10 @@ import {
   VISION_MODEL_PRIORITY,
   MODELS,
 } from '../../constants.js';
-import { isPlanBilled, withResolvedPricing } from './pricing.js';
+import { costsNothing, isPlanBilled, withResolvedPricing } from './pricing.js';
 import { excludedFromAuto } from './lifecycle.js';
+import { benchmarkScore01 } from './benchmarks.js';
+import { OPENROUTER_MODEL_PREFIX, openRouterChoices } from '../../providers/openrouter/catalog.js';
 
 /**
  * Models Cascade may choose on its own: the provider has not retired,
@@ -115,6 +117,15 @@ export class ModelSelector {
   }
 
   /**
+   * Whether a model somebody named may be asked. At OpenRouter only those on the account's own list: one
+   * pinned while there were credits costs money that is not there, and one its privacy settings rule out
+   * is not for Cascade to try.
+   */
+  private isOffered(model: ModelInfo): boolean {
+    return model.provider !== 'openrouter' || (this.validatedIds.get('openrouter')?.has(normalizeModelId(model.id)) ?? false);
+  }
+
+  /**
    * Permanently drop a model from the available set for this session. Used by
    * the router's 404 / "model not found" self-heal so a dead id is never
    * selected again after it fails once.
@@ -149,7 +160,7 @@ export class ModelSelector {
       if (!model) {
         model = this.resolveDynamicModel(overrideModelId);
       }
-      if (model && this.availableProviders.has(model.provider)) return model;
+      if (model && this.availableProviders.has(model.provider) && this.isOffered(model)) return model;
       return null;
     }
 
@@ -163,6 +174,9 @@ export class ModelSelector {
       .filter((m): m is ModelInfo => !!m && this.isUsable(m));
     const fromChain = inChain.find((m) => !excludedFromAuto(m));
     if (fromChain) return fromChain;
+
+    const [chosen] = this.openRouterFor(priority);
+    if (chosen) return chosen;
 
     // Fallback: any model from available providers, one still in service first.
     const usable = [...this.availableModels.values()].filter((m) => this.isUsable(m));
@@ -188,6 +202,7 @@ export class ModelSelector {
       const model = this.availableModels.get(key);
       if (model && this.isUsable(model) && model.isVisionCapable) out.set(model.id, model);
     }
+    for (const model of this.openRouterFor(VISION_MODEL_PRIORITY, (m) => m.isVisionCapable)) out.set(model.id, model);
     // VISION_MODEL_PRIORITY only covers the bundled static catalog — a
     // vision-capable model that's discovered live (GitHub Models has no
     // static catalog entries at all; a locally-discovered Ollama vision tag
@@ -223,7 +238,7 @@ export class ModelSelector {
         if (!excludedFromAuto(model)) return model;
         phasedOut ??= model;
       }
-      const widened = this.widenedFallback(currentModelId, true);
+      const widened = this.widenedFallback(currentModelId, true, priority);
       if (widened) return widened;
       if (phasedOut) return phasedOut;
     }
@@ -235,14 +250,16 @@ export class ModelSelector {
     // don't report "no fallback" while another configured provider could
     // still serve the tier — fall to any other usable model, the same
     // worst-case widening selectForTier() already uses.
-    return this.widenedFallback(currentModelId, true) ?? this.widenedFallback(currentModelId, false);
+    return this.widenedFallback(currentModelId, true, priority) ?? this.widenedFallback(currentModelId, false, priority);
   }
 
   /** Any other usable model; with `activeOnly`, only ones still in service. */
-  private widenedFallback(currentModelId: string, activeOnly: boolean): ModelInfo | null {
+  private widenedFallback(currentModelId: string, activeOnly: boolean, priority: readonly string[]): ModelInfo | null {
     for (const [id, model] of this.availableModels) {
       if (id === currentModelId || !this.isUsable(model)) continue;
       if (activeOnly && excludedFromAuto(model)) continue;
+      // Of the hundreds there, not whichever is listed first.
+      if (model.provider === 'openrouter') return this.openRouterFor(priority, (m) => m.id !== currentModelId)[0] ?? model;
       return model;
     }
     return null;
@@ -312,6 +329,11 @@ export class ModelSelector {
         candidates.push(model);
       }
     }
+    // OpenRouter lists hundreds, most of which no benchmark knows: those that suit the tier compete, not all.
+    // Free ones keep out of the way of what the person pays for by use: costing nothing, they would win work
+    // from better models, and who runs them may keep what is asked.
+    const paying = candidates.some((m) => !costsNothing(m));
+    candidates.push(...this.openRouterFor(priority).filter((m) => !paying || !costsNothing(m)));
     // Local-only tier: when the only available provider is Ollama, widen the
     // candidate set to EVERY available local model — including ones discovered
     // from Ollama that aren't in the static priority chain — so "best available
@@ -327,6 +349,12 @@ export class ModelSelector {
       }
     }
     return preferActive(candidates);
+  }
+
+  private openRouterFor(chain: readonly string[], fits: (model: ModelInfo) => boolean = () => true): ModelInfo[] {
+    if (!this.availableProviders.has('openrouter')) return [];
+    const usable = [...this.availableModels.values()].filter((m) => m.provider === 'openrouter' && this.isUsable(m) && fits(m));
+    return openRouterChoices(usable, chain, (m) => benchmarkScore01(m, 'mixed'));
   }
 
   isProviderAvailable(provider: ProviderType): boolean {
@@ -354,7 +382,7 @@ export class ModelSelector {
     if (overrideModelId.includes(':')) {
       const parts = overrideModelId.split(':');
       const prefix = parts[0]!.toLowerCase();
-      const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt', 'copilot'];
+      const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot'];
       if (validProviders.includes(prefix)) {
         providerStr = prefix as ProviderType;
         actualId = parts.slice(1).join(':');
@@ -380,7 +408,9 @@ export class ModelSelector {
 
     if (!providerStr) {
       const lower = actualId.toLowerCase();
-      if (lower.includes('claude')) providerStr = 'anthropic';
+      // `vendor/model` is how OpenRouter names one; other gateways do too, and the first of them set up is asked as before.
+      if (/^[\w.-]+\/[\w.:-]+$/.test(actualId) && !lower.endsWith('.gguf') && this.availableProviders.has('openrouter') && !this.availableProviders.has('openai-compatible')) providerStr = 'openrouter';
+      else if (lower.includes('claude')) providerStr = 'anthropic';
       else if (lower.startsWith('gpt') || lower.startsWith('o1') || lower.startsWith('o3')) providerStr = 'openai';
       else if (lower.includes('gemini')) providerStr = 'gemini';
       // A `.gguf` filename or a filesystem path (POSIX `/` or Windows `\`, incl.
@@ -394,6 +424,8 @@ export class ModelSelector {
       else if (this.availableProviders.size === 1) providerStr = Array.from(this.availableProviders)[0]!;
     }
 
+    // OpenRouter's have a prefix too. Its list is complete: what is not on it is not made up here.
+    if (providerStr === 'openrouter') return this.availableModels.get(`${OPENROUTER_MODEL_PREFIX}${actualId}`);
     if (providerStr && this.availableProviders.has(providerStr)) {
       // Resolve pricing for the synthesised entry: a `provider:model` override
       // the catalogue has never heard of used to be born at $0/$0, which read

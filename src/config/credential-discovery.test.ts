@@ -132,21 +132,27 @@ describe('discoverCredentials', () => {
   it('discovers OpenAI-compatible keys WITH the endpoint they belong to', async () => {
     // A key with no baseUrl would configure a provider with nowhere to send a
     // request — the same non-working provider the OAuth paths are refused for.
-    const found = await discoverCredentials({ homeDir: home, env: { OPENROUTER_API_KEY: 'or-1' } });
+    const found = await discoverCredentials({ homeDir: home, env: { MISTRAL_API_KEY: 'mi-1' } });
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({
       provider: 'openai-compatible',
       kind: 'api-key',
       directlyUsable: true,
-      baseUrl: 'https://openrouter.ai/api/v1',
+      baseUrl: 'https://api.mistral.ai/v1',
     });
-    expect(found[0]!.sourceTool).toContain('OpenRouter');
+    expect(found[0]!.sourceTool).toContain('Mistral');
+  });
+
+  it('knows an OpenRouter key as a provider of its own, beside a compatible endpoint', async () => {
+    const found = await discoverCredentials({ homeDir: home, env: { OPENROUTER_API_KEY: 'or-1', GROQ_API_KEY: 'g-1' } });
+    expect(found.map((c) => [c.provider, c.secret]).sort()).toEqual([['openai-compatible', 'g-1'], ['openrouter', 'or-1']]);
+    expect(found.find((c) => c.provider === 'openrouter')).toMatchObject({ kind: 'api-key', directlyUsable: true });
   });
 
   it('reports EVERY OpenAI-compatible key, tagged by service', async () => {
     // Only one can be configured at a time, but that is a choice to make at
     // adoption. Reporting one and hiding the rest meant `cascade link groq`
-    // silently configured OpenRouter because its variable sorted earlier.
+    // silently configured another because its variable sorted earlier.
     const found = await discoverCredentials({
       homeDir: home,
       env: { GROQ_API_KEY: 'g-1', DEEPSEEK_API_KEY: 'd-1' },

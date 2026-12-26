@@ -64,7 +64,7 @@ test('dev login -> add a key -> pick a skill -> attach an image -> send -> reply
     // Add a provider key, from the account menu.
     await page.getByRole('button', { name: 'Account' }).click();
     await page.getByRole('menuitem', { name: 'API keys' }).click();
-    await page.getByRole('radio', { name: /OpenAI-compatible endpoint/ }).check();
+    await page.getByRole('radio', { name: /OpenAI-compatible/ }).check();
     await page.getByLabel('Address (base URL)').fill(stub.url);
     // The first key closes the window: there is nothing left to do in it.
     await page.getByRole('button', { name: 'Save and start' }).click();

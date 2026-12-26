@@ -215,7 +215,8 @@ build/
         ['`OPENAI_API_KEY`', 'OpenAI.'],
         ['`GOOGLE_API_KEY`', 'Google Gemini. (`GEMINI_API_KEY` is picked up by `cascade link`.)'],
         ['`AZURE_OPENAI_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`', 'Azure OpenAI. `AZURE_OPENAI_API_VERSION` sets the API version.'],
-        ['`OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`', 'OpenAI-compatible services, found by `cascade link` and adopted with their endpoints.'],
+        ['`OPENROUTER_API_KEY`', 'OpenRouter.'],
+        ['`GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`', 'OpenAI-compatible services, found by `cascade link` and adopted with their endpoints.'],
       ),
       h2('Web search'),
       table(

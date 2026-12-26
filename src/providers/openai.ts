@@ -262,6 +262,7 @@ export class OpenAIProvider extends BaseProvider {
     let outputTokens = 0;
     let cachedInputTokens = 0;
     let finishReason: GenerateResult['finishReason'] = 'stop';
+    let answeredBy: string | undefined;
 
     const budget = options.maxTokens ?? this.model.maxOutputTokens;
     const effort = this.reasoningEffort(modelId, options, !!tools?.length);
@@ -276,6 +277,7 @@ export class OpenAIProvider extends BaseProvider {
       tools: tools?.length ? tools : undefined,
       ...(effort ? { reasoning_effort: effort } : {}),
       ...this.cacheKeyParam(options),
+      ...this.extraParams({ messages, tools }, budget),
       stream: true,
       stream_options: { include_usage: true },
     });
@@ -306,6 +308,7 @@ export class OpenAIProvider extends BaseProvider {
 
     for await (const chunk of stream) {
       onChunk({ text: '', finishReason: null }); // life, for the router's idle clock
+      if (typeof chunk.model === 'string' && chunk.model) answeredBy = chunk.model;
       const delta = chunk.choices[0]?.delta;
 
       const reasoningContent = (delta as any)?.reasoning_content;
@@ -374,13 +377,21 @@ export class OpenAIProvider extends BaseProvider {
 
     onChunk({ text: '', finishReason });
 
+    const chosen = this.answeredInstead(answeredBy);
     return {
       content: fullContent,
       usage: this.makeUsage(inputTokens, outputTokens, cachedInputTokens),
       toolCalls: toolCalls.length ? toolCalls : undefined,
       finishReason,
+      ...(chosen ? { chosen } : {}),
     };
   }
+
+  /** What a gateway takes beyond OpenAI's own parameters. `budget`: the most tokens the answer may have. */
+  protected extraParams(_asked: { messages: unknown; tools: unknown }, _budget: number): Record<string, unknown> { return {}; }
+
+  /** The model that answered, where a gateway may take another than the one asked. */
+  protected answeredInstead(_by: string | undefined): string | undefined { return undefined; }
 
   /**
    * The reasoning effort to send, or undefined for none: the run's thinking

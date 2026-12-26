@@ -20,6 +20,7 @@
       "@cascade/follow": ["../../src/core/markdown/browser/follow.ts"],
       "@cascade/speech": ["../../src/core/speech/browser/index.ts"],
       "@cascade/key-pages": ["../../src/providers/key-pages.ts"],
+      "@cascade/openrouter": ["../../src/auth/openrouter/browser.ts"],
       "@cascade/steering": ["../../src/core/steering/standing.ts"]
     }
   },

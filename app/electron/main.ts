@@ -21,6 +21,8 @@ import { applyChromiumProxy, proxyLoginAnswer, type ChromiumProxy } from './prox
 import { registerWorkspaceIpc } from './workspace-ipc';
 import { registerChatGptIpc } from './chatgpt-ipc';
 import { registerCopilotIpc } from './copilot-ipc';
+import { registerOpenRouterIpc } from './openrouter-ipc';
+import { keepOpenRouterKey } from './openrouter-account';
 import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { folderProblem, startingFolder } from './workspace-folder';
@@ -80,6 +82,7 @@ function mapProvider(id: string): { type: string | null; baseUrl?: string } {
     case 'groq': return { type: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1' };
     case 'openai-compatible': return { type: 'openai-compatible' };
     case 'ollama': return { type: 'ollama' };
+    case 'openrouter': return { type: 'openrouter' };
     // No key to store: its row follows the sign-in (see syncPlanRow).
     case 'chatgpt': return { type: 'chatgpt' };
     case 'copilot': return { type: 'copilot' };
@@ -981,6 +984,18 @@ function registerIPC(): void {
   };
   registerChatGptIpc(plans);
   registerCopilotIpc(plans);
+  registerOpenRouterIpc({
+    loadCore,
+    mainWindow: () => mainWindow,
+    key: () => cascadeConfig?.providers?.find((p: { type: string; apiKey?: string }) => p.type === 'openrouter')?.apiKey,
+    keep: async (key) => {
+      if (!cascadeConfig || !configManager) throw new Error("Cascade's settings could not be loaded, so nothing was saved. Restart the app and try again.");
+      await keepOpenRouterKey(cascadeConfig, key, {
+        apply: (rows, value) => loadCore().applyProviderCredential(rows, 'openrouter', value, { kind: 'cleared' }),
+        save: (next) => configManager!.save(next),
+      });
+    },
+  });
   // A folder on this computer as a cloud run's workspace: serves with the same pairing; off until turned on.
   workspace = registerWorkspaceIpc({ loadCore, cloudAuth: () => cloudAuth, mainWindow: () => mainWindow, ensureWindow: () => { if (!mainWindow && app.isReady()) createWindow(); } });
 }

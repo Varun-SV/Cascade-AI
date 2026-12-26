@@ -1,3 +1,4 @@
+import { openRouterRowsFromOlder } from '@cascade/openrouter';
 import type { ProviderConfig } from '../lib/types.js';
 import { describeRetiredRemoval, stripRetiredProviders } from '../lib/retired-providers.js';
 import { describeRevokedRemoval, stripRevokedCredentials, webUnusableReason, withoutBearer } from '../lib/revoked-credentials.js';
@@ -46,7 +47,8 @@ export function loadKeys(): ProviderConfig[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    const { kept: live, removed } = stripRetiredProviders(parsed);
+    // OpenRouter entered as an OpenAI-compatible endpoint, as it was before it had an entry of its own.
+    const { kept: live, removed } = stripRetiredProviders(openRouterRowsFromOlder(parsed as object[]));
 
     // The same migration the account pull applies, run over what is ALREADY in
     // the vault. Before 0.75 the browser merge stored incoming rows verbatim,

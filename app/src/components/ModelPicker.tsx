@@ -40,6 +40,7 @@ const PROVIDER_COLORS: Record<string, string> = {
   azure:               '#0078d4',
   chatgpt:             '#10a37f',
   copilot:             '#8957e5',
+  openrouter:          '#6467f2',
 };
 
 interface Props {
@@ -83,6 +84,7 @@ export function ModelPicker({ value, onChange }: Props) {
   useEffect(() => refreshOnPlanChange(window.cascade?.chatgpt, () => setDynamic(null)), []);
   // While Copilot is being connected, word comes of every step: only the end changes the models.
   useEffect(() => window.cascade?.copilot?.onChanged((v) => { if (!v.connecting) setDynamic(null); }), []);
+  useEffect(() => window.cascade?.openrouter?.onChanged((v) => { if (!v.connecting) setDynamic(null); }), []);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {

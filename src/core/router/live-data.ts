@@ -313,6 +313,7 @@ export class LiveDataProvider {
    */
   applyLivePricing(models: ModelInfo[]): ModelInfo[] {
     return models.map((m) => {
+      if (m.provider === 'openrouter') return m; // its own list has what it costs there, a free copy's nothing included
       // Prefer the canonical base-model id so an Azure deployment (whose id is an
       // arbitrary deployment name) still resolves to the real model's live price.
       // A dated snapshot with no price of its own costs what the model it is one of does.
@@ -367,7 +368,7 @@ export class LiveDataProvider {
    */
   applyLiveCapabilities(models: ModelInfo[]): ModelInfo[] {
     return models.map((m) => {
-      const c = this.getCapability(m.baseModelId ?? m.id);
+      const c = m.provider === 'openrouter' ? null : this.getCapability(m.baseModelId ?? m.id);
       if (!c) return m;
       const next = { ...m };
       if (c.contextWindow) next.contextWindow = c.contextWindow;

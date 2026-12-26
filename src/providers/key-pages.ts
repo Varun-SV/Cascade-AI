@@ -14,6 +14,7 @@ export const KEY_PAGES: Readonly<Partial<Record<string, KeyPage>>> = {
   anthropic: { url: 'https://platform.claude.com/settings/keys', how: 'Sign in, create a key and copy it.' },
   gemini: { url: 'https://aistudio.google.com/apikey', how: 'Sign in with Google, create an API key and copy it.' },
   azure: { url: 'https://portal.azure.com/', how: 'Open your Azure OpenAI resource. The key and the endpoint are under Keys and Endpoint.' },
+  openrouter: { url: 'https://openrouter.ai/settings/keys', how: 'Sign in, create an API key and copy it.' },
   groq: { url: 'https://console.groq.com/keys', how: 'Sign in, create an API key and copy it.' },
 };
 

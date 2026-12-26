@@ -208,6 +208,21 @@ contextBridge.exposeInMainWorld('cascade', {
     },
   },
 
+  // The person's OpenRouter account (openrouter-ipc.ts). Whether there is a key, never the key.
+  openrouter: {
+    status: () => ipcRenderer.invoke('openrouter:status'),
+    connect: () => ipcRenderer.invoke('openrouter:connect'),
+    cancel: () => ipcRenderer.invoke('openrouter:cancel'),
+    disconnect: () => ipcRenderer.invoke('openrouter:disconnect'),
+    left: () => ipcRenderer.invoke('openrouter:left'),
+    open: (page: 'keys' | 'privacy' | 'credits') => ipcRenderer.invoke('openrouter:open', page),
+    onChanged: (cb: (v: unknown) => void) => {
+      const h = (_e: unknown, v: unknown): void => cb(v);
+      ipcRenderer.on('openrouter:changed', h);
+      return () => { ipcRenderer.removeListener('openrouter:changed', h); };
+    },
+  },
+
   // ChatGPT plan usage (chatgpt-ipc.ts). Accounts as emails and states only: the
   // tokens stay in the main process.
   chatgpt: {

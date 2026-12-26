@@ -24,11 +24,12 @@ import { getTheme } from '../themes/index.js';
 import { Frame, FieldBox, TierCard } from './components.js';
 import { chatGptPlanReady } from '../../auth/chatgpt/store.js';
 import { signInChatGpt } from '../commands/chatgpt.js';
+import { browserIsHere, openRouterKey } from '../commands/openrouter.js';
 import { KEY_PAGES } from '../../providers/key-pages.js';
 
 // ── Types ─────────────────────────────────────
 
-type ProviderType = 'anthropic' | 'openai' | 'gemini' | 'azure' | 'ollama' | 'openai-compatible' | 'chatgpt';
+type ProviderType = 'anthropic' | 'openai' | 'gemini' | 'azure' | 'ollama' | 'openai-compatible' | 'openrouter' | 'chatgpt';
 
 interface ProviderEntry {
   id: string;
@@ -98,10 +99,14 @@ const PROVIDER_LABELS: Record<ProviderType, string> = {
   azure: 'Azure OpenAI',
   ollama: 'Ollama (local)',
   'openai-compatible': 'OpenAI-Compatible',
+  openrouter: 'OpenRouter',
   chatgpt: 'ChatGPT plan',
 };
 
-const providerOrder: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'ollama', 'openai-compatible', 'chatgpt'];
+const providerOrder: ProviderType[] = ['openrouter', 'anthropic', 'openai', 'gemini', 'azure', 'ollama', 'openai-compatible', 'chatgpt'];
+
+/** Signed in to with a browser. OpenRouter's key is asked for where the browser is on another computer. */
+const signsIn = (type: ProviderType | undefined): boolean => type === 'chatgpt' || (type === 'openrouter' && browserIsHere());
 
 function buildInitialEntries(types: Set<ProviderType>): ProviderEntry[] {
   return [...types].map(type => ({
@@ -222,10 +227,32 @@ function wizardReducer(state: WizardState, action: WizardAction): WizardState {
   }
 }
 
-// ── ChatGPT plan: Continue with ChatGPT ───────
+// ── Signing in with the browser ───────────────
 
-/** Signs in in the browser, and moves on when it worked or the person chooses to skip. */
-function ChatGptStep({ theme, onDone }: { theme: ReturnType<typeof getTheme>; onDone: () => void }): React.ReactElement {
+interface SignIn {
+  title: string;
+  about: string;
+  /** Signs in, telling each step. Throws when it didn't work, in words for the person. */
+  run: (show: (text: string) => void, signal: AbortSignal) => Promise<string | undefined>;
+  /** Other ways on, beside trying again. */
+  ways: Array<{ label: string; value: string }>;
+}
+
+const CHATGPT: SignIn = {
+  title: 'Continue with ChatGPT',
+  about: 'Use eligible requests on your ChatGPT plan. Your browser opens; approve it there.',
+  run: async (show) => { const text = await signInChatGpt(show); if (!text.startsWith('✓')) throw new Error(text); show(text); return undefined; },
+  ways: [{ label: 'Skip ChatGPT plan', value: 'skip' }],
+};
+const OPENROUTER: SignIn = {
+  title: 'Sign in with OpenRouter',
+  about: "Many makers' models behind one account, some of them free. Your browser opens; approve it there.",
+  run: async (show, signal) => { const key = await openRouterKey(show, { signal }); show('✓ OpenRouter is connected.'); return key; },
+  ways: [{ label: 'Paste a key instead', value: 'key' }, { label: 'Skip OpenRouter', value: 'skip' }],
+};
+
+/** Signs in in the browser, and moves on when it worked or the person chooses another way. */
+function SignInStep({ theme, how, onDone }: { theme: ReturnType<typeof getTheme>; how: SignIn; onDone: (result: { key?: string; instead?: string }) => void }): React.ReactElement {
   const [attempt, setAttempt] = useState(0);
   const [lines, setLines] = useState<string[]>([]);
   const [outcome, setOutcome] = useState<string | null>(null);
@@ -233,23 +260,24 @@ function ChatGptStep({ theme, onDone }: { theme: ReturnType<typeof getTheme>; on
   doneRef.current = onDone;
 
   useEffect(() => {
-    let live = true;
+    const stop = new AbortController();
+    const live = (): boolean => !stop.signal.aborted;
     setLines([]);
     setOutcome(null);
-    void signInChatGpt((t) => { if (live) setLines((l) => [...l, t]); }).then((text) => {
-      if (!live) return;
-      if (text.startsWith('✓')) { setLines((l) => [...l, text]); setTimeout(() => doneRef.current(), 600); } else setOutcome(text);
-    });
-    return () => { live = false; };
-  }, [attempt]);
+    how.run((t) => { if (live()) setLines((l) => [...l, t]); }, stop.signal).then(
+      (key) => { if (live()) setTimeout(() => doneRef.current(key ? { key } : {}), 600); },
+      (e: unknown) => { if (live()) setOutcome(e instanceof Error ? e.message : String(e)); },
+    );
+    return () => stop.abort();
+  }, [attempt, how]);
 
   return (
     <Box flexDirection="column">
       <Box marginBottom={1}>
         <Text color={theme.colors.primary} bold>? </Text>
-        <Text color={theme.colors.foreground} bold>Continue with ChatGPT</Text>
+        <Text color={theme.colors.foreground} bold>{how.title}</Text>
       </Box>
-      <Text color={theme.colors.muted}>Use eligible requests on your ChatGPT plan. Your browser opens; approve it there.</Text>
+      <Text color={theme.colors.muted}>{how.about}</Text>
       {lines.map((l, i) => <Text key={i} color={theme.colors.muted}>{l}</Text>)}
       {outcome === null
         ? <Box><Text color={theme.colors.accent}><Spinner type="dots" /></Text><Text color={theme.colors.muted}> Waiting for the browser…</Text></Box>
@@ -257,10 +285,10 @@ function ChatGptStep({ theme, onDone }: { theme: ReturnType<typeof getTheme>; on
           <Box flexDirection="column" marginTop={1}>
             <Text color={theme.colors.error}>{outcome}</Text>
             <SelectInput
-              items={[{ label: 'Try again', value: 'retry' }, { label: 'Skip ChatGPT plan', value: 'skip' }]}
+              items={[{ label: 'Try again', value: 'retry' }, ...how.ways]}
               indicatorComponent={({ isSelected }) => <Text color={theme.colors.primary}>{isSelected ? '❯ ' : '  '}</Text>}
               itemComponent={({ isSelected, label }) => <Text color={isSelected ? theme.colors.primary : theme.colors.muted}>{label}</Text>}
-              onSelect={(item) => { if (item.value === 'retry') setAttempt((a) => a + 1); else doneRef.current(); }}
+              onSelect={(item) => { if (item.value === 'retry') setAttempt((a) => a + 1); else doneRef.current({ instead: item.value }); }}
             />
           </Box>
         )}
@@ -287,7 +315,8 @@ export function saveSetup(
   tiers: { t1: string; t2: string; t3: string },
 ): CascadeConfig {
   // The ChatGPT plan has no key: its row stands for a sign-in, kept only when one is usable.
-  const providers = entries.filter(e => e.type !== 'chatgpt' || chatGptPlanReady()).map(e => ({
+  // OpenRouter without a key is one whose sign-in was skipped.
+  const providers = entries.filter(e => (e.type !== 'chatgpt' || chatGptPlanReady()) && (e.type !== 'openrouter' || !!e.apiKey)).map(e => ({
     type: e.type,
     ...(e.apiKey ? { apiKey: e.apiKey } : {}),
     ...(e.baseUrl ? { baseUrl: e.baseUrl } : {}),
@@ -396,6 +425,12 @@ export function SetupWizard({ workspacePath, onComplete }: SetupWizardProps): Re
             const fetched = await p.listModels();
             fetched.forEach(m => models.push({ id: m.id, name: m.name, providerLabel: entry.label }));
             dispatchRef.current({ type: 'SET_FETCH_LOG', line: `  ✔ ${entry.label} — ${fetched.length} models` });
+          } else if (type === 'openrouter') {
+            const { OpenRouterProvider } = await import('../../providers/openrouter.js');
+            const dummyModel = { id: 'dummy', name: 'dummy', provider: type as never, contextWindow: 0, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 0, supportsStreaming: false, isLocal: false };
+            const fetched = await new OpenRouterProvider({ type, apiKey }, dummyModel).listModels();
+            fetched.forEach(m => models.push({ id: m.id, name: m.name, providerLabel: entry.label }));
+            dispatchRef.current({ type: 'SET_FETCH_LOG', line: `  ✔ ${entry.label} — ${fetched.length} models` });
           } else if (type === 'chatgpt') {
             const { ChatGptProvider } = await import('../../providers/chatgpt.js');
             const dummyModel = { id: 'dummy', name: 'dummy', provider: type as never, contextWindow: 0, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 0, supportsStreaming: false, isLocal: false };
@@ -461,7 +496,7 @@ export function SetupWizard({ workspacePath, onComplete }: SetupWizardProps): Re
         }
         dispatch({ type: 'CONFIRM_PROVIDERS' });
         const firstType = [...state.selectedTypes][0];
-        setFieldStage(firstType === 'azure' ? 'deploymentName' : firstType === 'openai-compatible' ? 'label' : firstType === 'ollama' ? 'baseUrl' : firstType === 'chatgpt' ? 'signin' : 'apiKey');
+        setFieldStage(firstType === 'azure' ? 'deploymentName' : firstType === 'openai-compatible' ? 'label' : firstType === 'ollama' ? 'baseUrl' : signsIn(firstType) ? 'signin' : 'apiKey');
         setFieldBuffer('');
       }
     }
@@ -554,7 +589,7 @@ export function SetupWizard({ workspacePath, onComplete }: SetupWizardProps): Re
       setFieldBuffer('');
       const nextEntry = state.entries[state.currentEntryIdx + 1];
       if (nextEntry) {
-        setFieldStage(nextEntry.type === 'azure' ? 'deploymentName' : nextEntry.type === 'openai-compatible' ? 'label' : nextEntry.type === 'ollama' ? 'baseUrl' : nextEntry.type === 'chatgpt' ? 'signin' : 'apiKey');
+        setFieldStage(nextEntry.type === 'azure' ? 'deploymentName' : nextEntry.type === 'openai-compatible' ? 'label' : nextEntry.type === 'ollama' ? 'baseUrl' : signsIn(nextEntry.type) ? 'signin' : 'apiKey');
       }
       dispatch({ type: 'NEXT_ENTRY' });
     }
@@ -581,6 +616,7 @@ export function SetupWizard({ workspacePath, onComplete }: SetupWizardProps): Re
                 {p === 'azure' && <Text color={theme.colors.muted} dimColor>  — multiple deployments supported</Text>}
                 {p === 'openai-compatible' && <Text color={theme.colors.muted} dimColor>  — Groq, Together, custom</Text>}
                 {p === 'ollama' && <Text color={theme.colors.muted} dimColor>  — no API key needed</Text>}
+                {p === 'openrouter' && <Text color={theme.colors.muted} dimColor>  — sign in with your browser; free models, no card needed</Text>}
                 {p === 'chatgpt' && <Text color={theme.colors.muted} dimColor>  — use your paid ChatGPT plan, no API key</Text>}
               </Box>
             );
@@ -595,15 +631,19 @@ export function SetupWizard({ workspacePath, onComplete }: SetupWizardProps): Re
   }
 
   if (state.step === 'API_KEYS' && currentEntry) {
-    if (currentEntry.type === 'chatgpt') {
+    if (currentEntry.type === 'chatgpt' || (currentEntry.type === 'openrouter' && fieldStage === 'signin')) {
       return (
         <Frame theme={theme} phase="keys">
-          <ChatGptStep
+          <SignInStep
+            key={currentEntry.id}
             theme={theme}
-            onDone={() => {
+            how={currentEntry.type === 'chatgpt' ? CHATGPT : OPENROUTER}
+            onDone={({ key, instead }) => {
+              if (instead === 'key') { setFieldStage('apiKey'); setFieldBuffer(''); return; }
+              if (key) dispatch({ type: 'SET_ENTRY_FIELD', field: 'apiKey', value: key });
               const nextEntry = state.entries[state.currentEntryIdx + 1];
               if (nextEntry) {
-                setFieldStage(nextEntry.type === 'azure' ? 'deploymentName' : nextEntry.type === 'openai-compatible' ? 'label' : nextEntry.type === 'ollama' ? 'baseUrl' : nextEntry.type === 'chatgpt' ? 'signin' : 'apiKey');
+                setFieldStage(nextEntry.type === 'azure' ? 'deploymentName' : nextEntry.type === 'openai-compatible' ? 'label' : nextEntry.type === 'ollama' ? 'baseUrl' : signsIn(nextEntry.type) ? 'signin' : 'apiKey');
               }
               dispatch({ type: 'NEXT_ENTRY' });
               setFieldBuffer('');
@@ -643,7 +683,7 @@ export function SetupWizard({ workspacePath, onComplete }: SetupWizardProps): Re
                 } else {
                   const nextEntry = state.entries[state.currentEntryIdx + 1];
                   if (nextEntry) {
-                    setFieldStage(nextEntry.type === 'azure' ? 'deploymentName' : nextEntry.type === 'openai-compatible' ? 'label' : nextEntry.type === 'ollama' ? 'baseUrl' : nextEntry.type === 'chatgpt' ? 'signin' : 'apiKey');
+                    setFieldStage(nextEntry.type === 'azure' ? 'deploymentName' : nextEntry.type === 'openai-compatible' ? 'label' : nextEntry.type === 'ollama' ? 'baseUrl' : signsIn(nextEntry.type) ? 'signin' : 'apiKey');
                   }
                   dispatch({ type: 'NEXT_ENTRY' });
                   setFieldBuffer('');

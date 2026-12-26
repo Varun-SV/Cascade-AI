@@ -434,7 +434,7 @@ export default function ChatPanel({
             {!hasProviders && (
               <div className={note}>
                 <KeyRound size={14} className="shrink-0 text-ink-500" />
-                <span className="flex-1">Add a key from OpenAI, Anthropic, Google or another AI provider{copilotOffered ? ', or use your GitHub Copilot plan,' : ''} to start.</span>
+                <span className="flex-1">To start, sign in with OpenRouter for free models, or add a key from OpenAI, Anthropic, Google or another AI provider{copilotOffered ? ', or use your GitHub Copilot plan' : ''}.</span>
                 {onAddKey && <button type="button" onClick={onAddKey} className="cz-btn cz-btn-ghost cz-btn-sm">Add a key</button>}
               </div>
             )}

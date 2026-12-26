@@ -13,7 +13,7 @@ import { statePath, STATE } from '../../config/project-state.js';
 const ENV_KEYS = [
   'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY',
   'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AZURE_OPENAI_KEY',
-  'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY',
+  'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY',
   'AZURE_OPENAI_ENDPOINT', 'AZURE_OPENAI_DEPLOYMENT', 'AZURE_OPENAI_API_VERSION',
   'ANTHROPIC_BASE_URL',
   // HOME is redirected per test. linkCommand constructs its own ConfigManager,
@@ -95,8 +95,8 @@ describe('cascade link — adoption', () => {
 
   it('picks the service that was NAMED, not whichever was found first', async () => {
     // They share one provider type, so matching on type alone configured
-    // OpenRouter for `cascade link deepseek`.
-    process.env['OPENROUTER_API_KEY'] = 'or-key';
+    // Mistral for `cascade link deepseek`.
+    process.env['MISTRAL_API_KEY'] = 'mi-key';
     process.env['DEEPSEEK_API_KEY'] = 'ds-key';
 
     const compatible = (await providersAfterLink('deepseek')).find((p) => p['type'] === 'openai-compatible');
@@ -503,9 +503,9 @@ describe('cascade link — adoption', () => {
   it('refuses to guess which compatible service a bare target meant', async () => {
     // They all share one provider type, so the first directly-usable candidate
     // won — leaving the choice to the order of a table in
-    // credential-discovery.ts and silently configuring OpenRouter for someone
+    // credential-discovery.ts and silently configuring Mistral for someone
     // who meant Groq.
-    process.env['OPENROUTER_API_KEY'] = 'or-key';
+    process.env['MISTRAL_API_KEY'] = 'mi-key';
     process.env['GROQ_API_KEY'] = 'groq-key';
 
     const providers = await providersAfterLink('openai-compatible');
@@ -513,7 +513,7 @@ describe('cascade link — adoption', () => {
   });
 
   it('adopts the service the target names, with both keys set', async () => {
-    process.env['OPENROUTER_API_KEY'] = 'or-key';
+    process.env['MISTRAL_API_KEY'] = 'mi-key';
     process.env['GROQ_API_KEY'] = 'groq-key';
 
     const providers = await providersAfterLink('groq');
@@ -524,12 +524,20 @@ describe('cascade link — adoption', () => {
   });
 
   it('still adopts a bare target when only one compatible key is set', async () => {
-    process.env['OPENROUTER_API_KEY'] = 'or-key';
+    process.env['MISTRAL_API_KEY'] = 'mi-key';
 
     const providers = await providersAfterLink('openai-compatible');
     expect(providers.find((p) => p['type'] === 'openai-compatible')).toMatchObject({
-      apiKey: 'or-key',
+      apiKey: 'mi-key',
     });
+  });
+
+  it('links OpenRouter without touching a compatible endpoint', async () => {
+    process.env['GROQ_API_KEY'] = 'groq-key';
+    await providersAfterLink('groq');
+    process.env['OPENROUTER_API_KEY'] = 'or-key';
+    const providers = await providersAfterLink('openrouter');
+    expect(providers.filter((p) => p['type'] !== 'ollama').map((p) => [p['type'], p['apiKey']]).sort()).toEqual([['openai-compatible', 'groq-key'], ['openrouter', 'or-key']]);
   });
 
   it('says --accept-risk no longer applies rather than ignoring it', async () => {

@@ -58,7 +58,7 @@ export interface DiscoveredCredential {
    */
   baseUrl?: string;
   /**
-   * Which OpenAI-compatible service this is ("openrouter", "groq", …). They
+   * Which OpenAI-compatible service this is ("groq", "deepseek", …). They
    * all map to the same provider type, so this is what lets `cascade link groq`
    * pick the Groq key rather than whichever one happened to be found first.
    */
@@ -114,12 +114,11 @@ const ANTHROPIC_OAUTH_WARNING =
  * ALL matches are reported, not just the first. Only one openai-compatible
  * provider can be configured at a time, but that is a choice to make at
  * adoption — reporting one key and hiding the others meant `cascade link groq`
- * would silently configure OpenRouter because its variable sorted earlier.
+ * would silently configure another service because its variable sorted earlier.
  */
 export const OPENAI_COMPATIBLE_ENV: Array<{
   id: string; env: string; label: string; baseUrl: string;
 }> = [
-  { id: 'openrouter', env: 'OPENROUTER_API_KEY', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
   { id: 'groq', env: 'GROQ_API_KEY', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1' },
   { id: 'deepseek', env: 'DEEPSEEK_API_KEY', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' },
   { id: 'xai', env: 'XAI_API_KEY', label: 'xAI', baseUrl: 'https://api.x.ai/v1' },
@@ -148,6 +147,7 @@ function fromEnv(env: NodeJS.ProcessEnv): DiscoveredCredential[] {
     { env: 'OPENAI_API_KEY', provider: 'openai' },
     { env: 'GEMINI_API_KEY', provider: 'gemini' },
     { env: 'GOOGLE_API_KEY', provider: 'gemini' },
+    { env: 'OPENROUTER_API_KEY', provider: 'openrouter' },
   ];
   const out: DiscoveredCredential[] = [];
   const seen = new Set<ProviderType>();

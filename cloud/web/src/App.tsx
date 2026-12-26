@@ -30,6 +30,8 @@ import EscalationModal from './chat/EscalationModal.js';
 import ContextApprovalDialog from './chat/ContextApprovalDialog.js';
 import KeyVault from './keys/KeyVault.js';
 import { takeCopilotReturn, useCopilot, withCopilot } from './lib/copilot.js';
+import { openRouterKeyFor } from '@cascade/openrouter';
+import { takeOpenRouterReturn, withOpenRouterKey } from './lib/openrouter.js';
 import Toaster from './components/Toaster.js';
 import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
@@ -288,6 +290,18 @@ export default function App({ user, config, onSignedOut }: Props) {
     const how = takeCopilotReturn();
     if (how === 'connected') toast('GitHub Copilot is connected. Ask Cascade anything.');
     else if (how) { toast(how === 'cancelled' ? 'GitHub Copilot was not connected.' : 'GitHub Copilot could not be connected. Try again.'); setShowVault(true); }
+  }, []);
+
+  // Back from OpenRouter, with a code this page exchanges for the key.
+  useEffect(() => {
+    const back = takeOpenRouterReturn();
+    if (!back) return;
+    const failed = (why: string): void => { toast(why); setShowVault(true); };
+    if (back === 'refused') { failed('OpenRouter was not connected.'); return; }
+    openRouterKeyFor(back.code, back.verifier).then(
+      (key) => { updateProviders(withOpenRouterKey(loadKeys(), key)); toast('OpenRouter is connected. Ask Cascade anything.'); },
+      (e: unknown) => failed(e instanceof Error ? e.message : 'OpenRouter could not be connected. Try again.'),
+    );
   }, []);
 
   function updateProviders(next: ProviderConfig[]) {
