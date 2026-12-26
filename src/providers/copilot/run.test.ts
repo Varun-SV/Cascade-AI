@@ -32,6 +32,7 @@ export class CopilotClient {
       send: async ({ prompt }) => {
         note({ model: options.model, prompt, effort: options.inference?.reasoningEffort ?? null });
         queueMicrotask(() => {
+          if (script().refusesTurn) return emit('session.error', { errorType: 'query', message: script().refusesTurn });
           emit('assistant.turn_start'); emit('assistant.message_delta', { deltaContent: 'Hello ' }); emit('assistant.message_delta', { deltaContent: 'there.' });
           emit('assistant.usage', { model: script().answers ?? options.model, inputTokens: 10, outputTokens: 3, finishReason: 'stop' });
           emit('assistant.message', { messageId: 'm', content: 'Hello there.', toolRequests: [] }); emit('assistant.turn_end'); emit('session.idle');
@@ -97,7 +98,8 @@ describe('a run on nothing but a Copilot plan', () => {
 
   it.each([
     [{ listFails: 'HTTP 503 from api.githubcopilot.com' }, /HTTP 503 from api\.githubcopilot\.com/],
-    [{ models: [], refuses: 'No models are available, please check your Copilot policies and subscription.' }, /No models are available, please check your Copilot policies/],
+    [{ models: [], refuses: 'No models are available, please check your Copilot policies and subscription.' }, /gives this account no model to use in other apps.*No models are available, please check your Copilot policies/],
+    [{ models: [], refusesTurn: 'Execution failed: model resolution leaf failed: Auto is unavailable for this account; choose a concrete model' }, /gives this account no model to use in other apps.*Auto is unavailable for this account/],
     [{ models: [{ id: 'claude-x', policy: { state: 'disabled' } }] }, /None of the models that GitHub offers .*\(claude-x\)/],
     [{ models: [{ id: 'fusion' }, { id: 'auto', policy: { state: 'disabled' } }] }, /None of the models that GitHub offers .*\(fusion, auto\)/],
   ])('says why there is no model, and asks for no API key (%j)', async (what, words) => {

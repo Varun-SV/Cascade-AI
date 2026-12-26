@@ -13,7 +13,7 @@
 
 import type { GenerateOptions, GenerateResult, ModelInfo, ProviderConfig, StreamChunk } from '../types.js';
 import { BaseProvider } from './base.js';
-import { CopilotError } from './copilot/errors.js';
+import { CopilotError, noModelFor } from './copilot/errors.js';
 import { copilotHost, type CopilotHost } from './copilot/host.js';
 import type { CopilotClient, CopilotModel, CopilotSessionOptions, CopilotToken } from './copilot/kit-types.js';
 import { CopilotTurn, handOver, type Answer } from './copilot/turn.js';
@@ -127,7 +127,7 @@ export class CopilotProvider extends BaseProvider {
     if (e instanceof CopilotError) return e;
     const said = e instanceof Error ? e.message : String(e);
     if (/clos|disposed|exited|EPIPE/i.test(said)) { void this.host.restart(client); return new CopilotError('The Copilot kit stopped.', 'unavailable', 503); }
-    return new CopilotError(`GitHub Copilot could not be asked: ${said.slice(0, 300)}`, /token|auth|credential|sign/i.test(said) ? 'sign_in_required' : 'failed');
+    return noModelFor(said) ?? new CopilotError(`GitHub Copilot could not be asked: ${said.slice(0, 300)}`, /token|auth|credential|sign/i.test(said) ? 'sign_in_required' : 'failed');
   }
 
   async countTokens(text: string): Promise<number> {
