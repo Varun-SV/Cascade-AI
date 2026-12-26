@@ -20,6 +20,7 @@
 //  wrong in that direction costs one extra call; being wrong the other way
 //  would abort a run over a transient blip.
 
+import { CopilotError } from '../../providers/copilot/errors.js';
 import { KEYS_PLACE } from '../../providers/refusal.js';
 
 /**
@@ -34,7 +35,7 @@ export type ProviderErrorKind =
   | 'context_length'     // prompt too big — per-task (a smaller subtask may fit)
   | 'content_filter'     // safety refusal — per-task
   | 'network'            // transport blip — transient, per-task
-  | 'plan_blocked'       // ChatGPT plan limit/eligibility — systemic, and NEVER failed over: another provider would bill the user
+  | 'plan_blocked'       // a plan's limit or eligibility (ChatGPT, Copilot) — systemic, and NEVER failed over: another provider would bill the user
   | 'unknown';
 
 /** Kinds that will hit every worker on this model, not just the one that failed. */
@@ -217,6 +218,13 @@ export function classifyProviderError(err: unknown): ClassifiedError {
       : planCode === 'subscription_sharing_invalid_user' ? 'auth'
       : 'unknown';
     return { kind, systemic: isSystemicKind(kind), status, code: planCode, raw };
+  }
+  // Copilot's errors say what they are as well, with the same rule for a spent plan.
+  if (err instanceof CopilotError) {
+    const kind: ProviderErrorKind = err.kind === 'usage_limit' || err.kind === 'not_eligible' ? 'plan_blocked'
+      : err.kind === 'sign_in_required' ? 'auth' : err.kind === 'rate_limit' ? 'rate_limit'
+      : err.kind === 'context_limit' ? 'context_length' : err.kind === 'unavailable' ? 'network' : 'unknown';
+    return { kind, systemic: isSystemicKind(kind), status, raw };
   }
   // The retry hint is folded into the haystack so one predicate covers both
   // the text and the field forms.

@@ -37,6 +37,7 @@ import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { getSkill } from './skills.js';
 import { projectGuidance } from './projects.js';
+import { copilotAccounts } from './copilot.js';
 import { tenantScratchDir, tenantStateDir } from './paths.js';
 import { pendingMediaDir, sweepPendingMedia } from './pending-media.js';
 import { spendEntryFromRun, type SpendEntry } from './spend.js';
@@ -45,7 +46,7 @@ import { randomUUID } from 'node:crypto';
 export { tenantScratchDir };
 
 const MAX_HISTORY_MESSAGES = 20;
-const PROVIDER_TYPES = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama'] as const;
+const PROVIDER_TYPES = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'copilot'] as const;
 
 /**
  * Types this server used to accept and no longer does. Filtered out of an
@@ -115,7 +116,9 @@ export const ProvidersSchema = z
       // start rejecting a config that was valid before — 4 singles plus 3
       // Azure deployments, say. A cap that shrinks under users is worse than
       // one with a little slack.
-      .max(7),
+      // The person's GitHub Copilot plan, which has no key (see copilot.ts), is not counted.
+      .refine((list) => list.filter((one) => one.type !== 'copilot').length <= 7, 'At most 7 providers')
+      .refine((list) => list.filter((one) => one.type === 'copilot').length <= 1, 'GitHub Copilot can only be there once'),
   );
 
 const ChatRunPayloadSchema = z.object({
@@ -2027,6 +2030,12 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const accountContext = deps.accountContext !== false;
   const user = listenToUser(socket, payload.runId);
   holds.push(() => user.stop());
+  // Copilot, where the browser names it: this person's own, and only in a run they watch.
+  if (payload.providers.some((one) => one.type === 'copilot')) {
+    const lent = await copilotAccounts(env, store).lend(userId, payload.providers as ProviderConfig[], interactive);
+    holds.push(lent.release);
+    payload = { ...payload, providers: lent.providers as ChatRunPayload['providers'] };
+  }
 
   // Reached only AFTER runChatTurn's admission guards, so nothing below is
   // persisted for a request the entitlements refused.

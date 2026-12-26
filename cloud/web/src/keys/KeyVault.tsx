@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { KeyRound, Plus, Trash2, ShieldCheck, Globe } from 'lucide-react';
 import type { ProviderConfig, WebSearchSettings } from '../lib/types.js';
 import { fetchConfig } from '../lib/api.js';
+import type { Copilot } from '../lib/copilot.js';
 import AccountSyncPanel from './AccountSyncPanel.js';
+import CopilotSection from './CopilotSection.js';
 import KeyForm, { SELECTABLE_TYPES, inferAzureBaseModel } from './KeyForm.js';
 
 // Known base models an Azure deployment can back — powers the "Base model"
@@ -129,9 +131,11 @@ interface Props {
   syncEnabled?: boolean;
   /** The first key was saved, and chatting can start. */
   onFirstKey?: () => void;
+  /** The person's own GitHub Copilot plan, where this server offers it. */
+  copilot?: Copilot;
 }
 
-export default function KeyVault({ keys, onChange, webSearch, onWebSearchChange, syncEnabled, onFirstKey }: Props) {
+export default function KeyVault({ keys, onChange, webSearch, onWebSearchChange, syncEnabled, onFirstKey, copilot }: Props) {
   // Fetched rather than bundled, so the picker always offers exactly what
   // routing and pricing know about. Falls back to the local list only while the
   // request is in flight or if it fails.
@@ -172,6 +176,7 @@ export default function KeyVault({ keys, onChange, webSearch, onWebSearchChange,
           You pay the provider directly for what you use.
         </p>
         <KeyForm azureBaseModels={azureBaseModels} saveLabel="Save and start" onSave={add} />
+        {copilot && <CopilotSection copilot={copilot} />}
         {privacy}
         {sync && (
           <details className="text-[13px] text-ink-300">
@@ -222,6 +227,8 @@ export default function KeyVault({ keys, onChange, webSearch, onWebSearchChange,
           <Plus size={14} /> Add provider
         </button>
       )}
+
+      {copilot && <CopilotSection copilot={copilot} />}
 
       <WebSearchSection settings={webSearch} onChange={onWebSearchChange} />
 

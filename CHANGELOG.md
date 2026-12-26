@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cascade's own notes stay out of your commits.** The rules and scripts it checks work with, in `.cascade/acceptance/`, are ignored by git.
 - **Tests that Cascade writes for Python need nothing installed.** They asked for pytest. Where that was missing, workers spent most of a run trying to get it.
 
+### Your GitHub Copilot plan
+- **Continue with GitHub Copilot,** in the terminal, the desktop app and on the web: use the models of your own Copilot plan instead of an API key. What you ask then goes to GitHub and counts against your plan, and Cascade says so before you connect, also that GitHub may train on it on a plan of your own unless you switch that off.
+  - Copilot only supplies the model. Planning, workers, checks, tools and permission questions stay Cascade's.
+  - When the plan is used up, Cascade says so and never goes on with a provider that costs you money.
+  - GitHub's official kit is fetched when you connect, about 110 MB, in a fixed version with known checksums. Who doesn't use Copilot gets none of it.
+  - On the web the server keeps the sign-in, encrypted and tied to your account, for the runs you start yourself. Self-hosters register a GitHub App of their own (`GITHUB_COPILOT_CLIENT_ID`, `GITHUB_COPILOT_CLIENT_SECRET` and `APP_PROVIDER_KEYS_SECRET`).
+
 ### While a run works
 - **Say something to it.** Type in the message box during a run and press Enter, on the web, in the desktop app (Chat, Code and Mission Control) or in the terminal. A small model on your own key, or your local one, tells in about a second whether it changes the work or comes next, and whose part of the work a change touches.
   - **A change** goes to those managers, who work out what it means for each of their workers. The administrator is told at once and again when it is in, so the final check counts it as part of the request, not as a mistake. The desktop's Steer bar and `/steer` sent it to the workers alone, and the checks then failed work for following it.

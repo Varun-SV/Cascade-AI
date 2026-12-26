@@ -933,4 +933,5 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderType, string> = {
   'openai-compatible': 'OpenAI-Compatible',
   ollama: 'Ollama (Local)',
   chatgpt: 'ChatGPT plan',
+  copilot: 'GitHub Copilot',
 };

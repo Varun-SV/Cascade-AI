@@ -10,6 +10,8 @@ export interface CloudConfig {
   googleEnabled: boolean;
   googleClientId: string | null;
   devLoginEnabled: boolean;
+  /** Whether a person can connect their own GitHub Copilot plan here. Absent means no. */
+  copilot?: boolean;
   /**
    * Whether this deployment has a hosted browser at all.
    *

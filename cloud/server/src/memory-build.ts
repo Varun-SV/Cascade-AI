@@ -79,7 +79,9 @@ export const BuildRequestSchema = z.object({
 export type BuildRequest = z.infer<typeof BuildRequestSchema>;
 
 /** A router on the person's own providers, for the T3 calls a build makes. */
-export async function memoryRouter(providers: ProviderConfig[], maxTokens?: number): Promise<CascadeRouter> {
+export async function memoryRouter(all: ProviderConfig[], maxTokens?: number): Promise<CascadeRouter> {
+  // Copilot is for runs (copilot.ts): these calls go to a key of the person's own.
+  const providers = all.filter((p) => p.type !== 'copilot');
   const config = CascadeConfigSchema.parse({
     ...buildCloudConfig(providers, MAX_BUILD_COST_USD, { learnFromOutcomes: false, ...(maxTokens ? { maxTokensPerRun: maxTokens } : {}) }),
     enabledTools: [],

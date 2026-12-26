@@ -56,6 +56,11 @@ FROM node:22-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /repo
 
+# GitHub's Copilot kit, fetched when somebody connects Copilot, trusts the system's certificates
+# and reads them with the system's OpenSSL. The slim image has neither.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Non-root runtime user.
 RUN groupadd --system --gid 1001 cascade \
     && useradd --system --uid 1001 --gid cascade --home-dir /repo --shell /usr/sbin/nologin cascade

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveAccount, statusLines, usesChatGptPlan } from './chatgpt.js';
 import { ChatGptAuth } from '../../auth/chatgpt/manager.js';
 import { updateStore } from '../../auth/chatgpt/store.js';
-import { withChatGptPlan, hasUsableProvider } from '../../config/index.js';
+import { withPlans, hasUsableProvider } from '../../config/index.js';
 import { ModelSelector } from '../../core/router/selector.js';
 import { SETTINGS } from '../settings/spec.js';
 import { MANAGE_USAGE_URL } from '../../auth/chatgpt/constants.js';
@@ -58,16 +58,16 @@ describe('status', () => {
 
 describe('the provider row', () => {
   it('exists only while a signed-in account approved plan usage, and counts as a usable provider', () => {
-    expect(withChatGptPlan([{ type: 'chatgpt' }], dir)).toEqual([]);
+    expect(withPlans([{ type: 'chatgpt' }], dir)).toEqual([]);
     seed('oaiapp_aaa111', 'ana@example.com');
-    const rows = withChatGptPlan([{ type: 'openai', apiKey: 'k' }, { type: 'chatgpt' }], dir);
+    const rows = withPlans([{ type: 'openai', apiKey: 'k' }, { type: 'chatgpt' }], dir);
     expect(rows.map((r) => r.type)).toEqual(['openai', 'chatgpt']);
-    expect(hasUsableProvider(withChatGptPlan([], dir))).toBe(true);
+    expect(hasUsableProvider(withPlans([], dir))).toBe(true);
     expect(hasUsableProvider([])).toBe(false);
   });
   it('is not there once the account is signed out', async () => {
     seed('oaiapp_aaa111', 'ana@example.com', { needs_sign_in: true });
-    expect(withChatGptPlan([], dir)).toEqual([]);
+    expect(withPlans([], dir)).toEqual([]);
   });
 });
 

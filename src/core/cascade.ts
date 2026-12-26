@@ -14,6 +14,7 @@ import type { EscalationContext,
   ConversationMessage,
   ImageAttachment,
   PermissionRequest,
+  ProviderType,
   Risk,
   StreamChunk,
   TaskComplexity,
@@ -21,6 +22,7 @@ import type { EscalationContext,
   T3Result
 } from '../types.js';
 import { CascadeRouter } from './router/index.js';
+import { isPlanBilled } from './router/pricing.js';
 import { budgetNote, directAnswerPrompt, plannedCallUsd, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK } from './router/run-budget.js';
 import { T1Administrator, type PlanApprovalDecision, type TaskPlan } from './tiers/t1-administrator.js';
 import { T2Manager } from './tiers/t2-manager.js';
@@ -362,12 +364,17 @@ export class Cascade extends EventEmitter {
     return this.steering?.withdraw(id) ?? false;
   }
 
+  /** Whether the strongest model is outside the plan (ChatGPT, Copilot) that the quick one is on. */
+  private leavesPlan(quick: ProviderType | undefined): boolean {
+    return quick !== undefined && isPlanBilled({ provider: quick }) && this.router.getTierModel('T1')?.provider !== quick;
+  }
+
   /** Reads a message sent mid-run: the small, quick model, or the strongest where that said nothing usable. */
   private async sortMessage(prompt: string, strong: boolean, signal?: AbortSignal): Promise<string> {
     await this.init(); // it may come while the run is still starting
     const quick = this.router.quickTier();
-    // What the ChatGPT plan can't answer isn't passed to a model the user pays for by the call.
-    if (strong && this.router.getTierModel(quick)?.provider === 'chatgpt' && this.router.getTierModel('T1')?.provider !== 'chatgpt') return '';
+    // What a plan (ChatGPT, Copilot) can't answer isn't passed to a model the user pays for by the call.
+    if (strong && this.leavesPlan(this.router.getTierModel(quick)?.provider)) return '';
     const limit = AbortSignal.timeout(SORT_TIMEOUT_MS);
     const result = await this.router.generate(strong ? 'T1' : quick, {
       messages: [{ role: 'user', content: prompt }],
@@ -2381,9 +2388,8 @@ ${prompt}`
       let { content, match } = await ask(quick).catch((err: unknown) => {
         const stopped = err instanceof CascadeCancelledError
           || (err instanceof Error && (err.name === 'BudgetExceededError' || err.name === 'BudgetWrapUpError'));
-        // What the ChatGPT plan refuses isn't passed to a model the user pays for by the call.
-        const plan = (err as { servedBy?: { provider?: string } } | null)?.servedBy?.provider === 'chatgpt'
-          && this.router.getTierModel('T1')?.provider !== 'chatgpt';
+        // What a plan refuses isn't passed to a model the user pays for by the call.
+        const plan = this.leavesPlan((err as { servedBy?: { provider?: ProviderType } } | null)?.servedBy?.provider);
         if (quick === 'T1' || stopped || plan) throw err;
         // A small model fails where the strong one need not: a long conversation doesn't fit it.
         return { content: '', match: null };

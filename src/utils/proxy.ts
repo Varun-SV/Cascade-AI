@@ -232,6 +232,28 @@ export function resolveProxy(
   return chosen;
 }
 
+/**
+ * The same decision for a program that Cascade starts and that only knows the environment: the
+ * variables it needs, with the login in the address. Loopback stays direct there too.
+ */
+export function proxyEnvironment(env: NodeJS.ProcessEnv = process.env, config: ProxySettings | undefined = settings): Record<string, string> {
+  const set = config?.url ? parseProxyUrl(config.url) : null;
+  const address = (url: URL | null, login?: ProxySettings): string | undefined => {
+    if (!url) return undefined;
+    const whole = new URL(url.href);
+    whole.username = encodeURIComponent(login?.username || safeDecode(url.username));
+    whole.password = encodeURIComponent(login?.password || safeDecode(url.password));
+    return whole.href.replace(/\/$/, '');
+  };
+  const from = (...names: string[]): string | undefined => address(parseProxyUrl(envFirst(env, names) ?? ''));
+  const https = set ? address(set, config) : from('HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy');
+  const http = set ? address(set, config) : from('HTTP_PROXY', 'http_proxy');
+  if (!https && !http) return {};
+  const direct = ['localhost', '127.0.0.1', '::1', set ? '' : envFirst(env, ['NO_PROXY', 'no_proxy']) ?? '', config?.noProxy ?? '']
+    .flatMap((list) => list.split(/[\s,]+/)).filter(Boolean).map((entry) => entry.replace(/^\*\./, '.'));
+  return { ...(https ? { HTTPS_PROXY: https } : {}), ...(http ? { HTTP_PROXY: http } : {}), NO_PROXY: [...new Set(direct)].join(',') };
+}
+
 // ── Transports ──
 
 const dispatchers = new Map<string, ProxyAgent>();

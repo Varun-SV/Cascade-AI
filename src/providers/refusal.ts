@@ -2,7 +2,7 @@ import type { ProviderConfig, ProviderType } from '../types.js';
 
 const NAMES: Record<ProviderType, string> = {
   openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google Gemini', azure: 'Azure OpenAI',
-  ollama: 'Ollama', chatgpt: 'The ChatGPT plan', 'openai-compatible': 'The OpenAI-compatible endpoint',
+  ollama: 'Ollama', chatgpt: 'The ChatGPT plan', copilot: 'GitHub Copilot', 'openai-compatible': 'The OpenAI-compatible endpoint',
 };
 
 /** Where keys are set, unless the app says what it calls the place (`CascadeConfig.keysPlace`). */
