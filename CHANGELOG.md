@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.5.0 - 2026-12-26
 
 ### Better work, not just more of it
 - **Finished work gets a second look.** When a run has made a program or data that can be tried, another worker goes over it before you get it. It is not told what the makers say about their work. It first writes down every rule the work has to keep, said or not, then tries each on the real thing, puts right what does not hold, and says under the answer what that was. On our own test requests, one strong model alone, and Cascade too, kept missing the same few things: a claim approved by the person who made it, a payment dated next year, an appointment moved after it was over.
