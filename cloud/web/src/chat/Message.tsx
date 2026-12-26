@@ -412,7 +412,7 @@ function WhyPanel({ why, onOpenSpend }: { why: WhyReport; onOpenSpend?: () => vo
  * failure: a rating is a throwaway gesture, and making someone wait on a round
  * trip to see their own click register is how a feature like this goes unused.
  */
-function FeedbackButtons({ messageId, initial }: { messageId: string; initial?: Verdict }) {
+function FeedbackButtons({ messageId, initial, disabled }: { messageId: string; initial?: Verdict; disabled?: boolean }) {
   const [verdict, setVerdict] = useState<Verdict | undefined>(initial);
 
   const cast = async (next: Verdict) => {
@@ -433,6 +433,7 @@ function FeedbackButtons({ messageId, initial }: { messageId: string; initial?: 
         type="button"
         aria-label="Good response"
         aria-pressed={verdict === 'good'}
+        disabled={disabled}
         onClick={() => void cast('good')}
         className={`cz-ib cz-ib-sm ${verdict === 'good' ? 'text-accent-500' : ''}`}
       >
@@ -442,6 +443,7 @@ function FeedbackButtons({ messageId, initial }: { messageId: string; initial?: 
         type="button"
         aria-label="Poor response"
         aria-pressed={verdict === 'bad'}
+        disabled={disabled}
         onClick={() => void cast('bad')}
         className={`cz-ib cz-ib-sm ${verdict === 'bad' ? 'text-accent-500' : ''}`}
       >
@@ -880,16 +882,16 @@ export default function Message({ message, busy, onRegenerate, onEdit, onDelete,
               <SiblingNav message={message} onSelect={onSelectSibling} />
               <CopyButton getText={() => splitThinking(message.content).answer || message.content} />
               <ReadAloudButton getText={() => splitThinking(message.content).answer} />
-              {/* Only a persisted message can carry a verdict — an id is what the
-                  server keys the vote on, and a still-streaming reply has none. */}
-              {message.id && <FeedbackButtons messageId={message.id} initial={message.verdict} />}
+              {/* What the server knows the reply by, it has once it is saved: until then it takes no
+                  vote, and is not answered again or deleted. The vote is the saved one's (key). */}
+              {message.id && <FeedbackButtons key={message.id} messageId={message.id} initial={message.verdict} disabled={message.unsaved} />}
               {onRegenerate && (
-                <button type="button" aria-label="Regenerate" onClick={onRegenerate} disabled={busy} className="cz-ib cz-ib-sm">
+                <button type="button" aria-label="Regenerate" onClick={onRegenerate} disabled={busy || message.unsaved} className="cz-ib cz-ib-sm">
                   <RotateCcw size={14} />
                 </button>
               )}
               {onDelete && (
-                <button type="button" aria-label="Delete" onClick={onDelete} className="cz-ib cz-ib-sm">
+                <button type="button" aria-label="Delete" onClick={onDelete} disabled={message.unsaved} className="cz-ib cz-ib-sm">
                   <Trash2 size={14} />
                 </button>
               )}
