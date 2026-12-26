@@ -39,6 +39,7 @@ const PROVIDER_COLORS: Record<string, string> = {
   'openai-compatible': '#e0a458',
   azure:               '#0078d4',
   chatgpt:             '#10a37f',
+  copilot:             '#8957e5',
 };
 
 interface Props {
@@ -80,6 +81,8 @@ export function ModelPicker({ value, onChange }: Props) {
   // A ChatGPT sign-in, sign-out or account switch changes which models exist: forget the
   // list, so it is fetched again now (open) or on the next open.
   useEffect(() => refreshOnPlanChange(window.cascade?.chatgpt, () => setDynamic(null)), []);
+  // While Copilot is being connected, word comes of every step: only the end changes the models.
+  useEffect(() => window.cascade?.copilot?.onChanged((v) => { if (!v.connecting) setDynamic(null); }), []);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {

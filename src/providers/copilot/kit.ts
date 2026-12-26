@@ -2,6 +2,7 @@
 // project. It is some 110 MB, so it isn't part of Cascade: it is fetched when somebody connects
 // Copilot, each package from npm in the one version, and with the checksum, that kit.json names.
 
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,8 +18,8 @@ export const COPILOT_KIT_VERSION: string = kit.version;
 /** Written last: a folder without it was left by a download that did not end. */
 const COMPLETE = 'complete';
 
-const root = (): string => path.join(cascadeDir(), 'copilot');
-export const copilotKitDir = (): string => path.join(root(), `kit-${kit.version}`);
+const root = (dir = cascadeDir()): string => path.join(dir, 'copilot');
+export const copilotKitDir = (dir?: string): string => path.join(root(dir), `kit-${kit.version}`);
 
 /** Which of the kit's systems this is. Linux comes in two: most, and Alpine and its like (musl). */
 export function kitSystem(platform = process.platform, arch = process.arch, glibc = glibcVersion()): string {
@@ -38,7 +39,8 @@ export function kitPackages(system = kitSystem()): KitPackage[] {
 }
 export const kitBytes = (system = kitSystem()): number => kitPackages(system).reduce((sum, one) => sum + one.bytes, 0);
 
-export const isCopilotKitHere = async (): Promise<boolean> => (await sizeOf(path.join(copilotKitDir(), COMPLETE))) > 0;
+export const copilotKitIsIn = (dir?: string): boolean => existsSync(path.join(copilotKitDir(dir), COMPLETE));
+export const isCopilotKitHere = async (): Promise<boolean> => copilotKitIsIn();
 
 const BUSY = 'Another Cascade on this computer is downloading the Copilot kit. Wait for it to finish, then try again.';
 const lockFile = (): string => path.join(root(), 'kit.lock');

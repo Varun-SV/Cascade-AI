@@ -193,6 +193,21 @@ contextBridge.exposeInMainWorld('cascade', {
     },
   },
 
+  // The person's own GitHub Copilot plan (copilot-ipc.ts). A name and states only: the token stays in the main process.
+  copilot: {
+    status: () => ipcRenderer.invoke('copilot:status'),
+    connect: () => ipcRenderer.invoke('copilot:connect'),
+    cancel: () => ipcRenderer.invoke('copilot:cancel'),
+    disconnect: () => ipcRenderer.invoke('copilot:disconnect'),
+    quotas: () => ipcRenderer.invoke('copilot:quotas'),
+    open: (page: 'usage' | 'consent' | 'code') => ipcRenderer.invoke('copilot:open', page),
+    onChanged: (cb: (v: unknown) => void) => {
+      const h = (_e: unknown, v: unknown): void => cb(v);
+      ipcRenderer.on('copilot:changed', h);
+      return () => { ipcRenderer.removeListener('copilot:changed', h); };
+    },
+  },
+
   // ChatGPT plan usage (chatgpt-ipc.ts). Accounts as emails and states only: the
   // tokens stay in the main process.
   chatgpt: {

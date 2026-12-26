@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withPlans } from '../../config/index.js';
+import { copilotKitDir } from '../../providers/copilot/kit.js';
 import { CopilotAccount, copilotReady, readCopilotAccount } from './account.js';
 import { askForDeviceCode, awaitDevice, renew, tokenForCode, type FetchLike } from './github.js';
 
@@ -79,6 +80,10 @@ describe('the account of this computer', () => {
   it('is kept for its owner only, and makes Copilot one of the providers while it lasts', async () => {
     expect(withPlans([{ type: 'copilot' }, { type: 'openai', apiKey: 'k' }], dir)).toEqual([{ type: 'openai', apiKey: 'k' }]);
     const { account } = await signedIn();
+    // Signed in, but GitHub's kit has not arrived: no request could go there yet.
+    expect([withPlans([], dir), account.ready(), copilotReady(dir, 0)]).toEqual([[], false, true]);
+    fs.mkdirSync(copilotKitDir(dir), { recursive: true });
+    fs.writeFileSync(path.join(copilotKitDir(dir), 'complete'), 'now');
     if (process.platform !== 'win32') expect(fs.statSync(path.join(dir, 'copilot-account.json')).mode & 0o777).toBe(0o600);
     expect(withPlans([{ type: 'openai', apiKey: 'k' }], dir)).toEqual([{ type: 'openai', apiKey: 'k' }, { type: 'copilot', label: 'GitHub Copilot' }]);
     expect(await account.token()).toEqual({ kind: 'token', accessToken: 'ghu_1', expiresIn: 8 * 3600 });

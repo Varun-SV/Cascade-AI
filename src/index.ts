@@ -48,8 +48,7 @@ export { sameAzureEndpoint } from './config/azure-endpoint.js';
 // ChatGPT plan usage (Sign in with ChatGPT). CLI and desktop only.
 export * from './auth/chatgpt/index.js';
 // The person's own GitHub Copilot plan.
-export { copilotClientId, copilotReady, copilotSignIn, readCopilotAccount, askForDeviceCode, awaitDevice } from './auth/copilot/index.js';
-export { fetchCopilotKit, isCopilotKitHere, kitBytes, removeCopilotKit } from './providers/copilot/kit.js';
+export { connectCopilotHere, copilotClientId, copilotQuotas, copilotUsable, disconnectCopilotHere, readCopilotAccount, type CopilotStep } from './auth/copilot/index.js';
 export { copilotHost } from './providers/copilot/host.js';
 export { Keystore } from './config/keystore.js';
 export { CascadeIgnore } from './config/ignore.js';

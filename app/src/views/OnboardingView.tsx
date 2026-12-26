@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, ChevronRight, FolderOpen } from 'lucide-react';
 import { useAppDispatch, setOnboardingDone, setWorkspacePath } from '../store/index.js';
 import { ChatGptPrivacyNote } from '../components/ChatGptPlan.js';
+import { CopilotConnect, useCopilotPlan } from '../components/CopilotPlan.js';
 import { KeyHelp } from '../components/KeyHelp.js';
 
 type Step = 'welcome' | 'provider' | 'apikey' | 'workspace' | 'done';
@@ -19,7 +20,7 @@ interface Provider {
    */
   needsBaseUrl?: boolean;
   noKey?: boolean;
-  /** Signed in to in the browser rather than given a key (ChatGPT plan): its step is a button, not a field. */
+  /** Signed in to in the browser rather than given a key (a plan of one's own): its step is a button, not a field. */
   viaSignIn?: boolean;
 }
 
@@ -66,6 +67,13 @@ const PROVIDERS: Provider[] = [
     id: 'chatgpt',
     name: 'ChatGPT plan',
     description: 'Use your paid ChatGPT plan: Continue with ChatGPT, no API key',
+    keyPlaceholder: '',
+    viaSignIn: true,
+  },
+  {
+    id: 'copilot',
+    name: 'GitHub Copilot',
+    description: 'Use the models of your own Copilot plan, no API key',
     keyPlaceholder: '',
     viaSignIn: true,
   },
@@ -246,6 +254,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
   const canContinueFromProvider = !!selectedProvider;
   const canSaveKey = selectedProvider?.noKey || !!apiKey;
   const signedInWithChatGpt = !!chatgptDone;
+  const copilot = useCopilotPlan();
 
   return (
     <div style={{
@@ -346,7 +355,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
         {step === 'provider' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
-              {PROVIDERS.map((p) => (
+              {PROVIDERS.filter((p) => p.id !== 'copilot' || copilot?.offered).map((p) => (
                 <div
                   key={p.id}
                   onClick={() => chooseProvider(p)}
@@ -386,7 +395,10 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
         )}
 
         {/* Step: API key */}
-        {step === 'apikey' && selectedProvider?.viaSignIn && (
+        {step === 'apikey' && selectedProvider?.id === 'copilot' && copilot && (
+          <CopilotConnect view={copilot} onBack={() => setStep('provider')} onDone={() => setStep('workspace')} />
+        )}
+        {step === 'apikey' && selectedProvider?.id === 'chatgpt' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
               Complete eligible AI requests with usage included in your ChatGPT plan. Your browser opens to approve it; no API key is needed.

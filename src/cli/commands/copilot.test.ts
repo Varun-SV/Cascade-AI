@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COPILOT_NOTICE, connectCopilot, copilotStatusText, disconnectCopilot, quotaText } from './copilot.js';
+import { COPILOT_NOTICE, quotaText } from '../../auth/copilot/index.js';
+import { connectCopilot, copilotStatusText, disconnectCopilot } from './copilot.js';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-cli-')); vi.stubEnv('CASCADE_GLOBAL_DIR', dir); });
@@ -19,7 +20,7 @@ describe('cascade copilot', () => {
 
   it('is plain about not being connected, and about a build that GitHub does not know', async () => {
     vi.stubEnv('CASCADE_COPILOT_CLIENT_ID', '');
-    expect(await connectCopilot(() => {})).toMatch(/^Couldn't connect GitHub Copilot: this build of Cascade is not registered/);
+    expect(await connectCopilot(() => {})).toMatch(/^Couldn't connect GitHub Copilot: This build of Cascade is not registered/);
     expect(await copilotStatusText()).toMatch(/not connected/);
     expect(await disconnectCopilot()).toMatch(/was not connected/);
   });

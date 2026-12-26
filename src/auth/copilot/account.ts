@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { CopilotSignIn } from '../../providers/copilot.js';
 import { CopilotError } from '../../providers/copilot/errors.js';
+import { copilotKitIsIn } from '../../providers/copilot/kit.js';
 import { proxyFetch } from '../../utils/proxy.js';
 import { ChatGptAuthError } from '../chatgpt/errors.js';
 import { withAsyncLock } from '../chatgpt/lock.js';
@@ -39,13 +40,16 @@ export function copilotReady(dir = cascadeDir(), now = Date.now()): boolean {
   return Boolean(one && !one.signedOut && (one.refreshToken || (one.accessToken && (one.expiresAt ?? 0) > now)));
 }
 
+/** Whether a request could go to Copilot now: somebody is signed in, and GitHub's kit is here. */
+export const copilotUsable = (dir = cascadeDir(), now = Date.now()): boolean => copilotReady(dir, now) && copilotKitIsIn(dir);
+
 export class CopilotAccount implements CopilotSignIn {
   constructor(private readonly dir = cascadeDir(), private readonly deps: { fetch?: FetchLike; now?: () => number } = {}) {}
 
   private now(): number { return (this.deps.now ?? Date.now)(); }
   private write(account: Account): void { fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 }); writeAtomic(fileIn(this.dir), JSON.stringify(account, null, 2)); }
 
-  ready(): boolean { return copilotReady(this.dir, this.now()); }
+  ready(): boolean { return copilotUsable(this.dir, this.now()); }
 
   /** Keeps who has just signed in. */
   async signIn(clientId: string, token: GitHubToken): Promise<string> {
@@ -67,7 +71,7 @@ export class CopilotAccount implements CopilotSignIn {
         ? { kind: 'token', accessToken: one.accessToken, expiresIn: Math.floor((one.expiresAt! - this.now()) / 1000) } : undefined);
     const current = given(readCopilotAccount(this.dir));
     if (current) return current;
-    if (!this.ready()) throw new CopilotError('GitHub Copilot is not connected. Connect it first (in the terminal: cascade copilot signin).', 'sign_in_required');
+    if (!copilotReady(this.dir, this.now())) throw new CopilotError('GitHub Copilot is not connected. Connect it first (in the terminal: cascade copilot signin).', 'sign_in_required');
     // A token for renewing is good once. Two that renew together would lose the sign-in.
     try {
       return await withAsyncLock(`${fileIn(this.dir)}.lock`, async () => {

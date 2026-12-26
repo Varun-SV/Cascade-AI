@@ -35,7 +35,7 @@ import { stripRevokedCredentials, stripRevokedFromConfig, clearAnthropicPins, ha
 import { disambiguateMcpServerNames, type McpServerRename } from '../tools/tool-name.js';
 import { GLOBAL_KEYSTORE_FILE } from '../constants.js';
 import { chatGptPlanReady } from '../auth/chatgpt/store.js';
-import { copilotReady } from '../auth/copilot/account.js';
+import { copilotUsable } from '../auth/copilot/account.js';
 import { isPlanBilled } from '../core/router/pricing.js';
 
 // Provider types the setup wizard treats as key-optional (local servers need
@@ -113,7 +113,7 @@ export function withPlans(providers: ProviderConfig[], dir?: string): ProviderCo
   return [
     ...providers.filter((p) => !isPlanBilled({ provider: p.type })),
     ...(chatGptPlanReady(dir) ? [{ type: 'chatgpt' as const, label: 'ChatGPT plan' }] : []),
-    ...(copilotReady(dir) ? [{ type: 'copilot' as const, label: 'GitHub Copilot' }] : []),
+    ...(copilotUsable(dir) ? [{ type: 'copilot' as const, label: 'GitHub Copilot' }] : []),
   ];
 }
 
