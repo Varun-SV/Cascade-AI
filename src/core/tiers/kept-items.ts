@@ -17,11 +17,18 @@ interface Item {
   line: number;
 }
 
-const PICTURE = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)[^)]*\)/g;
-const LINK = /(?<!!)\[([^\]]+)\]\(\s*<?([^)\s>]+)[^)]*\)/g;
+const PICTURE = /(?<!\\)!\[([^\]]*)\]\(\s*<?([^)\s>]+)[^)]*\)/g;
+const LINK = /(?<![!\\])\[(?!!\[)([^\]]+)\]\(\s*<?([^)\s>]+)[^)]*\)/g;
 const FENCE = /^\s*(`{3,}|~{3,})\s*([\w-]*)/;
 const DRAWN = new Set(['chart', 'mermaid']);
 const DOCUMENT = /\.(?:pdf|docx?|pptx?|xlsx?|odt|epub|html?|md|tex)$/i;
+/** A line without the code in it, which only shows how something is written. As long as before. */
+const withoutCode = (line: string): string => line.replace(/(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g, (code) => ' '.repeat(code.length));
+/** A file's name as it is called, not as an address has it. */
+function nameOf(address: string): string {
+  const name = address.split(/[\\/]/).at(-1)!;
+  try { return decodeURIComponent(name); } catch { return name; }
+}
 const onTheWeb = (address: string): boolean => /^(?:https?:)?\/\//i.test(address);
 /** A file, not a page or a place in this one: `stories.pdf`, `/api/files/abc`. */
 const isFile = (address: string): boolean => !onTheWeb(address) && !/^(?:#|mailto:|tel:)/i.test(address) && (/\.\w{1,8}$/.test(address) || address.startsWith('/api/files/'));
@@ -56,12 +63,17 @@ function itemsIn(answer: string): Item[] {
       continue;
     }
     const caption = lines[i + 1]?.text.trim() ?? '';
-    for (const [whole, label = '', address = ''] of text.matchAll(PICTURE)) {
+    const read = withoutCode(text);
+    /** As it stands there, with any code in what it is called. */
+    const asWritten = (match: RegExpMatchArray): string => text.slice(match.index, match.index! + match[0].length);
+    for (const match of read.matchAll(PICTURE)) {
+      const [whole, label = '', address = ''] = [asWritten(match), match[1], match[2]];
       const alone = text.trim() === whole;
       items.push({ kind: 'picture', key: address, label, line: i, text: alone && /^([*_])[^*_].*\1$/.test(caption) ? `${whole}\n${caption}` : whole });
     }
-    for (const [whole, label = '', address = ''] of text.matchAll(LINK)) {
-      if (isFile(address)) items.push({ kind: 'file', key: address, label, text: whole, line: i });
+    for (const match of read.matchAll(LINK)) {
+      const [label = '', address = ''] = [match[1], match[2]];
+      if (isFile(address)) items.push({ kind: 'file', key: address, label, text: asWritten(match), line: i });
     }
   }
   return items.filter((item, i) => items.findIndex((other) => other.kind === item.kind && other.key === item.key) === i);
@@ -100,6 +112,8 @@ function nextFrom(lines: Lines, end: number): number {
 export interface Keep {
   /** What the new answer was told about the old one. A picture it was to change, or do without, is not put back. */
   because?: string;
+  /** The files that were made for this answer. A link to another one only says where something is written. */
+  made?: Iterable<string>;
   /**
    * Put together from the answers of several, of which not all was meant to go in: only the charts, and the
    * pictures that were made or fetched for it.
@@ -119,17 +133,21 @@ const ABOUT: Record<Kind, RegExp> = {
  * same heading or paragraph, or at the end. As many as are missing in number: one that was replaced by
  * another is not missing.
  */
-export function keepItems(before: string, after: string, { because = '', fromSeveral = false }: Keep = {}): string {
+export function keepItems(before: string, after: string, { because = '', made = [], fromSeveral = false }: Keep = {}): string {
   const had = itemsIn(before);
   if (!had.length || !after.trim()) return after;
   const has = itemsIn(after);
+  const names = new Set([...made].map(nameOf));
   const lost = (['picture', 'chart', 'file'] as const).flatMap((kind) => {
     if (ABOUT[kind].test(because) || (fromSeveral && kind === 'file')) return [];
     const [old, now] = [had, has].map((items) => items.filter((item) => item.kind === kind)) as [Item[], Item[]];
     const gone = old.filter((item) => !now.some((other) => other.key === item.key)
       && !(kind === 'picture' && fromSeveral && onTheWeb(item.key))
+      && !(kind === 'file' && !names.has(nameOf(item.key)) && !item.key.startsWith('/api/files/'))
+      // Its own check failed: it is empty, or no such file.
+      && !(kind !== 'chart' && because.includes(nameOf(item.key)))
       // Named without a link, it is there all the same.
-      && !(kind === 'file' && after.includes(item.key.split('/').at(-1)!)));
+      && !(kind === 'file' && after.includes(nameOf(item.key))));
     // One of the same name in its place is that one, made anew.
     const named = gone.filter((item) => !item.label || !now.some((other) => other.label === item.label));
     return named.slice(0, Math.max(0, old.length - now.length));
@@ -175,7 +193,7 @@ export function keepItems(before: string, after: string, { because = '', fromSev
  */
 export function keepItemsOf(results: ReadonlyArray<Pick<T3Result, 'status' | 'output' | 'wrote'>>, answer: string): string {
   const documents = results.flatMap((r) => r.wrote ?? []).filter((file) => DOCUMENT.test(file));
-  if (documents.some((file) => answer.includes(file.split(/[\\/]/).at(-1)!))) return answer;
+  if (documents.some((file) => answer.includes(nameOf(file)))) return answer;
   const passed = results.flatMap((r) => (r.status === 'COMPLETED' && typeof r.output === 'string' ? [r.output] : []));
   return keepItems(passed.join('\n\n'), answer, { fromSeveral: true });
 }

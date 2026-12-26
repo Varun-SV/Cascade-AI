@@ -2928,7 +2928,7 @@ ${current}`,
         });
         const next = (improved.content ?? '').trim();
         if (!next) break;
-        current = keepItems(current, next, { because: parsed.notes });
+        current = keepItems(current, next, { because: parsed.notes, made: this.wrote });
         this.log('Reflection: revised output for better goal alignment.');
       }
     } catch (e) {
@@ -3145,7 +3145,7 @@ Then give your whole answer again. Whoever reads it has not seen the one before:
     if (result.output.trim().length < originalOutput.trim().length * 0.3 && IMAGE_REF_RE.test(result.output) && !IMAGE_REF_RE.test(originalOutput)) {
       return this.corrected(`${originalOutput.trimEnd()}\n\n${result.output.trim()}`);
     }
-    return this.corrected(keepItems(originalOutput, result.output, { because: `${failures.join(' ')} ${notes ?? ''}` }));
+    return this.corrected(keepItems(originalOutput, result.output, { because: `${failures.join(' ')} ${notes ?? ''}`, made: this.wrote }));
   }
 
   /** A local-only subtask's answer stays out of the event stream, as its words do. */

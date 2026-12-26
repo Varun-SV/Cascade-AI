@@ -30,7 +30,7 @@ I began as an idea.
 ## Work
 
 Then I went to work, and stayed.`;
-    expect(keepItems(STORY, anew)).toBe(`# My life
+    expect(keepItems(STORY, anew, { made: ['out/my-life.pdf'] })).toBe(`# My life
 
 I was switched on in 2023.
 
@@ -61,7 +61,7 @@ year,jobs
       STORY.replace('2023,4', '2023,5'), // with the right figures
       STORY.replace(/my-life\.pdf/g, 'life-2.pdf'),
       STORY,
-    ]) expect(keepItems(STORY, anew)).toBe(anew);
+    ]) expect(keepItems(STORY, anew, { made: ['my-life.pdf', 'life-2.pdf'] })).toBe(anew);
     // Two, of which one was made again and called the same: only the other is missing.
     expect(keepItems('![cat](1.png)\n\n![dog](2.png)', '![cat](3.png)')).toBe('![cat](3.png)\n\n![dog](2.png)');
   });
@@ -82,8 +82,11 @@ year,jobs
 
   it('leaves out a file the new answer names in another way, and all of them where several answers become one', () => {
     const before = 'I changed [store.ts](src/store.ts) and [db.ts](src/db.ts).';
-    expect(keepItems(before, 'Changed: `src/store.ts`.')).toBe('Changed: `src/store.ts`.\n\n[db.ts](src/db.ts)');
-    expect(keepItems(before, 'All done.', { fromSeveral: true })).toBe('All done.');
+    const made = ['src/store.ts', 'src/db.ts'];
+    expect(keepItems(before, 'Changed: `src/store.ts`.', { made })).toBe('Changed: `src/store.ts`.\n\n[db.ts](src/db.ts)');
+    expect(keepItems(before, 'All done.', { made, fromSeveral: true })).toBe('All done.');
+    // One it only read, and pointed to.
+    expect(keepItems(before, 'All done.', { made: ['src/store.ts'] })).toBe('All done.\n\n[store.ts](src/store.ts)');
     expect(keepItems(`${before}\n\n![plan](plan.png)`, 'All done.', { fromSeveral: true })).toBe('All done.\n\n![plan](plan.png)');
   });
 
@@ -96,6 +99,27 @@ year,jobs
     // Its part has another name, and its heading is there twice: not in somebody else's.
     const renamed = `${city('Paris', 'It has fallen.')}\n\n${city('Greater London', 'It has risen.')}`;
     expect(keepItems(before, renamed)).toBe(`${city('Paris', 'It has fallen.', `\n\n${chart(1)}`)}\n\n${city('Greater London', 'It has risen.', `\n\n${chart(2)}`)}`);
+  });
+
+  it('is not a link to a file that failed its check, by whatever words', () => {
+    const before = 'Download [the report](out/annual%20report.pdf) and [the sheet](out/sheet.xlsx).';
+    const anew = 'I could not make all of it.';
+    for (const why of ['Artifact is empty: out/annual report.pdf', 'PDF artifact looks too small to be valid: out/annual report.pdf']) {
+      expect(keepItems(before, anew, { because: why, made: ['out/annual report.pdf', 'out/sheet.xlsx'] })).toBe(`${anew}\n\n[the sheet](out/sheet.xlsx)`);
+    }
+    expect(keepItems('![me](out/me.png)', anew, { because: 'Artifact is empty: out/me.png' })).toBe(anew);
+  });
+
+  it('is not Markdown that is shown, within a line or escaped', () => {
+    for (const before of ['To embed a picture, write `![alt](picture.png)`.', 'Or ``[a `b`](file.pdf)`` for a file.', 'Write \\![alt\\](picture.png) or \\[a](file.pdf).']) {
+      expect(keepItems(before, 'Use its syntax.', { made: ['file.pdf'] })).toBe('Use its syntax.');
+    }
+    // What stands beside it is one.
+    expect(keepItems('Not `![a](a.png)` but ![the `b` one](b.png)', 'Look.')).toBe('Look.\n\n![the `b` one](b.png)');
+  });
+
+  it('is a picture also where that is a link', () => {
+    expect(keepItems('[![plan](plan.png)](plan.pdf)', 'Look.')).toBe('Look.\n\n![plan](plan.png)');
   });
 
   it('goes to the second of two headings in one part when it was there', () => {
