@@ -158,6 +158,11 @@ const EnvSchema = z.object({
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.string().min(32, 'APP_PROVIDER_KEYS_SECRET must be at least 32 characters').optional(),
   ),
+  // "Continue with GitHub Copilot": a GitHub App of this server's own, with the redirect
+  // <OAUTH_REDIRECT_BASE_URL>/auth/copilot/callback. Needs APP_PROVIDER_KEYS_SECRET as well,
+  // which what GitHub gives is encrypted with. Any of the three unset: the feature is off.
+  GITHUB_COPILOT_CLIENT_ID: z.string().trim().optional(),
+  GITHUB_COPILOT_CLIENT_SECRET: z.string().trim().optional(),
   // How many runs a Pro account may have going at once (default 3). A whole number, 1 to 20.
   PRO_MAX_CONCURRENT_RUNS: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),

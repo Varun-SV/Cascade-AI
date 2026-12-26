@@ -177,7 +177,7 @@ function strip(a: PlanAccount): PlanAccount {
 
 export type ChatGptPlan = ReturnType<typeof createChatGptPlan>;
 
-/** The SDK's `withChatGptPlan`: the provider list with the plan's row in it exactly while a sign-in can serve. */
+/** The SDK's `withPlans`: the provider list with the plan's row in it exactly while a sign-in can serve. */
 export type PlanRowFn = (providers: Array<{ type: string }>) => Array<{ type: string }>;
 
 /**

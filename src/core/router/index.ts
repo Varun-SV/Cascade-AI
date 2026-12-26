@@ -25,6 +25,8 @@ import { GeminiProvider } from '../../providers/gemini.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
+import { CopilotProvider } from '../../providers/copilot.js';
+import { CopilotOfRun, copilotSignInFor } from '../../auth/copilot/index.js';
 import { OpenAIProvider } from '../../providers/openai.js';
 import { ProviderUnreachableError } from '../../providers/base.js';
 import { KEYS_PLACE, NoUsableProviderError, NotAvailableError, refusal } from '../../providers/refusal.js';
@@ -45,7 +47,7 @@ import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
 import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
 import { hasProviderCredential } from '../../config/index.js';
-import { isLocalEndpoint } from './pricing.js';
+import { isLocalEndpoint, isPlanBilled } from './pricing.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
 import { withTimeout, withTimeoutAbort, withIdleTimeoutAbort, CallTimeoutError, anySignal, CascadeCancelledError } from '../../utils/retry.js';
 import { wireProfileFor, geminiImageCopies } from './wire-profile.js';
@@ -348,11 +350,11 @@ const provenKey = (cfg: ProviderConfig): string =>
   [discoveryCacheKey(cfg.type, cfg), cfg.deploymentName ?? '', cfg.apiVersion ?? ''].join('|');
 /**
  * Whether an answer holds for a while. Not for a server on the user's own network, which is
- * stopped, or started with another model, at any time; nor for the ChatGPT plan, whose answer is
+ * stopped, or started with another model, at any time; nor for a plan (ChatGPT, Copilot), whose answer is
  * whether an account is signed in on this machine. Asking either again takes no time.
  */
 const answersKeep = (cfg: ProviderConfig): boolean =>
-  cfg.type !== 'chatgpt' && cfg.privateNetwork !== true && !isLocalEndpoint(cfg);
+  !isPlanBilled({ provider: cfg.type }) && cfg.privateNetwork !== true && !isLocalEndpoint(cfg);
 
 /**
  * Random stand-ins for credentials seen this process, so the discovery cache
@@ -878,7 +880,7 @@ export class CascadeRouter extends EventEmitter {
       if (!model) {
         const why = this.whyUnusable();
         if (why) throw new NoUsableProviderError(why);
-        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt'];
+        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt', 'copilot'];
         const hasProviderPrefix = override.includes(':') &&
           knownProviders.some(p => override.startsWith(p + ':'));
         if (hasProviderPrefix) {
@@ -1094,7 +1096,7 @@ export class CascadeRouter extends EventEmitter {
    * best-effort + time-boxed, so offline/error simply keeps the bundled catalog.
    */
   private async validateCloudProviderModels(config: CascadeConfig): Promise<void> {
-    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini', 'chatgpt'];
+    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini', 'chatgpt', 'copilot'];
     await Promise.all(providers.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const cfg = config.providers.find((p) => p.type === type);
@@ -1104,10 +1106,10 @@ export class CascadeRouter extends EventEmitter {
       // stayed pinned to the BUNDLED public Anthropic catalogue and could pick
       // a model the gateway does not serve — failing the first real request
       // from a gateway that had advertised its models correctly.
-      // ChatGPT plan has no key in config: its credential is the signed-in
+      // A plan (ChatGPT, Copilot) has no key in config: its credential is the signed-in
       // account, and its model list is per account, so it is never served from
       // the per-process cache (an account switch must show the new list).
-      if (!cfg || (type !== 'chatgpt' && !hasProviderCredential(cfg))) return;
+      if (!cfg || (!isPlanBilled({ provider: type }) && !hasProviderCredential(cfg))) return;
       const entry = await withTimeout(this.listedModels(cfg), DISCOVERY_TIMEOUT_MS, `${type} model discovery timed out`)
         .catch(() => undefined); // best-effort — offline/error leaves today's behaviour intact
       if (!entry) return; // empty/unreachable → keep the static catalog
@@ -1157,7 +1159,7 @@ export class CascadeRouter extends EventEmitter {
    * models without a package upgrade. Mirrors discoverOllamaModels.
    */
   private async discoverProviderModels(): Promise<void> {
-    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'chatgpt'];
+    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'chatgpt', 'copilot'];
     const tasks = cloud.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const cfg = this.config.providers.find((p) => p.type === type) ?? { type };
@@ -1797,7 +1799,7 @@ export class CascadeRouter extends EventEmitter {
       // bare "429" with no status field and no other keyword classifies as
       // 'unknown', and would otherwise stop failing over at all.
       const classified = classifyProviderError(err);
-      // The ChatGPT plan's limit (or an account that may not use it) STOPS the
+      // A plan's limit (ChatGPT, Copilot), or an account that may not use it, STOPS the
       // request with its own typed error. Failing over would move the user's
       // spend to a paid API provider without their say, which the plan's
       // terms and our own rule forbid, even for a pinned plan model. Nothing is
@@ -1807,7 +1809,7 @@ export class CascadeRouter extends EventEmitter {
       // sign-in the route did not accept or a bare 429 is still the plan's, and
       // the failover below would move the call (and its bill) elsewhere. It is
       // raised as it is, for the user to act on.
-      if (model.provider === 'chatgpt'
+      if (isPlanBilled(model)
         && (classified.kind === 'quota_exhausted' || classified.kind === 'auth' || classified.kind === 'rate_limit' || this.isRateLimitError(errMsg))) {
         throw err;
       }
@@ -2862,8 +2864,16 @@ export class CascadeRouter extends EventEmitter {
     // the model's id IS the deployment name, so bind the matching config entry
     // (find-first would silently route every deployment to the first resource).
     // isPrivateModel() reads the same binding, so what it judges is what is called.
-    const provider = this.createProvider(providerConfigFor(model, configs), model);
+    const cfg = providerConfigFor(model, configs);
+    const provider = cfg.type === 'copilot' ? new CopilotProvider(cfg, model, { signIn: this.copilotFor(cfg) }) : this.createProvider(cfg, model);
     this.providers.set(key, provider);
+  }
+
+  /** The Copilot sign-in of this router's runs. Each run keeps to the one it began with (see beginRun). */
+  private copilotOfRun: { row: string | undefined; signIn: CopilotOfRun } | undefined;
+  private copilotFor(cfg: ProviderConfig): CopilotOfRun {
+    if (this.copilotOfRun?.row !== cfg.authToken || !this.copilotOfRun) this.copilotOfRun = { row: cfg.authToken, signIn: new CopilotOfRun(cfg) };
+    return this.copilotOfRun.signIn;
   }
 
   private getProvider(model: ModelInfo): BaseProvider | undefined {
@@ -2879,6 +2889,7 @@ export class CascadeRouter extends EventEmitter {
       case 'ollama': return new OllamaProvider(cfg, model);
       case 'openai-compatible': return new OpenAICompatibleProvider(cfg, model);
       case 'chatgpt': return new ChatGptProvider(cfg, model);
+      case 'copilot': return new CopilotProvider(cfg, model, { signIn: copilotSignInFor(cfg) });
       default:
         throw new Error(`Unsupported provider type: ${String(cfg.type)}`);
     }
@@ -2894,8 +2905,8 @@ export class CascadeRouter extends EventEmitter {
     // marked available and its models could not be selected. Synthesize a minimal
     // seed so the client can be built for the availability check and model
     // listing; the real models are discovered from the endpoint.
-    // chatgpt too: its models are the signed-in account's own list, fetched live.
-    if (type === 'openai-compatible' || type === 'azure' || type === 'chatgpt') {
+    // The plans too: their models are the signed-in account's own list, fetched live.
+    if (type === 'openai-compatible' || type === 'azure' || isPlanBilled({ provider: type })) {
       return {
         id: type, name: type, provider: type,
         contextWindow: 32_000, isVisionCapable: false,
@@ -3087,6 +3098,8 @@ export class CascadeRouter extends EventEmitter {
     // An open checkpoint now knows a run's own writes reach it (via the board),
     // so /undo can leave what another program changed meanwhile.
     noteRunStarted();
+    const copilot = this.config?.providers.find((one) => one.type === 'copilot');
+    if (copilot) this.copilotFor(copilot).begin();
     this.restoreRunTextTools();
     // A new board each run: its stored answers belong to the run that got them.
     // The facts that last carry over through the project's knowledge.

@@ -29,6 +29,7 @@ CASCADE.md
 scripts/*
 !scripts/refresh-benchmarks.mjs
 !scripts/refresh-pricing.mjs
+!scripts/pin-copilot-kit.mjs
 !scripts/publish-release.sh
 !scripts/publish-release.ps1
 # Benchmark aggregator: engine, tests, and per-source data (CI reads these).

@@ -13,6 +13,7 @@ import { RelaySettingsPanel } from './RelaySettingsPanel.js';
 import { WorkspaceSettingsPanel } from './WorkspaceSettingsPanel.js';
 import { UpdatesPanel } from './UpdatesPanel.js';
 import { ChatGptPlanSection } from '../components/ChatGptPlan.js';
+import { CopilotPlanSection } from '../components/CopilotPlan.js';
 import { KeyHelp } from '../components/KeyHelp.js';
 import { refreshOnPlanChange } from '../lib/chatgpt-plan.js';
 import { COMMANDS_HINT, COMMANDS_LABELS, COMMANDS_OPTIONS } from '../lib/commands-setting.js';
@@ -408,6 +409,7 @@ export function SettingsView({ socket }: Props) {
   useEffect(() => { fetchModels(); }, []);
   // The model lists follow the ChatGPT account: a sign-in, sign-out or switch fetches them again.
   useEffect(() => refreshOnPlanChange(window.cascade?.chatgpt, () => { void fetchModels(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => window.cascade?.copilot?.onChanged((v) => { if (!v.connecting) void fetchModels(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Also listen to the live backend snapshot when a socket is connected.
   useEffect(() => {
@@ -623,6 +625,7 @@ export function SettingsView({ socket }: Props) {
                 Keys are stored in your local Cascade config and never sent to any server other than the model provider.
               </p>
               <ChatGptPlanSection />
+              <CopilotPlanSection />
               {[
                 { id: 'anthropic', label: 'Anthropic', val: anthropicKey, set: setAnthropicKey, placeholder: 'sk-ant-…', url: anthropicUrl, setUrl: touchEndpoint('anthropic', setAnthropicUrl) },
                 { id: 'openai', label: 'OpenAI', val: openaiKey, set: setOpenaiKey, placeholder: 'sk-…', url: openaiUrl, setUrl: touchEndpoint('openai', setOpenaiUrl) },

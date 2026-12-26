@@ -172,7 +172,9 @@ export function registerAppAccessRoutes(app: Express, env: CloudEnv, store: Clou
       res.status(400).json({ error: 'Those provider keys are not complete. Check them under API keys and try again.' });
       return;
     }
-    const providers = parsed.data as ProviderConfig[];
+    // Copilot has no key to save, and is for runs a person starts and watches themselves.
+    const providers = (parsed.data as ProviderConfig[]).filter((p) => p.type !== 'copilot');
+    if (!providers.length) { res.status(400).json({ error: 'GitHub Copilot can\'t be used by apps and scheduled tasks. Add an API key first.' }); return; }
     const userId = req.session!.userId;
     const blob = encryptAtRest(JSON.stringify(providers), env.APP_PROVIDER_KEYS_SECRET, PROVIDER_KEYS_PURPOSE, providerKeysContext(userId));
     store.setAppProviderKeys(userId, blob, JSON.stringify(summarizeProviders(providers)), Date.now());

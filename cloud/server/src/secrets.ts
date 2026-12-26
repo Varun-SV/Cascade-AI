@@ -16,7 +16,7 @@ const KEY_CACHE = new Map<string, Buffer>();
  * One key per purpose, so a blob made for one use never decrypts as another's. MCP
  * tokens keep the salt they were first written with.
  */
-export type AtRestPurpose = 'cascade-mcp-oauth-v1' | 'cascade-browser-endpoint-v1' | 'cascade-app-provider-keys-v1';
+export type AtRestPurpose = 'cascade-mcp-oauth-v1' | 'cascade-browser-endpoint-v1' | 'cascade-app-provider-keys-v1' | 'cascade-copilot-v1';
 
 function keyFor(secret: string, purpose: AtRestPurpose): Buffer {
   const id = `${purpose}\u0000${secret}`;

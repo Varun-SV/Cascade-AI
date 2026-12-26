@@ -373,13 +373,13 @@ export function isLocalEndpoint(cfg: Pick<ProviderConfig, 'type' | 'baseUrl' | '
 }
 
 /**
- * Models billed to the user's ChatGPT plan, not per token. Their calls cost no
+ * Models on a plan the user pays for anyway (ChatGPT, GitHub Copilot), not billed per token. Their calls cost no
  * money (tokens are still counted), which is a real $0 rather than a missing
  * price, so budget guards and cost readouts treat them as free. Deliberately
  * NOT `isLocal`: that flag also means "runs on this machine" for privacy.
  */
 export function isPlanBilled(model: Pick<ModelInfo, 'provider'>): boolean {
-  return model.provider === 'chatgpt';
+  return model.provider === 'chatgpt' || model.provider === 'copilot';
 }
 
 // ── Resolution for a ModelInfo ────────────────

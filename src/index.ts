@@ -17,7 +17,7 @@ export * from './core/verification/index.js';
 export { setUnsandboxedNoticeStore, fileNoticeStore, UNSANDBOXED_NOTICE, commandsMode, COMMANDS_MODES, type CommandsMode, type NoticeStore } from './tools/jail/unsandboxed.js';
 export { runCascade, createCascade, streamCascade } from './sdk/index.js';
 
-export { ConfigManager, hasUsableProvider, hasProviderCredential, applyProviderApiKey, withChatGptPlan } from './config/index.js';
+export { ConfigManager, hasUsableProvider, hasProviderCredential, applyProviderApiKey, withPlans } from './config/index.js';
 export { useProjectStateDir, projectStateDir, statePath, globalDir, STATE } from './config/project-state.js';
 // The schema `createCascade` validates against. Exported so an embedder can
 // check a config it assembled BEFORE handing it over — the parse strips keys it
@@ -47,6 +47,14 @@ export { sameCredentialEndpoint, credentialEndpointIdentity, hasDefaultEndpoint 
 export { sameAzureEndpoint } from './config/azure-endpoint.js';
 // ChatGPT plan usage (Sign in with ChatGPT). CLI and desktop only.
 export * from './auth/chatgpt/index.js';
+// The person's own GitHub Copilot plan.
+export { connectCopilotHere, copilotClientId, copilotQuotas, copilotUsable, disconnectCopilotHere, readCopilotAccount, type CopilotStep } from './auth/copilot/index.js';
+export { copilotHost } from './providers/copilot/host.js';
+// For a server, where each person has a sign-in of their own.
+export { lendCopilot, quotaText, renew as renewCopilotToken, lastsLongEnough as copilotTokenLasts, secondsLeft as copilotSecondsLeft, tokenForCode as copilotTokenForCode, whoIs as copilotWhoIs, type GitHubToken as CopilotGitHubToken } from './auth/copilot/index.js';
+export { copilotKitIsIn, fetchCopilotKit, keepCopilotKitIn } from './providers/copilot/kit.js';
+export { CopilotError } from './providers/copilot/errors.js';
+export { CopilotProvider, type CopilotSignIn } from './providers/copilot.js';
 export { Keystore } from './config/keystore.js';
 export { CascadeIgnore } from './config/ignore.js';
 export { MemoryStore } from './memory/store.js';

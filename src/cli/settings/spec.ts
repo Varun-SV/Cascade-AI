@@ -14,6 +14,7 @@ import { listThemes, resolveThemeName } from '../themes/index.js';
 import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
 import { normalizeProxySettings } from '../../utils/proxy.js';
 import { RUN_DEPTHS, depthForTier, parseDepth, tierForDepth } from '../../core/depth.js';
+import { copilotClientId } from '../../auth/copilot/index.js';
 
 export type SectionId = 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
 
@@ -29,7 +30,7 @@ export const SECTIONS: ReadonlyArray<{ id: SectionId; title: string }> = [
 ];
 
 /** Something a setting does rather than a value it holds; the REPL carries it out. */
-export type ActionId = 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints' | 'chatgpt-signin' | 'chatgpt-signout' | 'chatgpt-status';
+export type ActionId = 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints' | 'chatgpt-signin' | 'chatgpt-signout' | 'chatgpt-status' | 'copilot-signin' | 'copilot-signout' | 'copilot-status';
 
 export interface SettingItem {
   /** What /settings <id> <value> names it by. */
@@ -109,6 +110,11 @@ export const SETTINGS: SettingItem[] = [
   { id: 'chatgpt', section: 'models', label: 'ChatGPT plan: Continue with ChatGPT', help: 'Use your ChatGPT plan for eligible requests, with usage included in your plan. Opens your browser. Not the same as signing in to Cascade Cloud.', kind: 'action', action: 'chatgpt-signin' },
   { id: 'chatgpt-status', section: 'models', label: 'ChatGPT plan: status and usage', help: 'Which ChatGPT account is active, whether plan usage is on, and where to manage usage (https://chatgpt.com/settings/usage).', kind: 'action', action: 'chatgpt-status' },
   { id: 'chatgpt-signout', section: 'models', label: 'ChatGPT plan: sign out', help: 'Revoke the ChatGPT session and clear its tokens on this machine.', kind: 'action', action: 'chatgpt-signout' },
+  ...(copilotClientId() ? [
+    { id: 'copilot', section: 'models', label: 'GitHub Copilot: connect', help: 'Use the models of your own Copilot plan. You type a code in at github.com, and GitHub\'s kit is fetched once (about 110 MB).', kind: 'action', action: 'copilot-signin' },
+    { id: 'copilot-status', section: 'models', label: 'GitHub Copilot: status', help: 'Who is connected, and what is left of the plan.', kind: 'action', action: 'copilot-status' },
+    { id: 'copilot-signout', section: 'models', label: 'GitHub Copilot: disconnect', help: 'Removes the sign-in and GitHub\'s kit from this computer.', kind: 'action', action: 'copilot-signout' },
+  ] satisfies SettingItem[] : []),
   { id: 'ollama', section: 'models', label: 'Ollama address', help: 'Where your local Ollama runs, e.g. http://localhost:11434. Empty: not used.', kind: 'text',
     get: (c) => c.providers.find((p) => p.type === 'ollama')?.baseUrl,
     set: (c, v) => {

@@ -20,6 +20,7 @@ import { registerRelayIpc } from './relay-ipc';
 import { applyChromiumProxy, proxyLoginAnswer, type ChromiumProxy } from './proxy-session';
 import { registerWorkspaceIpc } from './workspace-ipc';
 import { registerChatGptIpc } from './chatgpt-ipc';
+import { registerCopilotIpc } from './copilot-ipc';
 import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { folderProblem, startingFolder } from './workspace-folder';
@@ -81,6 +82,7 @@ function mapProvider(id: string): { type: string | null; baseUrl?: string } {
     case 'ollama': return { type: 'ollama' };
     // No key to store: its row follows the sign-in (see syncPlanRow).
     case 'chatgpt': return { type: 'chatgpt' };
+    case 'copilot': return { type: 'copilot' };
     default: return { type: null };
   }
 }
@@ -676,9 +678,9 @@ function registerIPC(): void {
           return { ok: false, onboardingDone: false, field: 'workspace', error: `Cascade's settings could not be loaded, so nothing was saved${backendError ? `: ${backendError}` : '.'} Try another folder, or restart the app; if it happens again, reinstall it.` };
         }
       }
-      // Onboarding with the ChatGPT plan: the sign-in already happened, and IS the provider. Take it
+      // Onboarding with a plan (ChatGPT, GitHub Copilot): the sign-in already happened, and IS the provider. Take it
       // into the live config so the usable-provider check below sees it, and so the wizard can finish.
-      if (cfg.provider === 'chatgpt') syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
+      if (cfg.provider === 'chatgpt' || cfg.provider === 'copilot') syncPlanRow(cascadeConfig, (loadCore() as unknown as { withPlans: PlanRowFn }).withPlans);
       // Prefer a user-supplied base URL (Azure / OpenAI-compatible endpoint) over
       // the provider's built-in default — onboarding used to drop it entirely.
       const baseUrl = cfg.baseUrl?.trim() || mapped.baseUrl;
@@ -966,17 +968,19 @@ function registerIPC(): void {
   // This app as one of the user's devices, for their cloud runs: off until turned on in Settings.
   let workspace: ReturnType<typeof registerWorkspaceIpc> | null = null;
   registerRelayIpc({ loadCore, cloudAuth: () => cloudAuth, mainWindow: () => mainWindow, onForgotten: () => workspace?.deviceChanged() });
-  // ChatGPT plan usage: the sign-in runs here, in the main process; the window sees emails and states.
-  registerChatGptIpc({
+  // The person's own plans: the sign-in runs here, in the main process; the window sees names and states.
+  const plans = {
     loadCore,
     mainWindow: () => mainWindow,
-    // A sign-in or sign-out changes whether the plan is a usable provider: the live config follows,
+    // A sign-in or sign-out changes whether a plan is a usable provider: the live config follows,
     // and the next run (each builds its own Cascade over this object) sees it.
     onChanged: () => {
       if (!cascadeConfig) return;
-      syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
+      syncPlanRow(cascadeConfig, (loadCore() as unknown as { withPlans: PlanRowFn }).withPlans);
     },
-  });
+  };
+  registerChatGptIpc(plans);
+  registerCopilotIpc(plans);
   // A folder on this computer as a cloud run's workspace: serves with the same pairing; off until turned on.
   workspace = registerWorkspaceIpc({ loadCore, cloudAuth: () => cloudAuth, mainWindow: () => mainWindow, ensureWindow: () => { if (!mainWindow && app.isReady()) createWindow(); } });
 }

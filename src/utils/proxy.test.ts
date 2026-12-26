@@ -18,7 +18,7 @@ import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import {
   applyProxyConfig, connectViaProxy, installProxyDispatcher, matchesNoProxy, normalizeProxySettings,
-  proxyFetch, proxyHttpAgentFor, redactProxyUrl, resolveProxy, setProxySettings, upstreamProxyFor,
+  proxyFetch, proxyHttpAgentFor, redactProxyUrl, proxyEnvironment, resolveProxy, setProxySettings, upstreamProxyFor,
 } from './proxy.js';
 import { nodeHttpFetch } from './net.js';
 import { SsrfBlockedError, safeFetch } from '../tools/utils/safe-fetch.js';
@@ -93,6 +93,17 @@ describe('resolveProxy', () => {
     expect(resolveProxy('ftp://x.example/', {}, { url: 'http://p:1' })).toBeUndefined();
     expect(resolveProxy('not a url', {}, { url: 'http://p:1' })).toBeUndefined();
     expect(resolveProxy('wss://x.example/', {}, { url: 'http://p:1' })?.url).toBe('http://p:1');
+  });
+});
+
+describe('proxyEnvironment', () => {
+  it('says to a program what Cascade itself would do', () => {
+    expect(proxyEnvironment({}, undefined)).toEqual({});
+    expect(proxyEnvironment({ NO_PROXY: 'x' }, { noProxy: 'y' })).toEqual({});
+    expect(proxyEnvironment({ http_proxy: 'p:1', NO_PROXY: 'a.b, localhost' }, { noProxy: '*.c' })).toEqual({ HTTPS_PROXY: 'http://p:1', HTTP_PROXY: 'http://p:1', NO_PROXY: 'localhost,127.0.0.1,::1,a.b,.c' });
+    expect(proxyEnvironment({ https_proxy: 'http://u:a%40b@p:1/' }, undefined)).toEqual({ HTTPS_PROXY: 'http://u:a%40b@p:1', NO_PROXY: 'localhost,127.0.0.1,::1' });
+    // A proxy that is set in Cascade replaces the environment's, its exceptions included.
+    expect(proxyEnvironment({ HTTPS_PROXY: 'http://other:1', NO_PROXY: 'a.b' }, { url: 'https://old:x@p:2', username: 'u', password: 'ü@' })).toEqual({ HTTPS_PROXY: 'https://u:%C3%BC%40@p:2', HTTP_PROXY: 'https://u:%C3%BC%40@p:2', NO_PROXY: 'localhost,127.0.0.1,::1' });
   });
 });
 

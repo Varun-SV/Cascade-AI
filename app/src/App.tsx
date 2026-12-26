@@ -31,6 +31,7 @@ import { ApprovalModal } from './components/ApprovalModal.js';
 import { RelayConsentModal } from './components/RelayConsentModal.js';
 import { ChatGptNotices } from './components/ChatGptPlan.js';
 import { isUsageLimitMessage, type PlanViewState } from './lib/chatgpt-plan.js';
+import type { CopilotViewState } from './components/CopilotPlan.js';
 import { RelayRunBanner } from './components/RelayRunBanner.js';
 import { WorkspaceConsentModal } from './components/WorkspaceConsentModal.js';
 import { WorkspaceServingBanner } from './components/WorkspaceServingBanner.js';
@@ -180,6 +181,15 @@ declare global {
         onAsk(cb: (a: { id: number; runId: string; expiresAt: number; sites?: string[] }) => void): void;
         onAskClosed(cb: (a: { id: number }) => void): void;
         onStatus(cb: (s: RelayStatus) => void): void;
+      };
+      copilot?: {
+        status(): Promise<CopilotViewState>;
+        connect(): Promise<{ ok: true } | { ok: false; error: string }>;
+        cancel(): Promise<{ ok: true }>;
+        disconnect(): Promise<{ ok: true } | { ok: false; error: string }>;
+        quotas(): Promise<{ ok: true; lines: string[] } | { ok: false; error: string }>;
+        open(page: 'usage' | 'consent' | 'code'): Promise<unknown>;
+        onChanged(cb: (v: CopilotViewState) => void): () => void;
       };
       chatgpt?: {
         status(): Promise<PlanViewState>;

@@ -22,7 +22,7 @@ export interface PlanViewState {
 export interface PlanChangeSource { onChanged?: (cb: (v: PlanViewState) => void) => () => void }
 
 /**
- * Run `refetch` whenever a ChatGPT sign-in, sign-out or account switch happens,
+ * Run `refetch` whenever somebody signs in to a plan (ChatGPT, GitHub Copilot), signs out or switches,
  * so the plan's models appear (or the previous account's disappear) without a
  * restart. Returns the unsubscribe, for an effect's cleanup.
  */
