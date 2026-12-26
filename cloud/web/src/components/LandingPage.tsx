@@ -7,7 +7,6 @@ import { devLogin } from '../lib/api.js';
 import { savePendingPrompt } from '../lib/pendingPrompt.js';
 import { keepOpenChat } from '../lib/openChat.js';
 import CascadeMark from './CascadeMark.js';
-import ComparisonSection from './ComparisonSection.js';
 import DownloadSection from './DownloadSection.js';
 import LeaderboardSection from './LeaderboardSection.js';
 import Modal from './Modal.js';
@@ -357,8 +356,6 @@ export default function LandingPage({ config, onDevLogin, reduceMotion = false }
               ))}
             </div>
           </section>
-
-          <ComparisonSection h2={h2} />
 
           <LeaderboardSection h2={h2} />
 

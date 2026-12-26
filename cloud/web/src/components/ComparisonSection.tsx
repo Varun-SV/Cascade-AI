@@ -8,6 +8,9 @@ const SIDES: ReadonlyArray<[Side, string]> = [['cascade', 'Cascade'], ['alone', 
  * What the extra work of a team is good for, measured: one mark for every run,
  * with what it cost right beside it. A run is told apart by what stands in its
  * mark, a tick or the number of checks it missed, and not by colour.
+ *
+ * It is not on the front page: the lead is small for what it costs, which takes the README's room to
+ * tell. Its tests also hold the README's numbers against the record of the runs.
  */
 export default function ComparisonSection({ h2 }: { h2: string }) {
   const [cascade, alone] = [tally('cascade'), tally('alone')];
