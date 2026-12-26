@@ -68,6 +68,18 @@ describe('GitHub Copilot under API keys', () => {
     expect(asked.filter((a) => a === 'GET /api/copilot')).toHaveLength(3);
   });
 
+  it('says when the server could not fetch what it needs, and asks no more by itself', async () => {
+    vi.useFakeTimers();
+    const asked = server(view({ login: 'octo', preparing: true }), view({ login: 'octo', failed: true }));
+    render(<Page />);
+    for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+    expect(screen.getByRole('alert')).toHaveTextContent('could not fetch what it needs for Copilot. It tries again with your next run.');
+    expect(screen.queryByText(/The server is fetching/)).not.toBeInTheDocument();
+    expect(screen.getByText('connected as octo')).toBeInTheDocument();
+    expect(run()).toBe('openai copilot');
+    expect(asked.filter((a) => a === 'GET /api/copilot')).toHaveLength(2);
+  });
+
   it('is gone after disconnecting, and says so when a sign-in ran out', async () => {
     const asked = server(view({ login: 'octo', ready: true }));
     render(<Page />);

@@ -3,9 +3,12 @@
 // A person connects it with GitHub's redirect. What GitHub gives is kept encrypted, readable only as
 // that person's, and used for the runs that person starts and watches: not for an outside app's
 // (/v1) or a scheduled one. The browser never sees a token. It only says that a run may use Copilot;
-// whose, the session decides. GitHub's kit is fetched when the first person connects.
+// whose, the session decides. GitHub's kit is fetched when the first person connects, to a disk of its
+// own (kitFolder): never beside the database, which it would leave without room.
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Express, Response } from 'express';
 import {
@@ -22,6 +25,33 @@ const contextOf = (userId: string): string => `copilot:${userId}`;
 const CHANGED = 'GitHub Copilot was disconnected, or connected with another account, while this was running. Start it again.';
 const STATE_COOKIE = 'cascade_copilot_state';
 const STATE_TTL_MS = 10 * 60_000;
+
+/**
+ * Where the kit is kept: COPILOT_KIT_DIR, or the system's temporary folder, from which it is fetched
+ * again when that was emptied. Others on the machine can write there too, and the kit is a program:
+ * so only in a folder that is this user's alone.
+ */
+export function kitFolder(env: Pick<CloudEnv, 'COPILOT_KIT_DIR'>, tmp = os.tmpdir()): string {
+  if (env.COPILOT_KIT_DIR) return path.resolve(env.COPILOT_KIT_DIR);
+  const me = process.getuid?.();
+  const own = path.join(tmp, `cascade-kit${me === undefined ? '' : `-${me}`}`);
+  try { fs.mkdirSync(own, { mode: 0o700 }); return own; } catch { /* there already */ }
+  const is = fs.lstatSync(own, { throwIfNoEntry: false });
+  return is?.isDirectory() && (me === undefined || (is.uid === me && (is.mode & 0o022) === 0)) ? own : fs.mkdtempSync(path.join(tmp, 'cascade-kit-'));
+}
+
+/** The first version kept the kit beside the database. To be called before that is opened: the disk may be full of it. */
+export function clearKitFromData(env: Pick<CloudEnv, 'DATA_DIR' | 'COPILOT_KIT_DIR'>): boolean {
+  const data = path.resolve(env.DATA_DIR);
+  if (env.COPILOT_KIT_DIR && path.resolve(env.COPILOT_KIT_DIR) === data) return false;
+  const old = path.join(data, 'copilot');
+  try {
+    const its = fs.readdirSync(old).filter((name) => name === 'download' || name === 'kit.lock' || /^kit-\d/.test(name));
+    for (const name of its) fs.rmSync(path.join(old, name), { recursive: true, force: true });
+    if (!fs.readdirSync(old).length) fs.rmdirSync(old);
+    return its.length > 0;
+  } catch { return false; } // it was never there
+}
 
 /** What GitHub is asked through, so that tests can stand in for it. */
 export interface CopilotGitHub {
@@ -40,6 +70,8 @@ type Kept = CopilotGitHubToken & { connection: string };
 export class CopilotAccounts {
   private readonly renewing = new Map<string, Promise<Kept>>();
   private kit: Promise<void> | undefined;
+  /** The last attempt to fetch the kit failed, and there has been none since. */
+  private failed = false;
 
   constructor(private readonly env: CloudEnv, private readonly store: CloudStore, private readonly github: CopilotGitHub = REAL) {}
 
@@ -69,7 +101,7 @@ export class CopilotAccounts {
   prepare(): Promise<void> {
     if (this.github.kitIsIn()) return Promise.resolve();
     return (this.kit ??= this.github.fetchKit()
-      .catch((e: unknown) => { console.warn('[copilot] GitHub\'s kit could not be fetched:', e instanceof Error ? e.message : String(e)); })
+      .then(() => { this.failed = false; }, (e: unknown) => { this.failed = true; console.warn('[copilot] GitHub\'s kit could not be fetched:', e instanceof Error ? e.message : String(e)); })
       .finally(() => { this.kit = undefined; }));
   }
 
@@ -86,11 +118,16 @@ export class CopilotAccounts {
     }).catch(() => undefined); // it is gone here in any case
   }
 
-  view(userId: string): { offered: boolean; login: string | null; ready: boolean; preparing: boolean } {
+  /** At the start of the server: fetches the kit where somebody is connected already. */
+  async prepareIfUsed(): Promise<void> { if (this.offered && this.store.hasCopilotAccounts()) await this.prepare(); }
+
+  view(userId: string): { offered: boolean; login: string | null; ready: boolean; preparing: boolean; failed: boolean } {
     const row = this.offered ? this.store.getCopilotAccount(userId) : null;
     const signedIn = Boolean(row?.blob);
-    return { offered: this.offered, login: row?.login ?? null, ready: signedIn && this.github.kitIsIn(), preparing: signedIn && !this.github.kitIsIn() };
+    return { offered: this.offered, login: row?.login ?? null, ready: signedIn && this.github.kitIsIn(), preparing: signedIn && !this.github.kitIsIn() && !this.stuck, failed: signedIn && !this.github.kitIsIn() && this.stuck };
   }
+
+  private get stuck(): boolean { return this.failed && !this.kit; }
 
   /**
    * This person's sign-in as it is now, for one run: another account that is connected later is for
@@ -168,7 +205,7 @@ const accounts = new WeakMap<CloudStore, CopilotAccounts>();
 export function copilotAccounts(env: CloudEnv, store: CloudStore): CopilotAccounts {
   let one = accounts.get(store);
   if (!one) {
-    keepCopilotKitIn(path.resolve(env.DATA_DIR));
+    keepCopilotKitIn(kitFolder(env));
     accounts.set(store, one = new CopilotAccounts(env, store));
   }
   return one;

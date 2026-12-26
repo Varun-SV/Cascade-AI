@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { clearKitFromData, copilotAccounts } from './copilot.js';
 import { loadEnv, dataDirIsRailwayVolume } from './env.js';
 import { CloudStore, complimentaryProAccounts } from './db.js';
 import { DEFAULT_PRO_MAX_CONCURRENT_RUNS, setProMaxConcurrentRuns } from './entitlements.js';
@@ -40,6 +41,7 @@ export function bootstrap() {
     const remove = env.OLD_RUN_RECORDS === 'delete';
     console.log(describeOldRunRecords(oldRunRecords(path.resolve(env.DATA_DIR), { remove }), remove));
   }
+  if (clearKitFromData(env)) console.log('[copilot] removed GitHub\'s kit from the disk of the database');
   const store = new CloudStore(dbPath);
   // Pro's runs-at-once limit, when the operator has set one.
   setProMaxConcurrentRuns(env.PRO_MAX_CONCURRENT_RUNS ?? DEFAULT_PRO_MAX_CONCURRENT_RUNS);
@@ -75,6 +77,8 @@ export function bootstrap() {
   // but an asset nobody ever opens again is exactly the one that would
   // otherwise sit on the volume forever — so the process sweeps on a timer too.
   const stopMediaSweeper = startPendingMediaSweeper(env, store);
+
+  void copilotAccounts(env, store).prepareIfUsed();
 
   // One line per free web search: which sources answered, never what was asked.
   logOpenWebSearches();

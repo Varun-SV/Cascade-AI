@@ -19,7 +19,7 @@
 
 What to know:
 
-- When the first person connects, the server fetches GitHub's kit from `registry.npmjs.org`, about 110 MB (275 MB unpacked), into `DATA_DIR/copilot`. It needs to reach `github.com`, `api.github.com` and `api.githubcopilot.com` as well.
+- When the first person connects, the server fetches GitHub's kit from `registry.npmjs.org`, about 110 MB (275 MB unpacked, 450 MB of room while it does so), into the system's temporary folder, and again when that was emptied. Set `COPILOT_KIT_DIR` to keep it elsewhere, but not on a small disk that the database is on. It needs to reach `github.com`, `api.github.com` and `api.githubcopilot.com` as well.
 - The kit runs as one process beside the server, some 120 MB of memory, for all people together. Ten minutes after its last use it ends.
 - It is a program of its own that needs the system's certificates and OpenSSL 3. Both Dockerfiles install them.
 - A new `APP_PROVIDER_KEYS_SECRET` makes the kept sign-ins unreadable: people connect again.
