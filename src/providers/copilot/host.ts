@@ -6,20 +6,23 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { proxyEnvironment } from '../../utils/proxy.js';
 import { loadCopilotKit } from './kit.js';
 import type { CopilotClient, CopilotKit } from './kit-types.js';
 
-/** What the runtime gets from Cascade's environment: how to reach the network. Never a key, or another GitHub sign-in. */
-const HANDED_ON = ['PATH', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'LANG', 'SystemRoot', 'windir', 'ComSpec'];
+/** What the runtime gets from Cascade's environment, beside the proxy to go through. Never a key, or another GitHub sign-in. */
+const HANDED_ON = ['PATH', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'LANG', 'SystemRoot', 'windir', 'ComSpec'];
 
 /** So long after the last use the runtime goes on, some 120 MB of memory, in case it is needed again. */
 const IDLE_MS = 10 * 60_000;
 
 export interface CopilotHostDeps { load?: () => Promise<CopilotKit>; env?: NodeJS.ProcessEnv }
 
+/** One start of the runtime. Its folder goes with it, and only with it: another may have been started already. */
+interface Runtime { client: Promise<CopilotClient>; clear: () => void; proxy: string }
+
 export class CopilotHost {
-  private running: Promise<CopilotClient> | undefined;
-  private folder: string | undefined;
+  private running: Runtime | undefined;
   private users = 0;
   private idle: NodeJS.Timeout | undefined;
 
@@ -35,15 +38,29 @@ export class CopilotHost {
   }
 
   private client(): Promise<CopilotClient> {
-    return (this.running ??= this.start().catch((e: unknown) => { this.running = undefined; this.clear(); throw e; }));
+    const proxy = proxyEnvironment(this.deps.env ?? process.env);
+    // It only learns of a proxy when it starts. Where that has changed, and nobody else is at it, it starts anew.
+    if (this.running && this.running.proxy !== JSON.stringify(proxy) && this.users <= 1) void this.stop();
+    if (this.running) return this.running.client;
+    let folder: string | undefined;
+    const clear = (): void => {
+      process.removeListener('exit', clear);
+      if (folder) try { fs.rmSync(folder, { recursive: true, force: true }); } catch { /* the system clears its temporary folder */ }
+    };
+    const client = this.start(proxy, () => {
+      process.once('exit', clear);
+      return (folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-copilot-')));
+    });
+    const one = this.running = { client, clear, proxy: JSON.stringify(proxy) };
+    client.catch(() => { if (this.running === one) this.running = undefined; clear(); });
+    return client;
   }
 
-  private async start(): Promise<CopilotClient> {
+  private async start(proxy: Record<string, string>, makeFolder: () => string): Promise<CopilotClient> {
     const { CopilotClient: Client, RuntimeConnection } = await (this.deps.load ?? loadCopilotKit)();
-    const folder = this.folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-copilot-'));
-    process.once('exit', this.clear);
+    const folder = makeFolder();
     const from = this.deps.env ?? process.env;
-    const env: Record<string, string | undefined> = { COPILOT_TELEMETRY_DISABLED: 'true', HOME: folder, USERPROFILE: folder, TMPDIR: folder, TEMP: folder, TMP: folder };
+    const env: Record<string, string | undefined> = { ...proxy, COPILOT_TELEMETRY_DISABLED: 'true', HOME: folder, USERPROFILE: folder, TMPDIR: folder, TEMP: folder, TMP: folder };
     for (const name of HANDED_ON) if (from[name] !== undefined) env[name] = from[name];
     const client = new Client({
       mode: 'empty',
@@ -57,25 +74,21 @@ export class CopilotHost {
 
   /** The runtime is gone, or no longer answers: the next request starts another. */
   async restart(gone: CopilotClient): Promise<void> {
-    if (await this.running?.catch(() => undefined) !== gone) return;
+    const one = this.running;
+    if (await one?.client.catch(() => undefined) !== gone || this.running !== one) return;
     this.running = undefined;
     await gone.forceStop().catch(() => {});
-    this.clear();
+    one!.clear();
   }
 
   async stop(): Promise<void> {
     clearTimeout(this.idle);
-    const client = await this.running?.catch(() => undefined);
+    const one = this.running;
     this.running = undefined;
+    const client = await one?.client.catch(() => undefined);
     await client?.stop().catch(() => client.forceStop().catch(() => {}));
-    this.clear();
+    one?.clear();
   }
-
-  private readonly clear = (): void => {
-    process.removeListener('exit', this.clear);
-    if (this.folder) try { fs.rmSync(this.folder, { recursive: true, force: true }); } catch { /* the system clears its temporary folder */ }
-    this.folder = undefined;
-  };
 }
 
 let shared: CopilotHost | undefined;

@@ -133,6 +133,23 @@ describe('GitHub Copilot on a server', () => {
     expect((await call('/api/copilot/left', ann.cookie)).status).toBe(409);
   });
 
+  it.each([['renews', async () => token('ghu_2')], ['refuses', async () => { throw new CopilotError('has run out', 'sign_in_required'); }]])('keeps the account that was connected while GitHub %s the one before', async (_how, said) => {
+    const ann = user('ann');
+    github.tokenForCode.mockResolvedValueOnce(token('ghu_1', 1));
+    await copilot.connect(ann.id, 'c', 'v');
+    let answer!: () => void;
+    const waits = new Promise<void>((done) => { answer = done; });
+    github.renew.mockImplementationOnce(async () => { await waits; return said(); });
+    const asked = copilot.signIn(ann.id).token().then((t) => t.accessToken, (e: CopilotError) => e.kind);
+    await copilot.disconnect(ann.id);
+    github.tokenForCode.mockResolvedValueOnce(token('ghu_9'));
+    github.whoIs.mockResolvedValueOnce('hubot');
+    await copilot.connect(ann.id, 'c', 'v');
+    answer();
+    expect(await asked).toBe('ghu_9');
+    expect([copilot.view(ann.id).login, (await copilot.signIn(ann.id).token()).accessToken]).toEqual(['hubot', 'ghu_9']);
+  });
+
   it('takes it back here and at GitHub, and does not come back while a renewal is under way', async () => {
     const ann = user('ann');
     await copilot.connect(ann.id, 'c', 'v');
@@ -147,7 +164,7 @@ describe('GitHub Copilot on a server', () => {
     const waiting = copilot.signIn(ann.id).token();
     await copilot.disconnect(ann.id);
     answer(token('ghu_5'));
-    await waiting;
+    await expect(waiting).rejects.toMatchObject({ kind: 'sign_in_required' });
     expect(store.getCopilotAccount(ann.id)).toBeNull();
   });
 

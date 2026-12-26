@@ -109,18 +109,23 @@ export class CopilotAccounts {
     };
   }
   private async renew(userId: string, token: CopilotGitHubToken): Promise<CopilotGitHubToken> {
-    const login = this.store.getCopilotAccount(userId)?.login ?? '';
+    const was = this.store.getCopilotAccount(userId);
+    // Disconnected, or connected with another account, while GitHub was answering: then only that counts.
+    const same = (): boolean => this.store.getCopilotAccount(userId)?.blob === was?.blob;
+    let refused: CopilotError | undefined;
     try {
       if (!token.refreshToken) throw new CopilotError('The GitHub sign-in has run out. Connect GitHub Copilot again.', 'sign_in_required');
       const next = await this.github.renew(this.env.GITHUB_COPILOT_CLIENT_ID!, token.refreshToken, this.env.GITHUB_COPILOT_CLIENT_SECRET!);
-      // Disconnected while GitHub was answering: then it stays that way.
-      if (this.store.getCopilotAccount(userId)?.blob) this.write(userId, login, next);
-      return next;
+      if (was && same()) { this.write(userId, was.login, next); return next; }
     } catch (e) {
+      if (!(e instanceof CopilotError && e.kind === 'sign_in_required')) throw e;
+      refused = e;
       // GitHub renews it no more: whose it was is kept, to say so, and no token.
-      if (e instanceof CopilotError && e.kind === 'sign_in_required' && this.store.getCopilotAccount(userId)) this.store.setCopilotAccount(userId, login, null, Date.now());
-      throw e;
+      if (was && same()) this.store.setCopilotAccount(userId, was.login, null, Date.now());
     }
+    const now = this.read(userId);
+    if (now && now.expiresAt > Date.now()) return now;
+    throw refused ?? new CopilotError('GitHub Copilot is not connected any more. Connect it under Settings > API keys.', 'sign_in_required');
   }
 
   /**

@@ -38,7 +38,7 @@ export async function connectCopilotHere(onStep: (step: CopilotStep) => void, si
 /** Signs out here, and removes the kit. Whether anybody was signed in. */
 export async function disconnectCopilotHere(): Promise<boolean> {
   await copilotHost().stop();
-  const was = copilotSignIn().signOut();
+  const was = await copilotSignIn().signOut();
   await removeCopilotKit();
   return was;
 }

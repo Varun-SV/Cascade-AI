@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chatGptDir as cascadeDir } from '../../auth/chatgpt/store.js';
-import { alone, fetchPinned, sizeOf } from '../../utils/fetch-file.js';
+import { alone, fetchPinned } from '../../utils/fetch-file.js';
 import { unpackNpm } from '../../utils/unpack-npm.js';
 import kit from './kit.json' with { type: 'json' };
 import type { CopilotKit } from './kit-types.js';
@@ -64,12 +64,10 @@ export async function fetchCopilotKit(onProgress: (share: number) => void = () =
       const short = one.name.split('/').at(-1)!;
       const archive = path.join(parts, `${one.name.replace(/[^\w.-]/g, '-')}-${one.version}.tgz`);
       const [algorithm, value] = [one.integrity.slice(0, 6), one.integrity.slice(7)] as ['sha512', string];
-      if (await sizeOf(archive) !== one.bytes) {
-        await fetchPinned({
-          url: `https://registry.npmjs.org/${one.name}/-/${short}-${one.version}.tgz`, target: archive, bytes: one.bytes,
-          checksum: { algorithm, encoding: 'base64', value }, what: 'The Copilot kit', from: 'npm',
-        }, (got) => onProgress((before + got) / all), signal);
-      }
+      await fetchPinned({
+        url: `https://registry.npmjs.org/${one.name}/-/${short}-${one.version}.tgz`, target: archive, bytes: one.bytes,
+        checksum: { algorithm, encoding: 'base64', value }, what: 'The Copilot kit', from: 'npm',
+      }, (got) => onProgress((before + got) / all), signal);
       before += one.bytes;
       onProgress(before / all);
       archives.push([one, archive]);

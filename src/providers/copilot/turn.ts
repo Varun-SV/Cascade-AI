@@ -87,6 +87,8 @@ export class CopilotTurn {
     if (events.length) await this.session.rpc.history.importConversation({ events });
     // What came until now, such as word that nothing goes on yet, isn't about this question.
     this.events.length = 0;
+    // Getting this far takes a while. Who has stopped it by now is not to pay for an answer.
+    options.signal?.throwIfAborted();
     await this.session.send({ prompt, ...(attachments.length ? { attachments } : {}) });
     return this.listen(options, onText);
   }
@@ -110,6 +112,7 @@ export class CopilotTurn {
     const waiting = this.waitingFor;
     this.waitingFor = new Map();
     for (const message of options.messages.slice(-waiting.size)) {
+      options.signal?.throwIfAborted();
       await this.session.rpc.tools.handlePendingToolCall({ requestId: waiting.get(message.toolCallId!)!, result: textOf(message.content) || '(no output)' });
     }
     return this.listen(options, onText);

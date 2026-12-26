@@ -50,12 +50,22 @@ describe('the Copilot kit', () => {
       await expect(fetchCopilotKit()).rejects.toThrow(/arrived damaged/);
       expect(await isCopilotKitHere()).toBe(false);
       damaged = '';
+      // An earlier attempt got as far as this archive. As long as the right one, but not the right one.
+      const swapped = Buffer.from(bodies.get('@microsoft/copilot-sdk')!);
+      swapped[swapped.length - 1] = swapped.at(-1)! ^ 1;
+      const left = path.join(dir, 'copilot', 'download', `-microsoft-copilot-sdk-${packages.find((p) => p.name === '@microsoft/copilot-sdk')!.version}.tgz`);
+      fs.writeFileSync(left, swapped);
+      const good = packages.find((p) => p.name === 'vscode-jsonrpc')!;
+      fs.writeFileSync(path.join(dir, 'copilot', 'download', `vscode-jsonrpc-${good.version}.tgz`), bodies.get('vscode-jsonrpc')!);
+      asked.length = 0;
       fs.mkdirSync(path.join(dir, 'copilot', 'kit-1.0.0'), { recursive: true });
       const shares: number[] = [];
       await fetchCopilotKit((share) => shares.push(share));
       expect(shares.at(-1)).toBe(1);
       expect(shares).toEqual([...shares].sort((a, b) => a - b));
       expect(await isCopilotKitHere()).toBe(true);
+      expect(asked.filter((url) => url.includes('/@microsoft/copilot-sdk/-/'))).toHaveLength(1);
+      expect(asked.filter((url) => url.includes('/vscode-jsonrpc/-/'))).toEqual([]); // the right one isn't fetched twice
       // The one before it, and what was fetched, are gone.
       expect(fs.readdirSync(path.join(dir, 'copilot'))).toEqual([`kit-${COPILOT_KIT_VERSION}`]);
       expect(fs.existsSync(path.join(copilotKitDir(), 'node_modules/koffi/dist/index.js'))).toBe(true);

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationMessage, ModelInfo } from '../types.js';
 import { CopilotProvider, effortFor, toModelInfo } from './copilot.js';
 import { CopilotError, copilotErrorFrom } from './copilot/errors.js';
+import { setProxySettings } from '../utils/proxy.js';
 import { CopilotHost } from './copilot/host.js';
 import type { CopilotClientOptions, CopilotEvent, CopilotSessionOptions, HandedOver } from './copilot/kit-types.js';
 import { GO_ON, handOver } from './copilot/turn.js';
@@ -16,7 +17,7 @@ type Said = { say?: string; calls?: Array<[string, string, unknown]>; unknownToo
 
 /** Stands in for GitHub's kit: answers with what it is told to, in the events the real one was seen to send. */
 function fakeKit(...script: Said[]) {
-  const seen = { options: [] as CopilotSessionOptions[], imported: [] as HandedOver[][], prompts: [] as string[], attachments: [] as unknown[], results: [] as unknown[], deleted: [] as string[], aborted: 0, stopped: 0, client: undefined as CopilotClientOptions | undefined, refuseResults: false, pingFails: false };
+  const seen = { options: [] as CopilotSessionOptions[], imported: [] as HandedOver[][], prompts: [] as string[], attachments: [] as unknown[], results: [] as unknown[], deleted: [] as string[], aborted: 0, stopped: 0, client: undefined as CopilotClientOptions | undefined, refuseResults: false, pingFails: false, onOpen: undefined as (() => void) | undefined };
   let sessions = 0;
   class CopilotClient {
     constructor(options: CopilotClientOptions) { seen.client = options; }
@@ -26,6 +27,7 @@ function fakeKit(...script: Said[]) {
     rpc = { models: { list: vi.fn(async (_: { gitHubToken: string }) => ({ models: [{ id: 'auto' }, { id: 'claude-x', name: 'Claude X', capabilities: { supports: { vision: true, toolCalls: true }, limits: { max_prompt_tokens: 90_000, max_output_tokens: 8_000 } }, supportedReasoningEfforts: ['low', 'high'] }, { id: 'gone', policy: { state: 'disabled' } }] })) }, account: { getQuota: async () => ({ quotaSnapshots: {} }) } };
     createSession = async (options: CopilotSessionOptions) => {
       seen.options.push(options);
+      seen.onOpen?.();
       const sessionId = `s${++sessions}`;
       const handlers = new Set<(e: CopilotEvent) => void>();
       const emit = (type: string, data: Record<string, unknown> = {}, agentId?: string) => { for (const h of handlers) h({ type, data, ...(agentId ? { agentId } : {}) }); };
@@ -161,6 +163,26 @@ describe('CopilotProvider', () => {
     await vi.waitFor(() => expect(seen.deleted).toEqual(['s1']));
   });
 
+  it('asks nothing any more when it was stopped while the conversation was being opened', async () => {
+    const { provider, seen } = fakeKit();
+    const stop = new AbortController();
+    seen.onOpen = () => stop.abort();
+    await expect(provider.generate({ messages: [user('Hi')], signal: stop.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect([seen.options.length, seen.prompts]).toEqual([1, []]);
+    await vi.waitFor(() => expect(seen.deleted).toEqual(['s1']));
+  });
+
+  it('hands no result back when it was stopped while the tools ran', async () => {
+    const { provider, seen } = fakeKit({ calls: [['c1', 'look', {}]] });
+    const first = await provider.generate({ messages: [user('Hi')], tools });
+    const stop = new AbortController();
+    const rest = { messages: [user('Hi'), { role: 'assistant' as const, content: first.content, toolCalls: first.toolCalls! }, { role: 'tool' as const, content: 'seen', toolCallId: 'c1' }], tools, signal: stop.signal };
+    const asked = provider.generate(rest);
+    stop.abort(); // the runtime is being got hold of
+    await expect(asked).rejects.toMatchObject({ name: 'AbortError' });
+    expect([seen.results, seen.prompts]).toEqual([[], ['Hi']]);
+  });
+
   it('does not wait for ever for a kit that is gone, and starts another', async () => {
     vi.useFakeTimers();
     const { provider, seen } = fakeKit({ nothing: true }, { say: 'Back.' });
@@ -184,6 +206,47 @@ describe('CopilotProvider', () => {
     expect(fs.existsSync(baseDirectory)).toBe(true);
     await host.stop();
     expect(fs.existsSync(baseDirectory)).toBe(false);
+  });
+
+  it('takes the runtime through the proxy that is set in Cascade, and starts it anew when that changes', async () => {
+    const { provider, seen } = fakeKit();
+    const envOf = (): Record<string, string> => (seen.client!.runtime as { env: Record<string, string> }).env;
+    try {
+      setProxySettings({ url: 'http://proxy.corp:8080', username: 'ann@corp', password: 'p:w/1 %', noProxy: 'intern.corp *.lan' });
+      await provider.generate({ messages: [user('Hi')] });
+      const first = seen.client;
+      expect(envOf()).toMatchObject({ HTTPS_PROXY: 'http://ann%40corp:p%3Aw%2F1%20%25@proxy.corp:8080', HTTP_PROXY: 'http://ann%40corp:p%3Aw%2F1%20%25@proxy.corp:8080', NO_PROXY: 'localhost,127.0.0.1,::1,intern.corp,.lan' });
+      await provider.generate({ messages: [user('Hi')] });
+      expect(seen.client).toBe(first);
+      setProxySettings(undefined);
+      await provider.generate({ messages: [user('Hi')] });
+      expect(seen.client).not.toBe(first);
+      expect(envOf()['HTTPS_PROXY']).toBe('http://proxy'); // the environment's again
+      expect(seen.stopped).toBe(1);
+    } finally { setProxySettings(undefined); }
+  });
+
+  it.each(['restart', 'stop'] as const)('keeps the folder of a runtime that is started while the one before is still ending (%s)', async (how) => {
+    const folders: string[] = [];
+    let end!: () => void;
+    const ended = new Promise<void>((done) => { end = done; });
+    class CopilotClient {
+      constructor(o: { runtime: { baseDirectory: string } }) { folders.push(o.runtime.baseDirectory); }
+      start = async () => {}; stop = () => ended; forceStop = () => ended;
+    }
+    const host = new CopilotHost({ load: async () => ({ CopilotClient, RuntimeConnection: { forSpawnedStdio: (o: unknown) => o } }) as never, env: {} });
+    hosts.push(host);
+    const first = await host.use(async (client) => client);
+    const ending = how === 'restart' ? host.restart(first) : host.stop();
+    await new Promise((done) => setTimeout(done, 5));
+    const second = await host.use(async (client) => client);
+    expect(second).not.toBe(first);
+    end();
+    await ending;
+    expect(folders.map((folder) => fs.existsSync(folder))).toEqual([false, true]);
+    expect(await host.use(async (client) => client)).toBe(second);
+    await host.stop();
+    expect(folders.map((folder) => fs.existsSync(folder))).toEqual([false, false]);
   });
 
   it('lets the runtime go when nobody has needed it for ten minutes, and not while somebody does', async () => {

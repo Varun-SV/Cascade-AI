@@ -45,8 +45,18 @@ export async function alone<T>(lock: string, work: () => Promise<T>, waitMs: num
   }
 }
 
-/** Fetches into `<name>.part`, which a later attempt (or a later run of Cascade) carries on from. */
+async function isRight(at: string, { checksum }: PinnedFile): Promise<boolean> {
+  const hash = createHash(checksum.algorithm);
+  for await (const chunk of createReadStream(at)) hash.update(chunk as Buffer);
+  return hash.digest(checksum.encoding) === checksum.value;
+}
+
+/**
+ * Fetches into `<name>.part`, which a later attempt (or a later run of Cascade) carries on from.
+ * A file that is there already is taken for the right one only if its checksum says so.
+ */
 export async function fetchPinned(file: PinnedFile, onBytes: (got: number) => void, signal?: AbortSignal): Promise<void> {
+  if (await sizeOf(file.target) === file.bytes && await isRight(file.target, file)) { onBytes(file.bytes); return; }
   const part = `${file.target}.part`;
   let got = await sizeOf(part);
   if (got > file.bytes) got = 0;
@@ -76,9 +86,7 @@ export async function fetchPinned(file: PinnedFile, onBytes: (got: number) => vo
       await out.close();
     }
   }
-  const hash = createHash(file.checksum.algorithm);
-  for await (const chunk of createReadStream(part)) hash.update(chunk as Buffer);
-  if (hash.digest(file.checksum.encoding) !== file.checksum.value) {
+  if (!(await isRight(part, file))) {
     await fs.rm(part, { force: true });
     throw new Error(`${file.what} arrived damaged, so it was not kept. Try again.`);
   }

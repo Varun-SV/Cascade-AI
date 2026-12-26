@@ -47,28 +47,48 @@ export class CopilotAccount implements CopilotSignIn {
   constructor(private readonly dir = cascadeDir(), private readonly deps: { fetch?: FetchLike; now?: () => number } = {}) {}
 
   private now(): number { return (this.deps.now ?? Date.now)(); }
-  private write(account: Account): void { fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 }); writeAtomic(fileIn(this.dir), JSON.stringify(account, null, 2)); }
+  private write(account: Account): void { writeAtomic(fileIn(this.dir), JSON.stringify(account, null, 2)); }
+  /**
+   * Whatever changes the file does so in here, one after another, for every Cascade on this computer.
+   * It is never held while GitHub is asked, so signing out doesn't wait for a renewal.
+   */
+  private async change<T>(work: () => T): Promise<T> {
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    try { return await withAsyncLock(`${fileIn(this.dir)}.write.lock`, async () => work()); } catch (e) {
+      if (e instanceof ChatGptAuthError) throw new CopilotError('Another Cascade is changing the GitHub sign-in. Try again in a moment.', 'unavailable');
+      throw e;
+    }
+  }
+  /** Keeps what a renewal of `was` came to, unless somebody signed out, or in with another account, meanwhile. */
+  private replace(was: Account, next: Account): Promise<boolean> {
+    return this.change(() => {
+      const same = readCopilotAccount(this.dir)?.refreshToken === was.refreshToken;
+      if (same) this.write(next);
+      return same;
+    });
+  }
 
   ready(): boolean { return copilotUsable(this.dir, this.now()); }
 
   /** Keeps who has just signed in. */
   async signIn(clientId: string, token: GitHubToken): Promise<string> {
     const login = await whoIs(token.accessToken, this.deps.fetch ?? proxyFetch);
-    this.write({ login, clientId, ...token, savedAt: new Date(this.now()).toISOString() });
+    await this.change(() => this.write({ login, clientId, ...token, savedAt: new Date(this.now()).toISOString() }));
     return login;
   }
 
   /** The tokens are removed from this computer. At GitHub, the person can take back their consent as well. */
-  signOut(): boolean {
-    const was = readCopilotAccount(this.dir) !== undefined;
-    fs.rmSync(fileIn(this.dir), { force: true });
-    return was;
+  signOut(): Promise<boolean> {
+    return this.change(() => {
+      const was = readCopilotAccount(this.dir) !== undefined;
+      fs.rmSync(fileIn(this.dir), { force: true });
+      return was;
+    });
   }
 
   async token(): Promise<{ kind: 'token'; accessToken: string; expiresIn: number }> {
-    const given = (one: Account | undefined): { kind: 'token'; accessToken: string; expiresIn: number } | undefined => (
-      one?.accessToken && !one.signedOut && (one.expiresAt ?? 0) - this.now() > RENEW_BEFORE_MS
-        ? { kind: 'token', accessToken: one.accessToken, expiresIn: Math.floor((one.expiresAt! - this.now()) / 1000) } : undefined);
+    const give = (one: Account) => ({ kind: 'token' as const, accessToken: one.accessToken!, expiresIn: Math.floor((one.expiresAt! - this.now()) / 1000) });
+    const given = (one: Account | undefined) => (one?.accessToken && !one.signedOut && (one.expiresAt ?? 0) - this.now() > RENEW_BEFORE_MS ? give(one) : undefined);
     const current = given(readCopilotAccount(this.dir));
     if (current) return current;
     if (!copilotReady(this.dir, this.now())) throw new CopilotError('GitHub Copilot is not connected. Connect it first (in the terminal: cascade copilot signin).', 'sign_in_required');
@@ -79,14 +99,18 @@ export class CopilotAccount implements CopilotSignIn {
         const renewed = given(one);
         if (renewed) return renewed;
         if (!one?.refreshToken) throw new CopilotError('The GitHub sign-in has run out. Connect GitHub Copilot again.', 'sign_in_required');
-        try {
-          const next = { ...one, ...await renew(one.clientId, one.refreshToken, undefined, this.deps.fetch ?? proxyFetch, this.now()) };
-          this.write(next);
-          return { kind: 'token' as const, accessToken: next.accessToken!, expiresIn: Math.floor((next.expiresAt! - this.now()) / 1000) };
-        } catch (e) {
-          if (e instanceof CopilotError && e.kind === 'sign_in_required') this.write({ login: one.login, clientId: one.clientId, savedAt: one.savedAt, signedOut: 'renewal_refused' });
-          throw e;
+        let next: Account;
+        let refused: CopilotError | undefined;
+        try { next = { ...one, ...await renew(one.clientId, one.refreshToken, undefined, this.deps.fetch ?? proxyFetch, this.now()) }; } catch (e) {
+          if (!(e instanceof CopilotError && e.kind === 'sign_in_required')) throw e;
+          refused = e;
+          next = { login: one.login, clientId: one.clientId, savedAt: one.savedAt, signedOut: 'renewal_refused' };
         }
+        if (await this.replace(one, next)) { if (refused) throw refused; return give(next); }
+        // The sign-in is no longer the one that was renewed: only what is there now counts.
+        const instead = given(readCopilotAccount(this.dir));
+        if (instead) return instead;
+        throw refused ?? new CopilotError('GitHub Copilot is not connected any more. Connect it again.', 'sign_in_required');
       });
     } catch (e) {
       if (e instanceof ChatGptAuthError) throw new CopilotError('Another Cascade is renewing the GitHub sign-in. Try again in a moment.', 'unavailable'); // the lock's own way of saying it waited long enough

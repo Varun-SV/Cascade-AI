@@ -89,8 +89,8 @@ describe('the account of this computer', () => {
     if (process.platform !== 'win32') expect(fs.statSync(path.join(dir, 'copilot-account.json')).mode & 0o777).toBe(0o600);
     expect(withPlans([{ type: 'openai', apiKey: 'k' }], dir)).toEqual([{ type: 'openai', apiKey: 'k' }, { type: 'copilot', label: 'GitHub Copilot' }]);
     expect(await account.token()).toEqual({ kind: 'token', accessToken: 'ghu_1', expiresIn: 8 * 3600 });
-    expect(account.signOut()).toBe(true);
-    expect([copilotReady(dir), account.signOut(), readCopilotAccount(dir)]).toEqual([false, false, undefined]);
+    expect(await account.signOut()).toBe(true);
+    expect([copilotReady(dir), await account.signOut(), readCopilotAccount(dir)]).toEqual([false, false, undefined]);
     await expect(account.token()).rejects.toMatchObject({ kind: 'sign_in_required' });
   });
 
@@ -103,6 +103,12 @@ describe('the account of this computer', () => {
     expect(readCopilotAccount(dir)).toMatchObject({ login: 'octo', accessToken: 'ghu_2', refreshToken: 'ghr_2', expiresAt: 15 * HOUR });
   });
 
+  it('takes a renewed token as it is, also one that is not good for long', async () => {
+    const { account, at } = await signedIn([{ ...renewed, expires_in: 1800 }]);
+    at.now = 8 * HOUR;
+    expect(await account.token()).toEqual({ kind: 'token', accessToken: 'ghu_2', expiresIn: 1800 });
+  });
+
   it('asks for a new sign-in where GitHub renews no more, and keeps it where GitHub just can\'t be reached', async () => {
     const { account, at } = await signedIn([new Error('offline'), { error: 'bad_refresh_token' }]);
     at.now = 9 * HOUR;
@@ -113,6 +119,39 @@ describe('the account of this computer', () => {
     // No token stays behind, only whose it was.
     expect(JSON.stringify(readCopilotAccount(dir))).not.toMatch(/ghu_|ghr_/);
     expect(withPlans([], dir)).toEqual([]);
+  });
+
+  /** An account whose renewal waits at GitHub until `answer`, and another Cascade on the same computer. */
+  const renewing = async () => {
+    const at = { now: 0 };
+    let answer!: (with_: unknown) => void;
+    const waits = new Promise<unknown>((done) => { answer = done; });
+    let asked!: () => void;
+    const begun = new Promise<void>((done) => { asked = done; });
+    const account = new CopilotAccount(dir, { now: () => at.now, fetch: async (url) => { if (String(url).endsWith('/user')) return json({ login: 'octo' }); asked(); return json(await waits); } });
+    await account.signIn('Iv1', { accessToken: 'ghu_1', refreshToken: 'ghr_1', expiresAt: 8 * HOUR });
+    at.now = 7.5 * HOUR;
+    const renewal = account.token().then((one) => one.accessToken, (e: { kind?: string }) => e.kind);
+    await begun;
+    return { renewal, answer, other: new CopilotAccount(dir, { now: () => at.now, fetch: async () => json({ login: 'hubot' }) }) };
+  };
+
+  it.each([['renewed', renewed], ['refused', { error: 'bad_refresh_token' }]])('stays signed out when a renewal that was under way is %s', async (_how, said) => {
+    const { renewal, answer, other } = await renewing();
+    expect(await other.signOut()).toBe(true); // without waiting for GitHub
+    answer(said);
+    expect(await renewal).toBe('sign_in_required');
+    expect(readCopilotAccount(dir)).toBeUndefined();
+  });
+
+  it.each([['renewed', renewed], ['refused', { error: 'bad_refresh_token' }]])('keeps another account that signed in while a renewal of the one before was under way and is %s', async (_how, said) => {
+    const { renewal, answer, other } = await renewing();
+    await other.signOut();
+    await other.signIn('Iv1', { accessToken: 'ghu_9', refreshToken: 'ghr_9', expiresAt: 20 * HOUR });
+    answer(said);
+    expect(await renewal).toBe('ghu_9');
+    expect(readCopilotAccount(dir)).toMatchObject({ login: 'hubot', accessToken: 'ghu_9', refreshToken: 'ghr_9' });
+    expect(fs.readdirSync(dir)).toEqual(['copilot-account.json']);
   });
 
   it('takes a damaged file for nobody', () => {
