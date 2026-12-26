@@ -28,6 +28,9 @@ const missedIn = (job: string, side: Side): number[] => RUNS.filter((run) => run
 export const COMPARED: readonly ComparedJob[] = Object.entries(NAMES).map(([job, name]) => ({
   job: name, checks: RUNS.find((run) => run.job === job)!.checks, cascade: missedIn(job, 'cascade'), alone: missedIn(job, 'alone'),
 }));
+const full = (runs: readonly number[]): number => runs.filter((missed) => !missed).length;
+/** The jobs in which the model alone had more runs with nothing missed. The page names them. */
+export const BETTER_ALONE: readonly string[] = COMPARED.filter((one) => full(one.alone) > full(one.cascade)).map((one) => one.job);
 export const COMPARED_WITH = 'GPT-6.2 Sol';
 
 export interface Tally { runs: number; full: number; missed: number; checks: number; /** Of one run, on average. */ usd: number; /** Of one run, on average, to the half minute. */ minutes: number }

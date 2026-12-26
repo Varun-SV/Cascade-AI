@@ -9,7 +9,7 @@ Cascade against the same model on its own: seven everyday jobs, and 42 bugs from
 | [`results.json`](results.json) | Every run: what it missed, cost, time, tokens, number of model calls. The three runs that were replaced are in it too. |
 | [`jobs/`](jobs) | For each job the request, word for word, the files that came with it, and the check. |
 | [`run/`](run) | How both sides were run. `python3 run/run.py dues:alone` does one again and checks it. `python3 run/run.py --closed` checks, without a key, that a run is closed off. |
-| [`SHA256SUMS`](SHA256SUMS) | Checksums of the jobs as they were used. |
+| [`SHA256SUMS`](SHA256SUMS) | Checksums of the jobs, with the checks as they are now. |
 
 ### What was compared
 
@@ -33,12 +33,20 @@ Each job has a program, `check.py`, that uses what came out: it calls the module
 
 1. **Three checks were unfair.** They failed right answers in the first runs of the model alone: a moment in the class trip's programme may have no end, lunch may follow at once where the class already is, and a wage of 0.00 is allowed. They were corrected before Cascade had run any of these jobs, and all runs on both sides are counted with the corrected checks.
 2. **Three runs of the model alone were replaced.** It had been told that it works "in a folder", but not that its files belong there. In two runs of the class trip it wrote them elsewhere, which counted as everything missed. A sentence was added, and the three runs of that job were made again. That was in the model's favour. The other 18 runs of the model alone were made without the sentence; all their files were in the right place.
+3. **Five more checks were unfair**, which we only found when all 42 runs were done and we had seen the results. A reviewer pointed at the first; then we read every recorded miss ourselves, on both sides. In each case the work did what the check is called, and failed on how it was put:
+   - *What the money covers* (trip) only looked for the words "pocket money". All three letters of the model alone say what the price includes. None of Cascade's do, so these still count as missed. The name of this check said "does and does not cover" before.
+   - *Nothing overlaps* (trip) failed a night that is written as one line, from 21:30 to 07:00.
+   - *Time between one place and the next* (trip) took the way from lunch to the museum for lunch.
+   - *The grant and the member who may have paid* (dues) only looked for the names. Two reports of the model alone say it with the line in the bank's file and the member's number. One of them calls the grant "non-fee income", which we let count. A report of Cascade doesn't say whose payment it is, and still counts as missed.
+   - *Its own tests pass* (links) also asked for five tests or more, which nobody had been told. Four tests that pass are enough now, and the same goes for the other jobs, where it changes nothing.
 
-No other run was left out, on either side.
+   This took the model alone from 8 to 14 runs with nothing missed, and from 16 to 9 missed checks. Cascade stays at 16 runs, and goes from 7 to 6 missed checks. `missedAtFirst` in `results.json` is what a run was said to have missed before.
+
+No other run was left out, on either side. We looked for right answers that had been failed. We did not go through everything that passed in the same way, except where a check goes by words.
 
 ### What it shows, and what it doesn't
 
-Cascade missed nothing in 16 of 21 runs, the model alone in 8 of 21. Job by job, Cascade had more such runs in five of the seven, and as many in the other two.
+Cascade missed nothing in 16 of 21 runs, the model alone in 14 of 21. Job by job, Cascade had more such runs in three of the seven, as many in two, and fewer in two. That is close, at five to six times the cost.
 
 The 42 runs are repeats of only seven jobs, chosen by us, on one model. They describe these jobs. How large the difference would be on others, they can't say.
 

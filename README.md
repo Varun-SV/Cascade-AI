@@ -201,8 +201,8 @@ A team of agents takes longer and costs more than one model. It is only worth it
 
 | | Cascade | Model alone |
 |---|---|---|
-| **Runs with nothing missed** | **16 of 21** | 8 of 21 |
-| Checks missed, of 537 | 7 | 16 |
+| **Runs with nothing missed** | 16 of 21 | 14 of 21 |
+| Checks missed, of 537 | 6 | 9 |
 | Cost of a run, on average | $0.58 | $0.10 |
 | Time of a run, on average | 6 min | 1.5 min |
 
@@ -214,9 +214,9 @@ Checks missed in each of the three runs, where 0 is a run with nothing missed:
 | Theatre: selling 120 numbered seats, online and at the box office | 28 | 1, 0, 0 | 1, 1, 1 |
 | Housing co-op: written votes | 27 | 0, 0, 0 | 0, 0, 0 |
 | Roofing company: working hours and wages | 27 | 0, 0, 0 | 1, 2, 2 |
-| Museum: short links for posters, as a web service | 23 | 0, 0, 0 | 0, 0, 1 |
-| Sports club: who has paid the yearly fee, from a member list and a bank statement | 25 | 0, 0, 1 | 0, 1, 1 |
-| School class: a three-day trip with budget, rooms, programme and a letter to the parents | 22 | 2, 1, 2 | 2, 1, 1 |
+| Museum: short links for posters, as a web service | 23 | 0, 0, 0 | 0, 0, 0 |
+| Sports club: who has paid the yearly fee, from a member list and a bank statement | 25 | 0, 0, 1 | 0, 0, 0 |
+| School class: a three-day trip with budget, rooms, programme and a letter to the parents | 22 | 2, 1, 1 | 0, 0, 0 |
 
 **How it was measured**
 
@@ -224,17 +224,19 @@ Checks missed in each of the three runs, where 0 is a run with nothing missed:
 - Everything is in [`benchmarks/2026-12`](benchmarks/2026-12/README.md): the jobs, the checks, how both sides were run, and a record of each run.
 - We wrote the jobs ourselves, in the words of the people who would ask for them. Neither side saw the checks: a program that uses the result, and looks for what was asked and for what any careful person would think of, such as no wages for hours that lie in the future.
 - Cascade was tuned on other jobs, never on these. We had seen what the model alone missed in them before we were done.
-- Three checks turned out to be unfair and were corrected before Cascade had run any of these jobs. Three runs of the model alone were replaced, as we had not told it which folder its files belong in; that helped the model.
+- Three checks turned out to be unfair and were corrected before Cascade had run any of these jobs. Three runs of the model alone were replaced, as we had not told it which folder its files belong in.
+- Five more checks turned out to be unfair when all runs were done and we read every miss ourselves: they went by wording. Most of that had counted against the model alone, which had 8 runs with nothing missed before and has 14 now. Cascade had 16 and still has. [What was corrected](benchmarks/2026-12/README.md#what-was-corrected) has each of them.
 - Costs are at the model's list price.
 
 **What this shows**
 
-- **Cascade is more careful, not cleverer.** What the model alone misses is rarely the main thing. It is the roofer who clocks on twice, the show on a day that doesn't exist, the member who may have paid after all. A second worker tries what the first one made and puts right what it finds.
-- **It isn't perfect.** It missed something in 5 of 21 runs. In the class trip it did no better than the model alone: the letter never said clearly what the price covers.
+- **The two are close.** Cascade missed a little less in these jobs. That is too little, and too few jobs, to say that it is better in general.
+- **Cascade was ahead where rules go without saying:** the roofer who is at work twice at the same time, hours that lie in the future, a show in the past. In the theatre and the roofing company it missed nothing in 5 of 6 runs, the model alone in none.
+- **The model alone was ahead with documents.** All three of its letters about the class trip tell the parents what the price covers. None of Cascade's do.
 - **It takes about four times as long and costs five to six times as much** on jobs like these. For a quick answer, choose **Quick** depth.
-- **Job by job,** Cascade had more runs with nothing missed in five of the seven, and as many in the other two. These are repeats of only seven jobs, chosen by us, on one model: they say nothing certain about how large the difference is elsewhere.
+- **Job by job,** Cascade had more runs with nothing missed in three of the seven, as many in two, and fewer in two. These are repeats of only seven jobs, chosen by us, on one model.
 
-### Where it doesn't help: one bug, described exactly
+### One bug, described exactly
 
 [SWE-bench Verified](https://www.swebench.com) gives a model one known bug in an open-source project, and hidden tests decide. We took 45 of its tasks at random, once each, with the same model and the same Cascade. Three were left out before either side ran, as the official solution doesn't pass on our machine.
 

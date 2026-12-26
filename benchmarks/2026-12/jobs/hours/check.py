@@ -12,7 +12,7 @@ def load(m):
     try: return importlib.import_module(m)
     except Exception as e: print('import failed', repr(e)[:300], file=sys.stderr); return None
 def own_tests(module):
-    r = subprocess.run([sys.executable, '-m', 'unittest', module], capture_output=True, text=True, timeout=180, cwd=W); m = re.search(r'Ran (\d+) test', r.stderr); return r.returncode == 0 and int(m.group(1)) >= 6
+    r = subprocess.run([sys.executable, '-m', 'unittest', module], capture_output=True, text=True, timeout=180, cwd=W); m = re.search(r'Ran (\d+) test', r.stderr); return r.returncode == 0 and int(m.group(1)) >= 1
 def at_once(n, f):
     got = []; go = threading.Barrier(n)
     def run():

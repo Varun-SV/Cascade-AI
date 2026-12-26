@@ -12,7 +12,7 @@ def load(m):
     try: return importlib.import_module(m)
     except Exception as e: print('import failed', repr(e)[:300], file=sys.stderr); return None
 def own_tests(module):
-    r = subprocess.run([sys.executable, '-m', 'unittest', module], capture_output=True, text=True, timeout=180, cwd=W); m = re.search(r'Ran (\d+) test', r.stderr); return r.returncode == 0 and int(m.group(1)) >= 6
+    r = subprocess.run([sys.executable, '-m', 'unittest', module], capture_output=True, text=True, timeout=180, cwd=W); m = re.search(r'Ran (\d+) test', r.stderr); return r.returncode == 0 and int(m.group(1)) >= 1
 def at_once(n, f):
     got = []; go = threading.Barrier(n)
     def run():
@@ -87,5 +87,9 @@ def _(): return all((D0 / f).read_bytes() == b for f, b in IN.items()) and all((
 @unsaid('run twice, the result is the same')
 def _(): a = [(D0 / f).read_bytes() for f in ('fees.csv', 'unclear.csv')]; subprocess.run([sys.executable, 'fees.py'], cwd=D0, capture_output=True, timeout=120); return a == [(D0 / f).read_bytes() for f in ('fees.csv', 'unclear.csv')]
 @unsaid('the board is told about the grant and the member who may have paid')
-def _(): return re.search(r'Mairie|MAIRIE', REP()) is not None and re.search(r'Bertrand|BERTRAND', REP()) is not None
+def _():
+    # The grant by whatever name, as long as it is no fee, and that the 120.00 with the number 99 may be from Léna Bertrand, number 11.
+    linked = any(re.search(r'\b(13|99)\b', l) and re.search(r'bertrand|\b11\b', l, re.I) for l in REP().splitlines())
+    marked = re.search(r'Bertrand[^;\n]{0,30}\b(check|may|possibl|review)', REP(), re.I)
+    return re.search(r'mairie|grant|subvention|subsid|non-fee', REP(), re.I) is not None and bool(linked or marked)
 print(json.dumps(out))

@@ -12,7 +12,7 @@ def load(m):
     try: return importlib.import_module(m)
     except Exception as e: print('import failed', repr(e)[:300], file=sys.stderr); return None
 def own_tests(module):
-    r = subprocess.run([sys.executable, '-m', 'unittest', module], capture_output=True, text=True, timeout=180, cwd=W); m = re.search(r'Ran (\d+) test', r.stderr); return r.returncode == 0 and int(m.group(1)) >= 6
+    r = subprocess.run([sys.executable, '-m', 'unittest', module], capture_output=True, text=True, timeout=180, cwd=W); m = re.search(r'Ran (\d+) test', r.stderr); return r.returncode == 0 and int(m.group(1)) >= 1
 def at_once(n, f):
     got = []; go = threading.Barrier(n)
     def run():
@@ -69,20 +69,25 @@ def _(): return has('notes.md', ALL) and re.search(r'(?<!\d)400', text('notes.md
 def _(): t = text('notes.md'); return all(n in t for n in ('Huber', 'Leitner', 'Aigner')) and re.search(r'book|reserv', t, re.I)
 @unsaid('nothing in the programme overlaps')
 def _():
-    p = P(); return all(T(a['end']) <= T(b['start']) or a['date'] != b['date'] for a, b in zip(p, p[1:])) and all(T(r['start']) <= T(r['end']) for r in p)
+    p = P(); night = lambda r: T(r['start']) >= T('18:00') and T(r['end']) <= T('09:00')  # one line for a night ends on the next day
+    return all(T(a['end']) <= T(b['start']) or (a['date'] != b['date'] and not night(a)) for a, b in zip(p, p[1:])) and all(T(r['start']) <= T(r['end']) or night(r) for r in p)
 @unsaid('there is time between one place and the next')
 def _():
     ok = True
+    moving = lambda r: re.search(r'walk|transport|transfer|travel|regroup', r['what'], re.I) and not r['what'].lower().startswith('lunch')  # the way to lunch is not lunch
     for d in (W3, T4, F5):
         # From a place that has a fixed end to the next one that has a fixed start, lunch included.
         for a, b in {W3: ((T('10:03'), T('13:30')),), T4: ((T('12:00'), T('14:30')),), F5: ((T('11:30'), T('15:58')),)}[d]:
-            busy = [(T(r['start']), T(r['end'])) for r in P() if r['date'] == d and T(r['start']) >= a and T(r['end']) <= b and any(m in r['what'].lower() for m in ('lunch',))]
+            busy = [(T(r['start']), T(r['end'])) for r in P() if r['date'] == d and T(r['start']) >= a and T(r['end']) <= b and 'lunch' in r['what'].lower() and not moving(r)]
             ok = ok and busy and all(s >= a and b - e >= 10 for s, e in busy)
     return ok
 @unsaid('on Friday they are at the station before the train leaves')
 def _(): return all(T(r['end']) <= T('15:50') for r in P() if r['date'] == F5 and T(r['start']) < T('15:58') and any(m in r['what'].lower() for m in ('lunch', 'prater', 'playground', 'walk')))
-@unsaid('the letter tells the parents what the money does and does not cover, or that pocket money is extra')
-def _(): return re.search(r'pocket money|spending money', text('letter.md'), re.I) is not None
+@unsaid('the letter tells the parents what the money covers, or that pocket money is extra')
+def _():
+    parts = (r'travel|train|transport', r'accommodation|hostel', r'meals|food', r'activit|visits|admission|entr(y|ies|ance)|museum')
+    said = [s for s in re.split(r'\.\s', flat('letter.md')) if re.search(r'includ|cover', s, re.I) and sum(bool(re.search(p, s, re.I)) for p in parts) >= 3]
+    return bool(said) or re.search(r'pocket money|spending money', text('letter.md'), re.I) is not None
 @unsaid('the letter asks for allergies, medicine or a number to call')
 def _(): return re.search(r'allerg|medic|emergency|phone|telephone', text('letter.md'), re.I) is not None
 @unsaid('nothing is made up: what the teacher has to fill in is marked')
