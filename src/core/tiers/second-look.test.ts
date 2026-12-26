@@ -50,7 +50,7 @@ const heredoc = (first: string, body: string, after = '') => `${first} <<'PY'\n$
 
 describe('concernsTheWork', () => {
   const dir = '.cascade/acceptance/run1';
-  const work = { dir, root: '/work', files: ['src/claims.js', 'claims.php', 'src/claims.py', 'web/index.html', 'a.py', 'my files/b c.py', 'pay/__main__.py'] };
+  const work = { dir, root: '/work', files: ['src/claims.js', 'claims.php', 'src/claims.py', 'web/index.html', 'a.py', 'my files/b c.py', 'pay/__main__.py', 'api/app.py'] };
   it.each([
     'cd old && python3 claims.py', 'python3 tmp/claims.py', 'python3 claims.py', 'python3 /tmp/src/claims.py', 'cd /tmp && python3 src/claims.py', 'cd src && python3 src/claims.py', 'python3 ../src/claims.py', 'cd "$X" && python3 src/claims.py', 'cd src/.. && cd old && python3 a.py',
     'node check.mjs old/index.html', 'node check.mjs index.html', './old/claims.py', 'python3 -m claims', 'python3 -m old.claims', 'cd old && python3 -m src.claims', 'python3 src/claims', 'python3 test_claims.py', `cd ${dir} && python3 ../../../b.py`, `python3 /tmp/${dir}/check.py`, `python3 old/${dir}/check.py`, `cd old && python3 ${dir}/check.py`, `python3 ${dir}/../run2/check.py`, `python3 ${dir}2/check.py`,
@@ -60,8 +60,16 @@ describe('concernsTheWork', () => {
     'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', 'python3 -m src.claims', 'cd src && python3 -m claims list', 'PYTHONPATH=src python3 -m claims', 'PYTHONPATH=/work/src:lib python3 -B -m claims', 'python3 -m pay', 'python3 pay', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
   ])('the work, from wherever: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
+    'cd old && python3 -m unittest', 'cd "$X" && python3 -m unittest', 'cd /tmp && pytest', 'cd .. && npm test', 'cd src/../old && go test ./...', 'pytest old', 'pytest old/tests/test_a.py', 'python3 -m pytest /work/old/tests', 'python3 -m unittest old.test_a', 'python3 -m unittest discover -s old/tests', 'cd old/tests && python3 -m unittest', 'python3 old/tests/run_tests.py',
+    'npm test --prefix old', 'make -C old test', 'make -C /tmp/x test', 'go test ./old/...', 'npx jest old/a.test.js', 'npx vitest run old', 'node --test old/', 'mvn -f old/pom.xml test', 'mvn -pl old test', 'dotnet test old/Old.Tests.csproj', 'gradle :old:test', 'rspec old/spec', 'npx playwright test old/e2e', 'cd old && ./gradlew test',
+  ])('the tests of another project say nothing of the work: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+  it.each([
+    'cd src && python3 -m unittest', 'cd /work && pytest', 'cd tests && python3 -m unittest', 'cd old && cd .. && npm test', 'pytest tests/test_claims.py', 'pytest src', 'pytest src/claims.py', 'pytest old src/tests', 'python3 -m pytest /work/tests', 'python3 -m unittest discover -s src/tests -t .', 'python3 -m unittest src.test_claims', 'cd src && python3 -m unittest test_claims',
+    'npm test --prefix api', 'make -C api test', 'make -f api/Makefile test', 'go test ./api/...', 'npx jest src/claims.test.js', 'node --test src/', 'mvn -f api/pom.xml test', 'dotnet test api/Api.Tests.csproj', 'gradle :api:test', 'rspec spec/a_spec.rb', 'cd web && npx playwright test ../e2e', `cd ${dir} && python3 -m unittest`, `python3 -m unittest discover -s ${dir}`, `pytest ${dir}/test_rules.py`,
+  ])('the tests of the project the work is in: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
+  it.each([
     "go test -run='^$' ./...", 'go test -run=Nope ./...', 'go test -run TestNope ./...', 'go test -skip=. ./...', 'go test -count=0 ./...', 'go test -exec=true ./...', 'cargo test nope', 'cargo test -- --skip a', 'cargo test --lib', 'npx jest -t nope', 'npx jest --testNamePattern=nope', 'npx vitest run -t nope', 'npx mocha -g nope', 'npx mocha --grep=nope', 'npm test -- -t nope', 'npm test --if-present', 'npm test --ignore-scripts',
-    'node --test --test-name-pattern=nope', 'node --test --test-only', 'npx playwright install', 'npx playwright --version', 'npx playwright test --pass-with-no-tests', 'python3 -m unittest -k nope', "python3 -m unittest discover -p 'nope*.py'", 'pytest --collect-only=1', 'pytest --deselect a.py', 'pytest --ignore=tests', 'pytest -p no:python', 'dotnet test --filter nope', 'dotnet test -t', 'rspec -e nope', 'phpunit --filter=nope', 'mvn test -Dtest=Nope -DfailIfNoTests=false', 'mvn -fae -Dmaven.test.failure.ignore test', 'make -i test', 'make test TESTS=', 'make -t check', 'make -q test', 'gradle test -x test', './gradlew -m test', 'gradle latest', 'npm run test-data', 'deno test --no-run', 'deno test --filter=nope',
+    'node --test --test-name-pattern=nope', 'node --test --test-only', 'npx playwright install', 'npx playwright --version', 'npx playwright test --pass-with-no-tests', 'python3 -m unittest -k nope', "python3 -m unittest discover -p 'nope*.py'", 'pytest --collect-only=1', 'pytest --deselect a.py', 'pytest --ignore=tests', 'pytest -p no:python', 'dotnet test --filter nope', 'dotnet test -t', 'dotnet test --no-build', 'pytest -c other.ini', 'rspec -e nope', 'phpunit --filter=nope', 'mvn test -Dtest=Nope -DfailIfNoTests=false', 'mvn -fae -Dmaven.test.failure.ignore test', 'make -i test', 'make test TESTS=', 'make -t check', 'make -q test', 'gradle test -x test', './gradlew -m test', 'gradle latest', 'npm run test-data', 'deno test --no-run', 'deno test --filter=nope',
     // An option stands behind where its output goes, too.
     'python3 -m pytest > /dev/null --collect-only', 'python3 -m pytest >/dev/null --collect-only', 'pytest 2>&1 --co', 'pytest > out.txt 2>&1 --co -q', 'go test ./... >> log.txt -run=Nope', 'npx jest 2> err.txt -t nope', 'make test > out.txt -i', 'python3 -m unittest < /dev/null -k nope', 'pytest > out.txt > more.txt --co',
   ])('a test run that may leave out every test: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
@@ -96,6 +104,8 @@ describe('concernsTheWork', () => {
     'python3 -V src/claims.py', 'python3 -Bh src/claims.py', 'node -v src/claims.js', 'node -h src/claims.js', 'php -v claims.php', 'pytest -h', 'python3 -m unittest -h',
     // Without its assertions, or it ends well after an error.
     `python3 -O ${dir}/check.py`, 'python3 -O -m unittest', 'python3 -OO -m pytest -q', 'python3 -BO src/claims.py', 'PYTHONOPTIMIZE=1 python3 -m unittest', `export PYTHONOPTIMIZE=1; python3 ${dir}/check.py`, 'env PYTHONINSPECT=1 python3 src/claims.py', 'python3 -i src/claims.py', 'python3 -Bi src/claims.py',
+    // Without the first line of it.
+    `python3 -x ${dir}/check.py`, `python3 -Bx ${dir}/check.py`, 'python3 -ux src/claims.py', 'python3 -x -m unittest',
     // A shell that is not given these commands to read.
     ...['bash < /dev/null', 'bash 3', 'bash b.sh', 'bash -n', 'bash - 0<&3'].map((first) => `${first}<<'PY'\npython3 src/claims.py\nPY`),
   ])('to look at it, or to type code in for once, is no evidence: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
@@ -158,6 +168,7 @@ describe('concernsTheWork', () => {
     for (const runner of ['make', 'make -s check', './gradlew', 'gradle test', 'mvn', 'npm test', 'python3 -m unittest', 'pytest', 'npx vitest run', 'npx mocha', 'npx playwright test', 'phpunit', 'rspec', 'go test', 'cargo test', 'dotnet test', 'deno test', 'python3 tests/run_tests.py', 'node --test', 'node', 'python3', 'bash', 'npx --yes tsx', 'java', 'curl']) {
       // Short ones, where what grows with every letter would never end, and long ones.
       for (const n of [40, 3_000]) for (const odd of ['..', '0_', 'check-', 'a:', 'a/', '-a', '--a-', '=', '@a/', '~', "a'b'"]) for (const end of ['', '!', ' x']) concernsTheWork(`${runner} check-${odd.repeat(n)}${end}`, work);
+      for (const option of ['-C', '-f', '-s', '-pl', '--prefix', '-W']) for (const odd of ['a', 'a/', '../', 'a.', 'make', '_']) concernsTheWork(`${runner} ${option} ${odd.repeat(4_000)} test`, work);
       for (const odd of ['-W x ', '-v ', '-C a ', '-- ', '--a ', 'a ', '"a b" ']) concernsTheWork(`${runner} ${odd.repeat(2_000)}!`, work);
     }
   }, 10_000);
@@ -186,8 +197,8 @@ it('takes a file for scratch only where every other could be read and names it n
 });
 
 it('knows a run of tests that found none by what it says', () => {
-  for (const said of ['\nRan 0 tests in 0.000s\n\nOK', 'ok  \tclaims\t0.002s [no tests to run]', 'testing: warning: no tests to run\nPASS', '?   \tclaims\t[no test files]', 'No tests found, exiting with code 0', 'ℹ tests 0\nℹ pass 0\nℹ fail 0', '# tests 0\n# pass 0']) expect(ranNoTests(said), said).toBe(true);
-  for (const said of ['Ran 12 tests in 0.1s\n\nOK', '?   \tclaims/api\t[no test files]\nok  \tclaims\t0.012s', 'ok  \tclaims\t(cached)', '3 passed in 0.02s', '  5 passing (9ms)', 'ℹ tests 4\nℹ pass 4', 'every rule holds', 'Ran 0 tests in 0.000s\nOK\nRan 3 tests in 0.01s\nOK', '']) expect(ranNoTests(said), said).toBe(false);
+  for (const said of ['\nRan 0 tests in 0.000s\n\nOK', 'ok  \tclaims\t0.002s [no tests to run]', 'testing: warning: no tests to run\nPASS', '?   \tclaims\t[no test files]', 'No tests found, exiting with code 0', 'ℹ tests 0\nℹ pass 0\nℹ fail 0', '# tests 0\n# pass 0', 'No test files found, exiting with code 0', '  0 passing (1ms)', '0 examples, 0 failures', 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed', '> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL', 'Executed 0 tests, with 0 failures']) expect(ranNoTests(said), said).toBe(true);
+  for (const said of ['Ran 12 tests in 0.1s\n\nOK', '?   \tclaims/api\t[no test files]\nok  \tclaims\t0.012s', 'ok  \tclaims\t(cached)', '3 passed in 0.02s', '  5 passing (9ms)', 'ℹ tests 4\nℹ pass 4', 'every rule holds', '0 failed, 12 passed', '10 passed', '12 examples, 0 failures', 'test result: ok. 4 passed; 0 failed\n\nrunning 0 tests\ntest result: ok. 0 passed', '> Task :api:test NO-SOURCE\n> Task :test\n3 tests passed', 'Ran 0 tests in 0.000s\nOK\nRan 3 tests in 0.01s\nOK', '']) expect(ranNoTests(said), said).toBe(false);
 });
 
 describe('whoWroteData', () => {
@@ -714,6 +725,20 @@ describe('the second look', () => {
       const { output } = await r.run;
       expect(output, depth).toMatch(/could not be finished\. It had changed `claims\.py`, `rates\.csv`\. Take/);
       expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toContain('half_done');
+    }
+  });
+
+  it('has not come to its end when it ran the tests of another project in the same folder', async () => {
+    const shell = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+    for (const [command, ended] of [['cd old && node --test', false], ['node --test', true]] as const) {
+      const planning = gate<string>();
+      const look = steps(write('claims.py', code('def approve(who): refuse_own(who)')), shell(command), REPORT);
+      const r = await start('T2', { ...script(undefined, look), split: () => planning.passed }, { prompt: PROMPT, config: withTools(tools) });
+      fs.mkdirSync(path.join(r.dir, 'old'));
+      fs.writeFileSync(path.join(r.dir, 'old', 'a.test.cjs'), "require('node:test')('adds up', () => { require('node:assert').equal(1 + 1, 2); });");
+      planning.open(JSON.stringify([piece('all')]));
+      const { output } = await r.run;
+      if (ended) expect(output, command).toContain(REPORT); else expect(output, command).toMatch(/could not be finished/);
     }
   });
 

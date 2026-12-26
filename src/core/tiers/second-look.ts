@@ -96,21 +96,22 @@ export function theWork(taskId: string, router: CascadeRouter, tools: ToolRegist
 }
 
 /** Python and Node with options of their own that leave a run as it is. */
-const PYTHON = '(?:python[\\d.]*|py)(?: -[BuEsSIqbdvx]+(?= )| -[WX] ?[^\\s-]\\S*)*';
+const PYTHON = '(?:python[\\d.]*|py)(?: -[BuEsSIqbdv]+(?= )| -[WX] ?[^\\s-]\\S*)*';
 const NODE_OPTION = '--(?:no-(?:warnings|deprecation|experimental-[\\w-]+)|enable-source-maps|experimental-(?:strip-types|transform-types|vm-modules|sqlite|test-coverage)|max-old-space-size=\\d+|stack-trace-limit=\\d+|trace-(?:warnings|uncaught|deprecation))';
 /** A path, a module, or a test by its name. */
-const A_NAME = /^[\w.@:][\w./:@+[\]-]*$/;
+const A_NAME = /^[\w.@:/][\w./:@+[\]-]*$/;
 const FROM_NPX = '^(?:npx (?:(?:-y|--yes) )?|(?:\\./)?(?:node_modules/\\.bin|vendor/bin)/)?';
 /**
  * How a project's tests are run, whatever they name: how that starts, and the options that leave out
  * no test, `alone` and with a value after them. Any other may (`-run=…`, `--filter`), and most
- * runners are content when nothing is left. `named` is what may stand there beside options.
+ * runners are content when nothing is left. `named` is what may stand there beside options, by its
+ * path, or `as` a module, or a task that has none. `within` says which folder it is run in.
  */
-const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegExp; named?: RegExp; needs?: RegExp }> = [
-  { starts: /^(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w:-]+)?(?= |$)/, alone: /^(?:--|-s|--silent|--run|--ci|--verbose|--coverage|--runInBand|--(?:no-)?colors?|--workspaces|--workspace=\S+)$/, before: /^--prefix [^-]/ },
-  { starts: new RegExp(`^${PYTHON} -m unittest(?= |$)`), alone: /^(?:-[vqfbc]+|--(?:verbose|quiet|failfast|buffer|catch|locals))$/, before: /^(?:-[st] [^-]|-p (?:\*?_?tests?_?\*|\*_tests?|\w+)\.py$)/, named: A_NAME },
+const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegExp; named?: RegExp; needs?: RegExp; as?: 'module' | 'task'; within?: RegExp }> = [
+  { starts: /^(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w:-]+)?(?= |$)/, alone: /^(?:--|-s|--silent|--run|--ci|--verbose|--coverage|--runInBand|--(?:no-)?colors?|--workspaces|--workspace=\S+)$/, before: /^--prefix [^-]/, within: /^--prefix (.+)$/ },
+  { starts: new RegExp(`^${PYTHON} -m unittest(?= |$)`), alone: /^(?:-[vqfbc]+|--(?:verbose|quiet|failfast|buffer|catch|locals))$/, before: /^(?:-[st] [^-]|-p (?:\*?_?tests?_?\*|\*_tests?|\w+)\.py$)/, named: A_NAME, as: 'module', within: /^-s (.+)$/ },
   // It ends with an error of its own when nothing is left: `-k`, `-m`.
-  { starts: new RegExp(`^(?:${PYTHON} -m )?pytest(?= |$)`), alone: /^(?:-[vqsxl]+|-r\w+|-n\d+|--(?:verbose|quiet|exitfirst|no-header|showlocals|disable-warnings|strict-markers|strict-config|(?:tb|color|maxfail|durations|capture|import-mode|cov|cov-report)=\S+|cov))$/, before: /^(?:-n (?:\d+|auto)|-W \S|-[kmc] [^-]|--(?:tb|maxfail|rootdir) [^-])/, named: A_NAME },
+  { starts: new RegExp(`^(?:${PYTHON} -m )?pytest(?= |$)`), alone: /^(?:-[vqsxl]+|-r\w+|-n\d+|--(?:verbose|quiet|exitfirst|no-header|showlocals|disable-warnings|strict-markers|strict-config|(?:tb|color|maxfail|durations|capture|import-mode|cov|cov-report)=\S+|cov))$/, before: /^(?:-n (?:\d+|auto)|-W \S|-[km] [^-]|--(?:tb|maxfail|rootdir) [^-])/, named: A_NAME },
   { starts: new RegExp(`${FROM_NPX}(?:vitest(?: run)?|jest)(?= |$)`), alone: /^(?:-i|--(?:run|silent|ci|runInBand|verbose|coverage|(?:no-)?color|no-cache|no-watch|watch=false|bail(?:=\d+)?|reporter=\w+))$/, before: /^--(?:config|reporter) [^-]/, named: /^(?!(?:list|init|bench|related|watch|dev)$)[\w.@][\w./-]*$/ },
   { starts: new RegExp(`${FROM_NPX}mocha(?= |$)`), alone: /^(?:-b|--(?:bail|exit|recursive|(?:no-)?colors?|reporter=\w+))$/, before: /^(?:-r|--require|--reporter) @?\w/, named: /^(?!init$)[\w.][\w./-]*$/ },
   { starts: new RegExp(`${FROM_NPX}playwright test(?= |$)`), alone: /^--(?:workers|reporter|retries|project)=\w+$/, named: A_NAME },
@@ -119,14 +120,14 @@ const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegEx
   { starts: /^(?:bundle exec )?rspec(?= |$)/, alone: /^(?:-b|--backtrace|--(?:no-)?color|--fail-fast)$/, before: /^(?:-f|--format) \w/, named: A_NAME },
   { starts: /^go test(?= |$)/, alone: /^-(?:v|race|failfast|cover|json|count=[1-9]\d*|(?:timeout|parallel|vet|shuffle|p)=\w+)$/, before: /^-(?:count [1-9]|(?:timeout|p) \w)/, named: A_NAME },
   { starts: /^cargo test(?= |$)/, alone: /^(?:-[qv]+|--(?:release|quiet|verbose|all|workspace|all-targets|all-features|locked|offline))$/ },
-  { starts: /^dotnet test(?= |$)/, alone: /^--(?:nologo|no-restore|no-build)$/, before: /^(?:-[cv]|--configuration|--verbosity) \w/, named: A_NAME },
+  { starts: /^dotnet test(?= |$)/, alone: /^--(?:nologo|no-restore)$/, before: /^(?:-[cv]|--configuration|--verbosity) \w/, named: A_NAME },
   { starts: /^deno test(?= |$)/, alone: /^(?:-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/, named: A_NAME },
   { starts: /^(?:swift|mix|flutter|zig) test(?= |$)/, alone: /^(?:-v|--verbose|--parallel|--trace|--color)$/ },
-  { starts: new RegExp(`^${PYTHON} (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?= |$)`), alone: /^(?:-[vq]+|--(?:verbose|quiet|failfast|no-colors?|verbosity=\d|parallel(?:=\d+)?|settings=[\w.]+))$/, before: /^(?:-v \d|--(?:verbosity|parallel|settings) \w)/, named: A_NAME },
+  { starts: new RegExp(`^${PYTHON} (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?= |$)`), alone: /^(?:-[vq]+|--(?:verbose|quiet|failfast|no-colors?|verbosity=\d|parallel(?:=\d+)?|settings=[\w.]+))$/, before: /^(?:-v \d|--(?:verbosity|parallel|settings) \w)/, named: A_NAME, as: 'task' },
   { starts: new RegExp(`^node(?: ${NODE_OPTION})* --test(?= |$)`), alone: new RegExp(`^(?:${NODE_OPTION}|--test-(?:reporter|concurrency|timeout)=\\w+)$`), named: A_NAME },
-  { starts: /^mvn(?= |$)/, alone: /^(?:-[qBoeU]+|-ntp|--batch-mode|--no-transfer-progress)$/, before: /^-(?:pl|f) [^-]/, named: A_NAME, needs: /^(?:test|verify)$/ },
-  { starts: /^(?:\.\/gradlew|gradle)(?= |$)/, alone: /^(?:-q|--(?:quiet|no-daemon|info|stacktrace|console=plain|rerun-tasks|continue))$/, named: A_NAME, needs: /^(?:[\w:-]*:)?(?:test|check)$/ },
-  { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /(?:^|[-_:.])(?:tests?|check|verify)(?:$|[-_:.])/ },
+  { starts: /^mvn(?= |$)/, alone: /^(?:-[qBoeU]+|-ntp|--batch-mode|--no-transfer-progress)$/, before: /^-(?:pl|f) [^-]/, named: A_NAME, needs: /^(?:test|verify)$/, as: 'task', within: /^-(?:pl|f) (.+)$/ },
+  { starts: /^(?:\.\/gradlew|gradle)(?= |$)/, alone: /^(?:-q|--(?:quiet|no-daemon|info|stacktrace|console=plain|rerun-tasks|continue))$/, named: A_NAME, needs: /^(?:[\w:-]*:)?(?:test|check)$/, as: 'task' },
+  { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /(?:^|[-_:.])(?:tests?|check|verify)(?:$|[-_:.])/, as: 'task', within: /^-[Cf] (.+)$/ },
 ];
 /** The words of a command as its program gets them, without where its input and output go: that may stand between them. */
 function wordsOf(line: string): string[] {
@@ -140,27 +141,46 @@ function wordsOf(line: string): string[] {
   }
   return words;
 }
-/** Whether a command is a run of all the tests it names, and not of what an option may leave of them. */
-function runsTests(line: string): boolean {
-  for (const { starts, alone, before, named, needs } of RUNS_TESTS) {
+/**
+ * Where the tests are that a command runs: all that it names, and not what an option may leave of
+ * them. undefined where that is not plain, and for any other command.
+ */
+function runsTests(line: string): string[] | undefined {
+  for (const { starts, alone, before, named, needs, as, within } of RUNS_TESTS) {
     const start = starts.exec(line);
     if (!start) continue;
     const words = wordsOf(line.slice(start[0].length));
+    const at: string[] = [];
+    let folder = '.';
     let found = !needs;
-    for (let at = 0; at < words.length; at++) {
-      if (alone?.test(words[at]!)) continue;
-      if (before?.test(`${words[at]} ${words[at + 1] ?? ''}`)) at++;
-      else if (named?.test(words[at]!)) found ||= needs!.test(words[at]!);
-      else return false;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      if (alone?.test(word)) continue;
+      const two = `${word} ${words[i + 1] ?? ''}`;
+      if (before?.test(two)) {
+        const to = within?.exec(two)?.[1];
+        // `-f api/Makefile`, `-f api/pom.xml`: the folder that is in.
+        if (to) folder = /(?:pom\.xml|akefile)$/.test(to) ? path.posix.dirname(to) : to;
+        i++;
+        continue;
+      }
+      if (!named?.test(word)) return undefined;
+      found ||= needs!.test(word);
+      if (as === 'task') { if (needs?.test(word) && word.includes(':')) at.push(word.split(':').slice(0, -1).filter(Boolean).join('/') || '.'); } // `:api:test`
+      else if (word !== 'discover') at.push(as === 'module' && !/\/|\.py$/.test(word) ? word.replace(/\./g, '/') : word.replace(/::.*$|\/?\.{3}$/, '') || '.');
     }
-    return found;
+    if (!found) return undefined;
+    // A script that runs them says by its own place whose they are: `bin/test`, `tests/runtests.py`.
+    const script = new RegExp(`^${PYTHON} (?!-)(\\S+)`).exec(start[0])?.[1];
+    if (script) return [script.replace(/(^|\/)(?:bin|scripts?|tools|ci)\/[^/]*$/, '$1tests')];
+    return (at.length ? at : ['.']).map((one) => (isAbsolute(one) ? one : path.posix.join(folder, one)));
   }
-  return false;
+  return undefined;
 }
 /** What a run of tests says that ended well as there were none. */
 export const ranNoTests = (said: string): boolean =>
-  /\bRan 0 tests\b|\bno tests? (?:to run|ran|found|executed)\b|\[no test files\]|^(?:ℹ|#) tests 0$/im.test(said)
-  && !/\bRan [1-9]\d* tests?\b|\b[1-9]\d* (?:tests? )?pass(?:ed|ing)?\b|^ok\s+\S+\s+(?:[\d.]+m?s|\(cached\))\s*$|^(?:ℹ|#) tests [1-9]/im.test(said);
+  /\b(?:Ran|Executed|running) 0 tests\b|\bno tests? (?:to run|ran|found|executed|files? found)\b|\[no test files\]|\b0 (?:passing|passed|examples)\b|:test\w* NO-SOURCE\b|^(?:ℹ|#) tests 0$/im.test(said)
+  && !/\b(?:Ran|Executed) [1-9]\d* tests?\b|\b[1-9]\d* (?:(?:tests? )?pass(?:ed|ing)?|examples?)\b|^ok\s+\S+\s+(?:[\d.]+m?s|\(cached\))\s*$|^(?:ℹ|#) tests [1-9]/im.test(said);
 
 /** What the work is, to tell whether a command had to do with it. */
 export interface TheWork {
@@ -198,7 +218,7 @@ const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEF
  * other may have it run nothing (`--check`), something else (`-c "…"`) or end well after an error.
  */
 const LEAVES_A_RUN: ReadonlyArray<{ program: RegExp; alone?: RegExp; before?: RegExp }> = [
-  { program: /^(?:python[\d.]*|py)$/, alone: /^-(?:[BuEsSIqbdvx]+|[WX].+)$/, before: /^-[WX] [^-]/ },
+  { program: /^(?:python[\d.]*|py)$/, alone: /^-(?:[BuEsSIqbdv]+|[WX].+)$/, before: /^-[WX] [^-]/ },
   { program: /^(?:node|tsx|ts-node|vite-node)$/, alone: new RegExp(`^${NODE_OPTION}$`), before: /^(?:-r|--require|--import|--loader) @?\w[\w/-]*$/ },
   { program: /^(?:bash|sh|zsh)$/, alone: /^-[euxl]+$/, before: /^-[eux]*o (?:pipefail|errexit|nounset)$/ },
   { program: /^ruby$/, alone: /^-w$/ },
@@ -264,8 +284,8 @@ function readsItsHeredoc(run: string): boolean {
   return words.every((word) => STILL_READS.test(word));
 }
 
-/** What a part of a command runs: tests, a file or a module with what that is given, or commands for another shell. */
-interface Runs { tests?: true; files?: string[]; given: string[]; commands?: string }
+/** What a part of a command runs: tests, by where they are, a file or a module with what that is given, or commands for another shell. */
+interface Runs { tests?: string[]; files?: string[]; given: string[]; commands?: string }
 
 const isAbsolute = (file: string): boolean => /^(?:\/|[a-z]:\/)/i.test(file);
 /** Where a path leads from a folder. undefined where the folder is not known. */
@@ -295,7 +315,8 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   const run = startOf(text);
   const line = spelt(run.replace(/\\(?=\w)/g, '/'));
   if (ASKS_IT.test(line)) return undefined;
-  if (runsTests(line)) return { given: [], tests: true };
+  const tests = runsTests(line);
+  if (tests) return { given: [], tests: tests.map((at) => leadsTo(folder, at) ?? '\0') };
   const first = wordsOf(line)[0] ?? '';
   if (first.includes('/')) return { files: [leadsTo(folder, first) ?? ''], given: [] };
   const commands = GIVES_COMMANDS.exec(run);
@@ -333,6 +354,18 @@ function isOurs(at: string, { dir, root }: TheWork): boolean {
   return [dir, `${dir.slice(0, dir.lastIndexOf('/'))}/*`].some((ours) => is.startsWith(`${ours}/`) || (!root && isAbsolute(is) && is.includes(`/${ours}/`)));
 }
 
+/** A folder or a file for tests, by its name: what stands before it is the project they are for. */
+const FOR_TESTS = /^(?:tests?|specs?|__tests__|e2e)$|^(?:run_?)?tests?[_.-]|[_.-](?:tests?|spec)(?:[_.-]|$)/i;
+/** Whether tests are those of the project the work is in, or the worker's own, by where they are. Those of the whole project are. */
+function areForTheWork(at: string, work: TheWork): boolean {
+  const is = inProject(`${at.replace(/\/$/, '')}/`, work.root).replace(/\/$/, '') || '.';
+  if (is === '\0' || isAbsolute(is) || /^\.\.(?:\/|$)/.test(is)) return false;
+  const parts = is.split('/');
+  const first = parts.findIndex((part) => FOR_TESTS.test(part) || /[a-z]Tests?(?:\.|$)/.test(part));
+  const project = (first < 0 ? parts : parts.slice(0, first)).join('/') || '.';
+  return project === '.' || isOurs(`${project}/test`, work) || work.files.some((file) => `${alike(path.posix.normalize(file))}/`.startsWith(`${alike(project)}/`));
+}
+
 /**
  * Whether a command that went well has run the work, its tests, or the worker's own script on it,
  * and these went well too. To make the folder for that script, write it or copy a file is none of
@@ -349,7 +382,7 @@ export function concernsTheWork(command: string, work: TheWork, deep = 0): boole
     if (!runs) return false;
     if (runs.commands !== undefined) return deep < 2 && concernsTheWork(runs.commands, work, deep + 1);
     // Or another script, that is given a file of the work.
-    return Boolean(runs.tests) || Boolean(runs.files?.some((at) => isOurs(at, work))) || [...(runs.files ?? []), ...runs.given].some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
+    return Boolean(runs.tests?.some((at) => areForTheWork(at, work))) || Boolean(runs.files?.some((at) => isOurs(at, work))) || [...(runs.files ?? []), ...runs.given].some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
   });
 }
 
@@ -386,7 +419,7 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
     if (runs?.commands !== undefined) return deep < 2 ? whoWroteData(runs.commands, changed, work, deep + 1) : 'something else';
     // What stands in there is run as well.
     if (/`|\$\((?!\()|[<>]\(/.test(p.run)) return 'something else';
-    if (runs?.tests) return 'the work';
+    if (runs?.tests) return runs.tests.some((at) => areForTheWork(at, work)) ? 'the work' : 'something else';
     if (runs?.files?.some((at) => isOurs(at, work))) return 'a check';
     const itself = runs?.files?.some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
     return itself ? 'the work' : LEAVES_DATA.test(run) ? 'nothing' : 'something else';
