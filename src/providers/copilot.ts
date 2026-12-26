@@ -112,9 +112,10 @@ export class CopilotProvider extends BaseProvider {
       github: { ...(this.deps.session?.github ?? { tokenProvider: () => signIn.token() }), telemetryEnabled: false },
       systemMessage: { mode: 'replace', content: handOver({ ...options, messages: options.messages.filter((message, i) => message.role === 'system' && options.messages.slice(0, i).every((before) => before.role === 'system')) }).system || 'Answer the request.' },
       tools: {
-        // Nothing but what is declared here: none of the kit's own, which read and write files.
+        // Nothing but what is declared here: none of the kit's own, which read and write files. Some of
+        // Cascade's have the name of one of those (web_fetch, glob), and stand in its place.
         availableTools: options.tools?.length ? ['custom:*'] : [],
-        definitions: (options.tools ?? []).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema as Record<string, unknown>, skipPermission: true })),
+        definitions: (options.tools ?? []).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema as Record<string, unknown>, skipPermission: true, overridesBuiltInTool: true })),
       },
       state: { infiniteSessions: { enabled: false } },
       ...(effort || this.deps.session?.inference ? { inference: { ...(effort ? { reasoningEffort: effort } : {}), ...this.deps.session?.inference } } : {}),
