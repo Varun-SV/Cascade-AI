@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { COMPARED, COMPARED_WITH, COST_OF_A_RUN, tally, type Side } from '../lib/comparison.js';
+import { COMPARED, COMPARED_WITH, tally, type Side } from '../lib/comparison.js';
 
 const README = 'https://github.com/Varun-SV/Cascade-AI#how-cascade-compares-with-a-model-on-its-own';
 const SIDES: ReadonlyArray<[Side, string]> = [['cascade', 'Cascade'], ['alone', 'Model alone']];
@@ -14,8 +14,8 @@ export default function ComparisonSection({ h2 }: { h2: string }) {
   const facts: Array<[string, string, string]> = [
     ['Runs with nothing missed', `${cascade.full} of ${cascade.runs}`, `${alone.full} of ${alone.runs}`],
     [`Missed, of ${cascade.checks} checks`, String(cascade.missed), String(alone.missed)],
-    ['Cost of a run', `$${COST_OF_A_RUN.cascade.usd.toFixed(2)}`, `$${COST_OF_A_RUN.alone.usd.toFixed(2)}`],
-    ['Time of a run', `${COST_OF_A_RUN.cascade.minutes} min`, `${COST_OF_A_RUN.alone.minutes} min`],
+    ['Cost of a run', `$${cascade.usd.toFixed(2)}`, `$${alone.usd.toFixed(2)}`],
+    ['Time of a run', `${cascade.minutes} min`, `${alone.minutes} min`],
   ];
   return (
     <section id="results" className="scroll-mt-20 pt-[88px]" aria-labelledby="results-h">
@@ -80,7 +80,7 @@ export default function ComparisonSection({ h2 }: { h2: string }) {
 
       <p className="mt-4 max-w-[78ch] text-[13px] text-ink-300">
         {COMPARED_WITH} on both sides, December 2026. We wrote the jobs ourselves and never used them to tune Cascade. In the class trip, neither side got everything right.
-        {' '}{cascade.runs + alone.runs} runs are still a small test.{' '}
+        {' '}{cascade.runs + alone.runs} runs of {COMPARED.length} jobs are still a small test.{' '}
         <a href={README} target="_blank" rel="noopener noreferrer" className="text-ink-100 underline decoration-elev/30 underline-offset-2 hover:decoration-current">How we measured</a>
       </p>
     </section>

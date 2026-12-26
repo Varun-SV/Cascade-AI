@@ -1,40 +1,40 @@
+import results from '../../../../benchmarks/2026-12/results.json';
+
 /**
  * Cascade against the same model on its own: seven jobs that Cascade was never
  * tuned on, three runs of each on either side. Every number on the page is counted
- * from these. The README tells how it was done, under "How Cascade compares with a
- * model on its own".
+ * from the record of these runs. How it was done is told beside that record.
  */
+export type Side = 'cascade' | 'alone';
+interface Run { job: string; side: string; checks: number; missed: string[]; usd: number; seconds: number }
+const RUNS: readonly Run[] = results.runs;
+
 export interface ComparedJob {
   job: string;
   /** What is checked in every run of it. */
   checks: number;
   /** How many of these each run missed, in the order they were run. */
-  cascade: readonly [number, number, number];
-  alone: readonly [number, number, number];
+  cascade: readonly number[];
+  alone: readonly number[];
 }
 
-export const COMPARED: readonly ComparedJob[] = [
-  { job: 'School library loans', checks: 27, cascade: [0, 0, 0], alone: [0, 0, 1] },
-  { job: 'Theatre seat sales', checks: 28, cascade: [1, 0, 0], alone: [1, 1, 1] },
-  { job: 'Housing co-op votes', checks: 27, cascade: [0, 0, 0], alone: [0, 0, 0] },
-  { job: 'Roofers’ hours and wages', checks: 27, cascade: [0, 0, 0], alone: [1, 2, 2] },
-  { job: 'Museum short links', checks: 23, cascade: [0, 0, 0], alone: [0, 0, 1] },
-  { job: 'Sports club fees', checks: 25, cascade: [0, 0, 1], alone: [0, 1, 1] },
-  { job: 'Class trip handouts', checks: 22, cascade: [2, 1, 2], alone: [2, 1, 1] },
-];
+const NAMES: Record<string, string> = {
+  library: 'School library loans', tickets: 'Theatre seat sales', votes: 'Housing co-op votes', hours: 'Roofers’ hours and wages',
+  links: 'Museum short links', dues: 'Sports club fees', trip: 'Class trip handouts',
+};
+const missedIn = (job: string, side: Side): number[] => RUNS.filter((run) => run.job === job && run.side === side).map((run) => run.missed.length);
 
-/** For one run, on average: dollars at the model's list price, and minutes. */
-export const COST_OF_A_RUN = { cascade: { usd: 0.58, minutes: 6 }, alone: { usd: 0.1, minutes: 1.5 } } as const;
+export const COMPARED: readonly ComparedJob[] = Object.entries(NAMES).map(([job, name]) => ({
+  job: name, checks: RUNS.find((run) => run.job === job)!.checks, cascade: missedIn(job, 'cascade'), alone: missedIn(job, 'alone'),
+}));
 export const COMPARED_WITH = 'GPT-6.2 Sol';
 
-export type Side = 'cascade' | 'alone';
-
-export function tally(side: Side, jobs: readonly ComparedJob[] = COMPARED): { runs: number; full: number; missed: number; checks: number } {
-  const runs = jobs.flatMap((one) => one[side].map((missed) => ({ missed, checks: one.checks })));
+export interface Tally { runs: number; full: number; missed: number; checks: number; /** Of one run, on average. */ usd: number; /** Of one run, on average, to the half minute. */ minutes: number }
+export function tally(side: Side): Tally {
+  const runs = RUNS.filter((run) => run.side === side);
+  const sum = (of: (run: Run) => number): number => runs.reduce((all, run) => all + of(run), 0);
   return {
-    runs: runs.length,
-    full: runs.filter((run) => run.missed === 0).length,
-    missed: runs.reduce((sum, run) => sum + run.missed, 0),
-    checks: runs.reduce((sum, run) => sum + run.checks, 0),
+    runs: runs.length, full: runs.filter((run) => !run.missed.length).length, missed: sum((run) => run.missed.length), checks: sum((run) => run.checks),
+    usd: sum((run) => run.usd) / runs.length, minutes: Math.round(sum((run) => run.seconds) / runs.length / 30) / 2,
   };
 }

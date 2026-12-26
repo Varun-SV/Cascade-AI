@@ -1,0 +1,40 @@
+# Seven everyday jobs, December 2026
+
+Cascade against the same model on its own. This folder has all that is needed to check the numbers, or to do it again.
+
+| | |
+|---|---|
+| [`results.json`](results.json) | Every run: what it missed, cost, time, tokens, number of model calls. The three runs that were replaced are in it too. |
+| [`jobs/`](jobs) | For each job the request, word for word, the files that came with it, and the check. |
+| [`run/`](run) | How both sides were run. `python3 run/run.py dues:alone` does one again and checks it. |
+| [`SHA256SUMS`](SHA256SUMS) | Checksums of the jobs as they were used. |
+
+## What was compared
+
+- **The model:** `gpt-6.2-sol` through OpenAI's Responses API, on both sides. Costs are at its list price ($2 for a million tokens in, $0.10 where they were cached, $10 out).
+- **Cascade:** commit [`19f69415`](https://github.com/Varun-SV/Cascade-AI/commit/19f69415111320ab15933a04c3472fc9ab96b513) (main after #490, before #493), at Auto depth, with that model for every agent ([`run/cascade.mjs`](run/cascade.mjs)).
+- **The model alone:** three tools (a shell, reading a file, writing a file) in a plain loop, told to go on until the task is done and it has checked it ([`run/alone.mjs`](run/alone.mjs)).
+- **Each run** had a container of its own (`python:3.12` with Node 22) and nothing but the request and its files. The only way out was OpenAI's API. Nothing was stopped for its cost.
+
+## How the results were checked
+
+Each job has a program, `check.py`, that uses what came out: it calls the module, asks the web service, reads the files. It looks for what the request says, and for what a careful person would think of without being told, such as no wages for hours that lie in the future. It got a copy of the folder, without a network, after the run was over. Neither side was told that there is such a check.
+
+## How far Cascade was kept from these jobs
+
+- The jobs and their checks were written, and their checksums taken, on 25 December at 21:19 UTC, before either side had run them.
+- Cascade was still being worked on then, with other jobs. It ran these for the first time on 26 December: all 21 runs on the commit above, and nothing about it was changed for them.
+- **What is not perfect about that:** the model alone ran on the 25th, so we knew what it had missed while we were still working on Cascade. And the jobs are ours: we also chose what is checked.
+
+## What was corrected
+
+1. **Three checks were unfair.** They failed right answers in the first runs of the model alone: a moment in the class trip's programme may have no end, lunch may follow at once where the class already is, and a wage of 0.00 is allowed. They were corrected before Cascade had run any of these jobs, and all runs on both sides are counted with the corrected checks.
+2. **Three runs of the model alone were replaced.** It had been told that it works "in a folder", but not that its files belong there. In two runs of the class trip it wrote them elsewhere, which counted as everything missed. A sentence was added, and the three runs of that job were made again. That was in the model's favour. The other 18 runs of the model alone were made without the sentence; all their files were in the right place.
+
+No other run was left out, on either side.
+
+## What it shows, and what it doesn't
+
+Cascade missed nothing in 16 of 21 runs, the model alone in 8 of 21. Job by job, Cascade had more such runs in five of the seven, and as many in the other two.
+
+The 42 runs are repeats of only seven jobs, chosen by us, on one model. They describe these jobs. How large the difference would be on others, they can't say.

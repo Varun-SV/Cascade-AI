@@ -220,10 +220,11 @@ Checks missed in each of the three runs, where 0 is a run with nothing missed:
 
 **How it was measured**
 
-- GPT-6.2 Sol on both sides, on 25 and 26 December 2026. Cascade ran at **Auto** depth, with that model for every agent. The model alone had three tools (shell, read a file, write a file) in a plain loop, and was told to check its work.
+- GPT-6.2 Sol on both sides, on 25 and 26 December 2026. Cascade ran at commit `19f69415` and **Auto** depth, with that model for every agent. The model alone had three tools (shell, read a file, write a file) in a plain loop, and was told to check its work.
+- Everything is in [`benchmarks/2026-12`](benchmarks/2026-12/README.md): the jobs, the checks, how both sides were run, and a record of each run.
 - We wrote the jobs ourselves, in the words of the people who would ask for them. Neither side saw the checks: a program that uses the result, and looks for what was asked and for what any careful person would think of, such as no wages for hours that lie in the future.
-- Cascade was tuned on other jobs, never on these.
-- Three checks turned out to be unfair and were corrected before Cascade had run any of these jobs. Three runs of the model alone were repeated, as we had not told it which folder its files belong in; that helped the model.
+- Cascade was tuned on other jobs, never on these. We had seen what the model alone missed in them before we were done.
+- Three checks turned out to be unfair and were corrected before Cascade had run any of these jobs. Three runs of the model alone were replaced, as we had not told it which folder its files belong in; that helped the model.
 - Costs are at the model's list price.
 
 **What this shows**
@@ -231,7 +232,7 @@ Checks missed in each of the three runs, where 0 is a run with nothing missed:
 - **Cascade is more careful, not cleverer.** What the model alone misses is rarely the main thing. It is the roofer who clocks on twice, the show on a day that doesn't exist, the member who may have paid after all. A second worker tries what the first one made and puts right what it finds.
 - **It isn't perfect.** It missed something in 5 of 21 runs. In the class trip it did no better than the model alone: the letter never said clearly what the price covers.
 - **It takes about four times as long and costs five to six times as much.** For a quick answer, choose **Quick** depth.
-- **42 runs are a small test.** A difference as large as this in runs with nothing missed would come about by chance roughly 3 times in 100.
+- **Job by job,** Cascade had more runs with nothing missed in five of the seven, and as many in the other two. These are repeats of only seven jobs, chosen by us, on one model: they say nothing certain about how large the difference is elsewhere.
 
 On small tasks that are described exactly, a good model alone already gets everything right, and Cascade only costs more. Those measurements, and all from earlier versions, are in [docs/benchmarks.md](docs/benchmarks.md).
 

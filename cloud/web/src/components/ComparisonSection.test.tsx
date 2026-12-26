@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ComparisonSection from './ComparisonSection.js';
-import { COMPARED, COST_OF_A_RUN, tally } from '../lib/comparison.js';
+import { COMPARED, tally } from '../lib/comparison.js';
 
 afterEach(cleanup);
 
@@ -25,7 +25,7 @@ describe('ComparisonSection', () => {
   it('says what it costs, how small the test is, and where Cascade was no better', () => {
     render(<ComparisonSection h2="" />);
     expect(screen.getByText(/takes longer and costs more/)).toBeVisible();
-    expect(screen.getByText(/neither side got everything right\.\s+42 runs are still a small test/)).toBeVisible();
+    expect(screen.getByText(/neither side got everything right\.\s+42 runs of 7 jobs are still a small test/)).toBeVisible();
     expect(screen.getByRole('link', { name: 'How we measured' })).toHaveAttribute('href', expect.stringContaining('#how-cascade-compares-with-a-model-on-its-own'));
   });
 
@@ -42,6 +42,7 @@ describe('ComparisonSection', () => {
     const [cascade, alone] = [tally('cascade'), tally('alone')];
     expect(rows).toContainEqual(['Runs with nothing missed', `${cascade.full} of ${cascade.runs}`, `${alone.full} of ${alone.runs}`]);
     expect(rows).toContainEqual([`Checks missed, of ${cascade.checks}`, `${cascade.missed}`, `${alone.missed}`]);
-    expect(rows).toContainEqual(['Cost of a run, on average', `$${COST_OF_A_RUN.cascade.usd.toFixed(2)}`, `$${COST_OF_A_RUN.alone.usd.toFixed(2)}`]);
+    expect(rows).toContainEqual(['Cost of a run, on average', `$${cascade.usd.toFixed(2)}`, `$${alone.usd.toFixed(2)}`]);
+    expect(rows).toContainEqual(['Time of a run, on average', `${cascade.minutes} min`, `${alone.minutes} min`]);
   });
 });
