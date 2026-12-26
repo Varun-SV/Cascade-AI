@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ProviderConfig } from '../types.js';
+import { openRouterForOlder } from '../auth/openrouter/older.js';
 import { saveProjectCredentials, withoutCredentials } from './global-credentials.js';
 import { globalDir, projectStateDir, statePath, STATE } from './project-state.js';
 
@@ -56,7 +57,7 @@ export function writeProjectConfig(
   // Both or neither: a config that could not be written takes the keys'
   // change back, or a key added, replaced or removed would stand for every
   // project while the save reported it had not happened.
-  const written = writeConfigFile(statePath(workspacePath, STATE.config), { ...config, providers: withoutCredentials(providers) });
+  const written = writeConfigFile(statePath(workspacePath, STATE.config), openRouterForOlder({ ...config, providers: withoutCredentials(providers) }));
   if (!written.ok) {
     try { undo(); } catch (err) {
       return { ok: false, error: `${written.error}; and the provider keys, saved first, could not be put back: ${err instanceof Error ? err.message : String(err)}` };

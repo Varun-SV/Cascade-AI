@@ -36,21 +36,21 @@
 
 import { isIP } from 'node:net';
 import type { ModelInfo, ProviderConfig, ProviderType } from '../../types.js';
+import { isFreeOffer } from '../../providers/openrouter/catalog.js';
 import pricingData from './pricing-data.json' with { type: 'json' };
 
 // ── Schema ────────────────────────────────────
 
 /**
  * Providers a price can be attached to. A superset of Cascade's own
- * ProviderType: `vertex`, `bedrock` and `openrouter` are marketplaces that
+ * ProviderType: `vertex` and `bedrock` are marketplaces that
  * resell the same models at their own rates, and are needed as *reference*
  * prices even where Cascade doesn't call them directly.
  */
 export type PricingProvider =
   | ProviderType
   | 'vertex'
-  | 'bedrock'
-  | 'openrouter';
+  | 'bedrock';
 
 /** Billing unit for a non-token-metered modality. */
 export type NonTokenUnit =
@@ -382,6 +382,11 @@ export function isPlanBilled(model: Pick<ModelInfo, 'provider'>): boolean {
   return model.provider === 'chatgpt' || model.provider === 'copilot';
 }
 
+/** Whether a call costs no money, which is a real $0 and not a missing price: a local model, a plan's, or a free one at OpenRouter. */
+export function costsNothing(model: Pick<ModelInfo, 'id' | 'provider' | 'isLocal'>): boolean {
+  return model.isLocal || isPlanBilled(model) || isFreeOffer(model);
+}
+
 // ── Resolution for a ModelInfo ────────────────
 
 export interface ResolvedModelPricing {
@@ -413,7 +418,7 @@ export function resolvePricing(
   model: Pick<ModelInfo, 'id' | 'provider' | 'isLocal' | 'baseModelId'>,
   opts: { inputTokens?: number; region?: string; batch?: boolean } = {},
 ): ResolvedModelPricing {
-  if (model.isLocal || isPlanBilled(model)) return FREE;
+  if (costsNothing(model)) return FREE;
 
   const fallbackProviders: PricingProvider[] =
     model.provider === 'azure' ? ['openai'] : model.provider === 'gemini' ? ['vertex'] : [];

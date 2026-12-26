@@ -2,7 +2,9 @@ import { useId, useState, type ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
 import clsx from 'clsx';
 import { KEY_PAGES, keyBelongsTo } from '@cascade/key-pages';
+import { canSignInToOpenRouter } from '../lib/openrouter.js';
 import type { ProviderConfig, ProviderType } from '../lib/types.js';
+import { OpenRouterSignIn } from './OpenRouterSignIn.js';
 
 // Local LLMs (Ollama) are out of v1 scope — a hosted page cannot reach a
 // user's local network. Only cloud providers are offered here.
@@ -10,8 +12,9 @@ export const SELECTABLE_TYPES: { value: Exclude<ProviderType, 'ollama' | 'copilo
   { value: 'openai', label: 'OpenAI', name: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic (Claude)', name: 'Anthropic' },
   { value: 'gemini', label: 'Google Gemini', name: 'Google' },
+  { value: 'openrouter', label: 'OpenRouter', name: 'OpenRouter' },
   { value: 'azure', label: 'Azure OpenAI', name: 'Azure' },
-  { value: 'openai-compatible', label: 'OpenAI-compatible endpoint', name: 'your provider' },
+  { value: 'openai-compatible', label: 'OpenAI-compatible', name: 'your provider' },
 ];
 
 /** Best-effort guess of the base model from an Azure deployment name. */
@@ -63,8 +66,9 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
  * on screen until a provider is chosen: whoever is new here has no key yet, and has to be sent to
  * the page that gives one.
  */
-export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, onCancel }: {
+export default function KeyForm({ azureBaseModels, legend = 'Choose your provider', saveLabel = 'Save', onSave, onCancel }: {
   azureBaseModels: string[];
+  legend?: string;
   saveLabel?: string;
   onSave: (provider: ProviderConfig) => void;
   onCancel?: () => void;
@@ -78,7 +82,7 @@ export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, o
   const ready = !!provider && complete(provider);
 
   // Pasted under the wrong provider, a key is only found out by its first run failing.
-  const whose = draft && (draft.type === 'openai' || draft.type === 'anthropic' || draft.type === 'gemini') ? keyBelongsTo(draft.apiKey ?? '') : undefined;
+  const whose = draft && (draft.type === 'openai' || draft.type === 'anthropic' || draft.type === 'gemini' || draft.type === 'openrouter') ? keyBelongsTo(draft.apiKey ?? '') : undefined;
   const mistaken = whose && whose.type !== draft?.type ? whose : undefined;
   const theirs = SELECTABLE_TYPES.find((t) => t.value === mistaken?.type);
 
@@ -88,7 +92,7 @@ export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, o
       onSubmit={(e) => { e.preventDefault(); if (ready) onSave(provider); }}
     >
       <fieldset className="m-0 border-0 p-0">
-        <legend className="mb-2 p-0 text-[13px] font-medium text-ink-200">Choose your provider</legend>
+        <legend className="mb-2 p-0 text-[13px] font-medium text-ink-200">{legend}</legend>
         <div className="grid grid-cols-1 gap-1.5 min-[420px]:grid-cols-2">
           {SELECTABLE_TYPES.map((t) => (
             <label
@@ -96,7 +100,6 @@ export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, o
               className={clsx(
                 'flex min-h-[42px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-2 text-[14px] ring-1 ring-inset transition-colors focus-within:ring-2 focus-within:ring-accent-500',
                 draft?.type === t.value ? 'bg-accent-500/10 text-ink-50 ring-accent-500' : 'text-ink-200 ring-elev/15 hover:bg-elev/[0.05]',
-                t.value === 'openai-compatible' && 'min-[420px]:col-span-2',
               )}
             >
               <input
@@ -106,7 +109,8 @@ export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, o
               />
               <span>
                 {t.label}
-                {t.value === 'openai-compatible' && <span className="block text-[12px] text-ink-500">OpenRouter, Groq, Together and others</span>}
+                {t.value === 'openai-compatible' && <span className="block text-[12px] text-ink-500">Groq, Together and others</span>}
+                {t.value === 'openrouter' && <span className="block text-[12px] text-ink-500">Free and paid models</span>}
               </span>
             </label>
           ))}
@@ -117,7 +121,7 @@ export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, o
         <>
           <div>
             <p className="m-0 mb-1.5 text-[13px] font-medium text-ink-200">Get a key</p>
-            {page ? (
+            {draft.type === 'openrouter' && canSignInToOpenRouter() ? <OpenRouterSignIn /> : page ? (
               <>
                 <a href={page.url} target="_blank" rel="noopener noreferrer" className="cz-btn cz-btn-ghost cz-btn-sm no-underline">
                   Open {chosen.name}&rsquo;s key page <ExternalLink size={13} aria-hidden="true" />
@@ -135,7 +139,7 @@ export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, o
                 <input className="cz-field" type="url" value={draft.baseUrl ?? ''} onChange={(e) => set({ baseUrl: e.target.value })} placeholder={draft.type === 'azure' ? 'https://your-resource.openai.azure.com' : 'https://openrouter.ai/api/v1'} />
               </Field>
             )}
-            <Field label={draft.type === 'openai-compatible' ? 'API key (optional)' : 'Paste your key'}>
+            <Field label={draft.type === 'openai-compatible' ? 'API key (optional)' : draft.type === 'openrouter' && canSignInToOpenRouter() ? 'Or paste a key you have' : 'Paste your key'}>
               <input
                 className="cz-field" type="password" autoComplete="off" spellCheck={false}
                 value={draft.apiKey ?? ''} onChange={(e) => set({ apiKey: e.target.value })}
@@ -146,7 +150,7 @@ export default function KeyForm({ azureBaseModels, saveLabel = 'Save', onSave, o
                 This looks like a key from {mistaken.name}, not {chosen.name}.{' '}
                 {theirs
                   ? <button type="button" className="font-medium underline" onClick={() => setDraft({ type: theirs.value, apiKey: draft.apiKey })}>Use it for {theirs.name}</button>
-                  : <>To use it, choose OpenAI-compatible endpoint above.</>}
+                  : <>To use it, choose OpenAI-compatible above.</>}
               </p>
             )}
             {draft.type === 'azure' && (

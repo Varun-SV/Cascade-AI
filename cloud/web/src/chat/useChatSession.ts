@@ -1842,7 +1842,7 @@ export function useChatSession(
       // id, which `conversationIdRef` alone does not.
       adoptConversationId(e?.conversationId, (e as { runId?: unknown })?.runId);
       if (e.conversationId && e.conversationId !== activeConversationId()) return;
-      const who = e.provider ?? 'A provider';
+      const who = e.provider === 'openrouter' ? 'OpenRouter' : e.provider ?? 'A provider';
       setProviderNotice(e.failedOverTo
         ? `${who} is out for this run — ${e.message ?? ''} Continuing on ${e.failedOverTo}; the rest of this run is billed to that account.`
         : `${who} is out for this run — ${e.message ?? ''}`);

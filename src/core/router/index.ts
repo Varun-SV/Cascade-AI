@@ -24,6 +24,7 @@ import { AzureOpenAIProvider, azureModelForDeployment } from '../../providers/az
 import { GeminiProvider } from '../../providers/gemini.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
+import { OpenRouterProvider } from '../../providers/openrouter.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { CopilotProvider } from '../../providers/copilot.js';
 import { CopilotOfRun, copilotSignInFor } from '../../auth/copilot/index.js';
@@ -882,7 +883,7 @@ export class CascadeRouter extends EventEmitter {
       if (!model) {
         const why = this.whyUnusable();
         if (why) throw new NoUsableProviderError(why);
-        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt', 'copilot'];
+        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot'];
         const hasProviderPrefix = override.includes(':') &&
           knownProviders.some(p => override.startsWith(p + ':'));
         if (hasProviderPrefix) {
@@ -1098,7 +1099,7 @@ export class CascadeRouter extends EventEmitter {
    * best-effort + time-boxed, so offline/error simply keeps the bundled catalog.
    */
   private async validateCloudProviderModels(config: CascadeConfig): Promise<void> {
-    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini', 'chatgpt', 'copilot'];
+    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'chatgpt', 'copilot'];
     await Promise.all(providers.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const cfg = config.providers.find((p) => p.type === type);
@@ -1114,9 +1115,9 @@ export class CascadeRouter extends EventEmitter {
       if (!cfg || (!isPlanBilled({ provider: type }) && !hasProviderCredential(cfg))) return;
       const entry = await withTimeout(this.listedModels(cfg), type === 'copilot' ? PLAN_DISCOVERY_TIMEOUT_MS : DISCOVERY_TIMEOUT_MS, `${type === 'copilot' ? 'GitHub Copilot' : type} model discovery timed out`)
         .catch((e: unknown) => {
-          // Best-effort: offline/error leaves today's behaviour intact. Copilot has no bundled list, so
-          // without its own there is nothing to run on, and whoever asks why no model is there is told.
-          if (type === 'copilot') this.emitProbeFailure(cfg, config.providers, e instanceof Error ? e.message : String(e));
+          // Best-effort: offline/error leaves today's behaviour intact. Copilot and OpenRouter have no bundled list, so
+          // without their own there is nothing to run on, and whoever asks why no model is there is told.
+          if (type === 'copilot' || type === 'openrouter') this.emitProbeFailure(cfg, config.providers, e instanceof Error ? e.message : String(e));
           return undefined;
         });
       if (!entry) return; // empty/unreachable → keep the static catalog
@@ -1166,7 +1167,7 @@ export class CascadeRouter extends EventEmitter {
    * models without a package upgrade. Mirrors discoverOllamaModels.
    */
   private async discoverProviderModels(): Promise<void> {
-    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'chatgpt', 'copilot'];
+    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'chatgpt', 'copilot'];
     const tasks = cloud.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const cfg = this.config.providers.find((p) => p.type === type) ?? { type };
@@ -1745,7 +1746,8 @@ export class CascadeRouter extends EventEmitter {
         },
         // Which model ACTUALLY answered. A failover recursion returns its own
         // result from the inner call, so this is always the one that ran.
-        servedBy: { provider: model.provider, id: model.id },
+        // So is a stand-in the service asked itself, where it is a model we know there.
+        servedBy: { provider: model.provider, id: result.chosen && this.selector.getModelById(result.chosen)?.provider === model.provider ? result.chosen : model.id },
         // A filtered offer is not delivery. Failover returns its own count,
         // so callers can retain an unseen screenshot for a later safe step.
         ...(offeredShots ? { screenshotsSent: sentShots } : {}),
@@ -2903,6 +2905,7 @@ export class CascadeRouter extends EventEmitter {
       case 'azure': return new AzureOpenAIProvider(cfg, model);
       case 'ollama': return new OllamaProvider(cfg, model);
       case 'openai-compatible': return new OpenAICompatibleProvider(cfg, model);
+      case 'openrouter': return new OpenRouterProvider(cfg, model);
       case 'chatgpt': return new ChatGptProvider(cfg, model);
       case 'copilot': return new CopilotProvider(cfg, model, { signIn: copilotSignInFor(cfg) });
       default:
@@ -2921,7 +2924,7 @@ export class CascadeRouter extends EventEmitter {
     // seed so the client can be built for the availability check and model
     // listing; the real models are discovered from the endpoint.
     // The plans too: their models are the signed-in account's own list, fetched live.
-    if (type === 'openai-compatible' || type === 'azure' || isPlanBilled({ provider: type })) {
+    if (type === 'openai-compatible' || type === 'azure' || type === 'openrouter' || isPlanBilled({ provider: type })) {
       return {
         id: type, name: type, provider: type,
         contextWindow: 32_000, isVisionCapable: false,

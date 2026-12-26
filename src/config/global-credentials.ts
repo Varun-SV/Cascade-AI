@@ -21,6 +21,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openRouterRowsForOlder, openRouterRowsFromOlder } from '../auth/openrouter/older.js';
 import type { ProviderConfig } from '../types.js';
 import { GLOBAL_CREDENTIALS_FILE } from '../constants.js';
 import { normalizeAzureEndpoint } from './azure-endpoint.js';
@@ -141,11 +142,11 @@ function readCredentialsFile(globalDir: string, strict = false): CredentialsFile
   }
   const projects: Record<string, ProviderConfig[]> = {};
   for (const [id, rows] of Object.entries(parsed.projects ?? {})) {
-    if (Array.isArray(rows)) projects[id] = rows.filter(isProvider);
+    if (Array.isArray(rows)) projects[id] = openRouterRowsFromOlder(rows.filter(isProvider));
   }
   return {
     version: 1,
-    providers: Array.isArray(parsed.providers) ? parsed.providers.filter(isProvider) : [],
+    providers: Array.isArray(parsed.providers) ? openRouterRowsFromOlder(parsed.providers.filter(isProvider)) : [],
     ...(Object.keys(projects).length ? { projects } : {}),
   };
 }
@@ -161,7 +162,11 @@ function updateCredentialsFile(globalDir: string, change: (file: CredentialsFile
   fs.mkdirSync(globalDir, { recursive: true, mode: 0o700 });
   const filePath = credentialsPath(globalDir);
   withLock(`${filePath}.lock`, 'save the provider keys', () => {
-    const body = change(readCredentialsFile(globalDir, true));
+    const changed = change(readCredentialsFile(globalDir, true));
+    const body: CredentialsFile = {
+      ...changed, providers: openRouterRowsForOlder(changed.providers),
+      ...(changed.projects ? { projects: Object.fromEntries(Object.entries(changed.projects).map(([id, rows]) => [id, openRouterRowsForOlder(rows)])) } : {}),
+    };
     const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
       fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { encoding: 'utf-8', mode: 0o600 });

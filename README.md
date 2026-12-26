@@ -280,12 +280,15 @@ Cascade is **bring your own keys**: it never resells model access.
 | OpenAI (GPT) | |
 | Google Gemini | |
 | Azure OpenAI | Any number of deployments, across resources |
-| OpenAI-compatible endpoints | OpenRouter, Groq, DeepSeek, xAI, Mistral, Together, Fireworks, llama.cpp, vLLM, LM Studio and more |
+| **OpenRouter** | Many makers' models behind one account, some of them **free: 50 requests a day, no card**. No key to copy: **Sign in with OpenRouter** on the web and in the desktop app, or `cascade openrouter signin`. |
+| OpenAI-compatible endpoints | Groq, DeepSeek, xAI, Mistral, Together, Fireworks, llama.cpp, vLLM, LM Studio and more |
 | Ollama | Local models |
 | **ChatGPT plan** (CLI and desktop only) | Your paid ChatGPT plan through OpenAI's Sign in with ChatGPT: no API key, and calls show as $0 (tokens are still counted). `cascade chatgpt signin`, or **Continue with ChatGPT** in Settings. |
 | **GitHub Copilot** | The models of your own Copilot plan, no API key. Calls show as $0 and count against your plan. `cascade copilot signin`, or **Continue with GitHub Copilot** in the settings of the desktop app and under API keys on the web. |
 
 Models are discovered from each provider, so new releases compete in routing without a Cascade update.
+
+**Your OpenRouter account (everywhere).** You allow Cascade there, and it gets a key of its own: your browser fetches it on the web, your computer in the terminal and the desktop app. While you have never bought credits, Cascade uses free models only and nothing is ever billed. With credits it prefers the same models as with the makers' own keys. What you ask goes to OpenRouter and on to whoever runs the model; those who run free models may keep it and train on it, as far as [your privacy settings there](https://openrouter.ai/settings/privacy) let them.
 
 **Your ChatGPT plan (CLI and desktop).** With a paid ChatGPT plan you can run eligible requests on it instead of an API key. `cascade chatgpt signin` opens your browser (OpenAI's own sign-in; Cascade registers its own client and never reads another tool's login). Before it does, Cascade says what the sign-in gives it and where that stays ([privacy notice](PRIVACY.md)). `cascade chatgpt status` shows the account and when its token expires, `accounts` switches between several, and `signout` revokes the session. On a machine with no browser, sign in on that machine: connect with `ssh -L 1455:127.0.0.1:1455 <host>`, run `cascade chatgpt signin` there and open the printed link in your own browser. A sign-in is never copied between machines. The models are the ones your account offers. Plus has a five-hour limit shared with every app you use your plan in; when you reach a limit Cascade tells you and links to *Manage usage* (chatgpt.com/settings/usage), and never switches to another billing path by itself. **Not available in the web app**: OpenAI's Sign in with ChatGPT terms require the tokens to stay on the user's own machine and the requests to come from a runtime only that user controls, which a hosted server is not. Cascade never makes background requests on your plan. Tokens live in `~/.cascade-ai/chatgpt-accounts.json` (mode 0600), not in the keys file and not in sync.
 
@@ -743,7 +746,8 @@ The file is strict JSON (no comments in the real file). Full reference: [Docs: c
 | `OPENAI_API_KEY` | OpenAI |
 | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | Gemini |
 | `AZURE_OPENAI_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | Azure OpenAI |
-| `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY` | Adopted by `cascade link` with the service's endpoint |
+| `OPENROUTER_API_KEY` | OpenRouter |
+| `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY` | Adopted by `cascade link` with the service's endpoint |
 | `SEARXNG_URL`, `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY` | Web search backends |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Outbound proxy, used when none is set in Cascade (see below) |
 | `CASCADE_DASHBOARD_PASSWORD` (or `_HASH`) | Local dashboard sign-in (no default; sign-in is refused without one) |

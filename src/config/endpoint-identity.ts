@@ -38,6 +38,7 @@ const DEFAULT_ENDPOINT: Readonly<Record<string, string>> = {
   anthropic: 'https://api.anthropic.com',
   openai: 'https://api.openai.com/v1',
   gemini: 'https://generativelanguage.googleapis.com',
+  openrouter: 'https://openrouter.ai/api/v1',
 };
 
 /** Whether absence of `baseUrl` resolves to a known public host for this type. */

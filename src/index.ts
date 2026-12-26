@@ -47,6 +47,8 @@ export { sameCredentialEndpoint, credentialEndpointIdentity, hasDefaultEndpoint 
 export { sameAzureEndpoint } from './config/azure-endpoint.js';
 // ChatGPT plan usage (Sign in with ChatGPT). CLI and desktop only.
 export * from './auth/chatgpt/index.js';
+// The person's own OpenRouter account.
+export { signInToOpenRouterHere, openRouterAccount, openRouterAccountLines, type OpenRouterAccount } from './auth/openrouter/index.js';
 // The person's own GitHub Copilot plan.
 export { connectCopilotHere, copilotClientId, copilotQuotas, copilotUsable, disconnectCopilotHere, readCopilotAccount, type CopilotStep } from './auth/copilot/index.js';
 export { copilotHost } from './providers/copilot/host.js';

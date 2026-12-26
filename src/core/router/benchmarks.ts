@@ -277,7 +277,8 @@ export function parameterCountB(model: ModelInfo): number | null {
 /** Blended USD per million tokens (three input to one output), or null when there is no real price. */
 function blendedPricePerM(model: ModelInfo): number | null {
   if (model.isLocal || model.pricingUnknown) return null;
-  const blended = ((model.inputCostPer1kTokens * 3 + model.outputCostPer1kTokens) / 4) * 1000;
+  const { input, output } = model.paidPer1k ?? { input: model.inputCostPer1kTokens, output: model.outputCostPer1kTokens };
+  const blended = ((input * 3 + output) / 4) * 1000;
   return blended > 0 ? blended : null;
 }
 

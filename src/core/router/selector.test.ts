@@ -312,3 +312,30 @@ describe('ModelSelector — Cascade Auto picks general models', () => {
     expect(ids).toContain('gpt-5.4-mini-2026-03-05');
   });
 });
+
+describe('free models at OpenRouter', () => {
+  const model = (provider: ModelInfo['provider'], id: string, more: Partial<ModelInfo> = {}): ModelInfo => ({
+    id, name: id, provider, contextWindow: 200_000, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0,
+    maxOutputTokens: 32_000, supportsStreaming: true, isLocal: false, supportsToolUse: true, pricingUnknown: false, ...more,
+  });
+  const free = model('openrouter', 'z-ai/glm-5.3:free');
+  const choices = (...models: ModelInfo[]): string[] => {
+    const selector = new ModelSelector(new Set(models.map((m) => m.provider)));
+    for (const m of models) selector.addDynamicModel(m);
+    for (const provider of new Set(models.map((m) => m.provider))) selector.setValidatedModels(provider, models.filter((m) => m.provider === provider).map((m) => m.id));
+    return selector.getCandidatesForTier('T1').map((m) => m.id);
+  };
+
+  it('are chosen where there is nothing else, or nothing that is paid by use', () => {
+    expect(choices(free)).toEqual(['z-ai/glm-5.3:free']);
+    expect(choices(free, model('copilot', 'copilot:auto'))).toContain('z-ai/glm-5.3:free');
+  });
+
+  it('do not win over a model somebody has a key for, because they cost nothing', () => {
+    expect(choices(free, model('openai', 'gpt-6.2-sol', { inputCostPer1kTokens: 0.002, outputCostPer1kTokens: 0.01 }))).toEqual(['gpt-6.2-sol']);
+  });
+
+  it('leave it to what is bought there, once there are credits', () => {
+    expect(choices(free, model('openrouter', 'openai/gpt-6.2-sol', { inputCostPer1kTokens: 0.002, outputCostPer1kTokens: 0.01 }))).toEqual(['openai/gpt-6.2-sol']);
+  });
+});

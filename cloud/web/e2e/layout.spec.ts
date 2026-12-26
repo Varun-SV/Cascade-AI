@@ -48,7 +48,7 @@ test('a long reply scrolls the thread, not the page; the account menu stays on s
 
     await page.getByRole('button', { name: 'Account' }).click();
     await page.getByRole('menuitem', { name: 'API keys' }).click();
-    await page.getByRole('radio', { name: /OpenAI-compatible endpoint/ }).check();
+    await page.getByRole('radio', { name: /OpenAI-compatible/ }).check();
     await page.getByLabel('Address (base URL)').fill(stub.url);
     // The first key closes the window: there is nothing left to do in it.
     await page.getByRole('button', { name: 'Save and start' }).click();

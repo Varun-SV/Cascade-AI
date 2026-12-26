@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cascade's own notes stay out of your commits.** The rules and scripts it checks work with, in `.cascade/acceptance/`, are ignored by git.
 - **Tests that Cascade writes for Python need nothing installed.** They asked for pytest. Where that was missing, workers spent most of a run trying to get it.
 
+### Start for free
+- **Sign in with OpenRouter,** on the web, in the desktop app and in the terminal (`cascade openrouter signin`): many makers' models behind one account, some of them free. There is no key to copy and no card to give. 50 requests a day are free there, so start with **Quick**: a task done by several agents takes many. Cascade says before you sign in that whoever runs a free model may keep what you ask and train on it.
+  - While you have never bought credits, Cascade uses free models only, the best rated ones that can use tools. If one is busy, another free one answers, and the reply names it. Nothing is ever billed.
+  - With credits, it prefers the same models as with keys from OpenAI, Anthropic and Google themselves.
+  - A used-up day, an empty balance, a limit on the key and privacy settings that rule a model out are told as what they are.
+- **OpenRouter has an entry of its own.** It was one of the OpenAI-compatible endpoints: it took their one place, and Cascade used whatever model was listed first, with guessed limits. If you have it set up like that, it moves by itself, with the models you pinned.
+
 ### Your GitHub Copilot plan
 - **Continue with GitHub Copilot,** in the terminal, the desktop app and on the web: use the models of your own Copilot plan instead of an API key. What you ask then goes to GitHub and counts against your plan, and Cascade says so before you connect, also that GitHub may train on it on a plan of your own unless you switch that off.
   - Copilot only supplies the model. Planning, workers, checks, tools and permission questions stay Cascade's.

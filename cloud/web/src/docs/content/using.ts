@@ -15,7 +15,8 @@ export const USING: DocPage[] = [
       h2('Supported providers'),
       ul(
         '**Anthropic** (Claude), **OpenAI**, **Google Gemini** and **Azure OpenAI** (which also needs its endpoint and deployment name).',
-        '**OpenAI-compatible endpoints:** any service that speaks the OpenAI API, given a base URL and a key. Groq, OpenRouter, DeepSeek, xAI, Mistral, Together and Fireworks all work this way.',
+        '**OpenRouter:** many makers\' models behind one account, some of them free. You sign in instead of copying a key: see [OpenRouter](#openrouter) below.',
+        '**OpenAI-compatible endpoints:** any service that speaks the OpenAI API, given a base URL and a key. Groq, DeepSeek, xAI, Mistral, Together and Fireworks all work this way.',
         '**Ollama and other local servers** (the CLI and desktop app) for models on your own machine. See [Local models](/docs/local-models).',
         '**Your ChatGPT plan** (the CLI and desktop app only), through Sign in with ChatGPT. No API key: see [ChatGPT plan](#chatgpt-plan) below.',
         '**Your GitHub Copilot plan** (everywhere). No API key: see [GitHub Copilot](#github-copilot) below.',
@@ -55,6 +56,18 @@ export const USING: DocPage[] = [
         '**Limits:** when you reach a limit Cascade says so and points to **Manage usage** (chatgpt.com/settings/usage). It never switches to another billing path by itself.',
       ),
       warn('Not on the web app. OpenAI requires a commercial partner program for hosted apps, and the sign-in forbids keeping tokens in browser storage, so ChatGPT plan usage is available only where Cascade runs on your own computer: the CLI and the desktop app. A Claude subscription cannot be used this way.', 'CLI and desktop only'),
+      h2('OpenRouter'),
+      p('OpenRouter has models of many makers behind one account, and free ones among them, so it is the way to try Cascade without a card. You sign in there and allow Cascade; it gives Cascade a key of its own, labelled "Cascade".'),
+      ul(
+        '**Web:** **Add a key**, then **Sign in with OpenRouter**. Your browser fetches the key itself and keeps it with the others; our server takes no part in the sign-in. On a server of your own this needs https (or localhost). Without it, paste a key.',
+        '**Desktop:** the first start, or Settings, then Providers, then **Sign in with OpenRouter**.',
+        '**CLI:** `cascade openrouter signin`, the same action in `/settings`, or the first setup. Over SSH, or with `--code`, OpenRouter shows a code to copy instead.',
+        '**Free accounts:** as long as you have never bought credits, Cascade uses free models only, the best rated ones that can use tools. When one is busy, OpenRouter asks another free one, and the reply names the one that answered. Nothing is ever billed. If you also have a key you pay for by use, Cascade works with that, and uses a free model only for a tier you pin to it.',
+        '**Limits:** 50 requests a day to free models, 20 a minute, and 1,000 a day once $10 of credits have been bought. A task done by several agents takes many requests: start with **Quick**. **What is left today** (web and desktop) or `cascade openrouter status` tells you.',
+        '**With credits,** Cascade prefers the same models as with keys from OpenAI, Anthropic and Google themselves. You pay OpenRouter for what you use.',
+        '**To stop:** remove the key in Cascade, or `cascade openrouter signout`, and delete it at openrouter.ai/settings/keys.',
+      ),
+      warn('What you ask goes to OpenRouter and on to whoever runs the model. Those who run free models may keep it and train on it. Your privacy settings at openrouter.ai/settings/privacy decide which of them may be used; Cascade then only sees the models that are left.', 'Before you sign in'),
       h2('GitHub Copilot'),
       p('If you have a GitHub Copilot plan, Cascade can use its models instead of an API key. What you use counts against your plan, so Cascade shows these calls as $0 (tokens are still counted). Planning, workers, tools and permission questions stay Cascade\'s: Copilot only supplies the model.'),
       ul(

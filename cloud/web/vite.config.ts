@@ -101,6 +101,11 @@ const keyPages = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../src/providers/key-pages.ts',
 );
+// Signing in to OpenRouter, shared the same way.
+const openrouter = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../src/auth/openrouter/browser.ts',
+);
 
 // How a message to a run going on stands, in words, shared with the CLI and the desktop app.
 const steering = path.resolve(
@@ -115,7 +120,7 @@ export default defineConfig({
   plugins: [react(), linuxVm()],
   worker: { format: 'es' },
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/follow': follow, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/steering': steering },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/follow': follow, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/openrouter': openrouter, '@cascade/steering': steering },
   },
   server: {
     port: 5173,

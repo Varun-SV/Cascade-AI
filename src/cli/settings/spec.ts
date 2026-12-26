@@ -30,7 +30,7 @@ export const SECTIONS: ReadonlyArray<{ id: SectionId; title: string }> = [
 ];
 
 /** Something a setting does rather than a value it holds; the REPL carries it out. */
-export type ActionId = 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints' | 'chatgpt-signin' | 'chatgpt-signout' | 'chatgpt-status' | 'copilot-signin' | 'copilot-signout' | 'copilot-status';
+export type ActionId = 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints' | 'chatgpt-signin' | 'chatgpt-signout' | 'chatgpt-status' | 'copilot-signin' | 'copilot-signout' | 'copilot-status' | 'openrouter-signin' | 'openrouter-signout' | 'openrouter-status';
 
 export interface SettingItem {
   /** What /settings <id> <value> names it by. */
@@ -60,6 +60,7 @@ const PROVIDER_KEYS: Array<{ type: ProviderType; label: string }> = [
   { type: 'anthropic', label: 'Anthropic key' },
   { type: 'openai', label: 'OpenAI key' },
   { type: 'gemini', label: 'Google Gemini key' },
+  { type: 'openrouter', label: 'OpenRouter key' },
 ];
 
 /** `obj[path]` for a dotted path. */
@@ -106,6 +107,9 @@ export const SETTINGS: SettingItem[] = [
       else c.providers = c.providers.filter((p) => p.type !== type);
     },
   })),
+  { id: 'openrouter', section: 'models', label: 'OpenRouter: sign in', help: 'Many makers\' models behind one account, some of them free. Opens your browser; there is no key to copy. Over SSH: cascade openrouter signin.', kind: 'action', action: 'openrouter-signin' },
+  { id: 'openrouter-status', section: 'models', label: 'OpenRouter: status', help: 'Whether the account is free, and how many free requests are left today.', kind: 'action', action: 'openrouter-status' },
+  { id: 'openrouter-signout', section: 'models', label: 'OpenRouter: disconnect', help: 'Removes the key from this computer.', kind: 'action', action: 'openrouter-signout' },
   // ChatGPT plan (Sign in with ChatGPT). Distinct from the Cascade Cloud sign-in under Account & sync.
   { id: 'chatgpt', section: 'models', label: 'ChatGPT plan: Continue with ChatGPT', help: 'Use your ChatGPT plan for eligible requests, with usage included in your plan. Opens your browser. Not the same as signing in to Cascade Cloud.', kind: 'action', action: 'chatgpt-signin' },
   { id: 'chatgpt-status', section: 'models', label: 'ChatGPT plan: status and usage', help: 'Which ChatGPT account is active, whether plan usage is on, and where to manage usage (https://chatgpt.com/settings/usage).', kind: 'action', action: 'chatgpt-status' },

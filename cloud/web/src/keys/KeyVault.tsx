@@ -5,6 +5,8 @@ import { fetchConfig } from '../lib/api.js';
 import type { Copilot } from '../lib/copilot.js';
 import AccountSyncPanel from './AccountSyncPanel.js';
 import CopilotSection from './CopilotSection.js';
+import { OpenRouterLeft, StartForFree } from './OpenRouterSignIn.js';
+import { canSignInToOpenRouter } from '../lib/openrouter.js';
 import KeyForm, { SELECTABLE_TYPES, inferAzureBaseModel } from './KeyForm.js';
 
 // Known base models an Azure deployment can back — powers the "Base model"
@@ -34,6 +36,7 @@ function summaryFor(p: ProviderConfig): string {
     return base ? `deployment: ${p.deploymentName} · ${base}` : `deployment: ${p.deploymentName}`;
   }
   if (p.type === 'openai-compatible') return p.baseUrl ?? 'no endpoint set';
+  if (p.type === 'openrouter' && !p.model) return 'the models your account may use';
   return p.model ? `model: ${p.model}` : 'default model';
 }
 
@@ -172,10 +175,10 @@ export default function KeyVault({ keys, onChange, webSearch, onWebSearchChange,
     return (
       <div className="flex flex-col gap-4 px-5 pb-5 pt-1 text-sm text-ink-100">
         <p className="m-0 text-[14px] leading-snug text-ink-300">
-          Cascade works with your own account at an AI provider. Add a key from one and you can start.
-          You pay the provider directly for what you use.
+          Cascade works with your own account at an AI provider. You pay the provider directly for what you use.
         </p>
-        <KeyForm azureBaseModels={azureBaseModels} saveLabel="Save and start" onSave={add} />
+        {canSignInToOpenRouter() && <StartForFree />}
+        <KeyForm azureBaseModels={azureBaseModels} legend={canSignInToOpenRouter() ? 'Or use a key you have, from' : undefined} saveLabel="Save and start" onSave={add} />
         {copilot && <CopilotSection copilot={copilot} />}
         {privacy}
         {sync && (
@@ -200,6 +203,7 @@ export default function KeyVault({ keys, onChange, webSearch, onWebSearchChange,
               <div>
                 <div className="font-medium text-ink-100">{labelFor(k)}</div>
                 <div className="text-xs text-ink-400">{summaryFor(k)}</div>
+                {k.type === 'openrouter' && k.apiKey && <OpenRouterLeft key={k.apiKey} apiKey={k.apiKey} />}
               </div>
             </div>
             <button

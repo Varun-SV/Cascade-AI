@@ -59,7 +59,7 @@ export async function linkCommand(target: string | undefined, options: LinkOptio
   if (!resolved) {
     const services = OPENAI_COMPATIBLE_ENV.map((s) => s.id).join(', ');
     console.log(chalk.red(`\n  Unknown provider "${target}".`));
-    console.log(chalk.gray(`  Use one of: anthropic, openai, gemini, azure, openai-compatible`));
+    console.log(chalk.gray(`  Use one of: anthropic, openai, gemini, azure, openrouter, openai-compatible`));
     console.log(chalk.gray(`  …or name a compatible service directly: ${services}\n`));
     return;
   }
@@ -291,6 +291,7 @@ function envKeyFor(provider: ProviderType): string {
   if (provider === 'gemini') return 'GEMINI_API_KEY';
   if (provider === 'anthropic') return 'ANTHROPIC_API_KEY';
   if (provider === 'azure') return 'AZURE_OPENAI_KEY';
+  if (provider === 'openrouter') return 'OPENROUTER_API_KEY';
   return 'the provider\'s API key';
 }
 
@@ -304,6 +305,7 @@ function normalizeProvider(target: string): { provider: ProviderType; serviceId?
   if (t === 'openai' || t === 'codex' || t === 'gpt') return { provider: 'openai' };
   if (t === 'gemini' || t === 'google') return { provider: 'gemini' };
   if (t === 'azure' || t === 'azure-openai') return { provider: 'azure' };
+  if (t === 'openrouter') return { provider: 'openrouter' };
   if (t === 'openai-compatible' || t === 'compatible') return { provider: 'openai-compatible' };
   // Naming the service is how a user actually thinks about this: they have a
   // Groq key, not an "openai-compatible" key.

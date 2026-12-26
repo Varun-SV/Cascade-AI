@@ -75,6 +75,7 @@ export async function doctorCommand(workspace = process.cwd()): Promise<void> {
     { type: 'openai', name: 'OpenAI' },
     { type: 'gemini', name: 'Google Gemini' },
     { type: 'azure', name: 'Azure OpenAI' },
+    { type: 'openrouter', name: 'OpenRouter' },
   ];
 
   for (const { type, name } of providers) {

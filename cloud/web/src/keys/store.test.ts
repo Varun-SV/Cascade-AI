@@ -20,6 +20,12 @@ describe('keys/store', () => {
     expect(loadKeys()).toEqual(keys);
   });
 
+  it('knows OpenRouter from when it was entered as an OpenAI-compatible endpoint', () => {
+    const groq = { type: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'gq' };
+    localStorage.setItem('cascade-cloud-keys', JSON.stringify([groq, { type: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'or' }]));
+    expect(loadKeys()).toEqual([groq, { type: 'openrouter', apiKey: 'or' }]);
+  });
+
   it('falls back to an empty array on corrupt JSON', () => {
     localStorage.setItem('cascade-cloud-keys', '{not valid json');
     expect(loadKeys()).toEqual([]);

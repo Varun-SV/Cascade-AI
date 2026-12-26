@@ -46,7 +46,7 @@ import { randomUUID } from 'node:crypto';
 export { tenantScratchDir };
 
 const MAX_HISTORY_MESSAGES = 20;
-const PROVIDER_TYPES = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'copilot'] as const;
+const PROVIDER_TYPES = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'copilot'] as const;
 
 /**
  * Types this server used to accept and no longer does. Filtered out of an

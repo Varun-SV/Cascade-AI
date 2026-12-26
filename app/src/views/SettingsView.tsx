@@ -14,6 +14,7 @@ import { WorkspaceSettingsPanel } from './WorkspaceSettingsPanel.js';
 import { UpdatesPanel } from './UpdatesPanel.js';
 import { ChatGptPlanSection } from '../components/ChatGptPlan.js';
 import { CopilotPlanSection } from '../components/CopilotPlan.js';
+import { OpenRouterSection } from '../components/OpenRouterAccount.js';
 import { KeyHelp } from '../components/KeyHelp.js';
 import { refreshOnPlanChange } from '../lib/chatgpt-plan.js';
 import { COMMANDS_HINT, COMMANDS_LABELS, COMMANDS_OPTIONS } from '../lib/commands-setting.js';
@@ -84,6 +85,7 @@ const TIER_PROVIDERS: ProviderDef[] = [
   // No static catalog (models.github.ai's catalog is fully live-discovered),
   // same treatment as azure/openai-compatible/ollama below.
   { id: 'openai-compatible', label: 'OpenAI-Compatible', models: [], freeText: true },
+  { id: 'openrouter', label: 'OpenRouter', models: [], freeText: true },
   { id: 'ollama', label: 'Ollama (local)', models: [], freeText: true },
 ];
 
@@ -410,6 +412,7 @@ export function SettingsView({ socket }: Props) {
   // The model lists follow the ChatGPT account: a sign-in, sign-out or switch fetches them again.
   useEffect(() => refreshOnPlanChange(window.cascade?.chatgpt, () => { void fetchModels(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => window.cascade?.copilot?.onChanged((v) => { if (!v.connecting) void fetchModels(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => window.cascade?.openrouter?.onChanged((v) => { if (!v.connecting) void fetchModels(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Also listen to the live backend snapshot when a socket is connected.
   useEffect(() => {
@@ -626,6 +629,7 @@ export function SettingsView({ socket }: Props) {
               </p>
               <ChatGptPlanSection />
               <CopilotPlanSection />
+              <OpenRouterSection />
               {[
                 { id: 'anthropic', label: 'Anthropic', val: anthropicKey, set: setAnthropicKey, placeholder: 'sk-ant-…', url: anthropicUrl, setUrl: touchEndpoint('anthropic', setAnthropicUrl) },
                 { id: 'openai', label: 'OpenAI', val: openaiKey, set: setOpenaiKey, placeholder: 'sk-…', url: openaiUrl, setUrl: touchEndpoint('openai', setOpenaiUrl) },

@@ -4,7 +4,7 @@
 
 import type { ModelInfo, TokenUsage } from '../types.js';
 import { MODELS } from '../constants.js';
-import { resolvePricing, hasContextBands, isPlanBilled, tokenRatesPer1k, type PricingProvider } from '../core/router/pricing.js';
+import { resolvePricing, hasContextBands, costsNothing, tokenRatesPer1k, type PricingProvider } from '../core/router/pricing.js';
 
 export interface ResolvedPricing {
   /** USD per 1k input tokens. */
@@ -108,7 +108,7 @@ function resolveRates(
   model: ModelInfo,
   opts: { inputTokens?: number } = {},
 ): ResolvedPricing {
-  if (model.isLocal || isPlanBilled(model)) return { input: 0, output: 0, unknown: false };
+  if (costsNothing(model)) return { input: 0, output: 0, unknown: false };
 
   // Banded models are asked of the DATASET first, ahead of the stamped fields.
   // Those fields are not user intent for such a model — both the bundled

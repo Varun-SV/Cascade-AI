@@ -21,6 +21,7 @@
 //  would abort a run over a transient blip.
 
 import { CopilotError } from '../../providers/copilot/errors.js';
+import { OpenRouterError, type OpenRouterErrorKind } from '../../providers/openrouter/errors.js';
 import { KEYS_PLACE } from '../../providers/refusal.js';
 
 /**
@@ -55,7 +56,7 @@ export interface ClassifiedError {
   kind: ProviderErrorKind;
   /** True when every other worker on this model is expected to fail the same way. */
   systemic: boolean;
-  /** The provider's own error code, when it gave one (ChatGPT plan errors carry it). */
+  /** The provider's own error code, when it gave one (ChatGPT plan and OpenRouter errors carry it). */
   code?: string;
   /** HTTP status, when the provider gave us one. */
   status?: number;
@@ -205,9 +206,25 @@ function planCodeOf(err: unknown): string | undefined {
   return typeof code === 'string' && code.startsWith('subscription_sharing_') ? code : undefined;
 }
 
+/** OpenRouter's refusals, told in our words already. They keep their kind when a later stage wraps them. */
+const OPENROUTER_KINDS: Record<OpenRouterErrorKind, ProviderErrorKind> = {
+  free_day_used: 'quota_exhausted', no_credit: 'quota_exhausted', limit_reached: 'quota_exhausted',
+  busy: 'rate_limit', privacy: 'model_unavailable', refused_text: 'content_filter',
+};
+function openRouterCodeOf(err: unknown): string | undefined {
+  if (err instanceof OpenRouterError) return `openrouter_${err.kind}`;
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && code.startsWith('openrouter_') ? code : undefined;
+}
+
 export function classifyProviderError(err: unknown): ClassifiedError {
   const raw = messageOf(err).trim();
   const status = statusOf(err);
+  const fromOpenRouter = openRouterCodeOf(err);
+  if (fromOpenRouter) {
+    const kind = OPENROUTER_KINDS[fromOpenRouter.slice('openrouter_'.length) as OpenRouterErrorKind] ?? 'unknown';
+    return { kind, systemic: isSystemicKind(kind), status, code: fromOpenRouter, raw };
+  }
   const planCode = planCodeOf(err);
   if (planCode) {
     // A spent plan limit or an ineligible plan stops the request: the router
@@ -307,7 +324,7 @@ export function enrichProviderError(err: unknown, c: ClassifiedError, modelId?: 
 export function describeProviderError(c: ClassifiedError, modelId?: string, keysPlace = KEYS_PLACE): string {
   const on = modelId ? ` on ${modelId}` : '';
   const detail = c.raw ? ` Provider said: ${c.raw}` : '';
-  // The ChatGPT plan's own message already says what to do and where.
+  // The ChatGPT plan's own message already says what to do and where, and so do ours about OpenRouter.
   if (c.code && c.raw) return c.raw;
 
   switch (c.kind) {

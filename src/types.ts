@@ -10,6 +10,8 @@ export type ProviderType =
   | 'gemini'
   | 'azure'
   | 'openai-compatible'
+  /** Many makers' models behind one account, some of them free. Its key comes from "Sign in with OpenRouter" or by hand. */
+  | 'openrouter'
   | 'ollama'
   /** "ChatGPT plan": the user's own ChatGPT subscription via Sign in with ChatGPT (CLI and desktop only). */
   | 'chatgpt'
@@ -60,6 +62,10 @@ export interface ModelInfo {
    * real identity so benchmark scoring and live pricing resolve correctly.
    */
   baseModelId?: string;
+  /** For a model that is free here: what it costs where it isn't (USD per 1k tokens). Says something of how good it is. */
+  paidPer1k?: { input: number; output: number };
+  /** Asked in its place, in this order, by the service itself when it can't answer. */
+  standIns?: string[];
 }
 
 export interface ProviderConfig {

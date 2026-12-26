@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { CascadeConfigSchema } from './schema.js';
 import type { CascadeConfig } from '../types.js';
+import { openRouterFromOlder } from '../auth/openrouter/older.js';
 
 export class CascadeConfigError extends Error {
   public readonly issues: z.ZodIssue[];
@@ -28,7 +29,7 @@ export class CascadeConfigError extends Error {
  * @returns A fully populated, type-safe `CascadeConfig` with all defaults applied.
  */
 export function validateConfig(raw: unknown): CascadeConfig {
-  const result = CascadeConfigSchema.safeParse(raw);
+  const result = CascadeConfigSchema.safeParse(openRouterFromOlder(raw));
   if (!result.success) {
     throw new CascadeConfigError(result);
   }
