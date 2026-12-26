@@ -208,16 +208,20 @@ const RUNS_CODE = /^(?:python[\d.]*|py|node|bun|deno|tsx|ts-node|npx|bash|sh|zsh
 export const asCommand = (code: string): string => `run_code <<'END_OF_CODE'\n${code}\nEND_OF_CODE`;
 
 /** Names in the environment that a shell, a language or a test runner goes by itself: options for it, or what it loads first. */
-const GOES_BY = /(?:^|[^\w$.-])((?:PYTHON|PYTEST|NODE_|NPM_|npm_|JEST|VITEST|MOCHA|TS_NODE|TSX_|PLAYWRIGHT|PW_|DENO_|BUN_|GOFLAGS|GOTEST|CARGO|RUST|JAVA_|_JAVA_|JDK_|MAVEN|GRADLE|DOTNET|VSTEST|MAKE|GNUMAKE|MFLAGS|SPEC_|RUBY|PERL|PHP|BASH|SHELLOPTS|LD_|DYLD_)\w*|PATH|ENV)=/g;
+const GOES_BY = /(?:^|[^\w${.-])((?:PYTHON|PYTEST|NODE_|NPM_|npm_|JEST|VITEST|MOCHA|TS_NODE|TSX_|PLAYWRIGHT|PW_|DENO_|BUN_|GOFLAGS|GOTEST|CARGO|RUST|JAVA_|_JAVA_|JDK_|MAVEN|GRADLE|DOTNET|VSTEST|MAKE|GNUMAKE|MFLAGS|SPEC_|RUBY|PERL|PHP|BASH|SHELLOPTS|LD_|DYLD_)\w*|PATH|ENV)(?!\w)/g;
 /** Of these, the ones that leave a run as it is. */
 const LEAVES_IT = /^(?:PYTHON(?:PATH|HASHSEED|DONTWRITEBYTECODE|UNBUFFERED|IOENCODING|UTF8|WARNINGS|DEVMODE|FAULTHANDLER|PYCACHEPREFIX)|NODE_(?:ENV|PATH|NO_WARNINGS|DISABLE_COLORS|EXTRA_CA_CERTS)|RUST_(?:BACKTRACE|LOG)|CARGO_TERM_COLOR|JAVA_HOME)$/;
+/** Whether a part of a command may give such options: it names one other than by `$`, in whatever way that is set then, or sets a name nobody can tell. */
+const setsOptions = (run: string): boolean =>
+  [...run.replace(/["'\\]/g, '').matchAll(GOES_BY)].some(([, name]) => !LEAVES_IT.test(name!)) || (/^export /.test(run) && wordsOf(run).slice(1).some((word) => /^["']?[^=]*[$`{]/.test(word)));
+
 /**
  * What a command that went well as a whole says for certain to have run and gone well
  * (shell-evidence.ts), each as a command of its own, with the folder and the names it goes by.
  */
 export function evidenceOf(command: string): string[] {
   const read = readCommand(command);
-  if (read?.all.some((p) => [...p.run.matchAll(GOES_BY)].some(([, name]) => !LEAVES_IT.test(name!)))) return [];
+  if (read?.all.some((p) => setsOptions(p.run))) return [];
   return (read?.all ?? []).filter((p) => read!.sure.has(p)).map((p) => `${[...p.around, p.run].join(' && ')}${p.tag ? `\n${p.given}\n${p.tag}` : ''}`);
 }
 
