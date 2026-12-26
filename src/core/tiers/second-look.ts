@@ -405,7 +405,7 @@ function inProject(file: string, root?: string): string {
 function leadsToFile(at: string, file: string, root?: string): boolean {
   const [is, its] = [alike(inProject(at, root)), alike(path.posix.normalize(file))];
   // One of the work may be a link itself, or in a folder that is one.
-  if (root && is !== its && nameOf(is) === nameOf(its) && is === alike(inProject(real(`${root}/${file}`) ?? file, root))) return true;
+  if (root && is !== its && is === alike(inProject(real(`${root}/${file}`) ?? file, root))) return true;
   return is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`)) || (/(?:^|\/)(?:__main__\.py|index\.[cm]?[jt]s|main\.go)$/.test(its) && path.posix.dirname(its) === is.replace(/(?<=.)\/$/, ''));
 }
 /** Whether a file is in the run's own folder, also when that is written with a star. */

@@ -240,6 +240,11 @@ it('follows a link as the computer does: to where it leads, and not by its name'
     // A shell itself goes back to where it came from.
     for (const command of ['cd same && python3 claims.py', 'python3 same/claims.py', 'cd link && cd .. && python3 src/claims.py', 'cd same && python3 -m unittest', 'cd link && python3 ../../src/claims.py', `cd link && cd .. && python3 ${dir}/check.py`, 'python3 src/../src/claims.py']) expect(concernsTheWork(command, work), command).toBe(true);
     expect(concernsTheWork('python3 claims.py', { ...work, files: ['claims.py'] }), 'a link that is of the work itself').toBe(true);
+    // Also one that leads to a file of another name, out of a folder of another name, or out of the project.
+    put('lib/actual.py'); fs.symlinkSync(path.join(root, 'lib/actual.py'), path.join(root, 'run.py')); fs.symlinkSync(path.join(root, 'lib'), path.join(root, 'bin'));
+    fs.symlinkSync(path.join(root, 'web/index.html'), path.join(root, 'page.html'));
+    for (const [command, file] of [['python3 run.py', 'run.py'], ['./run.py add', 'run.py'], ['python3 lib/actual.py', 'run.py'], ['python3 bin/actual.py', 'lib/actual.py'], ['node check.mjs page.html', 'page.html'], ['python3 -m run', 'run.py']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(true);
+    expect(concernsTheWork('python3 run.py', { ...work, files: ['src/claims.py'] })).toBe(false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
