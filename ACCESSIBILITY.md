@@ -31,7 +31,7 @@ Please [open an issue](https://github.com/Varun-SV/Cascade-AI/issues/new/choose)
 - what got in the way,
 - which browser, system and assistive technology you use.
 
-If you don't want to write about it in public, use the [private form](https://github.com/Varun-SV/Cascade-AI/security/advisories/new). Barriers count as bugs. This is a small project, so we can't promise a date, but we will answer.
+You don't have to say anything about yourself in public: if you'd rather not, [start a discussion](https://github.com/Varun-SV/Cascade-AI/discussions) that only asks for a private channel, and we will give you one. Barriers count as bugs. This is a small project, so we can't promise a date, but we will answer.
 
 ## For contributors
 
