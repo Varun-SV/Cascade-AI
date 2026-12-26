@@ -161,11 +161,12 @@ function readCredentialsFile(globalDir: string, strict = false): CredentialsFile
   return { version: 1, providers: openRouterRowsFromOlder(main.providers, apart.providers), ...(Object.keys(projects).length ? { projects } : {}) };
 }
 
-/** Writes through a file of this writer's own and a rename, so a reader never sees half of it. */
-function writeRows(filePath: string, body: CredentialsFile): void {
+/** Puts `content` there, or removes the file. Written through a file of this writer's own and a rename, so a reader never sees half of it. */
+function put(filePath: string, content: string | Buffer | undefined): void {
+  if (content === undefined) { fs.rmSync(filePath, { force: true }); return; }
   const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    fs.writeFileSync(tmp, content, { mode: 0o600 });
     fs.renameSync(tmp, filePath);
   } catch (err) {
     fs.rmSync(tmp, { force: true });
@@ -174,6 +175,21 @@ function writeRows(filePath: string, body: CredentialsFile): void {
   // rename preserves the tmp file's 0600; chmod again defensively in case an
   // older file existed with looser permissions.
   try { fs.chmodSync(filePath, 0o600); } catch { /* best-effort */ }
+}
+
+/** All of these changes, in this order, or none: when one fails, those before it are taken back. */
+function putAll(changes: Array<{ file: string; body?: CredentialsFile }>): void {
+  const before = changes.map(({ file }) => (fs.existsSync(file) ? fs.readFileSync(file) : undefined));
+  changes.forEach(({ file, body }, i) => {
+    try {
+      put(file, body && JSON.stringify(body, null, 2));
+    } catch (err) {
+      for (let done = i - 1; done >= 0; done--) {
+        try { put(changes[done]!.file, before[done]); } catch { /* the failure that led here is the one to tell */ }
+      }
+      throw err;
+    }
+  });
 }
 
 /**
@@ -198,13 +214,9 @@ function updateCredentialsFile(globalDir: string, change: (file: CredentialsFile
     const main = file(shared.rows, projects.map(([id, split]) => [id, split.rows]));
     const apart = file(shared.apart, projects.map(([id, split]) => [id, split.apart]));
     // Whichever of the two gets the key is written first, so that at no moment neither has it.
-    if (apart.providers.length || apart.projects) {
-      writeRows(openRouterPath(globalDir), apart);
-      writeRows(filePath, main);
-    } else {
-      writeRows(filePath, main);
-      fs.rmSync(openRouterPath(globalDir), { force: true });
-    }
+    putAll(apart.providers.length || apart.projects
+      ? [{ file: openRouterPath(globalDir), body: apart }, { file: filePath, body: main }]
+      : [{ file: filePath, body: main }, { file: openRouterPath(globalDir) }]);
   });
 }
 

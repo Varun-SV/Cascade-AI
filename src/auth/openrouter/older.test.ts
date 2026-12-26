@@ -108,4 +108,44 @@ describe('what is on disk', () => {
     fs.writeFileSync(path.join(projectStateDir(work), 'config.json'), JSON.stringify({ version: '1.0', providers: [] }));
     expect(await providers()).toEqual([['openrouter', 'newer']]);
   });
+
+  it('changes both files or neither, when one of them cannot be written or removed', async () => {
+    const work = path.join(dir, 'work');
+    fs.mkdirSync(work);
+    const at = (name: string) => path.join(dir, 'global', name);
+    const cm = new ConfigManager(work);
+    await cm.load();
+    await cm.updateConfig({ providers: [NEW, GROQ] as never });
+    const files = () => ['credentials.json', 'credentials-openrouter.json'].map((name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : 'none'));
+    const before = files();
+    const live = structuredClone(cm.getConfig());
+    const save = (providers: unknown[]) => cm.save({ ...cm.getConfig(), providers } as never);
+    const full = (): never => { throw new Error('ENOSPC: no space left on device'); };
+    const rename = fs.renameSync.bind(fs);
+    const remove = fs.rmSync.bind(fs);
+
+    // Another OpenRouter key: its own file is written, and then the main one can't be.
+    const renames = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => (to === at('credentials.json') ? full() : rename(from, to)));
+    await expect(save([{ ...NEW, apiKey: 'replaced' }, GROQ])).rejects.toThrow('no space left');
+    renames.mockRestore();
+    expect(files()).toEqual(before);
+
+    // OpenRouter taken out: the main file is written, and then the other can't be removed.
+    const removals = vi.spyOn(fs, 'rmSync').mockImplementation((file, options) => (file === at('credentials-openrouter.json') ? full() : remove(file, options)));
+    await expect(save([GROQ])).rejects.toThrow('no space left');
+    await expect(save([NEW])).rejects.toThrow('no space left');
+    removals.mockRestore();
+    expect(files()).toEqual(before);
+    expect(cm.getConfig()).toEqual(live);
+
+    // The first of the two files made: it goes again.
+    await cm.updateConfig({ providers: [NEW] as never });
+    const alone = files();
+    expect(alone[1]).toBe('none');
+    const again = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => (to === at('credentials.json') ? full() : rename(from, to)));
+    await expect(save([NEW, GROQ])).rejects.toThrow('no space left');
+    again.mockRestore();
+    expect(files()).toEqual(alone);
+    expect(fs.readdirSync(path.join(dir, 'global')).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
 });
