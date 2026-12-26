@@ -27,6 +27,9 @@ function fakeKit(...script: Said[]) {
     rpc = { models: { list: vi.fn(async (_: { gitHubToken: string }) => ({ models: [{ id: 'auto' }, { id: 'claude-x', name: 'Claude X', capabilities: { supports: { vision: true, toolCalls: true }, limits: { max_prompt_tokens: 90_000, max_output_tokens: 8_000 } }, supportedReasoningEfforts: ['low', 'high'] }, { id: 'gone', policy: { state: 'disabled' } }] })) }, account: { getQuota: async () => ({ quotaSnapshots: {} }) } };
     createSession = async (options: CopilotSessionOptions) => {
       seen.options.push(options);
+      // As GitHub's kit 2.0.16 does, for the tools it has itself.
+      const taken = options.tools.definitions.find((tool) => ['bash', 'glob', 'task', 'view', 'web_fetch'].includes(tool.name) && !(tool as { overridesBuiltInTool?: boolean }).overridesBuiltInTool);
+      if (taken) throw new Error(`Request session.options.update failed with message: GenericFailure, External tool "${taken.name}" conflicts with a built-in tool of the same name. Set overridesBuiltInTool or onlyOverridesBuiltInTool to true to explicitly override it.`);
       seen.onOpen?.();
       const sessionId = `s${++sessions}`;
       const handlers = new Set<(e: CopilotEvent) => void>();
@@ -86,7 +89,7 @@ describe('CopilotProvider', () => {
     expect(chunks.join('')).toBe('Hello, you there.');
     expect(seen.client).toMatchObject({ mode: 'empty', github: { useLoggedInUser: false } });
     expect(seen.options[0]).toMatchObject({ model: 'claude-x', systemMessage: { mode: 'replace', content: 'Be kind.' }, github: { telemetryEnabled: false }, state: { infiniteSessions: { enabled: false } } });
-    expect(seen.options[0]!.tools).toEqual({ availableTools: ['custom:*'], definitions: [{ name: 'look', description: 'Looks.', parameters: tools[0]!.inputSchema, skipPermission: true }] });
+    expect(seen.options[0]!.tools).toEqual({ availableTools: ['custom:*'], definitions: [{ name: 'look', description: 'Looks.', parameters: tools[0]!.inputSchema, skipPermission: true, overridesBuiltInTool: true }] });
     expect(await seen.options[0]!.github.tokenProvider!()).toMatchObject({ accessToken: 'ghu_mine' });
     expect(signIn.token).toHaveBeenCalledTimes(2); // once before anything is asked, and once by the kit
     await vi.waitFor(() => expect(seen.deleted).toEqual(['s1']));
@@ -96,6 +99,12 @@ describe('CopilotProvider', () => {
     const { provider, seen } = fakeKit({ say: 'ok' });
     await provider.generate({ messages: [user('Hi')] });
     expect(seen.options[0]!.tools).toEqual({ availableTools: [], definitions: [] });
+  });
+
+  it('hands over tools whose names GitHub uses for its own', async () => {
+    const { provider, seen } = fakeKit({ say: 'ok' });
+    await provider.generate({ messages: [user('What is new?')], tools: ['web_search', 'web_fetch', 'glob'].map((name) => ({ name, description: `Cascade's ${name}`, inputSchema: { type: 'object' as const, properties: {} } })) });
+    expect(seen.options[0]!.tools.definitions.map((tool) => tool.description)).toEqual(["Cascade's web_search", "Cascade's web_fetch", "Cascade's glob"]);
   });
 
   it('hands tools to Cascade and their results back to the same conversation', async () => {

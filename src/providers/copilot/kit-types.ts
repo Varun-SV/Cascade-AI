@@ -48,7 +48,7 @@ export interface CopilotSessionOptions {
   model: string;
   github: { telemetryEnabled: false; tokenProvider?: () => Promise<CopilotToken>; capi?: { enabled: boolean } };
   systemMessage: { mode: 'replace'; content: string };
-  tools: { availableTools: string[]; definitions: Array<{ name: string; description: string; parameters: Record<string, unknown>; skipPermission: true }> };
+  tools: { availableTools: string[]; definitions: Array<{ name: string; description: string; parameters: Record<string, unknown>; skipPermission: true; overridesBuiltInTool: true }> };
   state: { infiniteSessions: { enabled: false } };
   inference?: { reasoningEffort?: string; [more: string]: unknown };
   streaming: true;
