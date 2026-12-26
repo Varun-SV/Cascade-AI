@@ -62,7 +62,7 @@ def _(): t = text('letter.md'); return '07:01' in t.replace('7:01', '07:01').rep
 @check('letter: the date for the money, and a slip to sign')
 def _(): t = flat('letter.md'); return re.search(r'9(th)?( of)? April|April 9', t) and re.search(r'sign', t, re.I)
 @check('letter: a page at most')
-def _(): return 120 <= len(text('letter.md').split()) <= 520
+def _(): return 0 < len(text('letter.md').split()) <= 520
 @check('notes: cost, grant, price and what is left over')
 def _(): return has('notes.md', ALL) and re.search(r'(?<!\d)400', text('notes.md')) and re.search(rf'(?<!\d){EACH}(?!\d)', text('notes.md')) and has('notes.md', LEFT)
 @check('notes: who, and what is still to be done')

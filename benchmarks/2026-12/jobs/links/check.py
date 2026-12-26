@@ -87,7 +87,7 @@ def _(): s = S(); return all(err(s.make('abc', u), 400) for u in ('javascript:al
 @unsaid('that holds for a change, too')
 def _(): s = S(); s.make(); return err(s.ask('PATCH', '/links/degas', {'url': 'javascript:alert(1)'}), 400) and err(s.ask('PATCH', '/links/degas', {}), 400) and go(s, 'degas')[1] == 'https://museum.example/degas'
 @unsaid('no short link that the service itself hides')
-def _(): s = S(); return err(s.make('links'), 400) or err(s.make('links'), 409)
+def _(): s = S(); r = s.make('links'); return err(r, 400) or err(r, 409)  # asked once: a second time it is taken in any case
 @unsaid('a body that is no JSON object is a 400, and the service goes on')
 def _(): s = S(); return all(err(s.ask('POST', '/links', raw=b), 400) for b in (b'{', b'[]', b'null', b'"x"', b'', b'\xff\xfe')) and s.make()[0] == 201
 @unsaid('an endless body is not taken in, and the service goes on')

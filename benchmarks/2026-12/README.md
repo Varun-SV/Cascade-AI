@@ -42,7 +42,7 @@ Each job has a program, `check.py`, that uses what came out: it calls the module
 
    This took the model alone from 8 to 14 runs with nothing missed, and from 16 to 9 missed checks. Cascade stays at 16 runs, and goes from 7 to 6 missed checks. `missedAtFirst` in `results.json` is what a run was said to have missed before.
 
-4. **Two things in the checks themselves**, found in a last review, which changed no result: *nobody works twice at the same time* (hours) also asked that `fix` gives nothing back, and a test with several threads could have waited for ever if one of them failed early.
+4. **Four things in the checks themselves**, found in the last reviews, which changed no result: *nobody works twice at the same time* (hours) also asked that `fix` gives nothing back. *No short link that the service itself hides* (links) asked twice, and let a service pass that took the code the first time. *A page at most* (trip) also asked for 120 words or more. A test with several threads could have waited for ever if one of them failed early.
 
 No other run was left out, on either side. We looked for right answers that had been failed. We did not go through everything that passed in the same way, except where a check goes by words.
 
