@@ -358,7 +358,7 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   const line = spelt(run.replace(/\\(?=\w)/g, '/'));
   if (ASKS_IT.test(line)) return undefined;
   const tests = runsTests(line);
-  if (tests) return { given: [], tests: tests.map((to) => isAt(folder, to, work.root) ?? '\0') };
+  if (tests) return { given: [], tests: [...new Set(tests)].map((to) => isAt(folder, to, work.root) ?? '\0') };
   const [first = '', ...others] = wordsOf(line);
   const at = (to: string): string => isAt(folder, to, work.root) ?? '\0';
   if (first.includes('/') && !/^\w+=/.test(first)) return asksHow(others) ? undefined : { files: [at(first)], given: [] };
@@ -367,7 +367,7 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   if (isShell(run) && given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(given))) return { given: [], commands: `${around.map((one) => `${one}\n`).join('')}${given}` };
   const plain = givenToRun(line);
   if (!plain || asksHow(plain.given)) return undefined;
-  if (plain.file !== undefined) return { files: startedBy(plain.by, at(plain.file), work.root), given: plain.given.map(at) };
+  if (plain.file !== undefined) return { files: startedBy(plain.by, at(plain.file), work.root), given: [...new Set(plain.given)].map(at) };
   // Python looks for a module from the folder it is in, and in those it is told of.
   const also = /(?:^|\s)PYTHONPATH=["']?([^\s"']*)/.exec(spelt(text))?.[1] ?? kept.get('PYTHONPATH') ?? '';
   const file = moduleIn(['.', ...also.split(':').filter(Boolean)].map((at) => (/[$`*?~"']/.test(at) ? undefined : isAt(folder, at, work.root))), plain.module!, work.root);
@@ -413,36 +413,44 @@ function moduleIn(folders: ReadonlyArray<string | undefined>, module: string, ro
 const nameOf = (file: string): string => file.split('/').at(-1)!;
 /** On Windows a path is one however its letters are written, and Git's shell has its own way to begin it. */
 const alike = (file: string): string => (process.platform === 'win32' ? file.replace(/\\/g, '/').replace(/^\/([a-z])\//i, '$1:/').toLowerCase() : file);
-/** Where a file is in the project. As it is, where it is not in there or nobody knows. */
-function inProject(file: string, root?: string): string {
-  if (!root || !isAbsolute(file)) return file;
-  const at = [root, real(root) ?? root].map((one) => `${alike(one).replace(/\/$/, '')}/`).find((one) => `${alike(file)}/`.startsWith(one));
-  return at ? file.slice(at.length) || '.' : file;
-}
-/** Whether a path that a command names is this file. */
-function leadsToFile(at: string, file: string, root?: string): boolean {
-  const is = alike(inProject(at, root)).replace(/(?<=.)\/$/, '');
-  // One of the work may be a link itself, or in a folder that is one.
-  const names = [path.posix.normalize(file), ...(root ? [inProject(real(`${root}/${file}`) ?? file, root)] : [])].map(alike);
-  return names.some((its) => is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`)));
-}
-/** Whether a file is in the run's own folder, also when that is written with a star. */
-function isOurs(at: string, { dir, root }: TheWork): boolean {
-  const is = inProject(at, root);
-  return [dir, `${dir.slice(0, dir.lastIndexOf('/'))}/*`, inProject(real(`${root}/${dir}`) ?? dir, root)].some((ours) => is.startsWith(`${ours}/`) || (!root && isAbsolute(is) && is.includes(`/${ours}/`)));
+/**
+ * Tells what a path is that a command names: a file of the work, in the run's own folder, or tests.
+ * Where the work itself is gets looked up once for them all, as a command may name thousands.
+ */
+function knowsPaths({ dir, files, root }: TheWork): { isTheWork: (at: string) => boolean; isOurs: (at: string) => boolean; areForTheWork: (at: string) => boolean } {
+  const places = (root ? [root, real(root) ?? root] : []).map((one) => `${alike(one).replace(/\/$/, '')}/`);
+  /** Where a file is in the project. As it is, where it is not in there or nobody knows. */
+  const inProject = (file: string): string => {
+    const at = isAbsolute(file) ? places.find((one) => `${alike(file)}/`.startsWith(one)) : undefined;
+    return at ? file.slice(at.length) || '.' : file;
+  };
+  // Each may be a link itself, or in a folder that is one.
+  const linked = (file: string): string[] => (root ? [inProject(real(`${root}/${file}`) ?? file)] : []);
+  const theirs = [...new Set(files.flatMap((file) => [path.posix.normalize(file), ...linked(file)]).map(alike))];
+  const ours = [dir, `${dir.slice(0, dir.lastIndexOf('/'))}/*`, ...linked(dir)];
+  const isTheWork = (at: string): boolean => {
+    const is = alike(inProject(at)).replace(/(?<=.)\/$/, '');
+    return theirs.some((its) => is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`)));
+  };
+  /** Also when it is written with a star. */
+  const isOurs = (at: string): boolean => {
+    const is = inProject(at);
+    return ours.some((its) => is.startsWith(`${its}/`) || (!root && isAbsolute(is) && is.includes(`/${its}/`)));
+  };
+  /** Whether tests are those of the project the work is in, or the worker's own, by where they are. Those of the whole project are. */
+  const areForTheWork = (at: string): boolean => {
+    const is = inProject(`${at.replace(/\/$/, '')}/`).replace(/\/$/, '') || '.';
+    if (is === '\0' || isAbsolute(is) || /^\.\.(?:\/|$)/.test(is)) return false;
+    const parts = is.split('/');
+    const first = parts.findIndex((part) => FOR_TESTS.test(part) || /[a-z]Tests?(?:\.|$)/.test(part));
+    const project = (first < 0 ? parts : parts.slice(0, first)).join('/') || '.';
+    return project === '.' || isOurs(`${project}/test`) || theirs.some((its) => `${its}/`.startsWith(`${alike(project)}/`));
+  };
+  return { isTheWork, isOurs, areForTheWork };
 }
 
 /** A folder or a file for tests, by its name: what stands before it is the project they are for. */
 const FOR_TESTS = /^(?:tests?|specs?|__tests__|e2e)$|^(?:run_?)?tests?[_.-]|[_.-](?:tests?|spec)(?:[_.-]|$)/i;
-/** Whether tests are those of the project the work is in, or the worker's own, by where they are. Those of the whole project are. */
-function areForTheWork(at: string, work: TheWork): boolean {
-  const is = inProject(`${at.replace(/\/$/, '')}/`, work.root).replace(/\/$/, '') || '.';
-  if (is === '\0' || isAbsolute(is) || /^\.\.(?:\/|$)/.test(is)) return false;
-  const parts = is.split('/');
-  const first = parts.findIndex((part) => FOR_TESTS.test(part) || /[a-z]Tests?(?:\.|$)/.test(part));
-  const project = (first < 0 ? parts : parts.slice(0, first)).join('/') || '.';
-  return project === '.' || isOurs(`${project}/test`, work) || work.files.some((file) => [path.posix.normalize(file), ...(work.root ? [inProject(real(`${work.root}/${file}`) ?? file, work.root)] : [])].some((one) => `${alike(one)}/`.startsWith(`${alike(project)}/`)));
-}
 
 /**
  * Whether a command that went well has run the work, its tests, or the worker's own script on it,
@@ -458,8 +466,9 @@ export function concernsTheWork(command: string, work: TheWork, deep = 0): boole
     const runs = its && whatRuns(parts.map((p) => p.run), its, work);
     if (!runs) return false;
     if (runs.commands !== undefined) return deep < 2 && concernsTheWork(runs.commands, work, deep + 1);
+    const { isTheWork, isOurs, areForTheWork } = knowsPaths(work);
     // Or another script, that is given a file of the work.
-    return Boolean(runs.tests?.some((at) => areForTheWork(at, work))) || Boolean(runs.files?.some((at) => isOurs(at, work))) || [...(runs.files ?? []), ...runs.given].some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
+    return Boolean(runs.tests?.some(areForTheWork)) || Boolean(runs.files?.some(isOurs)) || [...(runs.files ?? []), ...runs.given].some(isTheWork);
   });
 }
 
@@ -501,10 +510,10 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
     const runs = whatRuns(p.around, p, work);
     if (runs?.commands !== undefined) return deep < 2 ? whoWroteData(runs.commands, changed, work, deep + 1) : 'something else';
     if (RUNS_WITHIN.test(p.run)) return 'something else';
-    if (runs?.tests) return runs.tests.some((at) => areForTheWork(at, work)) ? 'the work' : 'something else';
-    if (runs?.files?.some((at) => isOurs(at, work))) return 'a check';
-    const itself = runs?.files?.some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
-    return itself ? 'the work' : LEAVES_DATA.test(run) ? 'nothing' : 'something else';
+    const { isTheWork, isOurs, areForTheWork } = knowsPaths(work);
+    if (runs?.tests) return runs.tests.some(areForTheWork) ? 'the work' : 'something else';
+    if (runs?.files?.some(isOurs)) return 'a check';
+    return runs?.files?.some(isTheWork) ? 'the work' : LEAVES_DATA.test(run) ? 'nothing' : 'something else';
   }
 }
 
@@ -545,8 +554,9 @@ export function mayHaveChangedIt(command: string, work: TheWork, deep = 0): bool
     const { words, to } = wordsAndGoals(spelt(run));
     const goals = REMOVES.test(run) ? [...to, ...words.slice(1).filter((word) => !/^-[rfv]+$/.test(word))] : to;
     if (!goals.every((goal) => A_FILE.test(goal) && /^\/(?:dev\/null$|tmp\/)|(?:^|\/)\.cascade\//.test(leadsTo(folder, goal) ?? ''))) return true;
-    if (runs?.tests) return !runs.tests.some((at) => areForTheWork(at, work));
-    if (runs?.files) return !runs.files.some((at) => isOurs(at, work) || work.files.some((file) => leadsToFile(at, file, work.root)));
+    const { isTheWork, isOurs, areForTheWork } = knowsPaths(work);
+    if (runs?.tests) return !runs.tests.some(areForTheWork);
+    if (runs?.files) return !runs.files.some((at) => isOurs(at) || isTheWork(at));
     return !LEAVES_DATA.test(run);
   }) ?? true;
 }
