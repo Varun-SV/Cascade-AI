@@ -79,9 +79,10 @@ const LINKED_WALK_LIMIT = 50_000;
 /**
  * Cascade's folder is hidden whole, so a file Cascade writes there while a
  * command runs — a database journal, say — is hidden too. These are the
- * parts commands use, and stay: run_code's scripts, and browser screenshots.
+ * parts commands use, and stay: run_code's scripts, browser screenshots, and the
+ * tests and checks that workers write for a run and are to run (ACCEPTANCE_DIR).
  */
-const CASCADE_DIR_KEPT = ['tmp', 'screenshots'];
+const CASCADE_DIR_KEPT = ['tmp', 'screenshots', 'acceptance'];
 
 
 export interface JailPolicy {

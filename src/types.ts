@@ -564,6 +564,8 @@ export interface T3SubtaskSpec {
   acceptance?: string[];
   /** False for a subtask that makes no file (it runs or checks something): no file is required of it, whatever paths its text names. */
   producesFiles?: boolean;
+  /** What its answer is checked against, where the description is not that: it says how to do the work. */
+  checkAs?: string;
   /** The ONLY background the worker needs — workers see nothing else, so the
    * planner must make it self-sufficient (keeps worker context minimal). */
   contextBrief?: string;
@@ -599,6 +601,8 @@ export interface T2ToT3Assignment {
   files?: string[];
   acceptance?: string[];
   producesFiles?: boolean;
+  /** See T3SubtaskSpec. */
+  checkAs?: string;
   contextBrief?: string;
   /**
    * The user's request this run is doing, whole. Shown to the manager or
@@ -707,12 +711,19 @@ export interface T3ResultPayload {
    */
   commandRuns?: Array<{ command: string; ok: boolean }>;
   /**
-   * The last thing this worker ran (a listing does not count) went well, and it has changed no
-   * program or data since. By what its tools did, not by what it says (second-look.ts).
+   * What this worker has run (commands, and the code of scripts) since it last changed a program or
+   * data, and since anything it ran failed. By what its tools did, not by what it says. A listing
+   * is not among them (second-look.ts).
    */
-  tried?: boolean;
+  tried?: string[];
   /** Its answer passed its self-test as it is, a correction included. Absent when the check was left out for the budget. */
   checked?: boolean;
+  /** The files it made or changed, by its file tools or while a command of its own ran. By their path in the project. */
+  wrote?: string[];
+  /** Of a second look: texts of the run that were there when it began, and gone after a command or tool of its own. */
+  removed?: string[];
+  /** Of a second look: the texts of the run that it has read, by what its tools returned. By their path in the project. */
+  read?: string[];
 }
 
 export interface T3Result extends T3ResultPayload { }

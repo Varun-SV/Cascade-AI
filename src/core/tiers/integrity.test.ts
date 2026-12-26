@@ -130,6 +130,17 @@ describe('describeToolRecord — what the worker actually did', () => {
     expect(text.length).toBeLessThan(200);
   });
 
+  it('shows the end of what a command printed as well, where a test run says how it went', () => {
+    const printed = `test_approve ... ok ${'test_more ... ok '.repeat(60)}\n\nRan 12 tests in 0.03s\n\nOK`;
+    for (const name of ['shell', 'run_code']) {
+      const text = describeToolRecord([recordToolCall(name, printed, { command: 'python3 -m unittest -v' })]);
+      expect(text).toContain('→ test_approve ... ok');
+      expect(text.endsWith('Ran 12 tests in 0.03s OK')).toBe(true);
+      expect(text.length).toBeLessThan(480);
+    }
+    expect(describeToolRecord([recordToolCall('web_fetch', printed)])).not.toContain('Ran 12 tests');
+  });
+
   it('accounts for every call: the latest in full, the ones before with what each was asked and how it went', () => {
     // A bare "(3 earlier calls not shown)" left the grader told to fail an
     // action no LISTED call performed, while the call that performed it was
