@@ -54,7 +54,7 @@ import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-c
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
 import { NO_LONGER, REVIEW_TOKENS, handOver, handoverRoom, isCut, piecesOf, promptRoom, reviewRoom, workOf } from './handover.js';
-import { keepItems } from './kept-items.js';
+import { keepItemsOf } from './kept-items.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
@@ -1923,7 +1923,7 @@ Instructions:
       }, (chunk) => {
         this.say(chunk.text);
       });
-      const answer = keepItems(completedSections.flatMap(piecesOf).join('\n\n'), result.content, { fromSeveral: true });
+      const answer = keepItemsOf(completedSections.flatMap((r) => r.t3Results), result.content);
       if (this.isPresenter) this.nowReads(answer);
       return answer;
     } catch (err) {

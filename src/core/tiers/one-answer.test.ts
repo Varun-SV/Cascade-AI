@@ -149,4 +149,18 @@ describe('an answer on screen', () => {
     expect(answer).toBe('# Portugal\n\n## Lisbon\n\n![hills](/api/files/1.png)\n\nSeven hills.\n\n## Porto\n\nSix bridges.');
     expect(seen.at(-1)).toBe(answer);
   });
+
+  it('does not get back a chart from work that failed its check', async () => {
+    const written = 'The plan is below. The revenue could not be verified.';
+    const generate = vi.fn(async (_tier: string, _options: unknown, onChunk?: (c: { text: string }) => void) => { onChunk?.({ text: written }); return reply(written); });
+    const admin = new T1Administrator({ generate } as unknown as CascadeRouter, registry(), {} as CascadeConfig);
+    admin.setPresenter(true);
+    const { events } = watch(admin);
+    const part = (status: string, output: string) => ({ subtaskId: output, status, output, issues: ['The figures are not in any source.'], peerSyncsUsed: [], correctionAttempts: 0 });
+    const section = { sectionId: 'a', sectionTitle: 'a', status: 'PARTIAL', sectionSummary: 'x', issues: [], t3Results: [part('COMPLETED', 'The plan.'), part('ESCALATED', '```chart:bar\nyear,revenue\n2025,9\n```')] } as unknown as T2Result;
+    const answer = await (admin as unknown as { compileFinalOutput: (p: string, plan: TaskPlan, r: T2Result[]) => Promise<string> })
+      .compileFinalOutput('Revenue', { sections: [] } as unknown as TaskPlan, [section]);
+    expect(answer).toBe(written);
+    expect(events).not.toContain('replaces');
+  });
 });

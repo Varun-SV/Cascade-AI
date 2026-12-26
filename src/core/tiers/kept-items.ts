@@ -2,6 +2,8 @@
 // several workers' answers, is written by a model that may leave out what is not words: a picture that was
 // made for it, a chart, a file it links to. Asked to keep them it mostly does. This sees to the rest.
 
+import type { T3Result } from '../../types.js';
+
 type Kind = 'picture' | 'chart' | 'file';
 interface Item {
   kind: Kind;
@@ -19,7 +21,7 @@ const PICTURE = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)[^)]*\)/g;
 const LINK = /(?<!!)\[([^\]]+)\]\(\s*<?([^)\s>]+)[^)]*\)/g;
 const FENCE = /^\s*(`{3,}|~{3,})\s*([\w-]*)/;
 const DRAWN = new Set(['chart', 'mermaid']);
-const DOCUMENT = /\w\.(?:pdf|docx?|pptx?|xlsx?|odt|epub|html?|md|tex)\b/i;
+const DOCUMENT = /\.(?:pdf|docx?|pptx?|xlsx?|odt|epub|html?|md|tex)$/i;
 const onTheWeb = (address: string): boolean => /^(?:https?:)?\/\//i.test(address);
 /** A file, not a page or a place in this one: `stories.pdf`, `/api/files/abc`. */
 const isFile = (address: string): boolean => !onTheWeb(address) && !/^(?:#|mailto:|tel:)/i.test(address) && (/\.\w{1,8}$/.test(address) || address.startsWith('/api/files/'));
@@ -67,6 +69,21 @@ function itemsIn(answer: string): Item[] {
 
 type Lines = ReturnType<typeof linesOf>;
 const HEADING = /^#{1,6}\s/;
+/** The headings each line stands under, itself included where it is one. The second of the same name in a part is another one. */
+function pathsOf(lines: Lines): string[] {
+  const under: Array<{ level: number; text: string }> = [];
+  const times = new Map<string, number>();
+  return lines.map(({ text, fenced }) => {
+    const level = fenced ? 0 : /^(#{1,6})\s/.exec(text)?.[1]?.length ?? 0;
+    if (level) {
+      while (under.length && under.at(-1)!.level >= level) under.pop();
+      const path = [...under.map((h) => h.text), text.trim()].join('\n');
+      times.set(path, (times.get(path) ?? 0) + 1);
+      under.push({ level, text: `${text.trim()}\t${times.get(path)}` });
+    }
+    return under.map((h) => `${h.text}\n`).join('');
+  });
+}
 /** The end of the paragraph, list, table or block of code that begins or goes on at a line. */
 function endOf(lines: Lines, at: number): number {
   let i = at;
@@ -85,14 +102,15 @@ export interface Keep {
   because?: string;
   /**
    * Put together from the answers of several, of which not all was meant to go in: only the charts, and the
-   * pictures that were made or fetched for it. Neither where the work is a document: they are in that.
+   * pictures that were made or fetched for it.
    */
   fromSeveral?: boolean;
 }
 
 const ABOUT: Record<Kind, RegExp> = {
   picture: /\b(?:images?|pictures?|photos?|illustrations?|visuals?|screenshots?)\b/i,
-  chart: /\b(?:charts?|graphs?|diagrams?|plots?|visuals?|mermaid)\b/i,
+  // It states something, as a sentence does: one whose figures were doubted is not brought back.
+  chart: /\b(?:charts?|graphs?|diagrams?|plots?|visuals?|mermaid|correctness|figures?|numbers?|data|values?|percent\w*|unsupported|unverified|invented|wrong|incorrect|inaccurate)\b|%/i,
   file: /\b(?:files?|links?|documents?|downloads?)\b/i,
 };
 
@@ -103,7 +121,7 @@ const ABOUT: Record<Kind, RegExp> = {
  */
 export function keepItems(before: string, after: string, { because = '', fromSeveral = false }: Keep = {}): string {
   const had = itemsIn(before);
-  if (!had.length || !after.trim() || (fromSeveral && DOCUMENT.test(after))) return after;
+  if (!had.length || !after.trim()) return after;
   const has = itemsIn(after);
   const lost = (['picture', 'chart', 'file'] as const).flatMap((kind) => {
     if (ABOUT[kind].test(because) || (fromSeveral && kind === 'file')) return [];
@@ -120,13 +138,22 @@ export function keepItems(before: string, after: string, { because = '', fromSev
 
   const old = linesOf(before);
   const lines = linesOf(after);
+  const [oldPaths, paths] = [pathsOf(old), pathsOf(lines)];
+  /** Where a line of the old answer is in the new one: in the same part of it, or wherever it is the only one of its kind. */
+  const again = (i: number): number => {
+    const text = old[i]!.text.trim();
+    if (!text || old[i]!.fenced) return -1;
+    const places = lines.flatMap((l, n) => (!l.fenced && l.text.trim() === text ? [n] : []));
+    const same = places.find((n) => paths[n] === oldPaths[i]);
+    return same ?? (places.length === 1 && old.filter((l) => !l.fenced && l.text.trim() === text).length === 1 ? places[0]! : -1);
+  };
   const put = new Map<number, string[]>();
   for (const item of lost.sort((a, b) => a.line - b.line)) {
     let at = -1;
     let from = -1;
     for (let i = item.line - 1; i >= 0 && at < 0; i--) {
-      const text = old[i]!.text.trim();
-      if (text && !old[i]!.fenced) at = lines.findIndex((l) => !l.fenced && l.text.trim() === text);
+      // In its own part, or one that has it: what stands before that is about something else.
+      if (oldPaths[item.line]!.startsWith(oldPaths[i]!)) at = again(i);
       if (at >= 0) from = i;
     }
     // The same words are higher up where those right above it were changed: then as many paragraphs down as it was, within their part.
@@ -139,6 +166,18 @@ export function keepItems(before: string, after: string, { because = '', fromSev
     put.set(under, [...(put.get(under) ?? []), item.text]);
   }
   return lines.flatMap(({ text }, i) => [text, ...(put.get(i) ?? []).flatMap((item) => ['', item])]).join('\n');
+}
+
+/**
+ * An answer written from the work of several, with the pictures and charts of that work it has lost. Only of
+ * work that passed its check: what did not, the answer may have left out for that. And nothing where the
+ * result is a document this run wrote: they were made for that.
+ */
+export function keepItemsOf(results: ReadonlyArray<Pick<T3Result, 'status' | 'output' | 'wrote'>>, answer: string): string {
+  const documents = results.flatMap((r) => r.wrote ?? []).filter((file) => DOCUMENT.test(file));
+  if (documents.some((file) => answer.includes(file.split(/[\\/]/).at(-1)!))) return answer;
+  const passed = results.flatMap((r) => (r.status === 'COMPLETED' && typeof r.output === 'string' ? [r.output] : []));
+  return keepItems(passed.join('\n\n'), answer, { fromSeveral: true });
 }
 
 /**

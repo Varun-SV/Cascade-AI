@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keepItems, putBackInto } from './kept-items.js';
+import { keepItems, keepItemsOf, putBackInto } from './kept-items.js';
 
 const STORY = `# My life
 
@@ -87,15 +87,50 @@ year,jobs
     expect(keepItems(`${before}\n\n![plan](plan.png)`, 'All done.', { fromSeveral: true })).toBe('All done.\n\n![plan](plan.png)');
   });
 
-  it('stays in the document it was made for', () => {
-    expect(keepItems('![cover](/api/files/cover.png)', 'Your deck is ready: lisbon.pptx.', { fromSeveral: true })).toBe('Your deck is ready: lisbon.pptx.');
-    expect(keepItems('![cover](/api/files/cover.png)', 'Your deck is ready: lisbon.pptx.')).toContain('cover.png');
+  it('goes back to its own part where several have a heading of the same name', () => {
+    const chart = (n: number) => `\`\`\`chart:line\nyear,people\n2020,${n}\n\`\`\``;
+    const city = (name: string, words: string, more = '') => `# ${name}\n\n## Population\n\n${words}${more}`;
+    const before = `${city('Paris', 'It fell.', `\n\n${chart(1)}`)}\n\n${city('London', 'It rose.', `\n\n${chart(2)}`)}`;
+    const anew = `${city('Paris', 'It has fallen.')}\n\n${city('London', 'It has risen.')}`;
+    expect(keepItems(before, anew)).toBe(`${city('Paris', 'It has fallen.', `\n\n${chart(1)}`)}\n\n${city('London', 'It has risen.', `\n\n${chart(2)}`)}`);
+    // Its part has another name, and its heading is there twice: not in somebody else's.
+    const renamed = `${city('Paris', 'It has fallen.')}\n\n${city('Greater London', 'It has risen.')}`;
+    expect(keepItems(before, renamed)).toBe(`${city('Paris', 'It has fallen.', `\n\n${chart(1)}`)}\n\n${city('Greater London', 'It has risen.', `\n\n${chart(2)}`)}`);
+  });
+
+  it('goes to the second of two headings in one part when it was there', () => {
+    const before = '# Cities\n\n## Notes\n\nOne.\n\n## Notes\n\nTwo.\n\n![two](2.png)';
+    expect(keepItems(before, '# Cities\n\n## Notes\n\n1.\n\n## Notes\n\n2.\n\n## End\n\nDone.')).toBe('# Cities\n\n## Notes\n\n1.\n\n## Notes\n\n2.\n\n![two](2.png)\n\n## End\n\nDone.');
+  });
+
+  it('is not a chart whose figures were doubted', () => {
+    const anew = STORY.replace(/```chart[\s\S]*?```/, 'How many jobs it was is not known.');
+    expect(keepItems(STORY, anew, { because: 'correctness The jobs per year are invented.' })).toBe(anew);
+    expect(keepItems(STORY, anew, { because: 'completeness It never says when it was switched on.' })).toContain('chart:bar');
   });
 
   it('does not break into a list, a table or a block of code', () => {
     const before = 'Steps:\n- one\n- two\n\n![p](p.png)\n\nEnd.';
     expect(keepItems(before, 'Steps:\n- one\n- two\n- three\n\nEnd.')).toBe('Steps:\n- one\n- two\n- three\n\n![p](p.png)\n\nEnd.');
     expect(keepItems('Run:\n\n![p](p.png)', 'Run:\n```sh\na\n\nb\n```\n\nDone.')).toBe('Run:\n```sh\na\n\nb\n```\n\n![p](p.png)\n\nDone.');
+  });
+});
+
+describe('the pictures and charts of several workers', () => {
+  const work = (output: string, more: object = {}) => ({ status: 'COMPLETED' as const, output, ...more });
+  const chart = '```chart:bar\nyear,revenue\n2025,9\n```';
+
+  it('are kept in the answer written from them, but not of work that failed its check', () => {
+    const answer = 'The revenue could not be verified.';
+    expect(keepItemsOf([work('![plan](plan.png)'), work(`Revenue:\n\n${chart}`, { status: 'ESCALATED' })], answer)).toBe(`${answer}\n\n![plan](plan.png)`);
+    expect(keepItemsOf([work(chart)], answer)).toContain(chart);
+  });
+
+  it('stay in the document that was made of them, and not in one that is only mentioned', () => {
+    const cover = work('![cover](/api/files/cover.png)');
+    const ready = 'Your deck is ready: lisbon.pptx.';
+    expect(keepItemsOf([cover, work('Done.', { wrote: ['out/lisbon.pptx'] })], ready)).toBe(ready);
+    expect(keepItemsOf([cover, work('Done.', { wrote: ['src/store.ts'] })], 'It is described in README.md.')).toContain('cover.png');
   });
 });
 

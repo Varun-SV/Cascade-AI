@@ -40,7 +40,7 @@ import { describeGenerationForPlanner } from '../multimodal/registry.js';
 import { compileSubtaskGraph } from '../orchestration/adapters.js';
 import { planSpecShape, typedFieldRules } from './plan-spec.js';
 import { handoverBlock, handoverRoom, withinRoom } from './handover.js';
-import { keepItems } from './kept-items.js';
+import { keepItemsOf } from './kept-items.js';
 import { keepFirst, workersWithin } from '../router/run-budget.js';
 import { parseModelJson } from '../../utils/json-extract.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
@@ -1711,7 +1711,7 @@ Write it for the user, as the answer itself:
           : {}),
       }, stream ? (chunk: { text: string }) => { streamed += chunk.text; emit(chunk.text); } : undefined);
       if (result.content.trim()) {
-        const answer = keepItems(parts, result.content, { fromSeveral: true });
+        const answer = keepItemsOf(included, result.content);
         if (stream) this.nowReads(answer);
         return answer;
       }
