@@ -129,21 +129,19 @@ const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegEx
   { starts: /^(?:\.\/gradlew|gradle)(?= |$)/, alone: /^(?:-q|--(?:quiet|no-daemon|info|stacktrace|console=plain|rerun-tasks|continue))$/, named: A_NAME, needs: /^(?:[\w:-]*:)?(?:test|check)$/, as: 'task' },
   { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /(?:^|[-_:.])(?:tests?|check|verify)(?:$|[-_:.])/, as: 'task', within: /^-[Cf] (.+)$/ },
 ];
+/** Where a shell sends something from or to, or a word. Digits are of the first only where they stand by themselves: `2>x`, not `a2>x`. */
+const PIECES = /(\d*(?:<<<|<<-?|<>|<&|>>|>\||>&|[<>]))|((?:[^\s"'<>\\]|\\[^]|"(?:[^"\\]|\\[^])*"|'[^']*')+)/g;
 /** The words of a command as its program gets them, without where its input and output go: that may stand between them. `to` is where its output goes. */
 function wordsAndGoals(line: string): { words: string[]; to: string[] } {
   const words: string[] = [];
   const to: string[] = [];
-  let goes: string | undefined;
-  for (const [word] of line.matchAll(/(?:[^\s"']|"[^"]*"|'[^']*')+/g)) {
-    const plain = /^(["'])([^"']*)\1$/.exec(word)?.[2] ?? word;
-    const sign = /^\d*(<<-?|<>|>>|>\||[<>]&?)(.*)$/s.exec(word);
-    if (goes !== undefined) { if (goes) to.push(plain); goes = undefined; } // `> out.txt` is two words.
-    else if (!sign) words.push(plain);
-    else {
-      const isOutput = sign[1]!.includes('>');
-      if (!sign[2]) goes = isOutput ? '>' : '';
-      else if (isOutput && !(sign[1] === '>&' && /^\d$/.test(sign[2]))) to.push(sign[2].replace(/^(["'])(.*)\1$/, '$2'));
-    }
+  let sign: string | undefined;
+  for (const [, goes, word] of line.matchAll(PIECES)) {
+    if (goes !== undefined) { sign = goes; continue; }
+    const plain = /^(["'])([^"']*)\1$/.exec(word!)?.[2] ?? word!;
+    if (sign === undefined) words.push(plain);
+    else if (sign.includes('>') && !(sign.endsWith('>&') && /^(?:\d+|-)$/.test(plain))) to.push(plain); // `2>&1` goes to no file.
+    sign = undefined;
   }
   return { words, to };
 }
@@ -209,12 +207,17 @@ const RUNS_CODE = /^(?:python[\d.]*|py|node|bun|deno|tsx|ts-node|npx|bash|sh|zsh
 /** The code of a script, as a command that runs it. */
 export const asCommand = (code: string): string => `run_code <<'END_OF_CODE'\n${code}\nEND_OF_CODE`;
 
+/** Names in the environment that a shell, a language or a test runner goes by itself: options for it, or what it loads first. */
+const GOES_BY = /(?:^|[^\w$.-])((?:PYTHON|PYTEST|NODE_|NPM_|npm_|JEST|VITEST|MOCHA|TS_NODE|TSX_|PLAYWRIGHT|PW_|DENO_|BUN_|GOFLAGS|GOTEST|CARGO|RUST|JAVA_|_JAVA_|JDK_|MAVEN|GRADLE|DOTNET|VSTEST|MAKE|GNUMAKE|MFLAGS|SPEC_|RUBY|PERL|PHP|BASH|SHELLOPTS|LD_|DYLD_)\w*|PATH|ENV)=/g;
+/** Of these, the ones that leave a run as it is. */
+const LEAVES_IT = /^(?:PYTHON(?:PATH|HASHSEED|DONTWRITEBYTECODE|UNBUFFERED|IOENCODING|UTF8|WARNINGS|DEVMODE|FAULTHANDLER|PYCACHEPREFIX)|NODE_(?:ENV|PATH|NO_WARNINGS|DISABLE_COLORS|EXTRA_CA_CERTS)|RUST_(?:BACKTRACE|LOG)|CARGO_TERM_COLOR|JAVA_HOME)$/;
 /**
  * What a command that went well as a whole says for certain to have run and gone well
  * (shell-evidence.ts), each as a command of its own, with the folder and the names it goes by.
  */
 export function evidenceOf(command: string): string[] {
   const read = readCommand(command);
+  if (read?.all.some((p) => [...p.run.matchAll(GOES_BY)].some(([, name]) => !LEAVES_IT.test(name!)))) return [];
   return (read?.all ?? []).filter((p) => read!.sure.has(p)).map((p) => `${[...p.around, p.run].join(' && ')}${p.tag ? `\n${p.given}\n${p.tag}` : ''}`);
 }
 
@@ -277,8 +280,6 @@ const isShell = (run: string): boolean => /^(?:bash|sh|zsh) /.test(run);
 /** A program that is only asked about itself. */
 const ASKS_IT = /(?:^| )(?:--version|--help)(?: |$)/;
 
-/** Python without its assertions, or one that ends well after an error, by its environment. */
-const BY_ENVIRONMENT = /\bPYTHON(?:OPTIMIZE|INSPECT)\b/;
 /** Options with which a shell still reads its commands from what it is given. */
 const STILL_READS = /^-(?:[eux]*s?)$/;
 /** A heredoc holds the commands of a shell that gets nothing else to run, and that nothing else is given to read. */
@@ -386,7 +387,6 @@ function areForTheWork(at: string, work: TheWork): boolean {
  * can't be told from its text. Only what a shell is given are commands again.
  */
 export function concernsTheWork(command: string, work: TheWork, deep = 0): boolean {
-  if (BY_ENVIRONMENT.test(command)) return false;
   return evidenceOf(command).some((one) => {
     const parts = [...(readCommand(one)?.all ?? [])];
     const its = parts.pop();
@@ -399,9 +399,9 @@ export function concernsTheWork(command: string, work: TheWork, deep = 0): boole
 }
 
 /** Ways to put something into a file without a program of the work. */
-const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|rm|truncate) /;
+const WRITES = /^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|rm|truncate) /;
 
-const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && !givenToRun(run));
+const mayWrite = (run: string): boolean => WRITES.test(run) || wordsAndGoals(run).to.some((to) => to !== '/dev/null') || (RUNS_CODE.test(run) && !givenToRun(run));
 
 /** It writes into no file that it does not name. */
 const LEAVES_DATA = /^(?:cd|set|export|exit|echo|printf|test|\[|true|false|:|sleep|wait|kill|pkill|mkdir|rm|rmdir|chmod|touch|ls|cat|head|tail|grep|wc|cmp|diff|pwd)(?: |$)|^\w+=|^curl(?= )(?!.*\s-\w*[oO]|.*--(?:output|remote))/;
