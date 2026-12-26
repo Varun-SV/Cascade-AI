@@ -32,7 +32,7 @@ export default function CopilotSection({ copilot }: { copilot: Copilot }) {
             <button type="button" className="cz-btn cz-btn-ghost h-8 text-xs" onClick={() => { setError(null); copilotLeft().then(setLeft, (e) => setError(said(e))); }}>What is left of my plan</button>
             <button type="button" className="cz-btn cz-btn-ghost h-8 text-xs" onClick={() => { setError(null); setLeft(null); disconnect().catch((e) => setError(said(e))); }}>Disconnect</button>
           </div>
-          <p className="m-0 text-xs leading-snug text-ink-300">For runs you start yourself. Scheduled tasks and connected apps need a key.</p>
+          <p className="m-0 text-xs leading-snug text-ink-300">For runs you start yourself. Scheduled tasks and connected apps need a key. A run with several agents asks Copilot many times: on a free plan, choose Quick.</p>
         </>
       ) : (
         <>

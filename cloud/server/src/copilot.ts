@@ -189,7 +189,7 @@ export class CopilotAccounts {
   async models(userId: string): Promise<ModelInfo[]> {
     await this.prepare();
     const seed = { id: 'copilot', name: 'copilot', provider: 'copilot', contextWindow: 0, isVisionCapable: false, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, maxOutputTokens: 0, supportsStreaming: true, isLocal: false } as const;
-    return new CopilotProvider({ type: 'copilot' }, seed, { signIn: this.signIn(userId) }).listModels();
+    return new CopilotProvider({ type: 'copilot' }, seed, { signIn: this.signIn(userId) }).listModels({ staticFallback: false });
   }
 
   async left(userId: string): Promise<string[]> {
