@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { statePath, STATE } from '../../config/project-state.js';
 import { ownerState, ownerToken, STALE_LOCK_MS } from '../../utils/file-lock.js';
+import { isSetting } from './project-settings.js';
 import { factMayLeave, type FactPrivacy, type WorldStateDB } from './world-state.js';
 import { noteRunWrote } from '../checkpoints-authorship.js';
 
@@ -951,14 +952,18 @@ export class RunMemory {
   }
 
   /**
-   * The files this run is known to have made or changed, as they are now. To be called again later:
-   * that gives those that have changed meanwhile, whatever did it.
+   * The files this run is known to have made or changed, and the project's settings at its top, as
+   * they are now. To be called again later: that gives those that have changed meanwhile, whatever did it.
    */
   watchKnown(): () => string[] {
-    const known = [...new Set([...this.authors.keys(), ...this.accounted.keys()])].map((abs) => [abs, snapshot(abs)] as const);
+    const settings = (): string[] => {
+      try { return fs.readdirSync(this.root).filter(isSetting).map((name) => path.join(this.root, name)); } catch { return []; }
+    };
+    const known = new Map([...this.authors.keys(), ...this.accounted.keys(), ...settings()].map((abs) => [abs, snapshot(abs)] as const));
     return () => {
       const rules = this.privacy();
-      return known.flatMap(([abs, was]) => {
+      return [...new Set([...known.keys(), ...settings()])].flatMap((abs) => {
+        const was = known.get(abs) ?? null;
         const now = snapshot(abs);
         // Also by its ctime, though that changes when a file is only made executable: a date and a size
         // can be put back, and to check once more costs less than to miss a change.

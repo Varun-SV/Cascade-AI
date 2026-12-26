@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { LinesSeen, asCommand, concernsTheWork, evidenceOf, isProgram, ranNoTests, triedIt, secondLookPrompt, mayHaveChangedIt, wasOnlyScratch, whoWroteData, worthSecondLook } from './second-look.js';
+import { LinesSeen, asCommand, concernsTheWork, evidenceOf, isProgram, ranNoTests, showsThatTestsRan, triedIt, secondLookPrompt, mayHaveChangedIt, wasOnlyScratch, whoWroteData, worthSecondLook } from './second-look.js';
 
 // Many of these are up to three whole runs, with commands in a real sandbox: 3.5 s each on a CI machine that has nothing else to do.
 vi.setConfig({ testTimeout: 20_000 });
@@ -242,6 +242,24 @@ it('takes a file for scratch only where every other could be read and names it n
 it('knows a run of tests that found none by what it says', () => {
   for (const said of ['\nRan 0 tests in 0.000s\n\nOK', 'ok  \tclaims\t0.002s [no tests to run]', 'testing: warning: no tests to run\nPASS', '?   \tclaims\t[no test files]', 'No tests found, exiting with code 0', 'ℹ tests 0\nℹ pass 0\nℹ fail 0', '# tests 0\n# pass 0', 'No test files found, exiting with code 0', '  0 passing (1ms)', '0 examples, 0 failures', 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed', '> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL', 'Executed 0 tests, with 0 failures']) expect(ranNoTests(said), said).toBe(true);
   for (const said of ['Ran 12 tests in 0.1s\n\nOK', '?   \tclaims/api\t[no test files]\nok  \tclaims\t0.012s', 'ok  \tclaims\t(cached)', '3 passed in 0.02s', '  5 passing (9ms)', 'ℹ tests 4\nℹ pass 4', 'every rule holds', '0 failed, 12 passed', '10 passed', '12 examples, 0 failures', 'test result: ok. 4 passed; 0 failed\n\nrunning 0 tests\ntest result: ok. 0 passed', '> Task :api:test NO-SOURCE\n> Task :test\n3 tests passed', 'Ran 0 tests in 0.000s\nOK\nRan 3 tests in 0.01s\nOK', '']) expect(ranNoTests(said), said).toBe(false);
+});
+
+describe('showsThatTestsRan', () => {
+  const unit = 'Ran 3 tests in 0.01s\n\nOK';
+  it.each([
+    ['python3 -m unittest', unit], ['python3.11 -m unittest discover -s tests -p nope.py', 'Ran 1 test in 0.0s\n\nOK'], ['cd src && python3 -m unittest -v', unit], ['bash -c "python3 -m unittest"', unit], ['go test ./...', 'ok  \tclaims\t0.012s\n?   \tclaims/api\t[no test files]'], ['go test -v ./...', '--- PASS: TestA (0.00s)\nPASS'], ['cargo test', 'test result: ok. 4 passed; 0 failed'],
+    ['node --test', '# tests 2\n# pass 2'], ['node --test', 'ℹ tests 2\nℹ pass 2'], ['npx mocha', '  5 passing (9ms)'], ['rspec', '12 examples, 0 failures'], ['dotnet test', 'Passed!  - Failed:     0, Passed:     5, Skipped:     0'], ['mvn test', '[INFO] Tests run: 5, Failures: 0'], ['phpunit', 'OK (3 tests, 5 assertions)'], ['deno test', 'ok | 2 passed | 0 failed (5ms)'],
+    // They end with an error of their own when there are none.
+    ['pytest -q > out.txt', ''], ['npx vitest run > /dev/null', ''], ['npx playwright test > /dev/null', ''],
+    // What these print is the project's own.
+    ['npm test', 'all fine'], ['make test', ''], ['./gradlew test', 'BUILD SUCCESSFUL'], ['npm test 2>&1', ''],
+    ['python3 check.py > /dev/null', ''], ['ls', ''],
+  ])('%s: %s', (command, said) => { expect(showsThatTestsRan(command, said)).toBe(true); });
+  it.each([
+    ['python3.11 -m unittest discover -s tests -p nonexistent.py > /dev/null 2>&1', ''], ['python3 -m unittest', 'Ran 0 tests in 0.000s\n\nOK'], ['python3 -m unittest', ''], ['python3 -m unittest | grep -c OK', '1'], ['bash -c "python3 -m unittest > /dev/null 2>&1"', ''],
+    ['go test ./...', 'ok  \tclaims\t0.002s [no tests to run]'], ['go test ./... > /dev/null', ''], ['cargo test', 'running 0 tests\ntest result: ok. 0 passed; 0 failed'], ['node --test > out.txt', ''], ['node --test', '# tests 0\n# pass 0'], ['npx mocha', '  0 passing'], ['rspec', '0 examples, 0 failures'], ['dotnet test', 'No test is available in claims.dll'], ['mvn -q test', ''], ['phpunit', 'No tests executed!'],
+    ['npm test > /dev/null', ''], ['make test >log.txt 2>&1', ''], ['./gradlew test > /dev/null', ''],
+  ])('not by %s: %s', (command, said) => { expect(showsThatTestsRan(command, said)).toBe(false); });
 });
 
 describe('whoWroteData', () => {
@@ -839,6 +857,25 @@ describe('the second look', () => {
     const { output } = await without.run;
     expect(looks(without)).toHaveLength(0);
     expect(output).not.toMatch(/second look/i);
+  });
+
+  it('has not come to its end when settings changed after it was tried, and has when a text or a note did', async () => {
+    const shell = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+    const edit = (path: string) => ({ toolCalls: [{ id: `e-${path}`, name: 'file_edit', input: { path, old_string: 'one', new_string: 'two' } }] });
+    for (const [last, ended] of [
+      [edit('package.json'), false], [edit('requirements.txt'), false], [write('setup.cfg', '[tool:pytest]\naddopts = --co'), false], [write('.github/workflows/ci.yml', 'on: push'), false], [shell("sed -i 's/one/two/' package.json"), false], [shell("sed -i 's/one/two/' .env"), false], [shell("sed -i 's/one/two/' Makefile"), false], [shell('mv new.json package.json'), false], [shell(`node -e "require('fs').unlinkSync('words.txt')"`), false], [edit('words.txt'), false],
+      [edit('README.md'), true], [write('style.css', 'a {}'), true], [shell('echo fine > out.txt'), true], [shell('cat package.json .env'), true], [write('.cascade/acceptance/x/notes.json', '{}'), true],
+    ] as const) {
+      const planning = gate<string>();
+      const build = steps(write('claims.py', code('def approve(): pass')), write('words.txt', 'one'), write('README.md', 'one'), 'Built. All of it is right, I am sure.');
+      const look = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, last, REPORT);
+      const r = await start('T2', { work: (a) => (a.all.includes(LOOK) ? look(a) : build(a)), split: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'file_edit']) });
+      for (const file of ['package.json', 'new.json', 'requirements.txt', '.env', 'Makefile']) fs.writeFileSync(path.join(r.dir, file), '{ "one": 1 }');
+      planning.open(JSON.stringify([piece('all')]));
+      const { output } = await r.run;
+      const what = JSON.stringify(last.toolCalls[0]!.input);
+      if (ended) expect(output, what).toContain(REPORT); else expect(output, what).toMatch(/could not be finished/);
+    }
   });
 
   it('has not come to its end when a script of its own changed the data after that, and has when the work did', async () => {

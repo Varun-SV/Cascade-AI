@@ -5,9 +5,10 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, matters, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, showsThatTestsRan, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
+import { isSetting } from '../knowledge/project-settings.js';
 import { acceptanceDirFor } from './acceptance-checks.js';
 import fs from 'node:fs/promises';
 import { existsSync, lstatSync, statSync } from 'node:fs';
@@ -2094,7 +2095,7 @@ export class T3Worker extends BaseTier implements Steerable {
     if (this.isSecondLook()) this.workBefore ??= theWork(this.taskId, this.router, this.toolRegistry).files.slice();
     if (this.isSecondLook() && !this.workThere && !this.toolRegistry.getTool?.(tc.name)?.remote) {
       const { sure = [], maybe = [] } = board?.filesTouched?.() ?? {};
-      this.workThere = [...sure, ...maybe].filter((file) => canBeTried(file) || isToRead(file));
+      this.workThere = [...sure, ...maybe].filter((file) => isSetting(file) || canBeTried(file) || isToRead(file));
     }
     const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input)) : undefined;
     // What any other tool changes, a document's, git's or a server's, was tried before that change.
@@ -2205,7 +2206,7 @@ export class T3Worker extends BaseTier implements Steerable {
       }
       const gone = this.nowGone();
       const withdrawn = [...this.added].filter((file) => !this.isThere(file));
-      this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter(canBeTried), ...await this.partsOf(withdrawn)], text);
+      this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter((file) => matters(file, gone)), ...await this.partsOf(withdrawn)], text);
       this.removed.push(...[...gone, ...goneThere].filter(isToRead), ...withdrawn.filter((file) => isToRead(file) && !isLeftBehind(file)));
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
@@ -3281,6 +3282,7 @@ Begin execution now.`;
 
   /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
   private noteTried(tc: ToolCall, ok: boolean, changed: readonly string[] = [], gone: readonly string[] = [], said = ''): void {
+    const known = [...(this.workThere ?? this.workBefore ?? []), ...this.added];
     // Nobody can look from here what has changed there.
     const remote = this.toolRegistry.getTool?.(tc.name)?.remote === true;
     if (tc.name === 'shell' || tc.name === 'run_code') {
@@ -3288,13 +3290,14 @@ Begin execution now.`;
       const readsOnly = callReadsOnly(tc.name, tc.input);
       // Two files that differ are a finding, though comparing them only reads.
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
-      const work = { dir: acceptanceDirFor(this.taskId), files: this.workBefore ?? [], root: remote ? undefined : this.artifactRoot().replace(/\\/g, '/'), from: typeof tc.input['cwd'] === 'string' ? tc.input['cwd'].replace(/\\/g, '/') : undefined };
+      // Without what it has added: a helper is not the work.
+      const work = { dir: acceptanceDirFor(this.taskId), files: this.workThere ?? this.workBefore ?? [], root: remote ? undefined : this.artifactRoot().replace(/\\/g, '/'), from: typeof tc.input['cwd'] === 'string' ? tc.input['cwd'].replace(/\\/g, '/') : undefined };
       const by = !remote ? whoWroteData(command, changed, work) : !readsOnly && mayHaveChangedIt(command, work) ? 'something else' : 'the work';
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || by === 'something else';
       if (!ok ? compares || !readsOnly : changedTheWork || by === 'a check') this.tried = [];
       // What changed the work is no check of it as well, in whatever order that stands there: a worker that has no other is asked for one.
-      if (ok && !readsOnly && !changedTheWork && !ranNoTests(said)) this.tried = [...this.tried, ...evidenceOf(command).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
-    } else if (gone.length || changed.some(canBeTried) || (ok && canBeTried(this.writtenBy(tc))) || (remote && !this.writtenBy(tc) && !callReadsOnly(tc.name, tc.input))) this.tried = [];
+      if (ok && !readsOnly && !changedTheWork && !ranNoTests(said)) this.tried = [...this.tried, ...evidenceOf(command).filter((one) => showsThatTestsRan(one, said)).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
+    } else if (gone.length || changed.some((file) => matters(file, known)) || (ok && matters(remote ? this.writtenBy(tc) : this.inProject(this.writtenBy(tc)), known)) || (remote && !this.writtenBy(tc) && !callReadsOnly(tc.name, tc.input))) this.tried = [];
   }
 
   /** Whether a run since the last change shows that the work holds: what lookedThrough asks at the end. */

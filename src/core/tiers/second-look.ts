@@ -24,6 +24,7 @@ import type { CascadeRouter } from '../router/index.js';
 import { readGuardedWorkspaceFile } from '../../tools/utils/guarded-read.js';
 import { plannedCallUsd } from '../router/run-budget.js';
 import { acceptanceDirFor } from './acceptance-checks.js';
+import { isSetting } from '../knowledge/project-settings.js';
 import { readCommand, type Simple } from './shell-evidence.js';
 
 export const SECOND_LOOK_SECTION_ID = 'second-look';
@@ -106,26 +107,27 @@ const FROM_NPX = '^(?:npx (?:(?:-y|--yes) )?|(?:\\./)?(?:node_modules/\\.bin|ven
  * no test, `alone` and with a value after them. Any other may (`-run=…`, `--filter`), and most
  * runners are content when nothing is left. `named` is what may stand there beside options, by its
  * path, or `as` a module, or a task that has none. `within` says which folder it is run in.
+ * `shows` is how it says that some have run; one that `fails` when there were none need not.
  */
-const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegExp; named?: RegExp; needs?: RegExp; as?: 'module' | 'task'; within?: RegExp }> = [
+const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegExp; named?: RegExp; needs?: RegExp; as?: 'module' | 'task'; within?: RegExp; shows?: RegExp; fails?: true }> = [
   { starts: /^(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w:-]+)?(?= |$)/, alone: /^(?:--|-s|--silent|--run|--ci|--verbose|--coverage|--runInBand|--(?:no-)?colors?|--workspaces)$/, before: /^--prefix [^-]/, within: /^--prefix (.+)$/ },
-  { starts: new RegExp(`^${PYTHON} -m unittest(?= |$)`), alone: /^(?:-[vqfbc]+|--(?:verbose|quiet|failfast|buffer|catch|locals))$/, before: /^(?:-[st] [^-]|-p (?:\*?_?tests?_?\*|\*_tests?|\w+)\.py$)/, named: A_NAME, as: 'module', within: /^-s (.+)$/ },
+  { starts: new RegExp(`^${PYTHON} -m unittest(?= |$)`), alone: /^(?:-[vqfbc]+|--(?:verbose|quiet|failfast|buffer|catch|locals))$/, before: /^(?:-[st] [^-]|-p (?:\*?_?tests?_?\*|\*_tests?|\w+)\.py$)/, named: A_NAME, as: 'module', within: /^-s (.+)$/, shows: /\bRan [1-9]\d* tests?\b/ },
   // It ends with an error of its own when nothing is left: `-k`, `-m`.
-  { starts: new RegExp(`^(?:${PYTHON} -m )?pytest(?= |$)`), alone: /^(?:-[vqsxl]+|-r\w+|-n\d+|--(?:verbose|quiet|exitfirst|no-header|showlocals|disable-warnings|strict-markers|strict-config|(?:tb|color|maxfail|durations|capture|import-mode|cov|cov-report)=\S+|cov))$/, before: /^(?:-n (?:\d+|auto)|-W \S|-[km] [^-]|--(?:tb|maxfail|rootdir) [^-])/, named: A_NAME },
-  { starts: new RegExp(`${FROM_NPX}(?:vitest(?: run)?|jest)(?= |$)`), alone: /^(?:-i|--(?:run|silent|ci|runInBand|verbose|coverage|(?:no-)?color|no-cache|no-watch|watch=false|bail(?:=\d+)?|reporter=\w+))$/, before: /^--(?:config|reporter) [^-]/, named: /^(?!(?:list|init|bench|related|watch|dev)$)[\w.@][\w./-]*$/ },
-  { starts: new RegExp(`${FROM_NPX}mocha(?= |$)`), alone: /^(?:-b|--(?:bail|exit|recursive|(?:no-)?colors?|reporter=\w+))$/, before: /^(?:-r|--require|--reporter) @?\w/, named: /^(?!init$)[\w.][\w./-]*$/ },
-  { starts: new RegExp(`${FROM_NPX}playwright test(?= |$)`), alone: /^--(?:workers|reporter|retries)=\w+$/, named: A_NAME },
-  { starts: new RegExp(`${FROM_NPX}ava(?= |$)`), alone: /^(?:-v|--verbose|--serial)$/ },
-  { starts: new RegExp(`${FROM_NPX}phpunit(?= |$)`), alone: /^(?:-v|--verbose|--testdox|--colors(?:=\w+)?|--stop-on-failure)$/, before: /^(?:-c|--configuration) [^-]/, named: A_NAME },
-  { starts: /^(?:bundle exec )?rspec(?= |$)/, alone: /^(?:-b|--backtrace|--(?:no-)?color|--fail-fast)$/, before: /^(?:-f|--format) \w/, named: A_NAME },
-  { starts: /^go test(?= |$)/, alone: /^-(?:v|race|failfast|cover|json|count=[1-9]\d*|(?:timeout|parallel|vet|shuffle|p)=\w+)$/, before: /^-(?:count [1-9]|(?:timeout|p) \w)/, named: A_NAME },
-  { starts: /^cargo test(?= |$)/, alone: /^(?:-[qv]+|--(?:release|quiet|verbose|all|workspace|all-targets|all-features|locked|offline))$/ },
-  { starts: /^dotnet test(?= |$)/, alone: /^--(?:nologo|no-restore)$/, before: /^(?:-[cv]|--configuration|--verbosity) \w/, named: A_NAME },
-  { starts: /^deno test(?= |$)/, alone: /^(?:-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/, named: A_NAME },
-  { starts: /^(?:swift|mix|flutter|zig) test(?= |$)/, alone: /^(?:-v|--verbose|--parallel|--trace|--color)$/ },
+  { starts: new RegExp(`^(?:${PYTHON} -m )?pytest(?= |$)`), alone: /^(?:-[vqsxl]+|-r\w+|-n\d+|--(?:verbose|quiet|exitfirst|no-header|showlocals|disable-warnings|strict-markers|strict-config|(?:tb|color|maxfail|durations|capture|import-mode|cov|cov-report)=\S+|cov))$/, before: /^(?:-n (?:\d+|auto)|-W \S|-[km] [^-]|--(?:tb|maxfail|rootdir) [^-])/, named: A_NAME, fails: true },
+  { starts: new RegExp(`${FROM_NPX}(?:vitest(?: run)?|jest)(?= |$)`), alone: /^(?:-i|--(?:run|silent|ci|runInBand|verbose|coverage|(?:no-)?color|no-cache|no-watch|watch=false|bail(?:=\d+)?|reporter=\w+))$/, before: /^--(?:config|reporter) [^-]/, named: /^(?!(?:list|init|bench|related|watch|dev)$)[\w.@][\w./-]*$/, fails: true },
+  { starts: new RegExp(`${FROM_NPX}mocha(?= |$)`), alone: /^(?:-b|--(?:bail|exit|recursive|(?:no-)?colors?|reporter=\w+))$/, before: /^(?:-r|--require|--reporter) @?\w/, named: /^(?!init$)[\w.][\w./-]*$/, shows: /\b[1-9]\d* passing\b/ },
+  { starts: new RegExp(`${FROM_NPX}playwright test(?= |$)`), alone: /^--(?:workers|reporter|retries)=\w+$/, named: A_NAME, fails: true },
+  { starts: new RegExp(`${FROM_NPX}ava(?= |$)`), alone: /^(?:-v|--verbose|--serial)$/, fails: true },
+  { starts: new RegExp(`${FROM_NPX}phpunit(?= |$)`), alone: /^(?:-v|--verbose|--testdox|--colors(?:=\w+)?|--stop-on-failure)$/, before: /^(?:-c|--configuration) [^-]/, named: A_NAME, shows: /\bOK \([1-9]\d* tests?\b|\bTests: [1-9]/ },
+  { starts: /^(?:bundle exec )?rspec(?= |$)/, alone: /^(?:-b|--backtrace|--(?:no-)?color|--fail-fast)$/, before: /^(?:-f|--format) \w/, named: A_NAME, shows: /\b[1-9]\d* examples?\b/ },
+  { starts: /^go test(?= |$)/, alone: /^-(?:v|race|failfast|cover|json|count=[1-9]\d*|(?:timeout|parallel|vet|shuffle|p)=\w+)$/, before: /^-(?:count [1-9]|(?:timeout|p) \w)/, named: A_NAME, shows: /^ok\s+\S+\s+(?:[\d.]+m?s|\(cached\))(?!.*\[no tests to run\])|^\s*--- PASS|"Action":"pass",.*"Test":/m },
+  { starts: /^cargo test(?= |$)/, alone: /^(?:-[qv]+|--(?:release|quiet|verbose|all|workspace|all-targets|all-features|locked|offline))$/, shows: /\btest result: ok\. [1-9]\d* passed\b/ },
+  { starts: /^dotnet test(?= |$)/, alone: /^--(?:nologo|no-restore)$/, before: /^(?:-[cv]|--configuration|--verbosity) \w/, named: A_NAME, shows: /\bPassed:\s*[1-9]|\bTotal tests:\s*[1-9]/ },
+  { starts: /^deno test(?= |$)/, alone: /^(?:-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/, named: A_NAME, shows: /\b[1-9]\d* passed\b/ },
+  { starts: /^(?:swift|mix|flutter|zig) test(?= |$)/, alone: /^(?:-v|--verbose|--parallel|--trace|--color)$/, shows: /\bExecuted [1-9]\d* tests?\b|\b[1-9]\d* tests?, 0 failures\b|\bAll (?:[1-9]\d* )?tests passed\b/ },
   { starts: new RegExp(`^${PYTHON} (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?= |$)`), alone: /^(?:-[vq]+|--(?:verbose|quiet|failfast|no-colors?|verbosity=\d|parallel(?:=\d+)?|settings=[\w.]+))$/, before: /^(?:-v \d|--(?:verbosity|parallel|settings) \w)/, named: A_NAME, as: 'task' },
-  { starts: new RegExp(`^node(?: ${NODE_OPTION})* --test(?= |$)`), alone: new RegExp(`^(?:${NODE_OPTION}|--test-(?:reporter|concurrency|timeout)=\\w+)$`), named: A_NAME },
-  { starts: /^mvn(?= |$)/, alone: /^(?:-[qBoeU]+|-ntp|--batch-mode|--no-transfer-progress)$/, before: /^-(?:pl|f) [^-]/, named: A_NAME, needs: /^(?:test|verify)$/, as: 'task', within: /^-(?:pl|f) (.+)$/ },
+  { starts: new RegExp(`^node(?: ${NODE_OPTION})* --test(?= |$)`), alone: new RegExp(`^(?:${NODE_OPTION}|--test-(?:reporter|concurrency|timeout)=\\w+)$`), named: A_NAME, shows: /^\s*(?:ℹ|#) pass [1-9]/m },
+  { starts: /^mvn(?= |$)/, alone: /^(?:-[qBoeU]+|-ntp|--batch-mode|--no-transfer-progress)$/, before: /^-(?:pl|f) [^-]/, named: A_NAME, needs: /^(?:test|verify)$/, as: 'task', within: /^-(?:pl|f) (.+)$/, shows: /\bTests run: [1-9]/ },
   { starts: /^(?:\.\/gradlew|gradle)(?= |$)/, alone: /^(?:-q|--(?:quiet|no-daemon|info|stacktrace|console=plain|rerun-tasks|continue))$/, named: A_NAME, needs: /^(?:[\w:-]*:)?(?:test|check)$/, as: 'task' },
   { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /(?:^|[-_:.])(?:tests?|check|verify)(?:$|[-_:.])/, as: 'task', within: /^-[Cf] (.+)$/ },
 ];
@@ -426,6 +428,12 @@ const WRITES = /^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|rm|truncate) /;
 
 const mayWrite = (run: string): boolean => WRITES.test(run) || wordsAndGoals(run).to.some((to) => to !== '/dev/null') || (RUNS_CODE.test(run) && !givenToRun(run));
 
+/** It is read by people, or looked at: no program goes by it. */
+const FOR_PEOPLE = /\.(?:md|mdx|rst|adoc|css|scss|less|svg|png|jpe?g|gif|webp|ico|pdf|docx?|pptx?|odt|rtf|mp[34]|wav|woff2?)$|(?:^|\/)\.cascade\//i;
+/** Whether what was tried before a change of this file may come out another way now: a program, data, a setting, or anything else that is of the `known` work. */
+export const matters = (file: string, known: readonly string[]): boolean =>
+  canBeTried(file) || isSetting(file) || (known.includes(file) && !FOR_PEOPLE.test(file) && !isLeftBehind(file));
+
 /** It writes into no file that it does not name. */
 const LEAVES_DATA = /^(?:cd|set|export|exit|echo|printf|test|\[|true|false|:|sleep|wait|kill|pkill|mkdir|rm|rmdir|chmod|touch|ls|cat|head|tail|grep|wc|cmp|diff|pwd)(?: |$)|^\w+=|^curl(?= )(?!.*\s-\w*[oO]|.*--(?:output|remote))/;
 
@@ -436,7 +444,7 @@ const LEAVES_DATA = /^(?:cd|set|export|exit|echo|printf|test|\[|true|false|:|sle
  * written, `sed -i`, code typed in for once or a helper script, has not been tried since.
  */
 export function whoWroteData(command: string, changed: readonly string[], work: TheWork, deep = 0): 'the work' | 'a check' | 'something else' {
-  const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map(nameOf);
+  const data = changed.filter((f) => !isProgram(f) && matters(f, work.files)).map(nameOf);
   const named = (text: string) => data.some((name) => text.includes(name));
   if (!data.length) return 'the work';
   const read = readCommand(command);
@@ -462,6 +470,22 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
 
 /** What stands in it is run as well: `$(…)`, `<(…)`. */
 const RUNS_WITHIN = /`|\$\((?!\()|[<>]\(/;
+/**
+ * Whether what a command printed bears out that tests have run, as far as it ran any: many runners
+ * end well when they find none. One whose words are not known, as those of `npm test` are the
+ * project's own, must at least not have been kept from saying so.
+ */
+export function showsThatTestsRan(command: string, said: string, deep = 0): boolean {
+  return (readCommand(command)?.all ?? []).every((p) => {
+    const runs = whatRuns(p.around, p, { dir: '\0', files: [] });
+    if (runs?.commands !== undefined) return deep >= 2 || showsThatTestsRan(runs.commands, said, deep + 1);
+    const line = startOf(p.run);
+    if (!runsTests(line)) return true;
+    const { shows, fails } = RUNS_TESTS.find(({ starts }) => starts.test(line))!;
+    return fails || (shows ? shows.test(said) : !wordsAndGoals(line).to.length && !ranNoTests(said));
+  });
+}
+
 /** What it names is gone after it. */
 const REMOVES = /^rm(?: |$)/;
 
