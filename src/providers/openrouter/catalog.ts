@@ -71,7 +71,6 @@ function infoOf(entry: Entry, listed: ReadonlyMap<string, Entry>, now: number): 
   }];
 }
 
-const STAND_INS = 2;
 /** What a worker's instructions, tools and files need. */
 const LEAST_CONTEXT = 60_000;
 const fitForWork = (model: ModelInfo): boolean => model.supportsToolUse === true && model.contextWindow >= LEAST_CONTEXT;
@@ -86,7 +85,8 @@ export function openRouterModels(entries: readonly unknown[], free: boolean, now
   // A free model is often busy where it runs. Only free ones stand in for it: the bill would be for the one that answers.
   const withStandIns = models.map((model) => {
     const standIns = isFreeOffer(model) && !isFreeRouter(model)
-      ? fit.filter((other) => other.id !== model.id && (other.isVisionCapable || !model.isVisionCapable)).slice(0, STAND_INS).map((other) => openRouterModelId(other.id)) : [];
+      ? fit.filter((other) => other.id !== model.id && (other.isVisionCapable || !model.isVisionCapable))
+        .map((other) => ({ id: openRouterModelId(other.id), contextWindow: other.contextWindow, maxOutputTokens: other.maxOutputTokens })) : [];
     return standIns.length ? { ...model, standIns } : model;
   });
   return free ? withStandIns.filter(isFreeOffer) : withStandIns;

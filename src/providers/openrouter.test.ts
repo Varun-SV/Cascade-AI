@@ -59,11 +59,12 @@ describe("OpenRouter's list", () => {
 
   it('lets only free models stand in for a free one, and ones that see for one that sees', () => {
     const free = openRouterModels(LIST, false);
-    const of = (id: string) => free.find((m) => plain(m) === id)?.standIns;
-    expect(of('z-ai/glm-5.3:free')).toEqual(['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free']);
+    const of = (id: string) => free.find((m) => plain(m) === id)?.standIns?.map((other) => other.id);
+    // What the same model costs where it isn't free says which is better. None without tools or with little room.
+    expect(of('z-ai/glm-5.3:free')).toEqual(['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free', 'tiny/one-1b:free']);
     expect(of('google/gemma-4-31b-it:free')).toBeUndefined();
     expect(of('anthropic/claude-opus-5.5')).toBeUndefined();
-    expect(free.flatMap((m) => m.standIns ?? []).every((id) => id.endsWith(':free'))).toBe(true);
+    expect(free.flatMap((m) => m.standIns ?? []).every(({ id }) => id.endsWith(':free'))).toBe(true);
   });
 
   it('costs nothing where it is free, and is priced where it is not', () => {
@@ -181,6 +182,35 @@ describe('a run on nothing but an OpenRouter account', () => {
     // And its tokens are its own in the figures that are kept of a run.
     expect(usage.totalTokens).toBe(13);
     expect(cascade.getRouter().getStats().tokensByTierModel).toEqual({ T2: { 'openrouter:openrouter:nvidia/nemotron-3-ultra-550b-a55b:free': 13 } });
+  });
+
+  it('names only stand-ins that can hold the request and the answer', async () => {
+    const window = (context_length: number, most = 131_072) => ({ context_length, top_provider: { max_completion_tokens: most } });
+    account.list = [
+      entry('z-ai/glm-5.3:free', '0', '0', window(1_048_576)), entry('z-ai/glm-5.3', '0.00000045', '0.000002'),
+      entry('short/answers:free', '0', '0', window(1_000_000, 1_000)), entry('short/answers', '0.000001', '0.000009'),
+      entry('small/window:free', '0', '0', window(64_000)), entry('small/window', '0.000001', '0.000008'),
+      entry('large/window:free', '0', '0', window(1_000_000)), entry('large/window', '0.000001', '0.000001'),
+    ];
+    const standIns = async (prompt: string) => { asked = []; await say(prompt, { fastAnswerModel: 'openrouter:z-ai/glm-5.3:free' }); return (chats()[0]!.body!['models'] as string[]).slice(1); };
+    expect(await standIns('Hi')).toContain('small/window:free');
+    expect(await standIns('word '.repeat(60_000))).toEqual(['large/window:free']);
+    expect(await standIns('Hi')).not.toContain('short/answers:free');
+    expect(chats()[0]!.body!['max_tokens'] ?? chats()[0]!.body!['max_completion_tokens']).toBeGreaterThan(1_000);
+  });
+
+  it("goes on with credits when the day's free requests are gone, and with free models when the credits are", async () => {
+    account.free = false;
+    const free = (body: Record<string, unknown>): boolean => String(body['model']).endsWith(':free');
+    const models = () => chats().map((one) => one.body!['model']);
+    account.answers = (body) => (free(body) ? json({ error: { code: 429, message: 'Rate limit exceeded: free-models-per-day' } }, 429) : sse(String(body['model'])));
+    expect((await say('Hi', { fastAnswerModel: 'openrouter:z-ai/glm-5.3:free' })).result.output).toBe('Hello there.');
+    // One of those it would choose for the tier, not whichever is listed first.
+    expect(models()).toEqual(['z-ai/glm-5.3:free', expect.stringMatching(/^(anthropic\/claude-opus-5\.5|openai\/gpt-6-luna)$/)]);
+    asked = [];
+    account.answers = (body) => (free(body) ? sse(String(body['model'])) : json({ error: { code: 402, message: 'Insufficient credits' } }, 402));
+    expect((await say('Hi')).result.output).toBe('Hello there.');
+    expect(models()).toEqual([expect.not.stringContaining(':free'), 'z-ai/glm-5.3:free']);
   });
 
   it('asks once and no more when the free requests of the day are gone', async () => {

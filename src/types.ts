@@ -64,8 +64,8 @@ export interface ModelInfo {
   baseModelId?: string;
   /** For a model that is free here: what it costs where it isn't (USD per 1k tokens). Says something of how good it is. */
   paidPer1k?: { input: number; output: number };
-  /** Asked in its place, in this order, by the service itself when it can't answer. */
-  standIns?: string[];
+  /** May be asked in its place by the service itself when it can't answer, the first to be preferred. By the ids the service knows. */
+  standIns?: Array<{ id: string; contextWindow: number; maxOutputTokens: number }>;
 }
 
 export interface ProviderConfig {

@@ -277,7 +277,7 @@ export class OpenAIProvider extends BaseProvider {
       tools: tools?.length ? tools : undefined,
       ...(effort ? { reasoning_effort: effort } : {}),
       ...this.cacheKeyParam(options),
-      ...this.extraParams(),
+      ...this.extraParams({ messages, tools }, budget),
       stream: true,
       stream_options: { include_usage: true },
     });
@@ -387,8 +387,8 @@ export class OpenAIProvider extends BaseProvider {
     };
   }
 
-  /** What a gateway takes beyond OpenAI's own parameters. */
-  protected extraParams(): Record<string, unknown> { return {}; }
+  /** What a gateway takes beyond OpenAI's own parameters. `budget`: the most tokens the answer may have. */
+  protected extraParams(_asked: { messages: unknown; tools: unknown }, _budget: number): Record<string, unknown> { return {}; }
 
   /** The model that answered, where a gateway may take another than the one asked. */
   protected answeredInstead(_by: string | undefined): string | undefined { return undefined; }

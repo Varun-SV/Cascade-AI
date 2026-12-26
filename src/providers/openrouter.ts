@@ -2,11 +2,25 @@
 
 import type { GenerateOptions, GenerateResult, ModelInfo, ProviderConfig, StreamChunk } from '../types.js';
 import { OPENROUTER_API, readOpenRouterAccount } from '../auth/openrouter/flow.js';
+import { estimateTokens } from '../core/context/compaction.js';
 import { nodeHttpFetch } from '../utils/net.js';
 import { OpenAICompatibleProvider } from './openai-compatible.js';
 import { isFreeOffer, openRouterModelId, openRouterModels } from './openrouter/catalog.js';
 import { openRouterErrorFrom } from './openrouter/errors.js';
 import { NotAvailableError } from './refusal.js';
+
+const STAND_INS = 2;
+const TOKENS_PER_PICTURE = 2_000;
+/** More rather than less: models count differently, and code has more tokens than prose. */
+function tokensOf(asked: unknown): number {
+  let pictures = 0;
+  const text = JSON.stringify(asked, (_key, value: unknown) => {
+    if (typeof value !== 'string' || !value.startsWith('data:')) return value;
+    pictures++;
+    return '';
+  });
+  return Math.ceil(estimateTokens(text) * 1.3) + pictures * TOKENS_PER_PICTURE;
+}
 
 const ORIGIN = { allowedRedirectOrigin: new URL(OPENROUTER_API).origin };
 
@@ -18,15 +32,19 @@ export class OpenRouterProvider extends OpenAICompatibleProvider {
     if (isFreeOffer(model)) this.client.maxRetries = 0;
   }
 
-  protected override extraParams(): Record<string, unknown> {
-    return this.model.standIns?.length ? { models: [this.model.id, ...this.model.standIns] } : {};
+  /** Two that can take its place, with room for this request and as long an answer. */
+  protected override extraParams(asked: { messages: unknown; tools: unknown }, budget: number): Record<string, unknown> {
+    if (!this.model.standIns?.length) return {};
+    const needed = tokensOf(asked) + budget;
+    const able = this.model.standIns.filter((other) => other.contextWindow >= needed && other.maxOutputTokens >= budget).slice(0, STAND_INS);
+    return able.length ? { models: [this.model.id, ...able.map((other) => other.id)] } : {};
   }
 
   /** Which model it was, where that is OpenRouter's choice or a stand-in's work. Answers name a model by its dated id. */
   protected override answeredInstead(by: string | undefined): string | undefined {
     const plain = (id: string): string => id.replace(/:free$/, '');
     if (!by || plain(by).startsWith(plain(this.model.id))) return undefined;
-    return this.model.standIns?.find((id) => plain(by).startsWith(plain(id))) ?? by;
+    return this.model.standIns?.find(({ id }) => plain(by).startsWith(plain(id)))?.id ?? by;
   }
 
   override async generateStream(options: GenerateOptions, onChunk: (chunk: StreamChunk) => void): Promise<GenerateResult> {

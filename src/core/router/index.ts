@@ -25,7 +25,7 @@ import { GeminiProvider } from '../../providers/gemini.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { OpenRouterProvider } from '../../providers/openrouter.js';
-import { OPENROUTER_MODEL_PREFIX, openRouterModelId } from '../../providers/openrouter/catalog.js';
+import { isFreeOffer, OPENROUTER_MODEL_PREFIX, openRouterModelId } from '../../providers/openrouter/catalog.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { CopilotProvider } from '../../providers/copilot.js';
 import { CopilotOfRun, copilotSignInFor } from '../../auth/copilot/index.js';
@@ -577,6 +577,9 @@ const BASE_URL_ENV: Partial<Record<ProviderType, string>> = {
 
 /** Providers whose model listings can't be trusted on tool support: a text-tool verdict is kept for them. */
 const REMEMBERS_TEXT_TOOLS: ReadonlySet<ProviderType> = new Set<ProviderType>(['openai-compatible', 'ollama']);
+
+/** What a call at OpenRouter is paid from. The day's free requests can be used up while there are credits, and the other way round. */
+const openRouterPool = (model: ModelInfo): string => (isFreeOffer(model) ? 'openrouter:free' : 'openrouter:credits');
 
 export class CascadeRouter extends EventEmitter {
   private runMemory?: RunMemory;
@@ -2788,6 +2791,7 @@ export class CascadeRouter extends EventEmitter {
    * one would be invisible to the other.
    */
   private scopesFor(model: ModelInfo): string[] {
+    if (model.provider === 'openrouter') return [failureScopeOf(model), openRouterPool(model)];
     const resource = this.azureScope(model);
     if (!resource) return [failureScopeOf(model)];
     const key = this.azureKeyScope(model, resource);
@@ -2813,6 +2817,8 @@ export class CascadeRouter extends EventEmitter {
    * rejection is about the key; everything else about the resource.
    */
   private scopeForFailure(model: ModelInfo, kind: string): string {
+    // A busy minute is the whole account's, or a free model would be replaced by one that costs for it.
+    if (model.provider === 'openrouter' && kind === 'quota_exhausted') return openRouterPool(model);
     const resource = this.azureScope(model);
     if (!resource) return failureScopeOf(model);
     return kind === 'auth' ? this.azureKeyScope(model, resource) : resource;

@@ -238,7 +238,7 @@ export class ModelSelector {
         if (!excludedFromAuto(model)) return model;
         phasedOut ??= model;
       }
-      const widened = this.widenedFallback(currentModelId, true);
+      const widened = this.widenedFallback(currentModelId, true, priority);
       if (widened) return widened;
       if (phasedOut) return phasedOut;
     }
@@ -250,14 +250,16 @@ export class ModelSelector {
     // don't report "no fallback" while another configured provider could
     // still serve the tier — fall to any other usable model, the same
     // worst-case widening selectForTier() already uses.
-    return this.widenedFallback(currentModelId, true) ?? this.widenedFallback(currentModelId, false);
+    return this.widenedFallback(currentModelId, true, priority) ?? this.widenedFallback(currentModelId, false, priority);
   }
 
   /** Any other usable model; with `activeOnly`, only ones still in service. */
-  private widenedFallback(currentModelId: string, activeOnly: boolean): ModelInfo | null {
+  private widenedFallback(currentModelId: string, activeOnly: boolean, priority: readonly string[]): ModelInfo | null {
     for (const [id, model] of this.availableModels) {
       if (id === currentModelId || !this.isUsable(model)) continue;
       if (activeOnly && excludedFromAuto(model)) continue;
+      // Of the hundreds there, not whichever is listed first.
+      if (model.provider === 'openrouter') return this.openRouterFor(priority, (m) => m.id !== currentModelId)[0] ?? model;
       return model;
     }
     return null;
