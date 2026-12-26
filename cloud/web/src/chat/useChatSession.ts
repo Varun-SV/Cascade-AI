@@ -17,6 +17,7 @@ import { promptTooLargeError, payloadTooLargeError } from '../lib/limits.js';
 import { detectLocalModelCapability } from '../lib/localModel/capability.js';
 import { warmLocalModel } from '../lib/localModel/engine.js';
 import type { BrowserInputEvent } from './BrowserLiveView.js';
+import { keepKeys, keyOf } from './steadyKeys.js';
 import { classifyLocalComplexity } from '../lib/localModel/classifier.js';
 
 export interface ChatAttachment {
@@ -32,6 +33,10 @@ export interface ChatAttachment {
 
 export interface ChatMessage {
   id: string;
+  /** What it is on the page by, where that is not its id: it stays while the id changes (steadyKeys.ts). */
+  key?: string;
+  /** Its id is this page's own, until the server has saved it. */
+  unsaved?: boolean;
   role: 'user' | 'assistant';
   content: string;
   streaming?: boolean;
@@ -50,6 +55,9 @@ export interface ChatMessage {
   /** What the user said to the run while it was writing this reply, and what came of it. */
   steered?: Said[];
 }
+
+/** An answer while it is written. Its key is its own: the next one has the same id. */
+const answerSoFar = (content: string): ChatMessage => ({ id: 'streaming', key: crypto.randomUUID(), role: 'assistant', content, streaming: true, unsaved: true });
 
 /** Map a server message (active-path row) into the client's ChatMessage shape. */
 export function toChatMessage(m: {
@@ -1589,7 +1597,7 @@ export function useChatSession(
         if (last?.streaming) {
           return [...prev.slice(0, -1), { ...last, content: soFar }];
         }
-        return [...prev, { id: 'streaming', role: 'assistant', content: soFar, streaming: true }];
+        return [...prev, answerSoFar(soFar)];
       });
     };
     const onStatus = (e: Record<string, unknown>) => {
@@ -2187,7 +2195,7 @@ export function useChatSession(
     // Never on a blank pane: a run still going belongs to the chat it was left in.
     const runs = cid && cid === conversationIdRef.current ? shownRuns() : [];
     const soFar = runs.length === 1 ? streamingRef.current.get(runs[0]!) : undefined;
-    return soFar ? [...saved, { id: 'streaming', role: 'assistant', content: soFar, streaming: true }] : saved;
+    return soFar ? [...saved, answerSoFar(soFar)] : saved;
   };
 
   /** A chat's saved messages, to be opened: `asked` goes with them to `loadMessages`. */
@@ -2197,16 +2205,18 @@ export function useChatSession(
   }, []);
 
   /** Puts a chat's saved messages on screen, unless another chat is there by now or it was read again since. */
-  const showSaved = (cid: string | undefined, asked: number, saved: ChatMessage[]): boolean => {
+  const showSaved = (cid: string | undefined, asked: number, saved: ChatMessage[], sameChat = true): boolean => {
     if (conversationIdRef.current !== cid || readBefore(cid, asked)) return false;
     readsRef.current.shown = { cid, asked };
-    setMessages(withAnswerSoFar(saved, cid));
+    const messages = withAnswerSoFar(saved, cid);
+    setMessages((prev) => (sameChat ? keepKeys(prev, messages) : messages));
     saidTo.settle(saved);
     return true;
   };
 
   const loadMessages = useCallback((loaded: ChatMessage[], asked = ++readsRef.current.asked) => {
-    if (!showSaved(conversationIdRef.current, asked, loaded)) return;
+    // Opened again, or another chat in its place.
+    if (!showSaved(conversationIdRef.current, asked, loaded, readsRef.current.shown.cid === conversationIdRef.current)) return;
     setError(null);
     // The status line is kept per chat (statusBy), so opening a chat shows its own and
     // clears nobody's: a chat still running in the background keeps its line.
@@ -3132,7 +3142,7 @@ export function useChatSession(
       // must not leave a bubble behind that vanishes on the next refresh.
       const optimisticUserId = crypto.randomUUID();
       if (appendUser) {
-        setMessages((prev) => [...prev, { id: optimisticUserId, role: 'user', content: text, attachments }]);
+        setMessages((prev) => [...prev, { id: optimisticUserId, role: 'user', content: text, attachments, unsaved: true }]);
       }
 
       const emitRun = (complexityHint?: 'Simple' | 'Moderate' | 'Complex') => {
@@ -3409,10 +3419,13 @@ export function useChatSession(
           pendingWhyRef.current = null;
           setMessages((prev) => {
             const withoutStreaming = prev.filter((m) => !m.streaming);
+            const written = prev.filter((m) => m.streaming).at(-1);
             return [
               ...withoutStreaming,
               {
                 id: crypto.randomUUID(),
+                ...(written ? { key: keyOf(written) } : {}),
+                unsaved: true,
                 role: 'assistant',
                 content: ack.output ?? '',
                 costUsd: ack.costUsd ?? null,
@@ -3426,7 +3439,7 @@ export function useChatSession(
           });
           // Reconcile with the server tree so message ids, parents, and sibling
           // counts are authoritative (a < n/m > navigator appears after an edit
-          // or regenerate). The optimistic bubble above avoids any flash.
+          // or regenerate). Each message keeps its place on the page through both (steadyKeys.ts).
           if (ack.conversationId) void reloadActivePath(ack.conversationId);
       };
 
