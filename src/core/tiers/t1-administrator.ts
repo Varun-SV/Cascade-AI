@@ -48,7 +48,7 @@ import { baseFirst } from '../steering/adjust.js';
 import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
-import { SECOND_LOOK_SECTION_ID, isLeftBehind, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, triedIt, unfinishedNote, workTouched } from './second-look.js';
+import { SECOND_LOOK_SECTION_ID, isLeftBehind, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, theWork, triedIt, unfinishedNote, workTouched } from './second-look.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -699,7 +699,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
   }
 
   private cameToTheirEnd(looks: readonly T2Result[]): boolean {
-    const work = { dir: acceptanceDirFor(this.taskId), files: Object.values(workTouched(this.router, this.toolRegistry)).flat() };
+    const work = theWork(this.taskId, this.router, this.toolRegistry);
     return looks.every((r) => producedOutput(r) && r.t3Results.some((w) => lookedThrough(w, work)));
   }
 

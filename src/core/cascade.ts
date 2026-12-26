@@ -62,7 +62,7 @@ import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } f
 import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
 import { plainFileLinks } from './file-links.js';
 import { acceptanceDirFor, hideFromGit } from './tiers/acceptance-checks.js';
-import { lookedThrough, mayLookAgain, secondLookSubtask, unfinishedNote, workTouched } from './tiers/second-look.js';
+import { theWork, lookedThrough, mayLookAgain, secondLookSubtask, unfinishedNote, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
@@ -2818,7 +2818,7 @@ ${prompt}`
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       const said = typeof result.output === 'string' ? result.output.trim() : '';
-      const through = lookedThrough(result, { dir: acceptanceDirFor(taskId), files: Object.values(workTouched(this.router, this.toolRegistry)).flat() });
+      const through = lookedThrough(result, theWork(taskId, this.router, this.toolRegistry));
       return `${answer}\n\n---\n\n${said && through ? said : unfinishedNote([result])}`;
     };
 

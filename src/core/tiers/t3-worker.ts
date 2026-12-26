@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, evidenceOf, isProgram, isToRead, noteSeen, plainReport, textsRead, wasOnlyScratch, whoWroteData } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, isToRead, noteSeen, plainReport, ranNoTests, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { acceptanceDirFor } from './acceptance-checks.js';
@@ -1573,6 +1573,7 @@ export class T3Worker extends BaseTier implements Steerable {
     let sentFullTextContract = false;
     let textContractSignature = '';
 
+    let askedToTry = false;
     while (iterations < MOST_STEPS) {
       iterations++;
 
@@ -1728,6 +1729,13 @@ export class T3Worker extends BaseTier implements Steerable {
         // Asked for while this answer was being written: it goes on with that, and hands this in with it.
         if (!this.isPresenter && this.hasUnreadChanges() && !this.router.isWrappingUp?.()) {
           this.overtaken = { output: result.content, changesRead: this.changesRead };
+          continue;
+        }
+        if (this.isSecondLook() && !askedToTry && !lastStep && !this.router.isWrappingUp?.() && !this.hasTriedIt()) {
+          askedToTry = true;
+          this.log('Asking for one more run of its check.');
+          await this.context.addMessage({ role: 'user', content: tryItOnceMore(acceptanceDirFor(this.taskId)) });
+          iterations = Math.min(iterations, MOST_STEPS - STEPS_FOR_A_CHANGE);
           continue;
         }
         // After a change of the user's, a file the subtask named may rightly be missing: the check
@@ -2187,7 +2195,7 @@ export class T3Worker extends BaseTier implements Steerable {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
       const gone = this.nowGone();
-      this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter(canBeTried), ...this.partsGone()]);
+      this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter(canBeTried), ...await this.partsGone()], text);
       this.removed.push(...gone.filter(isToRead));
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
@@ -3262,17 +3270,23 @@ Begin execution now.`;
   }
 
   /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
-  private noteTried(tc: ToolCall, ok: boolean, changed: readonly string[] = [], gone: readonly string[] = []): void {
+  private noteTried(tc: ToolCall, ok: boolean, changed: readonly string[] = [], gone: readonly string[] = [], said = ''): void {
     if (tc.name === 'shell' || tc.name === 'run_code') {
       const command = tc.name === 'shell' ? String(tc.input['command'] ?? '') : asCommand(String(tc.input['code'] ?? ''));
       const readsOnly = callReadsOnly(tc.name, tc.input);
       // Two files that differ are a finding, though comparing them only reads.
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
-      const by = whoWroteData(command, changed, { dir: acceptanceDirFor(this.taskId), files: this.workThere ?? [] });
+      const by = whoWroteData(command, changed, { dir: acceptanceDirFor(this.taskId), files: this.workThere ?? [], root: this.artifactRoot().replace(/\\/g, '/'), from: typeof tc.input['cwd'] === 'string' ? tc.input['cwd'].replace(/\\/g, '/') : undefined });
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || by === 'something else';
       if (!ok ? compares || !readsOnly : changedTheWork || by === 'a check') this.tried = [];
-      if (ok && !readsOnly) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
+      if (ok && !readsOnly && !ranNoTests(said)) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
     } else if (gone.length || changed.some(canBeTried) || (ok && canBeTried(this.writtenBy(tc)))) this.tried = [];
+  }
+
+  /** Whether a run since the last change shows that the work holds: what lookedThrough asks at the end. */
+  private hasTriedIt(): boolean {
+    const work = theWork(this.taskId, this.router, this.toolRegistry);
+    return this.tried.some((command) => concernsTheWork(command, work));
   }
 
   /** Of the work that was there when this second look began, the files that have gone since this was last asked. */
@@ -3283,10 +3297,12 @@ Begin execution now.`;
   }
 
   /** The same of what it has added itself, but for scratch files, which the work can do without. */
-  private partsGone(): string[] {
+  private async partsGone(): Promise<string[]> {
     const gone = [...this.added].filter((file) => !this.isThere(file));
     for (const file of gone) this.added.delete(file);
-    return gone.filter((file) => !wasOnlyScratch(file, [...(this.workThere ?? []), ...this.added], this.artifactRoot()));
+    const parts: string[] = [];
+    for (const file of gone) if (!await wasOnlyScratch(file, [...(this.workThere ?? []), ...this.added], this.toolRegistry)) parts.push(file);
+    return parts;
   }
 
   private isThere(file: string): boolean { return existsSync(path.join(this.artifactRoot(), file)); }
