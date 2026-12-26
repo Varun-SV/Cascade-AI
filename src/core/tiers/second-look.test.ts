@@ -259,13 +259,15 @@ it('credits a folder that is started to the file that runs then, and to none whe
     // It has two that it could be started by, and really runs the other one.
     put('two/package.json', '{ "main": "old.js" }'); put('two/old.js', 'process.exit(0)'); put('two/index.js', 'process.exit(1)');
     expect(spawnSync('node', ['.'], { cwd: path.join(root, 'two') }).status).toBe(0);
-    for (const file of ['web/index.js', 'web/__main__.py', 'web/main.go', 'web/serve.go', 'web/serve_test.go', 'ts/index.ts', 'both/index.ts', 'both/index.js', 'none/claims.py', 'mod/index.mjs']) put(file);
+    for (const file of ['web/index.js', 'web/__main__.py', 'web/main.go', 'web/serve_windows.go', 'cmd/serve.go', 'cmd/serve_test.go', 'cmd/_old.go', 'ts/index.ts', 'both/index.ts', 'both/index.js', 'none/claims.py', 'mod/index.mjs']) put(file);
     const runs = (command: string, file: string) => concernsTheWork(command, { dir: '.cascade/acceptance/run1', files: [file], root });
-    for (const [command, file] of [['node web', 'web/index.js'], ['cd web && node .', 'web/index.js'], ['python3 web', 'web/__main__.py'], ['go run ./web', 'web/main.go'], ['cd web && go run .', 'web/serve.go'], ['npx tsx ts', 'ts/index.ts'], ['bun run ts', 'ts/index.ts'], ['node both', 'both/index.js'], ['python3 two/../web', 'web/__main__.py']] as const) expect(runs(command, file), `${command} for ${file}`).toBe(true);
+    for (const [command, file] of [['node web', 'web/index.js'], ['cd web && node .', 'web/index.js'], ['python3 web', 'web/__main__.py'], ['go run ./cmd', 'cmd/serve.go'], ['cd cmd && go run .', 'cmd/serve.go'], ['go run web/main.go', 'web/main.go'], ['npx tsx ts', 'ts/index.ts'], ['bun run ts', 'ts/index.ts'], ['node both', 'both/index.js'], ['python3 two/../web', 'web/__main__.py']] as const) expect(runs(command, file), `${command} for ${file}`).toBe(true);
     for (const [command, file] of [
       ['cd two && node .', 'two/index.js'], ['node two', 'two/index.js'], ['node two', 'two/old.js'],
       // Not what this program starts there.
-      ['python3 web', 'web/index.js'], ['node web', 'web/__main__.py'], ['node web', 'web/main.go'], ['go run ./web', 'web/index.js'], ['go run ./web', 'web/serve_test.go'], ['node ts', 'ts/index.ts'], ['node mod', 'mod/index.mjs'], ['npx tsx both', 'both/index.ts'], ['python3 none', 'none/claims.py'], ['ruby web', 'web/index.js'], ['bash web', 'web/index.js'], ['deno run web', 'web/index.js'], ['node check.mjs web', 'web/index.js'],
+      ['python3 web', 'web/index.js'], ['node web', 'web/__main__.py'], ['node web', 'web/main.go'], ['go run ./web', 'web/index.js'], ['go run ./cmd', 'cmd/serve_test.go'], ['go run ./cmd', 'cmd/_old.go'],
+      // Go leaves out what is for another system, or for a tag that is not given.
+      ['go run ./web', 'web/serve_windows.go'], ['go run ./web', 'web/main.go'], ['node ts', 'ts/index.ts'], ['node mod', 'mod/index.mjs'], ['npx tsx both', 'both/index.ts'], ['python3 none', 'none/claims.py'], ['ruby web', 'web/index.js'], ['bash web', 'web/index.js'], ['deno run web', 'web/index.js'], ['node check.mjs web', 'web/index.js'],
     ] as const) expect(runs(command, file), `${command} for ${file}`).toBe(false);
     // Nobody can look there on another machine.
     expect(concernsTheWork('node web', { dir: '.cascade/acceptance/run1', files: ['web/index.js'] })).toBe(false);

@@ -385,8 +385,8 @@ function startedBy(program: string, at: string, root: string | undefined): strin
   if (!root) return [at];
   const one = (names: readonly string[]): string[] => (names.length === 1 ? [`${folder}/${names[0]}`] : []);
   if (/^py/.test(program)) return one(there.filter((name) => name === '__main__.py'));
-  // All of a package are built into what runs.
-  if (program === 'go') return there.filter((name) => name.endsWith('.go') && !name.endsWith('_test.go')).map((name) => `${folder}/${name}`);
+  // Go leaves out files for another system or a tag that was not given, and fails when nothing is left: only a single one has surely run.
+  if (program === 'go') return one(there.filter((name) => /^[^._].*\.go$/.test(name) && !name.endsWith('_test.go')));
   if (there.includes('package.json')) return [];
   if (program === 'node') return one(there.filter((name) => name === 'index.js'));
   return /^(?:tsx|ts-node|vite-node|bun)$/.test(program) ? one(there.filter((name) => /^index\.[cm]?[jt]sx?$/.test(name))) : [];
