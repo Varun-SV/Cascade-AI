@@ -120,7 +120,7 @@ const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegEx
   { starts: new RegExp(`${FROM_NPX}ava(?= |$)`), alone: /^(?:-v|--verbose|--serial)$/, fails: true },
   { starts: new RegExp(`${FROM_NPX}phpunit(?= |$)`), alone: /^(?:-v|--verbose|--testdox|--colors(?:=\w+)?|--stop-on-failure)$/, before: /^(?:-c|--configuration) [^-]/, named: A_NAME, shows: /\bOK \([1-9]\d* tests?\b|\bTests: [1-9]/ },
   { starts: /^(?:bundle exec )?rspec(?= |$)/, alone: /^(?:-b|--backtrace|--(?:no-)?color|--fail-fast)$/, before: /^(?:-f|--format) \w/, named: A_NAME, shows: /\b[1-9]\d* examples?\b/ },
-  { starts: /^go test(?= |$)/, alone: /^-(?:v|race|failfast|cover|json|count=[1-9]\d*|(?:timeout|parallel|vet|shuffle|p)=\w+)$/, before: /^-(?:count [1-9]|(?:timeout|p) \w)/, named: A_NAME, shows: /^ok\s+\S+\s+(?:[\d.]+m?s|\(cached\))(?!.*\[no tests to run\])|^\s*--- PASS|"Action":"pass",.*"Test":/m },
+  { starts: /^go test(?= |$)/, alone: /^-(?:v|race|failfast|cover|json|count=[1-9]\d*|(?:timeout|parallel|vet|shuffle|p)=\w+)$/, before: /^-(?:count [1-9]|(?:timeout|p) \w)/, named: /^(?:\.{1,2}(?:\/[\w./@+-]*)?|\/[\w./@+-]+|[\w./@+-]+\.go)$/, shows: /^ok\s+\S+\s+(?:[\d.]+m?s|\(cached\))(?!.*\[no tests to run\])|^\s*--- PASS|"Action":"pass",.*"Test":/m },
   { starts: /^cargo test(?= |$)/, alone: /^(?:-[qv]+|--(?:release|quiet|verbose|all|workspace|all-targets|all-features|locked|offline))$/, shows: /\btest result: ok\. [1-9]\d* passed\b/ },
   { starts: /^dotnet test(?= |$)/, alone: /^--(?:nologo|no-restore)$/, before: /^(?:-[cv]|--configuration|--verbosity) \w/, named: A_NAME, shows: /\bPassed:\s*[1-9]|\bTotal tests:\s*[1-9]/ },
   { starts: /^deno test(?= |$)/, alone: /^(?:-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/, named: A_NAME, shows: /\b[1-9]\d* passed\b/ },
@@ -229,20 +229,23 @@ export function evidenceOf(command: string): string[] {
 
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
 
+/** A path or the name of a file, where a word alone (`bun build`, `deno fmt`) is something to do, or a script of the project. */
+const A_PATH = /^(?:\.{1,2}(?:\/|$)|\/|[a-z]:\/)|\.\w+$/i;
 /**
  * The options of each program that leave a run as it is: `alone`, and with a value after them. Any
  * other may have it run nothing (`--check`), something else (`-c "…"`) or end well after an error.
  */
-const LEAVES_A_RUN: ReadonlyArray<{ program: RegExp; alone?: RegExp; before?: RegExp }> = [
+const LEAVES_A_RUN: ReadonlyArray<{ program: RegExp; alone?: RegExp; before?: RegExp; run?: true; spelt?: RegExp }> = [
   { program: /^(?:python[\d.]*|py)$/, alone: /^-(?:[BuEsSIqbdv]+|[WX].+)$/, before: /^-[WX] [^-]/ },
-  { program: /^(?:node|tsx|ts-node|vite-node)$/, alone: new RegExp(`^${NODE_OPTION}$`), before: /^(?:-r|--require|--import|--loader) @?\w[\w/-]*$/ },
+  { program: /^(?:node|tsx|ts-node|vite-node)$/, alone: new RegExp(`^${NODE_OPTION}$`), before: /^(?:-r|--require|--import|--loader) @?\w[\w/-]*$/, spelt: /^(?!(?:inspect|watch)$)/ },
   { program: /^(?:bash|sh|zsh)$/, alone: /^-[euxl]+$/, before: /^-[eux]*o (?:pipefail|errexit|nounset)$/ },
   { program: /^ruby$/, alone: /^-w$/ },
   { program: /^perl$/, alone: /^-w$/ },
   { program: /^java$/, alone: /^-(?:ea|jar)$/, before: /^-(?:cp|classpath) [^-]/ },
-  { program: /^deno$/, alone: /^(?:run|-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/ },
-  { program: /^bun$/, alone: /^run$/ },
-  { program: /^(?:go|cargo|dotnet)$/, alone: /^(?:run|-race|--release|-q|--quiet|--)$/ },
+  { program: /^deno$/, alone: /^(?:run|-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/, spelt: A_PATH },
+  { program: /^bun$/, alone: /^run$/, spelt: A_PATH },
+  { program: /^go$/, alone: /^-race$/, run: true, spelt: /^(?:\.{1,2}(?:\/|$)|\/|[a-z]:\/)|\.go$/i },
+  { program: /^(?:cargo|dotnet)$/, alone: /^(?:--release|-q|--quiet|--)$/, run: true },
   { program: /^(?:php|Rscript|julia|lua)$/ },
 ];
 /** Of what npx starts, only what runs a script. */
@@ -255,7 +258,9 @@ function givenToRun(run: string): { by: string; file?: string; module?: string; 
   const words = wordsOf(run.replace(BY_NPX, '$1'));
   const own = LEAVES_A_RUN.find(({ program }) => program.test(words[0] ?? ''));
   if (!own) return undefined;
-  let at = 1;
+  // Others of what these can do build, check or add what they are given.
+  if (own.run && words[1] !== 'run') return undefined;
+  let at = own.run ? 2 : 1;
   for (; at < words.length; at++) {
     if (own.before?.test(`${words[at]} ${words[at + 1] ?? ''}`)) at++;
     else if (!own.alone?.test(words[at]!)) break;
@@ -263,7 +268,7 @@ function givenToRun(run: string): { by: string; file?: string; module?: string; 
   const given = words.slice(at + 1);
   // With `-P`, `-I` or `-E` Python looks for a module elsewhere.
   if (/^py/.test(words[0]!) && words[at] === '-m') return /^\w[\w.]*$/.test(given[0] ?? '') && !words.slice(1, at).some((word) => /^-\w*[PIE]/.test(word) && !/^-[WX]/.test(word)) ? { by: words[0]!, module: given[0]!, given: given.slice(1) } : undefined;
-  return A_FILE.test((words[at] ?? '').replace(/ /g, '_')) ? { by: words[0]!, file: words[at]!, given } : undefined;
+  return A_FILE.test((words[at] ?? '').replace(/ /g, '_')) && (own.spelt?.test(words[at]!) ?? true) ? { by: words[0]!, file: words[at]!, given } : undefined;
 }
 /** `bash -c "…"`, also behind other options: `bash -euo pipefail -c`, `sh -lc`. */
 const GIVES_COMMANDS = /^(?:bash|sh|zsh)(?: -[euxl]+(?= )| -[eux]*o (?:pipefail|errexit|nounset))* -[euxl]*c /;
@@ -367,7 +372,7 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   if (isShell(run) && given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(given))) return { given: [], commands: `${around.map((one) => `${one}\n`).join('')}${given}` };
   const plain = givenToRun(line);
   if (!plain || asksHow(plain.given)) return undefined;
-  if (plain.file !== undefined) return { files: startedBy(plain.by, at(plain.file), work.root), given: [...new Set(plain.given)].map(at) };
+  if (plain.file !== undefined) return { files: startedBy(plain.by, [at(plain.file), leadsTo(folder, plain.file) ?? '\0'], work.root), given: [...new Set(plain.given)].map(at) };
   // Python looks for a module from the folder it is in, and in those it is told of.
   const also = /(?:^|\s)PYTHONPATH=["']?([^\s"']*)/.exec(spelt(text))?.[1] ?? kept.get('PYTHONPATH') ?? '';
   const file = moduleIn(['.', ...also.split(':').filter(Boolean)].map((at) => (/[$`*?~"']/.test(at) ? undefined : isAt(folder, at, work.root))), plain.module!, work.root);
@@ -378,16 +383,19 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
  * The files that run when a program is given this one, or a folder: which that starts there is up
  * to the program, and for Node also to a `package.json`, which may name any. None where it is not certain.
  */
-function startedBy(program: string, at: string, root: string | undefined): string[] {
-  const folder = isAbsolute(at) || !root ? at : `${root}/${at}`;
-  let there: string[];
-  try { there = root ? readdirSync(folder) : []; } catch { return [at]; } // A file, as most are.
+function startedBy(program: string, [at, named]: readonly [string, string], root: string | undefined): string[] {
   if (!root) return [at];
+  const [folder, asNamed] = [at, named].map((one) => path.posix.normalize(isAbsolute(one) ? one : `${root}/${one}`).replace(/\/$/, '')) as [string, string];
+  const isIn = (where: string): string[] => { try { return readdirSync(where); } catch { return []; } };
+  let there: string[];
+  try { there = readdirSync(folder); } catch { return [at]; } // A file, as most are.
   const one = (names: readonly string[]): string[] => (names.length === 1 ? [`${folder}/${names[0]}`] : []);
   if (/^py/.test(program)) return one(there.filter((name) => name === '__main__.py'));
   // Go leaves out files for another system or a tag that was not given, and fails when nothing is left: only a single one has surely run.
   if (program === 'go') return one(there.filter((name) => /^[^._].*\.go$/.test(name) && !name.endsWith('_test.go')));
-  if (there.includes('package.json')) return [];
+  // Before what is in a folder comes a file of its name that lies beside it: `web.js` for `node web`.
+  const beside = [folder, asNamed].some((one) => isIn(path.posix.dirname(one)).some((name) => name.startsWith(`${nameOf(one)}.`) && /\.(?:[cm]?[jt]sx?|json|node)$/.test(name)));
+  if (beside || there.includes('package.json')) return [];
   if (program === 'node') return one(there.filter((name) => name === 'index.js'));
   return /^(?:tsx|ts-node|vite-node|bun)$/.test(program) ? one(there.filter((name) => /^index\.[cm]?[jt]sx?$/.test(name))) : [];
 }
