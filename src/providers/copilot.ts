@@ -13,7 +13,7 @@
 
 import type { GenerateOptions, GenerateResult, ModelInfo, ProviderConfig, StreamChunk } from '../types.js';
 import { BaseProvider } from './base.js';
-import { CopilotError } from './copilot/errors.js';
+import { CopilotError, noModelFor } from './copilot/errors.js';
 import { copilotHost, type CopilotHost } from './copilot/host.js';
 import type { CopilotClient, CopilotModel, CopilotSessionOptions, CopilotToken } from './copilot/kit-types.js';
 import { CopilotTurn, handOver, type Answer } from './copilot/turn.js';
@@ -127,7 +127,7 @@ export class CopilotProvider extends BaseProvider {
     if (e instanceof CopilotError) return e;
     const said = e instanceof Error ? e.message : String(e);
     if (/clos|disposed|exited|EPIPE/i.test(said)) { void this.host.restart(client); return new CopilotError('The Copilot kit stopped.', 'unavailable', 503); }
-    return new CopilotError(`GitHub Copilot could not be asked: ${said.slice(0, 300)}`, /token|auth|credential|sign/i.test(said) ? 'sign_in_required' : 'failed');
+    return noModelFor(said) ?? new CopilotError(`GitHub Copilot could not be asked: ${said.slice(0, 300)}`, /token|auth|credential|sign/i.test(said) ? 'sign_in_required' : 'failed');
   }
 
   async countTokens(text: string): Promise<number> {
@@ -145,8 +145,7 @@ export class CopilotProvider extends BaseProvider {
       for (const model of models) efforts.set(model.id, model.supportedReasoningEfforts ?? []);
       const usable = usableModels(models);
       if (!usable.length) {
-        throw new CopilotError(models.length ? `None of the models that GitHub offers on this Copilot plan can be used here (${models.slice(0, 8).map((model) => model.id).join(', ')}).`
-          : 'GitHub offers no model on this Copilot plan.', 'not_eligible');
+        throw new CopilotError(`None of the models that GitHub offers on this Copilot plan can be used here (${models.slice(0, 8).map((model) => model.id).join(', ')}).`, 'not_eligible');
       }
       return usable;
     } catch (e) {
@@ -170,10 +169,13 @@ export function effortFor(thinking: GenerateOptions['thinking'], known: readonly
 /** `auto` and its like stand for a choice of Copilot's own. Where there are models to choose from, Cascade does that. */
 const PICKS_ITSELF = /^(?:auto|fusion)\b/;
 
-/** What Cascade offers of a plan's models. Copilot Free and Student have `auto` and nothing else: then it is that. */
+/**
+ * What Cascade offers of a plan's models. Copilot Free and Student have `auto` and nothing else: then
+ * it is that. GitHub's list is empty for them, and doesn't name it.
+ */
 export function usableModels(models: readonly CopilotModel[]): ModelInfo[] {
   const usable = models.flatMap(toModelInfo);
-  const auto = models.find((model) => model.id === 'auto' && model.policy?.state !== 'disabled');
+  const auto = models.length ? models.find((model) => model.id === 'auto' && model.policy?.state !== 'disabled') : { id: 'auto' };
   if (usable.length || !auto) return usable;
   // Not known by a name that something else could have.
   const { baseModelId: _, ...info } = infoOf(auto);
