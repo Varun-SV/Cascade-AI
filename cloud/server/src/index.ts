@@ -84,8 +84,8 @@ export function bootstrap() {
   logOpenWebSearches();
 
   scheduleRunner.start();
-  httpServer.listen(env.PORT, () => {
-    console.log(`Cascade Cloud server listening on :${env.PORT}`);
+  httpServer.listen({ port: env.PORT, ...(env.LISTEN_HOST ? { host: env.LISTEN_HOST } : {}) }, () => {
+    console.log(`Cascade Cloud server listening on ${env.LISTEN_HOST ?? ''}:${env.PORT}`);
   });
 
   const shutdown = gracefulShutdown({ httpServer, io, store, stopMediaSweeper, scheduleRunner, browserRelay, workspaceRelay });
