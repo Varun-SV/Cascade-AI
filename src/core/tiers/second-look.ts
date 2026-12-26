@@ -124,22 +124,30 @@ export function evidenceOf(command: string, changed?: readonly string[]): string
   const wrote = names ? read.all.map((p) => (p.given || mayWrite(startOf(p.run))) && names.some((name) => p.run.includes(name) || p.given.includes(name))).lastIndexOf(true) : -1;
   // One in the background may still have been at it.
   if (names && (wrote < 0 || read.behind)) return [];
-  return read.all.slice(wrote + 1).filter((p) => read.sure.has(p)).map((p) => [...p.around, p.run, ...(p.tag ? [p.given, p.tag] : [])].join('\n'));
+  return read.all.slice(wrote + 1).filter((p) => read.sure.has(p)).map((p) => `${[...p.around, p.run].join(' && ')}${p.tag ? `\n${p.given}\n${p.tag}` : ''}`);
 }
 
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
-const INLINE = /\s-(?:c|e|p|-eval|-print)\s+/;
-/** The code of a script that is typed into the command itself: `python3 -c "…"`. */
+/** Also behind other options: `bash -lc`, `python3 -Bc`. */
+const INLINE = /\s-(?:[a-zA-Z]*[cep]|-eval|-print)\s+/;
+/**
+ * The code of a script that is typed into the command itself: `python3 -c "…"`. '' where it can't
+ * be told what it is: put together from pieces, or filled in by the shell around it (`"… $? …"`).
+ */
 function codeIn(run: string): string | undefined {
   const at = RUNS_CODE.test(run) ? INLINE.exec(run) : null;
   if (!at) return undefined;
-  const code = run.slice(at.index + at[0].length);
-  const quote = code[0];
-  if (quote !== '"' && quote !== "'") return code;
+  const rest = run.slice(at.index + at[0].length);
+  const quote = rest[0];
+  if (quote !== '"' && quote !== "'") return /^[^\s"'\\$]*(?=\s|$)/.exec(rest)?.[0] ?? '';
   let i = 1;
-  while (i < code.length && code[i] !== quote) i += code[i] === '\\' && quote === '"' ? 2 : 1;
-  return code.slice(1, i);
+  while (i < rest.length && rest[i] !== quote) i += rest[i] === '\\' && quote === '"' ? 2 : 1;
+  if (/\S/.test(rest[i + 1] ?? ' ')) return '';
+  const code = rest.slice(1, i);
+  if (quote === "'") return code;
+  return isShell(run) && /(?:^|[^\\])(?:\\\\)*\$/.test(code) ? '' : code.replace(/\\(["\\$`])/g, '$1');
 }
+const isShell = (run: string): boolean => /^(?:bash|sh|zsh) /.test(run);
 
 const LOADS = /(?:^|[\n;])[ \t]*(?:import|from)[ \t]+([^\n;()]*)|\b(?:require(?:_relative|_once)?|include(?:_once)?|import|import_module|__import__)[ \t]*\(?[ \t]*["'`]([^"'`]*)/g;
 const STARTS = /\b(?:run|call|check_call|check_output|Popen|system|spawn(?:Sync)?|exec(?:File)?(?:Sync)?|fork|goto|run_path|run_module)\s*\(/;
@@ -193,10 +201,10 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     if (!its) return false;
     // What it prints is kept in a variable: `out=$(python3 check.py)`.
     const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(its.run)?.[1];
-    if (inside !== undefined) return again([...parts.map((p) => p.run), inside].join('\n'));
+    if (inside !== undefined) return again(`${parts.map((p) => `${p.run} && `).join('')}${inside}`);
     const run = startOf(its.run);
     const code = codeIn(run);
-    const words = spelt((code === undefined ? run : run.slice(0, run.indexOf(code))).replace(/\\/g, '/')).split(' ');
+    const words = spelt((code === undefined ? run : run.slice(0, INLINE.exec(run)!.index)).replace(/\\/g, '/')).split(' ');
     const [first = '', ...rest] = words;
     if (RUNS_NOTHING.test(words.join(' '))) return false;
     if (RUNS_TESTS.test(words.join(' '))) return !ONLY_LISTS.test(words.join(' '));
@@ -206,9 +214,9 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
     if (code === undefined && names(rest.join(' '), files)) return true;
     // What a shell is given are commands again.
-    const tries = (text: string) => (/^(?:bash|sh|zsh) /.test(run) ? again(text) : triesTheWork(text, files));
+    const tries = (text: string) => (isShell(run) ? again(text) : triesTheWork(text, files));
     // A heredoc is a script for a program that has no other, and input for one that has.
-    const itsScript = its.given && code === undefined && !/^\S+(?:\s+-\S*)*\s+[^\s<>&|-]/.test(run.replace(/\d?(?:<<-?\s?["']?[\w.-]+["']?|&?[<>]{1,2}&?\s?\S+)/g, ' ').trim());
+    const itsScript = its.given && code === undefined && (!isShell(run) || /<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given)) && !/^\S+(?:\s+-\S*)*\s+[^\s<>&|-]/.test(run.replace(/\d?(?:<<-?\s?["']?[\w.-]+["']?|&?[<>]{1,2}&?\s?\S+)/g, ' ').trim());
     return Boolean((code && tries(code)) || (itsScript && tries(its.given)));
   });
 }
@@ -216,7 +224,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
 /** Ways to put something into a file without a program of the work. */
 const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|rm|truncate) /;
 
-const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && / -(?:c|e|-eval)\b/.test(run));
+const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && INLINE.test(run));
 
 /**
  * Whether a command changed data itself. Data that a program of the work writes when it is run is

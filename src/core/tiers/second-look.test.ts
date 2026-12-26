@@ -75,6 +75,10 @@ describe('concernsTheWork', () => {
     'if python3 -m unittest; then echo ok; else echo bad; fi', '! python3 -m unittest', 'python3 -m unittest &', 'test -f x || python3 -m unittest', 'if test -f x; then python3 -m unittest; fi',
     `${check}; result=$?; echo $result`, `${check}; result=$?; python3 b.py; exit 0`, 'set -e\npython3 -m unittest | tail -5\nls', 'set -e\npython3 -m unittest && ls\necho done', 'set -e; test -f x && python3 -m unittest; ls',
     'bash -c "python3 -m unittest || true"', 'out=$(python3 -m unittest; echo done)', 'for t in a b; do python3 -m unittest; done; echo done', 'if ! python3 -m unittest; then echo failed; fi',
+    // Read as a shell does, to the letter.
+    "cat <<'END'\n END\npython3 -m unittest || exit 1\nEND\necho done", "cat <<END\nx\\\nEND\npython3 -m unittest\nEND\nls", 'python3 -m unittest &> out.txt && ls', 'python3 -m unittest\u00a0; ls', 'true;# && python3 -m unittest', '(! (python3 -m unittest) )', 'tr\\\nap "exit 0" EXIT; python3 -m unittest',
+    // What the inner shell is given is not certain, or not certain to go well.
+    "bash -ec 'python3 src/claims.py || true'", "bash -lc 'python3 src/claims.py; ls'", 'sh -c "python3 -m unittest; r=$?; exit $r"', 'sh <<A\npython3 -m unittest; r=$?; exit $r\nA', `sh -c 'python3 -m unittest'" || true"`, 'sh -c python3 -m unittest', 'sh -c "python3 -m unittest $x"',
     // In the background, or in something that is not taken apart here.
     'python3 -m unittest & wait', 'python3 -m unittest & python3 b.py; wait', 'cd api && python3 -m unittest & wait', 'python3 -m unittest &\nwait', 'python3 -m unittest |& tail -5', 'python3 -m unittest > >(tail -5)', 'eval "python3 -m unittest || true"', 'alias python3=true; python3 -m unittest', 'source env.sh; python3 -m unittest',
     'echo "\npython3 -m unittest\n"', "echo '; python3 -m unittest'", 'cat <<EOF\npython3 -m unittest\nEOF', 'python3 -m unittest || true # && exit 1', '# python3 -m unittest', "echo it's; python3 -m unittest", 'coproc python3 -m unittest', '`python3 -m unittest`; ls',
@@ -94,8 +98,9 @@ describe('concernsTheWork', () => {
     'python3 -m unittest && ls', 'ls; python3 -m unittest', 'python3 -m unittest || exit 1', "python3 -m unittest || { echo 'it failed'; exit 1; }\necho done", 'python3 -m unittest &&\n  ls', 'python3 -m \\\n  unittest',
     `set -e\n${check}\nls`, 'set +e; ls; set -e; python3 -m unittest; ls', 'set -o errexit; python3 -m unittest; ls', 'set -e -u; python3 -m unittest; ls', `set -euo pipefail\n${check} 2>&1 | tail -5\nls`, 'python3 -m unittest | tail -5 && python3 -m unittest', `${check}; result=$?; python3 b.py; exit "$result"`,
     `${check}\nchecks=$?\npython3 b.py\ntests=$?\nfind . -type f\nexit $(( checks || tests ))`, `D=${dir}; python3 "$D/check.py"; acceptance=$?; python3 b.py; tests=$?; echo "$acceptance $tests"; test "$acceptance" -eq 0 && test "$tests" -eq 0`,
-    'python3 b.py & python3 -m unittest', 'python3 -m unittest 2>&1', 'python3 -m unittest &> out.txt && ls', 'python3 -m unittest >&2', 'source venv/bin/activate && python3 -m unittest', '. .venv/bin/activate; python3 -m unittest', "python3 -m unittest # it's the whole of it",
+    'python3 b.py & python3 -m unittest', 'python3 -m unittest 2>&1', 'python3 -m unittest >&2', 'source venv/bin/activate && python3 -m unittest', '. .venv/bin/activate; python3 -m unittest', "python3 -m unittest # it's the whole of it",
     `python3 -c "\nimport claims\nassert claims.approve(1); print('ok')\n"`, "python3 - <<'A' && python3 -m unittest\nprint(1)\nA", "cat <<'A' <<B\nx\nA\ny\nB\npython3 -m unittest", "cat > n.txt <<'A'\nit's || true\nA\npython3 -m unittest",
+    "bash -lc 'cd src && python3 claims.py list'", "sh -c 'python3 -m unittest; r=$?; exit $r'", 'sh -c "python3 -m unittest; r=\\$?; exit \\$r"', `bash -e ${dir}/run.sh`, "sh <<'A'\npython3 -m unittest; r=$?; exit $r\nA",
     'pytest -n 4 -q', 'pytest --color=no tests', 'go test -run TestApprove ./...', 'python3 src/claims.py --list', 'npx vitest run --config x.ts',
     'if test -f x; then echo x; fi; python3 -m unittest', 'test -f x || exit 1; python3 -m unittest', '{ echo a; python3 -m unittest; }', 'for t in a b; do echo $t; python3 -m unittest || exit 1; done; ls', 'set -e; if test -f x; then echo x; fi; python3 -m unittest; ls',
     'bash -c "cd api && python3 -m unittest"', 'out=$(python3 -m unittest 2>&1) && echo "$out"', '(cd api && python3 -m unittest)', '# the tests\npython3 -m unittest\n# done\n', 'cat claims.json | python3 -m unittest', 'python3 -m unittest > out.txt 2>&1 && cat out.txt',
@@ -108,7 +113,8 @@ describe('concernsTheWork', () => {
     const left = (command: string) => evidenceOf(command, ['src/claims.py']).join(' + ');
     expect(left(heredoc('python3 -', "open('src/claims.py', 'w')", '\npython3 -m unittest'))).toBe('python3 -m unittest');
     expect(left("sed -i 's/a/b/' src/claims.py\npython3 -m unittest || true")).toBe('');
-    expect(left(`D=${dir}; sed -i 's/a/b/' src/claims.py; python3 $D/check.py`)).toBe(`D=${dir}\npython3 $D/check.py`);
+    expect(left(`D=${dir}; sed -i 's/a/b/' src/claims.py; python3 $D/check.py`)).toBe(`D=${dir} && python3 $D/check.py`);
+    expect(evidenceOf(`D=a; if false; then D=${dir}; fi; python3 $D/check.py`).some((one) => concernsTheWork(one, work))).toBe(false);
     expect(left("sed -i 's/a/b/' src/claims.py && python3 -m unittest")).toBe('python3 -m unittest');
     expect(left(`python3 -c "open('claims.py','w').write('x')"; ${check}`)).toBe(check);
     // What it looked at in the end does not take back what it tried before that.
@@ -155,9 +161,23 @@ describe('triedIt', () => {
     expect(files.filter((f) => tried(count('./new/../old/claims.db'), f))).toEqual(['old/claims.db']);
     expect(files.filter((f) => tried(count('/work/new/claims.db'), f))).toEqual(['new/claims.db']);
     expect(files.filter((f) => tried(`cd new && ${count('claims.db')}`, f))).toEqual(['new/claims.db']);
-    expect(files.filter((f) => tried(`cd /work/old; ${count('../new/claims.db')}`, f))).toEqual(['new/claims.db']);
+    expect(files.filter((f) => tried(`cd /work/old && ${count('../new/claims.db')}`, f))).toEqual(['new/claims.db']);
     expect(files.filter((f) => tried(`(cd new && ls); ${count('claims.db')}`, f))).toEqual(['claims.db']);
     expect(files.filter((f) => tried(count('data/rates.db'), f))).toEqual(['data/rates.db']);
+  });
+  it('does not go by a folder that it may never have been in', () => {
+    const which = (command: string) => files.filter((f) => tried(command, f));
+    const check = count('claims.db');
+    for (const command of [`if false; then cd new; fi; ${check}`, `cd new; ${check}`, `cd new\n${check}`, `cd nowhere || true; ${check}`, `test -d new && cd new; ${check}`, `cd new || cd old; ${check}`, `for d in new; do cd $d; done; ${check}`, `if test -d new; then cd new; else cd old; fi; ${check}`]) {
+      expect(which(command), command).toEqual([]);
+    }
+    expect(which(`cd new || exit 1; ${check}`)).toEqual(['new/claims.db']);
+    expect(which(`set -e\ncd new\n${check}`)).toEqual(['new/claims.db']);
+    expect(which(`if true; then ls; fi; ${check}`)).toEqual(['claims.db']);
+    // Another shell went there, and not this one.
+    for (const command of [`cd new & ${check}`, `cd new | cat; ${check}`, `{ cd new; } | cat; ${check}`, `(cd new); ${check}`]) expect(which(command), command).toEqual(['claims.db']);
+    // Known again.
+    expect(which(`cd "$x"; cd /work/old && ${check}`)).toEqual(['old/claims.db']);
   });
   it('is not sure where the path is put together, or somewhere else', () => {
     for (const command of [count("' + folder + '/claims.db"), `python3 -c "from pathlib import Path; assert (Path('old') / 'claims.db').stat().st_size == 9"`, count('/tmp/claims.db'), count('/elsewhere/old/claims.db'), count('my-claims.db'), `cd "$X" && ${count('claims.db')}`]) {

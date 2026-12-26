@@ -22,8 +22,8 @@ type Command = { simple: Simple } | { group: Item[]; own: boolean } | { loop: It
 /** More than this is nobody's test run, and slow to go through. */
 const MOST = 500;
 /** They change how the rest is read or where it ends, or run something out of sight. `source` is for a virtual environment. */
-const NOT_PLAIN = /^(?:\d?[<>]|[^\s/]*[$\"'`\\][^\s/]*(?:\s|$)|eval|exec|alias|unalias|coproc|shopt|enable|builtin|trap|return|break|continue|function|case|select|esac|declare|typeset|readonly|local|\[\[|(?:source|\.)\s(?!\s*\S*\/activate(?:\s|$)))/;
-const OPENS = /^(?:if|elif|while|until|for|!)(?=\s)|^(?:fi|done|\{|\}|else|then|do)(?=$|\s)/;
+const NOT_PLAIN = /^(?:\d?[<>]|[^\s/]*[$\"'`\\][^\s/]*(?:\s|$)|eval|exec|alias|unalias|hash|coproc|shopt|enable|builtin|trap|return|break|continue|function|case|select|esac|declare|typeset|readonly|local|\[\[|(?:source|\.)\s(?!\s*\S*\/activate(?:\s|$)))/;
+const OPENS = /^(?:if|elif|while|until|for|!|fi|done|\{|\}|else|then|do)(?=$|\s)/;
 /** What may stand before the command itself. */
 const BEFORE = /^(?:(?:time|command)\s+(?:-\w+\s+)*|\w+=(?:"[^"]*"|'[^']*'|\$\([^()]*\)|[^\s"'$]|\$(?!\())*\s+)+/;
 const itself = (run: string): string => run.replace(BEFORE, '');
@@ -32,17 +32,31 @@ const SAME_STATUS = /^exit(?: "?\$\?"?)?$/;
 /** `for x in a b`: its body runs, as it has something to go through. */
 const HAS_WORDS = /^\w+\s+in\s+(?=\S)[^$*?[`~{}]+$/;
 
+/** Spaces to a person and to a regular expression, and letters to a shell. */
+const ODD_SPACE = /[\0\r\f\v\u0085\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f\u3000\ufeff]/;
+/** `<<'END'`, and what may come after it. */
+const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\$`\n]+)"|([\w.-]+))(?=[\s;&|<>()]|$)/y;
+/** `${name}`, without anything in it that would have to be read as well. */
+const NAMED = /\$\{[^{}"'`\\;|&()<>\s]*\}/y;
+const matchAt = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => { pattern.lastIndex = at; return pattern.exec(text); };
+
+interface Heredoc { of: Simple | null; tag: string; tabs: boolean; raw: boolean }
+
 /** The words, operators and commands of it. Null where a quote is not closed, or something is not known here. */
 function tokensOf(command: string): Token[] | null {
+  if (ODD_SPACE.test(command)) return null;
   const out: Token[] = [];
-  let waiting: Array<{ of: Simple | null; tag: string }> = [];
+  let waiting: Heredoc[] = [];
   let run = '';
+  let last = ''; // Its last character: to ask the long text for it each time is slow.
+  const add = (text: string) => { if (text) { run += text; last = text[text.length - 1]!; } };
   let quote = '';
   let deep = 0;
   let plain = true;
   const endRun = () => {
     let text = run.trim();
     run = '';
+    last = '';
     let simple: Simple | null = null;
     for (;;) {
       const word = OPENS.exec(text)?.[0];
@@ -64,55 +78,72 @@ function tokensOf(command: string): Token[] | null {
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
     const next = command[i + 1];
-    if (out.length > MOST * 4) return null;
-    if (c === '\\' && quote !== "'") {
-      run += next === '\n' ? ' ' : c + (next ?? '');
-      i++;
-    } else if (quote) {
-      if (c === quote) quote = '';
-      run += c;
-    } else if (c === '"' || c === "'" || c === '`') {
-      quote = c;
-      run += c;
-    } else if (c === '(' && (deep || command[i - 1] === '$')) { deep++; run += c; }
-    else if (c === ')' && deep) { deep--; run += c; }
-    else if (deep) run += c;
-    else if (c === '(') {
-      // Only as a group where a command begins: no functions, lists or `<(…)`.
-      if (run.trim() && !/^\s*(?:(?:if|then|elif|else|do|while|until|\{|!)\s+)+$/.test(run)) return null;
+    if (out.length > MOST * 4 || !plain) return null;
+    if (quote === "'") { if (c === quote) quote = ''; add(c); continue; }
+    // In double quotes and in `$(…)` as well.
+    // What is escaped is a letter like any other, `\\>` too.
+    if (c === '\\') { if (next !== '\n') { add(c + (next ?? '')); last = 'x'; } i++; continue; }
+    if (c === '`') return null;
+    if (c === '$' && next === '{') {
+      const name = matchAt(NAMED, command, i)?.[0];
+      if (!name) return null;
+      add(name);
+      i += name.length - 1;
+      continue;
+    }
+    if (quote) { if (c === quote) quote = ''; else if (c === '$' && next === '(') return null; add(c); continue; }
+    if (c === '$' && (next === "'" || next === '"')) return null;
+    if (c === '"' || c === "'") { quote = c; add(c); continue; }
+    const begins = !last || ' \t\n(;|&'.includes(last); // Whether a word begins here.
+    if (c === '(' && (deep || last === '$')) { deep++; add(c); continue; }
+    if (deep) {
+      if ((c === '#' && begins) || (c === '<' && next === '<') || (begins && command.startsWith('case', i))) return null;
+      if (c === ')') deep--;
+      add(c);
+    } else if (c === '(') {
+      // Only as a group where a command begins: no functions, lists, sums or `<(…)`.
+      if (next === '(' || (run.trim() && !/^\s*(?:(?:if|then|elif|else|do|while|until|\{|!)\s+)+$/.test(run))) return null;
       endRun();
       out.push({ word: '(' });
     } else if (c === ')') { endRun(); out.push({ word: ')' }); }
-    else if (c === '#' && !/\S/.test(command[i - 1] ?? ' ')) {
-      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
-    } else if (c === '<' && next === '<') {
-      if (command[i + 2] === '<') { run += '<<<'; i += 2; continue; }
-      const [all, tag] = /^<<-?[ \t]*["']?([\w.-]+)["']?/.exec(command.slice(i, i + 200)) ?? [];
-      if (!all || !tag) return null;
-      waiting.push({ of: null, tag });
-      run += all;
+    else if (c === '#' && begins) { while (i + 1 < command.length && command[i + 1] !== '\n') i++; }
+    else if (c === '<' && next === '<') {
+      const [all, tabs, single, double, bare] = matchAt(HEREDOC, command, i) ?? [];
+      if (!all) return null;
+      waiting.push({ of: null, tag: (single ?? double ?? bare)!, tabs: tabs === '-', raw: bare === undefined });
+      add(all);
       i += all.length - 1;
     } else if (c === '\n') {
       op(';');
       if (!waiting.length) continue;
       const lines = command.slice(i + 1).split('\n');
       let line = 0;
-      for (const { of, tag } of waiting) {
+      for (const { of, tag, tabs, raw } of waiting) {
         const from = line;
-        while (line < lines.length && lines[line]!.trim() !== tag) line++;
-        if (of) { of.given = [of.given, lines.slice(from, line).join('\n')].filter(Boolean).join('\n'); of.tag = tag; }
+        while (line < lines.length && (tabs ? lines[line]!.replace(/^\t+/, '') : lines[line]) !== tag) line++;
+        const body = lines.slice(from, line);
+        // Never closed; or a line that goes on in the next one, which may be the closing one.
+        if (line === lines.length || (!raw && body.some((l) => l.endsWith('\\')))) return null;
+        if (of) { of.given = [of.given, body.join('\n')].filter(Boolean).join('\n'); of.tag = tag; }
         line++;
       }
       waiting = [];
       i += lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0);
     } else if (c === ';') { if (next === ';') return null; op(';'); }
-    else if (c === '|') { op(next === '|' ? '||' : '|'); if (next === '|' || next === '&') i++; }
-    else if (c === '&' && next === '&') { op('&&'); i++; }
-    else if (c === '&' && next !== '>' && !/[<>]/.test(command[i - 1] ?? '')) op('&');
-    else run += c;
+    else if (c === '|') {
+      // `>|` writes over a file, and `|&` is known to some shells only.
+      if (last === '>' || next === '&') return null;
+      op(next === '|' ? '||' : '|');
+      if (next === '|') i++;
+    } else if (c === '&') {
+      if (next === '&') { op('&&'); i++; }
+      else if (next === '>') return null; // One shell writes all of it to a file; for another it is `&`, and then `>`.
+      else if (last === '>' || last === '<') add(c);
+      else op('&');
+    } else add(c);
   }
   endRun();
-  return quote || deep || !plain ? null : out;
+  return quote || deep || waiting.length || !plain ? null : out;
 }
 
 class NotPlain extends Error {}
@@ -326,18 +357,41 @@ export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>
   // `set` counts by itself, at the outermost.
   const plainSets = new Set(list.map((item, i) => (item.op === ';' && (opOf(list, i - 1) ?? ';') === ';' ? only(item) : undefined)));
   if (all.some((s) => /^set(?:\s|$)/.test(itself(s.run)) && !(plainSets.has(s) && SETS.test(s.run)))) return null;
-  setAround(list, []);
-  return { all, sure: new Set(sureOf(list, { errexit: false, pipefail: false }, true)), behind: hasBehind(list) };
+  const sure = new Set(sureOf(list, { errexit: false, pipefail: false }, true));
+  setAround(list, [], sure, true);
+  return { all, sure, behind: hasBehind(list) };
 }
-/** The folder it is in by then, and the names that are set: what a group in `(…)` changes of these stays in there. */
-function setAround(list: readonly Item[], around: string[]): void {
+
+const GOES = /^cd(?:\s|$)/;
+const SETS_NAME = /^(?:export )?(\w+)=\S*$/;
+/**
+ * The folder it is in by then, and the names that are set. Where it may not have come to that (in a
+ * branch, or as nobody looked at how the `cd` went), it says that it is not known. `runs`: whether
+ * this list surely runs, at least once.
+ */
+function setAround(list: readonly Item[], around: string[], sure: ReadonlySet<Simple>, runs: boolean): void {
+  let first = true; // Of a chain: the next ones may be left out.
   for (const item of list) {
+    const own = item.op === '&' || item.pipe.length > 1; // Another shell, and gone with it.
     for (const c of item.pipe) {
       if ('simple' in c) {
-        c.simple.around = [...around];
-        if (item.pipe.length === 1 && item.op !== '&' && /^(?:cd\s|(?:export )?\w+=\S*$)/.test(c.simple.run)) around.push(c.simple.run);
-      } else for (const part of inside(c)) setAround(part, 'group' in c && c.own ? [...around] : around);
+        const { simple } = c;
+        simple.around = [...around];
+        const name = SETS_NAME.exec(simple.run)?.[1];
+        if (own) continue;
+        if (GOES.test(simple.run)) {
+          const known = sure.has(simple);
+          if (!known || /^cd ["']?\//.test(simple.run)) around.splice(0, around.length, ...around.filter((a) => !GOES.test(a)));
+          around.push(known ? simple.run : 'cd "$elsewhere"');
+        } else if (name) around.push(sure.has(simple) || (runs && first && !simple.run.includes('$(')) ? simple.run : `${name}="$elsewhere"`);
+      } else {
+        const here = own || ('group' in c && c.own) ? [...around] : around;
+        const parts = inside(c);
+        // A branch or a `while` runs its test for certain, and a loop over words its body.
+        parts.forEach((part, n) => setAround(part, here, sure, runs && first && ('group' in c || 'loop' in c || ('unless' in c && n === 0))));
+      }
     }
+    first = item.op === ';' || item.op === '&';
   }
 }
 const opOf = (list: readonly Item[], i: number): Op | undefined => list[i]?.op;
