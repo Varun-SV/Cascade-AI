@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applySyncBundle, gatherSyncBundle } from '../../cloud/keysync.js';
+import { loadGlobalCredentials, saveGlobalCredentials } from '../../config/global-credentials.js';
 import { ConfigManager } from '../../config/index.js';
 import { projectStateDir } from '../../config/project-state.js';
 import { validateConfig } from '../../config/validate.js';
@@ -147,5 +148,28 @@ describe('what is on disk', () => {
     again.mockRestore();
     expect(files()).toEqual(alone);
     expect(fs.readdirSync(path.join(dir, 'global')).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('is read whole while another process moves the key from one file to the other', async () => {
+    const work = path.join(dir, 'work');
+    fs.mkdirSync(work);
+    const cm = new ConfigManager(work);
+    await cm.load();
+    const read = fs.readFileSync.bind(fs) as (...args: unknown[]) => unknown;
+    /** What a load finds if the other process saves `next` after its look at the first file and before the second. */
+    const during = async (first: unknown[], next: unknown[]) => {
+      await cm.updateConfig({ providers: first as never });
+      let looks = 0;
+      const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: unknown[]) => {
+        if (String(args[0]).endsWith('credentials-openrouter.json') && ++looks === 1) { spy.mockRestore(); saveGlobalCredentials(path.join(dir, 'global'), next as never); }
+        return read(...args);
+      }) as never);
+      const found = loadGlobalCredentials(path.join(dir, 'global'));
+      spy.mockRestore();
+      expect(looks).toBe(1);
+      return found.filter((p) => p.type !== 'ollama').map((p) => [p.type, p.apiKey]).sort();
+    };
+    expect(await during([NEW, GROQ], [NEW])).toEqual([['openrouter', 'or']]);
+    expect(await during([NEW], [NEW, GROQ])).toContainEqual(['openrouter', 'or']);
   });
 });

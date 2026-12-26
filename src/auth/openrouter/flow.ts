@@ -48,12 +48,13 @@ export async function beginOpenRouterSignIn(callbackUrl?: string): Promise<OpenR
 /** The key for a code. A code works once, for ten minutes, and only with its verifier. */
 export async function openRouterKeyFor(code: string, verifier: string, signal?: AbortSignal, ask: typeof fetch = fetch): Promise<string> {
   let answer: Response;
+  const limit = AbortSignal.timeout(30_000);
   try {
     answer = await ask(`${OPENROUTER_API}/auth/keys`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: code.trim(), code_verifier: verifier, code_challenge_method: 'S256' }),
-      signal: signal ?? AbortSignal.timeout(30_000),
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
     });
   } catch (e) {
     if (signal?.aborted) throw e;

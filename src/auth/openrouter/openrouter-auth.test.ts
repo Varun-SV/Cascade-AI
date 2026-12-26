@@ -39,6 +39,21 @@ describe('signing in to OpenRouter', () => {
     expect(JSON.parse(String(init.body))).toEqual({ code: 'abc', code_verifier: 'the-verifier', code_challenge_method: 'S256' });
   });
 
+  it('waits half a minute for the exchange and no longer, also where it can be stopped', async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    const silent = ((_url: string, init: RequestInit) => new Promise((_done, fail) => { init.signal!.addEventListener('abort', () => fail(init.signal!.reason as Error)); })) as unknown as typeof fetch;
+    const waiting = openRouterKeyFor('abc', 'v', new AbortController().signal, silent);
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    limit.abort(new Error('timeout'));
+    await expect(waiting).rejects.toThrow('could not be reached');
+    timeout.mockRestore();
+    const stop = new AbortController();
+    const stopped = openRouterKeyFor('abc', 'v', stop.signal, silent);
+    stop.abort();
+    await expect(stopped).rejects.toThrow('aborted');
+  });
+
   it.each([
     [async () => json({ error: { message: 'Invalid code' } }, 403), /did not take the code.*ten minutes/],
     [async () => json({}, 502), /HTTP 502/],

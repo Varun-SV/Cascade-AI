@@ -150,12 +150,26 @@ function readRows(file: string, strict: boolean): Required<CredentialsFile> {
   return { version: 1, providers: Array.isArray(parsed.providers) ? parsed.providers.filter(isProvider) : [], projects };
 }
 
+/** What a file says now; undefined where it can't be read. */
+function textOf(file: string): string | undefined {
+  try { return fs.readFileSync(file, 'utf-8'); } catch { return undefined; }
+}
+
 const openRouterPath = (globalDir: string): string => path.join(globalDir, OPENROUTER_CREDENTIALS_FILE);
 
 /** Every key there is. What is in the main file goes before the key kept apart: an older version may have put it there since. */
 function readCredentialsFile(globalDir: string, strict = false): CredentialsFile {
-  const main = readRows(credentialsPath(globalDir), strict);
-  const apart = readRows(openRouterPath(globalDir), strict);
+  // Whoever loads doesn't take the lock. A key that is moved from one file to the other meanwhile would be
+  // missed in both, but then the main file is not what it was before the second look.
+  let main: Required<CredentialsFile>;
+  let apart: Required<CredentialsFile>;
+  let tries = 0;
+  let was: string | undefined;
+  do {
+    was = textOf(credentialsPath(globalDir));
+    main = readRows(credentialsPath(globalDir), strict);
+    apart = readRows(openRouterPath(globalDir), strict);
+  } while (textOf(credentialsPath(globalDir)) !== was && ++tries < 5);
   const projects = Object.fromEntries([...new Set([...Object.keys(main.projects), ...Object.keys(apart.projects)])]
     .map((id) => [id, openRouterRowsFromOlder(main.projects[id] ?? [], apart.projects[id])]));
   return { version: 1, providers: openRouterRowsFromOlder(main.providers, apart.providers), ...(Object.keys(projects).length ? { projects } : {}) };
