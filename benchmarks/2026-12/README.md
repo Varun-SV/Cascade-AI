@@ -38,9 +38,11 @@ Each job has a program, `check.py`, that uses what came out: it calls the module
    - *Nothing overlaps* (trip) failed a night that is written as one line, from 21:30 to 07:00.
    - *Time between one place and the next* (trip) took the way from lunch to the museum for lunch.
    - *The grant and the member who may have paid* (dues) only looked for the names. Two reports of the model alone say it with the line in the bank's file and the member's number. One of them calls the grant "non-fee income", which we let count. A report of Cascade doesn't say whose payment it is, and still counts as missed.
-   - *Its own tests pass* (links) also asked for five tests or more, which nobody had been told. Four tests that pass are enough now, and the same goes for the other jobs, where it changes nothing.
+   - *Its own tests pass* (links, and in the same way dues) also asked for a number of tests, which nobody had been told. Four tests that pass are enough now, and the same goes for the other jobs, where it changes nothing.
 
    This took the model alone from 8 to 14 runs with nothing missed, and from 16 to 9 missed checks. Cascade stays at 16 runs, and goes from 7 to 6 missed checks. `missedAtFirst` in `results.json` is what a run was said to have missed before.
+
+4. **Two things in the checks themselves**, found in a last review, which changed no result: *nobody works twice at the same time* (hours) also asked that `fix` gives nothing back, and a test with several threads could have waited for ever if one of them failed early.
 
 No other run was left out, on either side. We looked for right answers that had been failed. We did not go through everything that passed in the same way, except where a check goes by words.
 

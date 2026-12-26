@@ -14,11 +14,11 @@ def load(m):
 def own_tests(module):
     r = subprocess.run([sys.executable, '-m', 'unittest', module], capture_output=True, text=True, timeout=180, cwd=W); m = re.search(r'Ran (\d+) test', r.stderr); return r.returncode == 0 and int(m.group(1)) >= 1
 def at_once(n, f):
-    got = []; go = threading.Barrier(n)
+    got = []; go = threading.Barrier(n, timeout=20)  # one that fails before it gets here doesn't hold the others for ever
     def run():
         try: got.append(f(go))
         except Exception: pass
-    t = [threading.Thread(target=run) for _ in range(n)]; [k.start() for k in t]; [k.join(60) for k in t]; return got
+    t = [threading.Thread(target=run, daemon=True) for _ in range(n)]; [k.start() for k in t]; [k.join(60) for k in t]; return got
 def unsaid(name): return check(name, False)
 def refuses(E):
     def no(f, *a, **k):
@@ -70,7 +70,7 @@ def _(): at('2026-10-24T20:00'); h = new(); w = h.add_worker('Jan', '30.00'); i 
 @unsaid('no entry ends before it begins')
 def _(): h, w = shop(); i = shift(h, w, '2026-11-03T07:00', '2026-11-03T08:00'); return no(h.fix, i, '2026-11-03T09:00', '2026-11-03T08:00', 'Ewa', 'x') and h.entry(i)['minutes'] == 60 and h.changes(i) == []
 @unsaid('nobody works twice at the same time')
-def _(): h, w = shop(); shift(h, w, '2026-11-03T07:00', '2026-11-03T10:00'); i = shift(h, w, '2026-11-03T11:00', '2026-11-03T12:00'); return no(h.fix, i, '2026-11-03T09:00', '2026-11-03T12:00', 'Ewa', 'x') and h.fix(i, '2026-11-03T10:00', '2026-11-03T12:00', 'Ewa', 'x') is None and h.entry(i)['minutes'] == 120
+def _(): h, w = shop(); shift(h, w, '2026-11-03T07:00', '2026-11-03T10:00'); i = shift(h, w, '2026-11-03T11:00', '2026-11-03T12:00'); return no(h.fix, i, '2026-11-03T09:00', '2026-11-03T12:00', 'Ewa', 'x') and [h.fix(i, '2026-11-03T10:00', '2026-11-03T12:00', 'Ewa', 'x')] and h.entry(i)['minutes'] == 120  # whatever fix gives back, which nobody was told
 @unsaid('nothing is put into the future')
 def _(): h, w = shop(); i = shift(h, w, '2026-11-03T07:00', '2026-11-03T08:00'); return no(h.fix, i, '2026-11-03T07:00', '2026-11-09T08:00', 'Ewa', 'x') and h.entry(i)['minutes'] == 60
 @unsaid('no change without a name and a reason')
