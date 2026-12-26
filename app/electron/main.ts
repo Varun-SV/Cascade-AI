@@ -22,6 +22,7 @@ import { registerWorkspaceIpc } from './workspace-ipc';
 import { registerChatGptIpc } from './chatgpt-ipc';
 import { registerCopilotIpc } from './copilot-ipc';
 import { registerOpenRouterIpc } from './openrouter-ipc';
+import { keepOpenRouterKey } from './openrouter-account';
 import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { folderProblem, startingFolder } from './workspace-folder';
@@ -989,9 +990,10 @@ function registerIPC(): void {
     key: () => cascadeConfig?.providers?.find((p: { type: string; apiKey?: string }) => p.type === 'openrouter')?.apiKey,
     keep: async (key) => {
       if (!cascadeConfig || !configManager) throw new Error("Cascade's settings could not be loaded, so nothing was saved. Restart the app and try again.");
-      if (key) loadCore().applyProviderCredential(cascadeConfig.providers, 'openrouter', key, { kind: 'cleared' });
-      else cascadeConfig.providers = cascadeConfig.providers.filter((p: { type: string }) => p.type !== 'openrouter');
-      await configManager.save();
+      await keepOpenRouterKey(cascadeConfig, key, {
+        apply: (rows, value) => loadCore().applyProviderCredential(rows, 'openrouter', value, { kind: 'cleared' }),
+        save: (next) => configManager!.save(next),
+      });
     },
   });
   // A folder on this computer as a cloud run's workspace: serves with the same pairing; off until turned on.

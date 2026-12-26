@@ -21,6 +21,8 @@ export const GLOBAL_DB_FILE = 'memory.db';
 export const GLOBAL_KEYSTORE_FILE = 'keystore.enc';
 /** Machine-global provider credentials (API keys, Azure deployments) — chmod 600. */
 export const GLOBAL_CREDENTIALS_FILE = 'credentials.json';
+/** OpenRouter's key, where versions up to 1.4 would mix it up with another endpoint's (auth/openrouter/older.ts). */
+export const OPENROUTER_CREDENTIALS_FILE = 'credentials-openrouter.json';
 export const GLOBAL_RUNTIME_DB_FILE = 'runtime.db';
 
 export const DEFAULT_DASHBOARD_PORT = 4891;

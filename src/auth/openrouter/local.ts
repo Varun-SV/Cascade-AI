@@ -59,8 +59,12 @@ export async function signInToOpenRouterHere(signal?: AbortSignal, ask: typeof f
     signal?.removeEventListener('abort', stop);
     for (const server of servers) { server.close(); server.closeIdleConnections(); }
   };
+  code.catch(() => undefined); // it may fail before anybody waits for it
   try {
+    // Somebody may have stopped it while the address was being taken, which no listener was there to hear.
+    signal?.throwIfAborted();
     signIn = await beginOpenRouterSignIn(`http://localhost:${port}${PATH}`);
+    signal?.throwIfAborted();
   } catch (e) { done(); throw e; }
   const { verifier, url } = signIn;
   const key = code.finally(done).then((got) => openRouterKeyFor(got, verifier, signal, ask));

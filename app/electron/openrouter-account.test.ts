@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createOpenRouterAccount, type OpenRouterCore, type OpenRouterView } from './openrouter-account';
+import { createOpenRouterAccount, keepOpenRouterKey, type OpenRouterCore, type OpenRouterView } from './openrouter-account';
 
 function account(key: (signal: AbortSignal) => Promise<string>, more: Partial<OpenRouterCore> = {}, keepFails?: string) {
   let kept: string | undefined;
@@ -45,6 +45,22 @@ describe('OpenRouter in the desktop app', () => {
     expect(await gone.account.left()).toMatchObject({ ok: false, error: 'OpenRouter is not connected.' });
     await gone.account.connect();
     expect(await gone.account.left()).toMatchObject({ ok: false, error: expect.stringContaining('Connect again') as string });
+  });
+
+  it('uses a key only once it is saved, and goes on with the one before when it could not be', async () => {
+    const live = { providers: [{ type: 'openai', apiKey: 'sk' }, { type: 'openrouter', apiKey: 'before' }], autoBias: 'balanced' };
+    const apply = (rows: Array<{ type: string; apiKey?: string }>, key: string) => { rows.find((row) => row.type === 'openrouter')!.apiKey = key; };
+    const full = async () => { throw new Error('The disk is full.'); };
+    await expect(keepOpenRouterKey(live, 'after', { apply, save: full })).rejects.toThrow('The disk is full.');
+    await expect(keepOpenRouterKey(live, undefined, { apply, save: full })).rejects.toThrow('The disk is full.');
+    expect(live.providers).toEqual([{ type: 'openai', apiKey: 'sk' }, { type: 'openrouter', apiKey: 'before' }]);
+    // Another key is saved in the settings meanwhile, and stays.
+    const save = vi.fn(async () => { live.providers.push({ type: 'gemini', apiKey: 'g' }); });
+    await keepOpenRouterKey(live, 'after', { apply, save });
+    expect(save).toHaveBeenCalledWith({ autoBias: 'balanced', providers: [{ type: 'openai', apiKey: 'sk' }, { type: 'openrouter', apiKey: 'after' }] });
+    expect(live.providers).toEqual([{ type: 'openai', apiKey: 'sk' }, { type: 'openrouter', apiKey: 'after' }, { type: 'gemini', apiKey: 'g' }]);
+    await keepOpenRouterKey(live, undefined, { apply, save: async () => undefined });
+    expect(live.providers.map((row) => row.type)).toEqual(['openai', 'gemini']);
   });
 
   it('opens only the pages it names', async () => {

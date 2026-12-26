@@ -13,7 +13,7 @@ import {
 import { costsNothing, isPlanBilled, withResolvedPricing } from './pricing.js';
 import { excludedFromAuto } from './lifecycle.js';
 import { benchmarkScore01 } from './benchmarks.js';
-import { openRouterChoices } from '../../providers/openrouter/catalog.js';
+import { OPENROUTER_MODEL_PREFIX, openRouterChoices } from '../../providers/openrouter/catalog.js';
 
 /**
  * Models Cascade may choose on its own: the provider has not retired,
@@ -117,6 +117,15 @@ export class ModelSelector {
   }
 
   /**
+   * Whether a model somebody named may be asked. At OpenRouter only those on the account's own list: one
+   * pinned while there were credits costs money that is not there, and one its privacy settings rule out
+   * is not for Cascade to try.
+   */
+  private isOffered(model: ModelInfo): boolean {
+    return model.provider !== 'openrouter' || (this.validatedIds.get('openrouter')?.has(normalizeModelId(model.id)) ?? false);
+  }
+
+  /**
    * Permanently drop a model from the available set for this session. Used by
    * the router's 404 / "model not found" self-heal so a dead id is never
    * selected again after it fails once.
@@ -151,7 +160,7 @@ export class ModelSelector {
       if (!model) {
         model = this.resolveDynamicModel(overrideModelId);
       }
-      if (model && this.availableProviders.has(model.provider)) return model;
+      if (model && this.availableProviders.has(model.provider) && this.isOffered(model)) return model;
       return null;
     }
 
@@ -413,6 +422,8 @@ export class ModelSelector {
       else if (this.availableProviders.size === 1) providerStr = Array.from(this.availableProviders)[0]!;
     }
 
+    // OpenRouter's have a prefix too. Its list is complete: what is not on it is not made up here.
+    if (providerStr === 'openrouter') return this.availableModels.get(`${OPENROUTER_MODEL_PREFIX}${actualId}`);
     if (providerStr && this.availableProviders.has(providerStr)) {
       // Resolve pricing for the synthesised entry: a `provider:model` override
       // the catalogue has never heard of used to be born at $0/$0, which read

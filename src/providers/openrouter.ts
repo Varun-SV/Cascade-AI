@@ -4,16 +4,16 @@ import type { GenerateOptions, GenerateResult, ModelInfo, ProviderConfig, Stream
 import { OPENROUTER_API, readOpenRouterAccount } from '../auth/openrouter/flow.js';
 import { nodeHttpFetch } from '../utils/net.js';
 import { OpenAICompatibleProvider } from './openai-compatible.js';
-import { isFreeOffer, openRouterModels } from './openrouter/catalog.js';
+import { isFreeOffer, openRouterModelId, openRouterModels } from './openrouter/catalog.js';
 import { openRouterErrorFrom } from './openrouter/errors.js';
 import { NotAvailableError } from './refusal.js';
 
 const ORIGIN = { allowedRedirectOrigin: new URL(OPENROUTER_API).origin };
 
 export class OpenRouterProvider extends OpenAICompatibleProvider {
-  /** The address is OpenRouter's own, whatever a config says: the key is good nowhere else. */
+  /** The address is OpenRouter's own, whatever a config says: the key is good nowhere else. It is asked by the ids it knows. */
   constructor(config: ProviderConfig, model: ModelInfo) {
-    super({ ...config, baseUrl: OPENROUTER_API }, model);
+    super({ ...config, baseUrl: OPENROUTER_API }, { ...model, id: openRouterModelId(model.id) });
     // The library asks again by itself after a refusal. A free account has few requests, and what was refused may count.
     if (isFreeOffer(model)) this.client.maxRetries = 0;
   }

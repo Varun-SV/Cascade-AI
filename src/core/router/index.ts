@@ -25,6 +25,7 @@ import { GeminiProvider } from '../../providers/gemini.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { OpenRouterProvider } from '../../providers/openrouter.js';
+import { OPENROUTER_MODEL_PREFIX, openRouterModelId } from '../../providers/openrouter/catalog.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { CopilotProvider } from '../../providers/copilot.js';
 import { CopilotOfRun, copilotSignInFor } from '../../auth/copilot/index.js';
@@ -888,6 +889,7 @@ export class CascadeRouter extends EventEmitter {
           knownProviders.some(p => override.startsWith(p + ':'));
         if (hasProviderPrefix) {
           const provider = override.split(':')[0];
+          if (provider === 'openrouter' && config.providers.some((p) => p.type === 'openrouter')) throw new Error(this.notAtOpenRouter(tier, override));
           throw new Error(
             `Configured model "${override}" for ${tier} cannot be used: ` +
             `provider '${provider}' is not available or unreachable. ` +
@@ -940,6 +942,15 @@ export class CascadeRouter extends EventEmitter {
         this.ensureProvider(model, config.providers);
       }
     }
+  }
+
+  /** Why a model pinned at OpenRouter can't be asked, though the account is there. */
+  private notAtOpenRouter(tier: TierRole, override: string): string {
+    const unread = this.providerProbeFailures().find((failure) => failure.provider === 'openrouter');
+    const model = `"${openRouterModelId(override)}", which is chosen for ${tier},`;
+    return unread
+      ? `${model} can't be used now: the list of what your OpenRouter account may use could not be read (${unread.reason}). Try again in a moment.`
+      : `${model} is not among the models your OpenRouter account may use. It may need credits there, your privacy settings may rule it out, or OpenRouter may not have it any more. Choose another for ${tier}, or Auto.`;
   }
 
   /**
@@ -1730,10 +1741,12 @@ export class CascadeRouter extends EventEmitter {
       // pricing the provider instance may not have), and carry the
       // unknown-price flag through with it — dropping it here would turn an
       // untracked call back into a $0.00 one.
+      // A stand-in that OpenRouter asked itself is the model that answered, in what is shown and in what is counted.
+      const answered = (model.provider === 'openrouter' && result.chosen && this.selector.getModelById(`${OPENROUTER_MODEL_PREFIX}${result.chosen}`)) || model;
       const corrected = buildTokenUsage(
         result.usage.inputTokens,
         result.usage.outputTokens,
-        model,
+        answered,
         result.usage.cachedInputTokens ?? 0,
       );
 
@@ -1746,8 +1759,7 @@ export class CascadeRouter extends EventEmitter {
         },
         // Which model ACTUALLY answered. A failover recursion returns its own
         // result from the inner call, so this is always the one that ran.
-        // So is a stand-in the service asked itself, where it is a model we know there.
-        servedBy: { provider: model.provider, id: result.chosen && this.selector.getModelById(result.chosen)?.provider === model.provider ? result.chosen : model.id },
+        servedBy: { provider: answered.provider, id: answered.id },
         // A filtered offer is not delivery. Failover returns its own count,
         // so callers can retain an unseen screenshot for a later safe step.
         ...(offeredShots ? { screenshotsSent: sentShots } : {}),
@@ -1766,7 +1778,7 @@ export class CascadeRouter extends EventEmitter {
       const used = result.usage.inputTokens + result.usage.outputTokens;
       if (used > 0) this.tpmLimiter?.settle(model.provider, setAside, used);
       // Add to tracking
-      this.recordStats(tier, model, result.usage, options.featureTag, runGeneration, finalCall);
+      this.recordStats(tier, answered, result.usage, options.featureTag, runGeneration, finalCall);
       // On success, signal the failover manager so that a provider which
       // previously tripped a rate-limit can be immediately re-enabled rather
       // than waiting the full backoff window to expire.

@@ -19,11 +19,17 @@ const MOST_OUTPUT_TOKENS = 32_000;
 /** Picks a free model at random. For an account that has no other. */
 export const FREE_ROUTER = 'openrouter/free';
 
+/** Registered as `openrouter:<id>`: another endpoint that is set up may have a model of the same id. */
+export const OPENROUTER_MODEL_PREFIX = 'openrouter:';
+/** The id OpenRouter knows it by. */
+export const openRouterModelId = (id: string): string => id.replace(/^(?:openrouter:)+/, '');
+
 /** A model that costs nothing: OpenRouter marks the free copy of one in its id. */
 export function isFreeOffer(model: Pick<ModelInfo, 'id' | 'provider'>): boolean {
-  return model.provider === 'openrouter' && (model.id === FREE_ROUTER || model.id.endsWith(':free'));
+  return model.provider === 'openrouter' && (isFreeRouter(model) || model.id.endsWith(':free'));
 }
 
+const isFreeRouter = (model: Pick<ModelInfo, 'id'>): boolean => openRouterModelId(model.id) === FREE_ROUTER;
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []);
 const per1k = (value: unknown): number => Number(value) * 1000;
 
@@ -47,7 +53,8 @@ function infoOf(entry: Entry, listed: ReadonlyMap<string, Entry>, now: number): 
   const context = typeof entry.context_length === 'number' ? entry.context_length : 32_000;
   const most = entry.top_provider?.max_completion_tokens;
   return [{
-    id,
+    id: `${OPENROUTER_MODEL_PREFIX}${id}`,
+    baseModelId: id,
     name: typeof entry.name === 'string' ? entry.name : id,
     provider: 'openrouter',
     contextWindow: context,
@@ -74,12 +81,12 @@ export function openRouterModels(entries: readonly unknown[], free: boolean, now
   const known = entries.filter((entry): entry is Entry => !!entry && typeof entry === 'object');
   const listed = new Map(known.map((entry) => [String(entry.id), entry]));
   const models = known.flatMap((entry) => infoOf(entry, listed, now));
-  const fit = models.filter((model) => isFreeOffer(model) && model.id !== FREE_ROUTER && fitForWork(model))
+  const fit = models.filter((model) => isFreeOffer(model) && !isFreeRouter(model) && fitForWork(model))
     .sort((a, b) => (b.paidPer1k?.output ?? 0) - (a.paidPer1k?.output ?? 0));
   // A free model is often busy where it runs. Only free ones stand in for it: the bill would be for the one that answers.
   const withStandIns = models.map((model) => {
-    const standIns = isFreeOffer(model) && model.id !== FREE_ROUTER 
-      ? fit.filter((other) => other.id !== model.id && (other.isVisionCapable || !model.isVisionCapable)).slice(0, STAND_INS).map((other) => other.id) : [];
+    const standIns = isFreeOffer(model) && !isFreeRouter(model)
+      ? fit.filter((other) => other.id !== model.id && (other.isVisionCapable || !model.isVisionCapable)).slice(0, STAND_INS).map((other) => openRouterModelId(other.id)) : [];
     return standIns.length ? { ...model, standIns } : model;
   });
   return free ? withStandIns.filter(isFreeOffer) : withStandIns;
@@ -103,7 +110,7 @@ export function openRouterChoices(models: readonly ModelInfo[], chain: readonly 
     const named = [...new Set(chain.map(asInChain))].map((id) => byId.get(id)).filter((model): model is ModelInfo => !!model);
     if (named.length) return named;
   }
-  const candidates = (paid.length ? paid : models).filter((model) => model.id !== FREE_ROUTER);
+  const candidates = (paid.length ? paid : models).filter((model) => !isFreeRouter(model));
   const able = candidates.filter(fitForWork);
   const rated = (able.length ? able : candidates).map((model) => ({ model, at: score(model) })).sort((a, b) => b.at - a.at);
   return rated.length ? rated.filter(({ at }) => at >= rated[0]!.at - ABOUT_AS_GOOD).map(({ model }) => model) : [...models];

@@ -75,6 +75,18 @@ describe('signing in to OpenRouter', () => {
     stop.abort();
     await expect(stopped.key).rejects.toThrow('Stopped.');
   });
+
+  it('ends at once when it is stopped before the browser was opened, and leaves nothing listening', async () => {
+    const made = vi.spyOn(http, 'createServer');
+    const stop = new AbortController();
+    const starting = signInToOpenRouterHere(stop.signal);
+    stop.abort();
+    await expect(starting).rejects.toThrow('aborted');
+    const servers = made.mock.results.map((result) => result.value as http.Server);
+    made.mockRestore();
+    expect(servers.length).toBeGreaterThan(0);
+    expect(servers.map((server) => server.listening)).not.toContain(true);
+  });
 });
 
 describe('the account behind a key', () => {

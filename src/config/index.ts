@@ -34,7 +34,7 @@ import {
 import { stripRevokedCredentials, stripRevokedFromConfig, clearAnthropicPins, hasUsableAnthropic, isSubscriptionToken, REVOKED_CREDENTIAL_REASON, type ClearedPin } from './revoked-credentials.js';
 import { disambiguateMcpServerNames, type McpServerRename } from '../tools/tool-name.js';
 import { GLOBAL_KEYSTORE_FILE } from '../constants.js';
-import { openRouterForOlder } from '../auth/openrouter/older.js';
+import { openRouterSettingsForOlder } from '../auth/openrouter/older.js';
 import { chatGptPlanReady } from '../auth/chatgpt/store.js';
 import { copilotUsable } from '../auth/copilot/account.js';
 import { isPlanBilled } from '../core/router/pricing.js';
@@ -503,7 +503,7 @@ export class ConfigManager {
     try {
       await fs.mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
       // A plan's row is derived from the sign-in at every load, never kept in a project's file.
-      await fs.writeFile(configPath, JSON.stringify(openRouterForOlder({ ...config, providers: withoutCredentials(config.providers ?? []).filter((p) => !isPlanBilled({ provider: p.type })) }), null, 2), 'utf-8');
+      await fs.writeFile(configPath, JSON.stringify(openRouterSettingsForOlder({ ...config, providers: withoutCredentials(config.providers ?? []).filter((p) => !isPlanBilled({ provider: p.type })) }), null, 2), 'utf-8');
     } catch (err) {
       try { undo(); } catch { /* reported below with the write's own failure */ }
       throw err;

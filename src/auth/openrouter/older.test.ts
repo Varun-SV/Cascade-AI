@@ -6,25 +6,36 @@ import { applySyncBundle, gatherSyncBundle } from '../../cloud/keysync.js';
 import { ConfigManager } from '../../config/index.js';
 import { projectStateDir } from '../../config/project-state.js';
 import { validateConfig } from '../../config/validate.js';
-import { openRouterForOlder, openRouterFromOlder } from './older.js';
+import { openRouterBundleForOlder, openRouterFromOlder, openRouterSettingsForOlder } from './older.js';
 
 const OLD = { type: 'openai-compatible', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'or' };
 const NEW = { type: 'openrouter', apiKey: 'or' };
 const GROQ = { type: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'gq' };
 
 describe('OpenRouter in the form older versions know', () => {
-  it('goes there and back, with the models that are pinned to it', () => {
+  it('is an endpoint in a synced bundle, with the models that are pinned to it', () => {
     const mine = { providers: [NEW, { type: 'openai', apiKey: 'sk' }], models: { t1: 'openrouter:z-ai/glm-5.3:free', t2: 'openai:gpt-6-luna', t3: 'auto' } };
-    const older = openRouterForOlder(mine);
+    const older = openRouterBundleForOlder(mine);
     expect(older).toEqual({ providers: [{ type: 'openai', apiKey: 'sk' }, OLD], models: { t1: 'openai-compatible:z-ai/glm-5.3:free', t2: 'openai:gpt-6-luna', t3: 'auto' } });
     expect(openRouterFromOlder(older)).toEqual({ ...mine, providers: [mine.providers[1], NEW] });
   });
 
-  it("stays behind another endpoint, which keeps the models pinned to it", () => {
+  it('is kept apart in a synced bundle where there is another endpoint, which keeps the models pinned to it', () => {
     const mine = { providers: [NEW, GROQ], models: { t1: 'openrouter:z-ai/glm-5.3:free', t3: 'openai-compatible:llama-4' } };
-    const older = openRouterForOlder(mine);
-    expect(older.providers).toEqual([GROQ, OLD]);
+    const older = openRouterBundleForOlder(mine);
+    expect(older).toEqual({ providers: [GROQ], models: mine.models, openRouter: [NEW] });
     expect(openRouterFromOlder(older)).toEqual({ ...mine, providers: [GROQ, NEW] });
+  });
+
+  it("has no row in a project's settings, only its pins, which are known again", () => {
+    const pins = { t1: 'openrouter:z-ai/glm-5.3:free', t3: 'auto' };
+    const alone = openRouterSettingsForOlder({ providers: [{ type: 'openrouter' }], models: pins });
+    expect(alone).toEqual({ providers: [], models: { t1: 'openai-compatible:z-ai/glm-5.3:free', t3: 'auto' }, openRouterPins: true });
+    // Also when another endpoint has been added since, from another project.
+    expect(openRouterFromOlder(alone)).toEqual({ providers: [], models: pins });
+    const beside = openRouterSettingsForOlder({ providers: [{ type: 'openrouter' }, GROQ], models: pins });
+    expect(beside).toEqual({ providers: [GROQ], models: pins });
+    expect(openRouterFromOlder(beside)).toBe(beside);
   });
 
   it('is recognized where somebody set it up as an endpoint, under any name', () => {
@@ -60,13 +71,41 @@ describe('what is on disk', () => {
     const cm = new ConfigManager(work);
     await cm.load();
     await cm.updateConfig({ providers: [NEW, GROQ] as never });
-    const files = [path.join(dir, 'global', 'credentials.json'), path.join(projectStateDir(work), 'config.json')].map((file) => fs.readFileSync(file, 'utf8'));
-    for (const text of files) expect(text).not.toContain('"openrouter"');
-    expect(JSON.parse(files[0]!).providers).toEqual([GROQ, OLD]);
+    const at = (name: string) => path.join(dir, 'global', name);
+    const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as { providers: unknown[] };
+    const project = path.join(projectStateDir(work), 'config.json');
+    for (const file of [at('credentials.json'), project]) expect(fs.readFileSync(file, 'utf8')).not.toMatch(/openrouter/i);
+    expect(read(at('credentials.json')).providers).toEqual([GROQ]);
+    expect(read(at('credentials-openrouter.json')).providers).toEqual([NEW]);
+    expect(fs.statSync(at('credentials-openrouter.json')).mode & 0o777).toBe(0o600);
     const again = new ConfigManager(work);
     await again.load();
     expect(again.getConfig().providers.filter((p) => p.type !== 'ollama').map((p) => [p.type, p.apiKey]).sort()).toEqual([['openai-compatible', 'gq'], ['openrouter', 'or']]);
-    await again.updateConfig({ autoBias: 'cost' });
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'global', 'credentials.json'), 'utf8')).providers).toEqual([GROQ, OLD]);
+    // Without the other endpoint there is nothing to mix it up with, and older versions can use it.
+    await again.updateConfig({ providers: [NEW] as never });
+    expect(read(at('credentials.json')).providers).toEqual([OLD]);
+    expect(fs.existsSync(at('credentials-openrouter.json'))).toBe(false);
+    // And gone is gone.
+    await again.updateConfig({ providers: [GROQ, NEW] as never });
+    await again.updateConfig({ providers: [GROQ] as never });
+    const last = new ConfigManager(work);
+    await last.load();
+    expect(last.getConfig().providers.filter((p) => p.type !== 'ollama').map((p) => p.type)).toEqual(['openai-compatible']);
+    expect(fs.existsSync(at('credentials-openrouter.json'))).toBe(false);
+  });
+
+  it('keeps the key apart that an older version cannot see, and takes the one it saved since', async () => {
+    const work = path.join(dir, 'work');
+    fs.mkdirSync(work);
+    const cm = new ConfigManager(work);
+    await cm.load();
+    await cm.updateConfig({ providers: [NEW, GROQ] as never });
+    const providers = async () => { const now = new ConfigManager(work); await now.load(); return now.getConfig().providers.filter((p) => p.type !== 'ollama').map((p) => [p.type, p.apiKey]).sort(); };
+    // 1.4 writes the list it has, which is Groq's alone; and then somebody replaces Groq there.
+    fs.writeFileSync(path.join(dir, 'global', 'credentials.json'), JSON.stringify({ version: 1, providers: [GROQ] }));
+    expect(await providers()).toEqual([['openai-compatible', 'gq'], ['openrouter', 'or']]);
+    fs.writeFileSync(path.join(dir, 'global', 'credentials.json'), JSON.stringify({ version: 1, providers: [{ ...OLD, apiKey: 'newer' }] }));
+    fs.writeFileSync(path.join(projectStateDir(work), 'config.json'), JSON.stringify({ version: '1.0', providers: [] }));
+    expect(await providers()).toEqual([['openrouter', 'newer']]);
   });
 });

@@ -26,6 +26,23 @@ export interface OpenRouterDeps {
   notify: (view: OpenRouterView) => void;
 }
 
+interface Row extends Record<string, unknown> { type: string; apiKey?: string }
+/**
+ * Puts the key into the settings in use, or takes it out: saved first, and in use after that. What could not
+ * be saved is not used either, so the window doesn't say one thing and the next start another.
+ */
+export async function keepOpenRouterKey(live: { providers?: Row[] }, key: string | undefined, how: { apply: (rows: Row[], key: string) => unknown; save: (next: object) => Promise<void> }): Promise<void> {
+  const change = (rows: Row[]): Row[] => {
+    const next = structuredClone(rows);
+    if (!key) return next.filter((row) => row.type !== 'openrouter');
+    how.apply(next, key);
+    return next;
+  };
+  await how.save({ ...live, providers: change(live.providers ?? []) });
+  // Whatever else was changed while it was being saved stays.
+  live.providers = change(live.providers ?? []);
+}
+
 /** The pages the window may have opened, by name: it can't name an address of its own. */
 const PAGES = { keys: 'https://openrouter.ai/settings/keys', privacy: 'https://openrouter.ai/settings/privacy', credits: 'https://openrouter.ai/settings/credits' } as const;
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));

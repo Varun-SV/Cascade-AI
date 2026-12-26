@@ -4,7 +4,7 @@ import type { ProviderConfig, WebSearchSettings } from '../lib/types.js';
 import { stripRetiredProviders } from '../lib/retired-providers.js';
 import { describeRevokedRemoval, stripRevokedCredentials, webUnusableReason, withoutBearer, type WebUnusableReason } from '../lib/revoked-credentials.js';
 import { decryptJSON, encryptJSON, type EncryptedBlob } from './crypto.js';
-import { openRouterRowsForOlder, openRouterRowsFromOlder } from '@cascade/openrouter';
+import { openRouterBundleForOlder, openRouterFromOlder } from '@cascade/openrouter';
 import { pullKeySync, pushKeySync } from '../lib/api.js';
 
 // The portable subset the web contributes to the shared sync bundle. Field names
@@ -169,7 +169,7 @@ export default function AccountSyncPanel({ keys, webSearch, onRestoreKeys, onRes
     setBusy('push');
     setStatus(null);
     try {
-      const bundle: WebSyncBundle = { v: 1, providers: openRouterRowsForOlder(keys) };
+      const bundle: WebSyncBundle = openRouterBundleForOlder({ v: 1, providers: keys });
       if (webSearch) bundle.webSearch = { braveApiKey: webSearch.braveApiKey, tavilyApiKey: webSearch.tavilyApiKey, searxngUrl: webSearch.searxngUrl };
       const blob = await encryptJSON(bundle, passphrase);
       const r = await pushKeySync(blob);
@@ -188,12 +188,12 @@ export default function AccountSyncPanel({ keys, webSearch, onRestoreKeys, onRes
     try {
       const { blob, updatedAt } = await pullKeySync();
       if (!blob) { setStatus('Nothing synced to your account yet.'); return; }
-      const bundle = await decryptJSON<WebSyncBundle>(blob as EncryptedBlob, passphrase);
+      const bundle = openRouterFromOlder(await decryptJSON<WebSyncBundle>(blob as EncryptedBlob, passphrase));
       let skippedProviders: string[] = [];
       let revokedCount = 0;
       let unusableHere: UnusableRow[] = [];
       if (bundle.providers) {
-        const { merged, removed, revoked, unusable } = mergeProviders(keys, openRouterRowsFromOlder(bundle.providers));
+        const { merged, removed, revoked, unusable } = mergeProviders(keys, bundle.providers);
         skippedProviders = removed;
         revokedCount = revoked;
         unusableHere = unusable;

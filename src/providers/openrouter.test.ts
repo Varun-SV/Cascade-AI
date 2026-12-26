@@ -36,7 +36,8 @@ const LIST = [
   entry('unclear/nothing-asked'), entry('gone/last-year', '0.000001', '0.000001', { expiration_date: '2026-01-01' }),
   null, { id: 7 },
 ];
-const ids = (models: readonly ModelInfo[]): string[] => models.map((model) => model.id);
+const plain = (model: ModelInfo): string => { expect(model.id).toBe(`openrouter:${model.baseModelId}`); return model.baseModelId!; };
+const ids = (models: readonly ModelInfo[]): string[] => models.map(plain);
 
 describe("OpenRouter's list", () => {
   it('leaves only what is free to an account without credits', () => {
@@ -50,7 +51,7 @@ describe("OpenRouter's list", () => {
   });
 
   it('takes the abilities, limits and prices from it', () => {
-    expect(openRouterModels(LIST, false).find((m) => m.id === 'anthropic/claude-opus-5.5')).toMatchObject({
+    expect(openRouterModels(LIST, false).find((m) => plain(m) === 'anthropic/claude-opus-5.5')).toMatchObject({
       provider: 'openrouter', contextWindow: 262_144, maxOutputTokens: 32_000, isVisionCapable: true, supportsToolUse: true, isLocal: false, pricingUnknown: false,
       inputCostPer1kTokens: 0.004, outputCostPer1kTokens: 0.02, cachedInputCostPer1kTokens: expect.closeTo(0.0004, 9) as number,
     });
@@ -58,7 +59,7 @@ describe("OpenRouter's list", () => {
 
   it('lets only free models stand in for a free one, and ones that see for one that sees', () => {
     const free = openRouterModels(LIST, false);
-    const of = (id: string) => free.find((m) => m.id === id)?.standIns;
+    const of = (id: string) => free.find((m) => plain(m) === id)?.standIns;
     expect(of('z-ai/glm-5.3:free')).toEqual(['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free']);
     expect(of('google/gemma-4-31b-it:free')).toBeUndefined();
     expect(of('anthropic/claude-opus-5.5')).toBeUndefined();
@@ -66,7 +67,7 @@ describe("OpenRouter's list", () => {
   });
 
   it('costs nothing where it is free, and is priced where it is not', () => {
-    const [glm, opus] = ['z-ai/glm-5.3:free', 'anthropic/claude-opus-5.5'].map((id) => openRouterModels(LIST, false).find((m) => m.id === id)!);
+    const [glm, opus] = ['z-ai/glm-5.3:free', 'anthropic/claude-opus-5.5'].map((id) => openRouterModels(LIST, false).find((m) => plain(m) === id)!);
     expect(buildTokenUsage(1000, 1000, glm!)).toMatchObject({ estimatedCostUsd: 0 });
     expect(buildTokenUsage(1000, 1000, glm!).costUnknown).toBeFalsy();
     expect(buildTokenUsage(1000, 1000, opus!).estimatedCostUsd).toBeCloseTo(0.024, 6);
@@ -78,7 +79,7 @@ describe("OpenRouter's list", () => {
   });
 
   it('takes the best free ones that can use tools without credits, and none that is clearly weaker', () => {
-    const score = (m: ModelInfo): number => ({ 'z-ai/glm-5.3:free': 0.8, 'nvidia/nemotron-3-ultra-550b-a55b:free': 0.76, 'some/no-tools:free': 0.95, 'some/small-window:free': 0.94, 'openrouter/free': 0.9 })[m.id] ?? 0.6;
+    const score = (m: ModelInfo): number => ({ 'z-ai/glm-5.3:free': 0.8, 'nvidia/nemotron-3-ultra-550b-a55b:free': 0.76, 'some/no-tools:free': 0.95, 'some/small-window:free': 0.94, 'openrouter/free': 0.9 })[plain(m)] ?? 0.6;
     const chosen = ids(openRouterChoices(openRouterModels(LIST, true), ['claude-opus-5-5'], score));
     expect(chosen).toEqual(['z-ai/glm-5.3:free', 'nvidia/nemotron-3-ultra-550b-a55b:free']);
     expect(ids(openRouterChoices(openRouterModels([entry('openrouter/free')], true), [], () => 0))).toEqual(['openrouter/free']);
@@ -175,8 +176,11 @@ describe('a run on nothing but an OpenRouter account', () => {
     const cascade = new Cascade(validateConfig({ providers: [{ type: 'openrouter', apiKey: key }] }) as CascadeConfig, dir);
     const served: unknown[] = [];
     cascade.on('tier:status', (e: { model?: string }) => { if (e.model) served.push(e.model); });
-    await cascade.run({ prompt: 'Hi', workspacePath: dir, fastAnswer: true });
-    expect(served.at(-1)).toBe('openrouter:nvidia/nemotron-3-ultra-550b-a55b:free');
+    const { usage } = await cascade.run({ prompt: 'Hi', workspacePath: dir, fastAnswer: true });
+    expect(served.at(-1)).toBe('openrouter:openrouter:nvidia/nemotron-3-ultra-550b-a55b:free');
+    // And its tokens are its own in the figures that are kept of a run.
+    expect(usage.totalTokens).toBe(13);
+    expect(cascade.getRouter().getStats().tokensByTierModel).toEqual({ T2: { 'openrouter:openrouter:nvidia/nemotron-3-ultra-550b-a55b:free': 13 } });
   });
 
   it('asks once and no more when the free requests of the day are gone', async () => {
@@ -197,6 +201,15 @@ describe('a run on nothing but an OpenRouter account', () => {
     await expect(say('Hi', { apiKey: 'sk-or-v1-old' })).rejects.toThrow('OpenRouter refused the API key');
     account.list = [entry('anthropic/claude-opus-5.5', '0.000004', '0.00002')];
     await expect(say('Hi')).rejects.toThrow(/no free model.*settings\/privacy/);
+    expect(chats()).toHaveLength(0);
+  });
+
+  it("does not ask for a chosen model that is not on the account's list, and says why", async () => {
+    const pinned = async () => {
+      const cascade = new Cascade(validateConfig({ providers: [{ type: 'openrouter', apiKey: key }], models: { t2: 'openrouter:anthropic/claude-opus-5.5' } }) as CascadeConfig, dir);
+      await cascade.run({ prompt: 'Hi', workspacePath: dir, fastAnswer: true });
+    };
+    await expect(pinned()).rejects.toThrow(/"anthropic\/claude-opus-5\.5", which is chosen for T2, is not among the models your OpenRouter account may use.*need credits.*Auto/);
     expect(chats()).toHaveLength(0);
   });
 

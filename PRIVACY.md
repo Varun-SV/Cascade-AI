@@ -24,7 +24,7 @@ To stop: `cascade chatgpt signout` (or **Sign out** in the desktop app) revokes 
 When you choose **Sign in with OpenRouter**, OpenRouter asks you to let Cascade use your account, and gives it an API key. Cascade gets nothing else from it: no name, no email address.
 
 - **What you ask** goes to OpenRouter and on to whoever runs the model, under their terms. Those who run free models may keep it and train on it. Your [privacy settings at OpenRouter](https://openrouter.ai/settings/privacy) decide who may be used.
-- **The key** is kept where your other keys are: in your browser on the web, and in `~/.cascade-ai/credentials.json`, readable by your user account only, in the CLI and the desktop app. On the web your browser fetches it from OpenRouter itself; Cascade's server sees it only with the runs you start, like any key.
+- **The key** is kept where your other keys are: in your browser on the web, and in `~/.cascade-ai/credentials.json`, readable by your user account only, in the CLI and the desktop app (in `credentials-openrouter.json` beside it, if you also use another compatible endpoint). On the web your browser fetches it from OpenRouter itself; Cascade's server sees it only with the runs you start, like any key.
 
 To stop, remove the key in Cascade (`cascade openrouter signout` in the terminal) and delete it at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
 
