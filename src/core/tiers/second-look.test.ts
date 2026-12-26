@@ -84,6 +84,8 @@ describe('concernsTheWork', () => {
     'if false; then echo skip; set -e; fi; python3 -m unittest; echo done', 'if test -f x; then echo skip; python3 -m unittest; fi', 'case $x in a) echo a; python3 -m unittest;; esac', 'while test -f x; do echo a; python3 -m unittest; done',
     'test -f x || { echo no; python3 -m unittest; }', 'set -e; test -f x && { echo yes; python3 -m unittest; }; ls', 'for f in *.py; do python3 -m unittest || exit 1; done', 'for f in $(ls); do python3 -m unittest || exit 1; done',
     'if false; then echo checking; if ! python3 -m unittest; then exit 1; fi; fi', 'if ! python3 -m unittest; then exit 1; fi & wait',
+    'if ! python3 -m unittest; then exit 1; fi > /nope/out; echo done', 'python3 -m unittest || { exit 1; } > /nope/out; echo done', 'set -ez; python3 -m unittest; ls', 'set -e > /nope/out; python3 -m unittest; ls',
+    'python3 -m unittest; r=$?; exit $r & wait', 'python3 -m unittest; r=$? & exit $r', 'python3 -m unittest; exit $? &',
     'exit 0; python3 -m unittest', 'test -f x || exit 0; python3 -m unittest', 'test -f x || exit $x; python3 -m unittest', 'run() { echo a; python3 -m unittest; }; ls', "trap 'exit 0' EXIT; python3 -m unittest", 'for t in a b; do continue; python3 -m unittest || exit 1; done',
     '(set -e; ls); python3 -m unittest; ls', 'for t in a b; do set -e; done; if test -f x; then echo a; python3 -m unittest; ls; fi',
     'set -e; set +e; python3 -m unittest; echo done', 'set -euo pipefail\nset +o errexit\npython3 -m unittest\nls', 'set -eo pipefail; set +o pipefail; python3 -m unittest | tail -5; ls', 'test -f x && set -e; python3 -m unittest; ls', 'set -u; python3 -m unittest; ls', 'set -o noclobber; python3 -m unittest; ls',

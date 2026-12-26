@@ -50,8 +50,8 @@ function tokensOf(command: string): Token[] | null {
       out.push({ word });
       text = text.slice(word.length).trim();
       if (word === 'for') { out.push({ word: text }); text = ''; }
-      // After the end of a block only where its output goes may follow.
-      else if (/^(?:fi|done|\})$/.test(word)) { if (text && !/^\d?[<>]/.test(text)) plain = false; text = ''; }
+      // `fi > out.txt`: where that can't be written, none of the block runs, and the next command does.
+      else if (/^(?:fi|done|\})$/.test(word) && text) plain = false;
     }
     if (text) {
       if (!/^\w+=/.test(itself(text)) && NOT_PLAIN.test(itself(text))) plain = false;
@@ -211,6 +211,8 @@ function endsBadly(item: Item | undefined): boolean {
 const allEndBadly = (list: readonly Item[]): boolean => list.every((item) => item.op === ';') && endsBadly(list.at(-1));
 
 interface Options { errexit: boolean; pipefail: boolean }
+/** Only what every shell knows: at an option it does not know, some leave the others off and go on. */
+const SETS = /^set(?: [-+][euxfCv]*(?:o (?:errexit|pipefail|nounset|xtrace|noglob|noclobber|verbose))?(?= |$))+$/;
 /** What `set` makes of them. */
 function setBy(run: string, now: Options): Options {
   const next = { ...now };
@@ -282,6 +284,8 @@ function endingAll(item: Item, on: Options): Simple[] {
 /** `result=$?` right after it, and in the very end `exit $result`, or a test that it is 0. */
 function keptAndTested(chains: readonly Item[][], n: number): boolean {
   const next = chains[n + 1]!;
+  // In the background it is another shell that sets the name, or that ends.
+  if (next.at(-1)!.op === '&' || chains.at(-1)!.at(-1)!.op === '&') return false;
   const kept = next.length === 1 ? only(next[0])?.run ?? '' : '';
   if (n + 2 === chains.length) return SAME_STATUS.test(kept);
   const name = /^(\w+)=\$\?$/.exec(kept)?.[1];
@@ -321,7 +325,7 @@ export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>
   if (all.some((s) => /^exit\b/.test(itself(s.run)) && !ENDS_BADLY.test(s.run) && s !== atTheEnd && !guards.has(s))) return null;
   // `set` counts by itself, at the outermost.
   const plainSets = new Set(list.map((item, i) => (item.op === ';' && (opOf(list, i - 1) ?? ';') === ';' ? only(item) : undefined)));
-  if (all.some((s) => /^set(?:\s|$)/.test(itself(s.run)) && !(plainSets.has(s) && s.run.startsWith('set ')))) return null;
+  if (all.some((s) => /^set(?:\s|$)/.test(itself(s.run)) && !(plainSets.has(s) && SETS.test(s.run)))) return null;
   setAround(list, []);
   return { all, sure: new Set(sureOf(list, { errexit: false, pipefail: false }, true)), behind: hasBehind(list) };
 }
