@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, isToRead, noteSeen, plainReport, ranNoTests, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, mayHaveChangedIt, isToRead, noteSeen, plainReport, ranNoTests, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { acceptanceDirFor } from './acceptance-checks.js';
@@ -653,6 +653,8 @@ export class T3Worker extends BaseTier implements Steerable {
   private readonly removed: string[] = [];
   /** See nowGone. Unset for other workers, and on another machine. */
   private workThere?: string[];
+  /** The files of the work as this second look began, on whichever machine they are. */
+  private workBefore?: string[];
   /** What this second look has added to that and was there when it last looked: a part of the work, or a scratch file. */
   private readonly added = new Set<string>();
   /** Of a second look: every line its tools returned to it, or that it wrote. */
@@ -2089,6 +2091,7 @@ export class T3Worker extends BaseTier implements Steerable {
     // the board then knows who made each file (see authorize's delete check).
     const touches = board ? assessRisk(tc.name, tc.input, this.artifactRoot()) : undefined;
     // Its writes may not all be named (a script's own filenames): see RunMemory.noteCommandRan.
+    if (this.isSecondLook()) this.workBefore ??= theWork(this.taskId, this.router, this.toolRegistry).files.slice();
     if (this.isSecondLook() && !this.workThere && !this.toolRegistry.getTool?.(tc.name)?.remote) {
       const { sure = [], maybe = [] } = board?.filesTouched?.() ?? {};
       this.workThere = [...sure, ...maybe].filter((file) => canBeTried(file) || isToRead(file));
@@ -3271,17 +3274,20 @@ Begin execution now.`;
 
   /** Running something says how the work does; a change after it says that nobody knows. A listing says nothing. */
   private noteTried(tc: ToolCall, ok: boolean, changed: readonly string[] = [], gone: readonly string[] = [], said = ''): void {
+    // Nobody can look from here what has changed there.
+    const remote = this.toolRegistry.getTool?.(tc.name)?.remote === true;
     if (tc.name === 'shell' || tc.name === 'run_code') {
       const command = tc.name === 'shell' ? String(tc.input['command'] ?? '') : asCommand(String(tc.input['code'] ?? ''));
       const readsOnly = callReadsOnly(tc.name, tc.input);
       // Two files that differ are a finding, though comparing them only reads.
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
-      const by = whoWroteData(command, changed, { dir: acceptanceDirFor(this.taskId), files: this.workThere ?? [], root: this.artifactRoot().replace(/\\/g, '/'), from: typeof tc.input['cwd'] === 'string' ? tc.input['cwd'].replace(/\\/g, '/') : undefined });
+      const work = { dir: acceptanceDirFor(this.taskId), files: this.workBefore ?? [], root: remote ? undefined : this.artifactRoot().replace(/\\/g, '/'), from: typeof tc.input['cwd'] === 'string' ? tc.input['cwd'].replace(/\\/g, '/') : undefined };
+      const by = !remote ? whoWroteData(command, changed, work) : !readsOnly && mayHaveChangedIt(command, work) ? 'something else' : 'the work';
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || by === 'something else';
       if (!ok ? compares || !readsOnly : changedTheWork || by === 'a check') this.tried = [];
       // What changed the work is no check of it as well, in whatever order that stands there: a worker that has no other is asked for one.
       if (ok && !readsOnly && !changedTheWork && !ranNoTests(said)) this.tried = [...this.tried, ...evidenceOf(command).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
-    } else if (gone.length || changed.some(canBeTried) || (ok && canBeTried(this.writtenBy(tc)))) this.tried = [];
+    } else if (gone.length || changed.some(canBeTried) || (ok && canBeTried(this.writtenBy(tc))) || (remote && !this.writtenBy(tc) && !callReadsOnly(tc.name, tc.input))) this.tried = [];
   }
 
   /** Whether a run since the last change shows that the work holds: what lookedThrough asks at the end. */

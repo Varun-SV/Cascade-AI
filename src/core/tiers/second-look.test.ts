@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { LinesSeen, asCommand, concernsTheWork, evidenceOf, isProgram, ranNoTests, triedIt, secondLookPrompt, wasOnlyScratch, whoWroteData, worthSecondLook } from './second-look.js';
+import { LinesSeen, asCommand, concernsTheWork, evidenceOf, isProgram, ranNoTests, triedIt, secondLookPrompt, mayHaveChangedIt, wasOnlyScratch, whoWroteData, worthSecondLook } from './second-look.js';
 
 // Many of these are up to three whole runs, with commands in a real sandbox: 3.5 s each on a CI machine that has nothing else to do.
 vi.setConfig({ testTimeout: 20_000 });
@@ -26,6 +26,8 @@ const steps = (...all: Say[]) => { let at = 0; return (a: Ask): Say => { if (a.t
 /** A check of its own in Cascade's folder, run on a file of the work: `body` is what it does with `text`. */
 const checkOf = (file: string, body: string) => `mkdir -p .cascade/acceptance/x && cat > .cascade/acceptance/x/check.cjs <<'JS'\nconst text = require('fs').readFileSync(process.argv[2], 'utf8');\n${body}\nJS\nnode .cascade/acceptance/x/check.cjs ${file}`;
 const ranIt = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: checkOf('claims.py', "if (!text.includes('refuse_own')) process.exit(1);") } }] };
+/** The same, with RUN_DIR for the folder that this run has for its checks: what it is stands in the request. */
+const inRunDir = (look: (a: Ask) => Say) => (a: Ask): Say => JSON.parse(JSON.stringify(look(a)).replaceAll('RUN_DIR', /\.cascade\/acceptance\/[\w-]+/.exec(a.all)![0])) as Say;
 const ranItOn = (file: string) => ({ toolCalls: [{ id: `on-${file}`, name: 'shell', input: { command: checkOf(file, "if (!text) process.exit(1);") } }] });
 const ranNothing = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: 'node -e "process.exit(0)"' } }] };
 /** Someone builds it, and someone else puts one thing right and tries it. */
@@ -62,6 +64,8 @@ describe('concernsTheWork', () => {
   it.each([
     'cd old && python3 -m unittest', 'cd "$X" && python3 -m unittest', 'cd /tmp && pytest', 'cd .. && npm test', 'cd src/../old && go test ./...', 'pytest old', 'pytest old/tests/test_a.py', 'python3 -m pytest /work/old/tests', 'python3 -m unittest old.test_a', 'python3 -m unittest discover -s old/tests', 'cd old/tests && python3 -m unittest', 'python3 old/tests/run_tests.py',
     'npm test --prefix old', 'make -C old test', 'make -C /tmp/x test', 'go test ./old/...', 'npx jest old/a.test.js', 'npx vitest run old', 'node --test old/', 'mvn -f old/pom.xml test', 'mvn -pl old test', 'dotnet test old/Old.Tests.csproj', 'gradle :old:test', 'rspec old/spec', 'npx playwright test old/e2e', 'cd old && ./gradlew test',
+    // Named by what it is called, and not by where it is.
+    'npm test --workspace=old', 'npm test --workspace old', 'npm test -w old', 'npx playwright test --project=old', 'yarn workspace old test', 'pnpm --filter old test',
   ])('the tests of another project say nothing of the work: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     'cd src && python3 -m unittest', 'cd /work && pytest', 'cd tests && python3 -m unittest', 'cd old && cd .. && npm test', 'pytest tests/test_claims.py', 'pytest src', 'pytest src/claims.py', 'pytest old src/tests', 'python3 -m pytest /work/tests', 'python3 -m unittest discover -s src/tests -t .', 'python3 -m unittest src.test_claims', 'cd src && python3 -m unittest test_claims',
@@ -74,7 +78,7 @@ describe('concernsTheWork', () => {
     'python3 -m pytest > /dev/null --collect-only', 'python3 -m pytest >/dev/null --collect-only', 'pytest 2>&1 --co', 'pytest > out.txt 2>&1 --co -q', 'go test ./... >> log.txt -run=Nope', 'npx jest 2> err.txt -t nope', 'make test > out.txt -i', 'python3 -m unittest < /dev/null -k nope', 'pytest > out.txt > more.txt --co',
   ])('a test run that may leave out every test: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
-    'go test ./...', 'go test -v -race -count=1 ./...', 'cargo test --release -q', 'npx jest --ci --runInBand', 'npx jest src/claims.test.js', 'npx vitest run src', 'npx mocha --bail', 'npm test -- --run', 'npm test --silent', 'pnpm test', 'yarn test --ci', 'npm run test:unit -- --verbose', 'node --test --test-reporter=spec test/', 'npx playwright test', 'npx playwright test e2e --workers=1',
+    'go test ./...', 'go test -v -race -count=1 ./...', 'cargo test --release -q', 'npx jest --ci --runInBand', 'npx jest src/claims.test.js', 'npx vitest run src', 'npx mocha --bail', 'npm test -- --run', 'npm test --silent', 'pnpm test', 'yarn test --ci', 'npm run test:unit -- --verbose', 'node --test --test-reporter=spec test/', 'npx playwright test', 'npx playwright test e2e --workers=1', 'npm test --workspaces',
     "python3 -m unittest discover -s tests -p 'test_*.py' -v", 'python3 -m unittest tests.test_claims.Claims.test_own', 'pytest -vv --tb=short -x tests/test_a.py::test_b', 'pytest -k own -m "slow"', 'python3 -m pytest -q --maxfail=1 --cov=src', 'dotnet test --nologo -c Release', 'mvn -q -B test', 'mvn clean verify', 'make -C api -j4 check', 'make -s test', './gradlew test --no-daemon', 'deno test --allow-read', 'phpunit tests', 'rspec spec/a_spec.rb', 'python3 -m unittest > out.txt 2>&1', 'python3 -m pytest > out.txt -q', 'pytest 2>&1 tests', 'python3 > out.txt src/claims.py', 'python3 src/claims.py < in.txt list',
   ])('a whole test run: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
@@ -216,6 +220,19 @@ describe('whoWroteData', () => {
   ])('written by the work: %s', (command) => { expect(who(command)).toBe('the work'); });
   it.each([`python3 ${dir}/check.py`, `python3 ${dir}/check.py && python3 clean.py`, `cd ${dir} && python3 check.py`, `D=${dir}; python3 $D/check.py`, `python3 ${dir}/check.py 2>&1 | tail -20`, `python3 clean.py; python3 ${dir}/check.py | grep ok`])('a check has seen it as it is: %s', (command) => { expect(who(command)).toBe('a check'); });
   it('says nothing of a program or a text', () => { expect(who('echo bad > a.py', ['a.py', 'b.md'])).toBe('the work'); });
+});
+
+describe('mayHaveChangedIt', () => {
+  const dir = '.cascade/acceptance/run1';
+  const may = (command: string) => mayHaveChangedIt(command, { dir, files: ['claims.py', 'src/claims.js', 'rates.csv'] });
+  it.each([
+    "printf 'raise RuntimeError()\\n' > claims.py", 'echo x >> app.py', 'echo x > "$F"', "sed -i 's/a/b/' claims.py", 'cp old.py claims.py', 'mv a.py b.py', 'rm claims.py', 'rm -rf src', 'rm -f *', `rm -rf ${dir}/../../../src`, 'tee claims.py < a.txt', "cat > app.py <<'A'\nx\nA", `cat > ${dir}/../../../app.py`, 'python3 rewrite.py', 'python3 .cascade/tmp/rewrite.py', "python3 - <<'A'\nopen('claims.py', 'w')\nA",
+    'python3 -c "1"', 'pip install x', 'git checkout -- claims.py', 'make build', 'npm run build', 'curl -o claims.py http://x', 'eval "$x"', 'x=$(python3 rewrite.py)', 'ls; echo `python3 rewrite.py`', 'bash -c "echo x > claims.py"', `python3 ${dir}/check.py; echo x > claims.py`, 'python3 claims.py > rates.csv', 'cd old && python3 -m unittest', 'find . -name "*.py" -delete', asCommand("open('claims.py', 'w')"),
+  ])('it may: %s', (command) => { expect(may(command)).toBe(true); });
+  it.each([
+    'python3 claims.py add 5', 'cd src && node claims.js', 'cd /home/sandbox && python3 claims.py', 'python3 -m unittest -v', `python3 ${dir}/check.py`, `python3 ${dir}/check.py 2>&1 | tail -5`, `mkdir -p ${dir} && cat > ${dir}/check.py <<'A'\nimport claims\nA\npython3 ${dir}/check.py`, `D=${dir}; echo x > $D/rules.md; python3 $D/check.py`,
+    'ls -la && cat claims.py', 'grep -n def claims.py | head', 'python3 claims.py > /dev/null 2>&1', 'python3 claims.py list > /tmp/out.txt && cat /tmp/out.txt', 'rm -rf /tmp/x', `rm -f ${dir}/old.py`, 'bash -c "python3 claims.py"', 'set -e; for r in 1 2; do python3 claims.py $r; done', 'cat < claims.py',
+  ])('it did not: %s', (command) => { expect(may(command)).toBe(false); });
 });
 
 describe('triedIt', () => {
@@ -783,7 +800,7 @@ describe('the second look', () => {
     ] as const) {
       const build = steps(write('claims.cjs', `${fills("'travel,0.' + Date.now()")}\n${'// a line of the work\n'.repeat(200)}`), write('rates.csv', 'travel,0.30'), 'Built. All of it is right, I am sure.');
       const look = steps(write('.cascade/tmp/rewrite.cjs', fills("'travel,9.99'")), write('rewrite.cjs', fills("'travel,9.99'")), write('RUN_DIR/again.cjs', fills("'travel,0.30'")), ranItOn('claims.cjs'), shell(last), REPORT);
-      const r = await start('T2', { work: (a) => (a.all.includes(LOOK) ? JSON.parse(JSON.stringify(look(a)).replaceAll('RUN_DIR', /\.cascade\/acceptance\/[\w-]+/.exec(a.all)![0])) as Say : build(a)), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+      const r = await start('T2', { work: (a) => (a.all.includes(LOOK) ? inRunDir(look)(a) : build(a)), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
       const { output } = await r.run;
       if (ended) expect(output, how).toContain(REPORT); else expect(output, how).toMatch(/could not be finished/);
     }
@@ -903,13 +920,31 @@ describe('the second look', () => {
     there.clear();
     // Held until its tools are the other machine's.
     const planning = gate<string>();
-    const r = await start('T1', { ...script(), plan: () => planning.passed }, { prompt: PROMPT, config: withTools(tools) });
+    const r = await start('T1', { ...script(undefined, inRunDir(steps(write('claims.py', code('def approve(who): refuse_own(who)')), { toolCalls: [{ id: 'ran', name: 'shell', input: { command: "mkdir -p RUN_DIR && cat > RUN_DIR/check.py <<'A'\nimport claims\nA\npython3 RUN_DIR/check.py" } }] }, REPORT))), plan: () => planning.passed }, { prompt: PROMPT, config: withTools(tools) });
     useThere(r);
     planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
     await r.run;
     expect(looks(r).length).toBeGreaterThan(0);
     expect(there.get('claims.py')).toContain('refuse_own');
     expect((await r.run).output).not.toContain('could not be finished');
+  });
+
+  it('has not come to its end on another machine when something may have changed the work after it was tried', async () => {
+    const shell = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+    const git = { toolCalls: [{ id: 'g', name: 'git', input: { args: ['checkout', '--', 'claims.py'] } }] };
+    for (const [last, ended] of [[shell("printf 'raise RuntimeError()' > claims.py"), false], [shell('python3 rewrite.py'), false], [git, false], [shell('ls -la && cat claims.py'), true], [shell('python3 claims.py list'), true]] as const) {
+      there.clear();
+      const planning = gate<string>();
+      const look = steps(write('claims.py', code('def approve(who): refuse_own(who)')), shell('python3 RUN_DIR/check.py'), last, REPORT);
+      const base = script(undefined, inRunDir(look));
+      const r = await start('T2', { ...base, split: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'git']) });
+      useThere(r);
+      (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry.register(new There('git'));
+      planning.open(JSON.stringify([piece('all')]));
+      const { output } = await r.run;
+      const what = JSON.stringify(last.toolCalls[0]!.input);
+      if (ended) expect(output, what).toContain(REPORT); else expect(output, what).toMatch(/could not be finished/);
+    }
   });
 
   it.each([

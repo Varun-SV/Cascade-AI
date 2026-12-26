@@ -108,13 +108,13 @@ const FROM_NPX = '^(?:npx (?:(?:-y|--yes) )?|(?:\\./)?(?:node_modules/\\.bin|ven
  * path, or `as` a module, or a task that has none. `within` says which folder it is run in.
  */
 const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegExp; named?: RegExp; needs?: RegExp; as?: 'module' | 'task'; within?: RegExp }> = [
-  { starts: /^(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w:-]+)?(?= |$)/, alone: /^(?:--|-s|--silent|--run|--ci|--verbose|--coverage|--runInBand|--(?:no-)?colors?|--workspaces|--workspace=\S+)$/, before: /^--prefix [^-]/, within: /^--prefix (.+)$/ },
+  { starts: /^(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w:-]+)?(?= |$)/, alone: /^(?:--|-s|--silent|--run|--ci|--verbose|--coverage|--runInBand|--(?:no-)?colors?|--workspaces)$/, before: /^--prefix [^-]/, within: /^--prefix (.+)$/ },
   { starts: new RegExp(`^${PYTHON} -m unittest(?= |$)`), alone: /^(?:-[vqfbc]+|--(?:verbose|quiet|failfast|buffer|catch|locals))$/, before: /^(?:-[st] [^-]|-p (?:\*?_?tests?_?\*|\*_tests?|\w+)\.py$)/, named: A_NAME, as: 'module', within: /^-s (.+)$/ },
   // It ends with an error of its own when nothing is left: `-k`, `-m`.
   { starts: new RegExp(`^(?:${PYTHON} -m )?pytest(?= |$)`), alone: /^(?:-[vqsxl]+|-r\w+|-n\d+|--(?:verbose|quiet|exitfirst|no-header|showlocals|disable-warnings|strict-markers|strict-config|(?:tb|color|maxfail|durations|capture|import-mode|cov|cov-report)=\S+|cov))$/, before: /^(?:-n (?:\d+|auto)|-W \S|-[km] [^-]|--(?:tb|maxfail|rootdir) [^-])/, named: A_NAME },
   { starts: new RegExp(`${FROM_NPX}(?:vitest(?: run)?|jest)(?= |$)`), alone: /^(?:-i|--(?:run|silent|ci|runInBand|verbose|coverage|(?:no-)?color|no-cache|no-watch|watch=false|bail(?:=\d+)?|reporter=\w+))$/, before: /^--(?:config|reporter) [^-]/, named: /^(?!(?:list|init|bench|related|watch|dev)$)[\w.@][\w./-]*$/ },
   { starts: new RegExp(`${FROM_NPX}mocha(?= |$)`), alone: /^(?:-b|--(?:bail|exit|recursive|(?:no-)?colors?|reporter=\w+))$/, before: /^(?:-r|--require|--reporter) @?\w/, named: /^(?!init$)[\w.][\w./-]*$/ },
-  { starts: new RegExp(`${FROM_NPX}playwright test(?= |$)`), alone: /^--(?:workers|reporter|retries|project)=\w+$/, named: A_NAME },
+  { starts: new RegExp(`${FROM_NPX}playwright test(?= |$)`), alone: /^--(?:workers|reporter|retries)=\w+$/, named: A_NAME },
   { starts: new RegExp(`${FROM_NPX}ava(?= |$)`), alone: /^(?:-v|--verbose|--serial)$/ },
   { starts: new RegExp(`${FROM_NPX}phpunit(?= |$)`), alone: /^(?:-v|--verbose|--testdox|--colors(?:=\w+)?|--stop-on-failure)$/, before: /^(?:-c|--configuration) [^-]/, named: A_NAME },
   { starts: /^(?:bundle exec )?rspec(?= |$)/, alone: /^(?:-b|--backtrace|--(?:no-)?color|--fail-fast)$/, before: /^(?:-f|--format) \w/, named: A_NAME },
@@ -129,18 +129,25 @@ const RUNS_TESTS: ReadonlyArray<{ starts: RegExp; alone?: RegExp; before?: RegEx
   { starts: /^(?:\.\/gradlew|gradle)(?= |$)/, alone: /^(?:-q|--(?:quiet|no-daemon|info|stacktrace|console=plain|rerun-tasks|continue))$/, named: A_NAME, needs: /^(?:[\w:-]*:)?(?:test|check)$/, as: 'task' },
   { starts: /^make(?= |$)/, alone: /^(?:-[sBkw]+|-j\d*|--silent|--no-print-directory)$/, before: /^-[Cfj] [^-]/, named: /^[\w.:][\w.:-]*$/, needs: /(?:^|[-_:.])(?:tests?|check|verify)(?:$|[-_:.])/, as: 'task', within: /^-[Cf] (.+)$/ },
 ];
-/** The words of a command as its program gets them, without where its input and output go: that may stand between them. */
-function wordsOf(line: string): string[] {
+/** The words of a command as its program gets them, without where its input and output go: that may stand between them. `to` is where its output goes. */
+function wordsAndGoals(line: string): { words: string[]; to: string[] } {
   const words: string[] = [];
-  let goes = false;
+  const to: string[] = [];
+  let goes: string | undefined;
   for (const [word] of line.matchAll(/(?:[^\s"']|"[^"]*"|'[^']*')+/g)) {
-    const to = /^\d*(?:<<-?|<>|>>|>\||[<>]&?)(.*)$/s.exec(word);
-    if (to) goes = !to[1]; // `> out.txt` is two words.
-    else if (goes) goes = false;
-    else words.push(/^(["'])([^"']*)\1$/.exec(word)?.[2] ?? word);
+    const plain = /^(["'])([^"']*)\1$/.exec(word)?.[2] ?? word;
+    const sign = /^\d*(<<-?|<>|>>|>\||[<>]&?)(.*)$/s.exec(word);
+    if (goes !== undefined) { if (goes) to.push(plain); goes = undefined; } // `> out.txt` is two words.
+    else if (!sign) words.push(plain);
+    else {
+      const isOutput = sign[1]!.includes('>');
+      if (!sign[2]) goes = isOutput ? '>' : '';
+      else if (isOutput && !(sign[1] === '>&' && /^\d$/.test(sign[2]))) to.push(sign[2].replace(/^(["'])(.*)\1$/, '$2'));
+    }
   }
-  return words;
+  return { words, to };
 }
+const wordsOf = (line: string): string[] => wordsAndGoals(line).words;
 /**
  * Where the tests are that a command runs: all that it names, and not what an option may leave of
  * them. undefined where that is not plain, and for any other command.
@@ -292,13 +299,9 @@ const isAbsolute = (file: string): boolean => /^(?:\/|[a-z]:\/)/i.test(file);
 const leadsTo = (folder: string | undefined, to: string): string | undefined =>
   isAbsolute(to) ? path.posix.normalize(to) : folder === undefined ? undefined : path.posix.join(folder, to);
 
-/**
- * What a part of a command runs, as far as it is plain, with the files by where they are.
- * undefined for all else, and for what runs nothing.
- */
-function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 'run' | 'given'>, from = ''): Runs | undefined {
+/** The folder a part of a command is in, undefined where that is not known, and the names that are kept in variables before it. */
+function whereItIs(around: readonly string[], from = ''): { folder: string | undefined; kept: Map<string, string>; spelt: (as: string) => string } {
   let folder: string | undefined = from;
-  // A folder that is kept in a variable first.
   const kept = new Map<string, string>();
   const spelt = (as: string) => (kept.size ? as.replace(/\$\{?(\w+)\}?/g, (was, name: string) => kept.get(name) ?? was) : as);
   for (const run of around) {
@@ -309,6 +312,15 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
       folder = !to || /[$`*?~"']|^-/.test(to) ? undefined : leadsTo(folder, to);
     }
   }
+  return { folder, kept, spelt };
+}
+
+/**
+ * What a part of a command runs, as far as it is plain, with the files by where they are.
+ * undefined for all else, and for what runs nothing.
+ */
+function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 'run' | 'given'>, from = ''): Runs | undefined {
+  const { folder, kept, spelt } = whereItIs(around, from);
   // What it prints is kept in a variable: `out=$(python3 check.py)`.
   const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(text)?.[1];
   if (inside !== undefined) return { given: [], commands: [...around, inside].join(' && ') };
@@ -318,7 +330,7 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   const tests = runsTests(line);
   if (tests) return { given: [], tests: tests.map((at) => leadsTo(folder, at) ?? '\0') };
   const first = wordsOf(line)[0] ?? '';
-  if (first.includes('/')) return { files: [leadsTo(folder, first) ?? ''], given: [] };
+  if (first.includes('/') && !/^\w+=/.test(first)) return { files: [leadsTo(folder, first) ?? ''], given: [] };
   const commands = GIVES_COMMANDS.exec(run);
   if (commands) return { given: [], commands: `${around.map((one) => `${one} && `).join('')}${commandsIn(run.slice(commands[0].length))}` };
   if (isShell(run) && given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(given))) return { given: [], commands: `${around.map((one) => `${one}\n`).join('')}${given}` };
@@ -392,7 +404,7 @@ const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp
 const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && !givenToRun(run));
 
 /** It writes into no file that it does not name. */
-const LEAVES_DATA = /^(?:cd|set|export|exit|echo|printf|test|\[|true|false|:|sleep|wait|kill|pkill|mkdir|rm|rmdir|chmod|touch|ls|cat|head|tail|grep|wc|cmp|diff|pwd)(?: |$)|^\w+=|^curl (?!.*\s-\w*[oO]|.*--(?:output|remote))/;
+const LEAVES_DATA = /^(?:cd|set|export|exit|echo|printf|test|\[|true|false|:|sleep|wait|kill|pkill|mkdir|rm|rmdir|chmod|touch|ls|cat|head|tail|grep|wc|cmp|diff|pwd)(?: |$)|^\w+=|^curl(?= )(?!.*\s-\w*[oO]|.*--(?:output|remote))/;
 
 /**
  * How data came to be changed by a command. Data that a program of the work writes when it is run
@@ -417,13 +429,38 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
     if (named(p.given) || (named(p.run) && mayWrite(run))) return 'something else';
     const runs = whatRuns(p.around, p, work.from);
     if (runs?.commands !== undefined) return deep < 2 ? whoWroteData(runs.commands, changed, work, deep + 1) : 'something else';
-    // What stands in there is run as well.
-    if (/`|\$\((?!\()|[<>]\(/.test(p.run)) return 'something else';
+    if (RUNS_WITHIN.test(p.run)) return 'something else';
     if (runs?.tests) return runs.tests.some((at) => areForTheWork(at, work)) ? 'the work' : 'something else';
     if (runs?.files?.some((at) => isOurs(at, work))) return 'a check';
     const itself = runs?.files?.some((at) => work.files.some((file) => leadsToFile(at, file, work.root)));
     return itself ? 'the work' : LEAVES_DATA.test(run) ? 'nothing' : 'something else';
   }
+}
+
+/** What stands in it is run as well: `$(…)`, `<(…)`. */
+const RUNS_WITHIN = /`|\$\((?!\()|[<>]\(/;
+/** What it names is gone after it. */
+const REMOVES = /^rm(?: |$)/;
+
+/**
+ * Whether a command may have changed the work on another machine, where nobody can look what has.
+ * It did not where every part of it plainly is the work itself, its tests, a check of the worker's
+ * own, or something that only looks; and what it writes goes to Cascade's folder or `/tmp`.
+ */
+export function mayHaveChangedIt(command: string, work: TheWork, deep = 0): boolean {
+  return readCommand(command)?.all.some((p) => {
+    const runs = whatRuns(p.around, p, work.from);
+    if (runs?.commands !== undefined) return deep >= 2 || mayHaveChangedIt(runs.commands, work, deep + 1);
+    if (RUNS_WITHIN.test(p.run)) return true;
+    const { folder, spelt } = whereItIs(p.around, work.from);
+    const run = startOf(p.run);
+    const { words, to } = wordsAndGoals(spelt(run));
+    const goals = REMOVES.test(run) ? [...to, ...words.slice(1).filter((word) => !/^-[rfv]+$/.test(word))] : to;
+    if (!goals.every((goal) => A_FILE.test(goal) && /^\/(?:dev\/null$|tmp\/)|(?:^|\/)\.cascade\//.test(leadsTo(folder, goal) ?? ''))) return true;
+    if (runs?.tests) return !runs.tests.some((at) => areForTheWork(at, work));
+    if (runs?.files) return !runs.files.some((at) => isOurs(at, work) || work.files.some((file) => leadsToFile(at, file, work.root)));
+    return !LEAVES_DATA.test(run);
+  }) ?? true;
 }
 
 /** Files that are only there for a moment, by where they are: beside the work, or in a folder for that. */
