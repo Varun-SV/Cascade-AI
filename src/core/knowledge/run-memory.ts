@@ -997,6 +997,17 @@ export class RunMemory {
     if (file) this.elsewhere.set(file, { chars: Math.max(0, (had?.chars ?? 0) + by), whole: had?.whole ?? false });
   }
 
+  /** One that was removed there, or a folder with all that is in it. Gives the ones that were known, as they were named. */
+  noteGoneElsewhere(file: string): string[] {
+    const plain = (name: string) => path.posix.normalize(name.replace(/\\/g, '/')).replace(/\/$/, '');
+    const gone = plain(file);
+    // One may be named from the top, and the other from the project.
+    const is = (name: string) => name === gone || name.startsWith(`${gone}/`) || (path.posix.isAbsolute(gone) !== path.posix.isAbsolute(name) && (gone.endsWith(`/${name}`) || name.endsWith(`/${gone}`)));
+    const known = [...this.elsewhere.keys()].filter((name) => is(plain(name)));
+    for (const name of known) this.elsewhere.delete(name);
+    return known;
+  }
+
   /** A script that ran on another machine, by its length: which files it wrote is not known here. */
   noteScriptElsewhere(chars: number): void {
     this.longestScript = Math.max(this.longestScript, chars);

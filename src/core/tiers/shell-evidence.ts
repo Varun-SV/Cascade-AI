@@ -17,7 +17,7 @@ type Token = { op: Op } | { word: string } | { simple: Simple };
 
 /** A pipeline and what stands after it. */
 interface Item { pipe: Command[]; not: boolean; op: Op }
-type Command = { simple: Simple } | { group: Item[]; own: boolean } | { loop: Item[] } | { unless: Item; then: Item[] } | { other: Item[][] };
+type Command = { simple: Simple } | { group: Item[]; own: boolean } | { loop: Item[]; sets: string } | { unless: Item; then: Item[] } | { other: Item[][]; sets?: string };
 
 /** More than this is nobody's test run, and slow to go through. */
 const MOST = 500;
@@ -211,7 +211,8 @@ class Reader {
         this.take('do');
         const loop = this.full();
         this.take('done');
-        return HAS_WORDS.test(words) ? { loop } : { other: [loop] };
+        const sets = /^\w+/.exec(words)?.[0] ?? '';
+        return HAS_WORDS.test(words) ? { loop, sets } : { other: [loop], sets };
       }
       default: throw new NotPlain();
     }
@@ -386,6 +387,20 @@ export function readCommand(command: string): { all: Simple[]; sure: Set<Simple>
 const GOES = /^(?:cd|pushd|popd)(?:\s|$)/;
 const GOES_TO = /^(?:command )?cd ("[^"-][^"]*"|'[^'-][^']*'|[^\s"'-][^\s"']*)$/;
 const SETS_NAME = /^(?:export )?(\w+)=\S*$/;
+const unknown = (name: string): string => `${name}="$elsewhere"`;
+/** They give a name another value, or take it away. */
+const CHANGES_NAMES = /^(?:read|unset|export|let|mapfile|readarray|getopts|printf -v|wait)(?:\s|$)/;
+/**
+ * The names whose value nobody knows after a command: it says one other than by `$`, as `read D` and
+ * `D+=x` do. All, where it sets one that is put together (`unset $X`), or runs a file in this shell.
+ */
+function forgets(run: string, around: readonly string[]): string[] {
+  const plain = run.replace(/["'\\]/g, '');
+  const does = itself(plain).replace(/^(?:\w+=\S*\s+)+/, '');
+  if (/^export \w+$/.test(does)) return [];
+  const all = /^(?:source|\.)\s/.test(does) || (CHANGES_NAMES.test(does) && does.split(/\s+/).some((word) => /^[^=]*[$`]/.test(word)));
+  return [...new Set(around.flatMap((a) => SETS_NAME.exec(a)?.[1] ?? []))].filter((name) => all || new RegExp(`(?:^|[^\\w$.{/-])${name}(?!\\w)`).test(plain));
+}
 /**
  * The folder it is in by then, and the names that are set. Where it may not have come to that (in a
  * branch, or as nobody looked at how the `cd` went), it says that it is not known. `runs`: whether
@@ -400,15 +415,17 @@ function setAround(list: readonly Item[], around: string[], sure: ReadonlySet<Si
         const { simple } = c;
         simple.around = [...around];
         const name = SETS_NAME.exec(simple.run)?.[1];
+        if (!name) around.push(...forgets(simple.run, around).map(unknown));
         if (own) continue;
         if (GOES.test(itself(simple.run))) {
           const to = sure.has(simple) ? GOES_TO.exec(simple.run)?.[1] : undefined;
           if (!to || /^["']?\//.test(to)) around.splice(0, around.length, ...around.filter((a) => !GOES.test(a)));
           around.push(to ? `cd ${to}` : 'cd "$elsewhere"');
-        } else if (name) around.push(sure.has(simple) || (runs && first && !simple.run.includes('$(')) ? simple.run : `${name}="$elsewhere"`);
+        } else if (name) around.push(sure.has(simple) || (runs && first && !simple.run.includes('$(')) ? simple.run : unknown(name));
       } else {
         const here = own || ('group' in c && c.own) ? [...around] : around;
         const parts = inside(c);
+        if ('sets' in c && c.sets) here.push(unknown(c.sets));
         // A branch or a `while` runs its test for certain, and a loop over words its body.
         parts.forEach((part, n) => setAround(part, here, sure, runs && first && ('group' in c || 'loop' in c || ('unless' in c && n === 0))));
       }

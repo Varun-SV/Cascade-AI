@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { acceptanceDirFor } from './acceptance-checks.js';
@@ -2193,6 +2193,12 @@ export class T3Worker extends BaseTier implements Steerable {
         if (tc.name === 'file_edit') there?.noteEditedElsewhere?.(String(tc.input['path'] ?? ''), long('new_string') - long('old_string'));
       }
       const wentWell = !/^(Tool error|Error:|Exit (?!0\b)|Execution (failed|timed out))/.test(text);
+      // Nor what is gone there: only what it was told to remove.
+      const goneThere: string[] = [];
+      if (wentWell && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch) {
+        const named = tc.name === 'file_delete' ? [String(tc.input['path'] ?? '')] : tc.name === 'shell' ? removedBy(String(tc.input['command'] ?? ''), String(tc.input['cwd'] ?? '')) : [];
+        for (const file of named) if (file) goneThere.push(...(this.router.getRunMemory?.(this.artifactRoot())?.noteGoneElsewhere?.(file) ?? []));
+      }
       // What a script wrote there can't be seen from here. The script itself says how much it may be.
       if (wentWell && (tc.name === 'shell' || tc.name === 'run_code') && this.toolRegistry.getTool?.(tc.name)?.remote && !this.localOnlyMatch && !callReadsOnly(tc.name, tc.input)) {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
@@ -2200,7 +2206,7 @@ export class T3Worker extends BaseTier implements Steerable {
       const gone = this.nowGone();
       const withdrawn = [...this.added].filter((file) => !this.isThere(file));
       this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter(canBeTried), ...await this.partsOf(withdrawn)], text);
-      this.removed.push(...gone.filter(isToRead), ...withdrawn.filter((file) => isToRead(file) && !isLeftBehind(file)));
+      this.removed.push(...[...gone, ...goneThere].filter(isToRead), ...withdrawn.filter((file) => isToRead(file) && !isLeftBehind(file)));
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).

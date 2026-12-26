@@ -486,6 +486,16 @@ export function mayHaveChangedIt(command: string, work: TheWork, deep = 0): bool
   }) ?? true;
 }
 
+/** The files and folders that a command that went well has surely removed, by where they are. */
+export function removedBy(command: string, from = ''): string[] {
+  const read = readCommand(command);
+  return (read?.all ?? []).filter((p) => read!.sure.has(p)).flatMap((p) => {
+    const { folder, spelt } = whereItIs(p.around, from);
+    const run = startOf(p.run);
+    return REMOVES.test(run) ? wordsOf(spelt(run)).slice(1).filter((word) => A_FILE.test(word) && !word.includes('*')).flatMap((word) => leadsTo(folder, word) ?? []) : [];
+  });
+}
+
 /** Files that are only there for a moment, by where they are: beside the work, or in a folder for that. */
 const FOR_A_MOMENT = /^[^/]+$|(?:^|\/)(?:tmp|temp|scratch)\//;
 /** They name no other file that the work would need. */

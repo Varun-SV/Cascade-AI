@@ -58,6 +58,11 @@ describe('concernsTheWork', () => {
     'node check.mjs old/index.html', 'node check.mjs index.html', './old/claims.py', 'python3 -m claims', 'python3 -m old.claims', 'cd old && python3 -m src.claims', 'python3 src/claims', 'python3 test_claims.py', `cd ${dir} && python3 ../../../b.py`, `python3 /tmp/${dir}/check.py`, `python3 old/${dir}/check.py`, `cd old && python3 ${dir}/check.py`, `python3 ${dir}/../run2/check.py`, `python3 ${dir}2/check.py`,
   ])('another file of the same name is not the work: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
+    'D=src; read D < selected; python3 "$D/claims.py"', 'D=src; unset D; python3 $D/claims.py', 'D=src; D+=/old; python3 $D/claims.py', 'D=src; D="old x"; python3 $D/claims.py', 'D=src; D=old E=1; python3 $D/claims.py', 'D=src; printf -v D %s old; python3 $D/claims.py', 'D=src; for D in old; do python3 $D/claims.py || exit 1; done', 'D=src; for D in old; do ls; done; python3 $D/claims.py',
+    'D=src; IFS= read -r x D < y; python3 $D/claims.py', 'D=src; read "$X" < y; python3 $D/claims.py', 'D=src; unset $X; python3 $D/claims.py', 'D=src; export "$X=old"; python3 $D/claims.py', 'D=src; mapfile -t D < y; python3 $D/claims.py', 'D=src; { read D < y; }; python3 $D/claims.py', 'D=src; if test -f y; then read D < y; fi; python3 $D/claims.py', 'D=src; read \\D < y; python3 $D/claims.py', 'D=src; source venv/bin/activate && python3 $D/claims.py', 'D=src; echo old | read D; python3 $D/claims.py', 'D=src; let D=1; python3 $D/claims.py',
+  ])('a name that may have another value by then leads nowhere: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
+  it.each([
+    'D=src; ls; export D; python3 $D/claims.py', 'D=src; echo "in $D"; python3 "$D/claims.py"', 'D=src; (read D < y); python3 $D/claims.py', 'D=src; read X < y; python3 $D/claims.py', 'D=old; D=src; python3 $D/claims.py',
     'cd src && python3 claims.py', 'cd /work/src && python3 claims.py', 'python3 /work/src/claims.py', 'cd web && python3 ../src/claims.py', 'cd src && cd ../web && python3 ../a.py', 'python3 ./src/../src/claims.py', 'D=src; python3 $D/claims.py', 'D=src; cd $D && python3 claims.py', 'cd "my files" && python3 "../a.py"', './src/claims.py list',
     'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', 'python3 pay', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
   ])('the work, from wherever: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
@@ -972,6 +977,26 @@ describe('the second look', () => {
     expect(looks(r).length).toBeGreaterThan(0);
     expect(there.get('claims.py')).toContain('refuse_own');
     expect((await r.run).output).not.toContain('could not be finished');
+  });
+
+  it('hands on that a text is gone on another machine, however it was removed there', async () => {
+    const call = (name: string, input: Record<string, unknown>) => ({ toolCalls: [{ id: `${name}-${JSON.stringify(input)}`, name, input }] });
+    for (const [remove, gone] of [[call('file_delete', { path: './guide.md' }), true], [call('shell', { command: 'cd /home/sandbox && rm -f guide.md' }), true], [call('shell', { command: 'rm guide.md', cwd: '/home/sandbox' }), true], [call('file_delete', { path: 'old/guide.md' }), false], [call('shell', { command: 'ls guide.md' }), false]] as const) {
+      there.clear();
+      const planning = gate<string>();
+      const api = steps(write('claims.py', code('def approve(): pass')), write('guide.md', 'How claims are approved.'), 'Built.');
+      const look = inRunDir(steps(write('claims.py', code('def approve(who): refuse_own(who)')), remove, call('shell', { command: 'python3 RUN_DIR/check.py' }), REPORT));
+      const r = await start('T1', { plan: () => planning.passed, work: (a) => (a.all.includes(LOOK) ? look(a) : api(a)) }, { prompt: PROMPT, config: withTools([...tools, 'file_delete']) });
+      useThere(r);
+      (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry.register(new There('file_delete'));
+      planning.open(plan([section('api', 'Backend', [piece('api-work')])]));
+      expect((await r.run).output).not.toMatch(/could not be finished/);
+      const what = JSON.stringify(remove.toolCalls[0]!.input);
+      expect(r.of('review'), what).toHaveLength(1);
+      const { text } = r.of('review')[0]!;
+      if (gone) { expect(text, what).toMatch(/not there any more: guide\.md/); expect(text, what).not.toMatch(/not shown here: [^\n]*guide\.md/); }
+      else expect(text, what).toMatch(/not shown here: [^\n]*guide\.md/);
+    }
   });
 
   it('has not come to its end on another machine when something may have changed the work after it was tried', async () => {
