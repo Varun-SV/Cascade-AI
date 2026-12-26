@@ -6,6 +6,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+// Added when this was published: outside a container it doesn't start.
+if (!['/.dockerenv', '/run/.containerenv'].some((file) => fs.existsSync(file))) {
+  console.error('It allows whatever Cascade asks for, so it only runs in a container of its own: start it with run.py.');
+  process.exit(1);
+}
 const { Cascade, ConfigManager } = await import(path.resolve(process.env.CASCADE ?? '/cascade', 'dist/index.js'));
 const [promptFile, model, resultFile] = process.argv.slice(2);
 const cwd = process.cwd();

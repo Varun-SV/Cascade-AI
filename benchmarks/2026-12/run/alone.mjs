@@ -7,6 +7,11 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+// Added when this was published: outside a container it doesn't start.
+if (!['/.dockerenv', '/run/.containerenv'].some((file) => fs.existsSync(file))) {
+  console.error('It runs whatever commands the model writes, so it only runs in a container of its own: start it with run.py.');
+  process.exit(1);
+}
 const [promptFile, model, resultFile] = process.argv.slice(2);
 const cwd = process.cwd();
 const started = Date.now();
