@@ -398,15 +398,16 @@ const alike = (file: string): string => (process.platform === 'win32' ? file.rep
 /** Where a file is in the project. As it is, where it is not in there or nobody knows. */
 function inProject(file: string, root?: string): string {
   if (!root || !isAbsolute(file)) return file;
-  const at = [root, real(root) ?? root].map((one) => `${alike(one).replace(/\/$/, '')}/`).find((one) => alike(file).startsWith(one));
-  return at ? file.slice(at.length) : file;
+  const at = [root, real(root) ?? root].map((one) => `${alike(one).replace(/\/$/, '')}/`).find((one) => `${alike(file)}/`.startsWith(one));
+  return at ? file.slice(at.length) || '.' : file;
 }
 /** Whether a path that a command names is this file, or the folder it is started by. */
 function leadsToFile(at: string, file: string, root?: string): boolean {
-  const [is, its] = [alike(inProject(at, root)), alike(path.posix.normalize(file))];
+  const is = alike(inProject(at, root)).replace(/(?<=.)\/$/, '');
   // One of the work may be a link itself, or in a folder that is one.
-  if (root && is !== its && is === alike(inProject(real(`${root}/${file}`) ?? file, root))) return true;
-  return is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`)) || (/(?:^|\/)(?:__main__\.py|index\.[cm]?[jt]s|main\.go)$/.test(its) && path.posix.dirname(its) === is.replace(/(?<=.)\/$/, ''));
+  const names = [path.posix.normalize(file), ...(root ? [inProject(real(`${root}/${file}`) ?? file, root)] : [])].map(alike);
+  return names.some((its) => is === its || (!root && isAbsolute(is) && is.endsWith(`/${its}`))
+    || (/(?:^|\/)(?:__main__\.py|index\.[cm]?[jt]s|main\.go)$/.test(its) && path.posix.dirname(its) === is));
 }
 /** Whether a file is in the run's own folder, also when that is written with a star. */
 function isOurs(at: string, { dir, root }: TheWork): boolean {

@@ -245,6 +245,10 @@ it('follows a link as the computer does: to where it leads, and not by its name'
     fs.symlinkSync(path.join(root, 'web/index.html'), path.join(root, 'page.html'));
     for (const [command, file] of [['python3 run.py', 'run.py'], ['./run.py add', 'run.py'], ['python3 lib/actual.py', 'run.py'], ['python3 bin/actual.py', 'lib/actual.py'], ['node check.mjs page.html', 'page.html'], ['python3 -m run', 'run.py']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(true);
     expect(concernsTheWork('python3 run.py', { ...work, files: ['src/claims.py'] })).toBe(false);
+    // A folder that is started by what is in it, the project's own among them.
+    for (const file of ['index.js', '__main__.py', 'main.go', 'lib/__main__.py', 'web/index.js']) put(file);
+    for (const [command, file] of [['node .', 'index.js'], ['python3 .', '__main__.py'], ['python3 ./', '__main__.py'], ['go run .', 'main.go'], [`node ${root}`, 'index.js'], [`cd ${root} && node .`, 'index.js'], ['cd web && node ..', 'index.js'], ['cd web && node .', 'web/index.js'], ['python3 lib', 'lib/__main__.py'], ['python3 bin', 'lib/__main__.py'], ['python3 lib', 'bin/__main__.py'], ['python3 -m lib', 'bin/__main__.py']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(true);
+    for (const [command, file] of [['node .', 'web/index.js'], ['cd web && node .', 'index.js'], ['node .', 'src/claims.py'], ['cd link && node ..', 'index.js']] as const) expect(concernsTheWork(command, { ...work, files: [file] }), `${command} for ${file}`).toBe(false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
