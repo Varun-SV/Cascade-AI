@@ -1,6 +1,6 @@
 // The run going on, as the desktop's store has it: whichever session is on screen, and in a window that was away.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { answerGrew, appendAgentStream, finalizeLastMessage, loadTranscript, mergeAgentThinking, runEnded, runShown, runStarted, store, upsertAgent, type ChatMessage } from '../store/index.js';
+import { answerGrew, answerReplaced, appendAgentStream, finalizeLastMessage, loadTranscript, mergeAgentThinking, runEnded, runShown, runStarted, store, upsertAgent, type ChatMessage } from '../store/index.js';
 
 const app = () => store.getState().app;
 const said = () => app().messages.map((m) => [m.role, m.content, m.streaming ?? false]);
@@ -26,6 +26,19 @@ describe('the run going on', () => {
     // Over, it is saved: nothing is added to that.
     open('novel', [question, { id: 'a', role: 'assistant', content: 'All of it', timestamp: 2 }]);
     expect(said()).toHaveLength(2);
+  });
+
+  it('shows a corrected answer in the place of the first one', () => {
+    open('novel', [question, { id: 'a', role: 'assistant', content: '', timestamp: 2, streaming: true }]);
+    store.dispatch(runStarted({ sessionId: 'novel' }));
+    store.dispatch(answerGrew({ sessionId: 'novel', text: "I'll look that up." }));
+    store.dispatch(answerReplaced({ sessionId: 'novel', text: '' }));
+    expect(said().at(-1)![1]).toBe("I'll look that up."); // until there is something else
+    store.dispatch(answerGrew({ sessionId: 'novel', text: 'Chapter one.' }));
+    expect(said().at(-1)![1]).toBe('Chapter one.');
+    store.dispatch(answerReplaced({ sessionId: 'novel', text: 'Chapter one, corrected.' }));
+    store.dispatch(answerReplaced({ sessionId: 'other', text: 'Not here.' }));
+    expect(said()).toEqual([['user', 'Write a novel', false], ['assistant', 'Chapter one, corrected.', true]]);
   });
 
   it('ends with the whole answer, also what came under it after it was written out', () => {

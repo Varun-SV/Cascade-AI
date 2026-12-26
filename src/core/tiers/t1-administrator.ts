@@ -54,6 +54,7 @@ import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-c
 import { factMayLeave } from '../knowledge/world-state.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
 import { NO_LONGER, REVIEW_TOKENS, handOver, handoverRoom, isCut, piecesOf, promptRoom, reviewRoom, workOf } from './handover.js';
+import { keepItemsOf } from './kept-items.js';
 import { assembleFinishedWork, directAnswerPrompt, isBudgetStop, keepFirst, plannedCallUsd, sectionsWithin, workersWithin } from '../router/run-budget.js';
 
 /** Case-insensitive shared keywords between two keyword lists. */
@@ -1905,6 +1906,7 @@ Instructions:
 - Write the complete final output in natural language
 - Integrate all section outputs coherently
 - Note any partial failures clearly
+- Keep the pictures, charts, tables and links to files that belong in it, each written exactly as it is there
 - A file listed under FILES THIS RUN WROTE exists: never say it was not created. If its section failed its checks, say the file is there but unverified
 - Do NOT expose JSON or tier internals`;
 
@@ -1919,9 +1921,11 @@ Instructions:
         // The answer: it may use the budget kept back for it.
         budgetClass: 'final',
       }, (chunk) => {
-        this.emit('stream:token', { tierId: this.id, text: chunk.text, primary: this.isPresenter });
+        this.say(chunk.text);
       });
-      return result.content;
+      const answer = keepItemsOf(completedSections.flatMap((r) => r.t3Results), result.content);
+      if (this.isPresenter) this.nowReads(answer);
+      return answer;
     } catch (err) {
       if (!isBudgetStop(err)) throw err;
       // No budget left even to write it up: return the finished work as it is.
@@ -1933,6 +1937,11 @@ Instructions:
     }
   }
 
+  private say(text: string): void {
+    if (this.isPresenter) this.write(text);
+    else this.emit('stream:token', { tierId: this.id, text, primary: false });
+  }
+
   /** One direct answer from the budget kept back for it; null if even that cannot be paid for. */
   private async answerDirectly(request: string): Promise<string | null> {
     try {
@@ -1942,7 +1951,7 @@ Instructions:
         maxTokens: 4000,
         budgetClass: 'final',
       }, (chunk) => {
-        this.emit('stream:token', { tierId: this.id, text: chunk.text, primary: this.isPresenter });
+        this.say(chunk.text);
       });
       return result.content;
     } catch (err) {

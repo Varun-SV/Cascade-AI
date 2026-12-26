@@ -10,6 +10,7 @@ export { T3Worker } from './core/tiers/t3-worker.js';
 export { withAdded } from './core/steering/changes.js';
 export { tookIn } from './core/steering/standing.js';
 export { RunProgress } from './core/run-progress.js';
+export { putBackInto } from './core/tiers/kept-items.js';
 export type { SteerOptions, SteerUpdate } from './core/steering/steering.js';
 export * from './core/orchestration/index.js';
 export * from './core/verification/index.js';

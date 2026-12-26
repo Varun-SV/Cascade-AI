@@ -447,6 +447,12 @@ const appSlice = createSlice({
       state.answerSoFar += action.payload.text;
       showAnswerSoFar(state);
     },
+    // Corrected: it reads like this now. With no text yet, what is written next takes the place of what is there.
+    answerReplaced(state, action: PayloadAction<{ sessionId: string; text: string }>) {
+      if (action.payload.sessionId !== state.runSessionId) return;
+      state.answerSoFar = action.payload.text;
+      if (action.payload.text) showAnswerSoFar(state);
+    },
     // A session was opened whose run is going on, in this window or one that was reloaded: as far as it has come.
     runShown(state, action: PayloadAction<{ sessionId: string; text: string; agents: AgentNode[]; thinking: Array<{ id: string; call: number; text: string }> }>) {
       const { sessionId, text, agents, thinking } = action.payload;
@@ -669,7 +675,7 @@ export const {
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, runShown, runEnded, saidChanged,
+  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   openTab, closeTab, setActiveTab, setTabDirty,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,

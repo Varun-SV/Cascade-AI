@@ -40,6 +40,7 @@ import { describeGenerationForPlanner } from '../multimodal/registry.js';
 import { compileSubtaskGraph } from '../orchestration/adapters.js';
 import { planSpecShape, typedFieldRules } from './plan-spec.js';
 import { handoverBlock, handoverRoom, withinRoom } from './handover.js';
+import { keepItemsOf } from './kept-items.js';
 import { keepFirst, workersWithin } from '../router/run-budget.js';
 import { parseModelJson } from '../../utils/json-extract.js';
 import { formatPlannerFacts } from '../knowledge/run-memory.js';
@@ -395,7 +396,7 @@ export class T2Manager extends BaseTier {
       // place (see summaryLeadsRootAnswer).
       const streamsAnswer = summaryLeadsRootAnswer(t3Results);
       const present = (text: string) => {
-        if (this.isPresenter && streamsAnswer && text) this.emit('stream:token', { tierId: this.id, text, primary: true });
+        if (this.isPresenter && streamsAnswer && text) this.write(text);
       };
 
       // `let`: a skipped escalation re-aggregates to keep the escalated output.
@@ -1613,7 +1614,7 @@ Return ONLY the JSON array.`;
         // When this T2 is the run's presenter (a Moderate root run), stream the
         // FINAL synthesis as the primary answer so the desktop shows it live.
         const streamFinal = isLastChunk && this.isPresenter && opts.stream !== false
-          ? (chunk: { text: string }) => this.emit('stream:token', { tierId: this.id, text: chunk.text, primary: true })
+          ? (chunk: { text: string }) => this.write(chunk.text)
           : undefined;
         const result = await this.generateTracked('T2', {
           messages,
@@ -1664,7 +1665,7 @@ Return ONLY the JSON array.`;
   ): Promise<string> {
     const text = (r: T3Result) => (typeof r.output === 'string' ? r.output : JSON.stringify(r.output));
     const emit = (t: string) => {
-      if (stream && t) this.emit('stream:token', { tierId: this.id, text: t, primary: true });
+      if (stream && t) this.write(t);
     };
     const unfinished = results.filter((r) => !included.includes(r));
 
@@ -1689,12 +1690,12 @@ ${parts}
 
 Write it for the user, as the answer itself:
 - Keep every substantive detail the user needs — facts, figures, code, file names, steps. Do not shorten code or data.
+- Keep the pictures, charts, tables and links to files that belong in it, each written exactly as it is there.
 - Say each thing once. Where two parts overlap, merge them.
 - Never describe how the work was divided or done: no mention of workers, subtasks, sections, managers, "outputs" or "results", and no internal labels.`;
 
-    // What has streamed: clients append tokens and never take them back, so a
-    // pass cut off midway is followed by the fallback, said as such, and the
-    // returned answer is that same text.
+    // What has streamed: a pass cut off midway is followed by the fallback, said
+    // as such, and the returned answer is that same text.
     let streamed = '';
     try {
       const result = await this.generateTracked('T2', {
@@ -1709,7 +1710,11 @@ Write it for the user, as the answer itself:
           ? { model: this.sectionModel, selectionTaskType: this.sectionTaskType }
           : {}),
       }, stream ? (chunk: { text: string }) => { streamed += chunk.text; emit(chunk.text); } : undefined);
-      if (result.content.trim()) return result.content;
+      if (result.content.trim()) {
+        const answer = keepItemsOf(included, result.content);
+        if (stream) this.nowReads(answer);
+        return answer;
+      }
     } catch (err) {
       this.log(`composeAnswer: the combining pass failed — returning the outputs joined. Error: ${err instanceof Error ? err.message : String(err)}`);
     }

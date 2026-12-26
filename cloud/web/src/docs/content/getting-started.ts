@@ -188,6 +188,7 @@ await cascade.close();`, 'ts'),
       ul(
         '`runCascade` and `streamCascade` close the instance for you. With `createCascade`, call `close()` yourself so MCP child processes are stopped.',
         'Pass an `AbortSignal` to stop a run. All tiers halt at the next safe point and the call resolves with whatever output exists.',
+        'An answer may be corrected after it was written. `stream:replace` then says what takes its place: its `text`, or with an empty `text` whatever comes next. `result.output` is always the answer as it is in the end.',
         'A run with no one listening does not stop to ask. A plan approval, for example, is approved automatically when nothing listens for it. Tool approvals go through your `approvalCallback`.',
         'The package also exports the building blocks: `ConfigManager`, `ToolRegistry`, `McpClient`, `CascadeIgnore`, `MemoryStore`, `HooksRunner` and `TaskScheduler`, plus the config schema `CascadeConfigSchema` so you can check a config before using it.',
       ),

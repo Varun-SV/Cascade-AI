@@ -1600,6 +1600,13 @@ export function useChatSession(
         return [...prev, answerSoFar(soFar)];
       });
     };
+    // The answer was corrected, and reads like this now. With no text yet: what is written next takes the
+    // place of what is there, which stays until then.
+    const onReplace = (e: { text: string; primary?: boolean; conversationId?: string; runId?: string }) => {
+      if (e.primary === false || typeof e.text !== 'string') return;
+      streamingRef.current.set(typeof e.runId === 'string' ? e.runId : '', '');
+      if (e.text) onToken(e);
+    };
     const onStatus = (e: Record<string, unknown>) => {
       // One socket can carry several conversations, so a background run's
       // tiers would otherwise post their status — and now a whole review
@@ -2134,6 +2141,7 @@ export function useChatSession(
     };
     socket.on('browser:step', onBrowserStep);
     socket.on('stream:token', onToken);
+    socket.on('stream:replace', onReplace);
     socket.on('tier:status', onStatus);
     socket.on('run:progress', onProgress);
     socket.on('run:conversation', onRunConversation);
@@ -2160,6 +2168,7 @@ export function useChatSession(
     return () => {
       socket.off('browser:step', onBrowserStep);
       socket.off('stream:token', onToken);
+      socket.off('stream:replace', onReplace);
       socket.off('tier:status', onStatus);
       socket.off('run:progress', onProgress);
       socket.off('run:conversation', onRunConversation);

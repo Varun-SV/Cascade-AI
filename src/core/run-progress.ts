@@ -21,6 +21,8 @@ export class RunProgress {
       if (e['primary'] === false || typeof e['text'] !== 'string') return;
       this.text += e['text'];
       this.last = undefined;
+    } else if (event === 'stream:replace') {
+      if (typeof e['text'] === 'string') this.text = e['text'];
     } else if (event === 'tier:status') {
       const id = String(e['tierId'] ?? e['id'] ?? e['role'] ?? '');
       if (!id) return;
