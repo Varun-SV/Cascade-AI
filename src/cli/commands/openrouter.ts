@@ -81,7 +81,8 @@ async function typedCode(): Promise<string> {
 
 export async function openRouterSigninCommand(options: { code?: boolean } = {}): Promise<void> {
   console.log(chalk.magenta('\n  ◈ Sign in with OpenRouter\n'));
-  const show = (text: string): void => console.log(`${text.split('\n').map((line) => (line.includes('https://openrouter.ai/auth') ? line : chalk.dim(`  ${line}`))).join('\n')}\n`);
+  // The address, which is set in, is for reading and copying. The rest steps back.
+  const show = (text: string): void => console.log(`${text.split('\n').map((line) => (line.startsWith('    ') ? line : chalk.dim(`  ${line}`))).join('\n')}\n`);
   print(await signInOpenRouter(show, process.cwd(), options.code || !browserIsHere() ? { askForCode: typedCode } : {}));
 }
 export const openRouterSignoutCommand = async (): Promise<void> => print(await signOutOpenRouter(process.cwd()));
