@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { LinesSeen, asCommand, concernsTheWork, editsData, evidenceOf, isProgram, triedIt, secondLookPrompt, worthSecondLook } from './second-look.js';
+import { LinesSeen, asCommand, concernsTheWork, evidenceOf, isProgram, triedIt, secondLookPrompt, whoWroteData, worthSecondLook } from './second-look.js';
 
 // Many of these are up to three whole runs, with commands in a real sandbox: 3.5 s each on a CI machine that has nothing else to do.
 vi.setConfig({ testTimeout: 20_000 });
@@ -25,6 +25,7 @@ const steps = (...all: Say[]) => { let at = 0; return (a: Ask): Say => { if (a.t
 /** A check of its own in Cascade's folder, run on a file of the work: `body` is what it does with `text`. */
 const checkOf = (file: string, body: string) => `mkdir -p .cascade/acceptance/x && cat > .cascade/acceptance/x/check.cjs <<'JS'\nconst text = require('fs').readFileSync(process.argv[2], 'utf8');\n${body}\nJS\nnode .cascade/acceptance/x/check.cjs ${file}`;
 const ranIt = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: checkOf('claims.py', "if (!text.includes('refuse_own')) process.exit(1);") } }] };
+const ranItOn = (file: string) => ({ toolCalls: [{ id: `on-${file}`, name: 'shell', input: { command: checkOf(file, "if (!text) process.exit(1);") } }] });
 const ranNothing = { toolCalls: [{ id: 'ran', name: 'shell', input: { command: 'node -e "process.exit(0)"' } }] };
 /** Someone builds it, and someone else puts one thing right and tries it. */
 const script = (made = code('def approve(): pass'), look: (a: Ask) => Say | Promise<Say> = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, REPORT)): Script => ({
@@ -44,10 +45,11 @@ class There extends BaseTool {
 const useThere = (r: Awaited<ReturnType<typeof start>>, says?: string) => { for (const name of [...tools, 'run_code']) (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry.register(new There(name, name === 'run_code' ? says : undefined)); };
 const looks = (r: Awaited<ReturnType<typeof start>>) => r.of('work', about(LOOK));
 
+const heredoc = (first: string, body: string, after = '') => `${first} <<'PY'\n${body}\nPY${after}`;
+
 describe('concernsTheWork', () => {
   const dir = '.cascade/acceptance/run1';
   const work = { dir, files: ['src/claims.js', 'claims.php', 'src/claims.py', 'web/index.html', 'a.py'] };
-  const heredoc = (first: string, body: string, after = '') => `${first} <<'PY'\n${body}\nPY${after}`;
   it.each([
     `python3 ${dir}/check.py`, `PYTHONPATH=. timeout 60 python3 -B /work/${dir}/check.py --all`, `cd ${dir} && python3 check.py`, `bash ${dir}/run.sh`, `./${dir}/run.sh`,
     'python3.12 -m unittest -v test_claims', 'python3 check.py src/claims.py', 'node check.mjs web/index.html',
@@ -155,17 +157,21 @@ it('a page with its scripts in it is a program: to change it takes back what was
   expect(['fees.csv', 'out.json', 'letter.md'].map(isProgram)).toEqual([false, false, false]);
 });
 
-describe('editsData', () => {
-  const heredoc = (body: string) => `python3 - <<'PY'\n${body}\nPY`;
+describe('whoWroteData', () => {
+  const dir = '.cascade/acceptance/run1';
+  const who = (command: string, changed = ['data/rates.csv']) => whoWroteData(command, changed, { dir, files: ['clean.py', 'src/claims.js', 'data/rates.csv'] });
   it.each([
-    'echo bad > rates.csv', 'node check.mjs rates.csv && echo bad > rates.csv', "sed -i 's/1/2/' data/rates.csv", 'cp old.csv rates.csv', 'sort rates.csv | tee rates.csv',
-    heredoc("open('rates.csv', 'w').write('x')"), `python3 -c "open('rates.csv', 'w')"`, `node -e "fs.writeFileSync('rates.csv', '')"`,
-  ])('by hand: %s', (command) => { expect(editsData(command, ['data/rates.csv'])).toBe(true); });
-  it.each(['python3 clean.py', 'python3 clean.py && python3 check.py && cat rates.csv', 'python3 clean.py rates.csv 2>&1', heredoc("import clean\nclean.main()")])('written by the work: %s', (command) => {
-    expect(editsData(command, ['data/rates.csv'])).toBe(false);
-  });
-  it('is by hand where nobody can say what the command does', () => { expect(editsData('eval "$x"', ['rates.csv'])).toBe(true); });
-  it('says nothing of a program or a text', () => { expect(editsData('echo bad > a.py', ['a.py', 'b.md'])).toBe(false); });
+    'echo bad > rates.csv', 'node check.mjs rates.csv && echo bad > rates.csv', "sed -i 's/1/2/' data/rates.csv", 'cp old.csv rates.csv', 'sort rates.csv | tee rates.csv', 'python3 clean.py > rates.csv',
+    heredoc('python3 -', "open('rates.csv', 'w').write('x')"), `python3 -c "open('rates.csv', 'w')"`, `node -e "fs.writeFileSync('rates.csv', '')"`, asCommand('import clean\nclean.main()'),
+    // It need not name what it writes.
+    'python3 .cascade/tmp/rewrite.py', 'python3 rewrite.py', 'python3 rewrite.py clean.py', 'python3 .cascade/tmp/clean.py', 'python3 /tmp/clean.py', './rewrite.sh', 'make rates', 'npm run seed', 'cp -r backup/. data/', 'tar xf old.tar', 'python3 -m rewrite',
+    'python3 clean.py && python3 rewrite.py', 'python3 rewrite.py; python3 clean.py', 'bash -c "python3 rewrite.py"', 'x=$(python3 rewrite.py)', 'echo $(python3 rewrite.py)', 'export X=`python3 rewrite.py`', 'python3 clean.py "$(node rewrite.js)"', 'python3 rewrite.py & python3 clean.py', `python3 ${dir}/check.py && python3 rewrite.py`, 'eval "$x"',
+  ])('has not been tried since: %s', (command) => { expect(who(command)).toBe('something else'); });
+  it.each([
+    'python3 clean.py', 'cd data && python3 ../clean.py', 'python3 clean.py rates.csv 2>&1', 'python3 -m clean', 'python3 -m unittest', 'mkdir -p /tmp/x; python3 clean.py && cat rates.csv', 'node src/claims.js add | tail -3', 'bash -c "python3 clean.py"', 'out=$(python3 clean.py); echo "$out"', 'for r in 1 2; do python3 clean.py $r; done', 'X=1 node src/claims.js & sleep 1; curl -s localhost:3000/rates; kill $!',
+  ])('written by the work: %s', (command) => { expect(who(command)).toBe('the work'); });
+  it.each([`python3 ${dir}/check.py`, `python3 ${dir}/check.py && python3 clean.py`, `cd ${dir} && python3 check.py`, `D=${dir}; python3 $D/check.py`])('a check has seen it as it is: %s', (command) => { expect(who(command)).toBe('a check'); });
+  it('says nothing of a program or a text', () => { expect(who('echo bad > a.py', ['a.py', 'b.md'])).toBe('the work'); });
 });
 
 describe('triedIt', () => {
@@ -673,6 +679,35 @@ describe('the second look', () => {
       const { output } = await r.run;
       expect(output, depth).toMatch(/could not be finished\. It had changed `claims\.py`, `rates\.csv`\. Take/);
       expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toContain('half_done');
+    }
+  });
+
+  it('has not come to its end when a script of its own changed the data after that, and has when the work did', async () => {
+    const shell = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+    const fills = (to: string) => `require('fs').writeFileSync('rates.csv', ${to});`;
+    for (const [how, last, ended] of [
+      ['a helper', 'node .cascade/tmp/rewrite.cjs', false], ['a helper beside the work', 'node rewrite.cjs', false], ['the work', 'node claims.cjs', true],
+      ['the check itself', 'node RUN_DIR/again.cjs claims.cjs', true], ['a helper after the check', 'node RUN_DIR/again.cjs claims.cjs && node rewrite.cjs', false],
+    ] as const) {
+      const build = steps(write('claims.cjs', `${fills("'travel,0.' + Date.now()")}\n${'// a line of the work\n'.repeat(200)}`), write('rates.csv', 'travel,0.30'), 'Built. All of it is right, I am sure.');
+      const look = steps(write('.cascade/tmp/rewrite.cjs', fills("'travel,9.99'")), write('rewrite.cjs', fills("'travel,9.99'")), write('RUN_DIR/again.cjs', fills("'travel,0.30'")), ranItOn('claims.cjs'), shell(last), REPORT);
+      const r = await start('T2', { work: (a) => (a.all.includes(LOOK) ? JSON.parse(JSON.stringify(look(a)).replaceAll('RUN_DIR', /\.cascade\/acceptance\/[\w-]+/.exec(a.all)![0])) as Say : build(a)), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      if (ended) expect(output, how).toContain(REPORT); else expect(output, how).toMatch(/could not be finished/);
+    }
+  });
+
+  it('has not come to its end when a part that it had added to the work is gone again', async () => {
+    const shell = (command: string) => ({ toolCalls: [{ id: command, name: 'shell', input: { command } }] });
+    for (const [file, uses, last, ended] of [
+      ['helper.py', 'from helper import refuse_own', 'rm helper.py', false], ['db.py', 'import db', 'rm db.py', false], ['steps/one.py', '', 'rm steps/one.py', false], ['words.txt', "open('words.txt')", 'rm words.txt', false],
+      ['helper.py', 'from helper import refuse_own', 'mv helper.py other.py', false], ['probe.py', '', 'rm probe.py', true], ['tmp/probe.py', '', 'rm -r tmp', true], ['probe.txt', '', 'rm probe.txt', true],
+    ] as const) {
+      const look = steps(write(file, 'def refuse_own(who): pass'), write('claims.py', code(`${uses}\ndef approve(who): refuse_own(who)`)), ranIt, shell(last), REPORT);
+      const r = await start('T2', { ...script(undefined, look), split: () => JSON.stringify([piece('all')]) }, { prompt: PROMPT, config: withTools(tools) });
+      const { output } = await r.run;
+      expect(fs.existsSync(path.join(r.dir, file)), last).toBe(false);
+      if (ended) expect(output, `${file}: ${last}`).toContain(REPORT); else expect(output, `${file}: ${last}`).toMatch(/could not be finished/);
     }
   });
 

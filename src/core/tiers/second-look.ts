@@ -16,13 +16,14 @@
  * (domain-checklists.ts) and, in a Thorough run, those the planner listed. It gets nothing of
  * what the work's maker said about it.
  */
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeRouter } from '../router/index.js';
 import { readGuardedWorkspaceFile } from '../../tools/utils/guarded-read.js';
 import { plannedCallUsd } from '../router/run-budget.js';
-import { readCommand } from './shell-evidence.js';
+import { readCommand, type Simple } from './shell-evidence.js';
 
 export const SECOND_LOOK_SECTION_ID = 'second-look';
 export const SECOND_LOOK_TITLE = 'Second look';
@@ -219,6 +220,43 @@ function readsItsHeredoc(run: string): boolean {
   return words.every((word) => STILL_READS.test(word));
 }
 
+/** What a part of a command runs: tests, a file with what that is given, or commands for another shell. */
+interface Runs { folder: string; tests?: true; file?: string; given: string[]; commands?: string }
+
+/** The same, as far as it is plain. undefined for all else, and for what runs nothing. */
+function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 'run' | 'given'>): Runs | undefined {
+  let folder = '';
+  // A folder that is kept in a variable first.
+  const kept = new Map<string, string>();
+  const spelt = (as: string) => (kept.size ? as.replace(/\$\{?(\w+)\}?/g, (was, name: string) => kept.get(name) ?? was) : as);
+  for (const run of around) {
+    const own = /^(?:export )?(\w+)=["']?([^\s"']*)["']?$/.exec(run);
+    if (own) kept.set(own[1]!, own[2]!.replace(/\\/g, '/'));
+    else if (run.startsWith('cd ')) folder = spelt(run.slice(3).replace(/\\/g, '/'));
+  }
+  // What it prints is kept in a variable: `out=$(python3 check.py)`.
+  const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(text)?.[1];
+  if (inside !== undefined) return { folder, given: [], commands: [...around, inside].join(' && ') };
+  const run = startOf(text);
+  const words = spelt(run.replace(/\\(?=\w)/g, '/')).split(' ');
+  const line = words.join(' ');
+  if (ASKS_IT.test(line)) return undefined;
+  if (RUNS_TESTS.test(line)) return ONLY_LISTS.test(line) || / -[hV](?: |$)/.test(line) ? undefined : { folder, given: [], tests: true };
+  if (words[0]!.includes('/')) return { folder, file: words[0]!, given: [] };
+  const commands = GIVES_COMMANDS.exec(run);
+  if (commands) return { folder, given: [], commands: commandsIn(run.slice(commands[0].length)) };
+  if (isShell(run) && given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(given))) return { folder, given: [], commands: given };
+  const [file, ...rest] = givenToRun(line) ?? [];
+  return file === undefined ? undefined : { folder, file, given: rest };
+}
+
+const nameOf = (file: string): string => file.split('/').at(-1)!;
+/** Whether a file that is run is in the run's own folder, also when that is written with a star. */
+function isOurs({ folder, file = '' }: Runs, dir: string): boolean {
+  const ours = (text: string) => text.includes(dir) || text.includes(`${dir.slice(0, dir.lastIndexOf('/'))}/*`);
+  return ours(file) || (ours(folder) && /^(?!\/|.*\.\.).*\.\w+$/.test(file));
+}
+
 /**
  * Whether a command that went well has run the work, its tests, or the worker's own script on it,
  * and these went well too. To make the folder for that script, write it or copy a file is none of
@@ -226,41 +264,16 @@ function readsItsHeredoc(run: string): boolean {
  * (`python3 -c "…"`, a heredoc, run_code): whether that tries the work, and would fail with it,
  * can't be told from its text. Only what a shell is given are commands again.
  */
-export function concernsTheWork(command: string, { dir, files }: TheWork, deep = 0): boolean {
-  // The run's folder, also when it is written with a star.
-  const isOurs = (text: string) => text.includes(dir) || text.includes(`${dir.slice(0, dir.lastIndexOf('/'))}/*`);
-  const again = (text: string) => deep < 2 && concernsTheWork(text, { dir, files }, deep + 1);
+export function concernsTheWork(command: string, work: TheWork, deep = 0): boolean {
   if (BY_ENVIRONMENT.test(command)) return false;
   return evidenceOf(command).some((one) => {
-    let inDir = false;
-    // A folder that is kept in a variable first.
-    const kept = new Map<string, string>();
-    const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
     const parts = [...(readCommand(one)?.all ?? [])];
     const its = parts.pop();
-    for (const { run } of parts) {
-      const own = /^(?:export )?(\w+)=["']?([^\s"']*)["']?$/.exec(run);
-      if (own) kept.set(own[1]!, own[2]!.replace(/\\/g, '/'));
-      else if (run.startsWith('cd ')) inDir = isOurs(spelt(run.replace(/\\/g, '/')));
-    }
-    if (!its) return false;
-    // What it prints is kept in a variable: `out=$(python3 check.py)`.
-    const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(its.run)?.[1];
-    if (inside !== undefined) return again(`${parts.map((p) => `${p.run} && `).join('')}${inside}`);
-    const run = startOf(its.run);
-    const words = spelt(run.replace(/\\(?=\w)/g, '/')).split(' ');
-    const line = words.join(' ');
-    if (ASKS_IT.test(line)) return false;
-    if (RUNS_TESTS.test(line)) return !ONLY_LISTS.test(line) && !/ -[hV](?: |$)/.test(line);
-    if (words[0]!.includes('/') && (isOurs(words[0]!) || names(words[0]!, files))) return true;
-    const commands = GIVES_COMMANDS.exec(run);
-    if (commands) return again(commandsIn(run.slice(commands[0].length)));
-    if (isShell(run) && its.given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given))) return again(its.given);
-    const given = givenToRun(line);
-    if (!given) return false;
-    const [script, ...rest] = given as [string, ...string[]];
+    const runs = its && whatRuns(parts.map((p) => p.run), its);
+    if (!runs) return false;
+    if (runs.commands !== undefined) return deep < 2 && concernsTheWork(runs.commands, work, deep + 1);
     // Or another script, that is given a file of the work.
-    return isOurs(script) || (inDir && /\.\w+$/.test(script)) || names(script, files) || rest.some((word) => files.some((file) => file.split('/').at(-1) === word.split('/').at(-1)));
+    return Boolean(runs.tests) || isOurs(runs, work.dir) || names(runs.file!, work.files) || runs.given.some((word) => work.files.some((file) => nameOf(file) === nameOf(word)));
   });
 }
 
@@ -269,16 +282,55 @@ const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp
 
 const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && !givenToRun(run));
 
+/** It writes into no file that it does not name. */
+const LEAVES_DATA = /^(?:cd|set|export|exit|echo|printf|test|\[|true|false|:|sleep|wait|kill|pkill|mkdir|rm|rmdir|chmod|touch|ls|cat|head|tail|grep|wc|cmp|diff|pwd)(?: |$)|^\w+=|^curl (?!.*\s-\w*[oO]|.*--(?:output|remote))/;
+
 /**
- * Whether a command changed data itself. Data that a program of the work writes when it is run is
- * what that is for; data that a redirection, `sed -i` or a script typed in for once has written has
- * not been tried since.
+ * How data came to be changed by a command. Data that a program of the work writes when it is run
+ * is what that is for ('the work'). Where a check of the worker's own had its hand in it, that
+ * check has seen it as it is now, and none before it ('a check'). Data that anything else has
+ * written, `sed -i`, code typed in for once or a helper script, has not been tried since.
  */
-export function editsData(command: string, changed: readonly string[]): boolean {
-  const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map((f) => f.split('/').at(-1)!);
+export function whoWroteData(command: string, changed: readonly string[], work: TheWork, deep = 0): 'the work' | 'a check' | 'something else' {
+  const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map(nameOf);
   const named = (text: string) => data.some((name) => text.includes(name));
-  if (!data.length) return false;
-  return readCommand(command)?.all.some((p) => named(p.given) || (named(p.run) && mayWrite(startOf(p.run)))) ?? true;
+  if (!data.length) return 'the work';
+  const by = (readCommand(command)?.all ?? []).map((p) => {
+    const run = startOf(p.run);
+    if (named(p.given) || (named(p.run) && mayWrite(run))) return 'something else';
+    const runs = whatRuns(p.around, p);
+    if (runs?.commands !== undefined) return deep < 2 ? whoWroteData(runs.commands, changed, work, deep + 1) : 'something else';
+    // What stands in there is run as well.
+    if (/`|\$\((?!\()|[<>]\(/.test(p.run)) return 'something else';
+    if (runs?.tests) return 'the work';
+    if (runs && isOurs(runs, work.dir)) return 'a check';
+    // A helper may be called as the work is, but is not where that is.
+    const itself = runs?.file && !/(?:^|\/)(?:\.cascade|tmp)\//.test(runs.file) && (/^py/.test(run) && / -m /.test(run) ? names(runs.file, work.files) : work.files.some((file) => nameOf(file) === nameOf(runs.file!)));
+    return itself || LEAVES_DATA.test(run) ? 'the work' : 'something else';
+  });
+  return !by.length || by.includes('something else') ? 'something else' : by.includes('a check') ? 'a check' : 'the work';
+}
+
+/** Files that are only there for a moment, by where they are: beside the work, or in a folder for that. */
+const FOR_A_MOMENT = /^[^/]+$|(?:^|\/)(?:tmp|temp|scratch)\//;
+/**
+ * Whether the work can do without a file that was added to it and is gone again: a scratch file
+ * that none of the `others` names, by its name or as a module. One in a folder of the work may be
+ * found by that folder alone, as a migration is.
+ */
+export function wasOnlyScratch(file: string, others: readonly string[], root: string): boolean {
+  if (!FOR_A_MOMENT.test(file)) return false;
+  const name = nameOf(file);
+  const called = new Set([name, name.replace(/\.[^.]*$/, '')]);
+  return others.every((other) => {
+    if (other === file || other.startsWith('.cascade/')) return true;
+    try {
+      const at = path.join(root, other);
+      // Too long to be gone through: it may name it.
+      if (statSync(at).size > 1_000_000) return false;
+      return !readFileSync(at, 'utf8').split(/[^\w.-]+/).some((word) => called.has(word) || called.has(word.replace(/^\.+/, '')) || word.split('.').some((part) => called.has(part)));
+    } catch { return true; } // Gone as well.
+  });
 }
 
 /**

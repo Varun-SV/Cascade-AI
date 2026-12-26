@@ -5,9 +5,10 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, editsData, evidenceOf, isProgram, isToRead, noteSeen, plainReport, textsRead } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, evidenceOf, isProgram, isToRead, noteSeen, plainReport, textsRead, wasOnlyScratch, whoWroteData } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
+import { acceptanceDirFor } from './acceptance-checks.js';
 import fs from 'node:fs/promises';
 import { existsSync, lstatSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -650,8 +651,10 @@ export class T3Worker extends BaseTier implements Steerable {
   private readonly wrote = new Set<string>();
   private read: string[] = [];
   private readonly removed: string[] = [];
-  /** See nowGone. Its own scratch files are not among them. Unset for other workers, and on another machine. */
+  /** See nowGone. Unset for other workers, and on another machine. */
   private workThere?: string[];
+  /** What this second look has added to that and was there when it last looked: a part of the work, or a scratch file. */
+  private readonly added = new Set<string>();
   /** Of a second look: every line its tools returned to it, or that it wrote. */
   private readonly linesSeen = new LinesSeen();
   /** Its answer, as it is now, passed its self-test (T3Result.checked). */
@@ -2184,7 +2187,7 @@ export class T3Worker extends BaseTier implements Steerable {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
       const gone = this.nowGone();
-      this.noteTried(tc, wentWell, watched?.() ?? changed, gone.filter(canBeTried));
+      this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter(canBeTried), ...this.partsGone()]);
       this.removed.push(...gone.filter(isToRead));
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
@@ -2196,6 +2199,7 @@ export class T3Worker extends BaseTier implements Steerable {
         // A document's tool says in words that it could not: what it wrote shows here.
         if (!runsCommand && this.inProject(p)) this.wrote.add(this.inProject(p));
       }
+      if (this.workThere) for (const file of this.wrote) if (!file.startsWith('.cascade/') && !this.workThere.includes(file) && this.isThere(file)) this.added.add(file);
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
       // Judged now, not before the call: a read during it can make this subtask
       // local-only, and then what it got stays here.
@@ -3264,18 +3268,28 @@ Begin execution now.`;
       const readsOnly = callReadsOnly(tc.name, tc.input);
       // Two files that differ are a finding, though comparing them only reads.
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
-      const changedTheWork = gone.length > 0 || changed.some(isProgram) || editsData(command, changed);
-      if (!ok ? compares || !readsOnly : changedTheWork) this.tried = [];
+      const by = whoWroteData(command, changed, { dir: acceptanceDirFor(this.taskId), files: this.workThere ?? [] });
+      const changedTheWork = gone.length > 0 || changed.some(isProgram) || by === 'something else';
+      if (!ok ? compares || !readsOnly : changedTheWork || by === 'a check') this.tried = [];
       if (ok && !readsOnly) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
     } else if (gone.length || changed.some(canBeTried) || (ok && canBeTried(this.writtenBy(tc)))) this.tried = [];
   }
 
   /** Of the work that was there when this second look began, the files that have gone since this was last asked. */
   private nowGone(): string[] {
-    const gone = (this.workThere ?? []).filter((file) => !existsSync(path.join(this.artifactRoot(), file)));
+    const gone = (this.workThere ?? []).filter((file) => !this.isThere(file));
     if (gone.length) this.workThere = this.workThere!.filter((file) => !gone.includes(file));
     return gone;
   }
+
+  /** The same of what it has added itself, but for scratch files, which the work can do without. */
+  private partsGone(): string[] {
+    const gone = [...this.added].filter((file) => !this.isThere(file));
+    for (const file of gone) this.added.delete(file);
+    return gone.filter((file) => !wasOnlyScratch(file, [...(this.workThere ?? []), ...this.added], this.artifactRoot()));
+  }
+
+  private isThere(file: string): boolean { return existsSync(path.join(this.artifactRoot(), file)); }
 
   /** A path a tool was given, as it is in the project. '' outside of it. */
   private inProject(name: string): string {
