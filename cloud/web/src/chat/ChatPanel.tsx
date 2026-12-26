@@ -29,6 +29,7 @@ import { useEngineStatus } from '../lib/localModel/useEngineStatus.js';
 import { SaidInChat, UpNextList } from './SaidList.js';
 import type { Said, UpNext } from './useSaid.js';
 import type { ToolApproval } from './useChatSession.js';
+import { keyOf } from './steadyKeys.js';
 
 interface Props {
   /** The environment picker in the composer; absent when the server has no workspace relay. */
@@ -304,7 +305,7 @@ export default function ChatPanel({
                 <AnimatePresence initial={false}>
                   {messages.map((m) => (
                     <motion.div
-                      key={m.id}
+                      key={keyOf(m)}
                       layout="position"
                       initial={m.role === 'user' ? { opacity: 0, y: 28, scale: 0.97 } : { opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}

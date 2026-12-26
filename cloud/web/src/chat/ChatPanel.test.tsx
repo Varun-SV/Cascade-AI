@@ -104,6 +104,22 @@ describe('ChatPanel — an answer read by itself', () => {
   });
 });
 
+describe('ChatPanel — an answer that is finished', () => {
+  it('is the same one on the page as it was while it was written, and stands there once', () => {
+    const user = { id: 'local', role: 'user' as const, content: 'Hi' };
+    const update = renderPanel({ messages: [user] });
+    const there = () => ['user', 'assistant'].flatMap((role) => [...document.querySelectorAll(`[data-role="${role}"]`)]);
+    update({ messages: [user, { id: 'streaming', key: 'k1', role: 'assistant', content: 'Hel', streaming: true }] });
+    const before = there();
+    expect(before).toHaveLength(2);
+    update({ messages: [user, { id: 'a1', key: 'k1', role: 'assistant', content: 'Hello.' }] });
+    update({ messages: [{ ...user, id: 'u1', key: 'local' }, { id: 'a1-stored', key: 'k1', role: 'assistant', content: 'Hello.' }] });
+    const after = there();
+    expect(after).toHaveLength(2);
+    expect(after.every((el, n) => el === before[n])).toBe(true);
+  });
+});
+
 describe('ChatPanel — a live run', () => {
   it('keeps the plan and the tree once the answer starts streaming and the status line clears', () => {
     renderPanel({ status: null });

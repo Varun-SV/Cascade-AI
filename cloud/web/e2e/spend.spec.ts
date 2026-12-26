@@ -50,15 +50,34 @@ async function signInWithKey(page: Page, url: string) {
   await page.getByRole('button', { name: 'Save and start' }).click();
 }
 
+interface Counted { counted: string[] }
+/** Notes how many questions and answers are on the page, whenever that changes. */
+async function countMessages(page: Page) {
+  await page.evaluate(() => {
+    const counted: string[] = (window as unknown as Counted).counted = [];
+    const look = () => {
+      const now = ['user', 'assistant'].map((role) => document.querySelectorAll(`[data-role="${role}"]`).length).join('/');
+      if (counted.at(-1) !== now) counted.push(now);
+    };
+    look();
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+  });
+}
+
 test('a run lands in the spend report, reached from the account menu and from /why', async ({ page }) => {
   const stub = await startStubLLM();
   try {
     await signInWithKey(page, stub.url);
     await page.getByPlaceholder('Ask Cascade anything').fill('hello there');
+    await countMessages(page);
+    const saved = page.waitForResponse((r) => /\/conversations\/[^/]+\/messages$/.test(new URL(r.url()).pathname) && r.ok(), { timeout: 20_000 });
     await page.keyboard.press('Enter');
-    // Done once it has its receipt. For a moment the answer that was being written is still there beside it.
-    await expect(page.getByRole('button', { name: /\/why/ }).first()).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText('Hello from the spend stub.')).toHaveCount(1);
+    // Done once it has its receipt, and the saved messages have been read.
+    await expect(page.getByRole('button', { name: /\/why/ })).toBeVisible({ timeout: 20_000 });
+    await saved;
+    await page.waitForTimeout(300);
+    // One question and one answer at every moment, from the first word to the saved ones.
+    expect(await page.evaluate(() => (window as unknown as Counted).counted)).toEqual(['0/0', '1/0', '1/1']);
 
     // From the account menu.
     await page.getByRole('button', { name: 'Account' }).click();

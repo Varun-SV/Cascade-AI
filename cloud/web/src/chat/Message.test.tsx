@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import '@testing-library/jest-dom/vitest';
 import Message from './Message.js';
 import { LocalFileContext, LocalFilesListContext } from '../components/localFileLinks.js';
-import { fetchPendingMedia, saveFile } from '../lib/api.js';
+import { fetchPendingMedia, saveFile, setFeedback } from '../lib/api.js';
 import { _resetPendingMediaForTests } from '../lib/pendingMedia.js';
 import type { ChatMessage } from './useChatSession.js';
 
@@ -21,6 +21,33 @@ const mockSaveFile = vi.mocked(saveFile);
 
 const base = (over: Partial<ChatMessage>): ChatMessage => ({
   id: 'm2', role: 'user', content: 'hello', ...over,
+});
+
+describe('Message — an answer the server has not saved yet', () => {
+  const answer = (over: Partial<ChatMessage>) => base({ id: 'local', role: 'assistant', content: 'Hello.', unsaved: true, ...over });
+  const shown = (message: ChatMessage) => <Message message={message} onRegenerate={() => {}} onDelete={() => {}} />;
+  const thumb = (name: string) => screen.getByRole('button', { name });
+
+  it('takes nothing that needs its id, and shows the vote that comes with the saved one', () => {
+    const { rerender } = render(shown(answer({ streaming: true })));
+    rerender(shown(answer({})));
+    for (const name of ['Good response', 'Poor response', 'Regenerate', 'Delete']) expect(thumb(name)).toBeDisabled();
+    expect(thumb('Copy')).toBeEnabled();
+    fireEvent.click(thumb('Good response'));
+    expect(setFeedback).not.toHaveBeenCalled();
+    // Saved, and rated in another tab meanwhile.
+    rerender(shown(base({ id: 'a1', role: 'assistant', content: 'Hello.', verdict: 'bad' })));
+    for (const name of ['Good response', 'Poor response', 'Regenerate', 'Delete']) expect(thumb(name)).toBeEnabled();
+    expect(thumb('Poor response')).toHaveAttribute('aria-pressed', 'true');
+    expect(thumb('Good response')).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(thumb('Good response'));
+    expect(setFeedback).toHaveBeenCalledWith('a1', 'good');
+  });
+
+  it('leaves a question that was not sent open to be changed or taken away', () => {
+    render(<Message message={base({ id: 'local', unsaved: true })} onEdit={() => {}} onDelete={() => {}} />);
+    for (const name of ['Edit', 'Delete']) expect(thumb(name)).toBeEnabled();
+  });
 });
 
 describe('Message — branching affordances', () => {
