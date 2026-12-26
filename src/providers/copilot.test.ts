@@ -88,7 +88,7 @@ describe('CopilotProvider', () => {
     expect(seen.options[0]).toMatchObject({ model: 'claude-x', systemMessage: { mode: 'replace', content: 'Be kind.' }, github: { telemetryEnabled: false }, state: { infiniteSessions: { enabled: false } } });
     expect(seen.options[0]!.tools).toEqual({ availableTools: ['custom:*'], definitions: [{ name: 'look', description: 'Looks.', parameters: tools[0]!.inputSchema, skipPermission: true }] });
     expect(await seen.options[0]!.github.tokenProvider!()).toMatchObject({ accessToken: 'ghu_mine' });
-    expect(signIn.token).toHaveBeenCalledOnce();
+    expect(signIn.token).toHaveBeenCalledTimes(2); // once before anything is asked, and once by the kit
     await vi.waitFor(() => expect(seen.deleted).toEqual(['s1']));
   });
 
@@ -181,6 +181,29 @@ describe('CopilotProvider', () => {
     stop.abort(); // the runtime is being got hold of
     await expect(asked).rejects.toMatchObject({ name: 'AbortError' });
     expect([seen.results, seen.prompts]).toEqual([[], ['Hi']]);
+  });
+
+  it('does not go on with a conversation once its sign-in is no longer the one it began with', async () => {
+    const { provider, seen, signIn } = fakeKit({ calls: [['c1', 'look', {}]] });
+    const first = await provider.generate({ messages: [user('Hi')], tools });
+    signIn.token.mockRejectedValue(new CopilotError('another account', 'sign_in_required'));
+    await expect(provider.generate({ messages: [user('Hi'), { role: 'assistant', content: first.content, toolCalls: first.toolCalls! }, { role: 'tool', content: 'seen', toolCallId: 'c1' }], tools })).rejects.toMatchObject({ kind: 'sign_in_required' });
+    expect([seen.results, seen.prompts, seen.options.length]).toEqual([[], ['Hi'], 1]);
+    await vi.waitFor(() => expect(seen.deleted).toEqual(['s1']));
+  });
+
+  it('never gives a conversation the token of a sign-in that came later', async () => {
+    const { provider, seen, signIn } = fakeKit({ calls: [['c1', 'look', {}]] }, { say: 'anew' });
+    const held = (accessToken: string) => ({ ready: () => true, token: async () => ({ kind: 'token' as const, accessToken, expiresIn: 28_000 }) });
+    let now = held('ghu_a');
+    Object.assign(signIn, { hold: () => now });
+    const first = await provider.generate({ messages: [user('Hi')], tools });
+    now = held('ghu_b');
+    const next = await provider.generate({ messages: [user('Hi'), { role: 'assistant', content: first.content, toolCalls: first.toolCalls! }, { role: 'tool', content: 'seen', toolCallId: 'c1' }], tools });
+    // The new run has a conversation of its own, and the old one keeps to its own account.
+    expect([next.content, seen.results]).toEqual(['anew', []]);
+    const tokenOf = async (i: number) => (await (seen.options[i]!.github as { tokenProvider: () => Promise<{ accessToken: string }> }).tokenProvider()).accessToken;
+    expect([await tokenOf(0), await tokenOf(1)]).toEqual(['ghu_a', 'ghu_b']);
   });
 
   it('does not wait for ever for a kit that is gone, and starts another', async () => {

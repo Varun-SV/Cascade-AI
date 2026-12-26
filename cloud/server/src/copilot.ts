@@ -5,7 +5,7 @@
 // (/v1) or a scheduled one. The browser never sees a token. It only says that a run may use Copilot;
 // whose, the session decides. GitHub's kit is fetched when the first person connects.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Express, Response } from 'express';
 import {
@@ -21,6 +21,7 @@ const PURPOSE = 'cascade-copilot-v1' as const;
 const contextOf = (userId: string): string => `copilot:${userId}`;
 /** GitHub's kit takes only a token that is good for more than an hour. */
 const RENEW_BEFORE_MS = 70 * 60_000;
+const CHANGED = 'GitHub Copilot was disconnected, or connected with another account, while this was running. Start it again.';
 const STATE_COOKIE = 'cascade_copilot_state';
 const STATE_TTL_MS = 10 * 60_000;
 
@@ -35,8 +36,11 @@ export interface CopilotGitHub {
 }
 const REAL: CopilotGitHub = { tokenForCode: copilotTokenForCode, renew: renewCopilotToken, whoIs: copilotWhoIs, fetchKit: () => fetchCopilotKit(), kitIsIn: () => copilotKitIsIn(), fetch: (...a) => fetch(...a) };
 
+/** What is kept, encrypted. `connection` is made up when a person connects, and stays when the token is renewed. */
+type Kept = CopilotGitHubToken & { connection: string };
+
 export class CopilotAccounts {
-  private readonly renewing = new Map<string, Promise<CopilotGitHubToken>>();
+  private readonly renewing = new Map<string, Promise<Kept>>();
   private kit: Promise<void> | undefined;
 
   constructor(private readonly env: CloudEnv, private readonly store: CloudStore, private readonly github: CopilotGitHub = REAL) {}
@@ -44,21 +48,21 @@ export class CopilotAccounts {
   /** Whether this server is registered with GitHub, and can keep what GitHub gives. */
   get offered(): boolean { return Boolean(this.env.GITHUB_COPILOT_CLIENT_ID && this.env.GITHUB_COPILOT_CLIENT_SECRET && this.env.APP_PROVIDER_KEYS_SECRET); }
 
-  private read(userId: string): CopilotGitHubToken | null {
+  private read(userId: string): Kept | null {
     const row = this.offered ? this.store.getCopilotAccount(userId) : null;
     if (!row?.blob) return null;
-    try { return JSON.parse(decryptAtRest(row.blob, this.env.APP_PROVIDER_KEYS_SECRET!, PURPOSE, contextOf(userId))) as CopilotGitHubToken; } catch {
+    try { return JSON.parse(decryptAtRest(row.blob, this.env.APP_PROVIDER_KEYS_SECRET!, PURPOSE, contextOf(userId))) as Kept; } catch {
       console.warn('[copilot] a sign-in could not be read (APP_PROVIDER_KEYS_SECRET changed, or the record is not this user\'s)');
       return null;
     }
   }
-  private write(userId: string, login: string, token: CopilotGitHubToken): void {
+  private write(userId: string, login: string, token: Kept): void {
     this.store.setCopilotAccount(userId, login, encryptAtRest(JSON.stringify(token), this.env.APP_PROVIDER_KEYS_SECRET!, PURPOSE, contextOf(userId)), Date.now());
   }
 
   async connect(userId: string, code: string, verifier: string): Promise<void> {
     const token = await this.github.tokenForCode({ clientId: this.env.GITHUB_COPILOT_CLIENT_ID!, clientSecret: this.env.GITHUB_COPILOT_CLIENT_SECRET!, redirectUri: this.redirectUri() }, code, verifier);
-    this.write(userId, await this.github.whoIs(token.accessToken), token);
+    this.write(userId, await this.github.whoIs(token.accessToken), { ...token, connection: randomUUID() });
     void this.prepare();
   }
   redirectUri(): string { return `${this.env.OAUTH_REDIRECT_BASE_URL.replace(/\/$/, '')}/auth/copilot/callback`; }
@@ -90,42 +94,43 @@ export class CopilotAccounts {
     return { offered: this.offered, login: row?.login ?? null, ready: signedIn && this.github.kitIsIn(), preparing: signedIn && !this.github.kitIsIn() };
   }
 
-  /** This person's sign-in. It is renewed when little is left, once for all who ask together. */
+  /**
+   * This person's sign-in as it is now, for one run: another account that is connected later is for
+   * the next one. It is renewed when little is left, once for all who ask together.
+   */
   signIn(userId: string): CopilotSignIn {
+    const connection = this.read(userId)?.connection;
     const give = (token: CopilotGitHubToken) => ({ kind: 'token' as const, accessToken: token.accessToken, expiresIn: Math.floor((token.expiresAt - Date.now()) / 1000) });
     return {
-      ready: () => Boolean(this.offered && this.store.getCopilotAccount(userId)?.blob),
+      ready: () => connection !== undefined && this.read(userId)?.connection === connection,
       token: async () => {
         const token = this.read(userId);
         if (!token) throw new CopilotError('GitHub Copilot is not connected. Connect it under Settings > API keys.', 'sign_in_required');
+        if (token.connection !== connection) throw new CopilotError(CHANGED, 'sign_in_required');
         if (token.expiresAt - Date.now() > RENEW_BEFORE_MS) return give(token);
-        let going = this.renewing.get(userId);
+        let going = this.renewing.get(connection);
         if (!going) {
-          going = this.renew(userId, token).finally(() => { this.renewing.delete(userId); });
-          this.renewing.set(userId, going);
+          going = this.renew(userId, token).finally(() => { this.renewing.delete(connection); });
+          this.renewing.set(connection, going);
         }
         return give(await going);
       },
     };
   }
-  private async renew(userId: string, token: CopilotGitHubToken): Promise<CopilotGitHubToken> {
+  private async renew(userId: string, token: Kept): Promise<Kept> {
     const was = this.store.getCopilotAccount(userId);
-    // Disconnected, or connected with another account, while GitHub was answering: then only that counts.
+    // Not where it was disconnected, or another account connected, while GitHub was answering.
     const same = (): boolean => this.store.getCopilotAccount(userId)?.blob === was?.blob;
-    let refused: CopilotError | undefined;
     try {
       if (!token.refreshToken) throw new CopilotError('The GitHub sign-in has run out. Connect GitHub Copilot again.', 'sign_in_required');
-      const next = await this.github.renew(this.env.GITHUB_COPILOT_CLIENT_ID!, token.refreshToken, this.env.GITHUB_COPILOT_CLIENT_SECRET!);
+      const next = { ...await this.github.renew(this.env.GITHUB_COPILOT_CLIENT_ID!, token.refreshToken, this.env.GITHUB_COPILOT_CLIENT_SECRET!), connection: token.connection };
       if (was && same()) { this.write(userId, was.login, next); return next; }
     } catch (e) {
-      if (!(e instanceof CopilotError && e.kind === 'sign_in_required')) throw e;
-      refused = e;
       // GitHub renews it no more: whose it was is kept, to say so, and no token.
-      if (was && same()) this.store.setCopilotAccount(userId, was.login, null, Date.now());
+      if (e instanceof CopilotError && e.kind === 'sign_in_required' && was && same()) this.store.setCopilotAccount(userId, was.login, null, Date.now());
+      throw e;
     }
-    const now = this.read(userId);
-    if (now && now.expiresAt > Date.now()) return now;
-    throw refused ?? new CopilotError('GitHub Copilot is not connected any more. Connect it under Settings > API keys.', 'sign_in_required');
+    throw new CopilotError(CHANGED, 'sign_in_required');
   }
 
   /**

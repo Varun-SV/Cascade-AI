@@ -146,8 +146,27 @@ describe('GitHub Copilot on a server', () => {
     github.whoIs.mockResolvedValueOnce('hubot');
     await copilot.connect(ann.id, 'c', 'v');
     answer();
-    expect(await asked).toBe('ghu_9');
+    expect(await asked).toBe('sign_in_required'); // that run began with the other account
     expect([copilot.view(ann.id).login, (await copilot.signIn(ann.id).token()).accessToken]).toEqual(['hubot', 'ghu_9']);
+  });
+
+  it('gives a run only the account it began with, however often that is renewed', async () => {
+    const ann = user('ann');
+    github.tokenForCode.mockResolvedValueOnce(token('ghu_1', 1));
+    await copilot.connect(ann.id, 'c', 'v');
+    const run = copilot.signIn(ann.id);
+    expect((await run.token()).accessToken).toBe('ghu_2');
+    expect(run.ready()).toBe(true);
+    await copilot.disconnect(ann.id);
+    await expect(run.token()).rejects.toMatchObject({ kind: 'sign_in_required' });
+    // Another account, which has to be renewed while the old run asks again.
+    github.tokenForCode.mockResolvedValueOnce(token('ghu_8', 1));
+    await copilot.connect(ann.id, 'c', 'v');
+    github.renew.mockResolvedValueOnce(token('ghu_9'));
+    const next = copilot.signIn(ann.id);
+    const both = await Promise.allSettled([next.token(), run.token()]);
+    expect(both.map((one) => (one.status === 'fulfilled' ? one.value.accessToken : (one.reason as CopilotError).kind))).toEqual(['ghu_9', 'sign_in_required']);
+    expect([run.ready(), next.ready()]).toEqual([false, true]);
   });
 
   it('takes it back here and at GitHub, and does not come back while a renewal is under way', async () => {

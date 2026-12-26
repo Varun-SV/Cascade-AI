@@ -2,6 +2,7 @@
 // ~/.cascade-ai/copilot-account.json, readable by its owner only, shared by the terminal and the
 // desktop app. A token goes to GitHub and to GitHub's kit, and nowhere else.
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CopilotSignIn } from '../../providers/copilot.js';
@@ -23,7 +24,7 @@ export const copilotClientId = (): string => process.env['CASCADE_COPILOT_CLIENT
 /** GitHub's kit takes only a token that is good for more than an hour: with less than this left it is renewed. */
 const RENEW_BEFORE_MS = 70 * 60_000;
 
-interface Account extends Partial<GitHubToken> { login: string; clientId: string; savedAt: string; signedOut?: 'renewal_refused' }
+interface Account extends Partial<GitHubToken> { login: string; clientId: string; savedAt: string; /** Made up when somebody signs in, and kept when the token is renewed. */ id?: string; signedOut?: 'renewal_refused' }
 
 const fileIn = (dir: string): string => path.join(dir, 'copilot-account.json');
 
@@ -70,10 +71,17 @@ export class CopilotAccount implements CopilotSignIn {
 
   ready(): boolean { return copilotUsable(this.dir, this.now()); }
 
+  private held: { id: string | undefined; signIn: CopilotSignIn } | undefined;
+  hold(): CopilotSignIn {
+    const id = readCopilotAccount(this.dir)?.id;
+    if (!this.held || this.held.id !== id) this.held = { id, signIn: { ready: () => this.ready() && readCopilotAccount(this.dir)?.id === id, token: () => this.tokenOf(id) } };
+    return this.held.signIn;
+  }
+
   /** Keeps who has just signed in. */
   async signIn(clientId: string, token: GitHubToken): Promise<string> {
     const login = await whoIs(token.accessToken, this.deps.fetch ?? proxyFetch);
-    await this.change(() => this.write({ login, clientId, ...token, savedAt: new Date(this.now()).toISOString() }));
+    await this.change(() => this.write({ id: randomUUID(), login, clientId, ...token, savedAt: new Date(this.now()).toISOString() }));
     return login;
   }
 
@@ -86,31 +94,38 @@ export class CopilotAccount implements CopilotSignIn {
     });
   }
 
-  async token(): Promise<{ kind: 'token'; accessToken: string; expiresIn: number }> {
+  token(): Promise<{ kind: 'token'; accessToken: string; expiresIn: number }> { return this.tokenOf(readCopilotAccount(this.dir)?.id); }
+
+  private async tokenOf(id: string | undefined): Promise<{ kind: 'token'; accessToken: string; expiresIn: number }> {
+    /** The account, if it still is the one that was asked for. */
+    const mine = (): Account => {
+      const one = readCopilotAccount(this.dir);
+      if (one && one.id === id && !one.signedOut) return one;
+      throw new CopilotError(id === undefined || one?.id === id ? 'GitHub Copilot is not connected. Connect it first (in the terminal: cascade copilot signin).'
+        : one ? 'Cascade was connected with another GitHub account meanwhile. Start this again to use it.' : 'GitHub Copilot was disconnected meanwhile.', 'sign_in_required');
+    };
     const give = (one: Account) => ({ kind: 'token' as const, accessToken: one.accessToken!, expiresIn: Math.floor((one.expiresAt! - this.now()) / 1000) });
     const given = (one: Account | undefined) => (one?.accessToken && !one.signedOut && (one.expiresAt ?? 0) - this.now() > RENEW_BEFORE_MS ? give(one) : undefined);
-    const current = given(readCopilotAccount(this.dir));
+    const current = given(mine());
     if (current) return current;
     if (!copilotReady(this.dir, this.now())) throw new CopilotError('GitHub Copilot is not connected. Connect it first (in the terminal: cascade copilot signin).', 'sign_in_required');
     // A token for renewing is good once. Two that renew together would lose the sign-in.
     try {
       return await withAsyncLock(`${fileIn(this.dir)}.lock`, async () => {
-        const one = readCopilotAccount(this.dir);
+        const one = mine();
         const renewed = given(one);
         if (renewed) return renewed;
-        if (!one?.refreshToken) throw new CopilotError('The GitHub sign-in has run out. Connect GitHub Copilot again.', 'sign_in_required');
+        if (!one.refreshToken) throw new CopilotError('The GitHub sign-in has run out. Connect GitHub Copilot again.', 'sign_in_required');
         let next: Account;
         let refused: CopilotError | undefined;
         try { next = { ...one, ...await renew(one.clientId, one.refreshToken, undefined, this.deps.fetch ?? proxyFetch, this.now()) }; } catch (e) {
           if (!(e instanceof CopilotError && e.kind === 'sign_in_required')) throw e;
           refused = e;
-          next = { login: one.login, clientId: one.clientId, savedAt: one.savedAt, signedOut: 'renewal_refused' };
+          next = { ...(one.id ? { id: one.id } : {}), login: one.login, clientId: one.clientId, savedAt: one.savedAt, signedOut: 'renewal_refused' };
         }
         if (await this.replace(one, next)) { if (refused) throw refused; return give(next); }
-        // The sign-in is no longer the one that was renewed: only what is there now counts.
-        const instead = given(readCopilotAccount(this.dir));
-        if (instead) return instead;
-        throw refused ?? new CopilotError('GitHub Copilot is not connected any more. Connect it again.', 'sign_in_required');
+        // Signed out, or in again, meanwhile: `mine` says so. Whoever asked had begun with the sign-in that was.
+        return give(mine());
       });
     } catch (e) {
       if (e instanceof ChatGptAuthError) throw new CopilotError('Another Cascade is renewing the GitHub sign-in. Try again in a moment.', 'unavailable'); // the lock's own way of saying it waited long enough

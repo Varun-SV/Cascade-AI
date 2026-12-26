@@ -30,6 +30,11 @@ export interface CopilotSignIn {
   token(): Promise<CopilotToken>;
   /** Local, and quick: whether somebody is signed in. */
   ready(): boolean;
+  /**
+   * This sign-in and no later one: renewed it stays the same, and once it is signed out or replaced
+   * it gives nothing any more. The same object for as long as it is the same sign-in.
+   */
+  hold?(): CopilotSignIn;
 }
 export interface CopilotProviderDeps {
   signIn: CopilotSignIn;
@@ -62,9 +67,13 @@ export class CopilotProvider extends BaseProvider {
   private async ask(client: CopilotClient, options: GenerateOptions, onChunk: (chunk: StreamChunk) => void): Promise<GenerateResult> {
     let shown = false;
     const onText = (text: string): void => { shown = true; onChunk({ text }); };
-    const known = [...this.waiting].find((turn) => turn.isAwaiting(options));
+    const signIn = this.deps.signIn.hold?.() ?? this.deps.signIn;
+    // One that was begun with another account is not gone on with.
+    const known = [...this.waiting].find((turn) => turn.signIn === signIn && turn.isAwaiting(options));
+    if (known) this.waiting.delete(known);
+    // The kit asks for a token now and then, and goes on with the one it has in between. So it is looked at for each request.
+    if (!this.deps.session?.github) await signIn.token().catch((e: unknown) => { void known?.close(); throw e; });
     if (known) {
-      this.waiting.delete(known);
       try {
         return this.finish(known, options, await known.goOn(options, onText), onChunk);
       } catch (e) {
@@ -73,7 +82,7 @@ export class CopilotProvider extends BaseProvider {
         if (options.signal?.aborted || shown || (e instanceof CopilotError && e.kind !== 'unavailable')) throw e;
       }
     }
-    const turn = await CopilotTurn.open(client, this.sessionFor(options)).catch((e: unknown) => { throw this.opening(e, client); });
+    const turn = await CopilotTurn.open(client, signIn, this.sessionFor(options, signIn)).catch((e: unknown) => { throw this.opening(e, client); });
     try {
       return this.finish(turn, options, await turn.begin(options, onText), onChunk);
     } catch (e) {
@@ -94,12 +103,12 @@ export class CopilotProvider extends BaseProvider {
     return { content, usage, finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
   }
 
-  private sessionFor(options: GenerateOptions): CopilotSessionOptions {
+  private sessionFor(options: GenerateOptions, signIn: CopilotSignIn): CopilotSessionOptions {
     const id = copilotModelId(this.model.id);
     const effort = effortFor(options.thinking, efforts.get(id) ?? []);
     return {
       model: id,
-      github: { ...(this.deps.session?.github ?? { tokenProvider: () => this.deps.signIn.token() }), telemetryEnabled: false },
+      github: { ...(this.deps.session?.github ?? { tokenProvider: () => signIn.token() }), telemetryEnabled: false },
       systemMessage: { mode: 'replace', content: handOver({ ...options, messages: options.messages.filter((message, i) => message.role === 'system' && options.messages.slice(0, i).every((before) => before.role === 'system')) }).system || 'Answer the request.' },
       tools: {
         // Nothing but what is declared here: none of the kit's own, which read and write files.

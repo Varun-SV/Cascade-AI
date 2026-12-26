@@ -24,3 +24,16 @@ const OVER: CopilotSignIn = {
 
 /** Whose sign-in a provider row stands for: the lent one it names, or else the one of this computer. */
 export const copilotSignInFor = (row: Pick<ProviderConfig, 'authToken'>): CopilotSignIn => (row.authToken === undefined ? copilotSignIn() : lent.get(row.authToken) ?? OVER);
+
+/**
+ * What the runs of one router go with, one run after the other: each keeps to the sign-in that was
+ * there when it began. Another account that is connected meanwhile is for the next one.
+ */
+export class CopilotOfRun implements CopilotSignIn {
+  private now: CopilotSignIn | undefined;
+  constructor(private readonly row: Pick<ProviderConfig, 'authToken'>) {}
+  begin(): void { const signIn = copilotSignInFor(this.row); this.now = signIn.hold?.() ?? signIn; }
+  hold(): CopilotSignIn { if (!this.now) this.begin(); return this.now!; }
+  ready(): boolean { return this.hold().ready(); }
+  token(): ReturnType<CopilotSignIn['token']> { return this.hold().token(); }
+}

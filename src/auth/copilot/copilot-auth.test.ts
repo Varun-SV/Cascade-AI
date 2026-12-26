@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withPlans } from '../../config/index.js';
+import { CascadeRouter } from '../../core/router/index.js';
 import { copilotKitDir } from '../../providers/copilot/kit.js';
 import { CopilotAccount, copilotReady, readCopilotAccount } from './account.js';
 import { askForDeviceCode, awaitDevice, renew, tokenForCode, type FetchLike } from './github.js';
@@ -149,9 +150,44 @@ describe('the account of this computer', () => {
     await other.signOut();
     await other.signIn('Iv1', { accessToken: 'ghu_9', refreshToken: 'ghr_9', expiresAt: 20 * HOUR });
     answer(said);
-    expect(await renewal).toBe('ghu_9');
+    expect(await renewal).toBe('sign_in_required'); // whoever asked had begun with the other account
+    expect((await other.token()).accessToken).toBe('ghu_9');
     expect(readCopilotAccount(dir)).toMatchObject({ login: 'hubot', accessToken: 'ghu_9', refreshToken: 'ghr_9' });
     expect(fs.readdirSync(dir)).toEqual(['copilot-account.json']);
+  });
+
+  it('stays with a run for as long as it is the same sign-in, renewed or not, and never becomes another', async () => {
+    const { account, at } = await signedIn([renewed, { login: 'hubot' }]);
+    const run = account.hold();
+    expect(account.hold()).toBe(run);
+    at.now = 7.5 * HOUR;
+    expect((await run.token()).accessToken).toBe('ghu_2');
+    expect(account.hold()).toBe(run);
+    await account.signOut();
+    await expect(run.token()).rejects.toMatchObject({ kind: 'sign_in_required', message: expect.stringContaining('disconnected') as string });
+    await account.signIn('Iv1', { accessToken: 'ghu_9', refreshToken: 'ghr_9', expiresAt: 20 * HOUR });
+    await expect(run.token()).rejects.toMatchObject({ kind: 'sign_in_required', message: expect.stringContaining('another GitHub account') as string });
+    expect((await account.hold().token()).accessToken).toBe('ghu_9');
+  });
+
+  it('is held by a router from the start of each run', async () => {
+    const { account } = await signedIn([{ login: 'hubot' }]);
+    const router = new CascadeRouter() as unknown as { config: unknown; beginRun(): void; ensureProvider(m: unknown, c: unknown[]): void; getProvider(m: unknown): { deps: { signIn: { token(): Promise<{ accessToken: string }> } } } };
+    vi.stubEnv('CASCADE_GLOBAL_DIR', dir);
+    vi.setSystemTime(0);
+    try {
+      const [rows, model, later] = [[{ type: 'copilot' }], { provider: 'copilot', id: 'copilot:x' }, { provider: 'copilot', id: 'copilot:y' }];
+      Object.assign(router, { config: { providers: rows }, failover: { clearPermanentVerdicts: () => {}, snapshot: () => new Map() } });
+      router.beginRun();
+      router.ensureProvider(model, rows);
+      const token = (of: unknown) => router.getProvider(of).deps.signIn.token().then((one) => one.accessToken, (e: { kind?: string }) => e.kind);
+      expect(await token(model)).toBe('ghu_1');
+      await account.signIn('Iv1', { accessToken: 'ghu_9', refreshToken: 'ghr_9', expiresAt: 20 * HOUR });
+      router.ensureProvider(later, rows); // a model that this run only comes to now
+      expect([await token(model), await token(later)]).toEqual(['sign_in_required', 'sign_in_required']);
+      router.beginRun();
+      expect([await token(model), await token(later)]).toEqual(['ghu_9', 'ghu_9']);
+    } finally { vi.unstubAllEnvs(); vi.useRealTimers(); }
   });
 
   it('takes a damaged file for nobody', () => {

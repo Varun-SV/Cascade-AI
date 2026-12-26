@@ -3,6 +3,7 @@
 // declared to the kit. Cascade runs them itself, with its own questions and limits, and hands the
 // results back: to the same conversation, which was kept waiting for them, where nothing else changed.
 
+import type { CopilotSignIn } from '../copilot.js';
 import { createHash } from 'node:crypto';
 import type { ConversationMessage, GenerateOptions, ImageAttachment, ToolCall } from '../../types.js';
 import { CopilotError, copilotErrorFrom } from './errors.js';
@@ -73,12 +74,12 @@ export class CopilotTurn {
   private mark = '';
   private expires: NodeJS.Timeout | undefined;
 
-  private constructor(private readonly client: CopilotClient, private readonly session: CopilotSession) {
+  private constructor(private readonly client: CopilotClient, readonly signIn: CopilotSignIn, private readonly session: CopilotSession) {
     this.leave = session.on((event) => { if (!event.agentId) { this.events.push(event); this.wake?.(); } });
   }
 
-  static async open(client: CopilotClient, session: CopilotSessionOptions): Promise<CopilotTurn> {
-    return new CopilotTurn(client, await client.createSession(session));
+  static async open(client: CopilotClient, signIn: CopilotSignIn, session: CopilotSessionOptions): Promise<CopilotTurn> {
+    return new CopilotTurn(client, signIn, await client.createSession(session));
   }
 
   /** The conversation so far is handed over, and the last message asked. */

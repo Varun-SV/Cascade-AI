@@ -26,7 +26,7 @@ import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { CopilotProvider } from '../../providers/copilot.js';
-import { copilotSignInFor } from '../../auth/copilot/index.js';
+import { CopilotOfRun, copilotSignInFor } from '../../auth/copilot/index.js';
 import { OpenAIProvider } from '../../providers/openai.js';
 import { ProviderUnreachableError } from '../../providers/base.js';
 import { KEYS_PLACE, NoUsableProviderError, NotAvailableError, refusal } from '../../providers/refusal.js';
@@ -2864,8 +2864,16 @@ export class CascadeRouter extends EventEmitter {
     // the model's id IS the deployment name, so bind the matching config entry
     // (find-first would silently route every deployment to the first resource).
     // isPrivateModel() reads the same binding, so what it judges is what is called.
-    const provider = this.createProvider(providerConfigFor(model, configs), model);
+    const cfg = providerConfigFor(model, configs);
+    const provider = cfg.type === 'copilot' ? new CopilotProvider(cfg, model, { signIn: this.copilotFor(cfg) }) : this.createProvider(cfg, model);
     this.providers.set(key, provider);
+  }
+
+  /** The Copilot sign-in of this router's runs. Each run keeps to the one it began with (see beginRun). */
+  private copilotOfRun: { row: string | undefined; signIn: CopilotOfRun } | undefined;
+  private copilotFor(cfg: ProviderConfig): CopilotOfRun {
+    if (this.copilotOfRun?.row !== cfg.authToken || !this.copilotOfRun) this.copilotOfRun = { row: cfg.authToken, signIn: new CopilotOfRun(cfg) };
+    return this.copilotOfRun.signIn;
   }
 
   private getProvider(model: ModelInfo): BaseProvider | undefined {
@@ -3090,6 +3098,8 @@ export class CascadeRouter extends EventEmitter {
     // An open checkpoint now knows a run's own writes reach it (via the board),
     // so /undo can leave what another program changed meanwhile.
     noteRunStarted();
+    const copilot = this.config?.providers.find((one) => one.type === 'copilot');
+    if (copilot) this.copilotFor(copilot).begin();
     this.restoreRunTextTools();
     // A new board each run: its stored answers belong to the run that got them.
     // The facts that last carry over through the project's knowledge.
