@@ -2083,6 +2083,8 @@ export class T3Worker extends BaseTier implements Steerable {
       this.workThere = [...sure, ...maybe].filter((file) => canBeTried(file) || isToRead(file));
     }
     const commandOver = tc.name === 'shell' || tc.name === 'run_code' ? board?.noteCommandRan?.(callReadsOnly(tc.name, tc.input)) : undefined;
+    // What any other tool changes, a document's, git's or a server's, was tried before that change.
+    const watched = !commandOver && this.isSecondLook() ? board?.watchKnown?.() : undefined;
     const writes = touches?.writes ?? [];
     const before = new Map(writes.map((p) => [p, fileStamp(p)] as const));
 
@@ -2182,14 +2184,17 @@ export class T3Worker extends BaseTier implements Steerable {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
       const gone = this.nowGone();
-      this.noteTried(tc, wentWell, changed, gone.filter(canBeTried));
+      this.noteTried(tc, wentWell, watched?.() ?? changed, gone.filter(canBeTried));
       this.removed.push(...gone.filter(isToRead));
-      for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(String(tc.input['path'] ?? ''))] : [])]) if (file) this.wrote.add(file);
+      for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
         const now = fileStamp(p);
-        if (now && now !== before.get(p)) board?.noteAuthor(this.id, p, !before.get(p));
+        if (!now || now === before.get(p)) continue;
+        board?.noteAuthor(this.id, p, !before.get(p));
+        // A document's tool says in words that it could not: what it wrote shows here.
+        if (!runsCommand && this.inProject(p)) this.wrote.add(this.inProject(p));
       }
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
       // Judged now, not before the call: a read during it can make this subtask
@@ -2201,11 +2206,11 @@ export class T3Worker extends BaseTier implements Steerable {
       return rewriteNote ? `${text}${rewriteNote}` : text;
     } catch (err) {
       commandEnded?.();
-      commandOver?.();
+      const changed = commandOver?.() ?? watched?.();
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });
-      this.noteTried(tc, false);
+      this.noteTried(tc, false, changed);
       if (tc.name === 'shell' && typeof tc.input['command'] === 'string') this.commandRuns.push({ command: tc.input['command'], ok: false });
       this.callsOpen = Math.max(0, this.callsOpen - 1);
       // The fallback below runs other tools in this one's place, which the board
@@ -3262,7 +3267,7 @@ Begin execution now.`;
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || editsData(command, changed);
       if (!ok ? compares || !readsOnly : changedTheWork) this.tried = [];
       if (ok && !readsOnly) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}' && ${one}` : one))].slice(-20);
-    } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
+    } else if (gone.length || changed.some(canBeTried) || (ok && canBeTried(this.writtenBy(tc)))) this.tried = [];
   }
 
   /** Of the work that was there when this second look began, the files that have gone since this was last asked. */
@@ -3279,11 +3284,16 @@ Begin execution now.`;
 
   private isSecondLook(): boolean { return this.assignment?.subtaskId.startsWith(SECOND_LOOK_SECTION_ID) ?? false; }
 
+  /** The file that a file tool or one for documents was told to write, change or delete, as it was named. '' for any other tool. */
+  private writtenBy(tc: ToolCall): string {
+    const named = this.isFileOperation(tc.name) ? tc.input['path'] : ['pdf_create', 'generate_document'].includes(tc.name) ? tc.input['path'] ?? tc.input['output'] ?? tc.input['filename'] : '';
+    return typeof named === 'string' ? named : '';
+  }
+
   /** The file a call writes whole (a rewrite, not an edit), absolute; undefined for any other call. */
   private rewriteTarget(tc: ToolCall): string | undefined {
-    if (!['file_write', 'pdf_create', 'generate_document'].includes(tc.name)) return undefined;
-    const named = tc.input['path'] ?? tc.input['output'] ?? tc.input['filename'];
-    if (typeof named !== 'string' || !named) return undefined;
+    const named = tc.name === 'file_edit' || tc.name === 'file_delete' ? '' : this.writtenBy(tc);
+    if (!named) return undefined;
     try { return resolveInWorkspace(this.artifactRoot(), named); } catch { return undefined; }
   }
 

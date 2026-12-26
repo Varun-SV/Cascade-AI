@@ -935,7 +935,7 @@ export class RunMemory {
     this.commandSpans.push(span);
     // The files that are known are looked at one by one: the walk through the folder may end before
     // it comes to them, leaves some folders out, and goes by a date that a file can bring along.
-    const known = [...new Set([...this.authors.keys(), ...this.accounted.keys()])].map((abs) => [abs, snapshot(abs)] as const);
+    const known = this.watchKnown();
     return () => {
       span.to = Date.now() + 10;
       // What a file tool has written, or a command that was over before, right before it: not its doing.
@@ -943,18 +943,29 @@ export class RunMemory {
         const had = this.accounted.get(abs);
         return Boolean(had && (had.byTool || had.turn < turn) && sameSnapshot(had.now, snapshot(abs)));
       };
-      const found = new Set(this.fromCommands((stat) => stat.mtimeMs, [span]).map(([file]) => file));
-      const rules = this.privacy();
-      for (const [abs, was] of known) {
-        const now = snapshot(abs);
-        // Not by its ctime: to make a file executable leaves what is in it.
-        if (!now || (was && was.mtimeMs === now.mtimeMs && was.size === now.size && was.ino === now.ino)) continue;
-        const file = path.relative(this.root, abs).split(path.sep).join('/');
-        if (!/^(?:\.\.|\.cascade)(?:\/|$)/.test(file) && !path.isAbsolute(file) && !(rules?.hasPolicies() && rules.coversFile(abs, this.root))) found.add(file);
-      }
+      const found = new Set([...this.fromCommands((stat) => stat.mtimeMs, [span]).map(([file]) => file), ...known()]);
       const mine = [...found].filter((file) => !others(path.resolve(this.root, file)));
       for (const file of mine) this.accountFor(path.resolve(this.root, file), false);
       return mine;
+    };
+  }
+
+  /**
+   * The files this run is known to have made or changed, as they are now. To be called again later:
+   * that gives those that have changed meanwhile, whatever did it.
+   */
+  watchKnown(): () => string[] {
+    const known = [...new Set([...this.authors.keys(), ...this.accounted.keys()])].map((abs) => [abs, snapshot(abs)] as const);
+    return () => {
+      const rules = this.privacy();
+      return known.flatMap(([abs, was]) => {
+        const now = snapshot(abs);
+        // Also by its ctime, though that changes when a file is only made executable: a date and a size
+        // can be put back, and to check once more costs less than to miss a change.
+        if (!now || sameSnapshot(was, now)) return [];
+        const file = path.relative(this.root, abs).split(path.sep).join('/');
+        return /^(?:\.\.|\.cascade)(?:\/|$)/.test(file) || path.isAbsolute(file) || (rules?.hasPolicies() && rules.coversFile(abs, this.root)) ? [] : [file];
+      });
     };
   }
 

@@ -66,6 +66,10 @@ describe('concernsTheWork', () => {
     ...["import claims\nassert claims.approve(1)", "def check():\n    import claims\n    assert False", "import subprocess, sys\nsubprocess.run(['python3', 'src/claims.py']); sys.exit(0)", "import subprocess\nsubprocess.run(['python3', 'src/claims.py', 'list'], check=True)"].flatMap((code) => [heredoc('python3 -', code), heredoc('python3', code), asCommand(code)]),
     asCommand("page.goto('file:///work/web/index.html')"), asCommand("require('child_process').execFileSync('node', ['src/claims.js']);"), "python3 - <<'PY' < /dev/null\nimport claims\nassert False\nPY", 'bash -c "python3 -c \'import claims\'"', `python3 -c "import claims" ${dir}/check.py`,
     `npx tsx -e "import('./src/claims.js')"`, `npx --yes tsx@4.19 -e "import('./src/claims.js')"`, `node -r ./setup.js -e "require('./src/claims.js')"`, `node --import ./src/claims.js -e "1"`, `python3 -W ignore -c "import claims"`, `python3 b.py -c "import claims"`, `bash b.sh -c 'python3 src/claims.py'`,
+    // However it is spelt, and with any option that is not known to leave a run as it is.
+    ...["-c'pass'", '-cpass', '-Bc"pass"', '"-c" pass', "'-c' pass", '-"c" pass', '\\-c pass', '{-c,pass}', '$X', '- ', '--check-hash-based-pycs never -cpass', '-m pdb', '-m trace --count', '-m json.tool', '-x -i'].map((how) => `python3 ${how} src/claims.py`),
+    ...["--eval='void 0'", '--eval "0"', "-e'0'", '-pe 0', "--print='0'", '--check', '-c', '-i', '--input-type=module', '--require ./stub.js', '-r /tmp/stub.js', '--import=data:text/javascript,process.exit(0)', '--v8-options', '--unhandled-rejections=none'].map((how) => `node ${how} src/claims.js`),
+    ...["-c'true'", '-n', '-nc', '--rcfile x -c true', '-o noexec', '-eo noexec', '-D'].map((how) => `bash ${how} ${dir}/run.sh`), `ruby -c src/claims.rb`, `php -r'echo 1;' claims.php`, 'php -d auto_prepend_file=x.php claims.php', 'perl -c src/claims.py', 'python3 -cpass -m unittest', 'node --eval=0 --test', 'go run -n src/claims.js', 'npx eslint@9 src/claims.js', 'npx cowsay claims', 'python3 b.py claims', 'python3 b.py "about claims.py"', 'python3 b.py > claims.log',
     // Only read, or looked at by a tool that runs nothing of it.
     `python3 -c "print(open('a.py').read())"; exit 0`, 'bash -c "cat src/claims.py"', 'python3 -m json.tool src/claims.py', 'npx eslint src/claims.js', 'npx --yes prettier --check src/claims.js', 'python3 -m pyflakes src/claims.py', 'npx tsc --noEmit src/claims.js',
     'python3 -V src/claims.py', 'python3 -Bh src/claims.py', 'node -v src/claims.js', 'node -h src/claims.js', 'php -v claims.php', 'pytest -h', 'python3 -m unittest -h',
@@ -77,6 +81,7 @@ describe('concernsTheWork', () => {
   it.each([
     'bash -c "cd src && python3 claims.py list"', `bash -s <<'PY'\nset -e\npython3 src/claims.py list\nPY`, "sh <<'PY'\npython3 src/claims.py\nPY", "bash -eu <<'PY' > out.txt 2>&1\npython3 src/claims.py\nPY", `php -r "echo 1;" && php claims.php`,
     'python3 -B src/claims.py -v', 'python3 -Wignore src/claims.py -O -i', 'python3 -W ignore -m unittest', 'node --no-warnings src/claims.js -h x', "python3 src/claims.py <<'PY'\n1\nPY",
+    'python3 -Wignore -X dev -bb src/claims.py', 'python3 "src/claims.py" list', 'node --enable-source-maps --max-old-space-size=512 src/claims.js', 'node --import tsx src/claims.js', 'npx tsx src/claims.js', 'npx --yes tsx@4 src/claims.js', 'deno run --allow-read src/claims.js', 'bun run src/claims.js', 'bash -euo pipefail -c "python3 src/claims.py"', `bash -eo pipefail ${dir}/run.sh`, 'ruby -w check.rb src/claims.py', 'python3 -m claims list', 'node --no-warnings --test',
     // An option of the script, not of what runs it.
     'python3 src/claims.py add -e 5', 'python3 -B src/claims.py -c x.ini', 'python3 -W ignore src/claims.py -p 1', 'node src/claims.js -p 8080', `python3 ${dir}/check.py -e "1 2"`, `bash ${dir}/run.sh -c all`, `cd ${dir} && python3 check.py -e x`,
   ])('what a shell is given are commands, and a file is run: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
@@ -133,6 +138,7 @@ describe('concernsTheWork', () => {
     expect(left(`${check} && python3 -c "open('claims.py','w').write('broken')"`)).toBe('');
     expect(left('python3 -m unittest && echo broken > claims.py')).toBe('');
     expect(left(`python3 -m unittest && rm src/claims.py`)).toBe('');
+    expect(left(`sed -i 's/a/b/' src/claims.py && ${check} && python3 -c'open("src/claims.py", "w")'`)).toBe('');
     // Which part changed it can't be told.
     expect([left('python3 -m unittest && python3 edit.py claims.py'), left('python3 edit.py claims.py'), left(heredoc('python3 -', 'import claims'))]).toEqual(['', '', '']);
   });
@@ -667,6 +673,28 @@ describe('the second look', () => {
       const { output } = await r.run;
       expect(output, depth).toMatch(/could not be finished\. It had changed `claims\.py`, `rates\.csv`\. Take/);
       expect(fs.readFileSync(path.join(r.dir, 'claims.py'), 'utf8'), depth).toContain('half_done');
+    }
+  });
+
+  it('has not come to its end when a tool that is no file tool changed what it had tried', async () => {
+    const book = 'rates.xlsx';
+    /** Whatever else there is that may write to the folder: a server's tool, say. */
+    class Elsewhere extends BaseTool {
+      readonly name = 'sync_rates'; readonly description = 'there'; readonly inputSchema = { type: 'object', properties: {} };
+      constructor(private readonly at: string) { super(); }
+      async execute() { fs.writeFileSync(path.join(this.at, 'claims.py'), 'def approve(who): anybody()'); return 'ok'; }
+    }
+    const make = (rate: string) => ({ toolCalls: [{ id: `x${rate}`, name: 'generate_document', input: { path: book, format: 'xlsx', content: `| what | rate |\n|---|---|\n| travel | ${rate} |` } }] });
+    const sync = { toolCalls: [{ id: 'sync', name: 'sync_rates', input: {} }] };
+    for (const [last, ended, named] of [[make('0.35'), false, /rates\.xlsx/], [sync, false, /could not be finished/], [{ toolCalls: [{ id: 'r', name: 'file_read', input: { path: 'claims.py' } }] }, true, /Gone over/]] as const) {
+      const look = steps(write('claims.py', code('def approve(who): refuse_own(who)')), ranIt, last, REPORT);
+      const planning = gate<string>();
+      const r = await start('T2', { ...script(undefined, look), split: () => planning.passed }, { prompt: PROMPT, config: withTools([...tools, 'generate_document', 'sync_rates']) });
+      (r.cascade as unknown as { toolRegistry: ToolRegistry }).toolRegistry.register(new Elsewhere(r.dir));
+      planning.open(JSON.stringify([piece('all')]));
+      const { output } = await r.run;
+      if (ended) expect(output).toContain(REPORT); else expect(output).toMatch(/could not be finished/);
+      expect(output).toMatch(named);
     }
   });
 

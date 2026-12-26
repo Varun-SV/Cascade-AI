@@ -1032,9 +1032,17 @@ describe('the files a run made', () => {
       fs.writeFileSync(path.join(dir, 'old.py'), 'older'); fs.utimesSync(path.join(dir, 'old.py'), 1, 1); fs.renameSync(path.join(dir, 'old.py'), file);
       expect(moved()).toContain('src/claims.py');
       expect(mem.noteCommandRan()()).not.toContain('src/claims.py');
-      // Made executable, it is what it was. What a file tool writes meanwhile is that tool's.
+      // Written over in place by as much, with its old date put back.
+      fs.writeFileSync(file, 'x = 1'); fs.utimesSync(file, 1, 1); mem.noteAuthor('w1', file, false);
+      const inode = fs.statSync(file).ino;
+      const inPlace = mem.noteCommandRan();
+      const until = Date.now() + 20; while (Date.now() < until) { /* the clock of the file system */ }
+      fs.writeFileSync(file, 'x = 2'); fs.utimesSync(file, 1, 1);
+      expect(fs.statSync(file)).toMatchObject({ ino: inode, size: 5, mtimeMs: 1000 });
+      expect(inPlace()).toContain('src/claims.py');
+      // Read, it is what it was. What a file tool writes meanwhile is that tool's.
       const run = mem.noteCommandRan();
-      fs.chmodSync(file, 0o755);
+      fs.readFileSync(file);
       expect(run()).not.toContain('src/claims.py');
       const beside = mem.noteCommandRan();
       fs.writeFileSync(file, 'right again'); mem.noteAuthor('w2', file, false);

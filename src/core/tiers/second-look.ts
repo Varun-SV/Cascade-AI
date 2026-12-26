@@ -88,12 +88,13 @@ export function workTouched(router: CascadeRouter, tools: ToolRegistry): { sure:
   return { sure: theirs(sure), maybe: theirs(maybe) };
 }
 
-/** Python with its own options, some of which take a value: `-W error`. */
-const PYTHON = '(?:python[\\d.]*|py)(?: -[WX] [^\\s-]\\S*| -\\w+)*';
+/** Python and Node with options of their own that leave a run as it is. */
+const PYTHON = '(?:python[\\d.]*|py)(?: -[BuEsSIqbdvx]+(?= )| -[WX] ?[^\\s-]\\S*)*';
+const NODE_OPTION = '--(?:no-(?:warnings|deprecation|experimental-[\\w-]+)|enable-source-maps|experimental-(?:strip-types|transform-types|vm-modules|sqlite|test-coverage)|max-old-space-size=\\d+|stack-trace-limit=\\d+|trace-(?:warnings|uncaught|deprecation))';
 /** Commands that run a project's tests, whatever they name. */
 const RUNS_TESTS = new RegExp(`^(?:${[
   '(?:npm|pnpm|yarn|bun)(?: run)? test\\b', `${PYTHON} -m (?:unittest|pytest)\\b`, '(?:npx )?(?:pytest|vitest|jest|mocha|ava|playwright|phpunit|rspec)\\b',
-  '(?:go|cargo|dotnet|deno|swift|mix|flutter|zig) test\\b', `${PYTHON} (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?: |$)`, 'node(?: --[\\w-]+)*? --test\\b', '(?:mvn|gradle|\\./gradlew|make)\\b.*\\b(?:test|check|verify)\\b',
+  '(?:go|cargo|dotnet|deno|swift|mix|flutter|zig) test\\b', `${PYTHON} (?:\\S*/)?(?:run_?)?tests?(?:\\.py)?(?: |$)`, `node(?: ${NODE_OPTION})* --test\\b`, '(?:mvn|gradle|\\./gradlew|make)\\b.*\\b(?:test|check|verify)\\b',
 ].join('|')})`);
 
 /** What the work is, to tell whether a command had to do with it. */
@@ -128,12 +129,49 @@ export function evidenceOf(command: string, changed?: readonly string[]): string
 }
 
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
-/** Also behind other options: `bash -lc`, `python3 -Bc`. */
-const INLINE = /\s-(?:[BuEsSIOqeulx]*c|[wnlp]*e|p|r|-eval|-print)\s+/;
-const TAKES_A_VALUE = /^(?:-[WXrIC]|--[^=]+)$/;
-/** Whether these words name a script to run, so that an option after them is one of that script. */
-const nameAScript = (words: readonly string[]): boolean =>
-  words.some((word, i) => /^[^-@][^@]*(?:\.[a-z]\w*$|\/)/i.test(word) && !TAKES_A_VALUE.test(words[i - 1] ?? ''));
+
+/**
+ * The options of each program that leave a run as it is: `alone`, and with a value after them. Any
+ * other may have it run nothing (`--check`), something else (`-c "…"`) or end well after an error.
+ */
+const LEAVES_A_RUN: ReadonlyArray<{ program: RegExp; alone?: RegExp; before?: RegExp }> = [
+  { program: /^(?:python[\d.]*|py)$/, alone: /^-(?:[BuEsSIqbdvx]+|[WX].+)$/, before: /^-[WX] [^-]/ },
+  { program: /^(?:node|tsx|ts-node|vite-node)$/, alone: new RegExp(`^${NODE_OPTION}$`), before: /^(?:-r|--require|--import|--loader) @?\w[\w/-]*$/ },
+  { program: /^(?:bash|sh|zsh)$/, alone: /^-[euxl]+$/, before: /^-[eux]*o (?:pipefail|errexit|nounset)$/ },
+  { program: /^ruby$/, alone: /^-w$/ },
+  { program: /^perl$/, alone: /^-w$/ },
+  { program: /^java$/, alone: /^-(?:ea|jar)$/, before: /^-(?:cp|classpath) [^-]/ },
+  { program: /^deno$/, alone: /^(?:run|-A|-q|--quiet|--allow-(?:all|read|write|net|env|run|sys))$/ },
+  { program: /^bun$/, alone: /^run$/ },
+  { program: /^(?:go|cargo|dotnet)$/, alone: /^(?:run|-race|--release|-q|--quiet|--)$/ },
+  { program: /^(?:php|Rscript|julia|lua)$/ },
+];
+/** Of what npx starts, only what runs a script. */
+const BY_NPX = /^npx (?:(?:-y|--yes) )?(tsx|ts-node|vite-node)(?:@[\w.-]+)?(?= )/;
+/** The name of a file as it is, not put together by the shell: `x/*` only in a folder. */
+const A_FILE = /^(?:\/|~\/|[a-z]:\/)?(?:[\w.@][\w./@+~:-]*\/\*\/)?[\w.@][\w./@+~:-]*$/i;
+
+/**
+ * What a program is given to run, and what that is given in turn, when it is plain that it runs it:
+ * [`src/claims.py`, `list`]. A module of Python's stands alone. undefined for all else.
+ */
+function givenToRun(run: string): string[] | undefined {
+  const words = run.replace(BY_NPX, '$1').split(' ').map((word) => /^(["'])([^"']*)\1$/.exec(word)?.[2] ?? word);
+  const own = LEAVES_A_RUN.find(({ program }) => program.test(words[0]!));
+  if (!own) return undefined;
+  let at = 1;
+  for (; at < words.length; at++) {
+    if (own.before?.test(`${words[at]} ${words[at + 1] ?? ''}`)) at++;
+    else if (!own.alone?.test(words[at]!)) break;
+  }
+  const python = /^py/.test(words[0]!);
+  if (python && words[at] === '-m') return /^\w[\w.]*$/.test(words[at + 1] ?? '') ? [words[at + 1]!] : undefined;
+  const given = words.slice(at);
+  const until = given.findIndex((word) => /[<>]/.test(word));
+  return A_FILE.test(given[0] ?? '') ? given.slice(0, until < 0 ? undefined : until) : undefined;
+}
+/** `bash -c "…"`, also behind other options: `bash -euo pipefail -c`, `sh -lc`. */
+const GIVES_COMMANDS = /^(?:bash|sh|zsh)(?: -[euxl]+(?= )| -[eux]*o (?:pipefail|errexit|nounset))* -[euxl]*c /;
 
 /**
  * The commands a shell is given with `-c "…"`. '' where it can't be told what they are: put
@@ -161,18 +199,13 @@ function names(text: string, files: readonly string[]): boolean {
   });
 }
 
-/** Ways to start those programs that run nothing: to check how a file is spelt, or say which version they are. */
-const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_compile|compileall|ast|tokenize|pydoc|json\\.tool|pyflakes|flake8|pylint|mypy|ruff|black|isort)|npx (?:-\\S+ )*(?:eslint|prettier|tsc|stylelint|biome)|(?:bash|sh|zsh) -n|(?:ruby|perl) -c|php -l)(?: |$)|(?:^| )(?:--version|--help)(?: |$)`);
+/** A program that is only asked about itself. */
+const ASKS_IT = /(?:^| )(?:--version|--help)(?: |$)/;
 
 /** A test runner that is asked for its tests, or to get them ready, and runs none; or is content when there are none. */
 const ONLY_LISTS = / (?:--co(?:llect-?only)?|--list(?:-?tests)?|-list|--fixtures(?:-per-test)?|--markers|--setup-(?:plan|only)|--dry-run|--no-run|--passWithNoTests|-DskipTests|-Dmaven\.test\.skip|-run ["']?\^\$)(?:[ ="']|$)|^(?:npx )?vitest list\b|^make (?:\S+ )*(?:-n|--just-print)\b/i;
 
-/**
- * A program's own options that have it say something about itself, and run nothing; or, of Python,
- * leave out every assertion (`-O`), or end well after an error (`-i`).
- */
-const ASKS_IT = new RegExp(`^${PYTHON} -(?![WXcm])\\w*[VhOi]\\w*(?: |$)|^(?:node|php|perl) (?:-\\S+ )*-[vh](?: |$)`);
-/** The same by its environment. */
+/** Python without its assertions, or one that ends well after an error, by its environment. */
 const BY_ENVIRONMENT = /\bPYTHON(?:OPTIMIZE|INSPECT)\b/;
 /** Options with which a shell still reads its commands from what it is given. */
 const STILL_READS = /^-(?:[eux]*s?)$/;
@@ -215,26 +248,26 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(its.run)?.[1];
     if (inside !== undefined) return again(`${parts.map((p) => `${p.run} && `).join('')}${inside}`);
     const run = startOf(its.run);
-    const option = RUNS_CODE.test(run) ? INLINE.exec(run) : null;
-    const words = spelt(run.slice(0, option?.index).replace(/\\/g, '/')).split(' ');
-    const [first = '', ...rest] = words;
+    const words = spelt(run.replace(/\\(?=\w)/g, '/')).split(' ');
     const line = words.join(' ');
-    if (RUNS_NOTHING.test(line) || ASKS_IT.test(line)) return false;
+    if (ASKS_IT.test(line)) return false;
     if (RUNS_TESTS.test(line)) return !ONLY_LISTS.test(line) && !/ -[hV](?: |$)/.test(line);
-    if (first.includes('/') && (isOurs(first) || names(first, files))) return true;
-    if (!RUNS_CODE.test(run)) return false;
-    if (option && !nameAScript(rest)) return isShell(run) && again(commandsIn(run.slice(option.index + option[0].length)));
+    if (words[0]!.includes('/') && (isOurs(words[0]!) || names(words[0]!, files))) return true;
+    const commands = GIVES_COMMANDS.exec(run);
+    if (commands) return again(commandsIn(run.slice(commands[0].length)));
     if (isShell(run) && its.given && readsItsHeredoc(run) && (/<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given))) return again(its.given);
-    // As a script to run, not in the code of one, where it may be what is written.
-    if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
-    return names(rest.join(' '), files);
+    const given = givenToRun(line);
+    if (!given) return false;
+    const [script, ...rest] = given as [string, ...string[]];
+    // Or another script, that is given a file of the work.
+    return isOurs(script) || (inDir && /\.\w+$/.test(script)) || names(script, files) || rest.some((word) => files.some((file) => file.split('/').at(-1) === word.split('/').at(-1)));
   });
 }
 
 /** Ways to put something into a file without a program of the work. */
 const WRITES = /(^|[^<>&\d-])>{1,2}(?!&)|^(?:sed|perl) (?:\S+ )*-\w*i|^(?:tee|cp|mv|rm|truncate) /;
 
-const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && INLINE.test(run));
+const mayWrite = (run: string): boolean => WRITES.test(run) || (RUNS_CODE.test(run) && !givenToRun(run));
 
 /**
  * Whether a command changed data itself. Data that a program of the work writes when it is run is
