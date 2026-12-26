@@ -38,3 +38,6 @@
 *.db    binary
 *.sqlite binary
 *.enc   binary
+
+# Kept byte for byte: the checksums beside them are those of the runs.
+benchmarks/**/jobs/** -text
