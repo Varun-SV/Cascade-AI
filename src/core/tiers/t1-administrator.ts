@@ -705,7 +705,8 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
 
   /**
    * What a second look has not seen: texts it never read with the sections that wrote them, and
-   * sections whose answer is all they made. And texts that it removed, which somebody may have asked for.
+   * sections whose answer is all they made or that were never started. And texts that it removed,
+   * which somebody may have asked for.
    */
   private unseenBy(looks: readonly T2Result[], results: readonly T2Result[], request: string): Unseen {
     const workers = looks.flatMap((r) => r.t3Results);
@@ -720,7 +721,11 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       texts, gone,
       // Of a section only the workers that this is so of: its programs have been tried.
       sections: results.flatMap((r) => {
-        if (!producedOutput(r) || r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) return [];
+        if (r.sectionId.startsWith(SECOND_LOOK_SECTION_ID)) return [];
+        // One that was never started, as what it builds on had failed, made nothing that could have
+        // been tried. A repair of the other does not mean that somebody has done this one since.
+        if (r.status === 'BLOCKED' || r.status === 'ESCALATED') return r.userSkipped ? [] : [r];
+        if (!producedOutput(r)) return [];
         const left = r.t3Results.filter((w) => !w.wrote?.length || w.wrote.some((f) => texts.includes(f) || gone.includes(f)));
         return left.length === r.t3Results.length ? [r] : left.length ? [{ ...r, t3Results: left, sectionSummary: '' }] : [];
       }),
@@ -941,10 +946,12 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
         const skipNote = r.userSkipped
           ? '\n[The user was asked to retry or skip this section and explicitly chose to SKIP it. This is an intentional decision, not a failure — do not cite it as a reason to reject.]'
           : '';
+        const part = r.status === 'BLOCKED' ? this.parts.find((p) => p.section.sectionId === r.sectionId)?.section : undefined;
+        const notStarted = part ? `\n[This part was not started, as what it builds on had failed by then. It was to do this: ${part.description.slice(0, 600)}\nSomebody may have done it since, in a part named "Fix …": see whether what it was to make is there.]` : '';
         // Without one the user has taken back since the section was handed in.
         const changeNotes = (r.changes ?? []).filter((c) => !steering || steering.stands(c.id)).map((c) => `\n[While the work was going on the user asked for: "${c.text}". ${c.in
           ? 'This section has worked it in.' : 'Whether it is in this section could not be confirmed: look for it.'}]`).join('');
-        return `**${r.sectionTitle}**\n<work>\n${work[i] || 'Nothing was made.'}\n</work>${skipNote}${changeNotes}`;
+        return `**${r.sectionTitle}**\n<work>\n${work[i] || 'Nothing was made.'}\n</work>${skipNote}${notStarted}${changeNotes}`;
       })
       .join('\n\n');
 

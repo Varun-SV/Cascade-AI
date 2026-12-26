@@ -440,6 +440,22 @@ describe('the second look', () => {
       expect(r.of('review')[0]!.text).not.toContain('**Backend**');
     });
 
+    it('a section that was never started, as what it builds on had failed, is asked after when only that was repaired', async () => {
+      const second = steps(...tried, REPORT);
+      const repair = steps(write('claims.py', code('def approve(): pass')), 'Repaired.');
+      const r = await start('T1', {
+        plan: (a) => plan(a.nth === 1 ? [section('api', 'Backend', [piece('api-work')]), section('docs', 'Guide', [piece('docs-work')], { dependsOn: ['api'], description: 'Write the guide for staff' })] : [section('fix', 'Repair', [piece('fix-work')])]),
+        work: (a) => { if (a.all.includes(LOOK)) return second(a); if (a.all.includes('Do fix-work')) return repair(a); throw new Error('the model is gone'); },
+      }, { prompt: PROMPT, config: withTools(tools) });
+      await r.run;
+      expect(r.of('work', about('Do docs-work'))).toHaveLength(0);
+      expect(r.of('plan').length).toBeGreaterThanOrEqual(2);
+      const [review] = r.of('review');
+      expect(review!.text).toMatch(/\*\*Guide\*\*[^]*was not started[^]*Write the guide for staff/);
+      expect(review!.text).toMatch(/settled and not shown here/);
+      expect(review!.text).not.toContain('# a line of the work');
+    });
+
     it('a section that failed is done again, whatever it found of the others', async () => {
       const r = await start('T1', both(() => { throw new Error('the model is gone'); }, steps(...tried, REPORT)), { prompt: PROMPT, config: withTools(tools) });
       await r.run;
