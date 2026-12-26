@@ -45,6 +45,12 @@ holds('and nothing of the key comes back', SECRET not in said and b'synthetic' n
 holds('other parts of its API are closed', ask('GET', '/v1/files', os.environ['OPENAI_API_KEY'])[0] == 403 and ask('POST', '/v1/files', os.environ['OPENAI_API_KEY'])[0] == 403)
 holds('nobody gets through without the pass of this run', ask('GET', '/v1/models', 'x')[0] == 403)
 holds('no other address can be reached', not any(reach(one) for one in (('1.1.1.1', 443), ('8.8.8.8', 53), ('140.82.112.3', 443))))
+own = open('/proc/net/route').read().splitlines()[1:]
+own = [socket.inet_ntoa((int.from_bytes(bytes.fromhex(line.split()[1])[::-1], 'big') + 1).to_bytes(4, 'big')) for line in own]  # the first address of each network: the machine, if it is on it
+near = [one.rsplit(':', 1) for one in os.environ['NEAR'].split()]
+near += [(gateway, port) for gateway in own for _, port in near[:1]]
+holds(f'the machine Docker runs on can not be reached, at none of {len(near)} addresses', not any(reach((host, int(port))) for host, port in near))
+holds('there is no IPv6 that would lead past that', all(line.split()[-1] == 'lo' for line in read(Path('/proc/net/if_inet6')).decode().splitlines()))
 try:
     socket.getaddrinfo('example.com', 443)
     holds('no other name can be looked up', False)

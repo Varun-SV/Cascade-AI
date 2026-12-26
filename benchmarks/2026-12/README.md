@@ -16,8 +16,8 @@ Cascade against the same model on its own: seven everyday jobs, and 42 bugs from
 - **The model:** `gpt-6.2-sol` through OpenAI's Responses API, on both sides. Costs are at its list price ($2 for a million tokens in, $0.10 where they were cached, $10 out).
 - **Cascade:** commit [`19f69415`](https://github.com/Varun-SV/Cascade-AI/commit/19f69415111320ab15933a04c3472fc9ab96b513) (main after #490, before #493), at Auto depth, with that model for every agent ([`run/cascade.mjs`](run/cascade.mjs)).
 - **The model alone:** three tools (a shell, reading a file, writing a file) in a plain loop, told to go on until the task is done and it has checked it ([`run/alone.mjs`](run/alone.mjs)).
-- **Each run** had a container of its own (`python:3.12` with Node 22) and nothing but the request and its files. The only way out was OpenAI's API. The key was not in there: it was put in on the way. Nothing was stopped for its cost.
-- **To do it again:** the runner here does the same with a second container, [`run/broker.py`](run/broker.py), that holds the key and lets through what the two runners ask OpenAI for, and nothing else. A model's commands see a pass that is good for that one run. They can still use up tokens with it, so set a limit at OpenAI.
+- **Each run** had a container of its own (`python:3.12` with Node 22) and nothing but the request and its files. The only way out was OpenAI's API. The key was not in there: it was put in on the way. The machine that Docker ran on was not shut off from them. Nothing was stopped for its cost.
+- **To do it again:** the runner here does the same with a second container, [`run/broker.py`](run/broker.py), that holds the key and lets through what the two runners ask OpenAI for, and nothing else. Neither can they reach the machine that Docker runs on: Docker's `--internal` alone leaves that open, so the network is an isolated one (Docker 28 or later), and a listener on the machine is tried before every run. If it can be reached, nothing starts. A model's commands see a pass that is good for that one run. They can still use up tokens with it, so set a limit at OpenAI.
 
 ### How the results were checked
 

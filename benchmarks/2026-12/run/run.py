@@ -7,12 +7,13 @@
 
 The key stays out of the container that a model's commands run in. That one has no network but for
 broker.py, in a container of its own, which puts the key in and lets nothing through but OpenAI's API.
+Nor can it reach the machine that Docker runs on: that is tried before every run, which else doesn't start.
 
 For Cascade, CASCADE names a checkout that was built with `npm ci && npm run build`.
-It needs Docker, and Node 22 for Linux at NODE (default: the one on the PATH). It costs what the
+It needs Docker 28 or later, and Node 22 for Linux at NODE (default: the one on the PATH). It costs what the
 model costs: about $0.10 for a run of the model alone, $0.40 to $1.20 for one of Cascade.
 """
-import json, os, secrets, shutil, subprocess, sys, tempfile, time
+import ipaddress, json, os, secrets, shutil, subprocess, sys, tempfile, time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -42,12 +43,58 @@ def docker(*args, **more):
 
 
 @contextmanager
+def listener():
+    """Something that listens on every address of the machine Docker runs on, for a moment. Gives where it could be reached."""
+    name = f'cascade-benchmark-listener-{secrets.token_hex(4)}'
+    docker('run', '-d', '--rm', '--name', name, '--network', 'host', IMAGE, 'python', '-u', '-c',
+           'import http.server, subprocess; s = http.server.ThreadingHTTPServer(("0.0.0.0", 0), http.server.BaseHTTPRequestHandler); print(s.server_port, subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.strip(), flush=True); s.serve_forever()')
+    try:
+        for _ in range(60):
+            said = docker('logs', name).split()
+            if said:
+                break
+            time.sleep(0.2)
+        else:
+            sys.exit('The listener for the check of the network did not start.')
+        yield lambda gateway: ' '.join(f'{address}:{said[0]}' for address in dict.fromkeys([gateway, *said[1:], 'host.docker.internal']) if address.count(':') == 0)
+    finally:
+        subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
+
+
+REACH = '''import socket, sys
+from concurrent.futures import ThreadPoolExecutor
+def one(at):
+    host, port = at.rsplit(':', 1)
+    try: socket.create_connection((host, int(port)), timeout=3).close(); return at
+    except OSError: return None
+print(*filter(None, ThreadPoolExecutor(32).map(one, sys.argv[1:])))'''
+
+
+def reached(network, wanted):
+    """Which of these addresses a container on this network gets through to."""
+    return docker('run', '--rm', *network, IMAGE, 'python', '-c', REACH, *wanted.split()).split()
+
+
+def shut(name):
+    """Nothing is run where the machine itself can be reached: Docker's --internal alone leaves that open."""
+    gateway = str(next(ipaddress.ip_network(docker('network', 'inspect', '-f', '{{(index .IPAM.Config 0).Subnet}}', name)).hosts()))
+    with listener() as where:
+        found = reached(['--network', name], where(gateway))
+    if found:
+        sys.exit(f'Not started: from the network of a run, this machine can be reached at {", ".join(found)}. It needs a Docker that knows gateway_mode_ipv4=isolated (version 28 or later).')
+
+
+@contextmanager
 def way_out(key):
     """A network with nothing on it but the broker. Gives what `docker run` needs to be on it."""
     name, given = f'cascade-benchmark-{secrets.token_hex(4)}', secrets.token_hex(16)
     folder = Path(tempfile.mkdtemp(prefix='broker-'))
-    docker('network', 'create', '--internal', name)
     try:
+        docker('network', 'create', '--internal', '-o', 'com.docker.network.bridge.gateway_mode_ipv4=isolated', name)
+    except subprocess.CalledProcessError as e:
+        sys.exit(f'Not started: Docker could not make a network that is closed off from this machine. {e.stderr.strip()}')
+    try:
+        shut(name)
         # BROKER_ARGS: for where the broker itself needs help to reach OpenAI, such as a proxy.
         docker('run', '-d', '--rm', '--name', name, '-e', 'OPENAI_API_KEY', '-e', 'PASS', '-v', f'{HERE / "broker.py"}:/broker.py:ro', *os.environ.get('BROKER_ARGS', '').split(),
                IMAGE, 'python', '/broker.py', env={**os.environ, 'OPENAI_API_KEY': key, 'PASS': given})
@@ -68,8 +115,10 @@ def way_out(key):
 
 def closed():
     """Looks, from where a model's commands would run, for a made-up key and for other ways out."""
-    with way_out(f'synthetic-{secrets.token_hex(16)}') as network, tempfile.TemporaryDirectory() as out:
-        return subprocess.run(['docker', 'run', '--rm', *network, '-v', f'{HERE / "closed.py"}:/closed.py:ro', '-v', f'{out}:/out', '-v', f'{out}:/work', '-w', '/work', IMAGE, 'python', '/closed.py']).returncode
+    with way_out(f'synthetic-{secrets.token_hex(16)}') as network, tempfile.TemporaryDirectory() as out, listener() as where:
+        near = where('172.17.0.1')
+        print(f'{"ok    " if reached([], near) else "UNSURE"} an ordinary container reaches this machine, so that the check of it means something', flush=True)
+        return subprocess.run(['docker', 'run', '--rm', *network, '-e', f'NEAR={near}', '-v', f'{HERE / "closed.py"}:/closed.py:ro', '-v', f'{out}:/out', '-v', f'{out}:/work', '-w', '/work', IMAGE, 'python', '/closed.py']).returncode
 
 
 def run(job, side):
