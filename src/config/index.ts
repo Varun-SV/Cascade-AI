@@ -35,6 +35,8 @@ import { stripRevokedCredentials, stripRevokedFromConfig, clearAnthropicPins, ha
 import { disambiguateMcpServerNames, type McpServerRename } from '../tools/tool-name.js';
 import { GLOBAL_KEYSTORE_FILE } from '../constants.js';
 import { chatGptPlanReady } from '../auth/chatgpt/store.js';
+import { copilotReady } from '../auth/copilot/account.js';
+import { isPlanBilled } from '../core/router/pricing.js';
 
 // Provider types the setup wizard treats as key-optional (local servers need
 // no credential — see cli/setup/index.tsx's `keyOptional`/ollama handling). A
@@ -42,9 +44,9 @@ import { chatGptPlanReady } from '../auth/chatgpt/store.js';
 // need a key or already has one. Shared by both `cascade`/`cascade run` entry
 // points (src/cli/index.ts) so they can't drift out of sync with what the
 // setup wizard actually allows to be saved as a complete config.
-// 'chatgpt' is here because its row is never typed in by a person: ConfigManager.load()
-// adds it only while a signed-in account approved plan usage (see withChatGptPlan).
-const KEY_OPTIONAL_PROVIDER_TYPES = new Set(['ollama', 'openai-compatible', 'chatgpt']);
+// The plans are here because their rows are never typed in by a person: ConfigManager.load()
+// adds each only while an account that can use it is signed in (see withPlans).
+const KEY_OPTIONAL_PROVIDER_TYPES = new Set(['ollama', 'openai-compatible', 'chatgpt', 'copilot']);
 
 /**
  * Whether a provider entry carries a credential at all.
@@ -103,13 +105,16 @@ function isRoutable(p: { type: string; baseUrl?: string; deploymentName?: string
 }
 
 /**
- * The provider list with the ChatGPT plan in it exactly when it can serve a
- * request: a signed-in account that approved plan usage on THIS machine. There
- * is no key to store, so the row is derived rather than saved.
+ * The provider list with a plan of the person's in it (ChatGPT, GitHub Copilot)
+ * exactly when it can serve a request: an account that may use it is signed in on
+ * THIS machine. There is no key to store, so the rows are derived rather than saved.
  */
-export function withChatGptPlan(providers: ProviderConfig[], dir?: string): ProviderConfig[] {
-  const rest = providers.filter((p) => p.type !== 'chatgpt');
-  return chatGptPlanReady(dir) ? [...rest, { type: 'chatgpt', label: 'ChatGPT plan' }] : rest;
+export function withPlans(providers: ProviderConfig[], dir?: string): ProviderConfig[] {
+  return [
+    ...providers.filter((p) => !isPlanBilled({ provider: p.type })),
+    ...(chatGptPlanReady(dir) ? [{ type: 'chatgpt' as const, label: 'ChatGPT plan' }] : []),
+    ...(copilotReady(dir) ? [{ type: 'copilot' as const, label: 'GitHub Copilot' }] : []),
+  ];
 }
 
 export function hasUsableProvider(
@@ -340,7 +345,7 @@ export class ConfigManager {
     this.config.providers = mergeGlobalCredentials(this.config.providers, ownCreds);
     await this.injectEnvKeys(globalCreds.kept);
     this.config.providers = mergeGlobalCredentials(this.config.providers, globalCreds.kept);
-    this.config.providers = withChatGptPlan(this.config.providers, this.globalDir);
+    this.config.providers = withPlans(this.config.providers, this.globalDir);
     // What a save starts from: its changes since are what it writes to the
     // credential store, over whatever another process saved meanwhile.
     this.providersBase = structuredClone(this.config.providers);
@@ -496,8 +501,8 @@ export class ConfigManager {
     const configPath = statePath(this.workspacePath, STATE.config);
     try {
       await fs.mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
-      // The ChatGPT plan row is derived from the sign-in at every load, never kept in a project's file.
-      await fs.writeFile(configPath, JSON.stringify({ ...config, providers: withoutCredentials(config.providers ?? []).filter((p) => p.type !== 'chatgpt') }, null, 2), 'utf-8');
+      // A plan's row is derived from the sign-in at every load, never kept in a project's file.
+      await fs.writeFile(configPath, JSON.stringify({ ...config, providers: withoutCredentials(config.providers ?? []).filter((p) => !isPlanBilled({ provider: p.type })) }, null, 2), 'utf-8');
     } catch (err) {
       try { undo(); } catch { /* reported below with the write's own failure */ }
       throw err;

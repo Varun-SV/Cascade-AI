@@ -35,6 +35,8 @@ import { linkCommand } from './commands/link.js';
 import {
   chatgptAccountsCommand, chatgptMovedCommand, chatgptSigninCommand, chatgptSignoutCommand, chatgptStatusCommand,
 } from './commands/chatgpt.js';
+import { copilotSigninCommand, copilotSignoutCommand, copilotStatusCommand } from './commands/copilot.js';
+import { copilotClientId } from '../auth/copilot/index.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { askAboutHeldProviders, providersCommand } from './commands/providers.js';
 import { statsCommand } from './commands/stats.js';
@@ -324,6 +326,14 @@ chatgpt
 chatgpt
   .command('import [file]', { hidden: true })
   .action(() => { chatgptMovedCommand(); });
+
+// ── Your GitHub Copilot plan ──
+const copilot = program
+  .command('copilot', { hidden: !copilotClientId() })
+  .description('Use the models of your own GitHub Copilot plan');
+copilot.command('signin').description('Continue with GitHub Copilot: sign in with a code at github.com').action(copilotSigninCommand);
+copilot.command('signout').description('Disconnect GitHub Copilot on this computer').action(copilotSignoutCommand);
+copilot.command('status').description('Who is connected, and what is left of the plan').action(copilotStatusCommand);
 
 // ── This machine's browser, for your cloud runs ──
 const relay = program

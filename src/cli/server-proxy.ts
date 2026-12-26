@@ -12,7 +12,7 @@ import { ConfigManager } from '../config/index.js';
 import { applyProxyConfig } from '../utils/proxy.js';
 
 /** Top-level commands that reach a server without loading the config for a run. */
-export const SERVER_COMMANDS: ReadonlySet<string> = new Set(['login', 'logout', 'whoami', 'chatgpt', 'relay', 'workspace', 'sessions', 'sync', 'update']);
+export const SERVER_COMMANDS: ReadonlySet<string> = new Set(['login', 'logout', 'whoami', 'chatgpt', 'copilot', 'relay', 'workspace', 'sessions', 'sync', 'update']);
 
 /** Puts the saved Proxy setting in force; failing that, the proxy environment. */
 export async function activateSavedProxy(workspace = process.cwd()): Promise<void> {

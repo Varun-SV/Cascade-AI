@@ -10,6 +10,7 @@
 import type { ModelInfo, ProviderType } from '../../types.js';
 import type { MemoryStore } from '../../memory/store.js';
 import type { CascadeRouter } from './index.js';
+import { isPlanBilled } from './pricing.js';
 
 // Models to skip — no specialization query makes sense for these
 const SKIP_PATTERN = /embed|dall-e|whisper|tts|vision|instruct-vision|rerank/i;
@@ -56,9 +57,10 @@ async function fetchOpenRouterModels(): Promise<OpenRouterModel[]> {
 }
 
 async function queryModelDirectly(router: CascadeRouter, model: ModelInfo): Promise<string[]> {
-  // A background call, made at start-up with nobody asking: never on the user's ChatGPT plan,
-  // whose terms allow background use only with express consent.
-  if (router.getModelForTier('T3')?.provider === 'chatgpt') return [];
+  // A background call, made at start-up with nobody asking: never on a plan of the user's.
+  // ChatGPT's terms allow background use only with express consent, and Copilot counts every request.
+  const quick = router.getModelForTier('T3');
+  if (quick && isPlanBilled(quick)) return [];
   try {
     const result = await router.generate('T3', {
       messages: [{

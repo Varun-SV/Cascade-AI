@@ -1,0 +1,70 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import kit from './kit.json' with { type: 'json' };
+import { COPILOT_KIT_VERSION, copilotKitDir, fetchCopilotKit, isCopilotKitHere, kitBytes, kitPackages, kitSystem, loadCopilotKit, removeCopilotKit } from './kit.js';
+
+let dir: string;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-')); vi.stubEnv('CASCADE_GLOBAL_DIR', dir); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+/** A package with one file, as npm would send it. */
+function archive(body: string): Buffer {
+  const head = Buffer.alloc(512);
+  head.write('package/dist/index.js', 0); head.write('0000644', 100); head.write(Buffer.byteLength(body).toString(8).padStart(11, '0'), 124); head.fill(' ', 148, 156); head.write('0', 156); head.write('ustar', 257);
+  head.write(`${head.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0')}\0 `, 148);
+  return gzipSync(Buffer.concat([head, Buffer.from(body), Buffer.alloc(1536 - (Buffer.byteLength(body) % 512))]));
+}
+
+describe('the Copilot kit', () => {
+  it('is pinned for every system Cascade runs on: one version, a checksum and a size for each package', () => {
+    expect(COPILOT_KIT_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    for (const system of Object.keys(kit.systems)) {
+      const packages = kitPackages(system);
+      expect(packages.map((p) => p.name)).toEqual(expect.arrayContaining(['@microsoft/copilot-sdk', `@microsoft/copilot-sdk-${system}`, 'vscode-jsonrpc']));
+      for (const one of packages) { expect(one.integrity).toMatch(/^sha512-[\w+/]{86}==$/); expect(one.bytes).toBeGreaterThan(1000); }
+    }
+    expect([kitSystem('linux', 'x64', '2.36'), kitSystem('linux', 'arm64', ''), kitSystem('darwin', 'arm64', ''), kitSystem('win32', 'x64', '')]).toEqual(['linux-x64', 'linuxmusl-arm64', 'darwin-arm64', 'win32-x64']);
+    expect(() => kitPackages('sunos-x64')).toThrow(/no Copilot kit for this computer/);
+  });
+
+  it('is fetched from npm, checked, and complete or not there at all', async () => {
+    const packages = kitPackages();
+    const bodies = new Map(packages.map((p) => [p.name, archive(p.name === '@microsoft/copilot-sdk' ? 'export const CopilotClient = "real";' : `// ${p.name}`)]));
+    const pinned = packages.map((p) => ({ ...p }));
+    packages.forEach((p) => { const body = bodies.get(p.name)!; p.bytes = body.length; p.integrity = `sha512-${createHash('sha512').update(body).digest('base64')}`; });
+    try {
+      const asked: string[] = [];
+      let damaged = '@microsoft/copilot-sdk';
+      vi.stubGlobal('fetch', async (url: string) => {
+        asked.push(url);
+        const name = packages.find((p) => url.startsWith(`https://registry.npmjs.org/${p.name}/-/`))!.name;
+        const body = Buffer.from(bodies.get(name)!);
+        if (name === damaged) body[body.length - 1] = body.at(-1)! ^ 1;
+        return new Response(body);
+      });
+      await expect(loadCopilotKit()).rejects.toThrow(/not on this computer yet/);
+      await expect(fetchCopilotKit()).rejects.toThrow(/arrived damaged/);
+      expect(await isCopilotKitHere()).toBe(false);
+      damaged = '';
+      fs.mkdirSync(path.join(dir, 'copilot', 'kit-1.0.0'), { recursive: true });
+      const shares: number[] = [];
+      await fetchCopilotKit((share) => shares.push(share));
+      expect(shares.at(-1)).toBe(1);
+      expect(shares).toEqual([...shares].sort((a, b) => a - b));
+      expect(await isCopilotKitHere()).toBe(true);
+      // The one before it, and what was fetched, are gone.
+      expect(fs.readdirSync(path.join(dir, 'copilot'))).toEqual([`kit-${COPILOT_KIT_VERSION}`]);
+      expect(fs.existsSync(path.join(copilotKitDir(), 'node_modules/koffi/dist/index.js'))).toBe(true);
+      const before = asked.length;
+      await fetchCopilotKit();
+      expect(asked).toHaveLength(before);
+      await removeCopilotKit();
+      expect(await isCopilotKitHere()).toBe(false);
+    } finally { packages.forEach((p, i) => Object.assign(p, pinned[i])); }
+    expect(kitBytes()).toBeGreaterThan(50_000_000);
+  });
+});

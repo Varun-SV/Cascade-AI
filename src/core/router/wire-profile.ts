@@ -244,6 +244,9 @@ const CHATGPT: WireProfile = {
   sizeTools: toNamespacedTools,
 };
 
+/** GitHub Copilot (`handOver`): what tools return as text, and pictures beside it. Pictures by address are left out. */
+const COPILOT: WireProfile = { ...RESPONSES, blockHandling: () => 'blocks', sendsUrlImages: false, readsTopLevelImages: true };
+
 const PROFILES: Record<ProviderType, WireProfile> = {
   anthropic: ANTHROPIC,
   gemini: GEMINI,
@@ -254,6 +257,7 @@ const PROFILES: Record<ProviderType, WireProfile> = {
   'openai-compatible': OPENAI,
   ollama: OLLAMA,
   chatgpt: CHATGPT,
+  copilot: COPILOT,
 };
 
 /**

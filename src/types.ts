@@ -12,7 +12,9 @@ export type ProviderType =
   | 'openai-compatible'
   | 'ollama'
   /** "ChatGPT plan": the user's own ChatGPT subscription via Sign in with ChatGPT (CLI and desktop only). */
-  | 'chatgpt';
+  | 'chatgpt'
+  /** The person's own GitHub Copilot plan, through GitHub's kit. */
+  | 'copilot';
 
 export interface ModelInfo {
   id: string;

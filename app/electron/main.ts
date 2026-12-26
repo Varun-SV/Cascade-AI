@@ -678,7 +678,7 @@ function registerIPC(): void {
       }
       // Onboarding with the ChatGPT plan: the sign-in already happened, and IS the provider. Take it
       // into the live config so the usable-provider check below sees it, and so the wizard can finish.
-      if (cfg.provider === 'chatgpt') syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
+      if (cfg.provider === 'chatgpt') syncPlanRow(cascadeConfig, (loadCore() as unknown as { withPlans: PlanRowFn }).withPlans);
       // Prefer a user-supplied base URL (Azure / OpenAI-compatible endpoint) over
       // the provider's built-in default — onboarding used to drop it entirely.
       const baseUrl = cfg.baseUrl?.trim() || mapped.baseUrl;
@@ -974,7 +974,7 @@ function registerIPC(): void {
     // and the next run (each builds its own Cascade over this object) sees it.
     onChanged: () => {
       if (!cascadeConfig) return;
-      syncPlanRow(cascadeConfig, (loadCore() as unknown as { withChatGptPlan: PlanRowFn }).withChatGptPlan);
+      syncPlanRow(cascadeConfig, (loadCore() as unknown as { withPlans: PlanRowFn }).withPlans);
     },
   });
   // A folder on this computer as a cloud run's workspace: serves with the same pairing; off until turned on.

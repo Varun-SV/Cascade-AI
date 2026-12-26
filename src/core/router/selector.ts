@@ -10,7 +10,7 @@ import {
   VISION_MODEL_PRIORITY,
   MODELS,
 } from '../../constants.js';
-import { withResolvedPricing } from './pricing.js';
+import { isPlanBilled, withResolvedPricing } from './pricing.js';
 import { excludedFromAuto } from './lifecycle.js';
 
 /**
@@ -291,9 +291,9 @@ export class ModelSelector {
     if (this.discovered.size) {
       const tierProviders = new Set<ProviderType>();
       for (const key of priority) { const m = MODELS[key]; if (m) tierProviders.add(m.provider); }
-      // The plan's models have no place in the bundled chains; when signed in
+      // A plan's models have no place in the bundled chains; when signed in
       // they are the account's own list, and compete as discovered models.
-      if (this.availableProviders.has('chatgpt')) tierProviders.add('chatgpt');
+      for (const plan of ['chatgpt', 'copilot'] as const) if (this.availableProviders.has(plan)) tierProviders.add(plan);
       const have = new Set(candidates.map((c) => c.id));
       const found: ModelInfo[] = [];
       for (const model of this.availableModels.values()) {
@@ -354,7 +354,7 @@ export class ModelSelector {
     if (overrideModelId.includes(':')) {
       const parts = overrideModelId.split(':');
       const prefix = parts[0]!.toLowerCase();
-      const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt'];
+      const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt', 'copilot'];
       if (validProviders.includes(prefix)) {
         providerStr = prefix as ProviderType;
         actualId = parts.slice(1).join(':');
@@ -371,10 +371,10 @@ export class ModelSelector {
     if (registered && (!providerStr || registered.provider === providerStr)) {
       return registered;
     }
-    // ChatGPT plan models are registered as `chatgpt:<slug>`, because a slug
-    // can equal an OpenAI API model id and ids are the key of this map.
-    if (providerStr === 'chatgpt') {
-      const plan = this.availableModels.get(`chatgpt:${actualId}`);
+    // A plan's models are registered as `chatgpt:<slug>` and `copilot:<id>`, because
+    // each can equal an API model id and ids are the key of this map.
+    if (providerStr && isPlanBilled({ provider: providerStr })) {
+      const plan = this.availableModels.get(`${providerStr}:${actualId}`);
       if (plan) return plan;
     }
 
@@ -399,9 +399,9 @@ export class ModelSelector {
       // the catalogue has never heard of used to be born at $0/$0, which read
       // as "free" everywhere downstream.
       const dynamicModel: ModelInfo = withResolvedPricing({
-        id: providerStr === 'chatgpt' ? `chatgpt:${actualId}` : actualId,
+        id: isPlanBilled({ provider: providerStr }) ? `${providerStr}:${actualId}` : actualId,
         name: actualId,
-        ...(providerStr === 'chatgpt' ? { baseModelId: actualId } : {}),
+        ...(isPlanBilled({ provider: providerStr }) ? { baseModelId: actualId } : {}),
         provider: providerStr,
         contextWindow: 128_000,
         isVisionCapable: false,

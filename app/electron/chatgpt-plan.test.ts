@@ -7,7 +7,7 @@ import { ChatGptAuth } from '../../src/auth/chatgpt/manager.js';
 import { updateStore } from '../../src/auth/chatgpt/store.js';
 import { isPlanModel, isUsageLimitMessage, refreshOnPlanChange, usingPlan } from '../src/lib/chatgpt-plan.js';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan.js';
-import { hasUsableProvider, withChatGptPlan } from '../../src/config/index.js';
+import { hasUsableProvider, withPlans } from '../../src/config/index.js';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-chatgpt-app-')); });
@@ -126,7 +126,7 @@ describe('window helpers', () => {
 });
 
 describe('onboarding with only the ChatGPT plan', () => {
-  const withPlan: PlanRowFn = (p) => withChatGptPlan(p as never, dir) as never;
+  const withPlan: PlanRowFn = (p) => withPlans(p as never, dir) as never;
   it('is not finishable before a sign-in, and a successful sign-in is the usable provider', () => {
     const config: { providers: Array<{ type: string }> } = { providers: [] };
     syncPlanRow(config, withPlan);

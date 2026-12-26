@@ -54,6 +54,9 @@ import { AnthropicProvider } from '../../providers/anthropic.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
+import { CopilotProvider } from '../../providers/copilot.js';
+import { copilotSignIn } from '../../auth/copilot/index.js';
+import { connectCopilot, copilotStatusText, disconnectCopilot } from '../commands/copilot.js';
 import { chatGptStatusText, signInChatGpt, signOutChatGpt, usesChatGptPlan } from '../commands/chatgpt.js';
 import type { BaseProvider } from '../../providers/base.js';
 import { getTheme } from '../themes/index.js';
@@ -346,6 +349,7 @@ async function refreshModelCache(store: MemoryStore, providers: CascadeConfig['p
       else if (provider.type === 'ollama') instance = new OllamaProvider(provider, dummyModel);
       else if (provider.type === 'openai-compatible') instance = new OpenAICompatibleProvider(provider, dummyModel);
       else if (provider.type === 'chatgpt') instance = new ChatGptProvider(provider, dummyModel);
+      else if (provider.type === 'copilot') instance = new CopilotProvider(provider, dummyModel, { signIn: copilotSignIn() });
       else if (provider.type === 'azure') {
         const { AzureOpenAIProvider } = await import('../../providers/azure.js');
         instance = new AzureOpenAIProvider(provider, dummyModel);
@@ -887,6 +891,17 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         return text;
       }
       case 'chatgpt-status': return chatGptStatusText();
+      case 'copilot-signin': {
+        const text = await connectCopilot(progress);
+        if (text.startsWith('✓')) await reloadConfig().catch(() => undefined);
+        return text;
+      }
+      case 'copilot-signout': {
+        const text = await disconnectCopilot();
+        await reloadConfig().catch(() => undefined);
+        return text;
+      }
+      case 'copilot-status': return copilotStatusText();
       case 'sync-push': return pushSettings(workspacePath, passphrase ?? '');
       case 'sync-pull': {
         const out = await pullSettings(workspacePath, passphrase ?? '');
@@ -2183,7 +2198,7 @@ async function validateConfiguredModels(config: CascadeConfig): Promise<string |
 export function inferProviderFromModelId(id: string, providers: CascadeConfig['providers']): ProviderType | null {
   if (id.includes(':')) {
     const prefix = id.split(':')[0]!.toLowerCase();
-    const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt'];
+    const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'ollama', 'chatgpt', 'copilot'];
     if (validProviders.includes(prefix)) {
       return prefix as ProviderType;
     }
