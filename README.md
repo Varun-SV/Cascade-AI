@@ -197,60 +197,43 @@ Workers on one run share a board so they don't each pay to find out the same thi
 
 ## How Cascade compares with a model on its own
 
-A harness is only worth using if it never does worse than the model it wraps. Cascade was run side by side with the **bare model**: the same model with three tools (shell, read a file, write a file) in a plain loop on the OpenAI Responses API, with no planner and no retries. Every task ran in a fresh folder. Pass or fail is decided by tests the model never saw. Runs were made on 7 December 2026, on `main` after 0.99.14 (the fixes ship in 0.99.15).
+A team of agents takes longer and costs more than one model. It is only worth it if the work comes out better. So we gave seven everyday jobs to Cascade and to the same model on its own, three times each, and checked every result against a list neither had seen.
 
-### Benchmark tasks: 12 Exercism Polyglot exercises and one SWE-bench issue
-
-All 13 tasks with one model pinned to every tier:
-
-| Model | Passed | Time | Tokens | Cost |
-|---|---|---|---|---|
-| GPT-6 Luna, alone | 13 of 13 | 204 s | 239k | $0.015 |
-| Cascade on GPT-6 Luna | 13 of 13 | 382 s | 948k | $0.048 |
-| GPT-6.2 Sol, alone | 13 of 13 | 162 s | 91k | $0.15 |
-| Cascade on GPT-6.2 Sol | 13 of 13 | 293 s | 585k | $0.57 |
-
-Before the 0.99.15 fixes, Cascade on Luna failed the SWE-bench task (`sympy-24562`) in 4 runs out of 4, a task Luna alone fixed every time. The cause was that Luna's tool calls went through Chat Completions, where they run with no reasoning at all.
-
-### Two business tasks
-
-Each was judged by hidden tests, and the code was read for quality.
-
-| Task | Model alone (GPT-6.2 Sol) | Cascade |
+| | Cascade | Model alone |
 |---|---|---|
-| **Simple:** clean a messy sales CSV into a Markdown revenue report | Passed, 12 s, $0.011 | Passed, 35 s, $0.044 (pinned to Sol) |
-| **Complex:** an inventory service with a SQLite store, a JSON WSGI API, a CLI, tests and a README, to a fixed interface | Passed, 48 s, $0.047 | Pinned to Sol, default budget: **failed** 1 of 4 hidden tests, 506 s, $0.45<br>Cascade Auto, budget raised: **passed**, 634 s, $0.44 |
+| **Runs with nothing missed** | **16 of 21** | 8 of 21 |
+| Checks missed, of 537 | 7 | 16 |
+| Cost of a run, on average | $0.58 | $0.10 |
+| Time of a run, on average | 6 min | 1.5 min |
 
-On the complex task, the default per-task budget of 200,000 tokens was too small, and the run stopped starting new work partway through. In that run a duplicate item sent without a quantity returned 400 instead of the 409 the spec asked for. The work had been split across workers, and the one building the API never saw that quantity defaults to 0. With `budget.maxTokensPerRun` at 2,000,000 and `budget.maxCostPerRunUsd` at $2, and no models pinned, Cascade Auto planned on GPT-6.1 Sol, did most of the building on GPT-5.6 Luna, and passed every hidden test.
+Checks missed in each of the three runs, where 0 is a run with nothing missed:
 
-### A vague business brief
-
-The tasks above spell out what to build. Real requests often don't. This one asks for an expense tool for a small studio that "should behave like proper finance software", and nothing more. A hidden test of 27 checks then looks for what a careful engineer would add without being told: no expenses dated in the future, nobody approving their own claim, money kept exact, records that can't be lost.
-
-| Run | Hidden checks (27) | Time | Cost |
+| Job | Checks | Cascade | Model alone |
 |---|---|---|---|
-| GPT-6.2 Sol, alone (2 runs) | Failed both | 57–58 s | $0.055–0.060 |
-| GPT-6 Luna, alone (2 runs) | Failed both | 30–31 s | $0.003 |
-| Cascade Auto before these changes (4 runs) | Failed all 4 | 807–1,126 s | $0.29–1.23 |
-| Cascade Auto, 1.0, Thorough (2 runs) | **Passed all 27** in one run; fell short in the other | 708–719 s | $0.69–0.74 |
+| School library: loans, renewals and a waiting list | 27 | 0, 0, 0 | 0, 0, 1 |
+| Theatre: selling 120 numbered seats, online and at the box office | 28 | 1, 0, 0 | 1, 1, 1 |
+| Housing co-op: written votes | 27 | 0, 0, 0 | 0, 0, 0 |
+| Roofing company: working hours and wages | 27 | 0, 0, 0 | 1, 2, 2 |
+| Museum: short links for posters, as a web service | 23 | 0, 0, 0 | 0, 0, 1 |
+| Sports club: who has paid the yearly fee, from a member list and a bank statement | 25 | 0, 0, 1 | 0, 1, 1 |
+| School class: a three-day trip with budget, rooms, programme and a letter to the parents | 22 | 2, 1, 2 | 2, 1, 1 |
 
-The difference comes from steps a Thorough run now takes before building and after it:
+**How it was measured**
 
-- it writes down the unstated requirements;
-- it starts from built-in checklists for common kinds of work;
-- a cheaper model drafts the plan and the strongest one reviews it;
-- every worker sees the whole request;
-- acceptance tests are written before the work and run after it.
+- GPT-6.2 Sol on both sides, on 25 and 26 December 2026. Cascade ran at **Auto** depth, with that model for every agent. The model alone had three tools (shell, read a file, write a file) in a plain loop, and was told to check its work.
+- We wrote the jobs ourselves, in the words of the people who would ask for them. Neither side saw the checks: a program that uses the result, and looks for what was asked and for what any careful person would think of, such as no wages for hours that lie in the future.
+- Cascade was tuned on other jobs, never on these.
+- Three checks turned out to be unfair and were corrected before Cascade had run any of these jobs. Three runs of the model alone were repeated, as we had not told it which folder its files belong in; that helped the model.
+- Costs are at the model's list price.
 
-Those runs also used about 40% fewer tokens than the earlier Cascade runs.
+**What this shows**
 
-### What this shows
+- **Cascade is more careful, not cleverer.** What the model alone misses is rarely the main thing. It is the roofer who clocks on twice, the show on a day that doesn't exist, the member who may have paid after all. A second worker tries what the first one made and puts right what it finds.
+- **It isn't perfect.** It missed something in 5 of 21 runs. In the class trip it did no better than the model alone: the letter never said clearly what the price covers.
+- **It takes about four times as long and costs five to six times as much.** For a quick answer, choose **Quick** depth.
+- **42 runs are a small test.** A difference as large as this in runs with nothing missed would come about by chance roughly 3 times in 100.
 
-- **Correctness.** On every task here, Cascade now passes what the model passes on its own.
-- **Quality.** Every passing solution changed only what the task needed. No tests were edited, nothing was hard-coded to the tests, and no scratch files were left behind. The code read as idiomatic, with clear names and error handling. On the sales report, Cascade's code was cleaner than the bare model's.
-- **Where the request leaves things unsaid.** On the vague brief, the model alone missed rules a careful engineer would follow in every run. Cascade's Thorough runs are the only ones that met all of them, though not yet every time.
-- **Speed and cost.** Cascade spends time and tokens on planning, review and checking. On single-agent tasks it takes about 1.8 to 1.9 times as long and uses 4 to 6 times the tokens. On a multi-part build, where the work is split across a planner, managers and workers, it takes 10 or more times as long. For a quick answer, choose **Quick** depth; for work that has to be right, **Thorough**.
-- **Fixed since the runs above:** workers used to see only their own part of the plan, so a detail stated once in the request could be missed. Every manager and worker now sees the whole request next to its part.
+On small tasks that are described exactly, a good model alone already gets everything right, and Cascade only costs more. Those measurements, and all from earlier versions, are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Install and quick start
 
