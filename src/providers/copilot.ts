@@ -145,8 +145,7 @@ export class CopilotProvider extends BaseProvider {
       for (const model of models) efforts.set(model.id, model.supportedReasoningEfforts ?? []);
       const usable = usableModels(models);
       if (!usable.length) {
-        throw new CopilotError(models.length ? `None of the models that GitHub offers on this Copilot plan can be used here (${models.slice(0, 8).map((model) => model.id).join(', ')}).`
-          : 'GitHub offers no model on this Copilot plan.', 'not_eligible');
+        throw new CopilotError(`None of the models that GitHub offers on this Copilot plan can be used here (${models.slice(0, 8).map((model) => model.id).join(', ')}).`, 'not_eligible');
       }
       return usable;
     } catch (e) {
@@ -170,10 +169,13 @@ export function effortFor(thinking: GenerateOptions['thinking'], known: readonly
 /** `auto` and its like stand for a choice of Copilot's own. Where there are models to choose from, Cascade does that. */
 const PICKS_ITSELF = /^(?:auto|fusion)\b/;
 
-/** What Cascade offers of a plan's models. Copilot Free and Student have `auto` and nothing else: then it is that. */
+/**
+ * What Cascade offers of a plan's models. Copilot Free and Student have `auto` and nothing else: then
+ * it is that. GitHub's list is empty for them, and doesn't name it.
+ */
 export function usableModels(models: readonly CopilotModel[]): ModelInfo[] {
   const usable = models.flatMap(toModelInfo);
-  const auto = models.find((model) => model.id === 'auto' && model.policy?.state !== 'disabled');
+  const auto = models.length ? models.find((model) => model.id === 'auto' && model.policy?.state !== 'disabled') : { id: 'auto' };
   if (usable.length || !auto) return usable;
   // Not known by a name that something else could have.
   const { baseModelId: _, ...info } = infoOf(auto);

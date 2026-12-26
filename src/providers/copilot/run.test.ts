@@ -24,6 +24,7 @@ export class CopilotClient {
   async stop() {} async forceStop() {} async ping() {} async deleteSession() {}
   rpc = { models: { list: async () => { if (script().listFails) throw new Error(script().listFails); return { models: script().models }; } }, account: { getQuota: async () => ({ quotaSnapshots: {} }) } };
   async createSession(options) {
+    if (script().refuses) throw new Error(script().refuses);
     const handlers = new Set();
     const emit = (type, data = {}) => { for (const h of handlers) h({ type, data }); };
     return {
@@ -67,8 +68,8 @@ async function say(prompt: string, how: { fastAnswer?: boolean } = { fastAnswer:
 }
 
 describe('a run on nothing but a Copilot plan', () => {
-  it('works on a free plan, where GitHub offers its own choice and nothing else, and says what that was', async () => {
-    script({ models: [{ id: 'auto', name: 'Auto' }], answers: 'gpt-5.6-mini' });
+  it.each([['an empty list, as it does', []], ['its own choice', [{ id: 'auto', name: 'Auto' }]]])('works on a free plan, for which GitHub gives %s, and says which model it was', async (_what, models) => {
+    script({ models, answers: 'gpt-5.6-mini' });
     const { result, why } = await say('Hi');
     expect(result.output).toBe('Hello there.');
     expect(result.usage.estimatedCostUsd).toBe(0);
@@ -77,7 +78,7 @@ describe('a run on nothing but a Copilot plan', () => {
   });
 
   it('spends one request on a simple question, as a free plan has few', async () => {
-    script({ models: [{ id: 'auto', name: 'Auto' }], answers: 'gpt-5.6-mini' });
+    script({ models: [], answers: 'gpt-5.6-mini' });
     expect((await say('Hi', {})).result.output).toBe('Hello there.');
     expect(asked()).toHaveLength(1);
   });
@@ -96,7 +97,8 @@ describe('a run on nothing but a Copilot plan', () => {
 
   it.each([
     [{ listFails: 'HTTP 503 from api.githubcopilot.com' }, /HTTP 503 from api\.githubcopilot\.com/],
-    [{ models: [] }, /GitHub offers no model on this Copilot plan/],
+    [{ models: [], refuses: 'No models are available, please check your Copilot policies and subscription.' }, /No models are available, please check your Copilot policies/],
+    [{ models: [{ id: 'claude-x', policy: { state: 'disabled' } }] }, /None of the models that GitHub offers .*\(claude-x\)/],
     [{ models: [{ id: 'fusion' }, { id: 'auto', policy: { state: 'disabled' } }] }, /None of the models that GitHub offers .*\(fusion, auto\)/],
   ])('says why there is no model, and asks for no API key (%j)', async (what, words) => {
     script(what);
