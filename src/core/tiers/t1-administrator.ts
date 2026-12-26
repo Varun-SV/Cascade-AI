@@ -713,7 +713,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
     const { theirs, maybe } = this.filesOfRun(request);
     // A database that the work left when it was tried is nobody's; one that was to be filled is somebody's.
     const asked = (f: string) => !isLeftBehind(f) || this.askedFor(request)(f);
-    const texts = theirs.filter((f) => isToRead(f) && asked(f) && !read.has(f) && !(isLeftBehind(f) && triedIt(workers, f)));
+    const texts = theirs.filter((f) => isToRead(f) && asked(f) && !read.has(f) && !(isLeftBehind(f) && triedIt(workers, f, { root: this.toolRegistry.getWorkspaceRoot?.() ?? '', files: [...theirs, ...maybe] })));
     const there = new Set([...theirs, ...maybe]);
     const gone = [...new Set(workers.flatMap((w) => w.removed ?? []))].filter((f) => !there.has(f) && asked(f));
     return {

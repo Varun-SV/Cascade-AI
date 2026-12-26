@@ -3261,7 +3261,7 @@ Begin execution now.`;
       const compares = /(^|[;&|]\s*)(cmp|diff)\s/.test(command);
       const changedTheWork = gone.length > 0 || changed.some(isProgram) || editsData(command, changed);
       if (!ok ? compares || !readsOnly : changedTheWork) this.tried = [];
-      if (ok && !readsOnly) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined)].slice(-20);
+      if (ok && !readsOnly) this.tried = [...this.tried, ...evidenceOf(command, changedTheWork ? [...changed, ...gone] : undefined).map((one) => (tc.input['cwd'] ? `cd '${String(tc.input['cwd']).replace(/'/g, '')}'\n${one}` : one))].slice(-20);
     } else if (ok && this.isFileOperation(tc.name) && canBeTried(String(tc.input['path'] ?? ''))) this.tried = [];
   }
 

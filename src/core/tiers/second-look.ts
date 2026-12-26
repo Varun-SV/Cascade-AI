@@ -22,6 +22,7 @@ import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeRouter } from '../router/index.js';
 import { readGuardedWorkspaceFile } from '../../tools/utils/guarded-read.js';
 import { plannedCallUsd } from '../router/run-budget.js';
+import { readCommand } from './shell-evidence.js';
 
 export const SECOND_LOOK_SECTION_ID = 'second-look';
 export const SECOND_LOOK_TITLE = 'Second look';
@@ -110,184 +111,20 @@ const RUNS_CODE = /^(?:python[\d.]*|py|node|bun|deno|tsx|ts-node|npx|bash|sh|zsh
 /** The code of a script, as a command that runs it. */
 export const asCommand = (code: string): string => `run_code <<'END_OF_CODE'\n${code}\nEND_OF_CODE`;
 
-/** One command of a longer one: what it is given (a heredoc), and what stands between it and the next. */
-interface Part { run: string; given: string; tag: string; then: '&&' | '||' | '|' | '&' | ';' }
-
-/** More commands than this are nobody's test run, and slow to go through. */
-const MOST_PARTS = 500;
-/** What changes how the rest is to be read, or runs something out of sight. A virtual environment is what `source` is for. */
-const CHANGES_THE_REST = /^(?:eval|alias|coproc|shopt|enable|builtin|(?:source|\.) (?!\S*\/activate(?: |$)))/;
-
 /**
- * All that a command runs, in order, read as a shell reads it: quotes, `$(…)`, comments, heredocs.
- * Null for what is not understood in full. Nothing is made of that, however well it went.
- */
-function partsOf(command: string): Part[] | null {
-  const parts: Part[] = [];
-  const waiting: Array<{ part: number; tag: string }> = []; // Heredocs that begin at the end of the line.
-  let run = '';
-  let quote = '';
-  let deep = 0;
-  const end = (then: Part['then']) => {
-    if (run.trim()) parts.push({ run: run.trim(), given: '', tag: '', then });
-    run = '';
-  };
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]!;
-    const next = command[i + 1];
-    if (parts.length > MOST_PARTS) return null;
-    if (c === '\\' && quote !== "'") {
-      if (next !== '\n') run += c + (next ?? '');
-      else run += ' ';
-      i++;
-    } else if (quote) {
-      if (c === quote) quote = '';
-      run += c;
-    } else if (c === '"' || c === "'" || c === '`') {
-      quote = c;
-      run += c;
-    } else if (c === '(' && /[<>]/.test(command[i - 1] ?? '')) return null; // `> >(tee out.txt)`
-    else if (c === '(' && (deep || command[i - 1] === '$')) { deep++; run += c; }
-    else if (c === ')' && deep) { deep--; run += c; }
-    else if (deep) run += c;
-    else if (c === '#' && !/\S/.test(command[i - 1] ?? ' ')) {
-      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
-    } else if (c === '<' && next === '<' && command[i + 2] !== '<') {
-      const [all, tag] = /^<<-?[ \t]*["']?([\w.-]+)["']?/.exec(command.slice(i, i + 200)) ?? [];
-      if (!all || !tag) return null;
-      waiting.push({ part: parts.length, tag });
-      run += all;
-      i += all.length - 1;
-    } else if (c === '<' && next === '<') { run += '<<<'; i += 2; }
-    else if (c === '\n') {
-      end(';');
-      for (const { part, tag } of waiting.splice(0)) {
-        const rest = command.slice(i + 1);
-        const lines = rest.split('\n', rest.length);
-        const at = lines.findIndex((line) => line.trim() === tag);
-        const body = at < 0 ? lines : lines.slice(0, at);
-        const its = parts[part];
-        if (its) { its.given = its.given ? `${its.given}\n${body.join('\n')}` : body.join('\n'); its.tag = tag; }
-        i += body.join('\n').length + (at < 0 ? 0 : (body.length ? 1 : 0) + lines[at]!.length + 1);
-      }
-    } else if (c === ';') end(';');
-    else if (c === '|') { const then = next === '|' ? '||' : '|'; end(then); if (next === '|' || next === '&') i++; }
-    else if (c === '&' && next === '&') { end('&&'); i++; }
-    else if (c === '&' && next !== '>' && !/[<>]/.test(command[i - 1] ?? '')) end('&');
-    else run += c;
-  }
-  if (quote || deep) return null;
-  end(';');
-  return parts.some((p) => CHANGES_THE_REST.test(p.run)) ? null : parts;
-}
-
-const ENDS_BADLY = /^(?:exit|return) (?:[1-9]|"?\$)|^false$/;
-/** What comes before a command whose outcome is not that of the whole, or that may not have run at all. */
-const MASKED = /^(?:if|elif|while|until|then|else|!)\s/;
-
-/** `for x in a b`: its body runs, as it has something to go through. */
-const RUNS_ITS_BODY = /^for \w+ in (?!.*[$*?[`])\S/;
-const roundOnes = (run: string): number => { const bare = run.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ''); return bare.split('(').length - bare.split(')').length; };
-
-/** The blocks that a part stands in, and for each whether that is sure to run. `ended`: the command may have ended by then, and well. */
-function wayTo(parts: readonly Part[], at: number): { open: boolean[]; ended: boolean } {
-  const open: Array<{ by: string; sure: boolean }> = [];
-  const upTo = (ended: boolean) => ({ open: open.map((b) => b.sure), ended });
-  for (let i = 0; i < at; i++) {
-    const run = parts[i]!.run.replace(/^(?:do|then|else)\s+/, '');
-    const before = parts[i - 1]?.then === '&' ? ';' : parts[i - 1]?.then ?? ';'; // After `a &` the next one runs as after `a;`.
-    if (/^(?:exec|break|continue|trap)\b/.test(run)) return upTo(true);
-    if (/^(?:exit|return)\b(?!\s+[1-9])/.test(run) && !(before === '||' && /^exit "?\$\?"?$/.test(run))) return upTo(true);
-    const word = /^(?:if|while|until|case|select|for|fi|done|esac)\b/.exec(run)?.[0];
-    if (word === 'fi' || word === 'done' || word === 'esac') { open.pop(); continue; }
-    if (word) open.push({ by: word, sure: before === ';' && RUNS_ITS_BODY.test(run) });
-    else if (/^(?:function\s|[\w-]+\s*\(\))/.test(run)) open.push({ by: '{', sure: false });
-    else if (run.startsWith('{')) open.push({ by: '{', sure: before === ';' });
-    else if (run.startsWith('(') && roundOnes(run) > 0) open.push({ by: '(', sure: before === ';' });
-    else if (open.at(-1)?.by === (run.startsWith('}') ? '{' : '(') && (run.startsWith('}') || roundOnes(run) < 0)) open.pop();
-  }
-  return upTo(false);
-}
-
-/**
- * Whether this part is sure to have run when the whole command went well. Not in a branch, or in a
- * loop that may have had nothing to do: where the way through is not plain, nobody works it out.
- */
-function surelyRan(parts: readonly Part[], at: number): boolean {
-  const { open, ended } = wayTo(parts, at);
-  return !ended && open.every(Boolean);
-}
-
-/** What `set` has switched on by then, and not off again: on only at the outermost, where it is sure to have run. */
-function optionsAt(parts: readonly Part[], at: number): { errexit: boolean; pipefail: boolean } {
-  const on = { errexit: false, pipefail: false };
-  parts.slice(0, at).forEach(({ run }, i) => {
-    if (!/^(?:(?:do|then|else|\{|\()\s*)?set /.test(run)) return;
-    const way = wayTo(parts, i);
-    const surely = run.startsWith('set ') && !way.ended && !way.open.length && (parts[i - 1]?.then ?? ';') === ';';
-    const words = run.slice(run.indexOf('set ')).split(/\s+/).slice(1);
-    const turn = (name: string | undefined, to: boolean) => { if ((name === 'errexit' || name === 'pipefail') && (surely || !to)) on[name] = to; };
-    for (let w = 0; w < words.length; w++) {
-      const [, sign, letters] = /^([-+])(\w+)$/.exec(words[w]!) ?? [];
-      if (!sign || !letters) continue;
-      if (letters.includes('e')) turn('errexit', sign === '-');
-      if (letters.includes('o')) turn(words[++w], sign === '-');
-    }
-  });
-  return on;
-}
-
-/**
- * Whether this part has gone well, given that the whole command has. In `python3 -m unittest || true`
- * and `python3 -m unittest | tail` nobody knows; nor in `python3 -m unittest; ls`, but for `set -e`.
- */
-function wentWell(parts: readonly Part[], at: number): boolean {
-  const { run } = parts[at]!;
-  if (/^if ! /.test(run) && parts[at]!.then === ';') return ENDS_BADLY.test(parts[at + 1]?.run.replace(/^then\s+/, '') ?? '');
-  if (MASKED.test(run) || parts[at - 1]?.then === '||' || !surelyRan(parts, at)) return false;
-  const { errexit, pipefail } = optionsAt(parts, at);
-  let i = at;
-  let alone = true; // Nothing comes after it in its list (`a && b`) so far.
-  for (; i < parts.length && parts[i]!.then !== ';'; i++) {
-    const { then } = parts[i]!;
-    if (then === '&') return false; // In the background: nobody waits for how it went.
-    if (then === '|' && alone && !pipefail) return false;
-    if (then === '||') {
-      const instead = parts.slice(i + 1);
-      const block = instead[0]?.run.startsWith('{') ? instead.slice(0, instead.findIndex((p) => p.run === '}') + 1) : instead.slice(0, 1);
-      return block.some((p) => ENDS_BADLY.test(p.run.replace(/^\{\s*/, '')));
-    }
-    if (then === '&&') alone = false;
-  }
-  const rest = parts.slice(i + 1).filter((p) => !/^(?:fi|\}|\))$/.test(p.run));
-  if (!rest.length) return true;
-  if (alone && parts[at - 1]?.then !== '&&' && errexit) return true;
-  // Kept for later: `result=$?`, and in the end `exit $result`, or a test of it.
-  if (i !== at) return false;
-  if (/^exit "?\$\?"?$/.test(rest[0]!.run)) return true;
-  const name = /^(\w+)=\$\?$/.exec(rest[0]!.run)?.[1];
-  const last = rest.slice(rest.map((p) => p.then).lastIndexOf(';', rest.length - 2) + 1);
-  return name !== undefined && last.every((p) => /^(?:exit|test|\[\[?|\(\()/.test(p.run)) && last.some((p) => new RegExp(`\\b${name}\\b`).test(p.run));
-}
-
-/**
- * What a command that went well as a whole says for certain to have gone well, each as a command of
- * its own, with the folder and the names it goes by. Where it changed files (`changed`) of the work
- * itself: only what it ran after the last part that wrote one of them, and nothing where no part can
- * be made out that did.
+ * What a command that went well as a whole says for certain to have run and gone well
+ * (shell-evidence.ts), each as a command of its own, with the folder and the names it goes by.
+ * Where it changed files (`changed`) of the work itself: only what it ran after the last part that
+ * wrote one of them, and nothing where no part can be made out that did.
  */
 export function evidenceOf(command: string, changed?: readonly string[]): string[] {
-  const parts = partsOf(command);
-  if (!parts) return [];
+  const read = readCommand(command);
+  if (!read) return [];
   const names = changed?.map((f) => f.split('/').at(-1)!);
-  const wrote = names ? parts.map((p) => (p.given || mayWrite(startOf(p.run))) && names.some((name) => p.run.includes(name) || p.given.includes(name))).lastIndexOf(true) : -1;
-  if (names && wrote < 0) return [];
-  const around: string[] = [];
-  return parts.flatMap((p, at) => {
-    if (/^(?:cd |(?:export )?\w+=\S*$)/.test(p.run)) around.push(p.run);
-    if (at <= wrote || !wentWell(parts, at)) return [];
-    return [[...around, p.run, ...(p.tag ? [p.given, p.tag] : [])].join('\n')];
-  });
+  const wrote = names ? read.all.map((p) => (p.given || mayWrite(startOf(p.run))) && names.some((name) => p.run.includes(name) || p.given.includes(name))).lastIndexOf(true) : -1;
+  // One in the background may still have been at it.
+  if (names && (wrote < 0 || read.behind)) return [];
+  return read.all.slice(wrote + 1).filter((p) => read.sure.has(p)).map((p) => [...p.around, p.run, ...(p.tag ? [p.given, p.tag] : [])].join('\n'));
 }
 
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
@@ -346,7 +183,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     // A folder that is kept in a variable first.
     const kept = new Map<string, string>();
     const spelt = (text: string) => (kept.size ? text.replace(/\$\{?(\w+)\}?/g, (as, name: string) => kept.get(name) ?? as) : text);
-    const parts = partsOf(one) ?? [];
+    const parts = [...(readCommand(one)?.all ?? [])];
     const its = parts.pop();
     for (const { run } of parts) {
       const own = /^(?:export )?(\w+)=["']?([^\s"']*)["']?$/.exec(run);
@@ -355,7 +192,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     }
     if (!its) return false;
     // What it prints is kept in a variable: `out=$(python3 check.py)`.
-    const inside = /^(?:export )?\w+="?\$\((.*)\)"?$/.exec(its.run)?.[1];
+    const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(its.run)?.[1];
     if (inside !== undefined) return again([...parts.map((p) => p.run), inside].join('\n'));
     const run = startOf(its.run);
     const code = codeIn(run);
@@ -370,7 +207,9 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     if (code === undefined && names(rest.join(' '), files)) return true;
     // What a shell is given are commands again.
     const tries = (text: string) => (/^(?:bash|sh|zsh) /.test(run) ? again(text) : triesTheWork(text, files));
-    return Boolean((code && tries(code)) || (its.given && tries(its.given)));
+    // A heredoc is a script for a program that has no other, and input for one that has.
+    const itsScript = its.given && code === undefined && !/^\S+(?:\s+-\S*)*\s+[^\s<>&|-]/.test(run.replace(/\d?(?:<<-?\s?["']?[\w.-]+["']?|&?[<>]{1,2}&?\s?\S+)/g, ' ').trim());
+    return Boolean((code && tries(code)) || (itsScript && tries(its.given)));
   });
 }
 
@@ -388,7 +227,7 @@ export function editsData(command: string, changed: readonly string[]): boolean 
   const data = changed.filter((f) => canBeTried(f) && !isProgram(f)).map((f) => f.split('/').at(-1)!);
   const named = (text: string) => data.some((name) => text.includes(name));
   if (!data.length) return false;
-  return partsOf(command)?.some((p) => named(p.given) || (named(p.run) && mayWrite(startOf(p.run)))) ?? true;
+  return readCommand(command)?.all.some((p) => named(p.given) || (named(p.run) && mayWrite(startOf(p.run)))) ?? true;
 }
 
 /**
@@ -406,10 +245,35 @@ export const isToRead = (file: string): boolean => !canBeTried(file) && !NOT_THE
 /** By its name alone: it can be what somebody asked for all the same. */
 export const isLeftBehind = (file: string): boolean => LEFT_BEHIND.test(file);
 
+/** The files that a command names, by their path in the project, as far as that is certain. */
+function pathsIn(command: string, root: string, several: boolean): Set<string> {
+  const lines = readCommand(command)?.all ?? [];
+  const its = lines.at(-1);
+  const found = new Set<string>();
+  if (!its) return found;
+  let folder = root;
+  for (const run of its.around.filter((r) => r.startsWith('cd '))) {
+    const to = run.slice(3).trim().replace(/^(["'])(.*)\1$/, '$2');
+    if (/[$~*?`"'\\]|^-/.test(to)) return found;
+    folder = path.posix.resolve(folder, to);
+  }
+  const text = `${its.run}\n${its.given}`;
+  // Put together, or from another folder: a name alone does not say which of several files it is.
+  const byName = !several || !/\b(?:join|Path|chdir|resolve|dirname)\b/.test(text);
+  for (const [word] of text.matchAll(/[^\s"'`()[\]{},;:=<>|&]+/g)) {
+    if (/[$~*?\\]/.test(word) || (!byName && !word.includes('/'))) continue;
+    const inside = path.posix.relative(root, path.posix.resolve(folder, word));
+    if (inside && !inside.startsWith('..')) found.add(inside);
+  }
+  return found;
+}
+
 /** Whether a second look has tried this very file: a database can't be read, but its entries can be counted. */
-export const triedIt = (looks: ReadonlyArray<Pick<T3ResultPayload, 'tried'>>, file: string): boolean =>
-  // By its whole name: `claims.py` is not `claims.db`.
-  looks.some((l) => l.tried?.some((command) => command.includes(file.split('/').at(-1)!) && concernsTheWork(command, { dir: '\0', files: [file] })));
+export function triedIt(looks: ReadonlyArray<Pick<T3ResultPayload, 'tried'>>, file: string, { root, files }: { root: string; files: readonly string[] }): boolean {
+  const name = file.split('/').at(-1)!;
+  const several = files.filter((f) => f.split('/').at(-1) === name).length > 1;
+  return looks.some((l) => l.tried?.some((command) => concernsTheWork(command, { dir: '\0', files: [file] }) && pathsIn(command, root.replace(/\\/g, '/'), several).has(file)));
+}
 
 const plain = (line: string): string => line.replace(/\s+/g, ' ').trim();
 /** The number that `file_read`, `cat -n` and `grep -n` put before a line. */

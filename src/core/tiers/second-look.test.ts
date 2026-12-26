@@ -8,7 +8,7 @@ import { FAIL, PASS, about, gate, piece, plan, section, start, type Ask, type Sa
 import { RunMemory } from '../knowledge/run-memory.js';
 import { BaseTool } from '../../tools/base.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { LinesSeen, asCommand, concernsTheWork, editsData, evidenceOf, isProgram, secondLookPrompt, worthSecondLook } from './second-look.js';
+import { LinesSeen, asCommand, concernsTheWork, editsData, evidenceOf, isProgram, triedIt, secondLookPrompt, worthSecondLook } from './second-look.js';
 
 // Many of these are up to three whole runs, with commands in a real sandbox: 3.5 s each on a CI machine that has nothing else to do.
 vi.setConfig({ testTimeout: 20_000 });
@@ -83,6 +83,7 @@ describe('concernsTheWork', () => {
     // Where it is not certain that `set -e`, or the check itself, has run at all.
     'if false; then echo skip; set -e; fi; python3 -m unittest; echo done', 'if test -f x; then echo skip; python3 -m unittest; fi', 'case $x in a) echo a; python3 -m unittest;; esac', 'while test -f x; do echo a; python3 -m unittest; done',
     'test -f x || { echo no; python3 -m unittest; }', 'set -e; test -f x && { echo yes; python3 -m unittest; }; ls', 'for f in *.py; do python3 -m unittest || exit 1; done', 'for f in $(ls); do python3 -m unittest || exit 1; done',
+    'if false; then echo checking; if ! python3 -m unittest; then exit 1; fi; fi', 'if ! python3 -m unittest; then exit 1; fi & wait',
     'exit 0; python3 -m unittest', 'test -f x || exit 0; python3 -m unittest', 'test -f x || exit $x; python3 -m unittest', 'run() { echo a; python3 -m unittest; }; ls', "trap 'exit 0' EXIT; python3 -m unittest", 'for t in a b; do continue; python3 -m unittest || exit 1; done',
     '(set -e; ls); python3 -m unittest; ls', 'for t in a b; do set -e; done; if test -f x; then echo a; python3 -m unittest; ls; fi',
     'set -e; set +e; python3 -m unittest; echo done', 'set -euo pipefail\nset +o errexit\npython3 -m unittest\nls', 'set -eo pipefail; set +o pipefail; python3 -m unittest | tail -5; ls', 'test -f x && set -e; python3 -m unittest; ls', 'set -u; python3 -m unittest; ls', 'set -o noclobber; python3 -m unittest; ls',
@@ -141,6 +142,26 @@ describe('editsData', () => {
   });
   it('is by hand where nobody can say what the command does', () => { expect(editsData('eval "$x"', ['rates.csv'])).toBe(true); });
   it('says nothing of a program or a text', () => { expect(editsData('echo bad > a.py', ['a.py', 'b.md'])).toBe(false); });
+});
+
+describe('triedIt', () => {
+  const files = ['old/claims.db', 'new/claims.db', 'claims.db', 'data/rates.db'];
+  const tried = (command: string, file: string) => triedIt([{ tried: evidenceOf(command) }], file, { root: '/work', files });
+  const count = (at: string) => `python3 -c "import sqlite3; assert sqlite3.connect('${at}').execute('select 1')"`;
+  it('goes by the path of the file, from the folder that the command was in', () => {
+    expect(files.filter((f) => tried(count('old/claims.db'), f))).toEqual(['old/claims.db']);
+    expect(files.filter((f) => tried(count('./new/../old/claims.db'), f))).toEqual(['old/claims.db']);
+    expect(files.filter((f) => tried(count('/work/new/claims.db'), f))).toEqual(['new/claims.db']);
+    expect(files.filter((f) => tried(`cd new && ${count('claims.db')}`, f))).toEqual(['new/claims.db']);
+    expect(files.filter((f) => tried(`cd /work/old; ${count('../new/claims.db')}`, f))).toEqual(['new/claims.db']);
+    expect(files.filter((f) => tried(`(cd new && ls); ${count('claims.db')}`, f))).toEqual(['claims.db']);
+    expect(files.filter((f) => tried(count('data/rates.db'), f))).toEqual(['data/rates.db']);
+  });
+  it('is not sure where the path is put together, or somewhere else', () => {
+    for (const command of [count("' + folder + '/claims.db"), `python3 -c "from pathlib import Path; assert (Path('old') / 'claims.db').stat().st_size == 9"`, count('/tmp/claims.db'), count('/elsewhere/old/claims.db'), count('my-claims.db'), `cd "$X" && ${count('claims.db')}`]) {
+      expect(files.filter((f) => tried(command, f)), command).toEqual([]);
+    }
+  });
 });
 
 describe('LinesSeen', () => {
@@ -361,6 +382,17 @@ describe('the second look', () => {
         expect(await go([fill, 'Filled.'], [see(`node -e "if (require('fs').readFileSync('claims.db', 'utf8') !== 'one entry') process.exit(1)"`)], { files: ['claims.db'] })).toHaveLength(0);
         expect(await go([fill, 'Filled.'], [see('cat audit.log')], { prompt: `${PROMPT}, and write what was done to audit.log` })).toHaveLength(0);
         expect(await go([fill, write('.gitignore', '*.db'), 'Filled.'], [])).toHaveLength(0);
+      });
+      it('is told from another of the same name in another folder', async () => {
+        const two = { toolCalls: [{ id: 'two', name: 'shell', input: { command: `node -e "const f = require('fs'); for (const d of ['old', 'new']) { f.mkdirSync(d); f.writeFileSync(d + '/claims.db', 'one entry of ' + d); }"` } }] };
+        const check = (file: string) => see(`node -e "if (!require('fs').readFileSync('${file}', 'utf8').startsWith('one entry')) process.exit(1)"`);
+        const files = ['old/claims.db', 'new/claims.db'];
+        const [review] = await go([two, 'Filled.'], [check('old/claims.db')], { files });
+        expect(review!.text).toMatch(/not shown here: new\/claims\.db/);
+        expect(review!.text).not.toMatch(/not shown here: [^\n]*old\/claims\.db/);
+        expect(await go([two, 'Filled.'], [check('old/claims.db'), check('new/claims.db')], { files })).toHaveLength(0);
+        const inNew = { toolCalls: [{ id: 'in', name: 'shell', input: { ...check('claims.db').toolCalls[0]!.input, cwd: 'new' } }] };
+        expect(await go([two, 'Filled.'], [check('old/claims.db'), inNew], { files })).toHaveLength(0);
       });
       it('is asked after when it was removed', async () => {
         const [review] = await go([fill, 'Filled.'], [see(`node -e "require('fs').unlinkSync('claims.db')"`)], { files: ['claims.db'] });
