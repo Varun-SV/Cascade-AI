@@ -76,6 +76,7 @@ import { nextToGo, saidReducer, type SaidAction, type SaidState } from '../../co
 import type { SteerOptions, SteerUpdate } from '../../core/steering/steering.js';
 import { terminalDictation } from '../dictation/index.js';
 import { intoBox } from '../../core/speech/insert.js';
+import { LiveAnswer } from './live-answer.js';
 import { HintBar } from './components/HintBar.js';
 import { ApprovalPrompt } from './components/ApprovalPrompt.js';
 import { ModelsDisplay, type ModelPickerSelection } from './components/ModelsDisplay.js';
@@ -1327,16 +1328,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       rootTierIdRef.current = tierId;
       recordNodeEvent({ tierId, role, label: rootLabel(role), currentAction: 'Starting…', status: 'ACTIVE' });
     };
-    let currentStreamBuffer = '';
-    let streamThrottleTimeout: NodeJS.Timeout | null = null;
-    const flushStream = () => { if (currentStreamBuffer) { dispatch({ type: 'APPEND_STREAM', text: currentStreamBuffer }); currentStreamBuffer = ''; } streamThrottleTimeout = null; };
-    const onStream = ({ text, tierId, primary }: { text: string; tierId: string; primary?: boolean }) => {
-      // Hide non-root streams from main chat — except tokens the orchestrator
-      // marks primary (the fast-answer path streams as 'fast', never as root).
-      if (tierId !== rootTierIdRef.current && primary !== true) return;
-      currentStreamBuffer += (text ?? '');
-      if (!streamThrottleTimeout) streamThrottleTimeout = setTimeout(flushStream, 50);
-    };
+    const answer = new LiveAnswer(() => rootTierIdRef.current, {
+      append: (text) => dispatch({ type: 'APPEND_STREAM', text }),
+      replace: (text) => dispatch({ type: 'REPLACE_STREAM', text }),
+    });
     // tier:status fires very frequently during execution. Coalesce into 100ms
     // batches so we don't trigger SET_TREE + UPDATE_COST on every event — the
     // unbatched version flickered badly on maximized terminals.
@@ -1368,10 +1363,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     // Also attached at startup; this covers a router made since (a reconfigure).
     attachCostNotice(cascade.getRouter(), config, dispatch);
     cascade.on('tier:root', onRoot);
-    cascade.on('stream:token', onStream);
-    // Corrected: this takes the place of what was written, or what comes next does.
-    const onReplace = ({ text }: { text: string }) => { currentStreamBuffer = ''; dispatch({ type: 'REPLACE_STREAM', text }); };
-    cascade.on('stream:replace', onReplace);
+    cascade.on('stream:token', answer.token);
+    cascade.on('stream:replace', answer.replace);
     cascade.on('steer', (update: SteerUpdate) => mark({ type: 'stands', said: { ...update, sessionId: TERMINAL } }));
     cascade.on('tier:status', (ev: TierStatusEvent) => {
       pendingStatusEvents.push(ev);
@@ -1515,7 +1508,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       for (const { text, options } of early) cascade.steer(text, options);
       const result = await running;
       steered = result.steered;
-      flushStream();
+      answer.flush();
       flushStatus();
       flushPeerEvents();
       const stats = cascade.getRouter().getStats();
@@ -1591,7 +1584,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     }
     finally {
       noteStep(null);
-      if (streamThrottleTimeout) { clearTimeout(streamThrottleTimeout); streamThrottleTimeout = null; }
+      answer.stop();
       if (statusThrottleTimeout) { clearTimeout(statusThrottleTimeout); statusThrottleTimeout = null; }
       if (peerThrottleTimeout) { clearTimeout(peerThrottleTimeout); peerThrottleTimeout = null; }
       setActivityVersion((v) => v + 1);
