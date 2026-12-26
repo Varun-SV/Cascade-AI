@@ -129,7 +129,7 @@ export function evidenceOf(command: string, changed?: readonly string[]): string
 
 const startOf = (run: string): string => run.replace(/[ \t]+/g, ' ').replace(BEFORE_IT, '');
 /** Also behind other options: `bash -lc`, `python3 -Bc`. */
-const INLINE = /\s-(?:[a-zA-Z]*[cep]|-eval|-print)\s+/;
+const INLINE = /\s-(?:[BuEsSIOqeulx]*c|[wnlp]*e|p|r|-eval|-print)\s+/;
 /**
  * The code of a script that is typed into the command itself: `python3 -c "…"`. '' where it can't
  * be told what it is: put together from pieces, or filled in by the shell around it (`"… $? …"`).
@@ -170,7 +170,8 @@ const HIDES_ERRORS = /\bexcept\b|\bcatch\b|\bsuppress\s*\(/;
  * not to be known for certain from its text. This asks for the plain signs, and for more of them
  * where a failure could go by unseen.
  */
-function triesTheWork(code: string, files: readonly string[]): boolean {
+function triesTheWork(script: string, files: readonly string[]): boolean {
+  const code = script.replace(/\bconsole\s?\.\s?assert\b/g, 'console.log'); // It only says so.
   if (!names(code, files) || ENDS_WELL.test(code)) return false;
   const started = code.match(STARTS)?.length ?? 0;
   if (started > (code.match(CHECKED)?.length ?? 0)) return LOOKS_AT_IT.test(code) || (ASKS_FOR_IT.test(code) && FAILS.test(code));
@@ -194,10 +195,15 @@ const RUNS_NOTHING = new RegExp(`^(?:node (?:--check|-c)|${PYTHON} -m (?:py_comp
 /** A test runner that is asked for its tests, or to get them ready, and runs none; or is content when there are none. */
 const ONLY_LISTS = / (?:--co(?:llect-?only)?|--list(?:-?tests)?|-list|--fixtures(?:-per-test)?|--markers|--setup-(?:plan|only)|--dry-run|--no-run|--passWithNoTests|-DskipTests|-Dmaven\.test\.skip|-run ["']?\^\$)(?:[ ="']|$)|^(?:npx )?vitest list\b|^make (?:\S+ )*(?:-n|--just-print)\b/i;
 
-/** A program's own options that have it say something about itself, and run nothing. */
-const ASKS_IT = new RegExp(`^${PYTHON} -\\w*[Vh]\\w*(?: |$)|^(?:node|php|perl) (?:-\\S+ )*-[vh](?: |$)`);
+/**
+ * A program's own options that have it say something about itself, and run nothing; or, of Python,
+ * leave out every assertion (`-O`), or end well after an error (`-i`).
+ */
+const ASKS_IT = new RegExp(`^${PYTHON} -(?![WXcm])\\w*[VhOi]\\w*(?: |$)|^(?:node|php|perl) (?:-\\S+ )*-[vh](?: |$)`);
+/** The same by its environment. */
+const BY_ENVIRONMENT = /\bPYTHON(?:OPTIMIZE|INSPECT)\b/;
 /** Options with which a program still reads its script from what it is given. */
-const STILL_READS = /^(?:-|-[BuEsSIOqex]+|--no-warnings|--input-type=\w+)$/;
+const STILL_READS = /^(?:-|-[BuEsSIqex]+|--no-warnings|--input-type=\w+)$/;
 /** A heredoc is the script of a program that gets nothing else to run, and that nothing else is given to read. */
 function readsItsHeredoc(run: string): boolean {
   const bare = run.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'Q');
@@ -217,6 +223,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
   // The run's folder, also when it is written with a star.
   const isOurs = (text: string) => text.includes(dir) || text.includes(`${dir.slice(0, dir.lastIndexOf('/'))}/*`);
   const again = (text: string) => deep < 2 && concernsTheWork(text, { dir, files }, deep + 1);
+  if (BY_ENVIRONMENT.test(command)) return false;
   return evidenceOf(command).some((one) => {
     let inDir = false;
     // A folder that is kept in a variable first.
@@ -246,7 +253,7 @@ export function concernsTheWork(command: string, { dir, files }: TheWork, deep =
     if (rest.some((word) => !/[()]/.test(word) && (isOurs(word) || (inDir && /^[\w./-]+\.\w+$/.test(word))))) return true;
     if (code === undefined && names(rest.join(' '), files)) return true;
     // What a shell is given are commands again.
-    const tries = (text: string) => (isShell(run) ? again(text) : triesTheWork(text, files));
+    const tries = (text: string) => (isShell(run) ? again(text) : triesTheWork(/^php /.test(run) ? text.replace(/\bassert\b/g, '') : text, files));
     // A heredoc is a script for a program that has no other, and input for one that has.
     const itsScript = its.given && code === undefined && readsItsHeredoc(run) && (!isShell(run) || /<<-?\s*["']/.test(run) || !/[$\\`]/.test(its.given));
     return Boolean((code && tries(code)) || (itsScript && tries(its.given)));
