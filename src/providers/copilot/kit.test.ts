@@ -77,6 +77,12 @@ describe('the Copilot kit', () => {
       fs.writeFileSync(left, swapped);
       fs.writeFileSync(path.join(dir, 'copilot', 'download', `vscode-jsonrpc-${good.version}.tgz`), bodies.get('vscode-jsonrpc')!);
       asked.length = 0;
+      // Just enough room, with what an interrupted download has already put there.
+      const cut = packages.find((p) => p.name === 'koffi')!;
+      const begun = bodies.get('koffi')!.subarray(0, 50);
+      fs.writeFileSync(path.join(dir, 'copilot', 'download', `koffi-${cut.version}.tgz.part`), begun);
+      const there = swapped.length + bodies.get('vscode-jsonrpc')!.length + begun.length;
+      vi.spyOn(fs.promises, 'statfs').mockResolvedValueOnce({ bavail: packages.reduce((sum, p) => sum + p.bytes, 0) * 4 - there, bsize: 1 } as fs.StatsFs);
       const shares: number[] = [];
       await fetchCopilotKit((share) => shares.push(share));
       expect(shares.at(-1)).toBe(1);

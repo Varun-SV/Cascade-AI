@@ -69,7 +69,8 @@ export async function fetchCopilotKit(onProgress: (share: number) => void = () =
     await fs.mkdir(parts, { recursive: true });
     await fs.rm(target, { recursive: true, force: true });
     const archiveOf = (one: KitPackage): string => path.join(parts, `${one.name.replace(/[^\w.-]/g, '-')}-${one.version}.tgz`);
-    const there = (await Promise.all(packages.map((one) => sizeOf(archiveOf(one))))).reduce((sum, bytes) => sum + bytes, 0);
+    // What is there already, an interrupted download included, is not needed again.
+    const there = (await Promise.all(packages.map(async (one) => Math.min(one.bytes, await sizeOf(archiveOf(one)) || await sizeOf(`${archiveOf(one)}.part`))))).reduce((sum, bytes) => sum + bytes, 0);
     await needRoom(all * ROOM - there);
     let before = 0;
     const archives: Array<[KitPackage, string]> = [];
