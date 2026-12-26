@@ -1,3 +1,4 @@
 export { CopilotAccount, copilotClientId, copilotReady, copilotSignIn, copilotUsable, readCopilotAccount } from './account.js';
 export { askForDeviceCode, awaitDevice, renew, tokenForCode, whoIs, type DeviceCode, type GitHubToken } from './github.js';
 export { COPILOT_CONSENT_URL, COPILOT_NOTICE, connectCopilotHere, copilotQuotas, disconnectCopilotHere, quotaText, type CopilotStep } from './connect.js';
+export { copilotSignInFor, lendCopilot } from './lent.js';

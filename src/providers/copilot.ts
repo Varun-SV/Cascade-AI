@@ -56,6 +56,10 @@ export class CopilotProvider extends BaseProvider {
 
   async generateStream(options: GenerateOptions, onChunk: (chunk: StreamChunk) => void): Promise<GenerateResult> {
     options.signal?.throwIfAborted();
+    return this.host.use((client) => this.ask(client, options, onChunk));
+  }
+
+  private async ask(client: CopilotClient, options: GenerateOptions, onChunk: (chunk: StreamChunk) => void): Promise<GenerateResult> {
     let shown = false;
     const onText = (text: string): void => { shown = true; onChunk({ text }); };
     const known = [...this.waiting].find((turn) => turn.isAwaiting(options));
@@ -69,7 +73,6 @@ export class CopilotProvider extends BaseProvider {
         if (options.signal?.aborted || shown || (e instanceof CopilotError && e.kind !== 'unavailable')) throw e;
       }
     }
-    const client = await this.host.client();
     const turn = await CopilotTurn.open(client, this.sessionFor(options)).catch((e: unknown) => { throw this.opening(e, client); });
     try {
       return this.finish(turn, options, await turn.begin(options, onText), onChunk);
@@ -125,7 +128,7 @@ export class CopilotProvider extends BaseProvider {
   override async listModels(): Promise<ModelInfo[]> {
     try {
       const { accessToken } = await this.deps.signIn.token();
-      const { models } = await (await this.host.client()).rpc.models.list({ gitHubToken: accessToken });
+      const { models } = await this.host.use((client) => client.rpc.models.list({ gitHubToken: accessToken }));
       for (const model of models) efforts.set(model.id, model.supportedReasoningEfforts ?? []);
       return models.flatMap(toModelInfo);
     } catch {

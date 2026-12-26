@@ -26,7 +26,7 @@ import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { CopilotProvider } from '../../providers/copilot.js';
-import { copilotSignIn } from '../../auth/copilot/index.js';
+import { copilotSignInFor } from '../../auth/copilot/index.js';
 import { OpenAIProvider } from '../../providers/openai.js';
 import { ProviderUnreachableError } from '../../providers/base.js';
 import { KEYS_PLACE, NoUsableProviderError, NotAvailableError, refusal } from '../../providers/refusal.js';
@@ -2881,7 +2881,7 @@ export class CascadeRouter extends EventEmitter {
       case 'ollama': return new OllamaProvider(cfg, model);
       case 'openai-compatible': return new OpenAICompatibleProvider(cfg, model);
       case 'chatgpt': return new ChatGptProvider(cfg, model);
-      case 'copilot': return new CopilotProvider(cfg, model, { signIn: copilotSignIn() });
+      case 'copilot': return new CopilotProvider(cfg, model, { signIn: copilotSignInFor(cfg) });
       default:
         throw new Error(`Unsupported provider type: ${String(cfg.type)}`);
     }

@@ -30,7 +30,9 @@ WORKDIR /repo
 ENV NODE_ENV=production
 # annotate_image draws its labels as SVG text through sharp's libvips, which
 # needs a font on the system: slim images have none, and labels came out blank.
-RUN apt-get update && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core \
+# GitHub's Copilot kit, fetched when somebody connects Copilot, trusts the system's certificates
+# and reads them with the system's OpenSSL. The slim image has neither.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates fontconfig fonts-dejavu-core libssl3 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /repo/node_modules ./node_modules

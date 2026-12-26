@@ -58,6 +58,7 @@ import { registerShareRoutes } from './shares.js';
 import { registerScheduleRoutes, type ScheduleRunner } from './schedules.js';
 import { Notifier, registerPushRoutes } from './push.js';
 import { registerAppAccessRoutes } from './app-access.js';
+import { copilotAccounts, registerCopilotRoutes } from './copilot.js';
 import { registerAppOAuthRoutes } from './app-oauth.js';
 
 const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
@@ -306,6 +307,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       googleEnabled: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
       googleClientId: env.GOOGLE_CLIENT_ID ?? null,
       devLoginEnabled: env.CLOUD_DEV_BYPASS,
+      // Whether a person can connect their own GitHub Copilot plan here (copilot.ts).
+      copilot: copilotAccounts(env, store).offered,
       // Whether a user's own device can serve their runs a browser here.
       browserRelay: Boolean(options.browserRelay),
       // Whether a user's own desktop can serve their runs a coding workspace here.
@@ -1807,6 +1810,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   registerAppAccessRoutes(app, env, store);
   // Sign in with Cascade: OAuth for outside apps. See app-oauth.ts.
   registerAppOAuthRoutes(app, env, store);
+  // A person's own GitHub Copilot plan for their runs. See copilot.ts.
+  registerCopilotRoutes(app, env, store);
   registerProjectRoutes(app, env, store);
   registerShareRoutes(app, env, store);
   registerScheduleRoutes(app, env, store, options.scheduleRunner);

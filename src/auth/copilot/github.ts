@@ -35,7 +35,8 @@ async function ask(url: string, body: Record<string, string>, fetchIt: FetchLike
     throw new CopilotError(`GitHub could not be reached (${e instanceof Error ? e.message : String(e)}). Check the connection and try again.`, 'unavailable');
   }
   const answer = await res.json().catch(() => null) as Record<string, unknown> | null;
-  if (res.status >= 500 || !answer) throw new CopilotError(`GitHub could not answer (HTTP ${res.status}). Try again shortly.`, 'unavailable', res.status);
+  // GitHub says what is wrong with a sign-in in an answer of 200: anything else is somebody in between.
+  if (res.status >= 400 || !answer) throw new CopilotError(`GitHub could not be asked (HTTP ${res.status}${typeof answer?.['message'] === 'string' ? `: ${answer['message'].slice(0, 160)}` : ''}). A proxy or firewall may be in the way; otherwise try again shortly.`, 'unavailable', res.status);
   return answer;
 }
 

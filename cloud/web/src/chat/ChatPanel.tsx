@@ -95,6 +95,8 @@ interface Props {
   contextTokens?: number;
   contextWindow?: number;
   onAddKey?: () => void;
+  /** Whether a person can use their own GitHub Copilot plan on this server. */
+  copilotOffered?: boolean;
   onManageSkills?: () => void;
   onManageConnectors?: () => void;
   /** Open /why on one reply (the top bar's saved figure asks for the latest). */
@@ -156,7 +158,7 @@ export default function ChatPanel({
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   clarifications, onAnswerClarification,
   browserMode, onBrowserModeChange, browserAvailable, browserOwnOnly, runDetail, userName, contextTokens = 0, contextWindow = 0,
-  onAddKey, onManageSkills, onManageConnectors, whyRequest, onOpenSpend, approval,
+  onAddKey, copilotOffered, onManageSkills, onManageConnectors, whyRequest, onOpenSpend, approval,
   compactionNotice, providerNotice, knowledgeNotice, browserRefusedNotice, browserDeviceNotice, browserAllowance, activity, browserLiveView, browserActive,
   browserFrame, browserTaskId, browserStreaming, browserHuman, browserCapturing, browserConfirmed, browserNotice,
   onStopBrowser, onTakeOverBrowser, onHandBackBrowser, onBrowserInput, onBrowserCapture,
@@ -432,7 +434,7 @@ export default function ChatPanel({
             {!hasProviders && (
               <div className={note}>
                 <KeyRound size={14} className="shrink-0 text-ink-500" />
-                <span className="flex-1">Add a key from OpenAI, Anthropic, Google or another AI provider to start.</span>
+                <span className="flex-1">Add a key from OpenAI, Anthropic, Google or another AI provider{copilotOffered ? ', or use your GitHub Copilot plan,' : ''} to start.</span>
                 {onAddKey && <button type="button" onClick={onAddKey} className="cz-btn cz-btn-ghost cz-btn-sm">Add a key</button>}
               </div>
             )}

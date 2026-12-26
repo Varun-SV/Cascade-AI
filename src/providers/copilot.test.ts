@@ -186,6 +186,21 @@ describe('CopilotProvider', () => {
     expect(fs.existsSync(baseDirectory)).toBe(false);
   });
 
+  it('lets the runtime go when nobody has needed it for ten minutes, and not while somebody does', async () => {
+    vi.useFakeTimers();
+    const { provider, host, seen } = fakeKit({ say: 'ok' });
+    await provider.generate({ messages: [user('Hi')] });
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    let done = (): void => {};
+    const using = host.use(() => new Promise<void>((r) => { done = r; }));
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(seen.stopped).toBe(0);
+    done();
+    await using;
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    expect(seen.stopped).toBe(1);
+  });
+
   it('lists what the plan offers, with no price, and thinks as hard as the model can', async () => {
     const { provider, seen } = fakeKit();
     expect(await provider.listModels()).toEqual([expect.objectContaining({ id: 'copilot:claude-x', name: 'Claude X', provider: 'copilot', baseModelId: 'claude-x', contextWindow: 90_000, maxOutputTokens: 8_000, isVisionCapable: true, supportsToolUse: true, pricingUnknown: false, inputCostPer1kTokens: 0 })]);

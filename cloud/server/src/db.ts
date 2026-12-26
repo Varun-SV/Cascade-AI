@@ -691,6 +691,15 @@ export class CloudStore {
         summary TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       );
+
+      -- A person's own GitHub Copilot plan (copilot.ts). The blob is their GitHub token,
+      -- AES-256-GCM; null once GitHub no longer renews it, with the login kept to say whose it was.
+      CREATE TABLE IF NOT EXISTS copilot_accounts (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        login TEXT NOT NULL,
+        blob TEXT,
+        updated_at INTEGER NOT NULL
+      );
     `);
 
     // Additive columns — ALTER ... ADD COLUMN throws if the column already
@@ -2379,6 +2388,19 @@ export class CloudStore {
 
   deleteAppProviderKeys(userId: string): boolean {
     return this.db.prepare('DELETE FROM app_provider_keys WHERE user_id = ?').run(userId).changes > 0;
+  }
+
+  setCopilotAccount(userId: string, login: string, blob: string | null, now: number): void {
+    this.db.prepare(`INSERT INTO copilot_accounts (user_id, login, blob, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET login = excluded.login, blob = excluded.blob, updated_at = excluded.updated_at`).run(userId, login, blob, now);
+  }
+
+  getCopilotAccount(userId: string): { login: string; blob: string | null } | null {
+    return (this.db.prepare('SELECT login, blob FROM copilot_accounts WHERE user_id = ?').get(userId) as { login: string; blob: string | null } | undefined) ?? null;
+  }
+
+  deleteCopilotAccount(userId: string): boolean {
+    return this.db.prepare('DELETE FROM copilot_accounts WHERE user_id = ?').run(userId).changes > 0;
   }
 
   /** Notes a grant's use, at most once per `everyMs`, so a busy key is not a write per call. */

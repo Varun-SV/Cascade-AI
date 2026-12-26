@@ -65,6 +65,8 @@ describe('signing in with a code', () => {
     expect(asked[0]![1]).toEqual({ client_id: 'Iv1', client_secret: 's3', code: 'the-code', redirect_uri: 'https://x/cb', code_verifier: 'the-verifier' });
     await expect(tokenForCode({ clientId: 'Iv1', clientSecret: 's3', redirectUri: 'x' }, 'c', 'v', github({ error: 'bad_verification_code' }).fetchIt)).rejects.toMatchObject({ kind: 'failed' });
     await expect(renew('Iv1', 'ghr', undefined, github(json({}, 502)).fetchIt)).rejects.toMatchObject({ kind: 'unavailable' });
+    // A firewall in between answers for GitHub.
+    await expect(askForDeviceCode('Iv1', github(json({ message: 'Blocked by your company' }, 403)).fetchIt)).rejects.toMatchObject({ kind: 'unavailable', message: expect.stringContaining('HTTP 403: Blocked by your company') as string });
   });
 });
 

@@ -18,7 +18,10 @@ export const COPILOT_KIT_VERSION: string = kit.version;
 /** Written last: a folder without it was left by a download that did not end. */
 const COMPLETE = 'complete';
 
-const root = (dir = cascadeDir()): string => path.join(dir, 'copilot');
+let home: string | undefined;
+/** For a server, which keeps it with its data: its own home folder may not be there, or be gone after a restart. */
+export function keepCopilotKitIn(dir: string): void { home = dir; }
+const root = (dir = home ?? cascadeDir()): string => path.join(dir, 'copilot');
 export const copilotKitDir = (dir?: string): string => path.join(root(dir), `kit-${kit.version}`);
 
 /** Which of the kit's systems this is. Linux comes in two: most, and Alpine and its like (musl). */

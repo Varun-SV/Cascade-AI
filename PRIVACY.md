@@ -19,6 +19,17 @@ Where they are kept, and what happens to them:
 
 To stop: `cascade chatgpt signout` (or **Sign out** in the desktop app) revokes the sign-in with OpenAI and deletes it from your computer. You can also disconnect Cascade in your ChatGPT settings.
 
+## GitHub Copilot
+
+When you choose **Continue with GitHub Copilot**, GitHub asks you to let Cascade act for you. Cascade asks for no access to your repositories. GitHub gives it a sign-in token, and Cascade looks up your **GitHub user name** with it, to show who is connected.
+
+- **What you ask** in runs that use your Copilot plan goes to GitHub, under GitHub's terms, and counts against your plan. On a plan of your own (not one from a company), GitHub may use it to train its models unless you [switch that off](https://github.com/settings/copilot).
+- **On your computer** (CLI and desktop app) the sign-in is kept in `~/.cascade-ai/copilot-account.json`, readable by your user account only. It is never synced, never written to logs, and sent only to GitHub and to GitHub's own kit, which runs on your computer.
+- **On the web** the server keeps the sign-in, encrypted and tied to your account, and uses it only for runs you start and watch yourself: not for scheduled tasks, and not for apps you connected.
+- GitHub's kit writes a conversation down while it is going on. Cascade deletes that as soon as the answer is there. The kit's own usage reports to GitHub are switched off.
+
+To stop: `cascade copilot signout`, or **Disconnect** in the desktop app or on the web. On the web this also withdraws Cascade's access at GitHub. From the CLI and the desktop app you do that at [github.com/settings/apps/authorizations](https://github.com/settings/apps/authorizations).
+
 ## Everything else Cascade does on your computer
 
 - **Provider keys** you add are stored on your computer (`~/.cascade-ai`), sent only to the provider they belong to.
@@ -29,7 +40,7 @@ To stop: `cascade chatgpt signout` (or **Sign out** in the desktop app) revokes 
 
 ## Cascade Cloud (the hosted web app)
 
-If you use Cascade Cloud, its server keeps your account (email and sign-in), your chats and runs, and the provider keys you save there for your apps and scheduled tasks (encrypted). Cascade Cloud never uses a ChatGPT sign-in: the ChatGPT plan works only in the CLI and the desktop app.
+If you use Cascade Cloud, its server keeps your account (email and sign-in), your chats and runs, and the provider keys you save there for your apps and scheduled tasks (encrypted). Cascade Cloud never uses a ChatGPT sign-in: the ChatGPT plan works only in the CLI and the desktop app. If you connect GitHub Copilot, it keeps that sign-in (see above).
 
 - **What the people who run the server can read:** your chats (messages, answers, and the steps and thinking shown under them), memories and saved files, because they are stored so that you find them again. They are not end-to-end encrypted. Deleting a chat removes it from the server.
 - **What they can't:** the settings you sync, which are encrypted on your device with a passphrase only you have.

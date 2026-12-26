@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { attachSandboxBridge } from './sandbox/bridge.js';
 import type { SandboxRuntime } from './sandbox/sandbox.js';
 import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox, setPythonRunnerOrigin } from './sandbox/tab.js';
@@ -29,6 +29,7 @@ import { onNotificationClick, turnOffNotifications } from './lib/notifications.j
 import EscalationModal from './chat/EscalationModal.js';
 import ContextApprovalDialog from './chat/ContextApprovalDialog.js';
 import KeyVault from './keys/KeyVault.js';
+import { takeCopilotReturn, useCopilot, withCopilot } from './lib/copilot.js';
 import Toaster from './components/Toaster.js';
 import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
@@ -70,6 +71,9 @@ interface Props {
 export default function App({ user, config, onSignedOut }: Props) {
   const [conversations, setConversations] = useState<CloudConversation[]>([]);
   const [providers, setProviders] = useState<ProviderConfig[]>(() => loadKeys());
+  const copilot = useCopilot(config?.copilot === true);
+  /** What a run may use: the keys, and the person's own Copilot plan. */
+  const runProviders = useMemo(() => withCopilot(providers, copilot), [providers, copilot.view, copilot.on]); // eslint-disable-line react-hooks/exhaustive-deps
   // loadKeys() migrates retired provider types out of the vault as a side
   // effect. Read the notice in the same initializer pass so it is captured
   // before any re-render clears it — a key vanishing without explanation
@@ -178,7 +182,7 @@ export default function App({ user, config, onSignedOut }: Props) {
   const [freshChat, setFreshChat] = useState<string | undefined>(undefined);
   const adoptFirstTurnRef = useRef<((conversationId: string, deviceId: string | undefined) => void) | undefined>(undefined);
   const chat = useChatSession(
-    socket, providers, skillId, webSearchPayload(webSearch), undefined, true,
+    socket, runProviders, skillId, webSearchPayload(webSearch), undefined, true,
     () => workspaceDeviceRef.current,
     (conversationId, deviceId, runId) => {
       adoptFirstTurnRef.current?.(conversationId, deviceId);
@@ -235,9 +239,9 @@ export default function App({ user, config, onSignedOut }: Props) {
   const nextToGo = chat.nextToGo?.id;
   const waitsForOthers = chat.busy && !chat.busyHere && (chat.startWaits || (runLimit !== null && chat.runCount >= runLimit));
   useEffect(() => {
-    if (nextToGo && !waitsForOthers && providers.length > 0) sendWaiting(nextToGo);
+    if (nextToGo && !waitsForOthers && runProviders.length > 0) sendWaiting(nextToGo);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- by what decides it; the functions are new on every render
-  }, [nextToGo, waitsForOthers, providers.length]);
+  }, [nextToGo, waitsForOthers, runProviders.length]);
   // "Use my devices instead": switch Settings → Browser back to My devices and send the same
   // message here, so a paired extension, CLI or desktop app gets it through the relay. Only if
   // the dialog is still this one and the same chat is still on screen once the switch is saved.
@@ -278,6 +282,13 @@ export default function App({ user, config, onSignedOut }: Props) {
   useEffect(() => {
     document.documentElement.dataset['reduceMotion'] = reduceMotion ? '1' : '0';
   }, [reduceMotion]);
+
+  // Back from GitHub, where a person connects their Copilot plan.
+  useEffect(() => {
+    const how = takeCopilotReturn();
+    if (how === 'connected') toast('GitHub Copilot is connected. Ask Cascade anything.');
+    else if (how) { toast(how === 'cancelled' ? 'GitHub Copilot was not connected.' : 'GitHub Copilot could not be connected. Try again.'); setShowVault(true); }
+  }, []);
 
   function updateProviders(next: ProviderConfig[]) {
     setProviders(next);
@@ -554,8 +565,8 @@ export default function App({ user, config, onSignedOut }: Props) {
             elsewhereBusy={waitsForOthers}
             error={chat.error}
             status={chat.status}
-            hasProviders={providers.length > 0}
-            thinkingUnavailable={providers.length > 0 && providers.every((p) => p.type === 'azure')}
+            hasProviders={runProviders.length > 0}
+            thinkingUnavailable={runProviders.length > 0 && runProviders.every((p) => p.type === 'azure')}
             thinking={chat.thinking}
             onThinkingChange={chat.setThinking}
             // Always there once the server's config is known: with workspaces off the button's menu
@@ -624,6 +635,7 @@ export default function App({ user, config, onSignedOut }: Props) {
             contextTokens={chat.contextTokens}
             contextWindow={chat.contextWindow}
             onAddKey={() => setShowVault(true)}
+            copilotOffered={config?.copilot === true}
             onManageSkills={() => setShowSkills(true)}
             onManageConnectors={() => setShowConnectors(true)}
             whyRequest={whyRequest}
@@ -695,6 +707,7 @@ export default function App({ user, config, onSignedOut }: Props) {
               webSearch={webSearch}
               onWebSearchChange={updateWebSearch}
               syncEnabled={!!user}
+              copilot={copilot}
               onFirstKey={() => {
                 setShowVault(false);
                 toast('Key saved. Ask Cascade anything.');

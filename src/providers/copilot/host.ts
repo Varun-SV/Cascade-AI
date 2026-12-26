@@ -12,15 +12,29 @@ import type { CopilotClient, CopilotKit } from './kit-types.js';
 /** What the runtime gets from Cascade's environment: how to reach the network. Never a key, or another GitHub sign-in. */
 const HANDED_ON = ['PATH', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'LANG', 'SystemRoot', 'windir', 'ComSpec'];
 
+/** So long after the last use the runtime goes on, some 120 MB of memory, in case it is needed again. */
+const IDLE_MS = 10 * 60_000;
+
 export interface CopilotHostDeps { load?: () => Promise<CopilotKit>; env?: NodeJS.ProcessEnv }
 
 export class CopilotHost {
   private running: Promise<CopilotClient> | undefined;
   private folder: string | undefined;
+  private users = 0;
+  private idle: NodeJS.Timeout | undefined;
 
   constructor(private readonly deps: CopilotHostDeps = {}) {}
 
-  client(): Promise<CopilotClient> {
+  /** Runs with the runtime, which stays at least until this is done. */
+  async use<T>(work: (client: CopilotClient) => Promise<T>): Promise<T> {
+    this.users++;
+    clearTimeout(this.idle);
+    try { return await work(await this.client()); } finally {
+      if (--this.users === 0) { this.idle = setTimeout(() => { if (this.users === 0) void this.stop(); }, IDLE_MS); this.idle.unref(); }
+    }
+  }
+
+  private client(): Promise<CopilotClient> {
     return (this.running ??= this.start().catch((e: unknown) => { this.running = undefined; this.clear(); throw e; }));
   }
 
@@ -50,6 +64,7 @@ export class CopilotHost {
   }
 
   async stop(): Promise<void> {
+    clearTimeout(this.idle);
     const client = await this.running?.catch(() => undefined);
     this.running = undefined;
     await client?.stop().catch(() => client.forceStop().catch(() => {}));

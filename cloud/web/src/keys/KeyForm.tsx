@@ -6,7 +6,7 @@ import type { ProviderConfig, ProviderType } from '../lib/types.js';
 
 // Local LLMs (Ollama) are out of v1 scope — a hosted page cannot reach a
 // user's local network. Only cloud providers are offered here.
-export const SELECTABLE_TYPES: { value: Exclude<ProviderType, 'ollama'>; label: string; name: string }[] = [
+export const SELECTABLE_TYPES: { value: Exclude<ProviderType, 'ollama' | 'copilot'>; label: string; name: string }[] = [
   { value: 'openai', label: 'OpenAI', name: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic (Claude)', name: 'Anthropic' },
   { value: 'gemini', label: 'Google Gemini', name: 'Google' },

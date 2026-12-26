@@ -55,6 +55,6 @@ export function quotaText(name: string, quota: CopilotQuota): string {
 /** What is left of the plan, a line for each allowance. */
 export async function copilotQuotas(): Promise<string[]> {
   const { accessToken } = await copilotSignIn().token();
-  const { quotaSnapshots } = await (await copilotHost().client()).rpc.account.getQuota({ gitHubToken: accessToken });
+  const { quotaSnapshots } = await copilotHost().use((client) => client.rpc.account.getQuota({ gitHubToken: accessToken }));
   return Object.entries(quotaSnapshots).map(([name, quota]) => quotaText(name, quota));
 }

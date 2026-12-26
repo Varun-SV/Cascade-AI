@@ -17,7 +17,7 @@ import { renew, whoIs, type FetchLike, type GitHubToken } from './github.js';
  * Cascade's own registration with GitHub (a GitHub App without any permission on repositories).
  * It is no secret. Someone who runs their own copy under their own name can set another.
  */
-const CASCADE_CLIENT_ID = '';
+const CASCADE_CLIENT_ID = 'Iv23lilx42V4twr8sXOz';
 export const copilotClientId = (): string => process.env['CASCADE_COPILOT_CLIENT_ID'] ?? CASCADE_CLIENT_ID;
 
 /** GitHub's kit takes only a token that is good for more than an hour: with less than this left it is renewed. */

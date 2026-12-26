@@ -26,7 +26,7 @@ export class CopilotError extends Error {
 export function copilotErrorFrom(data: { errorType?: unknown; errorCode?: unknown; statusCode?: unknown; message?: unknown }): CopilotError {
   const type = String(data.errorType ?? '');
   const status = typeof data.statusCode === 'number' ? data.statusCode : undefined;
-  const said = typeof data.message === 'string' && data.message ? ` GitHub said: ${data.message.slice(0, 300)}` : '';
+  const said = typeof data.message === 'string' && data.message ? ` The reason given: ${data.message.slice(0, 300)}` : '';
   if (type === 'quota' || status === 402) {
     return new CopilotError(`What your GitHub Copilot plan includes is used up. See ${COPILOT_USAGE_URL}. Cascade did not switch to another way of paying.${said}`, 'usage_limit', status);
   }
