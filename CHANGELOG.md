@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.5.0 - 2026-12-26
 
 ### Better work, not just more of it
 - **Finished work gets a second look.** When a run has made a program or data that can be tried, another worker goes over it before you get it. It is not told what the makers say about their work. It first writes down every rule the work has to keep, said or not, then tries each on the real thing, puts right what does not hold, and says under the answer what that was. On our own test requests, one strong model alone, and Cascade too, kept missing the same few things: a claim approved by the person who made it, a payment dated next year, an appointment moved after it was over.
@@ -27,12 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - While you have never bought credits, Cascade uses free models only, the best rated ones that can use tools. If one is busy, another free one answers, and the reply names it. Nothing is ever billed.
   - With credits, it prefers the same models as with keys from OpenAI, Anthropic and Google themselves.
   - A used-up day, an empty balance, a limit on the key and privacy settings that rule a model out are told as what they are.
+  - It was tested from end to end with a stand-in for OpenRouter that serves its real list of models, and not yet with a real account. If something is off, please [tell us](https://github.com/Varun-SV/Cascade-AI/issues).
 - **OpenRouter has an entry of its own.** It was one of the OpenAI-compatible endpoints: it took their one place, and Cascade used whatever model was listed first, with guessed limits. If you have it set up like that, it moves by itself, with the models you pinned.
 
 ### Your GitHub Copilot plan
 - **Continue with GitHub Copilot,** in the terminal, the desktop app and on the web: use the models of your own Copilot plan instead of an API key. What you ask then goes to GitHub and counts against your plan, and Cascade says so before you connect, also that GitHub may train on it on a plan of your own unless you switch that off.
   - Copilot only supplies the model. Planning, workers, checks, tools and permission questions stay Cascade's.
-  - Copilot Free and Student work too. GitHub offers only its own choice of model there ("Auto"); **Why?** says which one it was.
+  - On Copilot Free and Student, GitHub offers only its own choice of model ("Auto"), so Cascade asks for that; **Why?** says which one it was. If GitHub declines, Cascade says why. Connecting and the plan's limits were tried with a real free account. That it answers on these plans has not been confirmed yet.
   - When the plan is used up, Cascade says so and never goes on with a provider that costs you money.
   - GitHub's official kit is fetched when you connect, about 110 MB, in a fixed version with known checksums. Who doesn't use Copilot gets none of it.
   - It is only fetched where there is room for it, and on a server never to the disk of the database.
