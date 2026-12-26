@@ -59,7 +59,7 @@ describe('concernsTheWork', () => {
   ])('another file of the same name is not the work: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     'cd src && python3 claims.py', 'cd /work/src && python3 claims.py', 'python3 /work/src/claims.py', 'cd web && python3 ../src/claims.py', 'cd src && cd ../web && python3 ../a.py', 'python3 ./src/../src/claims.py', 'D=src; python3 $D/claims.py', 'D=src; cd $D && python3 claims.py', 'cd "my files" && python3 "../a.py"', './src/claims.py list',
-    'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', 'python3 -m src.claims', 'cd src && python3 -m claims list', 'PYTHONPATH=src python3 -m claims', 'PYTHONPATH=/work/src:lib python3 -B -m claims', 'python3 -m pay', 'python3 pay', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
+    'cd web && node ../check.mjs index.html', 'node check.mjs /work/web/index.html', 'python3 pay', `cd /work/${dir} && python3 check.py`, `cd web && python3 ../${dir}/check.py`,
   ])('the work, from wherever: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   it.each([
     'cd old && python3 -m unittest', 'cd "$X" && python3 -m unittest', 'cd /tmp && pytest', 'cd .. && npm test', 'cd src/../old && go test ./...', 'pytest old', 'pytest old/tests/test_a.py', 'python3 -m pytest /work/old/tests', 'python3 -m unittest old.test_a', 'python3 -m unittest discover -s old/tests', 'cd old/tests && python3 -m unittest', 'python3 old/tests/run_tests.py',
@@ -195,6 +195,29 @@ it('a page with its scripts in it is a program: to change it takes back what was
   expect(['fees.csv', 'out.json', 'letter.md'].map(isProgram)).toEqual([false, false, false]);
 });
 
+it('follows a module to the file that Python loads, and to none where that is not known', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-module-'));
+  const dir = '.cascade/acceptance/run1';
+  try {
+    const files = ['src/claims.py', 'pay/__main__.py', 'clean.py', 'twice.py', 'lib/tools.py'];
+    const put = (file: string) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), ''); };
+    for (const file of [...files, 'twice/__init__.py', 'twice/__main__.py', 'both/claims.py', 'old/claims.py', 'tools/__init__.py', `${dir}/check.py`]) put(file);
+    const runs = (command: string, work = { dir, files, root } as Parameters<typeof concernsTheWork>[1]) => concernsTheWork(command, work);
+    const yes = ['python3 -m src.claims', 'cd src && python3 -m claims list', 'PYTHONPATH=src python3 -m claims', `PYTHONPATH=${root}/src:lib python3 -B -m claims`, 'export PYTHONPATH=src; python3 -m claims', 'python3 -m pay', 'python3 -m clean', `cd ${dir} && python3 -m check`];
+    const no = [
+      // Another of that name comes first: in the folder it is in, in the first of those it is told of, or as a package.
+      'cd both && PYTHONPATH=../src python3 -m claims', 'PYTHONPATH=old:src python3 -m claims', 'python3 -m twice', 'PYTHONPATH=lib python3 -m tools',
+      // It is found somewhere else, or nowhere. With these it does not look in that folder, or in those it is told of.
+      'python3 -m claims', 'PYTHONPATH=nowhere python3 -m claims', 'cd "$X" && python3 -m clean', 'PYTHONPATH=$X:src python3 -m claims', 'python3 -P -m clean', 'python3 -I -m clean', 'PYTHONPATH=src python3 -E -m claims',
+    ];
+    for (const command of yes) expect(runs(command), command).toBe(true);
+    for (const command of no) expect(runs(command), command).toBe(false);
+    for (const command of yes) expect(runs(command, { dir, files }), `on another machine: ${command}`).toBe(false);
+    expect(whoWroteData('python3 -m clean', ['rates.csv'], { dir, files, root })).toBe('the work');
+    expect(whoWroteData('PYTHONPATH=old:src python3 -m claims', ['rates.csv'], { dir, files, root })).toBe('something else');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 it('takes a file for scratch only where every other could be read and names it nowhere', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-scratch-'));
   const out = path.join(os.tmpdir(), `${path.basename(dir)}.py`);
@@ -227,7 +250,7 @@ describe('whoWroteData', () => {
     'python3 clean.py && python3 rewrite.py', 'python3 rewrite.py; python3 clean.py', 'bash -c "python3 rewrite.py"', 'x=$(python3 rewrite.py)', 'echo $(python3 rewrite.py)', 'export X=`python3 rewrite.py`', 'python3 clean.py "$(node rewrite.js)"', 'python3 rewrite.py & python3 clean.py', `python3 clean.py | python3 ${dir}/check.py`, `python3 ${dir}/check.py | node src/claims.js`, `python3 clean.py & python3 ${dir}/check.py`, `(python3 clean.py; ls) | python3 ${dir}/check.py`, `python3 ${dir}/check.py && python3 rewrite.py`, 'eval "$x"',
   ])('has not been tried since: %s', (command) => { expect(who(command)).toBe('something else'); });
   it.each([
-    'python3 clean.py', 'python3 clean.py; cat rates.csv 2>/dev/null', 'cat rates.csv 2>&1; python3 clean.py', 'cd data && python3 ../clean.py', 'python3 clean.py rates.csv 2>&1', 'python3 -m clean', 'python3 -m unittest', 'mkdir -p /tmp/x; python3 clean.py && cat rates.csv', 'node src/claims.js add | tail -3', 'bash -c "python3 clean.py"', 'out=$(python3 clean.py); echo "$out"', 'for r in 1 2; do python3 clean.py $r; done', 'X=1 node src/claims.js & sleep 1; curl -s localhost:3000/rates; kill $!',
+    'python3 clean.py', 'python3 clean.py; cat rates.csv 2>/dev/null', 'cat rates.csv 2>&1; python3 clean.py', 'cd data && python3 ../clean.py', 'python3 clean.py rates.csv 2>&1', 'python3 -m unittest', 'mkdir -p /tmp/x; python3 clean.py && cat rates.csv', 'node src/claims.js add | tail -3', 'bash -c "python3 clean.py"', 'out=$(python3 clean.py); echo "$out"', 'for r in 1 2; do python3 clean.py $r; done', 'X=1 node src/claims.js & sleep 1; curl -s localhost:3000/rates; kill $!',
   ])('written by the work: %s', (command) => { expect(who(command)).toBe('the work'); });
   it.each([`python3 ${dir}/check.py`, `python3 ${dir}/check.py && python3 clean.py`, `cd ${dir} && python3 check.py`, `D=${dir}; python3 $D/check.py`, `python3 ${dir}/check.py 2>&1 | tail -20`, `python3 clean.py; python3 ${dir}/check.py | grep ok`])('a check has seen it as it is: %s', (command) => { expect(who(command)).toBe('a check'); });
   it('says nothing of a program or a text', () => { expect(who('echo bad > a.py', ['a.py', 'b.md'])).toBe('the work'); });
@@ -541,6 +564,17 @@ describe('the second look', () => {
       expect(r.of('review')).toHaveLength(1);
       expect(r.of('review')[0]!.text).toMatch(/\*\*Guide\*\*[^]*not there any more: guide\.md/);
       expect(r.of('review')[0]!.text).not.toContain('**Backend**');
+    });
+
+    it('one that it wrote itself and removed again is asked after, too, and a program that the request names is no scratch file', async () => {
+      const remove = (file: string) => ({ toolCalls: [{ id: `rm-${file}`, name: 'shell', input: { command: `rm ${file}` } }] });
+      const only = (look: (a: Ask) => Say): Script => { const api = steps(write('claims.py', code('def approve(): pass')), 'Built.'); return { plan: () => plan([section('api', 'Backend', [piece('api-work')])]), work: (a) => (a.all.includes(LOOK) ? look(a) : api(a)) }; };
+      const r = await start('T1', only(steps(...tried, write('guide.md', GUIDE), ranIt, remove('guide.md'), REPORT)), { prompt: PROMPT, config: withTools(tools) });
+      expect((await r.run).output).not.toMatch(/could not be finished/);
+      expect(r.of('review')).toHaveLength(1);
+      expect(r.of('review')[0]!.text).toMatch(/not there any more: guide\.md/);
+      const named = await start('T1', only(steps(...tried, write('export.py', 'x = 1'), ranIt, remove('export.py'), REPORT)), { prompt: `${PROMPT}, and an export.py for the accountant`, config: withTools(tools) });
+      expect((await named.run).output).toMatch(/could not be finished/);
     });
 
     it('one that it read but for a line, which is shown to the review, is reviewed; one that it read and edited is not', async () => {

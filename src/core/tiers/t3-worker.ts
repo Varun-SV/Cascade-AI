@@ -5,7 +5,7 @@
 import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
-import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, mayHaveChangedIt, isToRead, noteSeen, plainReport, ranNoTests, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
+import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { acceptanceDirFor } from './acceptance-checks.js';
@@ -2198,8 +2198,9 @@ export class T3Worker extends BaseTier implements Steerable {
         this.router.getRunMemory?.(this.artifactRoot())?.noteScriptElsewhere?.(String(tc.input['code'] ?? tc.input['command'] ?? '').length);
       }
       const gone = this.nowGone();
-      this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter(canBeTried), ...await this.partsGone()], text);
-      this.removed.push(...gone.filter(isToRead));
+      const withdrawn = [...this.added].filter((file) => !this.isThere(file));
+      this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter(canBeTried), ...await this.partsOf(withdrawn)], text);
+      this.removed.push(...gone.filter(isToRead), ...withdrawn.filter((file) => isToRead(file) && !isLeftBehind(file)));
       for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
@@ -3303,12 +3304,11 @@ Begin execution now.`;
     return gone;
   }
 
-  /** The same of what it has added itself, but for scratch files, which the work can do without. */
-  private async partsGone(): Promise<string[]> {
-    const gone = [...this.added].filter((file) => !this.isThere(file));
+  /** Of the files it had added itself and that are gone again, those that are missing now: all but scratch files, which the work can do without. */
+  private async partsOf(gone: readonly string[]): Promise<string[]> {
     for (const file of gone) this.added.delete(file);
     const parts: string[] = [];
-    for (const file of gone) if (!await wasOnlyScratch(file, [...(this.workThere ?? []), ...this.added], this.toolRegistry)) parts.push(file);
+    for (const file of gone) if (!await wasOnlyScratch(file, [...(this.workThere ?? []), ...this.added], this.toolRegistry, this.assignment?.description)) parts.push(file);
     return parts;
   }
 

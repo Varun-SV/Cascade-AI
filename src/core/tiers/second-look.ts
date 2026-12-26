@@ -16,7 +16,7 @@
  * (domain-checklists.ts) and, in a Thorough run, those the planner listed. It gets nothing of
  * what the work's maker said about it.
  */
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
@@ -259,7 +259,8 @@ function givenToRun(run: string): { file?: string; module?: string; given: strin
     else if (!own.alone?.test(words[at]!)) break;
   }
   const given = words.slice(at + 1);
-  if (/^py/.test(words[0]!) && words[at] === '-m') return /^\w[\w.]*$/.test(given[0] ?? '') ? { module: given[0]!, given: [] } : undefined;
+  // With `-P`, `-I` or `-E` Python looks for a module elsewhere.
+  if (/^py/.test(words[0]!) && words[at] === '-m') return /^\w[\w.]*$/.test(given[0] ?? '') && !words.slice(1, at).some((word) => /^-\w*[PIE]/.test(word) && !/^-[WX]/.test(word)) ? { module: given[0]!, given: [] } : undefined;
   return A_FILE.test((words[at] ?? '').replace(/ /g, '_')) ? { file: words[at]!, given } : undefined;
 }
 /** `bash -c "…"`, also behind other options: `bash -euo pipefail -c`, `sh -lc`. */
@@ -324,8 +325,8 @@ function whereItIs(around: readonly string[], from = ''): { folder: string | und
  * What a part of a command runs, as far as it is plain, with the files by where they are.
  * undefined for all else, and for what runs nothing.
  */
-function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 'run' | 'given'>, from = ''): Runs | undefined {
-  const { folder, kept, spelt } = whereItIs(around, from);
+function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 'run' | 'given'>, work: TheWork): Runs | undefined {
+  const { folder, kept, spelt } = whereItIs(around, work.from);
   // What it prints is kept in a variable: `out=$(python3 check.py)`.
   const inside = /^\w+="?\$\((?!\()([^]*)\)"?$/.exec(text)?.[1];
   if (inside !== undefined) return { given: [], commands: [...around, inside].join(' && ') };
@@ -345,8 +346,26 @@ function whatRuns(around: readonly string[], { run: text, given }: Pick<Simple, 
   if (plain.file !== undefined) return { files: [leadsTo(folder, plain.file) ?? ''], given: all };
   // Python looks for a module from the folder it is in, and in those it is told of.
   const also = /(?:^|\s)PYTHONPATH=["']?([^\s"']*)/.exec(spelt(text))?.[1] ?? kept.get('PYTHONPATH') ?? '';
-  const module = plain.module!.replace(/\./g, '/');
-  return { given: all, files: ['.', ...also.split(':').filter(Boolean)].flatMap((at) => [`${at}/${module}.py`, `${at}/${module}/__main__.py`]).map((file) => leadsTo(folder, file) ?? '') };
+  const file = moduleIn(['.', ...also.split(':').filter(Boolean)].map((at) => (/[$`*?~"']/.test(at) ? undefined : leadsTo(folder, at))), plain.module!, work.root);
+  return file === undefined ? undefined : { given: all, files: [file] };
+}
+
+/**
+ * The file that Python runs for a module: of the first of these folders that has one of that name,
+ * where a package comes before a file. undefined where that can't be looked up.
+ */
+function moduleIn(folders: ReadonlyArray<string | undefined>, module: string, root: string | undefined): string | undefined {
+  if (!root) return undefined;
+  const [top = ''] = module.split('.');
+  for (const folder of folders) {
+    if (folder === undefined) return undefined;
+    const has = (file: string) => existsSync(path.resolve(root, folder, file));
+    if (!has(`${top}.py`) && !has(top)) continue;
+    const at = module.replace(/\./g, '/');
+    const file = has(`${at}/__init__.py`) || !has(`${at}.py`) ? `${at}/__main__.py` : `${at}.py`;
+    return has(file) ? path.posix.join(folder, file) : undefined;
+  }
+  return undefined;
 }
 
 const nameOf = (file: string): string => file.split('/').at(-1)!;
@@ -394,7 +413,7 @@ export function concernsTheWork(command: string, work: TheWork, deep = 0): boole
   return evidenceOf(command).some((one) => {
     const parts = [...(readCommand(one)?.all ?? [])];
     const its = parts.pop();
-    const runs = its && whatRuns(parts.map((p) => p.run), its, work.from);
+    const runs = its && whatRuns(parts.map((p) => p.run), its, work);
     if (!runs) return false;
     if (runs.commands !== undefined) return deep < 2 && concernsTheWork(runs.commands, work, deep + 1);
     // Or another script, that is given a file of the work.
@@ -431,7 +450,7 @@ export function whoWroteData(command: string, changed: readonly string[], work: 
   function hand(p: Simple): 'the work' | 'a check' | 'something else' | 'nothing' {
     const run = startOf(p.run);
     if (named(p.given) || (named(p.run) && mayWrite(run))) return 'something else';
-    const runs = whatRuns(p.around, p, work.from);
+    const runs = whatRuns(p.around, p, work);
     if (runs?.commands !== undefined) return deep < 2 ? whoWroteData(runs.commands, changed, work, deep + 1) : 'something else';
     if (RUNS_WITHIN.test(p.run)) return 'something else';
     if (runs?.tests) return runs.tests.some((at) => areForTheWork(at, work)) ? 'the work' : 'something else';
@@ -453,7 +472,7 @@ const REMOVES = /^rm(?: |$)/;
  */
 export function mayHaveChangedIt(command: string, work: TheWork, deep = 0): boolean {
   return readCommand(command)?.all.some((p) => {
-    const runs = whatRuns(p.around, p, work.from);
+    const runs = whatRuns(p.around, p, work);
     if (runs?.commands !== undefined) return deep >= 2 || mayHaveChangedIt(runs.commands, work, deep + 1);
     if (RUNS_WITHIN.test(p.run)) return true;
     const { folder, spelt } = whereItIs(p.around, work.from);
@@ -476,12 +495,12 @@ const MOST_TO_SEARCH = 1_000_000;
 /**
  * Whether the work can do without a file that was added to it and is gone again: a scratch file
  * that none of the `others` names, by its name or as a module. One in a folder of the work may be
- * found by that folder alone, as a migration is. Where one of the others can't be read, or is not
- * to be, nobody knows.
+ * found by that folder alone, as a migration is, and one that is named in what was `asked` for is
+ * wanted. Where one of the others can't be read, or is not to be, nobody knows.
  */
-export async function wasOnlyScratch(file: string, others: readonly string[], tools: ToolRegistry): Promise<boolean> {
-  if (!FOR_A_MOMENT.test(file)) return false;
+export async function wasOnlyScratch(file: string, others: readonly string[], tools: ToolRegistry, asked = ''): Promise<boolean> {
   const name = nameOf(file);
+  if (!FOR_A_MOMENT.test(file) || asked.includes(name)) return false;
   const called = new Set([name, name.replace(/\.[^.]*$/, '')]);
   for (const other of others) {
     if (NAMES_NOTHING.test(other) || isLeftBehind(other)) continue;
