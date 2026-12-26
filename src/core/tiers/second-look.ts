@@ -150,15 +150,32 @@ function codeIn(run: string): string | undefined {
 const isShell = (run: string): boolean => /^(?:bash|sh|zsh) /.test(run);
 
 const LOADS = /(?:^|[\n;])[ \t]*(?:import|from)[ \t]+([^\n;()]*)|\b(?:require(?:_relative|_once)?|include(?:_once)?|import|import_module|__import__)[ \t]*\(?[ \t]*["'`]([^"'`]*)/g;
-const STARTS = /\b(?:run|call|check_call|check_output|Popen|system|spawn(?:Sync)?|exec(?:File)?(?:Sync)?|fork|goto|run_path|run_module)\s*\(/;
-/** To start it and not to look at how that went is not enough: `check=True`, or a call that fails by itself. */
-const FAILS_WITH_IT = /check\s*=\s*True|\b(?:check_call|check_output|exec(?:File)?Sync|goto|run_path|run_module)\s*\(/;
-const HOLDS_AGAINST = /\bassert|\braise\b|\bthrow\b|\bexit\s*\(|[=!]=/;
-/** Whether the code of a script does something with the work: loads it, starts it, or holds what is in it against something. To print it is to read it. */
+/** They start something and go on when it fails. */
+const STARTS = /(?<!\basyncio\.)\b(?:run|call|Popen|system|spawn(?:Sync)?|exec(?:File)?|fork)\s*\(/g;
+/** They end with it when it fails. */
+const FAILS_WITH_IT = /\b(?:check_call|check_output|exec(?:File)?Sync|goto|run_path|run_module|check_returncode)\s*\(/;
+const CHECKED = /\bcheck\s*=\s*True\b/g;
+const HOW_IT_WENT = '(?:returncode|exitCode|status|system\\s*\\()';
+/** What makes the script itself fail. `exit(0)` does not. */
+const FAILS = /\bassert|\b(?:raise|throw)\b|\bexit\s*\(\s*[^)\s0]/;
+const LOOKS_AT_IT = new RegExp(`(?:\\bassert\\w*\\b|\\bexit\\s*\\(|\\bexpect\\b|\\b(?:equal|strictEqual|ok)\\s*\\()[^\\n]{0,400}\\b${HOW_IT_WENT}|\\bcheck_returncode\\s*\\(`);
+const ASKS_FOR_IT = new RegExp(`\\bif\\b[^\\n]{0,400}\\b${HOW_IT_WENT}`);
+/** It ends well by itself, and not in its last line. */
+const ENDS_WELL = /\bexit\s*\(\s*0?\s*\)(?![\s;)}]*$)/;
+const HIDES_ERRORS = /\bexcept\b|\bcatch\b|\bsuppress\s*\(/;
+
+/**
+ * Whether the code of a script does something with the work, and would have failed with it: loads it,
+ * starts it, or holds what is in it against something. To print it is to read it. What code does is
+ * not to be known for certain from its text. This asks for the plain signs, and for more of them
+ * where a failure could go by unseen.
+ */
 function triesTheWork(code: string, files: readonly string[]): boolean {
-  if (!names(code, files)) return false;
-  if (STARTS.test(code)) return HOLDS_AGAINST.test(code) || FAILS_WITH_IT.test(code);
-  return HOLDS_AGAINST.test(code) || names([...code.matchAll(LOADS)].map((m) => m[1] ?? m[2] ?? '').join(' '), files);
+  if (!names(code, files) || ENDS_WELL.test(code)) return false;
+  const started = code.match(STARTS)?.length ?? 0;
+  if (started > (code.match(CHECKED)?.length ?? 0)) return LOOKS_AT_IT.test(code) || (ASKS_FOR_IT.test(code) && FAILS.test(code));
+  if (started || FAILS_WITH_IT.test(code)) return !HIDES_ERRORS.test(code) || FAILS.test(code);
+  return FAILS.test(code) || (!HIDES_ERRORS.test(code) && names([...code.matchAll(LOADS)].map((m) => m[1] ?? m[2] ?? '').join(' '), files));
 }
 
 /** Whether a text names a file of the work, or as a module is imported: `claims.py` in `import claims`. */

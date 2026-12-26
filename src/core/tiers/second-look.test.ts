@@ -62,12 +62,21 @@ describe('concernsTheWork', () => {
     heredoc('python3 -', "import ast\nprint(ast.dump(ast.parse(open('src/claims.py').read())))"), asCommand("from pathlib import Path\nprint(Path('src/claims.py').read_text())"),
     `python3 -c "print(open('a.py').read())"; exit 0`, 'bash -c "cat src/claims.py"', 'python3 -m json.tool src/claims.py', 'npx eslint src/claims.js', 'npx --yes prettier --check src/claims.js', 'python3 -m pyflakes src/claims.py', 'npx tsc --noEmit src/claims.js',
     heredoc('python3 -', "import subprocess\nprint(subprocess.run(['python3', '-m', 'unittest', 'claims.py']))"),
+    `python3 -c "import csv; rows = list(csv.reader(open('a.py'))); print(len(rows) == 12)"`,
+    // Started, and nobody looks at how that went; or it ends well by itself, whatever was found.
+    ...["subprocess.run(['python3', 'claims.py']); sys.exit(0)", "subprocess.run(['python3', 'claims.py']); assert True", "r = subprocess.run(['python3', 'claims.py'])\nprint(r.returncode == 0)", "r = subprocess.run(['python3', 'claims.py'])\nif r.returncode: print('failed')", "os.system('python3 claims.py'); assert 1 == 1",
+      "subprocess.run(['python3', 'claims.py'], check=True)\nsubprocess.run(['python3', '-m', 'unittest'])", "sys.exit(0)\nimport claims\nassert claims.approve(1)", "try:\n  import claims\nexcept Exception:\n  print('no')"].map((code) => heredoc('python3 -', `import os, subprocess, sys\n${code}`)),
+    asCommand("require('child_process').spawnSync('node', ['claims.js']); process.exit(0)"), asCommand("import('./src/claims.js').then((c) => c.approve(1)).catch(() => {})"), asCommand("const r = require('child_process').spawnSync('node', ['claims.js']); console.log(r.status === 0)"),
   ])('to look at it is not to run it: %s', (command) => { expect(concernsTheWork(command, work)).toBe(false); });
   it.each([
     `node -e "const c = require('./src/claims.js'); console.log(c.approve(1))"`, `node -e "import('./src/claims.js').then((c) => c.approve(1))"`, `python3 -c "import sys; sys.path.insert(0, 'src'); from claims import approve; print(approve(1))"`,
     heredoc('python3 -', "import subprocess\nsubprocess.run(['python3', 'src/claims.py', 'list'], check=True)"), asCommand("page.goto('file:///work/web/index.html')"),
     'bash -c "cd src && python3 claims.py list"', `bash -s <<'PY'\nset -e\npython3 src/claims.py list\nPY`, `ruby -e "require_relative 'src/claims'; p approve(1)"`, `php -r "echo 1;" && php claims.php`,
-    heredoc('python3 -', "text = open('web/index.html').read()\nassert 'Open on Saturday' in text"), `python3 -c "import csv; rows = list(csv.reader(open('a.py'))); print(len(rows) == 12)"`,
+    heredoc('python3 -', "text = open('web/index.html').read()\nassert 'Open on Saturday' in text"), `python3 -c "import csv; rows = list(csv.reader(open('a.py'))); assert len(rows) == 12"`,
+    // Started, and it is looked at how that went.
+    ...["r = subprocess.run(['python3', 'claims.py'])\nassert r.returncode == 0, r", "r = subprocess.run(['python3', 'claims.py'])\nif r.returncode: raise SystemExit(1)", "sys.exit(subprocess.run(['python3', 'claims.py']).returncode)", "subprocess.run(['python3', 'claims.py']).check_returncode()", "assert os.system('python3 claims.py') == 0",
+      "def go(*a):\n  return subprocess.run(['python3', 'claims.py', *a], capture_output=True)\nassert go('list').returncode == 0\nassert go('x').returncode == 2", "import claims\ntry:\n  claims.approve('me')\nexcept ValueError:\n  pass\nelse:\n  raise AssertionError('own claim')", "import claims\nassert claims.approve(1)\nsys.exit(0)"].map((code) => heredoc('python3 -', `import os, subprocess, sys\n${code}`)),
+    asCommand("const { spawnSync } = require('child_process');\nconst r = spawnSync('node', ['claims.js']);\nif (r.status !== 0) process.exit(1);"), asCommand("require('assert').equal(require('child_process').spawnSync('node', ['claims.js']).status, 0)"), asCommand("require('child_process').execFileSync('node', ['src/claims.js']);\nprocess.exit(0);"),
   ])('to load it, start it, or hold it against something is: %s', (command) => { expect(concernsTheWork(command, work)).toBe(true); });
   const check = `python3 ${dir}/check.py`;
   it.each([
@@ -130,7 +139,7 @@ describe('concernsTheWork', () => {
     expect([left('python3 -m unittest && python3 edit.py claims.py'), left('python3 edit.py claims.py'), left(heredoc('python3 -', 'import claims'))]).toEqual(['', '', '']);
   });
   it('is not slowed down by long and odd code', () => {
-    for (const code of ['\n'.repeat(200_000), '; '.repeat(100_000), 'import '.repeat(50_000), "require('".repeat(50_000), '"'.repeat(200_001), 'ls; '.repeat(50_000), 'ls && '.repeat(50_000), '$('.repeat(50_000), 'bash -c '.repeat(5_000)]) {
+    for (const code of ['\n'.repeat(200_000), '; '.repeat(100_000), 'import '.repeat(50_000), 'assert run('.repeat(30_000), 'if exit('.repeat(30_000), 'exit() '.repeat(30_000), 'check = '.repeat(30_000), "require('".repeat(50_000), '"'.repeat(200_001), 'ls; '.repeat(50_000), 'ls && '.repeat(50_000), '$('.repeat(50_000), 'bash -c '.repeat(5_000)]) {
       for (const as of [asCommand(`${code} claims.py`), `python3 -c "${code} claims.py"`, `${code} claims.py`]) concernsTheWork(as, work);
     }
   }, 5_000);
