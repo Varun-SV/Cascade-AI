@@ -48,7 +48,7 @@ import { MODELS, OLLAMA_BASE_URL } from '../../constants.js';
 import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
 import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, nameOfCap, wayPast, workShare, type CostCap, type RunBudget } from './run-budget.js';
-import { dayOf, type Spending } from './spending.js';
+import { dayOf, SpendingUnknownError, type Besides, type Spending } from './spending.js';
 import { hasProviderCredential } from '../../config/index.js';
 import { isLocalEndpoint, isPlanBilled } from './pricing.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
@@ -633,6 +633,7 @@ export class CascadeRouter extends EventEmitter {
   private runCostUsd = 0;
   /** Where what is spent is noted, and what was spent besides this router's run. */
   private spending: Spending | undefined;
+  private lastBesides: Besides = { todayUsd: 0, heldTodayUsd: 0, ownEarlierUsd: 0 };
   /** The limits it was told of that they are nearly used up, each once a day. */
   private readonly warnedOf = new Set<string>();
   /**
@@ -1452,33 +1453,9 @@ export class CascadeRouter extends EventEmitter {
     // Returns a release handle: the estimate is RESERVED against the budget
     // until the call settles, so concurrent calls cannot each be admitted
     // against the same unspent allowance.
-    // The answer's call is fitted to what the cap has left, or declined without
-    // stopping the run so the caller can fall back to the finished work as is.
-    // One that has done nothing yet has nothing to fall back to: it is stopped, and says why.
-    const nothingDone = this.runTokens === 0 && this.runCostUsd === 0;
-    if (!finalCall || nothingDone) this.refuseWhereUsedUp(model, options);
-    if (finalCall && nothingDone) this.enforcePreflightBudget(model, options)?.();
-    if (finalCall) {
-      try {
-        options = this.fitFinalCall(model, options);
-      } catch (err) {
-        if (!nothingDone) throw err;
-        this.failPreflight(`Too little is left of ${this.nameOfLeast()} to write an answer.`);
-      }
-    }
-    const releasePreflight = this.enforcePreflightBudget(model, options);
-    let releaseWork: (() => void) | undefined;
-    if (!finalCall) {
-      try {
-        releaseWork = this.admitWork(model, options);
-      } catch (err) {
-        releasePreflight?.();
-        throw err;
-      }
-    }
-    let releaseReservation: (() => void) | undefined = releasePreflight || releaseWork
-      ? () => { releasePreflight?.(); releaseWork?.(); }
-      : undefined;
+    const admitted = this.admitCall(model, options, finalCall);
+    options = admitted.options;
+    let releaseReservation: (() => void) | undefined = admitted.release;
 
     // Per-provider TPM guard: pause this call until the token bucket has
     // enough budget to cover the estimated input+output tokens. Prevents
@@ -3591,14 +3568,67 @@ export class CascadeRouter extends EventEmitter {
    */
   private costCap(): CostCap | undefined {
     const { maxCostPerRunUsd: run, dailyBudgetUsd: day, sessionBudgetUsd: chat } = this.config?.budget ?? {};
-    const caps: CostCap[] = run != null ? [{ of: 'run', usd: run, limitUsd: run, besidesUsd: 0 }] : [];
+    const caps: CostCap[] = run != null ? [{ of: 'run', usd: run, limitUsd: run, besidesUsd: 0, heldUsd: 0 }] : [];
     if (this.spending && (day || chat)) {
-      const { todayUsd, chatUsd, ownEarlierUsd } = this.spending.besides(this.runGeneration);
+      const { todayUsd, heldTodayUsd, chatUsd, heldChatUsd = 0, ownEarlierUsd } = this.besides();
       // What this run spent before midnight is in its cost, but not of today.
-      if (day) caps.push({ of: 'day', usd: Math.max(0, day - todayUsd) + ownEarlierUsd, limitUsd: day, besidesUsd: todayUsd - ownEarlierUsd });
-      if (chat && chatUsd !== undefined) caps.push({ of: 'chat', usd: Math.max(0, chat - chatUsd), limitUsd: chat, besidesUsd: chatUsd });
+      if (day) caps.push({ of: 'day', usd: Math.max(0, day - todayUsd - heldTodayUsd) + ownEarlierUsd, limitUsd: day, besidesUsd: todayUsd - ownEarlierUsd, heldUsd: heldTodayUsd });
+      if (chat && chatUsd !== undefined) caps.push({ of: 'chat', usd: Math.max(0, chat - chatUsd - heldChatUsd), limitUsd: chat, besidesUsd: chatUsd, heldUsd: heldChatUsd });
     }
     return caps.length ? caps.reduce((least, one) => (one.usd < least.usd ? one : least)) : undefined;
+  }
+
+  /**
+   * Lets a call through, or says why not, and sets aside what it will take. Against the limit of a day, and
+   * of a chat, that is one step for all of this computer: two windows can't both be given the last of it.
+   */
+  private admitCall(model: ModelInfo, options: GenerateOptions, finalCall: boolean): { options: GenerateOptions; release?: () => void } {
+    const { dailyBudgetUsd, sessionBudgetUsd } = this.config?.budget ?? {};
+    const price = resolveModelPricing(model, { inputTokens: this.estimateInputTokens(options, model) });
+    if (!this.spending || !(dailyBudgetUsd || sessionBudgetUsd) || price.unknown || (price.input <= 0 && price.output <= 0)) return this.admitHere(model, options, finalCall);
+    let here: ReturnType<CascadeRouter['admitHere']> | undefined;
+    try {
+      const done = this.spending.admit(this.runGeneration, () => {
+        here = this.admitHere(model, options, finalCall);
+        const outputTokens = Math.min(here.options.maxTokens ?? Number.POSITIVE_INFINITY, model.maxOutputTokens ?? Number.POSITIVE_INFINITY, finalCall ? Number.POSITIVE_INFINITY : EXPECTED_WORK_OUTPUT_TOKENS);
+        return (this.estimateInputTokens(here.options, model) * price.input + (Number.isFinite(outputTokens) ? outputTokens : DEFAULT_FINAL_OUTPUT_TOKENS) * price.output) / 1000;
+      });
+      return { options: here!.options, release: () => { here!.release?.(); done(); } };
+    } catch (err) {
+      here?.release?.();
+      // Not to know is not to have something left.
+      if (err instanceof SpendingUnknownError) this.failPreflight(`${err.message} So the limit you set can’t be kept, and nothing that costs something is asked until it can, or the limit is taken out.`);
+      throw err;
+    }
+  }
+
+  /** The same against what this run knows and has set aside itself. */
+  private admitHere(model: ModelInfo, options: GenerateOptions, finalCall: boolean): { options: GenerateOptions; release?: () => void } {
+    // The answer's call is fitted to what the cap has left, or declined without
+    // stopping the run so the caller can fall back to the finished work as is.
+    // One that has done nothing yet has nothing to fall back to: it is stopped, and says why.
+    const nothingDone = this.runTokens === 0 && this.runCostUsd === 0;
+    if (!finalCall || nothingDone) this.refuseWhereUsedUp(model, options);
+    if (finalCall && nothingDone) this.enforcePreflightBudget(model, options)?.();
+    if (finalCall) {
+      try {
+        options = this.fitFinalCall(model, options);
+      } catch (err) {
+        if (!nothingDone) throw err;
+        this.failPreflight(`Too little is left of ${this.nameOfLeast()} to write an answer.`);
+      }
+    }
+    const releasePreflight = this.enforcePreflightBudget(model, options);
+    let releaseWork: (() => void) | undefined;
+    if (!finalCall) {
+      try {
+        releaseWork = this.admitWork(model, options);
+      } catch (err) {
+        releasePreflight?.();
+        throw err;
+      }
+    }
+    return { options, ...(releasePreflight || releaseWork ? { release: () => { releasePreflight?.(); releaseWork?.(); } } : {}) };
   }
 
   /** The cap an answer did not fit in. */
@@ -3615,9 +3645,16 @@ export class CascadeRouter extends EventEmitter {
     if (!unknown && (input > 0 || output > 0)) this.failPreflight(this.usedUp(cap));
   }
 
+  /** As it is, or was when it could last be told: nothing is let through where it can't (admitCall). */
+  private besides(): Besides {
+    try { this.lastBesides = this.spending!.besides(this.runGeneration); } catch { /* as before */ }
+    return this.lastBesides;
+  }
+
   private usedUp(cap: CostCap): string {
     const name = nameOfCap(cap);
-    return `${name[0]!.toUpperCase()}${name.slice(1)} is used up ($${(cap.besidesUsd + this.runCostUsd).toFixed(2)} spent). To go on, ${wayPast(cap)}.`;
+    const held = cap.heldUsd >= 0.005 ? `, $${cap.heldUsd.toFixed(2)} set aside for answers under way` : '';
+    return `${name[0]!.toUpperCase()}${name.slice(1)} is used up ($${(cap.besidesUsd + this.runCostUsd).toFixed(2)} spent${held}). To go on, ${wayPast(cap)}.`;
   }
 
   private costWrapUpReason(cap: CostCap): string {
@@ -3677,7 +3714,7 @@ export class CascadeRouter extends EventEmitter {
     if (this.spending) this.warnOfLimit();
     const cap = budget?.sessionBudgetUsd;
     // Where what the chat spent before is known, its limit holds each run like the run's own (costCap).
-    if (!cap || this.spending?.besides(this.runGeneration).chatUsd !== undefined) return;
+    if (!cap || (this.spending && this.besides().chatUsd !== undefined)) return;
     const spendPct = (this.sessionCostUsd / cap) * 100;
     const warnAt = budget.warnAtPct ?? 80;
 

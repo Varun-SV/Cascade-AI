@@ -1169,9 +1169,15 @@ export class Cascade extends EventEmitter {
     // Everything else the router reads per call (knowledge.factsExtraction…)
     // it reads from its own copy, which has to be this one too.
     else if (this.initialized) this.router.adoptConfig(this.config);
+    if (this.initialized) this.noteSpending();
     // Auto's analyzer holds its bias from when it was made: made again (or
     // dropped) when Auto or its bias changes, so the next run routes by it.
     if (before.cascadeAuto !== this.config.cascadeAuto || before.autoBias !== this.config.autoBias) this.refreshTaskAnalyzer();
+  }
+
+  /** The desktop and the terminal set it for every run. A program that asks for a limit of a day has one, too, from then on. */
+  private noteSpending(): void {
+    if (this.config.budget?.dailyBudgetUsd && !this.router.notesSpending) this.router.setSpending(SpendLog.ofThisComputer().for());
   }
 
   private refreshTaskAnalyzer(): void {
@@ -1869,8 +1875,7 @@ export class Cascade extends EventEmitter {
 
     this.initPromise = (async () => {
       await this.router.init(this.config);
-      // The desktop and the terminal set it for every run. A program that asks for a limit of a day gets one, too.
-      if (this.config.budget?.dailyBudgetUsd && !this.router.notesSpending) this.router.setSpending(SpendLog.ofThisComputer().for());
+      this.noteSpending();
 
       // The workspace's .cascadeignore reaches the tools here; the built-in
       // protected paths are in force from construction. Nothing used to pass

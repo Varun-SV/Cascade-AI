@@ -55,6 +55,8 @@ export interface CostCap {
   /** As it is set, and what of it is gone besides this run's cost. */
   limitUsd: number;
   besidesUsd: number;
+  /** And set aside for calls under way elsewhere. */
+  heldUsd: number;
 }
 
 /** As the user knows it, for a sentence about it. */
