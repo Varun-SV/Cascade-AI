@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### The limits on what may be spent hold
+- **The daily limit is one now.** It could be set in the desktop app, the terminal and the settings file, and was shown as a bar, but nothing ever stopped at it. All that is spent on this computer counts, in every chat, folder and terminal, from midnight to midnight by its own clock. It holds the runs of the project it is set in, as every setting there: what another project without a limit spends counts, but is not stopped. When it is used up, a run says so and what to do, before it asks a model anything. Two windows can't both be given the last of it. An answer longer than expected can go past it by the difference, and a model whose price Cascade doesn't know can't be counted, which it says. While Cascade can't read or write what was spent (`~/.cascade-ai/spending.db`), it asks nothing that costs something, and says why.
+- **The limit per chat counts the whole chat.** In the desktop app each message began again from zero, so it held one message at most.
+- Both work like the limit per run: at 80% no new work is begun, and the rest pays for writing the answer from what is done. What costs nothing, a model on your computer or a plan you pay for elsewhere, is not held up. If you set one of them before, it takes hold with this version.
+- **"Spend per day" has each day's own spending.** It used to count all that a chat ever cost on the day it was last used, and left out runs that were stopped or failed. For the days before this version, only that is known.
+- A single worker that did not fit into the limit of its run gave an empty answer. It says why now.
+
 ### The desktop app, laid out anew
 - **The chat and those who work on it are on one screen.** There is no separate Mission Control any more. When several agents work on a request, they show beside the chat by themselves; one alone is told of in the chat. Close them, or let them have the whole window.
 - **Your chats are listed by project.** A project is a folder. The one that is open shows its chats, and a chat of another one opens its folder with it, so the next message works in the right place.
