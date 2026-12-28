@@ -122,6 +122,16 @@ describe('the desktop window', () => {
     await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
   }, 30_000);
 
+  it('says why a run failed, and nothing of what an answer took that never came', async () => {
+    const w = await open();
+    await openChat(w, 'Write release notes');
+    await send(w, 'Go on');
+    backend.run('docs').fails('The key was refused');
+    await w.getByRole('alert').getByText('Run failed: The key was refused').waitFor();
+    await w.getByRole('button', { name: 'Send' }).waitFor();
+    expect(await w.locator('.cx-facts').count()).toBe(0);
+  }, 30_000);
+
   it('stops a run from any view', async () => {
     const w = await open();
     await openChat(w);

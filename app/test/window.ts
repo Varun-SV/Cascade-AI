@@ -82,6 +82,10 @@ export async function startWindow(dist: string, browser: Browser) {
       team: () => { agent('T1', 'T1', 'Plan the fix', 'COMPLETED'); agent('m', 'T2', 'Session refresh', 'ACTIVE', 'T1', 'Reading the results'); agent('a', 'T3', 'Fix the refresh', 'COMPLETED', 'm'); agent('b', 'T3', 'Write the test', 'ACTIVE', 'm', 'Using tool: shell'); },
       says: (text: string) => io.emit('stream:token', { sessionId, tierId: 'm', text, primary: true }),
       asks: (command: string) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'Write the test' }),
+      fails: (error: string) => {
+        io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0, totalTokens: 0, costByTier: {}, durationMs: 300 });
+        io.emit('session:error', { sessionId, error });
+      },
       ends: (output: string) => {
         io.emit('cost:update', { totalCostUsd: 0.0312, totalTokens: 4920 });
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0.0312, totalTokens: 4920, costByTier: {}, durationMs: 84_000 });

@@ -208,7 +208,7 @@ function Foot({ socket, rail = false }: { socket: Socket | null; rail?: boolean 
   const link = connected
     ? { dot: 'is-well', says: 'On this computer' }
     : reconnecting ? { dot: 'is-asking', says: 'Connecting…' } : { dot: 'is-off', says: 'Not connected' };
-  const name = user?.name || user?.email || 'This computer';
+  const name = user?.name || user?.email || 'Not signed in';
 
   if (rail) {
     return (

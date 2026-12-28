@@ -167,9 +167,9 @@ export function ChatPanel({ socket, compact }: Props) {
 
   const here = agentsOf(agents, currentSessionId);
   const last = messages.at(-1);
-  // What the last run came to stands over its answer, once it is over.
+  // What the last run came to stands over its answer, once it is over and there is one.
   const report = whyBySession[currentSessionId];
-  const facts: RunFacts | undefined = last?.role === 'assistant' && !last.streaming && report
+  const facts: RunFacts | undefined = last?.role === 'assistant' && !last.streaming && last.content.trim() && report
     ? {
       line: runLine(here.length, report, costUnknown),
       parts: sessionDone ? costByFeature : null,
