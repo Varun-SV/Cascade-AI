@@ -24,7 +24,7 @@ describe('a tool that waits for leave', () => {
     expect(wishOf('file_edit', { path: 'a', old_string: 'x', new_string: 'y', replace_all: true }, '')).toMatchObject({ rest: '{\n  "replace_all": true\n}' });
     expect(wishOf('shell', { command: 'ls', cwd: '/etc' }, '')).toMatchObject({ rest: '{\n  "cwd": "/etc"\n}' });
     expect(wishOf('pdf_create', { path: 'a.pdf', pages: 3 }, '')).toMatchObject({ does: 'use pdf_create', typed: 'a.pdf', rest: '{\n  "pages": 3\n}' });
-    expect(wishOf('file_write', { path: 'a', content: 'l\n'.repeat(250) }, '')).toMatchObject({ more: 50 });
+    expect(wishOf('file_edit', { path: 'a', old_string: 'l\n'.repeat(250), new_string: 'new' }, '').lines).toHaveLength(251); // all of it can be seen before it is allowed
     // What is not the text it should be is shown as it came.
     expect(wishOf('file_write', { path: 'a', content: { odd: 1 } }, '')).toMatchObject({ lines: [], rest: '{\n  "content": {\n    "odd": 1\n  }\n}' });
   });

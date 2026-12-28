@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { whoAsks, wishOf } from '../lib/asked.js';
 import type { Socket } from 'socket.io-client';
 import { ShieldAlert } from 'lucide-react';
@@ -76,6 +77,7 @@ export function QuestionInCorner({ socket }: { socket: Socket | null }) {
   );
 }
 
+const FIRST_LINES = 200;
 const VERDICT = { approve: { says: 'would allow it', color: 'var(--success)' }, deny: { says: 'would not', color: 'var(--danger)' }, unsure: { says: 'is not sure', color: 'var(--text-muted)' } } as const;
 
 /**
@@ -86,6 +88,8 @@ const VERDICT = { approve: { says: 'would allow it', color: 'var(--success)' }, 
 function ToolQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?: string }) {
   const dispatch = useAppDispatch();
   const { pendingApprovals, agents, workspacePath } = useAppSelector((s) => s.app);
+  /** The question of which all lines are shown. */
+  const [whole, setWhole] = useState<string | null>(null);
   const mine = pendingApprovals.filter((a) => a.sessionId === sessionId);
   const ask = mine[0];
   if (!ask) return null;
@@ -93,7 +97,9 @@ function ToolQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?
     socket?.emit('permission:decision', { requestId: ask.id, approved, always });
     dispatch(dequeueApproval(ask.id));
   };
-  const { does, what, all, lines, more, typed, rest } = wishOf(ask.toolName, ask.input, workspacePath ?? '');
+  const { does, what, all, lines, typed, rest } = wishOf(ask.toolName, ask.input, workspacePath ?? '');
+  // A long one in part at first. What there is to allow can all be looked at.
+  const more = whole === ask.id ? 0 : Math.max(0, lines.length - FIRST_LINES);
   return (
     <section className="cx-q" role="alertdialog" aria-label={`Allow ${ask.toolName}?`}>
       <div className="cx-q-in">
@@ -103,9 +109,9 @@ function ToolQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?
         {lines.length > 0 && (
           <div className="cx-diff" tabIndex={0} aria-label="What it would change">
             <div className="cx-part">
-              {lines.map((l, i) => <div key={i} className={l[0] === '+' ? 'is-added' : 'is-removed'}><span className="cx-sign">{l[0]}</span><code>{l.slice(1)}</code></div>)}
+              {(more ? lines.slice(0, FIRST_LINES) : lines).map((l, i) => <div key={i} className={l[0] === '+' ? 'is-added' : 'is-removed'}><span className="cx-sign">{l[0]}</span><code>{l.slice(1)}</code></div>)}
             </div>
-            {more > 0 && <p>and {more} more lines</p>}
+            {more > 0 && <p><button type="button" className="cx-btn" onClick={() => setWhole(ask.id)}>Show the other {more} lines</button></p>}
           </div>
         )}
         {rest && <pre>{rest}</pre>}

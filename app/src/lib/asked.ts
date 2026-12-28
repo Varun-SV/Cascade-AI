@@ -13,7 +13,6 @@ export function whoAsks({ requestedBy = '', subtaskContext = '' }: Pick<PendingA
   return !label || labelOf(label) !== label || label === labelOf('Direct Request') ? 'Cascade' : label;
 }
 
-const MOST_LINES = 200;
 const inFront = (sign: '+' | '-', text: unknown): string[] => (typeof text === 'string' && text ? text.replace(/\r?\n$/, '').split(/\r?\n/).map((line) => sign + line) : []);
 
 export interface Wish {
@@ -23,10 +22,8 @@ export interface Wish {
   what?: string;
   /** Leave for all of its kind: "Allow … for this run". */
   all: string;
-  /** What it would take out and put in. */
+  /** What it would take out and put in, all of it. */
   lines: string[];
-  /** Lines there is no room for. */
-  more: number;
   /** A command or code, as it would be typed. */
   typed: string;
   /** What else it was given. */
@@ -42,10 +39,7 @@ export function wishOf(toolName: string, input: Record<string, unknown> | undefi
     if (key) delete given[key];
     return value;
   };
-  const wish = (does: string, all: string, some: Partial<Wish> = {}): Wish => {
-    const { lines = [] } = some;
-    return { does, all, typed: '', ...some, lines: lines.slice(0, MOST_LINES), more: Math.max(0, lines.length - MOST_LINES), rest: Object.keys(given).length ? JSON.stringify(given, null, 2) : '' };
-  };
+  const wish = (does: string, all: string, some: Partial<Wish> = {}): Wish => ({ does, all, typed: '', lines: [], ...some, rest: Object.keys(given).length ? JSON.stringify(given, null, 2) : '' });
   const file = (): string => pathIn(folder, take('path', 'file_path', 'filePath'));
   switch (toolName) {
     case 'file_edit': { const what = file(); return wish('change', 'edits', { what, lines: [...inFront('-', take('old_string')), ...inFront('+', take('new_string'))] }); }

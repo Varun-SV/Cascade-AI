@@ -39,13 +39,16 @@ export async function lookWhereKept(absPath: string, real: string): Promise<Foun
   return leadsTo(absPath, real) ? lookAt(real, { here: true }) : { other: true };
 }
 
-/** Two of the same mark are the same. */
+/** Two of the same mark have the same in them. */
 export function markOf(found: Found): string {
   if ('other' in found) return 'other';
   if ('large' in found) return `large ${found.large}`;
   if (found.lost) return `large ${found.lost}`;
   return found.content === null ? 'none' : createHash('sha256').update(found.content).digest('hex');
 }
+
+/** That, and who may do what with it: undoing puts both back, so somebody else's change of either counts. */
+export const stateOf = (found: Found): string => ('mode' in found && found.mode !== undefined ? `${markOf(found)} ${(found.mode & 0o777).toString(8)}` : markOf(found));
 
 /**
  * Keeps what a file is before a tool changes, makes or deletes it, so that this can be undone: what is in it,
@@ -55,5 +58,5 @@ export async function keepBefore(absPath: string, save?: (filePath: string, befo
   if (!save) return;
   const found = await lookAt(absPath);
   if ('content' in found) await save(absPath, { ...found, real: realPathOf(absPath) });
-  else if ('large' in found) await save(absPath, { content: '', lost: found.large, real: realPathOf(absPath) });
+  else if ('large' in found) await save(absPath, { content: '', lost: found.large, mode: found.mode, real: realPathOf(absPath) });
 }

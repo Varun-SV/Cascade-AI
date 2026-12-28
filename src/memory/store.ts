@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { openSqlite, type SqliteDatabase } from '../utils/sqlite.js';
-import { markOf } from '../tools/utils/before.js';
+import { stateOf } from '../tools/utils/before.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -666,7 +666,7 @@ export class MemoryStore {
 
   /** What a file was before a run changed it. Bytes that are no text are kept as base64, a file that was not there as such (`kind`). */
   addFileSnapshot(sessionId: string, filePath: string, before: FileBefore): void {
-    const mark = markOf(before);
+    const mark = stateOf(before);
     const { content: was, real, mode = null, lost } = before;
     const [kind, content] = lost ? ['lost', lost] : was === null ? ['none', ''] : typeof was === 'string' ? [null, was] : ['bytes', Buffer.from(was).toString('base64')];
     this.enqueueWrite(() => {

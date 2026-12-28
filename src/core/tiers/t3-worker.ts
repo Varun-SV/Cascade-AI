@@ -6,7 +6,7 @@ import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, matters, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, showsThatTestsRan, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
-import { lookWhereKept, markOf } from '../../tools/utils/before.js';
+import { lookWhereKept, stateOf } from '../../tools/utils/before.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { isSetting } from '../knowledge/project-settings.js';
@@ -759,7 +759,7 @@ export class T3Worker extends BaseTier implements Steerable {
     for (const file of files) {
       const real = known.get(file);
       if (real === undefined) continue;
-      const mark = markOf(await lookWhereKept(file, real));
+      const mark = stateOf(await lookWhereKept(file, real));
       // A command says nothing of what it wrote, or took away: what differs from before it is its doing.
       if (found?.get(file) !== mark) this.store.fileLeft(this.taskId, file, mark);
     }
@@ -774,7 +774,7 @@ export class T3Worker extends BaseTier implements Steerable {
     const found = new Map<string, string>();
     if (!this.store?.keepsFiles) return found;
     for (const [file, real] of this.store.filesKept(this.taskId)) {
-      const mark = markOf(await lookWhereKept(file, real));
+      const mark = stateOf(await lookWhereKept(file, real));
       found.set(file, mark);
       this.store.fileFound(this.taskId, file, mark);
     }

@@ -1608,6 +1608,8 @@ export interface CascadeRunResult {
   taskId: string;
   usage: TokenUsage;
   t2Results: T2Result[];
+  /** The files its agents made or changed, whoever of them, by their tools or while a command of theirs ran. By their path in the project. */
+  wrote?: string[];
   durationMs: number;
   /** Per-tier cost breakdown (USD). Available when the router tracked stats. */
   costByTier?: Record<string, number>;

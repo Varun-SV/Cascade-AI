@@ -261,6 +261,21 @@ describe('the desktop window', () => {
     expect(await w.getByRole('button', { name: 'Undo all' }).isDisabled()).toBe(true);
   }, 30_000);
 
+  it('can be asked for all of a long change before it is allowed', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Rewrite it');
+    backend.run('fix').asks('', { toolName: 'file_edit', input: { path: '/home/v/cascade/a.ts', old_string: 'old line\n'.repeat(260), new_string: 'the new one' } });
+    const question = w.getByRole('alertdialog');
+    await question.getByText('old line').first().waitFor();
+    expect(await question.getByText('the new one').count()).toBe(0);
+    await question.getByRole('button', { name: 'Show the other 61 lines' }).click();
+    await question.getByText('the new one').waitFor();
+    expect(await question.locator('.is-removed').count()).toBe(260);
+    await question.getByRole('button', { name: 'Allow once' }).click();
+    expect(backend.wasTold('permission:decision')).toMatchObject([{ approved: true, always: false }]);
+  }, 30_000);
+
   it('has the files of the editor open again after the changes were looked at from there', async () => {
     const w = await open();
     backend.changed.set('fix', [CHANGES[0]!]);

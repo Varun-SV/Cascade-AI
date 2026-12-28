@@ -143,7 +143,7 @@ export async function startWindow(dist: string, browser: Browser) {
         io.emit('session:complete', { sessionId, result: { output } });
       },
       says: (text: string) => io.emit('stream:token', { sessionId, tierId: 'm', text, primary: true }),
-      asks: (command: string) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'b' }),
+      asks: (command: string, more: object = {}) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'b', ...more }),
       edits: () => io.emit('permission:user-required', { sessionId, id: 'edit', toolName: 'file_edit', input: { path: '/home/v/cascade/src/auth/session.ts', old_string: '  return refreshToken();', new_string: '  pending ??= refreshToken();\n  return pending;' }, requestedBy: 'T3_330ac71f', subtaskContext: 'Direct Request' }),
       plans: () => io.emit('plan:approval-required', { sessionId, taskId: 't', t3Count: 3, estCostUsd: 0.12, plan: { reasoning: 'Three parts', sections: ['Backend', 'Web app', 'Tests'].map((sectionTitle) => ({ sectionTitle, description: `The ${sectionTitle}`, t3Subtasks: [{}] })) } }),
       stops: () => io.emit('escalation:decision-required', { sessionId, taskId: 't', requestId: `stop ${sessionId}`, sectionId: `s ${sessionId}`, sectionTitle: 'Backend', issues: ['It does not start'], summary: 'A server', timeoutMs: 300_000 }),

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { structuredPatch } from 'diff';
 import type { MemoryStore } from '../memory/store.js';
-import { leadsTo, lookAt, markOf, type Found } from '../tools/utils/before.js';
+import { leadsTo, lookAt, markOf, stateOf, type Found } from '../tools/utils/before.js';
 import type { CascadeRunResult, FileBefore } from '../types.js';
 
 export interface FileChange {
@@ -71,12 +71,11 @@ export class Changes {
   began(sessionId: string, runId: string, folder: string): void { this.store().addChatRun(sessionId, runId, folder); }
 
   /** A run is over: what it wrote besides the files it kept, as its agents tell of it. */
-  ended(sessionId: string, runId: string, result?: Pick<CascadeRunResult, 't2Results'>): void {
+  ended(sessionId: string, runId: string, result?: Pick<CascadeRunResult, 'wrote'>): void {
     const run = this.store().chatRuns(sessionId).find((r) => r.runId === runId);
     if (!run) return;
     const kept = this.kept(sessionId);
-    const wrote = (result?.t2Results ?? []).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? [])
-      .filter((file) => !file.startsWith('.cascade/')); // its own notes and checks
+    const wrote = (result?.wrote ?? []).filter((file) => !file.startsWith('.cascade/')); // its own notes and checks
     this.store().noteBesides(runId, [...new Set(wrote.map((file) => path.resolve(run.folder, file)))].filter((file) => !kept.has(file)));
   }
 
@@ -91,7 +90,7 @@ export class Changes {
       const left = this.store().filesLeft(runId);
       for (const { filePath, ...before } of this.store().getLatestFileSnapshots(runId)) {
         const had = files.get(filePath);
-        const from = had && had.left === markOf(before) && had.real === before.real ? had : { ...before, folder };
+        const from = had && had.left === stateOf(before) && had.real === before.real ? had : { ...before, folder };
         files.set(filePath, { ...from, left: left.get(filePath) });
       }
     }
@@ -121,7 +120,7 @@ export class Changes {
       changes.push({
         filePath, ...found,
         ...(was.content === null ? { made: true } : {}), ...(after === 'none' ? { gone: true } : {}), ...(was.lost ? { lost: true } : {}),
-        ...(was.left !== after && !this.isBusy(sessionId) ? { edited: true } : {}),
+        ...(was.left !== stateOf(is) && !this.isBusy(sessionId) ? { edited: true } : {}),
       });
     }
     for (const filePath of new Set(runs.flatMap((run) => run.besides))) {
@@ -147,7 +146,7 @@ export class Changes {
       if ('other' in is) { failed.push(filePath); continue; }
       if (markOf(was) === markOf(is)) continue;
       if (was.lost) { failed.push(filePath); continue; }
-      if (!force && was.left !== markOf(is)) { edited.push(filePath); continue; }
+      if (!force && was.left !== stateOf(is)) { edited.push(filePath); continue; }
       try {
         if (!await this.isThere(filePath, was)) throw new Error('moved');
         await putBack(was, is);

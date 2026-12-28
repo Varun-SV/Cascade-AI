@@ -7,11 +7,11 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryStore } from '../memory/store.js';
 import { FileDeleteTool, FileEditTool, FileWriteTool } from '../tools/file.js';
-import type { CascadeConfig, CascadeRunResult, ToolExecuteOptions } from '../types.js';
+import type { CascadeConfig, ToolExecuteOptions } from '../types.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { Changes } from './changes.js';
 import { DashboardServer } from './server.js';
-import { lookAt, markOf } from '../tools/utils/before.js';
+import { keepBefore, lookAt, stateOf } from '../tools/utils/before.js';
 import { start } from '../core/test-support/engine.js';
 
 const hasSqlite = (() => { try { openSqlite(':memory:').close(); return true; } catch { return false; } })();
@@ -29,7 +29,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
       const kept: string[] = [];
       const options = { saveSnapshot: async (p, before) => { store.addFileSnapshot(task, p, before); kept.push(p); } } as Partial<ToolExecuteOptions> as ToolExecuteOptions;
       await tool.execute(input, options);
-      for (const p of kept) store.fileLeft(task, p, markOf(await lookAt(p)));
+      for (const p of kept) store.fileLeft(task, p, stateOf(await lookAt(p)));
     };
     return {
       write: (name: string, content: string) => use(new FileWriteTool(), { path: name, content }),
@@ -111,7 +111,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await fs.mkdir(file('.cascade'));
     await fs.writeFile(file('.cascade/rules.md'), 'its own');
     await settle();
-    changes.ended('chat', 't1', { t2Results: [{ t3Results: [{ wrote: ['a.ts', 'out.js', 'gone.js', '.cascade/rules.md'] }] }] } as unknown as CascadeRunResult);
+    changes.ended('chat', 't1', { wrote: ['a.ts', 'out.js', 'gone.js', '.cascade/rules.md'] });
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +two' }], ['out.js', { added: 0, removed: 0, lines: '', noText: true, byCommand: true }]]);
     expect(changes.has('chat', file('out.js'))).toBe(false);
     expect(await changes.undo('chat', { only: file('out.js') })).toEqual({ restored: 0, failed: [], edited: [] });
@@ -303,13 +303,24 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect((await fs.readdir(project())).sort()).toEqual(['a.ts', 'go.sh', 'logo.png']);
   });
 
+  it.skipIf(process.platform === 'win32')('asks before it gives a file back the permissions that somebody has taken from it since', async () => {
+    await fs.chmod(file('a.ts'), 0o644);
+    await begin('t1').edit('a.ts', 'one', 'two');
+    await fs.chmod(file('a.ts'), 0o600);
+    expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +two', edited: true }]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [file('a.ts')] });
+    expect((await fs.stat(file('a.ts'))).mode & 0o777).toBe(0o600);
+    expect((await changes.undo('chat', { force: true })).restored).toBe(1);
+    expect((await fs.stat(file('a.ts'))).mode & 0o777).toBe(0o644);
+  });
+
   it('is there when Cascade was closed meanwhile; of a write that was cut off by that, the file may have been changed since', async () => {
     await begin('t1').edit('a.ts', 'one', 'two');
     await settle();
     changes = new Changes(() => store);
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +two' }]]);
     begin('t2');
-    store.addFileSnapshot('t2', file('a.ts'), { content: 'two\n', real: file('a.ts') });
+    await keepBefore(file('a.ts'), async (p, before) => store.addFileSnapshot('t2', p, before));
     await fs.writeFile(file('a.ts'), 'three\n');
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +three', edited: true }]]);
   });
@@ -438,6 +449,19 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await listed()).toEqual([['old.txt', { added: 0, removed: 1, lines: '-one', gone: true }]]);
     expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
     expect(await fs.readFile(old, 'utf-8')).toBe('one\n');
+  });
+
+  it('names what a worker that works alone wrote by a command only', async () => {
+    store.keepFiles();
+    let folder = '';
+    const { cascade, dir: at } = await start('T3', { work: (a) => (a.nth === 1 ? { toolCalls: [{ id: '1', name: 'shell', input: { command: 'echo hello > made.txt' } }] } : 'Wrote made.txt.') }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    const result = await cascade.run({ prompt: 'Write hello into made.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+    expect(result.wrote).toEqual(['made.txt']);
+    changes.ended('chat', result.taskId, result);
+    expect((await listed()).map(([name, c]) => [name, (c as { byCommand?: boolean }).byCommand])).toEqual([['made.txt', true]]);
   });
 
   it('has a file for changed by hand that was so while a command of the run only read', async () => {
