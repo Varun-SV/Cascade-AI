@@ -48,8 +48,9 @@ export function dayOf(at: Date): string {
   return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 }
 
-/** What is set aside for a call is free again after this, should its process be gone. Longer than any call may take. */
-const HELD_MS = 30 * 60_000;
+/** What is set aside for a call is free again after this, should its process be gone. While the call goes on, however long, it is renewed. */
+const HELD_MS = 5 * 60_000;
+const RENEWED_EVERY_MS = 60_000;
 
 interface Row { day: string; run: string; chat?: string; usd: number; tokens: number }
 
@@ -151,18 +152,25 @@ export class SpendLog {
         // The others wait here, in every process, until this is decided.
         known(() => db.exec('BEGIN IMMEDIATE'));
         const key = randomUUID();
+        let usd = 0;
+        const hold = (): void => { db.prepare('INSERT OR REPLACE INTO held (id, run, chat, usd, until) VALUES (?, ?, ?, ?, ?)').run(key, id(run), chat, usd, Date.now() + HELD_MS); };
         try {
-          const usd = check();
+          usd = check();
           known(() => {
             db.prepare('DELETE FROM held WHERE until <= ?').run(Date.now());
-            db.prepare('INSERT INTO held (id, run, chat, usd, until) VALUES (?, ?, ?, ?, ?)').run(key, id(run), chat, usd, Date.now() + HELD_MS);
+            hold();
             db.exec('COMMIT');
           });
         } catch (err) {
           try { db.exec('ROLLBACK'); } catch { /* nothing was begun */ }
           throw err;
         }
-        return () => { try { db.prepare('DELETE FROM held WHERE id = ?').run(key); } catch { /* it runs out by itself */ } };
+        const renewing = setInterval(() => { try { hold(); } catch { /* with the next one */ } }, RENEWED_EVERY_MS);
+        renewing.unref();
+        return () => {
+          clearInterval(renewing);
+          try { db.prepare('DELETE FROM held WHERE id = ?').run(key); } catch { /* it runs out by itself */ }
+        };
       },
     };
   }

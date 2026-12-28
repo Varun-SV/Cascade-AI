@@ -54,7 +54,7 @@ describe.skipIf(!hasSqlite)('the log of what was spent', () => {
   });
 
   it('sets aside for one call at a time, over all processes, until it is over or its process is long gone', () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     const file = path.join(dir, 'spending.db');
     const [app, terminal] = [new SpendLog(file), new SpendLog(file)];
     const [one, two] = [app.for('chat'), terminal.for('chat')];
@@ -65,13 +65,18 @@ describe.skipIf(!hasSqlite)('the log of what was spent', () => {
     // One that is not let through sets nothing aside, and stands in nobody's way.
     expect(() => two.admit(1, () => { throw new Error('too much'); })).toThrow('too much');
     expect(one.besides(1).heldTodayUsd).toBe(0);
+    // However long the call takes.
+    vi.advanceTimersByTime(3 * 3_600_000);
+    expect(two.besides(1).heldTodayUsd).toBe(0.8);
     over();
+    expect(two.besides(1).heldTodayUsd).toBe(0);
+    vi.advanceTimersByTime(3 * 3_600_000);
     expect(two.besides(1).heldTodayUsd).toBe(0);
     // A process that is killed never says that its call is over.
     one.admit(2, () => 0.5);
     app.close();
     expect(two.besides(1).heldTodayUsd).toBe(0.5);
-    vi.setSystemTime(Date.now() + 31 * 60_000);
+    vi.setSystemTime(Date.now() + 6 * 60_000);
     expect(two.besides(1).heldTodayUsd).toBe(0);
     terminal.close();
   });
