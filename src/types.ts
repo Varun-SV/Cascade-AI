@@ -380,6 +380,9 @@ export interface EscalationDecision {
  */
 export type ReadDestination = 'model' | 'scan' | 'service' | { file: string };
 
+/** What a file was: its text, its bytes where those are no text, or not there. */
+export type FileBefore = string | Uint8Array | null;
+
 export interface ToolExecuteOptions {
   tierId: string;
   sessionId: string;
@@ -425,7 +428,8 @@ export interface ToolExecuteOptions {
    * a read earlier in the same call can be what makes it so.
    */
   isOffline?: () => boolean;
-  saveSnapshot?: (filePath: string, content: string) => Promise<void>;
+  /** Keeps what a file was before the tool changes it (tools/utils/before.ts). */
+  saveSnapshot?: (filePath: string, before: FileBefore) => Promise<void>;
   sendPeerSync?: (
     to: string,
     syncType: PeerSyncType,

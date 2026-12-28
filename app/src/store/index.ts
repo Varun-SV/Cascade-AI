@@ -3,6 +3,7 @@ import { loadDrafts, saveDrafts } from '../lib/drafts.js';
 import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
 import type { Beside, Crew } from '../lib/run-facts.js';
+import type { FileChange } from '../lib/changes.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type ViewMode = 'onboarding' | 'chat' | 'code' | 'browser' | 'insights';
@@ -119,6 +120,13 @@ export interface AppState {
   pendingApprovals: PendingApproval[];
   /** Whether the agents stand beside the chat on screen, as chosen for it (lib/run-facts.ts). */
   beside: Beside;
+  /** What of the two is there: who works on it, or what they changed. */
+  besideTab: 'agents' | 'changes';
+  /** What the runs of the chat on screen did to the files, and which of them is looked at. */
+  changes: { sessionId: string; folder: string; files: FileChange[] } | null;
+  changesFile: string | null;
+  /** A file to be opened in the editor, once that is there. */
+  codeFile: string | null;
   /** Who worked on the last run of each chat: `agents` keeps those of all its runs. */
   crews: Record<string, Crew>;
   /** Agent node selected in the graph (shows its live detail panel). */
@@ -166,8 +174,6 @@ export interface AppState {
   bottomTab: 'terminal' | 'comms';
   /** The command palette (Ctrl/Cmd+K) is open. */
   showPalette: boolean;
-  /** Session whose file changes are open in the diff-review modal. */
-  changesSessionId: string | null;
   /** The "Continue elsewhere" handoff modal (web ↔ desktop) is open. */
   showContinue: boolean;
   /** Messages waiting to be sent, by session: kept until sent, across restarts (lib/drafts.ts). */
@@ -293,6 +299,10 @@ const initialState: AppState = {
   onboardingDone: true, // assume done until we check IPC; avoids onboarding flash
   pendingApprovals: [],
   beside: 'auto',
+  besideTab: 'agents',
+  changes: null,
+  changesFile: null,
+  codeFile: null,
   crews: {},
   selectedNodeId: null,
   peerEdges: [],
@@ -310,7 +320,6 @@ const initialState: AppState = {
   commsEvents: [],
   bottomTab: 'terminal',
   showPalette: false,
-  changesSessionId: null,
   showContinue: false,
   composerDrafts: loadDrafts(),
   said: [],
@@ -395,6 +404,22 @@ const appSlice = createSlice({
     setBeside(state, action: PayloadAction<Beside>) {
       state.beside = action.payload;
     },
+    setBesideTab(state, action: PayloadAction<AppState['besideTab']>) {
+      state.besideTab = action.payload;
+    },
+    changesCame(state, action: PayloadAction<NonNullable<AppState['changes']>>) {
+      state.changes = action.payload;
+    },
+    pickChange(state, action: PayloadAction<string | null>) {
+      state.changesFile = action.payload;
+    },
+    openInCode(state, action: PayloadAction<string>) {
+      state.codeFile = action.payload;
+      state.view = 'code';
+    },
+    openedInCode(state) {
+      state.codeFile = null;
+    },
     selectNode(state, action: PayloadAction<string | null>) {
       state.selectedNodeId = action.payload;
     },
@@ -429,6 +454,8 @@ const appSlice = createSlice({
       state.runActive = true;
       state.runSessionId = sessionId;
       state.answerSoFar = '';
+      // Those at work now are what there is to see.
+      if (sessionId === (state.activeSessionId ?? state.sessionId)) state.besideTab = 'agents';
       state.said = saidReducer(state.said, { type: 'began', sessionId: action.payload.sessionId });
     },
     answerGrew(state, action: PayloadAction<{ sessionId: string; text: string }>) {
@@ -474,7 +501,7 @@ const appSlice = createSlice({
     // the session current, so the next send continues it server-side.
     loadTranscript(state, action: PayloadAction<{ sessionId: string; messages: ChatMessage[] }>) {
       // Another chat: what was chosen for the last one does not hold for it.
-      if (state.sessionId !== action.payload.sessionId) { state.beside = 'auto'; state.selectedNodeId = null; }
+      if (state.sessionId !== action.payload.sessionId) { state.beside = 'auto'; state.besideTab = 'agents'; state.changesFile = null; state.selectedNodeId = null; }
       state.messages = action.payload.messages;
       state.sessionId = action.payload.sessionId;
       state.activeSessionId = action.payload.sessionId;
@@ -620,10 +647,6 @@ const appSlice = createSlice({
     setShowPalette(state, action: PayloadAction<boolean>) {
       state.showPalette = action.payload;
     },
-    // Diff review modal
-    setChangesSessionId(state, action: PayloadAction<string | null>) {
-      state.changesSessionId = action.payload;
-    },
     // Continue-elsewhere handoff modal
     setShowContinue(state, action: PayloadAction<boolean>) {
       state.showContinue = action.payload;
@@ -648,7 +671,7 @@ export const {
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,
-  setShowPalette, setChangesSessionId, setShowContinue,
+  setShowPalette, setBesideTab, changesCame, pickChange, openInCode, openedInCode, setShowContinue,
 } = appSlice.actions;
 
 // ─── Store ────────────────────────────────────────────────────────────────────

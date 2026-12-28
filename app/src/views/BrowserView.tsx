@@ -46,8 +46,7 @@ export function BrowserView() {
     || st.app.helpContext !== null
     || st.app.pendingApprovals.length > 0
     || st.app.pendingPlan !== null
-    || st.app.pendingEscalations.length > 0
-    || st.app.changesSessionId !== null,
+    || st.app.pendingEscalations.length > 0,
   );
   const [state, setState] = useState<BrowserState>(EMPTY);
   const [address, setAddress] = useState('');

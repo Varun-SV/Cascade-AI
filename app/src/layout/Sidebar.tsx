@@ -5,7 +5,7 @@ import {
   MonitorSmartphone, Plus, RotateCcw, Search, Settings, Square, SquarePen, Trash2,
 } from 'lucide-react';
 import {
-  useAppDispatch, useAppSelector, removeSession, setChangesSessionId, setShowContinue, setShowPalette, setShowSettings, setView,
+  useAppDispatch, useAppSelector, removeSession, setBeside, setBesideTab, setShowContinue, setShowPalette, setShowSettings, setView,
   type RuntimeSession, type ViewMode,
 } from '../store/index.js';
 import type { CloudUser } from '../App.js';
@@ -106,7 +106,7 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
             onNew={() => void newChatIn(p.folder)}
             onOpen={(chat) => void openChat(chat)}
             choices={(chat) => [
-              { label: 'Review changes', icon: <GitCompareArrows size={15} />, run: () => dispatch(setChangesSessionId(chat.sessionId)) },
+              { label: 'Review changes', icon: <GitCompareArrows size={15} />, run: () => void openChat(chat).then(() => { dispatch(setView('chat')); dispatch(setBesideTab('changes')); dispatch(setBeside('open')); }) },
               { label: 'Undo its file changes', icon: <RotateCcw size={15} />, run: () => setAsk({ what: 'undo', chat }) },
               { label: 'Export', icon: <Download size={15} />, run: () => void save(chat) },
               { label: 'Delete', icon: <Trash2 size={15} />, run: () => setAsk({ what: 'delete', chat }), bad: true, apart: true },

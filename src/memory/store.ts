@@ -7,6 +7,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type {
+  FileBefore,
   AuditEntry,
   MessageAttachmentRef,
   NewMessageAttachment,
@@ -113,6 +114,7 @@ export class MemoryStore {
 
   deleteAllSessions(): void {
     this.db.prepare('DELETE FROM file_snapshots').run();
+    this.db.prepare('DELETE FROM chat_runs').run();
     this.db.prepare('DELETE FROM message_attachments').run();
     this.db.prepare('DELETE FROM messages').run();
     this.db.prepare('DELETE FROM sessions').run();
@@ -160,11 +162,11 @@ export class MemoryStore {
 
     const snapshots = this.db.prepare('SELECT * FROM file_snapshots WHERE session_id = ?').all(originalId) as DbFileSnapshot[];
     const snapStmt = this.db.prepare(`
-      INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind)
+      VALUES (?, ?, ?, ?, ?, ?)
     `);
     for (const snap of snapshots) {
-      snapStmt.run(randomUUID(), newId, snap.file_path, snap.content, snap.timestamp);
+      snapStmt.run(randomUUID(), newId, snap.file_path, snap.content, snap.timestamp, snap.kind);
     }
   }
 
@@ -637,16 +639,58 @@ export class MemoryStore {
 
   // ── File Snapshots ────────────────────────────
 
-  addFileSnapshot(sessionId: string, filePath: string, content: string): void {
+  /** Whether files are kept as they were before a run changes them: asked for by who shows them (the desktop's server), or they would be for nobody. */
+  keepsFiles = false;
+
+  /** From here on they are, for a week. */
+  keepFiles(): void {
+    if (this.keepsFiles) return;
+    this.keepsFiles = true;
+    const before = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    this.db.prepare('DELETE FROM file_snapshots WHERE timestamp < ?').run(before);
+    this.db.prepare('DELETE FROM chat_runs WHERE at < ?').run(before);
+  }
+
+  /** What a file was before a run changed it. Bytes that are no text are kept as base64, a file that was not there as such (`kind`). */
+  addFileSnapshot(sessionId: string, filePath: string, before: FileBefore): void {
+    const [kind, content] = before === null ? ['none', ''] : typeof before === 'string' ? [null, before] : ['bytes', Buffer.from(before).toString('base64')];
     this.enqueueWrite(() => {
       this.db.prepare(`
-        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(randomUUID(), sessionId, filePath, content, new Date().toISOString());
+        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(randomUUID(), sessionId, filePath, content, new Date().toISOString(), kind);
     });
   }
 
-  getLatestFileSnapshots(sessionId: string): Array<{ filePath: string; content: string }> {
+  /** Those of a run, or of one of its files, are not needed any more. */
+  forgetFileSnapshots(sessionId: string, filePath?: string): void {
+    if (filePath === undefined) this.db.prepare('DELETE FROM file_snapshots WHERE session_id = ?').run(sessionId);
+    else this.db.prepare('DELETE FROM file_snapshots WHERE session_id = ? AND file_path = ?').run(sessionId, filePath);
+  }
+
+  /** A run of a chat, in a folder: those of its files that were kept are the run's (file_snapshots). */
+  addChatRun(chatId: string, runId: string, folder: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO chat_runs (run_id, chat_id, folder, at) VALUES (?, ?, ?, ?)').run(runId, chatId, folder, new Date().toISOString());
+  }
+
+  /** How it left them, by a mark of each, and which files it changed that nothing was kept of. */
+  chatRunLeft(runId: string, left: Record<string, string> | null, besides: string[]): void {
+    this.db.prepare('UPDATE chat_runs SET files = ?, besides = ? WHERE run_id = ?').run(left && JSON.stringify(left), JSON.stringify(besides), runId);
+  }
+
+  /** The runs of a chat, in the order they were begun. `left` is null of one that never ended. */
+  chatRuns(chatId: string): Array<{ runId: string; folder: string; left: Record<string, string> | null; besides: string[] }> {
+    const rows = this.db.prepare('SELECT run_id, folder, files, besides FROM chat_runs WHERE chat_id = ? ORDER BY rowid').all(chatId) as Array<{ run_id: string; folder: string; files: string | null; besides: string | null }>;
+    return rows.map((r) => ({
+      runId: r.run_id, folder: r.folder,
+      left: r.files === null ? null : JSON.parse(r.files) as Record<string, string>,
+      besides: r.besides === null ? [] : JSON.parse(r.besides) as string[],
+    }));
+  }
+
+  forgetChatRuns(chatId: string): void { this.db.prepare('DELETE FROM chat_runs WHERE chat_id = ?').run(chatId); }
+
+  getLatestFileSnapshots(sessionId: string): Array<{ filePath: string; content: FileBefore }> {
     // Return the earliest snapshot per file — the "before" state used by
     // /rollback. ISO timestamps have millisecond resolution, so two rapid
     // calls can share a timestamp. The inner query picks a single winning
@@ -654,7 +698,7 @@ export class MemoryStore {
     // query dedups to that row — avoiding the duplicate-row bug that
     // returned every snapshot for files written in the same millisecond.
     const rows = this.db.prepare(`
-      SELECT fs.file_path, fs.content
+      SELECT fs.file_path, fs.content, fs.kind
       FROM file_snapshots fs
       WHERE fs.session_id = ?
         AND fs.rowid = (
@@ -665,9 +709,9 @@ export class MemoryStore {
           ORDER BY fs2.timestamp ASC, fs2.rowid ASC
           LIMIT 1
         )
-    `).all(sessionId) as Array<{ file_path: string; content: string }>;
+    `).all(sessionId) as Array<Pick<DbFileSnapshot, 'file_path' | 'content' | 'kind'>>;
 
-    return rows.map((r) => ({ filePath: r.file_path, content: r.content }));
+    return rows.map((r) => ({ filePath: r.file_path, content: r.kind === 'none' ? null : r.kind === 'bytes' ? new Uint8Array(Buffer.from(r.content, 'base64')) : r.content }));
   }
 
   // ── Model Cache ───────────────────────────────
@@ -969,11 +1013,31 @@ export class MemoryStore {
         file_path TEXT NOT NULL,
         content TEXT NOT NULL,
         timestamp TEXT NOT NULL,
-        FOREIGN KEY (session_id) REFERENCES sessions(id)
+        kind TEXT
       );
 
-      CREATE INDEX IF NOT EXISTS idx_file_snapshots_session ON file_snapshots(session_id);
+      CREATE TABLE IF NOT EXISTS chat_runs (
+        run_id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        at TEXT NOT NULL,
+        files TEXT,
+        besides TEXT
+      );
     `);
+    // They are a run's, not a chat's, and a table that asked for a chat of that id took none of them.
+    const files = this.db.prepare("SELECT sql FROM sqlite_master WHERE name = 'file_snapshots'").get() as { sql: string };
+    if (files.sql.includes('FOREIGN KEY')) {
+      this.db.exec(`
+        BEGIN IMMEDIATE;
+        ALTER TABLE file_snapshots RENAME TO file_snapshots_former;
+        CREATE TABLE file_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, file_path TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL, kind TEXT);
+        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp) SELECT id, session_id, file_path, content, timestamp FROM file_snapshots_former;
+        DROP TABLE file_snapshots_former;
+        COMMIT;
+      `);
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_file_snapshots_session ON file_snapshots(session_id)');
 
     // Auto-migrate: Add 'output' column if missing
     try { this.db.exec('ALTER TABLE runtime_nodes ADD COLUMN output TEXT'); } catch { /* ignore */ }
@@ -1058,7 +1122,7 @@ interface DbScheduledTask {
   created_at: string; last_run: string | null; next_run: string | null; enabled: number;
 }
 interface DbAudit { id: string; session_id: string; timestamp: string; tier_id: string; action: string; details: string; }
-interface DbFileSnapshot { id: string; session_id: string; file_path: string; content: string; timestamp: string; }
+interface DbFileSnapshot { id: string; session_id: string; file_path: string; content: string; timestamp: string; kind: string | null }
 interface DbRuntimeSession {
   session_id: string; title: string; workspace_path: string; status: string;
   started_at: string; updated_at: string; latest_prompt: string | null; is_global: number;

@@ -11,9 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The chat and those who work on it are on one screen.** There is no separate Mission Control any more. When several agents work on a request, they show beside the chat by themselves; one alone is told of in the chat. Close them, or let them have the whole window.
 - **Your chats are listed by project.** A project is a folder. The one that is open shows its chats, and a chat of another one opens its folder with it, so the next message works in the right place.
 - **It asks you in the chat.** Whether a tool may be used, whether a plan is right, how to go on with a part that stopped: above the message box, with the chat still in sight. If that chat is not on screen, it asks in the corner. No key answers for you any more: Enter used to allow a command, wherever the cursor was.
-- **"Always" says what it does.** The button now reads "Allow shell for this run": every further use of that tool goes ahead until the run is over.
+- **"Always" says what it does.** The button now reads "Allow commands for this run": every further one goes ahead until the run is over.
+- **A question says what would happen.** "Cascade wants to change session.ts", with the lines that go and the lines that come. It used to give the inner name of an agent and a tool, and the raw data.
 - **An answer says what it took:** "4 agents worked for 1m 24s · $0.031". Click it for what each part cost, and why it was done that way.
 - **Depth and thinking are under Options** in the message box, in every chat. Depth was only in Mission Control.
+- **What a run changed stands under its answer,** file by file. **Review changes** shows it line by line beside the chat. Keep it, undo it, one file or all, or ask for something else about it. What you changed by hand since is never taken away without a question.
+  - This list was always empty in the versions before: what a file had been was never kept, so there was nothing to show and nothing to undo. It is kept for a week now, on your computer, also when Cascade is closed meanwhile.
+  - A picture or a Word file comes back whole, and a file that a run made is taken away again.
+  - A file changed by a command, not by a file tool, is named, but can't be undone there.
+- **A large team is a list by section,** with what each one is doing. In the graph, more than a handful were too small to read. You can switch between the two.
 - **It looks like the website:** the same paper and midnight, the same type, answers set for reading. Small text is easier to read in every theme. System, light, dark and midnight are all still there.
 - **Deleting a chat asks first.** It was one click, without a way back.
 

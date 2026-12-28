@@ -105,6 +105,37 @@ describe('MemoryStore runtime persistence', () => {
   });
 });
 
+describe('files as they were before a run', () => {
+  it.skipIf(!hasSqlite)('are taken for a run, which is no chat, by a database of before too', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-files-'));
+    tempDirs.push(dir);
+    const old = openSqlite(path.join(dir, 'memory.db'));
+    old.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, identity_id TEXT NOT NULL, workspace_path TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}');
+      CREATE TABLE file_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, file_path TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL, FOREIGN KEY (session_id) REFERENCES sessions(id));
+      INSERT INTO sessions VALUES ('chat', 't', '', '', 'default', '', '{}');
+      INSERT INTO file_snapshots VALUES ('1', 'chat', '/a', 'kept', '2026-01-01T00:00:00.000Z');
+    `);
+    old.close();
+    const store = new MemoryStore(path.join(dir, 'memory.db'));
+    expect(store.getLatestFileSnapshots('chat')).toEqual([{ filePath: '/a', content: 'kept' }]);
+    store.addFileSnapshot('a-run', '/b', 'text');
+    store.addFileSnapshot('a-run', '/c', new Uint8Array([0, 255, 128]));
+    store.addFileSnapshot('a-run', '/d', null);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(store.getLatestFileSnapshots('a-run')).toEqual([{ filePath: '/b', content: 'text' }, { filePath: '/c', content: new Uint8Array([0, 255, 128]) }, { filePath: '/d', content: null }]);
+    // Those of more than a week ago go.
+    store.keepFiles();
+    expect(store.getLatestFileSnapshots('chat')).toEqual([]);
+    expect(store.getLatestFileSnapshots('a-run')).toHaveLength(3);
+    store.close();
+    // Opened once more, it is as it was.
+    const again = new MemoryStore(path.join(dir, 'memory.db'));
+    expect(again.getLatestFileSnapshots('a-run')).toHaveLength(3);
+    again.close();
+  });
+});
+
 describe('MemoryStore export / import (v0.15.0)', () => {
   it.skipIf(!hasSqlite)('round-trips sessions with fresh ids and never overwrites', async () => {
     const dirA = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-exp-'));

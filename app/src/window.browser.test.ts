@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import { build } from 'vite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { startWindow, type Window } from '../test/window.js';
+import { CHANGES, startWindow, type Window } from '../test/window.js';
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let dist = '';
@@ -142,7 +142,7 @@ describe('the desktop window', () => {
     await question.getByText('rm -r build').waitFor();
     await question.getByRole('button', { name: 'Deny' }).click();
     run.asks('ls');
-    await question.getByRole('button', { name: 'Allow shell for this run' }).click();
+    await question.getByRole('button', { name: 'Allow commands for this run' }).click();
     await expect.poll(() => backend.wasTold('permission:decision')).toEqual([
       { requestId: 'ask npm test', approved: true, always: false }, { requestId: 'ask rm -r build', approved: false, always: false }, { requestId: 'ask ls', approved: true, always: true },
     ]);
@@ -179,6 +179,107 @@ describe('the desktop window', () => {
     await w.locator('.cx-corner').getByRole('button', { name: /is waiting/ }).click();
     await w.locator('.cx-ask').getByRole('button', { name: 'Allow once' }).click();
     await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
+  }, 30_000);
+
+  it('asks in words, with the lines that would go and come', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Fix it');
+    backend.run('fix').edits();
+    const question = w.getByRole('alertdialog');
+    await question.getByText('Cascade wants to change src/auth/session.ts.').waitFor();
+    expect((await question.locator('.cx-part').innerText()).split('\n').map((l) => l.trim()).filter(Boolean)).toEqual(['-', 'return refreshToken();', '+', 'pending ??= refreshToken();', '+', 'return pending;']);
+    await question.getByRole('button', { name: 'Allow edits for this run' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision')).toEqual([{ requestId: 'edit', approved: true, always: true }]);
+  }, 30_000);
+
+  it('shows under the answer what became of the files, line by line, to be kept or undone', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Fix it');
+    backend.changed.set('fix', [...CHANGES]);
+    const card = w.getByRole('region', { name: 'Changed files' });
+    expect(await card.count()).toBe(0);
+    backend.run('fix').ends('Done.');
+    await card.getByText('3 files changed').waitFor();
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toBe('3 files changed +6 −1 src/auth/session.ts +4 −1 src/auth/session.test.ts new +2 −0 docs/flow.png changed Review changes');
+    await card.getByRole('button', { name: 'Review changes' }).click();
+
+    const beside = w.getByRole('complementary', { name: 'Changes' });
+    const diff = beside.locator('.cx-diff');
+    await diff.getByText('pending ??= refreshToken()').waitFor();
+    // Each line with its number before and now.
+    expect(await diff.locator('.is-removed').innerText()).toMatch(/^4\s*-\s*return refreshToken\(\);$/);
+    expect(await diff.locator('.cx-part').nth(1).innerText()).toMatch(/^41\s*44\s*\/\/ The end\.$/);
+
+    await beside.getByRole('option', { name: /flow\.png/ }).click();
+    await beside.getByText('This file can’t be compared line by line. It can be undone all the same.').waitFor();
+    await beside.getByRole('button', { name: 'Undo this file' }).click();
+    expect(backend.wasTold('revert-file')).toEqual([]);
+    await beside.getByRole('alertdialog').getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => beside.getByRole('option').count()).toBe(2);
+    expect(backend.wasTold('revert-file')).toEqual([{ filePath: '/home/v/cascade/docs/flow.png', force: false }]);
+
+    await beside.getByRole('option', { name: /session\.test\.ts/ }).click();
+    await beside.getByRole('button', { name: 'Keep this file' }).click();
+    await expect.poll(() => beside.getByRole('option').count()).toBe(1);
+    await beside.getByRole('button', { name: 'Keep', exact: true }).click();
+    await beside.getByText('Kept.').waitFor();
+    expect(backend.wasTold('keep-changes')).toEqual([{ filePath: '/home/v/cascade/src/auth/session.test.ts' }, {}]);
+    expect(await card.count()).toBe(0);
+  }, 30_000);
+
+  it('says that a file was changed by hand since, before that is undone too', async () => {
+    const w = await open();
+    backend.changed.set('fix', [{ ...CHANGES[0]!, edited: true }, CHANGES[1]!]);
+    await openChat(w);
+    await w.getByRole('region', { name: 'Changed files' }).getByRole('button', { name: /session\.ts/ }).click();
+    const beside = w.getByRole('complementary', { name: 'Changes' });
+    await beside.getByRole('button', { name: 'Undo this file' }).click();
+    await beside.getByText('session.ts was changed since. Undoing it takes that away too.').waitFor();
+    await beside.getByRole('button', { name: 'Cancel' }).click();
+    await beside.getByRole('button', { name: 'Undo all' }).click();
+    await beside.getByText('Put 2 files back as they were before?').waitFor();
+    await beside.getByRole('alertdialog').getByRole('button', { name: 'Undo' }).click();
+    await beside.getByText('2 files put back.').waitFor();
+    expect([backend.wasTold('revert-file'), backend.wasTold('rollback')]).toEqual([[], [{}]]);
+  }, 30_000);
+
+  it('goes on from a change: a word on it, in the message box', async () => {
+    const w = await open();
+    backend.changed.set('fix', [...CHANGES]);
+    await openChat(w);
+    await w.getByRole('button', { name: 'Review changes' }).click();
+    await w.getByRole('button', { name: 'Over the whole window' }).click();
+    await w.getByRole('button', { name: 'Ask for changes' }).click();
+    await w.keyboard.type('use a lock');
+    expect(await box(w).inputValue()).toBe('In src/auth/session.ts: use a lock');
+    await box(w).press('Enter');
+    // Nothing is undone while it works on them; what there is to see are those at work.
+    await w.getByRole('complementary', { name: 'Agents' }).waitFor();
+    await w.getByRole('tab', { name: /Changes/ }).click();
+    expect(await w.getByRole('button', { name: 'Undo all' }).isDisabled()).toBe(true);
+  }, 30_000);
+
+  it('lists a large team by its sections, and one of them as closely as in the graph', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Get the release ready');
+    const run = backend.run('fix');
+    run.team();
+    const beside = w.getByRole('complementary', { name: 'Agents' });
+    await beside.locator('.react-flow__node').first().waitFor();
+    run.largeTeam();
+    const section = beside.getByRole('region', { name: 'Tests', exact: true });
+    await section.waitFor();
+    expect(await beside.locator('.react-flow').count()).toBe(0);
+    expect(await section.getByRole('button').count()).toBe(4);
+    await section.getByRole('button', { name: /^Do the work/ }).click();
+    // With less room for them, they are scrolled through, not pressed together.
+    expect(await section.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    await beside.getByRole('region', { name: 'Do the work (Tests)', exact: true }).getByText('What it wrote').waitFor();
+    await beside.getByRole('button', { name: 'Show as a graph' }).click();
+    await beside.locator('.react-flow__node').first().waitFor();
   }, 30_000);
 
   it('keeps a message half written, pictures and all, while something else has its place', async () => {
@@ -477,6 +578,7 @@ describe('the desktop window', () => {
 
   it.each(['light', 'dark', 'midnight'] as const)('can be read, in its smallest window and in the %s one', async (theme) => {
     const w = await open({ theme, width: 900, height: 600 });
+    backend.changed.set('fix', [...CHANGES]);
     await openChat(w);
     await send(w, 'Run the tests');
     const run = backend.run('fix');
@@ -485,7 +587,7 @@ describe('the desktop window', () => {
     await w.getByRole('complementary', { name: 'Agents' }).waitFor();
     await w.getByRole('alertdialog').waitFor();
     await w.waitForTimeout(400);
-    const found = await w.evaluate(() => {
+    const look = () => w.evaluate(() => {
       const channels = (color: string): number[] => {
         const c = document.createElement('canvas').getContext('2d')!;
         c.fillStyle = color; c.fillRect(0, 0, 1, 1);
@@ -520,9 +622,20 @@ describe('the desktop window', () => {
       }
       return { read, faint, sideways: document.documentElement.scrollWidth > window.innerWidth, room: document.querySelector('.cx-column')!.getBoundingClientRect().width };
     });
-    expect(found.read).toBeGreaterThan(25);
-    expect(found.faint).toEqual([]);
-    expect(found.sideways).toBe(false);
-    expect(found.room).toBeGreaterThan(440);
+    const check = async () => {
+      const found = await look();
+      expect(found.read).toBeGreaterThan(25);
+      expect(found.faint).toEqual([]);
+      expect(found.sideways).toBe(false);
+      expect(found.room).toBeGreaterThan(440);
+    };
+    await check();
+    await w.getByRole('tab', { name: /Changes/ }).click();
+    await w.locator('.cx-diff .is-added').first().waitFor();
+    await check();
+    run.largeTeam();
+    await w.getByRole('tab', { name: /Agents/ }).click();
+    await w.getByRole('button', { name: /^Do the work \(Tests\)/ }).click();
+    await check();
   }, 30_000);
 });

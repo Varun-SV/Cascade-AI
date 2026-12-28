@@ -10,7 +10,7 @@ import { ChatPanel } from '../components/ChatPanel.js';
 import { foldersOpened } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
 import { HelpButton } from '../help/HelpButton.js';
-import { useAppSelector, useAppDispatch, toggleCodeChat } from '../store/index.js';
+import { useAppSelector, useAppDispatch, openedInCode, toggleCodeChat } from '../store/index.js';
 
 // Non-text files (kind !== 'text') keep content === saved === '': never dirty, never saved.
 interface OpenFile { path: string; content: string; saved: string; language: string; kind: FileKind; mime: string | null; size: number }
@@ -106,6 +106,14 @@ export function CodeView({ socket }: { socket: Socket | null }) {
       setOpenFiles((prev) => { setActiveIdx(prev.length); return [...prev, file]; });
     } catch { /* unreadable — ignore */ }
   };
+
+  const wanted = useAppSelector((s) => s.app.codeFile);
+  useEffect(() => {
+    if (!wanted) return;
+    dispatch(openedInCode());
+    void openFile(wanted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
 
   const closeTab = (idx: number, e?: MouseEvent) => {
     e?.stopPropagation();

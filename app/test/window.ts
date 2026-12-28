@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Server } from 'socket.io';
 import parser from 'socket.io-msgpack-parser';
 import type { Browser, Page } from 'playwright';
+import type { FileChange } from '../../src/dashboard/changes.js';
 
 const TYPES: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2' };
 const ago = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -19,6 +20,16 @@ export const CHATS = [
 ];
 const ANSWER = 'Two requests refreshed the same session at once. They now **share one refresh**.\n\n```ts\npending ??= refreshToken();\n```\n\n| Case | Now |\n|---|---|\n| Two at once | one refresh |\n';
 
+/** What a run did to three files: one changed, one made, one a picture. */
+export const CHANGES: FileChange[] = [
+  { filePath: '/home/v/cascade/src/auth/session.ts', added: 4, removed: 1, parts: [
+    { was: 1, is: 1, lines: [' import { refreshToken } from "./api";', ' ', '+let pending: Promise<string> | null = null;', '+', ' export function refreshSession() {', '-  return refreshToken();', '+  pending ??= refreshToken().finally(() => { pending = null; });', '+  return pending;', ' }'] },
+    { was: 41, is: 44, lines: [' // The end.'] },
+  ] },
+  { filePath: '/home/v/cascade/src/auth/session.test.ts', added: 2, removed: 0, made: true, parts: [{ was: 0, is: 1, lines: ['+it("shares one refresh", async () => {', '+});'] }] },
+  { filePath: '/home/v/cascade/docs/flow.png', added: 0, removed: 0, noText: true, parts: [] },
+];
+
 export interface Told { event: string; data: Record<string, unknown> }
 export interface Window extends Page { problems: string[] }
 
@@ -26,11 +37,25 @@ export async function startWindow(dist: string, browser: Browser) {
   /** What the window told the backend. */
   const told: Told[] = [];
   let uploads: Promise<void> = Promise.resolve();
+  /** By chat: what its runs changed. */
+  const changed = new Map<string, FileChange[]>();
   let chats: Promise<void> = Promise.resolve();
   let lost = '';
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
     if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS })); return; }
+    const [, id, what] = /^\/api\/sessions\/([^/]+)\/(changes|revert-file|keep-changes|rollback)$/.exec(pathname) ?? [];
+    if (id && what === 'changes') { res.end(JSON.stringify({ folder: '/home/v/cascade', changes: changed.get(id) ?? [] })); return; }
+    if (id && what) {
+      let body = '';
+      req.on('data', (part: Buffer) => { body += part.toString(); }).on('end', () => {
+        const data = JSON.parse(body || '{}') as { filePath?: string };
+        told.push({ event: what, data });
+        changed.set(id, (changed.get(id) ?? []).filter((c) => data.filePath && c.filePath !== data.filePath));
+        res.end(JSON.stringify({ ok: true, ...(what === 'rollback' ? { message: '2 files put back.' } : {}) }));
+      });
+      return;
+    }
     if (/^\/api\/sessions\/[^/]+$/.test(pathname)) {
       if (req.method === 'DELETE') told.push({ event: 'DELETE', data: { pathname } });
       const said = [['user', 'Fix the sign-in loop'], ['assistant', ANSWER]].map(([role, content], i) => ({ id: `${pathname}${i}`, role, content, timestamp: ago(1) }));
@@ -94,6 +119,14 @@ export async function startWindow(dist: string, browser: Browser) {
     return {
       agent,
       team: () => { agent('T1', 'T1', 'Plan the fix', 'COMPLETED'); agent('m', 'T2', 'Session refresh', 'ACTIVE', 'T1', 'Reading the results'); agent('a', 'T3', 'Fix the refresh', 'COMPLETED', 'm'); agent('b', 'T3', 'Write the test', 'ACTIVE', 'm', 'Using tool: shell'); },
+      /** Four sections of three, too many for a graph. */
+      largeTeam: () => {
+        agent('T1', 'T1', 'Plan the release', 'COMPLETED');
+        for (const [n, title] of ['Backend', 'Web app', 'Tests', 'Documentation'].entries()) {
+          agent(`m${n}`, 'T2', title, n ? 'ACTIVE' : 'COMPLETED', 'T1', n ? 'Waiting for its workers' : undefined);
+          for (const [k, work] of ['Look at what is there', 'Do the work', 'Check it against the request'].entries()) agent(`w${n}${k}`, 'T3', `${work} (${title})`, !n || !k ? 'COMPLETED' : k === 1 ? 'ACTIVE' : 'IDLE', `m${n}`, k === 1 && n ? 'Using tool: file_edit' : undefined);
+        }
+      },
       /** One worker for a short question, and what the engine says at its end: that under a name nobody has. */
       alone: (output: string) => {
         agent('w', 'T3', 'Direct Request', 'ACTIVE', 'root', 'Reading');
@@ -103,7 +136,8 @@ export async function startWindow(dist: string, browser: Browser) {
         io.emit('session:complete', { sessionId, result: { output } });
       },
       says: (text: string) => io.emit('stream:token', { sessionId, tierId: 'm', text, primary: true }),
-      asks: (command: string) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'Write the test' }),
+      asks: (command: string) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'b' }),
+      edits: () => io.emit('permission:user-required', { sessionId, id: 'edit', toolName: 'file_edit', input: { path: '/home/v/cascade/src/auth/session.ts', old_string: '  return refreshToken();', new_string: '  pending ??= refreshToken();\n  return pending;' }, requestedBy: 'T3_330ac71f', subtaskContext: 'Direct Request' }),
       plans: () => io.emit('plan:approval-required', { sessionId, taskId: 't', t3Count: 3, estCostUsd: 0.12, plan: { reasoning: 'Three parts', sections: ['Backend', 'Web app', 'Tests'].map((sectionTitle) => ({ sectionTitle, description: `The ${sectionTitle}`, t3Subtasks: [{}] })) } }),
       stops: () => io.emit('escalation:decision-required', { sessionId, taskId: 't', requestId: `stop ${sessionId}`, sectionId: `s ${sessionId}`, sectionTitle: 'Backend', issues: ['It does not start'], summary: 'A server', timeoutMs: 300_000 }),
       fails: (error: string) => {
@@ -118,5 +152,5 @@ export async function startWindow(dist: string, browser: Browser) {
     };
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
-  return { open, run, holdUploads, holdChats, lose, wasTold, forget: () => { told.length = 0; lost = ''; }, close: async () => { await io.close(); server.close(); } };
+  return { open, run, holdUploads, holdChats, lose, changed, wasTold, forget: () => { told.length = 0; lost = ''; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
 }

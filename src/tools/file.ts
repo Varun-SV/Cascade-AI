@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolExecuteOptions } from '../types.js';
 import { BaseTool } from './base.js';
+import { keepBefore } from './utils/before.js';
 import { resolveInWorkspace } from './utils/workspace-path.js';
 import { statePathFor } from '../config/project-state.js';
 
@@ -71,14 +72,7 @@ export class FileWriteTool extends BaseTool {
     const absPath = resolveInWorkspace(this.workspaceRoot, filePath);
     const content = input['content'] as string;
 
-    if (options.saveSnapshot) {
-      try {
-        const oldContent = await fs.readFile(absPath, 'utf-8');
-        await options.saveSnapshot(absPath, oldContent);
-      } catch {
-        // File doesn't exist, nothing to snapshot for rollback (delete on rollback)
-      }
-    }
+    await keepBefore(absPath, options.saveSnapshot);
 
     await fs.mkdir(path.dirname(absPath), { recursive: true });
     await fs.writeFile(absPath, content, 'utf-8');
@@ -116,9 +110,7 @@ export class FileEditTool extends BaseTool {
 
     const rawContent = await fs.readFile(absPath, 'utf-8');
 
-    if (options.saveSnapshot) {
-      await options.saveSnapshot(absPath, rawContent);
-    }
+    await keepBefore(absPath, options.saveSnapshot);
 
     // Normalize CRLF → LF so edits work on Windows-formatted files transparently.
     const content = rawContent.replace(/\r\n/g, '\n');
@@ -159,14 +151,7 @@ export class FileDeleteTool extends BaseTool {
     const filePath = input['path'] as string;
     const absPath = resolveInWorkspace(this.workspaceRoot, filePath);
 
-    if (options.saveSnapshot) {
-      try {
-        const oldContent = await fs.readFile(absPath, 'utf-8');
-        await options.saveSnapshot(absPath, oldContent);
-      } catch {
-        // Already gone or dir
-      }
-    }
+    await keepBefore(absPath, options.saveSnapshot);
 
     await fs.rm(absPath, { recursive: false });
     return `Deleted ${filePath}`;

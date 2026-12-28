@@ -22,6 +22,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolExecuteOptions } from '../types.js';
 import { BaseTool } from './base.js';
+import { keepBefore } from './utils/before.js';
 import { resolveInWorkspace } from './utils/workspace-path.js';
 import { statePathFor } from '../config/project-state.js';
 import {
@@ -161,14 +162,7 @@ export class GenerateDocumentTool extends BaseTool {
       }
     };
 
-    if (options.saveSnapshot) {
-      try {
-        const old = await fs.readFile(absPath, 'utf-8');
-        await options.saveSnapshot(absPath, old);
-      } catch {
-        // Doesn't exist yet — nothing to snapshot (rollback deletes it).
-      }
-    }
+    await keepBefore(absPath, options.saveSnapshot);
 
     const bytes = await renderDocument(ext, content, { name: filePath, loadImageBytes });
     await fs.mkdir(path.dirname(absPath), { recursive: true });

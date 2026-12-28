@@ -2148,9 +2148,7 @@ export class T3Worker extends BaseTier implements Steerable {
         mayRead: this.mayRead,
         noteRead: this.noteRead,
         isOffline: this.isOffline,
-        saveSnapshot: async (path, content) => {
-          this.store?.addFileSnapshot(this.taskId, path, content);
-        },
+        ...(this.store?.keepsFiles ? { saveSnapshot: async (file, before) => { this.store?.addFileSnapshot(this.taskId, file, before); } } : {}),
         sendPeerSync: (to, syncType, content) => {
           // Peers may run on cloud models: what a local-only subtask knows stays here.
           if (this.localOnlyMatch) {
