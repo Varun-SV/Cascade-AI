@@ -14,6 +14,8 @@ export interface FileChange {
   noText?: boolean;
   byCommand?: boolean;
   edited?: boolean;
+  lost?: boolean;
+  moved?: boolean;
 }
 
 /** A file by its name, and by its path in the project. */
@@ -27,8 +29,17 @@ export function pathIn(folder: string, filePath: string): string {
 export function kindOf(c: FileChange): string | null {
   if (c.gone) return 'deleted';
   if (c.byCommand) return 'by a command';
+  if (c.moved) return 'moved';
   if (c.noText) return c.made ? 'new' : 'changed';
   return c.made ? 'new' : null;
+}
+/** Whether it can be put back as it was, and why not. */
+export const canUndo = (c: FileChange): boolean => !c.byCommand && !c.lost && !c.moved;
+export function whyNot(c: FileChange): string | null {
+  if (c.byCommand) return 'A command changed this file. Cascade did not keep what was in it before, so it can’t be shown or undone here.';
+  if (c.moved) return 'This file’s place leads somewhere else now, over a link that was not there before. It is neither read nor undone there.';
+  if (c.lost) return 'This file was too large to keep as it was, so it can’t be undone here.';
+  return c.noText ? 'This file can’t be compared line by line. It can be undone all the same.' : null;
 }
 export const sumOf = (files: readonly FileChange[]): { added: number; removed: number } =>
   files.reduce((sum, c) => ({ added: sum.added + c.added, removed: sum.removed + c.removed }), { added: 0, removed: 0 });

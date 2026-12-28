@@ -380,8 +380,13 @@ export interface EscalationDecision {
  */
 export type ReadDestination = 'model' | 'scan' | 'service' | { file: string };
 
-/** What a file was: its text, its bytes where those are no text, or not there. */
-export type FileBefore = string | Uint8Array | null;
+/** What a file holds: its text, its bytes where those are no text, or null where it is not there. */
+export type FileContent = string | Uint8Array | null;
+/**
+ * A file as it was before a tool changed it, and where it really was, every link on the way followed.
+ * `lost`: it was too large to keep, and can't be put back; said, or a later and smaller one would pass for it.
+ */
+export interface FileBefore { content: FileContent; real: string; mode?: number; lost?: true }
 
 export interface ToolExecuteOptions {
   tierId: string;

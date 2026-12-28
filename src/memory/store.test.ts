@@ -80,9 +80,9 @@ describe('MemoryStore runtime persistence', () => {
     });
 
     // Test snapshots
-    store.addFileSnapshot(sessionId, 'file1.txt', 'v1 content');
-    store.addFileSnapshot(sessionId, 'file1.txt', 'v2 content (ignored for rollback)');
-    store.addFileSnapshot(sessionId, 'file2.txt', 'v1 content of file2');
+    store.addFileSnapshot(sessionId, 'file1.txt', { content: 'v1 content', real: 'file1.txt' });
+    store.addFileSnapshot(sessionId, 'file1.txt', { content: 'v2 content (ignored for rollback)', real: 'file1.txt' });
+    store.addFileSnapshot(sessionId, 'file2.txt', { content: 'v1 content of file2', real: 'file2.txt' });
 
     const snapshots = store.getLatestFileSnapshots(sessionId);
     expect(snapshots).toHaveLength(2);
@@ -118,12 +118,15 @@ describe('files as they were before a run', () => {
     `);
     old.close();
     const store = new MemoryStore(path.join(dir, 'memory.db'));
-    expect(store.getLatestFileSnapshots('chat')).toEqual([{ filePath: '/a', content: 'kept' }]);
-    store.addFileSnapshot('a-run', '/b', 'text');
-    store.addFileSnapshot('a-run', '/c', new Uint8Array([0, 255, 128]));
-    store.addFileSnapshot('a-run', '/d', null);
+    expect(store.getLatestFileSnapshots('chat')).toEqual([{ filePath: '/a', content: 'kept', real: '/a' }]);
+    store.addFileSnapshot('a-run', '/b', { content: 'text', real: '/really/b', mode: 0o755 });
+    store.addFileSnapshot('a-run', '/c', { content: new Uint8Array([0, 255, 128]), real: '/c' });
+    store.addFileSnapshot('a-run', '/d', { content: null, real: '/d' });
+    // How a run left a file is noted of those it kept only.
+    store.fileLeft('a-run', '/b', 'm1'); store.fileLeft('a-run', '/b', 'm2'); store.fileLeft('a-run', '/z', 'm');
     await new Promise((r) => setTimeout(r, 40));
-    expect(store.getLatestFileSnapshots('a-run')).toEqual([{ filePath: '/b', content: 'text' }, { filePath: '/c', content: new Uint8Array([0, 255, 128]) }, { filePath: '/d', content: null }]);
+    expect(store.getLatestFileSnapshots('a-run')).toEqual([{ filePath: '/b', content: 'text', real: '/really/b', mode: 0o755 }, { filePath: '/c', content: new Uint8Array([0, 255, 128]), real: '/c' }, { filePath: '/d', content: null, real: '/d' }]);
+    expect([...store.filesLeft('a-run')]).toEqual([['/b', 'm2']]);
     // Those of more than a week ago go.
     store.keepFiles();
     expect(store.getLatestFileSnapshots('chat')).toEqual([]);

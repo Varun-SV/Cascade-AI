@@ -170,7 +170,7 @@ export function redactProviderSecrets(config: CascadeConfig): CascadeConfig {
   return safe;
 }
 
-const BUSY_FILES = 'Cascade is still working on these files. Stop the run first, or wait until it is done.';
+const BUSY_FILES = 'Cascade is still working. Stop the run first, or wait until it is done.';
 
 export class DashboardServer {
   private app: express.Application;
@@ -469,7 +469,8 @@ export class DashboardServer {
         if (id) this.recordSessionTask(sessionId, id, folder);
       });
 
-      const checkpoint = await this.beginCheckpoint(cfg, this.workspacePath, prompt);
+      await this.undoing;
+      const checkpoint = await this.beginCheckpoint(cfg, folder, prompt);
       try {
         const running = cascade.run({
           prompt: runPrompt,
@@ -710,7 +711,22 @@ export class DashboardServer {
     this.folderStores.set(folder, this.folderStore);
   }
 
-  /** Whether a run of this chat is at work, on the files perhaps that are to be put back. */
+  /** Files being put back: a run that is asked for meanwhile begins once that is done. */
+  private undoing: Promise<unknown> | null = null;
+
+  /**
+   * Does something with the files that no run may be at work on. Any run: one of another chat works in the
+   * same folder, or in one that holds it. Null while there is one, or another such thing going on.
+   */
+  private async aloneWithFiles<T>(work: () => Promise<T>): Promise<T | null> {
+    if (this.isWorking() || this.undoing) return null;
+    const doing = work();
+    const over = doing.then(() => undefined, () => undefined).then(() => { this.undoing = null; });
+    this.undoing = over;
+    try { return await doing; } finally { await over; }
+  }
+
+  /** Whether a run of this chat is at work. */
   private isBusy(sessionId: string): boolean { return this.activeSessions.has(sessionId) || this.activeControllers.has(sessionId); }
 
   /** Whether a run is going on, or getting ready to. */
@@ -888,7 +904,7 @@ export class DashboardServer {
     // recorded for this chat session — the run that just ended.
     const endedTaskId = result?.taskId ?? this.sessionTaskIds.get(sessionId)?.at(-1);
     this.runEndedHook?.({ sessionId, ...(endedTaskId ? { taskId: endedTaskId } : {}) });
-    if (this.sessionTaskIds.has(sessionId)) void this.changes.ended(sessionId, result);
+    if (endedTaskId && this.sessionTaskIds.has(sessionId)) this.changes.ended(sessionId, endedTaskId, result);
     try {
       // What the user asked for meanwhile stands between the request and the answer it went into.
       const added = (result?.steered ?? []).filter(tookIn).map((s) => ({ role: 'user' as const, content: s.text, added: true }));
@@ -1207,6 +1223,7 @@ export class DashboardServer {
     });
 
     try {
+      await this.undoing;
       const result = await cascade.run({
         prompt,
         sessionId,
@@ -1546,6 +1563,8 @@ export class DashboardServer {
       legacyHeaders: false,
       message: { error: 'Too many requests on this endpoint.' },
     });
+    /** Files are gone through one by one, each kept or undone: that is quickly more than ten a minute. */
+    const reviewLimiter = rateLimit({ windowMs: 60 * 1000, limit: 240, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many requests on this endpoint.' } });
 
     // ── Auth ────────────────────────────────────
     this.app.post('/api/auth/login', loginLimiter, (req: Request, res: Response) => {
@@ -1756,10 +1775,11 @@ export class DashboardServer {
     });
 
     // Puts back every file this chat's runs changed (changes.ts).
-    this.app.post('/api/sessions/:id/rollback', auth, mutationLimiter, async (req: Request, res: Response) => {
+    this.app.post('/api/sessions/:id/rollback', auth, reviewLimiter, async (req: Request, res: Response) => {
       const sessionId = req.params.id as string;
-      if (this.isBusy(sessionId)) { res.status(409).json({ error: BUSY_FILES, message: BUSY_FILES }); return; }
-      const { restored, failed, edited } = await this.changes.undo(sessionId, { force: (req.body as { force?: unknown } | undefined)?.force === true });
+      const undone = await this.aloneWithFiles(() => this.changes.undo(sessionId, { force: (req.body as { force?: unknown } | undefined)?.force === true }));
+      if (!undone) { res.status(409).json({ error: BUSY_FILES, message: BUSY_FILES }); return; }
+      const { restored, failed, edited } = undone;
       const left = [
         ...(edited.length ? [`Left as you changed them since: ${edited.map((f) => path.basename(f)).join(', ')}.`] : []),
         ...(failed.length ? [`Could not be put back: ${failed.map((f) => path.basename(f)).join(', ')}.`] : []),
@@ -2038,7 +2058,8 @@ export class DashboardServer {
           if (id) this.recordSessionTask(sessionId, id, folder);
         });
 
-        const checkpoint = await this.beginCheckpoint(this.config, this.workspacePath, prompt);
+        await this.undoing;
+        const checkpoint = await this.beginCheckpoint(this.config, folder, prompt);
         try {
           const running = cascade.run({
             prompt: runPrompt,
@@ -2120,28 +2141,30 @@ export class DashboardServer {
     });
 
     // Puts back one of them. No other: this is not a general file-write endpoint.
-    this.app.post('/api/sessions/:id/revert-file', auth, mutationLimiter, async (req: Request, res: Response) => {
+    this.app.post('/api/sessions/:id/revert-file', auth, reviewLimiter, async (req: Request, res: Response) => {
       const sessionId = req.params.id as string;
       const body = req.body as { filePath?: string; force?: unknown };
       if (!body.filePath || typeof body.filePath !== 'string') {
         res.status(400).json({ error: 'filePath is required' });
         return;
       }
-      if (this.isBusy(sessionId)) { res.status(409).json({ error: BUSY_FILES }); return; }
       if (!this.changes.has(sessionId, body.filePath)) {
         res.status(404).json({ error: 'No snapshot recorded for that file in this session.' });
         return;
       }
-      const { failed, edited } = await this.changes.undo(sessionId, { only: body.filePath, force: body.force === true });
+      const undone = await this.aloneWithFiles(() => this.changes.undo(sessionId, { only: body.filePath, force: body.force === true }));
+      if (!undone) { res.status(409).json({ error: BUSY_FILES }); return; }
+      const { failed, edited } = undone;
       if (edited.length) res.status(409).json({ error: 'You changed this file since. Undoing it would take that away too.', edited });
       else if (failed.length) res.status(500).json({ error: 'The file could not be put back.' });
       else res.json({ ok: true, filePath: body.filePath });
     });
 
     // They are right as they are: all of them, or one. From here on they count as unchanged.
-    this.app.post('/api/sessions/:id/keep-changes', auth, mutationLimiter, (req: Request, res: Response) => {
+    this.app.post('/api/sessions/:id/keep-changes', auth, reviewLimiter, (req: Request, res: Response) => {
       const { filePath } = (req.body ?? {}) as { filePath?: unknown };
       if (filePath !== undefined && typeof filePath !== 'string') { res.status(400).json({ error: 'filePath must be a text' }); return; }
+      if (this.isBusy(req.params.id as string) || this.undoing) { res.status(409).json({ error: BUSY_FILES }); return; }
       this.changes.keep(req.params.id as string, filePath);
       res.json({ ok: true });
     });

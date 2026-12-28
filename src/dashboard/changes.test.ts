@@ -10,6 +10,7 @@ import type { CascadeConfig, CascadeRunResult, ToolExecuteOptions } from '../typ
 import { openSqlite } from '../utils/sqlite.js';
 import { Changes } from './changes.js';
 import { DashboardServer } from './server.js';
+import { lookAt, markOf } from '../tools/utils/before.js';
 import { start } from '../core/test-support/engine.js';
 
 const hasSqlite = (() => { try { openSqlite(':memory:').close(); return true; } catch { return false; } })();
@@ -20,14 +21,19 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
   let store: MemoryStore;
   let changes: Changes;
   const file = (name: string): string => path.join(dir, 'project', name);
-  /** A run's tools, with what they change kept under its task. */
+  /** A run's tools, with what they change kept under its task, and how they leave it: as a worker does it. */
   const run = (task: string) => {
-    const options = { saveSnapshot: async (p, before) => { store.addFileSnapshot(task, p, before); } } as Partial<ToolExecuteOptions> as ToolExecuteOptions;
-    const tool = <T extends FileWriteTool | FileEditTool | FileDeleteTool>(t: T): T => { Object.assign(t, { workspaceRoot: path.join(dir, 'project') }); return t; };
+    const use = async <T extends FileWriteTool | FileEditTool | FileDeleteTool>(tool: T, input: Record<string, unknown>) => {
+      Object.assign(tool, { workspaceRoot: path.join(dir, 'project') });
+      const kept: string[] = [];
+      const options = { saveSnapshot: async (p, before) => { store.addFileSnapshot(task, p, before); kept.push(p); } } as Partial<ToolExecuteOptions> as ToolExecuteOptions;
+      await tool.execute(input, options);
+      for (const p of kept) store.fileLeft(task, p, markOf(await lookAt(p)));
+    };
     return {
-      write: (name: string, content: string) => tool(new FileWriteTool()).execute({ path: name, content }, options),
-      edit: (name: string, old_string: string, new_string: string) => tool(new FileEditTool()).execute({ path: name, old_string, new_string }, options),
-      remove: (name: string) => tool(new FileDeleteTool()).execute({ path: name }, options),
+      write: (name: string, content: string) => use(new FileWriteTool(), { path: name, content }),
+      edit: (name: string, old_string: string, new_string: string) => use(new FileEditTool(), { path: name, old_string, new_string }),
+      remove: (name: string) => use(new FileDeleteTool(), { path: name }),
     };
   };
   const settle = () => new Promise((r) => setTimeout(r, 40));
@@ -56,7 +62,6 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await two.edit('a.ts', 'two', 'three');
     await two.edit('new.ts', 'made', 'made and changed');
     await settle();
-    await changes.ended('chat');
     expect(await listed()).toEqual([
       ['a.ts', { added: 1, removed: 1, lines: '-one +three' }],
       ['new.ts', { added: 1, removed: 0, lines: '+made and changed', made: true }],
@@ -71,7 +76,6 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await one.write('new.ts', 'made\n');
     await one.edit('a.ts', 'one', 'two');
     await settle();
-    await changes.ended('chat');
     expect(await listed()).toEqual([['a.ts', expect.anything()], ['logo.png', { added: 0, removed: 0, lines: '', gone: true, noText: true }], ['new.ts', expect.anything()]]);
     expect(await changes.undo('chat', { only: file('new.ts') })).toEqual({ restored: 1, failed: [], edited: [] });
     expect((await listed()).map(([name]) => name)).toEqual(['a.ts', 'logo.png']);
@@ -89,12 +93,10 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await one.edit('a.ts', 'one', 'two');
     await one.write('new.ts', 'made\n');
     await settle();
-    await changes.ended('chat');
     changes.keep('chat', file('a.ts'));
     expect((await listed()).map(([name]) => name)).toEqual(['new.ts']);
     await begin('t2').edit('a.ts', 'two', 'three');
     await settle();
-    await changes.ended('chat');
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-two +three' }], ['new.ts', expect.anything()]]);
     changes.keep('chat');
     expect(await listed()).toEqual([]);
@@ -108,7 +110,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await fs.mkdir(file('.cascade'));
     await fs.writeFile(file('.cascade/rules.md'), 'its own');
     await settle();
-    await changes.ended('chat', { t2Results: [{ t3Results: [{ wrote: ['a.ts', 'out.js', 'gone.js', '.cascade/rules.md'] }] }] } as unknown as CascadeRunResult);
+    changes.ended('chat', 't1', { t2Results: [{ t3Results: [{ wrote: ['a.ts', 'out.js', 'gone.js', '.cascade/rules.md'] }] }] } as unknown as CascadeRunResult);
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +two' }], ['out.js', { added: 0, removed: 0, lines: '', noText: true, byCommand: true }]]);
     expect(changes.has('chat', file('out.js'))).toBe(false);
     expect(await changes.undo('chat', { only: file('out.js') })).toEqual({ restored: 0, failed: [], edited: [] });
@@ -122,7 +124,6 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await one.edit('a.ts', 'one', 'two');
     await one.write('new.ts', 'made\n');
     await settle();
-    await changes.ended('chat');
     await fs.appendFile(file('a.ts'), 'by hand\n');
     expect(await listed()).toEqual([['a.ts', { added: 2, removed: 1, lines: '-one +two +by hand', edited: true }], ['new.ts', { added: 1, removed: 0, lines: '+made', made: true }]]);
     expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [file('a.ts')] });
@@ -134,23 +135,91 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
   it('never goes back past what the person made of a file between two runs', async () => {
     await begin('t1').edit('a.ts', 'one', 'two');
     await settle();
-    await changes.ended('chat');
     await fs.appendFile(file('a.ts'), 'by hand\n');
     await begin('t2').edit('a.ts', 'two', 'three');
     await settle();
-    await changes.ended('chat');
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-two +three' }]]);
     expect(await changes.undo('chat')).toMatchObject({ restored: 1 });
     expect(await fs.readFile(file('a.ts'), 'utf-8')).toBe('two\nby hand\n');
   });
 
-  it('is there when Cascade was closed meanwhile; of a run cut off by that, a file may have been changed since', async () => {
+  it('leaves alone what was changed by hand after one run, though another came that did not touch it', async () => {
     await begin('t1').edit('a.ts', 'one', 'two');
     await settle();
-    await changes.ended('chat');
+    await fs.appendFile(file('a.ts'), 'by hand\n');
+    await begin('t2').write('b.ts', 'other\n');
+    begin('t3'); // one that only answered, or failed
+    changes.ended('chat', 't2'); changes.ended('chat', 't3');
+    await settle();
+    expect(await listed()).toEqual([['a.ts', { added: 2, removed: 1, lines: '-one +two +by hand', edited: true }], ['b.ts', { added: 1, removed: 0, lines: '+other', made: true }]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [file('a.ts')] });
+    expect(await fs.readFile(file('a.ts'), 'utf-8')).toBe('two\nby hand\n');
+  });
+
+  it('leaves alone, too, what was changed by hand while the run still went on', async () => {
+    const one = begin('t1');
+    await one.edit('a.ts', 'one', 'two');
+    await settle();
+    await fs.appendFile(file('a.ts'), 'by hand\n');
+    await one.write('b.ts', 'other\n');
+    await settle();
+    changes.ended('chat', 't1');
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [file('a.ts')] });
+  });
+
+  it.skipIf(process.platform === 'win32')('is never undone through a link that has come in its place, whoever asks, nor read there', async () => {
+    const elsewhere = path.join(dir, 'elsewhere');
+    await fs.mkdir(elsewhere);
+    await fs.mkdir(file('src'));
+    await fs.writeFile(file('src/deep.ts'), 'deep\n');
+    for (const name of ['a.ts', 'deep.ts', 'new.ts']) await fs.writeFile(path.join(elsewhere, name), 'not to be touched\n');
+    const one = begin('t1');
+    await one.edit('a.ts', 'one', 'two');
+    await one.edit('src/deep.ts', 'deep', 'deeper');
+    await one.write('new.ts', 'made\n');
+    await settle();
+    // The file itself, a folder on the way, and one that was made.
+    for (const name of ['a.ts', 'new.ts']) { await fs.rm(file(name)); await fs.symlink(path.join(elsewhere, name), file(name)); }
+    await fs.rm(file('src'), { recursive: true });
+    await fs.symlink(elsewhere, file('src'));
+    expect((await listed()).map(([name, c]) => [name, c])).toEqual(['a.ts', 'new.ts', 'deep.ts'].map((name) => [name, { added: 0, removed: 0, lines: '', noText: true, moved: true }]));
+    const all = [file('a.ts'), file('src/deep.ts'), file('new.ts')];
+    expect(await changes.undo('chat', { force: true })).toEqual({ restored: 0, failed: all, edited: [] });
+    for (const name of ['a.ts', 'deep.ts', 'new.ts']) expect(await fs.readFile(path.join(elsewhere, name), 'utf-8')).toBe('not to be touched\n');
+    expect(await fs.readdir(elsewhere)).toHaveLength(3);
+  });
+
+  it('is not undone to a version in between, where the first was too large to keep', async () => {
+    await fs.writeFile(file('big.txt'), Buffer.alloc(33 * 1024 * 1024, 'x'));
+    const one = begin('t1');
+    await one.write('big.txt', 'small\n');
+    await one.write('big.txt', 'smaller\n');
+    await begin('t2').write('big.txt', 'smallest\n');
+    await settle();
+    expect(await listed()).toEqual([['big.txt', { added: 0, removed: 0, lines: '', noText: true, lost: true }]]);
+    expect(await changes.undo('chat', { force: true })).toEqual({ restored: 0, failed: [file('big.txt')], edited: [] });
+    expect(await fs.readFile(file('big.txt'), 'utf-8')).toBe('smallest\n');
+  });
+
+  it.skipIf(process.platform === 'win32')('comes back as what it was: a script can still be run', async () => {
+    await fs.writeFile(file('go.sh'), '#!/bin/sh\n', { mode: 0o755 });
+    const one = begin('t1');
+    await one.remove('go.sh');
+    await one.edit('a.ts', 'one', 'two');
+    await settle();
+    await changes.undo('chat');
+    expect((await fs.stat(file('go.sh'))).mode & 0o777).toBe(0o755);
+    expect((await fs.readdir(project())).sort()).toEqual(['a.ts', 'go.sh', 'logo.png']);
+  });
+
+  it('is there when Cascade was closed meanwhile; of a write that was cut off by that, the file may have been changed since', async () => {
+    await begin('t1').edit('a.ts', 'one', 'two');
+    await settle();
     changes = new Changes(() => store);
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +two' }]]);
-    await begin('t2').edit('a.ts', 'two', 'three');
+    begin('t2');
+    store.addFileSnapshot('t2', file('a.ts'), { content: 'two\n', real: file('a.ts') });
+    await fs.writeFile(file('a.ts'), 'three\n');
     expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +three', edited: true }]]);
   });
 
@@ -158,7 +227,6 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     const one = begin('t1');
     await one.write('long.txt', 'line\n'.repeat(5_000));
     await settle();
-    await changes.ended('chat');
     const [long] = (await changes.list('chat')).changes;
     expect([long!.added, long!.more, long!.parts.flatMap((p) => p.lines).length]).toEqual([5_000, true, 3_000]);
     const words = (n: number) => Array.from({ length: 20_000 }, (_, i) => `${(i * n) % 9_973}`).join('\n');
@@ -173,7 +241,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
   it('is kept and undone over the desktop\'s own routes, but not while a run is at work on it', async () => {
     const config = { version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, tools: {}, hooks: {}, dashboard: { port: 0, auth: false, teamMode: 'single' }, telemetry: { enabled: false }, memory: {}, workspace: {} } as unknown as CascadeConfig;
     const server = new DashboardServer(config, store, project());
-    const inside = server as unknown as { app: http.RequestListener; activeSessions: Map<string, unknown>; changes: Changes };
+    const inside = server as unknown as { app: http.RequestListener; activeSessions: Map<string, unknown>; changes: Changes; undoing: Promise<unknown> | null };
     const listening = http.createServer(inside.app);
     await new Promise<void>((r) => { listening.listen(0, '127.0.0.1', r); });
     const at = `http://127.0.0.1:${(listening.address() as AddressInfo).port}/api/sessions/chat`;
@@ -186,12 +254,34 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
       await run('t1').edit('a.ts', 'one', 'two');
       await run('t1').write('new.ts', 'made\n');
       await settle();
-      await inside.changes.ended('chat');
       expect(await ask('changes')).toMatchObject([200, { sessionId: 'chat', folder: project(), changes: [{ filePath: file('a.ts'), added: 1, removed: 1 }, { filePath: file('new.ts'), made: true }] }]);
 
       inside.activeSessions.set('chat', {});
       for (const what of ['rollback', 'revert-file']) expect(await ask(what, { filePath: file('a.ts') })).toMatchObject([409, { error: expect.stringContaining('still working') }]);
       inside.activeSessions.clear();
+      // Another chat's run works in the same folder.
+      inside.activeSessions.set('another', {});
+      for (const what of ['rollback', 'revert-file']) expect((await ask(what, { filePath: file('a.ts') }))[0]).toBe(409);
+      inside.activeSessions.clear();
+
+      // One at a time, and a run that is asked for meanwhile waits for it (`await this.undoing` before each).
+      const undo = inside.changes.undo.bind(inside.changes);
+      let go = (): void => {};
+      inside.changes.undo = async (...how) => { await new Promise<void>((done) => { go = done; }); return undo(...how); };
+      const first = ask('revert-file', { filePath: file('new.ts') });
+      await expect.poll(() => inside.undoing !== null).toBe(true);
+      let began = false;
+      const run2 = (async () => { await inside.undoing; began = true; })();
+      expect((await ask('rollback', {}))[0]).toBe(409);
+      expect((await ask('keep-changes', {}))[0]).toBe(409);
+      expect(began).toBe(false);
+      go();
+      expect((await first)[0]).toBe(200);
+      await run2;
+      expect([inside.undoing, await fs.stat(file('new.ts')).catch(() => null)]).toEqual([null, null]);
+      inside.changes.undo = undo;
+      await run('t1').write('new.ts', 'made\n');
+      await settle();
 
       expect(await ask('revert-file', { filePath: path.join(dir, 'memory.db') })).toMatchObject([404, {}]);
       await fs.appendFile(file('a.ts'), 'by hand\n');
@@ -218,9 +308,26 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
       expect(await fs.readFile(path.join(folder, 'made.txt'), 'utf-8')).toBe('hello\n');
       changes = new Changes(() => store);
       changes.began('chat', task, folder);
+      changes.ended('chat', task);
       await settle();
-      await changes.ended('chat');
       expect(await listed()).toEqual(asked ? [['made.txt', { added: 1, removed: 0, lines: '+hello', made: true }]] : []);
     }
+  });
+
+  it('has what a command of the run made of its file for the run\'s own work, and what came after that not', async () => {
+    store.keepFiles();
+    const calls = [{ name: 'file_write', input: { path: 'made.txt', content: 'hello\n' } }, { name: 'shell', input: { command: 'echo more >> made.txt' } }];
+    const { cascade, dir: folder } = await start('T3', { work: (a) => (calls[a.nth - 1] ? { toolCalls: [{ id: `${a.nth}`, ...calls[a.nth - 1]! }] } : 'Wrote made.txt.') }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    cascade.setStore(store);
+    let task = '';
+    cascade.on('run:started', (e: { taskId: string }) => { task = e.taskId; changes.began('chat', task, folder); });
+    await cascade.run({ prompt: 'Write hello into made.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+    await settle();
+    changes.ended('chat', task);
+    const made = path.join(folder, 'made.txt');
+    expect((await fs.readFile(made, 'utf-8')).split(/\r?\n/).map((l) => l.trim())).toEqual(['hello', 'more', '']);
+    expect((await listed()).map(([name, c]) => [name, (c as { edited?: boolean }).edited])).toEqual([['made.txt', undefined]]);
+    await fs.appendFile(made, 'by hand\n');
+    expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [made] });
   });
 });

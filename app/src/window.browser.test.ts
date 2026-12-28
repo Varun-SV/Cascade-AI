@@ -261,6 +261,23 @@ describe('the desktop window', () => {
     expect(await w.getByRole('button', { name: 'Undo all' }).isDisabled()).toBe(true);
   }, 30_000);
 
+  it('leads from the card beside the code to the changes, and says of a file why it can\'t be undone', async () => {
+    const w = await open();
+    backend.changed.set('fix', [CHANGES[0]!, { filePath: '/home/v/cascade/big.bin', added: 0, removed: 0, parts: [], noText: true, lost: true }, { filePath: '/home/v/cascade/link.ts', added: 0, removed: 0, parts: [], noText: true, moved: true }]);
+    await openChat(w);
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.getByTitle('Toggle chat panel').click();
+    await w.getByRole('region', { name: 'Changed files' }).getByRole('button', { name: /big\.bin/ }).click();
+    const beside = w.getByRole('complementary', { name: 'Changes' });
+    await beside.getByText('too large to keep as it was').waitFor();
+    expect(await beside.getByRole('button', { name: 'Undo this file' }).count()).toBe(0);
+    await beside.getByRole('option', { name: /link\.ts/ }).click();
+    await beside.getByText('leads somewhere else now').waitFor();
+    // What can be is offered: the one file.
+    await beside.getByRole('button', { name: 'Undo', exact: true }).click();
+    await beside.getByText('Put session.ts back as it was before?').waitFor();
+  }, 30_000);
+
   it('lists a large team by its sections, and one of them as closely as in the graph', async () => {
     const w = await open();
     await openChat(w);

@@ -6,6 +6,7 @@ import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, matters, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, showsThatTestsRan, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
+import { lookAt, markOf } from '../../tools/utils/before.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { isSetting } from '../knowledge/project-settings.js';
@@ -744,6 +745,18 @@ export class T3Worker extends BaseTier implements Steerable {
     this.router = router;
     this.toolRegistry = toolRegistry;
     this.context = new ContextManager();
+  }
+
+  /**
+   * How it has just left the files it changed, and those its commands changed that the run had kept
+   * (by their path in the project).
+   * What differs from that later is somebody else's doing, and is not undone with it.
+   */
+  private async noteLeft(kept: readonly string[], changed: readonly string[]): Promise<void> {
+    if (!this.store?.keepsFiles) return;
+    const known = changed.length ? this.store.filesKept(this.taskId) : new Set<string>();
+    const files = new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f)).filter((f) => known.has(f))]);
+    for (const file of files) this.store.fileLeft(this.taskId, file, markOf(await lookAt(file)));
   }
 
   setStore(store: MemoryStore, sessionId: string): void {
@@ -2118,6 +2131,8 @@ export class T3Worker extends BaseTier implements Steerable {
 
     this.emit('tool:call', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), input: this.localOnlyMatch ? {} : tc.input });
     const toolStartMs = Date.now();
+    /** The files it kept as they were, about to change them. */
+    const kept: string[] = [];
     // A picture is of the page after the last browser action. One that ran
     // since and sent none — a fill, or a page whose picture was withheld —
     // leaves the older picture showing a page that is no longer there, under
@@ -2148,7 +2163,7 @@ export class T3Worker extends BaseTier implements Steerable {
         mayRead: this.mayRead,
         noteRead: this.noteRead,
         isOffline: this.isOffline,
-        ...(this.store?.keepsFiles ? { saveSnapshot: async (file, before) => { this.store?.addFileSnapshot(this.taskId, file, before); } } : {}),
+        ...(this.store?.keepsFiles ? { saveSnapshot: async (file, before) => { this.store?.addFileSnapshot(this.taskId, file, before); kept.push(file); } } : {}),
         sendPeerSync: (to, syncType, content) => {
           // Peers may run on cloud models: what a local-only subtask knows stays here.
           if (this.localOnlyMatch) {
@@ -2176,6 +2191,7 @@ export class T3Worker extends BaseTier implements Steerable {
       });
       commandEnded?.();
       const changed = commandOver?.() ?? [];
+      await this.noteLeft(kept, changed);
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -2241,6 +2257,7 @@ export class T3Worker extends BaseTier implements Steerable {
     } catch (err) {
       commandEnded?.();
       const changed = commandOver?.() ?? watched?.();
+      await this.noteLeft(kept, changed ?? []);
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });

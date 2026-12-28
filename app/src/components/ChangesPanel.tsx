@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Code2, Undo2 } from 'lucide-react';
-import { useAppDispatch, useAppSelector, openInCode, pickChange, setBeside, setBesideTab } from '../store/index.js';
-import { keepChanges, kindOf, nameOf, numbered, pathIn, sumOf, undoAll, undoFile, type FileChange } from '../lib/changes.js';
+import { useAppDispatch, useAppSelector, openInCode, pickChange, setBeside, setBesideTab, setView } from '../store/index.js';
+import { canUndo, keepChanges, kindOf, nameOf, numbered, pathIn, sumOf, undoAll, undoFile, whyNot, type FileChange } from '../lib/changes.js';
 import { unsent } from '../lib/unsent.js';
 
 const Lines = ({ of }: { of: Pick<FileChange, 'added' | 'removed'> }) => (
@@ -37,7 +37,7 @@ export function ChangesPanel({ sessionId }: { sessionId: string | null }) {
   }
   const shown = list.find((c) => c.filePath === changesFile) ?? list[0]!;
   const running = runActive && runSessionId === sessionId;
-  const undoable = list.filter((c) => !c.byCommand);
+  const undoable = list.filter(canUndo);
   const act = async (what: () => Promise<string>) => { setBusy(true); setAsking(null); setSaid(''); setSaid(await what()); setBusy(false); };
   const askForMore = () => {
     if (beside === 'wide') dispatch(setBeside('open'));
@@ -66,11 +66,11 @@ export function ChangesPanel({ sessionId }: { sessionId: string | null }) {
         <span className="cx-name" title={shown.filePath}>{pathIn(changes!.folder, shown.filePath)}</span>
         {!shown.gone && !shown.noText && <button type="button" className="cx-icon" aria-label="Open in the editor" title="Open in the editor" onClick={() => dispatch(openInCode(shown.filePath))}><Code2 size={15} /></button>}
         {list.length > 1 && <button type="button" className="cx-icon" aria-label="Keep this file" title={still ?? 'Keep this file'} disabled={busy || running} onClick={() => void act(() => keepChanges(sessionId, shown.filePath))}><Check size={15} /></button>}
-        {!shown.byCommand && <button type="button" className="cx-icon" aria-label="Undo this file" title={still ?? 'Undo this file'} disabled={busy || running} onClick={() => setAsking({ only: shown })}><Undo2 size={15} /></button>}
+        {canUndo(shown) && <button type="button" className="cx-icon" aria-label="Undo this file" title={runActive ? 'Not while Cascade is at work' : 'Undo this file'} disabled={busy || runActive} onClick={() => setAsking({ only: shown })}><Undo2 size={15} /></button>}
       </div>
       <div className="cx-diff" key={shown.filePath} tabIndex={0} aria-label={`What changed in ${nameOf(shown.filePath)}`}>
         {shown.noText
-          ? <p>{shown.byCommand ? 'A command changed this file. Cascade did not keep what was in it before, so it can’t be shown or undone here.' : 'This file can’t be compared line by line.'}{!shown.byCommand && ' It can be undone all the same.'}</p>
+          ? <p>{whyNot(shown)}</p>
           : shown.parts.map((part, i) => (
             <div key={i} className="cx-part">
               {numbered(part).map((l, n) => (
@@ -99,7 +99,7 @@ export function ChangesPanel({ sessionId }: { sessionId: string | null }) {
             <span role="status" style={{ flex: '1 1 100%', color: 'var(--text-muted)' }}>{said || (running ? 'Cascade is still working. You can keep or undo this once it is done.' : '')}</span>
             <button type="button" className="cx-btn" onClick={askForMore}>Ask for changes</button>
             <span style={{ flex: 1 }} />
-            {undoable.length > 0 && <button type="button" className="cx-btn" disabled={busy || running} onClick={() => setAsking(undoable.length === 1 ? { only: undoable[0] } : {})}>{undoable.length > 1 ? 'Undo all' : 'Undo'}</button>}
+            {undoable.length > 0 && <button type="button" className="cx-btn" disabled={busy || runActive} title={runActive ? 'Not while Cascade is at work' : undefined} onClick={() => setAsking(undoable.length === 1 ? { only: undoable[0] } : {})}>{undoable.length > 1 ? 'Undo all' : 'Undo'}</button>}
             <button type="button" className="cx-btn is-main" disabled={busy || running} onClick={() => void act(async () => (await keepChanges(sessionId)) || 'Kept.')}>{list.length > 1 ? 'Keep all' : 'Keep'}</button>
           </>
         )}
@@ -115,7 +115,8 @@ export function ChangesCard({ sessionId }: { sessionId: string }) {
   const dispatch = useAppDispatch();
   const changes = useAppSelector((s) => s.app.changes);
   if (changes?.sessionId !== sessionId || !changes.files.length) return null;
-  const look = (filePath: string | null) => { dispatch(pickChange(filePath)); dispatch(setBesideTab('changes')); dispatch(setBeside('open')); };
+  // Beside the chat, also where this card stands beside the code.
+  const look = (filePath: string | null) => { dispatch(setView('chat')); dispatch(pickChange(filePath)); dispatch(setBesideTab('changes')); dispatch(setBeside('open')); };
   return (
     <section className="cx-result" aria-label="Changed files">
       <header><strong>{files(changes.files.length)} changed</strong> <Lines of={sumOf(changes.files)} /></header>

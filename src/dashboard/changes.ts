@@ -1,11 +1,13 @@
 // What the runs of a chat did to the files: to be looked at, kept or undone, for a week.
 
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { structuredPatch } from 'diff';
 import type { MemoryStore } from '../memory/store.js';
+import { lookAt, markOf, type Found } from '../tools/utils/before.js';
 import type { CascadeRunResult, FileBefore } from '../types.js';
+import { realPathOf } from '../utils/real-path.js';
 
 export interface FileChange {
   filePath: string;
@@ -23,8 +25,12 @@ export interface FileChange {
   noText?: boolean;
   /** Changed by a command, not a tool that kept what was there: it can be looked at, not undone. */
   byCommand?: boolean;
+  /** Too large to be kept as it was: not undone either. */
+  lost?: boolean;
   /** Changed since the run by someone else, the person most likely: undoing it would take that away too. */
   edited?: boolean;
+  /** Its place leads elsewhere now, over a link that was not there before: not read, and not undone, whoever asks. */
+  moved?: boolean;
 }
 
 const MOST_TEXT = 2 * 1024 * 1024;
@@ -32,19 +38,12 @@ const MOST_LINES = 3_000;
 /** One comparison may take this long; what takes longer has next to nothing in common. */
 const MOST_MS = 400;
 
-async function now(filePath: string): Promise<FileBefore> {
-  try {
-    const bytes = await fs.readFile(filePath);
-    const text = bytes.toString('utf-8');
-    return Buffer.from(text, 'utf-8').equals(bytes) ? text : new Uint8Array(bytes);
-  } catch { return null; }
-}
-const mark = (of: FileBefore): string => (of === null ? 'none' : createHash('sha256').update(of).digest('hex'));
-const comparable = (of: FileBefore): of is string | null => of === null || (typeof of === 'string' && of.length <= MOST_TEXT);
+const textOf = (found: Found): string | null | undefined => ('content' in found && !found.lost && (found.content === null || (typeof found.content === 'string' && found.content.length <= MOST_TEXT)) ? found.content : undefined);
 
 type Compared = Pick<FileChange, 'added' | 'removed' | 'parts' | 'more' | 'noText'>;
-function compare(before: FileBefore, after: FileBefore): Compared {
-  const patch = comparable(before) && comparable(after) ? structuredPatch('', '', before ?? '', after ?? '', '', '', { context: 3, timeout: MOST_MS } as { context: number }) as ReturnType<typeof structuredPatch> | undefined : undefined;
+function compare(before: Found, after: Found): Compared {
+  const [was, is] = [textOf(before), textOf(after)];
+  const patch = was !== undefined && is !== undefined ? structuredPatch('', '', was ?? '', is ?? '', '', '', { context: 3, timeout: MOST_MS } as { context: number }) as ReturnType<typeof structuredPatch> | undefined : undefined;
   if (!patch) return { added: 0, removed: 0, parts: [], noText: true };
   const count = (sign: string): number => patch.hunks.reduce((n, h) => n + h.lines.filter((l) => l.startsWith(sign)).length, 0);
   const parts: FileChange['parts'] = [];
@@ -60,95 +59,95 @@ function compare(before: FileBefore, after: FileBefore): Compared {
   return { added, removed, parts, ...(room <= 0 ? { more: true } : {}) };
 }
 
-type Store = Pick<MemoryStore, 'getLatestFileSnapshots' | 'forgetFileSnapshots' | 'addChatRun' | 'chatRuns' | 'chatRunLeft' | 'forgetChatRuns'>;
+type Store = Pick<MemoryStore, 'getLatestFileSnapshots' | 'forgetFileSnapshots' | 'filesLeft' | 'addChatRun' | 'chatRuns' | 'noteBesides' | 'forgetChatRuns'>;
+
+/** A file as it is to go back to, as the runs left it (not known of one that was cut off), and the project it is in. */
+interface Kept extends FileBefore { left?: string; folder: string }
 
 export class Changes {
-  /** By chat: how its last run left the files being written down. */
-  private readonly noting = new Map<string, Promise<void>>();
   private readonly compared = new Map<string, Compared>();
 
   constructor(private readonly store: () => Store, private readonly isBusy: (sessionId: string) => boolean = () => false) {}
 
   began(sessionId: string, runId: string, folder: string): void { this.store().addChatRun(sessionId, runId, folder); }
 
-  /** A run is over: how it left the files, and what it wrote besides, as its agents tell of it. */
-  ended(sessionId: string, result?: Pick<CascadeRunResult, 't2Results'>): Promise<void> {
-    const done = (async () => {
-      // What its tools kept is written in turn, the last of it perhaps only now.
-      await new Promise((r) => setTimeout(r, 0));
-      const run = this.store().chatRuns(sessionId).at(-1);
-      if (!run) return;
-      const left: Record<string, string> = {};
-      for (const filePath of this.kept(sessionId).before.keys()) left[filePath] = mark(await now(filePath));
-      const wrote = (result?.t2Results ?? []).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? [])
-        .filter((file) => !file.startsWith('.cascade/')); // its own notes and checks
-      this.store().chatRunLeft(run.runId, left, [...new Set(wrote.map((file) => path.resolve(run.folder, file)))].filter((file) => !(file in left)));
-    })().catch(() => undefined);
-    this.noting.set(sessionId, done);
-    return done;
+  /** A run is over: what it wrote besides the files it kept, as its agents tell of it. */
+  ended(sessionId: string, runId: string, result?: Pick<CascadeRunResult, 't2Results'>): void {
+    const run = this.store().chatRuns(sessionId).find((r) => r.runId === runId);
+    if (!run) return;
+    const kept = this.kept(sessionId);
+    const wrote = (result?.t2Results ?? []).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? [])
+      .filter((file) => !file.startsWith('.cascade/')); // its own notes and checks
+    this.store().noteBesides(runId, [...new Set(wrote.map((file) => path.resolve(run.folder, file)))].filter((file) => !kept.has(file)));
   }
 
   /**
    * Each file as it was before the first run that changed it, or since it was last kept, and as the
-   * last run left it. One the person changed between two runs counts from what they made of it: to go
-   * back further would take that away.
+   * last of them that wrote it left it: a run that did not touch it says nothing of it. One the person
+   * changed between two runs counts from what they made of it: to go back further would take that away.
    */
-  private kept(sessionId: string): { before: Map<string, FileBefore>; left: Record<string, string> | null } {
-    const before = new Map<string, FileBefore>();
-    let left: Record<string, string> | null = {};
-    for (const run of this.store().chatRuns(sessionId)) {
-      for (const { filePath, content } of this.store().getLatestFileSnapshots(run.runId)) {
-        if (!before.has(filePath) || (left?.[filePath] !== undefined && left[filePath] !== mark(content))) before.set(filePath, content);
+  private kept(sessionId: string): Map<string, Kept> {
+    const files = new Map<string, Kept>();
+    for (const { runId, folder } of this.store().chatRuns(sessionId)) {
+      const left = this.store().filesLeft(runId);
+      for (const { filePath, ...before } of this.store().getLatestFileSnapshots(runId)) {
+        const had = files.get(filePath);
+        const from = had && had.left === markOf(before) && had.real === before.real ? had : { ...before, folder };
+        files.set(filePath, { ...from, left: left.get(filePath) });
       }
-      left = run.left;
     }
-    return { before, left };
+    return files;
   }
 
-  /** Whether the file is not as the last run left it. Of a run that never told (Cascade was closed meanwhile), nobody can say: then it may be. */
-  private edited(sessionId: string, left: Record<string, string> | null, filePath: string, is: FileBefore): boolean {
-    return !this.isBusy(sessionId) && left?.[filePath] !== mark(is);
+  /**
+   * Whether the path still leads to where the file was kept. A link put in its place, or in that of a
+   * folder on the way, would have another file read here, and written over.
+   */
+  private async isThere(filePath: string, { real, folder }: Kept): Promise<boolean> {
+    return realPathOf(filePath) === real && (await fs.stat(folder).then((at) => at.isDirectory(), () => false));
   }
 
   async list(sessionId: string): Promise<{ folder: string; changes: FileChange[] }> {
-    await this.noting.get(sessionId);
     const runs = this.store().chatRuns(sessionId);
-    const { before, left } = this.kept(sessionId);
+    const kept = this.kept(sessionId);
     const changes: FileChange[] = [];
-    for (const [filePath, was] of before) {
-      const is = await now(filePath);
-      const key = `${mark(was)} ${mark(is)}`;
-      if (mark(was) === mark(is)) continue;
-      const found = this.compared.get(key) ?? compare(was, is);
+    for (const [filePath, was] of kept) {
+      if (!await this.isThere(filePath, was)) { changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, moved: true }); continue; }
+      const is = await lookAt(filePath);
+      const [before, after] = [markOf(was), markOf(is)];
+      if (before === after) continue;
+      const found = this.compared.get(`${before} ${after}`) ?? compare(was, is);
       if (this.compared.size > 300) this.compared.clear();
-      this.compared.set(key, found);
-      changes.push({ filePath, ...found, ...(was === null ? { made: true } : {}), ...(is === null ? { gone: true } : {}), ...(this.edited(sessionId, left, filePath, is) ? { edited: true } : {}) });
+      this.compared.set(`${before} ${after}`, found);
+      changes.push({
+        filePath, ...found,
+        ...(was.content === null ? { made: true } : {}), ...(after === 'none' ? { gone: true } : {}), ...(was.lost ? { lost: true } : {}),
+        ...(was.left !== after && !this.isBusy(sessionId) ? { edited: true } : {}),
+      });
     }
     for (const filePath of new Set(runs.flatMap((run) => run.besides))) {
-      if (!before.has(filePath) && (await now(filePath)) !== null) changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true });
+      if (!kept.has(filePath) && markOf(await lookAt(filePath)) !== 'none') changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true });
     }
     return { folder: runs.at(-1)?.folder ?? '', changes: changes.sort((a, b) => a.filePath.localeCompare(b.filePath)) };
   }
 
   /**
-   * Puts files back as they were: all, or one. Only those of which that was kept: no way to write to any
-   * other. A file a run made is taken away. One changed since by someone else is left as it is, unless
-   * `force`. Those, and those that could not be put back, are named.
+   * Puts files back as they were: all, or one. Only those of which that was kept, where they were then: no
+   * way to write to any other. A file a run made is taken away. One changed since by someone else is left
+   * as it is, unless `force`. Those, and those that could not be put back, are named.
    */
   async undo(sessionId: string, { only, force = false }: { only?: string; force?: boolean } = {}): Promise<{ restored: number; failed: string[]; edited: string[] }> {
-    await this.noting.get(sessionId);
-    const { before, left } = this.kept(sessionId);
     const failed: string[] = [];
     const edited: string[] = [];
     let restored = 0;
-    for (const [filePath, was] of before) {
+    for (const [filePath, was] of this.kept(sessionId)) {
       if (only !== undefined && filePath !== only) continue;
-      const is = await now(filePath);
-      if (mark(was) === mark(is)) continue;
-      if (!force && this.edited(sessionId, left, filePath, is)) { edited.push(filePath); continue; }
+      const is = await lookAt(filePath);
+      if (was.lost || !await this.isThere(filePath, was) || 'other' in is) { failed.push(filePath); continue; }
+      if (markOf(was) === markOf(is)) continue;
+      if (!force && was.left !== markOf(is)) { edited.push(filePath); continue; }
       try {
-        if (was === null) await fs.rm(filePath);
-        else { await fs.mkdir(path.dirname(filePath), { recursive: true }); await fs.writeFile(filePath, was); }
+        await putBack(was, is);
         restored++;
         // From here on it is as it was: what the person makes of it is no change of a run's.
         this.keep(sessionId, filePath);
@@ -157,14 +156,31 @@ export class Changes {
     return { restored, failed, edited };
   }
 
-  has(sessionId: string, filePath: string): boolean { return this.kept(sessionId).before.has(filePath); }
+  has(sessionId: string, filePath: string): boolean { return this.kept(sessionId).has(filePath); }
 
   /** They are right as they are: no longer a change, and what they were before is forgotten. */
   keep(sessionId: string, only?: string): void {
-    for (const { runId, left, besides } of this.store().chatRuns(sessionId)) {
+    for (const { runId, besides } of this.store().chatRuns(sessionId)) {
       this.store().forgetFileSnapshots(runId, only);
-      if (only !== undefined && besides.includes(only)) this.store().chatRunLeft(runId, left, besides.filter((file) => file !== only));
+      if (only !== undefined && besides.includes(only)) this.store().noteBesides(runId, besides.filter((file) => file !== only));
     }
     if (only === undefined) this.store().forgetChatRuns(sessionId);
+  }
+}
+
+/** At its real place, and by taking the place of what is there: never through it, should it be a link by now. */
+async function putBack({ content, real, mode }: FileBefore, is: Found): Promise<void> {
+  if (content === null) { await fs.unlink(real); return; }
+  const folder = path.dirname(real);
+  await fs.mkdir(folder, { recursive: true });
+  const beside = path.join(folder, `.cascade-undo-${randomUUID()}`);
+  try {
+    await fs.writeFile(beside, content, { flag: 'wx' });
+    const as = mode ?? ('mode' in is ? is.mode : undefined);
+    if (as !== undefined) await fs.chmod(beside, as & 0o777);
+    await fs.rename(beside, real);
+  } catch (err) {
+    await fs.rm(beside, { force: true });
+    throw err;
   }
 }
