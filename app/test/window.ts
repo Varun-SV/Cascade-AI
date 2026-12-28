@@ -82,8 +82,9 @@ export async function startWindow(dist: string, browser: Browser) {
     page.on('pageerror', (e) => { page.problems.push(e.message); });
     await page.addInitScript((set) => {
       const calls: unknown[] = [];
+      const disk: Record<string, string> = { '/home/v/cascade/a.ts': 'export const a = 1;\n', '/home/v/cascade/b.ts': 'export const b = 2;\n' };
       Object.assign(window, {
-        calls,
+        calls, disk,
         cascade: {
           platform: 'win32',
           getMeta: async () => ({ port: set.port, token: 't', platform: 'win32', version: '0', error: null }),
@@ -94,7 +95,13 @@ export async function startWindow(dist: string, browser: Browser) {
           getSettings: async () => ({ providersWithKey: ['anthropic'] }),
           listModels: async () => ({ models: [] }),
           selectDirectory: async () => '/home/v/notes',
-          fs: { readDir: async () => [] },
+          // A folder of its own, that a test can look into and write to.
+          fs: {
+            readDir: async () => Object.keys(disk).map((fullPath) => ({ name: fullPath.split('/').pop(), fullPath, isDirectory: false })),
+            readFile: async (p: string) => { if (!(p in disk)) throw new Error('gone'); return disk[p]; },
+            fileInfo: async (p: string) => { if (!(p in disk)) throw new Error('gone'); const head = new TextEncoder().encode(disk[p]); return { size: head.length, head }; },
+            writeFile: async (p: string, content: string) => { disk[p] = content; return { ok: true }; },
+          },
           theme: { get: async () => ({ preference: set.theme, shouldUseDark: set.theme !== 'light' }), set: async () => ({}), onChanged: () => {} },
         },
       });

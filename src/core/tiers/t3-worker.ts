@@ -2176,7 +2176,8 @@ export class T3Worker extends BaseTier implements Steerable {
       : undefined;
     try {
       this.noteRan(tc.name);
-      if (runsCommand) found = await this.noteFound();
+      // One that only reads leaves them as they are: what differs after it is somebody else's doing.
+      if (runsCommand && !callReadsOnly(tc.name, tc.input)) found = await this.noteFound();
       const result = await this.toolRegistry.execute(tc.name, tc.input, {
         tierId: this.id,
         sessionId: this.taskId,
@@ -2216,7 +2217,7 @@ export class T3Worker extends BaseTier implements Steerable {
       });
       commandEnded?.();
       const changed = commandOver?.() ?? [];
-      await this.noteLeft(kept, found ? [] : changed, found);
+      await this.noteLeft(kept, runsCommand ? [] : changed, found);
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -2282,7 +2283,7 @@ export class T3Worker extends BaseTier implements Steerable {
     } catch (err) {
       commandEnded?.();
       const changed = commandOver?.() ?? watched?.();
-      await this.noteLeft(kept, found ? [] : changed ?? [], found);
+      await this.noteLeft(kept, runsCommand ? [] : changed ?? [], found);
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });

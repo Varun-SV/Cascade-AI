@@ -6,6 +6,7 @@ import { FileTree } from '../components/FileTree.js';
 import { MonacoEditor } from '../components/MonacoEditor.js';
 import { FilePreview } from '../components/FilePreview.js';
 import { fileKind, type FileKind } from '../lib/file-kind.js';
+import { asOnDisk, filesAtHand } from '../lib/files-at-hand.js';
 import { ChatPanel } from '../components/ChatPanel.js';
 import { foldersOpened } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
@@ -33,8 +34,16 @@ export function CodeView({ socket }: { socket: Socket | null }) {
   const workspacePath = useAppSelector((s) => s.app.workspacePath);
   const codeChatVisible = useAppSelector((s) => s.app.codeChatVisible);
   const dispatch = useAppDispatch();
-  const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
-  const [activeIdx, setActiveIdx] = useState(-1);
+  // There again with their edits after the chat, say, had this place.
+  const [openFiles, setOpenFiles] = useState<OpenFile[]>(() => filesAtHand.take<OpenFile>().files);
+  const [activeIdx, setActiveIdx] = useState(() => filesAtHand.take().shown);
+  useEffect(() => { filesAtHand.keep(openFiles, activeIdx); }, [openFiles, activeIdx]);
+  useEffect(() => {
+    const read = window.cascade?.fs.readFile;
+    if (!read) return;
+    const text = filesAtHand.take<OpenFile>().files.filter((f) => f.kind === 'text');
+    void asOnDisk(text, read).then((now) => setOpenFiles((prev) => prev.map((f) => (now.has(f.path) && f.content === f.saved ? { ...f, content: now.get(f.path)!, saved: now.get(f.path)! } : f))));
+  }, []);
   const [reloadToken, setReloadToken] = useState(0);
   const [mode, setMode] = useState<'files' | 'search'>('files');
   const [query, setQuery] = useState('');
@@ -84,8 +93,8 @@ export function CodeView({ socket }: { socket: Socket | null }) {
     }
   }, [openFiles]);
   useEffect(() => () => {
-    // Leaving the Code view (for the chat, say) drops its tabs: release every
-    // model it kept, after the editor itself has gone (next tick).
+    // Leaving the Code view (for the chat, say): release every model it kept, after the editor itself
+    // has gone (next tick). What is in its tabs stays (filesAtHand).
     const monaco = monacoRef.current;
     const paths = [...keptModels.current];
     keptModels.current.clear();

@@ -440,6 +440,26 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await fs.readFile(old, 'utf-8')).toBe('one\n');
   });
 
+  it('has a file for changed by hand that was so while a command of the run only read', async () => {
+    store.keepFiles();
+    let folder = '';
+    const { cascade, dir: at } = await start('T3', { work: (a) => {
+      if (a.nth === 1) return { toolCalls: [{ id: '1', name: 'file_write', input: { path: 'made.txt', content: 'hello\n' } }] };
+      return a.nth === 2 ? { toolCalls: [{ id: '2', name: 'shell', input: { command: 'ls' } }] } : 'Wrote made.txt.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    const made = path.join(folder, 'made.txt');
+    // Between what is looked at before the command and after it: while it goes on.
+    const tools = (cascade as unknown as { toolRegistry: { execute(name: string, ...of: unknown[]): Promise<unknown> } }).toolRegistry;
+    const execute = tools.execute.bind(tools);
+    tools.execute = async (name, ...of) => { const said = await execute(name, ...of); if (name === 'shell') appendFileSync(made, 'by hand\n'); return said; };
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    await cascade.run({ prompt: 'Write hello into made.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+    expect((await listed()).map(([name, c]) => [name, (c as { edited?: boolean }).edited])).toEqual([['made.txt', true]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [made] });
+  });
+
   it('has a file for changed by hand that a command of the run wrote after that, too', async () => {
     store.keepFiles();
     let folder = '';
@@ -473,7 +493,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
         await fs.symlink(elsewhere, path.join(folder, 'src'));
         const open = fs.open;
         vi.spyOn(fs, 'open').mockImplementation(async (...of) => { opened.push(await fs.realpath(String(of[0])).catch(() => String(of[0]))); return open(...of); });
-        return { toolCalls: [{ id: '2', name: 'shell', input: { command: 'echo hi' } }] };
+        return { toolCalls: [{ id: '2', name: 'shell', input: { command: 'touch other.txt' } }] };
       }
       return 'Wrote made.txt.';
     } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
