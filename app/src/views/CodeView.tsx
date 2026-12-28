@@ -7,6 +7,7 @@ import { MonacoEditor } from '../components/MonacoEditor.js';
 import { FilePreview } from '../components/FilePreview.js';
 import { fileKind, type FileKind } from '../lib/file-kind.js';
 import { ChatPanel } from '../components/ChatPanel.js';
+import { foldersOpened, rememberFolder } from '../lib/projects.js';
 import { HelpButton } from '../help/HelpButton.js';
 import { useAppSelector, useAppDispatch, setWorkspacePath, toggleCodeChat } from '../store/index.js';
 
@@ -47,9 +48,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
   const splitRef = useRef<HTMLDivElement>(null);
   const [chatWidth, setChatWidth] = useState(320);
   const [resizingChat, setResizingChat] = useState(false);
-  const [recent, setRecent] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem('cascade.recentFolders') ?? '[]') as string[]; } catch { return []; }
-  });
+  const [recent, setRecent] = useState<string[]>(foldersOpened);
 
   // Drag-resize the docked chat panel from its left edge, clamped to a sane
   // width range. Measured against the split container's own rect (not the
@@ -84,7 +83,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
     }
   }, [openFiles]);
   useEffect(() => () => {
-    // Leaving the Code view (for Chat or Cockpit) drops its tabs: release every
+    // Leaving the Code view (for the chat, say) drops its tabs: release every
     // model it kept, after the editor itself has gone (next tick).
     const monaco = monacoRef.current;
     const paths = [...keptModels.current];
@@ -137,18 +136,13 @@ export function CodeView({ socket }: { socket: Socket | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFiles, activeIdx]);
 
-  const pushRecent = (p: string) => setRecent((prev) => {
-    const next = [p, ...prev.filter((x) => x !== p)].slice(0, 6);
-    try { localStorage.setItem('cascade.recentFolders', JSON.stringify(next)); } catch { /* ignore */ }
-    return next;
-  });
   const openWorkspace = async (dir: string) => {
     // Make this the backend's actual task-execution root too — otherwise
     // file-creating runs kept landing wherever onboarding originally pointed,
     // one level off from whatever folder looked "open" here. First, since it
     // loads that folder's settings: when it can't (it has said why), all stays.
     if (!((await window.cascade?.setWorkspace(dir)) ?? { ok: true }).ok) return;
-    dispatch(setWorkspacePath(dir)); setReloadToken((t) => t + 1); setMode('files'); pushRecent(dir);
+    dispatch(setWorkspacePath(dir)); setReloadToken((t) => t + 1); setMode('files'); setRecent(rememberFolder(dir));
   };
   const openFolder = async () => {
     const dir = await window.cascade?.selectDirectory();

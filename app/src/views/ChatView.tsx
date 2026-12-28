@@ -1,36 +1,55 @@
+import { useEffect, useState } from 'react';
 import type { Socket } from 'socket.io-client';
-import { MessageSquare } from 'lucide-react';
-import { ModelPicker } from '../components/ModelPicker.js';
-import { ChatGptPlanBadge } from '../components/ChatGptPlan.js';
-import { HelpButton } from '../help/HelpButton.js';
+import { Folder, Network, TerminalSquare } from 'lucide-react';
+import { AgentsPanel } from '../components/AgentsPanel.js';
 import { ChatPanel } from '../components/ChatPanel.js';
-import { useAppDispatch, useAppSelector, setActiveModelChat } from '../store/index.js';
+import { HelpButton } from '../help/HelpButton.js';
+import { folderName } from '../lib/projects.js';
+import { agentsOf, isBeside, money, tokens } from '../lib/run-facts.js';
+import { useAppDispatch, useAppSelector, setBeside, setShowWhyPanel, toggleTerminal } from '../store/index.js';
 
+/** The chat, with those who work on it beside it. */
 export function ChatView({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
-  const { activeModel } = useAppSelector((s) => s.app);
+  const { agents: everyone, dismissedNodeIds, activeSessionId, sessionId, sessions, workspacePath, beside, messages, totalCostUsd, totalTokens, costUnknown, terminalVisible, showWhyPanel } = useAppSelector((s) => s.app);
+  const here = activeSessionId ?? sessionId;
+  const agents = agentsOf(everyone, here, dismissedNodeIds);
+  const open = isBeside(beside, agents.length);
+  const [wide, setWide] = useState(false);
+  useEffect(() => { if (!open) setWide(false); }, [open]);
 
+  const chat = sessions.find((s) => s.sessionId === here);
+  const folder = chat?.workspacePath || workspacePath;
+  const working = agents.filter((a) => a.status === 'ACTIVE').length;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Header */}
-      <div style={{
-        padding: '11px 16px', borderBottom: '1px solid var(--border)',
-        display: 'flex', alignItems: 'center', gap: 10,
-      }}>
-        <MessageSquare size={15} style={{ color: 'var(--accent)' }} />
-        <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: '-0.2px' }}>Chat</span>
-        <ModelPicker
-          value={activeModel.chat}
-          onChange={(id) => dispatch(setActiveModelChat(id))}
-        />
-        <ChatGptPlanBadge model={activeModel.chat} />
-        <div style={{ flex: 1 }} />
-        <HelpButton context="chat" />
-      </div>
-
-      <div style={{ flex: 1, overflow: 'hidden' }}>
-        <ChatPanel socket={socket} />
-      </div>
+    <div className="cx-chatview">
+      {!wide && (
+        <div className="cx-column">
+          <header className="cx-top">
+            <div className="cx-crumbs">
+              {folder && <><Folder size={15} style={{ flexShrink: 0 }} /><span title={folder} style={{ whiteSpace: 'nowrap' }}>{folderName(folder)}</span><span aria-hidden>/</span></>}
+              <strong className="cx-name">{chat?.title || (messages.length ? 'This chat' : 'New chat')}</strong>
+            </div>
+            <span style={{ flex: 1 }} />
+            {(totalCostUsd > 0 || totalTokens > 0 || costUnknown) && (
+              <button
+                type="button" className="cx-icon run-cost" aria-pressed={showWhyPanel} onClick={() => dispatch(setShowWhyPanel(!showWhyPanel))}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+                title={`${tokens(totalTokens)} tokens. ${costUnknown ? 'Some calls used a model with no published price: what they cost is not in this figure, and does not count toward a budget. ' : ''}Shows how the last run was done, and why`}
+              >
+                {money(totalCostUsd, costUnknown)}
+              </button>
+            )}
+            <button type="button" className="cx-icon" aria-label="Terminal" aria-pressed={terminalVisible} title="Terminal (Ctrl `)" onClick={() => dispatch(toggleTerminal())}><TerminalSquare size={16} /></button>
+            <button type="button" className="cx-icon" aria-label="Agents" aria-pressed={open} title={open ? 'Hide the agents' : 'Show the agents'} onClick={() => dispatch(setBeside(open ? 'closed' : 'open'))}>
+              <Network size={16} />{agents.length > 0 && (working ? `${working}/${agents.length}` : agents.length)}
+            </button>
+            <HelpButton context="chat" />
+          </header>
+          <div style={{ flex: 1, minHeight: 0 }}><ChatPanel socket={socket} /></div>
+        </div>
+      )}
+      {open && <AgentsPanel agents={agents} sessionId={here} wide={wide} onWide={() => setWide((w) => !w)} />}
     </div>
   );
 }

@@ -1,0 +1,94 @@
+// The desktop's window in a browser: its built page, a backend that says what it is told to, and a
+// stand-in for what Electron gives the page. For app/src/window.browser.test.ts.
+
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { Server } from 'socket.io';
+import parser from 'socket.io-msgpack-parser';
+import type { Browser, Page } from 'playwright';
+
+const TYPES: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2' };
+const ago = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+const chat = (sessionId: string, title: string, workspacePath: string, hours: number) => ({ sessionId, title, workspacePath, status: 'COMPLETED', startedAt: ago(hours + 0.1), updatedAt: ago(hours), latestPrompt: title });
+
+export const CHATS = [
+  chat('fix', 'Fix session refresh', '/home/v/cascade', 0.1), chat('docs', 'Write release notes', '/home/v/cascade', 2),
+  chat('audio', 'Investigate audio clipping', '/home/v/audio', 5),
+];
+const ANSWER = 'Two requests refreshed the same session at once. They now **share one refresh**.\n\n```ts\npending ??= refreshToken();\n```\n\n| Case | Now |\n|---|---|\n| Two at once | one refresh |\n';
+
+export interface Told { event: string; data: Record<string, unknown> }
+export interface Window extends Page { problems: string[] }
+
+export async function startWindow(dist: string, browser: Browser) {
+  /** What the window told the backend. */
+  const told: Told[] = [];
+  const server = http.createServer((req, res) => {
+    const { pathname } = new URL(req.url ?? '/', 'http://x');
+    if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS })); return; }
+    if (/^\/api\/sessions\/[^/]+$/.test(pathname)) {
+      if (req.method === 'DELETE') told.push({ event: 'DELETE', data: { pathname } });
+      const said = [['user', 'Fix the sign-in loop'], ['assistant', ANSWER]].map(([role, content], i) => ({ id: `${pathname}${i}`, role, content, timestamp: ago(1) }));
+      res.end(JSON.stringify({ messages: said }));
+      return;
+    }
+    const file = path.join(dist, pathname === '/' ? 'index.html' : pathname);
+    if (pathname.startsWith('/api') || !file.startsWith(dist) || !fs.existsSync(file)) { res.statusCode = 404; res.end('{}'); return; }
+    res.setHeader('Content-Type', TYPES[path.extname(file)] ?? 'application/octet-stream');
+    res.end(fs.readFileSync(file));
+  });
+  const io = new Server(server, { parser });
+  io.on('connection', (socket) => { socket.onAny((event: string, data: Record<string, unknown>) => { told.push({ event, data }); }); });
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  const { port } = server.address() as AddressInfo;
+
+  const open = async ({ width = 1440, height = 900, theme = 'light' }: { width?: number; height?: number; theme?: 'light' | 'dark' | 'midnight' } = {}): Promise<Window> => {
+    const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+    const page = (await context.newPage()) as Window;
+    page.setDefaultTimeout(8_000);
+    page.problems = [];
+    page.on('pageerror', (e) => { page.problems.push(e.message); });
+    await page.addInitScript((set) => {
+      const calls: unknown[] = [];
+      Object.assign(window, {
+        calls,
+        cascade: {
+          platform: 'win32',
+          getMeta: async () => ({ port: set.port, token: 't', platform: 'win32', version: '0', error: null }),
+          restartBackend: async () => ({ port: set.port, token: 't', error: null }),
+          setWorkspace: async (folder: string) => { calls.push(['setWorkspace', folder]); return { ok: true }; },
+          onBackendStatus: () => {},
+          getConfig: async () => ({ provider: 'anthropic', hasCredential: true, workspace: '/home/v/cascade', onboardingDone: true }),
+          getSettings: async () => ({ providersWithKey: ['anthropic'] }),
+          listModels: async () => ({ models: [] }),
+          fs: { readDir: async () => [] },
+          theme: { get: async () => ({ preference: set.theme, shouldUseDark: set.theme !== 'light' }), set: async () => ({}), onChanged: () => {} },
+        },
+      });
+    }, { port, theme });
+    await page.goto(`http://localhost:${port}/`);
+    await page.getByText('On this computer').waitFor({ state: 'attached' });
+    return page;
+  };
+
+  /** A run in a chat, as the backend tells of it. */
+  const run = (sessionId: string) => {
+    const agent = (tierId: string, role: string, label: string, status: string, parentId?: string, currentAction?: string) =>
+      io.emit('tier:status', { tierId, role, label, status, parentId, sessionId, currentAction });
+    return {
+      agent,
+      team: () => { agent('T1', 'T1', 'Plan the fix', 'COMPLETED'); agent('m', 'T2', 'Session refresh', 'ACTIVE', 'T1', 'Reading the results'); agent('a', 'T3', 'Fix the refresh', 'COMPLETED', 'm'); agent('b', 'T3', 'Write the test', 'ACTIVE', 'm', 'Using tool: shell'); },
+      says: (text: string) => io.emit('stream:token', { sessionId, tierId: 'm', text, primary: true }),
+      asks: (command: string) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'Write the test' }),
+      ends: (output: string) => {
+        io.emit('cost:update', { totalCostUsd: 0.0312, totalTokens: 4920 });
+        io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0.0312, totalTokens: 4920, costByTier: {}, durationMs: 84_000 });
+        io.emit('session:complete', { sessionId, result: { output, costByFeature: { 'Fix the refresh': 0.021 } } });
+      },
+    };
+  };
+  const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
+  return { open, run, wasTold, forget: () => { told.length = 0; }, close: async () => { await io.close(); server.close(); } };
+}

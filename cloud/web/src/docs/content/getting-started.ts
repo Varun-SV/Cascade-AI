@@ -87,7 +87,7 @@ export const GETTING_STARTED: DocPage[] = [
       ol(
         'Open the app. A short setup has you pick a provider, enter its key (saved in `~/.cascade-ai/credentials.json`, readable only by you), and choose a default workspace folder for new tasks. You can skip the folder and set it later. Ollama works too if you run models locally.',
         'To use your Cascade account (synced keys, Cloud runs), sign in from Settings.',
-        'Ask for something. Open the Cockpit to watch the tiers work.',
+        'Ask for something, and watch the tiers work on it.',
       ),
       p('To use your paid ChatGPT plan instead of an API key, open Settings, then Providers, then **Continue with ChatGPT**. Your browser opens to approve it. The app then shows **Using ChatGPT plan** with a **Manage usage** link by the model picker, and a clear message with **Manage usage** if you reach a limit. See [ChatGPT plan](/docs/providers-and-keys#chatgpt-plan).'),
       note('The app keeps settings in tabs: Providers, Models, Budget, Connectors, Cloud runs, Workspaces, Advanced, Data, Appearance and Updates.', 'Settings'),

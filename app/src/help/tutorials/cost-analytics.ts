@@ -4,14 +4,9 @@ export const VIDEO_ID = ''; // populate after HyperFrames render
 
 export const steps: TourStep[] = [
   {
-    target: '.status-bar',
-    content: 'Session cost and total tokens update in real time here. Cost resets each session.',
-    placement: 'top',
-  },
-  {
-    target: '.status-bar',
-    content: 'T1 / T2 / T3 model labels show the active model per tier. With Cascade Auto, each agent may use a different model — the cost reflects the aggregate.',
-    placement: 'top',
+    target: '.cx-main',
+    content: 'What you have spent, by day, model and tier. In a chat, the cost so far is at the top right, and each answer says what it took.',
+    placement: 'bottom',
   },
 ];
 
@@ -20,9 +15,9 @@ export const docs = `
 
 ## Session Cost
 
-The status bar shows cumulative cost for the current session. This resets when
-you start a new session. Cascade counts both input and output tokens for every
-T1, T2, and T3 call.
+The cost so far is at the top right of the chat, and the line above an answer says what
+that run took. Click that line for what each part of the work cost. Cascade counts both
+input and output tokens of every call.
 
 ## Budget Limits
 
@@ -43,11 +38,10 @@ models (e.g. Haiku or GPT-4o Mini) rather than using a premium model for everyth
 Complex coding or analysis subtasks still route to a capable model, but routine
 text generation goes to the cheapest appropriate option.
 
-## Token Breakdown
+## Why It Cost That
 
-In the Cockpit Inspector panel (click any agent node), you can see the exact
-prompt and completion token count for each individual agent call. This helps
-identify which agents are consuming the most context.
+Click the cost at the top right of a chat: it shows how the last run was split up, which
+models did it, and what each tier cost.
 
 ## Tips for Cost Control
 

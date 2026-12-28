@@ -5,7 +5,7 @@ import { useAppDispatch, useAppSelector, dequeueEscalation } from '../store/inde
 import { choicesFor, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from '../lib/escalation-view.js';
 
 /**
- * A section stopped and asked a question, shown as a card on the cascade:
+ * A section stopped and asked a question, in its chat over the message box:
  * where in the run it stopped, what failed, what it has so far, and the three
  * ways on. The run is parked inside the SDK while this is open.
  *
@@ -15,12 +15,14 @@ import { choicesFor, clock, draftPreview, readIssues, wordCount, type Escalation
  *
  * Same layout, words and keys as the web card (cloud/web/src/chat/EscalationModal.tsx).
  */
-export function EscalationModal({ socket }: { socket: Socket | null }) {
+export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?: string }) {
   const dispatch = useAppDispatch();
-  // The head of the queue. Sections in a wave escalate concurrently, so more
+  // The first of this chat's. Sections in a wave escalate concurrently, so more
   // than one can be waiting; answering reveals the next rather than losing it.
-  const pending = useAppSelector((s) => s.app.pendingEscalations[0] ?? null);
-  const queued = useAppSelector((s) => s.app.pendingEscalations.length);
+  const all = useAppSelector((s) => s.app.pendingEscalations);
+  const waiting = all.filter((e) => e.sessionId === sessionId);
+  const pending = waiting[0] ?? null;
+  const queued = waiting.length;
   const [choice, setChoice] = useState<EscalationChoice | null>(null);
   const [note, setNote] = useState('');
   const [showDraft, setShowDraft] = useState(false);
@@ -91,16 +93,9 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
   const label: React.CSSProperties = { fontSize: 11.5, fontWeight: 500, color: 'var(--text-dim)', paddingTop: 1 };
 
   return (
-    // zIndex 600: strictly above the command palette and Help panel (both
-    // 500). The run is PARKED waiting on this decision; if either could cover
-    // it, the section would fail on the timeout with nothing having appeared.
-    <div style={{ position: 'fixed', inset: 0, zIndex: 600, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={pending.sectionTitle}
-        style={{ width: 560, maxWidth: '94vw', maxHeight: '88vh', overflow: 'auto', background: 'var(--bg-surface)', border: '1px solid var(--border-strong)', borderRadius: 12, boxShadow: 'var(--shadow-3)' }}
-      >
+    // Where its chat is covered it is asked in the corner, above everything (Questions.tsx): the
+    // run waits for this, and the section would fail on the timeout with nothing having appeared.
+      <section className="cx-q" role="alertdialog" aria-label={pending.sectionTitle}>
         {/* The time it has left, draining along the top. */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px 0' }}>
           <div
@@ -250,18 +245,14 @@ export function EscalationModal({ socket }: { socket: Socket | null }) {
               type="button"
               onClick={decide}
               disabled={!ready}
-              style={{
-                flexShrink: 0, border: 'none', borderRadius: 7, padding: '8px 14px', fontSize: 12, fontWeight: 650, color: '#fff',
-                background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
-                opacity: ready ? 1 : 0.45, cursor: ready ? 'pointer' : 'not-allowed',
-              }}
+              className="cx-btn is-main"
+              style={{ flexShrink: 0 }}
             >
               {chosen ? chosen.confirm : 'Choose how to continue'}
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </section>
   );
 }
 

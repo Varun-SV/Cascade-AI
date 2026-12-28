@@ -3,7 +3,6 @@ import { newChatView } from './new-chat.js';
 
 describe('newChatView', () => {
   it('starts the fresh session in place on views that can run one', () => {
-    expect(newChatView('cockpit')).toBeNull();
     expect(newChatView('chat')).toBeNull();
     expect(newChatView('code')).toBeNull();
   });

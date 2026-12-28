@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { answerArrived, chatLeft } from '@cascade/speech';
-import { splitThinking } from './components/ChatPanel.js';
+import { splitThinking } from './components/Message.js';
 import type { Said, SaidHere } from '@cascade/steering';
 import { useAsk } from './lib/useAsk.js';
 import { tellIfAway } from './lib/away.js';
@@ -9,25 +9,23 @@ import { tellIfAway } from './lib/away.js';
 // parser (see src/dashboard/websocket.ts). The client MUST use the same parser
 // or the handshake never completes and the app is stuck "offline" forever.
 import parser from 'socket.io-msgpack-parser';
-import { ActivityBar } from './layout/ActivityBar.js';
+import { Sidebar } from './layout/Sidebar.js';
+import { agentsOf, isBeside } from './lib/run-facts.js';
 import { TitleBar } from './layout/TitleBar.js';
-import { SessionSidebar } from './layout/SessionSidebar.js';
-import { TabBar } from './layout/TabBar.js';
 import { MainContent } from './layout/MainContent.js';
 import { BottomPanel } from './layout/BottomPanel.js';
-import { StatusBar } from './layout/StatusBar.js';
 import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, answerReplaced, runShown,
+  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, answerReplaced, runShown,
   setSessions, removeSession, setOnboardingDone,
   enqueueApproval, clearApprovals, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, appendCommsEvent,
   type AgentNode, type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
 } from './store/index.js';
 import { SettingsView } from './views/SettingsView.js';
-import { ApprovalModal } from './components/ApprovalModal.js';
+import { QuestionInCorner } from './components/Questions.js';
 import { RelayConsentModal } from './components/RelayConsentModal.js';
 import { ChatGptNotices } from './components/ChatGptPlan.js';
 import { isUsageLimitMessage, type PlanViewState } from './lib/chatgpt-plan.js';
@@ -36,8 +34,6 @@ import type { OpenRouterViewState } from './components/OpenRouterAccount.js';
 import { RelayRunBanner } from './components/RelayRunBanner.js';
 import { WorkspaceConsentModal } from './components/WorkspaceConsentModal.js';
 import { WorkspaceServingBanner } from './components/WorkspaceServingBanner.js';
-import { PlanApprovalModal } from './components/PlanApprovalModal.js';
-import { EscalationModal } from './components/EscalationModal.js';
 import { WhyPanel } from './components/WhyPanel.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { ChangesModal } from './components/ChangesModal.js';
@@ -286,11 +282,25 @@ declare global {
   }
 }
 
+/** Whether the window is narrower than this. */
+function useNarrow(px: number): boolean {
+  const [narrow, setNarrow] = useState(() => window.innerWidth < px);
+  useEffect(() => {
+    const look = () => setNarrow(window.innerWidth < px);
+    window.addEventListener('resize', look);
+    return () => window.removeEventListener('resize', look);
+  }, [px]);
+  return narrow;
+}
+
 export interface CloudUser { id: string; email: string | null; name: string | null; plan?: string }
 
 export function App() {
   const dispatch = useAppDispatch();
-  const { backendPort, authToken, helpContext, showSettings, onboardingDone, backendError, view, sessionId, runSessionId } = useAppSelector((s) => s.app);
+  const { backendPort, authToken, helpContext, showSettings, onboardingDone, backendError, view, sessionId, runSessionId, activeSessionId, sessionSidebarCollapsed, beside, agents, dismissedNodeIds } = useAppSelector((s) => s.app);
+  // Beside code, and where the window has no room for it and the agents, the sidebar is a slim one.
+  const narrow = useNarrow(1120);
+  const mustRail = view === 'code' || (narrow && view === 'chat' && isBeside(beside, agentsOf(agents, activeSessionId ?? sessionId, dismissedNodeIds).length));
   // Local, not redux: read once at startup and shown on exactly one screen.
   const [migrationNotice, setMigrationNotice] = useState<string | undefined>();
   // The workspace this install already had. Only onboarding consumes it, to
@@ -318,7 +328,7 @@ export function App() {
       window.cascade.getConfig().then((cfg) => {
         dispatch(setOnboardingDone(cfg.onboardingDone));
         if (cfg.migrationNotice) setMigrationNotice(cfg.migrationNotice);
-        if (cfg.workspace) setSavedWorkspace(cfg.workspace);
+        if (cfg.workspace) { setSavedWorkspace(cfg.workspace); dispatch(setWorkspacePath(cfg.workspace)); }
       }).catch(() => {
         dispatch(setOnboardingDone(true)); // fail-open in dev
       });
@@ -388,7 +398,7 @@ export function App() {
       nodeId?: string; dependsOn?: string[]; waveId?: number; blockedBy?: string[];
     };
     // Tag the node with the run's session — always recorded (even for a
-    // session not currently on screen) so Cockpit can filter its graph to
+    // session not currently on screen) so the graph can be filtered to
     // "this session's own nodes" when the user switches back to it.
     const nodeOf = (data: TierStatus): AgentNode => ({
       id: data.tierId,
@@ -432,7 +442,7 @@ export function App() {
       // The transcript shows only the run's PRESENTER stream — the root tier's
       // synthesis (T3 for Simple, T2 for Moderate, T1 for Complex), tagged
       // `primary`. Background workers stream too but would interleave into a
-      // garble, so they're excluded here (watch them per-node in the Cockpit).
+      // garble, so they're excluded here (watch them per-node beside the chat).
       // Kept with its run, and shown only while that session is on screen.
       const sessionId = data.sessionId ?? runSessionIdRef.current;
       if (data.primary && sessionId) dispatch(answerGrew({ sessionId, text: data.text }));
@@ -524,7 +534,7 @@ export function App() {
       dispatch(removeSession(data.sessionId));
     });
 
-    // Surface run failures. The cockpit/chat only render agents from socket
+    // Surface run failures. The chat only renders agents from socket
     // events, so a run that errors before any tier spawns used to vanish with
     // no feedback. Show the error instead, and clear it when a run completes.
     // These handlers are GLOBAL (unlike the view components, App never
@@ -618,7 +628,7 @@ export function App() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+    <div className="cx-win">
       {/* The onboarding path above only runs when NOTHING usable is left. The
           common case is a provider removed while others remain — onboarding
           never opens, and routing the notice only there meant the majority of
@@ -644,7 +654,7 @@ export function App() {
           </button>
         </div>
       )}
-      <TitleBar />
+      <TitleBar canCollapse={!mustRail} />
       {backendError && (
         <div role="alert" style={{
           display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px',
@@ -660,12 +670,8 @@ export function App() {
           content area (below the title bar) so its close button is never hidden
           under the draggable title strip / native window controls. */}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden', position: 'relative' }}>
-        <ActivityBar />
-        {/* The Code view has its own session picker in the docked chat panel —
-            a full-width always-on session list there just eats editor space. */}
-        {view !== 'code' && <SessionSidebar socket={socketRef.current} />}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-          <TabBar />
+        <Sidebar socket={socketRef.current} rail={mustRail || sessionSidebarCollapsed} />
+        <div className="cx-main">
           <MainContent socket={socketRef.current} />
           <BottomPanel />
         </div>
@@ -673,19 +679,16 @@ export function App() {
         {/* Why panel anchors to the content area, like HelpPanel. */}
         <WhyPanel />
       </div>
-      <StatusBar socket={socketRef.current} />
       {showSettings && <SettingsView socket={socketRef.current} />}
-      <ApprovalModal socket={socketRef.current} />
       <RelayConsentModal />
       <ChatGptNotices />
       <RelayRunBanner />
       <WorkspaceConsentModal />
       <WorkspaceServingBanner />
-      <PlanApprovalModal socket={socketRef.current} />
-      <EscalationModal socket={socketRef.current} />
       <ChangesModal />
       <ContinueModal />
       <CommandPalette socket={socketRef.current} />
+      <QuestionInCorner socket={socketRef.current} />
     </div>
   );
 }

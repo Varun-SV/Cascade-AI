@@ -1,0 +1,209 @@
+// The desktop's window as a person uses it: built, in a real browser, with a backend that plays a part.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, type Browser } from 'playwright';
+import { build } from 'vite';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { startWindow, type Window } from '../test/window.js';
+
+const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let dist = '';
+let browser: Browser;
+let backend: Awaited<ReturnType<typeof startWindow>>;
+const opened: Window[] = [];
+const open: typeof backend.open = async (how) => { const w = await backend.open(how); opened.push(w); return w; };
+
+beforeAll(async () => {
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-window-'));
+  await build({ root: app, configFile: path.join(app, 'vite.config.ts'), logLevel: 'error', build: { outDir: dist, emptyOutDir: true, reportCompressedSize: false } });
+  browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+  backend = await startWindow(dist, browser);
+}, 120_000);
+afterAll(async () => { await backend?.close(); await browser?.close(); fs.rmSync(dist, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const w of opened.splice(0)) { expect(w.problems).toEqual([]); await w.context().close(); }
+  backend.forget();
+});
+
+const box = (w: Window) => w.getByLabel('Message Cascade');
+const openChat = async (w: Window, title = 'Fix session refresh') => {
+  await w.getByRole('navigation').getByRole('button', { name: title, exact: true }).click();
+  await w.locator('.cx-crumbs strong', { hasText: title }).waitFor();
+  await w.locator('[data-role="assistant"]').first().waitFor();
+};
+const send = async (w: Window, text: string) => { await box(w).fill(text); await box(w).press('Enter'); await expect.poll(() => backend.wasTold('cascade:run').length).toBeGreaterThan(0); };
+
+describe('the desktop window', () => {
+  it('lists the chats by project, and opens one with the folder it works in', async () => {
+    const w = await open();
+    await w.getByRole('heading', { name: 'What are we building in cascade?' }).waitFor();
+    const side = w.getByRole('navigation');
+    // The project that is open shows its chats, another one when it is opened.
+    expect(await side.getByRole('button', { name: 'Investigate audio clipping', exact: true }).count()).toBe(0);
+    await side.getByRole('button', { name: 'audio', exact: true }).click();
+    await openChat(w, 'Investigate audio clipping');
+    expect(await w.evaluate(() => (window as unknown as { calls: unknown }).calls)).toEqual([['setWorkspace', '/home/v/audio']]);
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/audio\s*\/\s*Investigate audio clipping/);
+    expect(await w.locator('[data-role="assistant"] table').count()).toBe(1);
+  }, 30_000);
+
+  it('shows several agents at work beside the chat by itself, and what the run came to over its answer', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the tests on Windows too');
+    const run = backend.run('fix');
+    const beside = w.getByRole('complementary', { name: 'Agents' });
+    run.agent('m', 'T2', 'Session refresh', 'ACTIVE', undefined, 'Reading the results');
+    await w.getByRole('status').getByText('Reading the results').waitFor();
+    expect(await beside.count()).toBe(0); // one alone is told of in the chat
+    run.team();
+    await beside.getByText('2 of 4 done').waitFor();
+    run.says('All 12 tests pass.');
+    run.ends('All 12 tests pass on Windows.');
+    const line = w.getByRole('button', { name: '4 agents worked for 1m 24s · $0.031' });
+    await line.click();
+    await w.getByText('$0.021').waitFor();
+    // Put away for this chat, they stay away; in another one the choice does not hold.
+    await beside.getByRole('button', { name: 'Close' }).click();
+    run.agent('b', 'T3', 'Write the test', 'ACTIVE', 'm');
+    await w.waitForTimeout(150);
+    expect(await beside.count()).toBe(0);
+    await openChat(w, 'Write release notes');
+    await openChat(w);
+    await beside.waitFor();
+  }, 30_000);
+
+  it('asks in the chat whether a tool may be used, and no key typed below answers it', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the tests');
+    const run = backend.run('fix');
+    run.asks('npm test');
+    const question = w.getByRole('alertdialog', { name: 'Allow shell?' });
+    await question.getByText('npm test').waitFor();
+    // The person goes on typing: this is a message to the run, not leave to use the tool.
+    await box(w).fill('only the fast ones');
+    await box(w).press('Enter');
+    await box(w).press('Enter');
+    await box(w).press('Escape');
+    await expect.poll(() => backend.wasTold('session:steer').length).toBe(1);
+    expect(backend.wasTold('permission:decision')).toEqual([]);
+    await question.getByRole('button', { name: 'Allow once' }).click();
+    run.asks('rm -r build');
+    await question.getByText('rm -r build').waitFor();
+    await question.getByRole('button', { name: 'Deny' }).click();
+    run.asks('ls');
+    await question.getByRole('button', { name: 'Allow shell for this run' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision')).toEqual([
+      { requestId: 'ask npm test', approved: true, always: false }, { requestId: 'ask rm -r build', approved: false, always: false }, { requestId: 'ask ls', approved: true, always: true },
+    ]);
+    expect(await question.count()).toBe(0);
+  }, 30_000);
+
+  it('asks in the corner where the chat is not on screen, and leads there', async () => {
+    const w = await open();
+    await w.getByRole('button', { name: 'Insights', exact: true }).click();
+    backend.run('fix').asks('npm test');
+    const corner = w.locator('.cx-corner');
+    await corner.getByText('Fix session refresh is waiting').waitFor();
+    // Over what covers a chat, too.
+    await w.keyboard.press('Control+k');
+    await w.getByPlaceholder(/Search your chats/).waitFor();
+    expect(await corner.getByRole('button', { name: 'Allow once' }).isVisible()).toBe(true);
+    // It leads to the chat with nothing left over it.
+    await corner.getByRole('button', { name: /is waiting/ }).click();
+    expect(await w.getByPlaceholder(/Search your chats/).count()).toBe(0);
+    await w.locator('.cx-ask').getByRole('alertdialog', { name: 'Allow shell?' }).waitFor();
+    expect(await corner.count()).toBe(0);
+    await w.getByRole('button', { name: 'Allow once' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
+  }, 30_000);
+
+  it('stops a run from any view', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Go on');
+    backend.run('fix').team();
+    const side = w.getByRole('navigation');
+    await side.getByText('2 agents at work').waitFor();
+    for (const view of ['Insights', 'Code']) {
+      await side.getByRole('button', { name: view, exact: true }).click();
+      await side.getByRole('button', { name: /^Stop/ }).click();
+    }
+    await expect.poll(() => backend.wasTold('session:halt')).toEqual([{ sessionId: 'fix' }, { sessionId: 'fix' }]);
+  }, 30_000);
+
+  it('sends a message as deep as was chosen, and asks before a chat is deleted', async () => {
+    const w = await open();
+    await openChat(w);
+    await w.getByRole('button', { name: 'Options' }).click();
+    await w.getByRole('radio', { name: 'Auto' }).first().focus();
+    await w.keyboard.press('ArrowRight');
+    await w.keyboard.press('Escape');
+    await w.getByRole('button', { name: 'Options: Quick' }).waitFor();
+    await send(w, 'What is 2 + 2?');
+    expect(backend.wasTold('cascade:run')[0]).toMatchObject({ prompt: 'What is 2 + 2?', sessionId: 'fix', forceTier: 'T3' });
+    backend.run('fix').ends('4');
+
+    await w.getByRole('button', { name: 'More for Write release notes' }).click();
+    await w.getByRole('menuitem', { name: 'Delete' }).click();
+    expect(backend.wasTold('DELETE')).toEqual([]);
+    await w.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect.poll(() => backend.wasTold('DELETE')).toEqual([{ pathname: '/api/sessions/docs' }]);
+    await expect.poll(() => w.getByRole('navigation').getByRole('button', { name: 'Write release notes', exact: true }).count()).toBe(0);
+  }, 30_000);
+
+  it.each(['light', 'dark', 'midnight'] as const)('can be read, in its smallest window and in the %s one', async (theme) => {
+    const w = await open({ theme, width: 900, height: 600 });
+    await openChat(w);
+    await send(w, 'Run the tests');
+    const run = backend.run('fix');
+    run.team();
+    run.asks('npm test');
+    await w.getByRole('complementary', { name: 'Agents' }).waitFor();
+    await w.getByRole('alertdialog').waitFor();
+    await w.waitForTimeout(400);
+    const found = await w.evaluate(() => {
+      const channels = (color: string): number[] => {
+        const c = document.createElement('canvas').getContext('2d')!;
+        c.fillStyle = color; c.fillRect(0, 0, 1, 1);
+        const [r = 0, g = 0, b = 0, a = 0] = c.getImageData(0, 0, 1, 1).data;
+        return [r, g, b, a / 255];
+      };
+      const light = (c: number[]): number => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+      /** The ground a text stands on: every half-clear one over the next. Unknown over a picture or a ramp. */
+      const ground = (el: Element | null): number[] | null => {
+        const over: number[][] = [];
+        for (let e = el; e; e = e.parentElement) {
+          const s = getComputedStyle(e);
+          if (s.backgroundImage !== 'none' && !e.classList.contains('cx-graph')) return null;
+          const c = channels(s.backgroundColor);
+          if (c[3]! > 0) over.push(c);
+          if (c[3] === 1) break;
+        }
+        return over.reverse().reduce((under, c) => [0, 1, 2].map((i) => c[i]! * c[3]! + under[i]! * (1 - c[3]!)), [255, 255, 255]);
+      };
+      const faint: string[] = [];
+      let read = 0;
+      for (const el of document.querySelectorAll('#root *')) {
+        const says = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent!.trim()).join('');
+        const at = el.getBoundingClientRect();
+        if (!says || !at.width || el.closest(':disabled')) continue;
+        const on = ground(el);
+        if (!on) continue;
+        read++;
+        const [a, b] = [light(channels(getComputedStyle(el).color)), light(on)].sort((x, y) => y - x) as [number, number];
+        const ratio = (a + 0.05) / (b + 0.05);
+        if (ratio < 4.5) faint.push(`${says.slice(0, 30)}: ${ratio.toFixed(2)}`);
+      }
+      return { read, faint, sideways: document.documentElement.scrollWidth > window.innerWidth, room: document.querySelector('.cx-column')!.getBoundingClientRect().width };
+    });
+    expect(found.read).toBeGreaterThan(25);
+    expect(found.faint).toEqual([]);
+    expect(found.sideways).toBe(false);
+    expect(found.room).toBeGreaterThan(440);
+  }, 30_000);
+});

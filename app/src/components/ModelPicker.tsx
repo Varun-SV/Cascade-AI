@@ -116,26 +116,23 @@ export function ModelPicker({ value, onChange }: Props) {
   return (
     <div ref={ref} className="model-picker" style={{ position: 'relative' }}>
       <button
+        type="button"
+        className="cx-icon"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`Model: ${labelFor(value)}`}
+        title="The model for this chat"
         onClick={() => setOpen((v) => !v)}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 6,
-          background: 'var(--bg-raised)', border: '1px solid var(--border)',
-          borderRadius: 6, padding: '4px 10px', cursor: 'pointer',
-          fontSize: 12, color: 'var(--text)', maxWidth: 260,
-        }}
+        style={{ maxWidth: 260 }}
       >
         <span style={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, background: selectedColor }} />
-        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{labelFor(value)}</span>
-        <ChevronDown size={10} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value === 'auto' || !value ? 'Auto' : labelFor(value)}</span>
+        <ChevronDown size={13} style={{ flexShrink: 0 }} />
       </button>
 
       {open && (
-        <div style={{
-          position: 'absolute', top: '100%', left: 0, marginTop: 4,
-          background: 'var(--bg-raised)', border: '1px solid var(--border)',
-          borderRadius: 8, padding: 4, minWidth: 240, maxWidth: 'min(340px, 90vw)', zIndex: 200,
-          boxShadow: 'var(--shadow-2)', maxHeight: 320, overflowY: 'auto',
-        }}>
+        // Up from the message box, which is at the foot of the window.
+        <div role="dialog" aria-label="Model" className="cx-menu" style={{ bottom: 'calc(100% + 8px)', left: 0, minWidth: 260, maxWidth: 'min(360px, 90vw)', maxHeight: 'min(380px, 50vh)', overflowY: 'auto' }}>
           {/* Auto */}
           <Item color={PROVIDER_COLORS.auto} label="Auto (best model)" active={value === 'auto' || !value} onClick={() => { onChange('auto'); setOpen(false); }} />
 

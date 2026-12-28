@@ -2,9 +2,10 @@ import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
 import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
+import type { Beside } from '../lib/run-facts.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-export type ViewMode = 'onboarding' | 'cockpit' | 'chat' | 'code' | 'browser' | 'insights';
+export type ViewMode = 'onboarding' | 'chat' | 'code' | 'browser' | 'insights';
 export type ThemePref = 'system' | 'light' | 'dark' | 'midnight';
 
 export interface AgentNode {
@@ -33,7 +34,7 @@ export interface AgentNode {
   thinkingCalls?: Record<number, string>;
   /** The model serving this node (`provider:id`), once the tier resolved it. */
   model?: string;
-  /** The run/session this node belongs to — lets Cockpit show only the
+  /** The run/session this node belongs to — lets the graph show only the
    * active session's own nodes instead of every node from every past run. */
   sessionId?: string;
 }
@@ -74,24 +75,6 @@ export interface RuntimeSession {
   latestPrompt?: string;
   isGlobal?: boolean;
 }
-
-export interface AppTab {
-  id: string;
-  type: 'file' | 'session' | 'browser';
-  title: string;
-  path?: string;
-  sessionId?: string;
-  isDirty?: boolean;
-}
-
-/**
- * The built-in browser is a single native WebContentsView (see
- * electron/browser.ts — `let view` is a module-level singleton, not keyed by
- * id), so only one browser tab can ever exist. A fixed id lets every caller
- * that wants "the" browser tab converge on the same `openTabs` entry instead
- * of accidentally creating duplicates.
- */
-export const BROWSER_TAB_ID = 'browser';
 
 /** A tool-approval request escalated to the user for a decision. */
 export interface PendingApproval {
@@ -139,12 +122,12 @@ export interface AppState {
   sessions: RuntimeSession[];
   activeSessionId: string | null;
   sessionSidebarCollapsed: boolean;
-  openTabs: AppTab[];
-  activeTabId: string | null;
   onboardingDone: boolean;
   /** Tool-approval requests awaiting the user's decision (FIFO). */
   pendingApprovals: PendingApproval[];
-  /** Agent node selected in the Cockpit graph (shows its live detail panel). */
+  /** Whether the agents stand beside the chat on screen, as chosen for it (lib/run-facts.ts). */
+  beside: Beside;
+  /** Agent node selected in the graph (shows its live detail panel). */
   selectedNodeId: string | null;
   /** Transient peer-communication edges, auto-expired shortly after arriving. */
   peerEdges: PeerEdge[];
@@ -160,7 +143,7 @@ export interface AppState {
   runSessionId: string | null;
   /** Its answer so far, whichever session is on screen: opening its own shows it. */
   answerSoFar: string;
-  /** Node ids hidden from the Cockpit graph via "Clean up session" — a
+  /** Node ids hidden from the graph via "Clean up session" — a
    * non-destructive view filter, not a delete (a later run can still add
    * fresh nodes with new ids). */
   dismissedNodeIds: string[];
@@ -287,7 +270,7 @@ export interface CommsEvent {
 }
 
 const initialState: AppState = {
-  view: 'cockpit',
+  view: 'chat',
   connected: false,
   reconnecting: false,
   backendError: null,
@@ -312,10 +295,9 @@ const initialState: AppState = {
   sessions: [],
   activeSessionId: null,
   sessionSidebarCollapsed: false,
-  openTabs: [],
-  activeTabId: null,
   onboardingDone: true, // assume done until we check IPC; avoids onboarding flash
   pendingApprovals: [],
+  beside: 'auto',
   selectedNodeId: null,
   peerEdges: [],
   forceTier: 'auto',
@@ -399,7 +381,7 @@ const appSlice = createSlice({
       state.agents = action.payload;
     },
     upsertAgent(state, action: PayloadAction<AgentNode>) { takeAgent(state, action.payload); },
-    // Per-node live output (every tier), shown in the Cockpit node-detail panel.
+    // Per-node live output (every tier), shown in the node-detail panel.
     appendAgentStream(state, action: PayloadAction<{ id: string; text: string }>) {
       const node = state.agents.find((a) => a.id === action.payload.id);
       if (node) node.stream = (node.stream ?? '') + action.payload.text;
@@ -409,6 +391,9 @@ const appSlice = createSlice({
     mergeAgentThinking(state, action: PayloadAction<{ id: string; call: number; text: string; done: boolean }>) {
       const { id, call, text, done } = action.payload;
       takeThought(state, id, call, (had) => (done ? text.trim() : had + text));
+    },
+    setBeside(state, action: PayloadAction<Beside>) {
+      state.beside = action.payload;
     },
     selectNode(state, action: PayloadAction<string | null>) {
       state.selectedNodeId = action.payload;
@@ -434,7 +419,7 @@ const appSlice = createSlice({
     setForceTier(state, action: PayloadAction<'auto' | 'T1' | 'T2' | 'T3'>) {
       state.forceTier = action.payload;
     },
-    // Run lifecycle — dispatched wherever a run starts (ChatPanel, Cockpit) and
+    // Run lifecycle — dispatched wherever a run starts (lib/useAsk.ts) and
     // ended by the GLOBAL session:complete/session:error handlers in App.tsx.
     runStarted(state, action: PayloadAction<{ sessionId: string }>) {
       state.runActive = true;
@@ -484,6 +469,8 @@ const appSlice = createSlice({
     // Resume a stored session: replace the live transcript wholesale and make
     // the session current, so the next send continues it server-side.
     loadTranscript(state, action: PayloadAction<{ sessionId: string; messages: ChatMessage[] }>) {
+      // Another chat: what was chosen for the last one does not hold for it.
+      if (state.sessionId !== action.payload.sessionId) { state.beside = 'auto'; state.selectedNodeId = null; }
       state.messages = action.payload.messages;
       state.sessionId = action.payload.sessionId;
       state.activeSessionId = action.payload.sessionId;
@@ -568,30 +555,10 @@ const appSlice = createSlice({
     clearApprovals(state) {
       state.pendingApprovals = [];
     },
-    // Tab bar
-    openTab(state, action: PayloadAction<AppTab>) {
-      const existing = state.openTabs.findIndex((t) => t.id === action.payload.id);
-      if (existing < 0) state.openTabs.push(action.payload);
-      state.activeTabId = action.payload.id;
-    },
-    closeTab(state, action: PayloadAction<string>) {
-      const idx = state.openTabs.findIndex((t) => t.id === action.payload);
-      state.openTabs = state.openTabs.filter((t) => t.id !== action.payload);
-      if (state.activeTabId === action.payload) {
-        state.activeTabId = state.openTabs[Math.max(0, idx - 1)]?.id ?? null;
-      }
-    },
-    setActiveTab(state, action: PayloadAction<string>) {
-      state.activeTabId = action.payload;
-    },
-    setTabDirty(state, action: PayloadAction<{ id: string; dirty: boolean }>) {
-      const tab = state.openTabs.find((t) => t.id === action.payload.id);
-      if (tab) tab.isDirty = action.payload.dirty;
-    },
     // Onboarding
     setOnboardingDone(state, action: PayloadAction<boolean>) {
       state.onboardingDone = action.payload;
-      if (action.payload && state.view === 'onboarding') state.view = 'cockpit';
+      if (action.payload && state.view === 'onboarding') state.view = 'chat';
     },
     // Boardroom plan review
     setPendingPlan(state, action: PayloadAction<PendingPlan | null>) {
@@ -675,8 +642,7 @@ export const {
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
-  openTab, closeTab, setActiveTab, setTabDirty,
+  appendAgentStream, mergeAgentThinking, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,

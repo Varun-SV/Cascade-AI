@@ -9,25 +9,26 @@
       *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
       /* ───────────────────────────────────────────────────────────────
-         Cascade AI — design tokens (JetBrains Fleet / Xcode inspired)
-         Shared variable NAMES across light + dark so the (mostly inline)
-         component styles adapt with zero per-component changes — only the
-         token VALUES differ between themes.
+         Cascade AI — design tokens: the website's (cloud/web/src/index.css),
+         by the names the components here use. Each theme sets the same names,
+         so nothing else changes between them. Small text is held to 4.5:1 on
+         every ground it stands on, so a few are a shade darker than there.
 
-         Theme is selected by a `data-theme="light|dark"` attribute on <html>
-         (set by useTheme from the user's System/Light/Dark preference).
-         `:root` holds the LIGHT palette; `:root[data-theme="dark"]` overrides.
-
-         Spacing scale (4px base):  4 · 8 · 12 · 16 · 24 · 32
-         Type scale (px):           10 · 11 · 12 · 13 · 15 · 18 · 24
+         The theme is `data-theme` on <html> (useTheme, from the person's
+         System / Light / Dark / Midnight). `:root` is the light one: paper.
          ─────────────────────────────────────────────────────────────── */
       :root {
         color-scheme: light;
 
-        /* Neutral ramp — soft, paper-like */
-        --bg-base:        #f4f5f7;
+        /* Grounds: the page, what stands beside it, a card on it, a well in it. */
+        --bg-base:        #f7f6f2;
+        --side:           #efede7;
         --bg-surface:     #ffffff;
-        --bg-raised:      #eef0f3;
+        --bg-raised:      #f0eee8;
+        --bubble:         #e9e7e0;
+        --bg-overlay:     #ffffff;
+        --bg-hover:       rgba(21, 23, 28, 0.055);
+        --bg-active:      rgba(21, 23, 28, 0.10);
         /* Names some components use. They resolve per theme, since each points at
            a variable every theme sets. */
         --bg:             var(--bg-base);
@@ -36,169 +37,135 @@
         --text-faint:     var(--text-muted);
         --warn-bg:        var(--warn-soft);
         --warn-fg:        var(--warn);
-        --accent-rgb:     47, 111, 230;
-        --bg-overlay:     #ffffff;
-        --bg-hover:       #e8eaee;
-        --bg-active:      #dfe2e7;
 
-        --border:         #e3e5ea;
-        --border-strong:  #cfd3da;
+        --border:         rgba(21, 23, 28, 0.11);
+        --border-strong:  rgba(21, 23, 28, 0.20);
 
-        --text:           #1b1d21;
-        --text-muted:     #5b616b;
-        --text-dim:       #9aa0aa;
+        --text:           #15171c;
+        --text-muted:     #555a63;
+        --text-dim:       #646973;
 
-        /* Primary accent — Fleet/Xcode blue, single restrained hue */
-        --accent:         #2f6fe6;
-        --accent-hover:   #2456c4;
-        --accent-dim:     #d6e2fb;
-        --accent-soft:    rgba(47, 111, 230, 0.12);
-        --accent-2:       #12a594;          /* teal — the cascade gradient pair */
-        --accent-2-soft:  rgba(18, 165, 148, 0.12);
+        /* The primary accent. --cta is the ground of a button with white words on it,
+           --ink that of the one button that starts something new. */
+        --accent-rgb:     42, 99, 212;
+        --accent:         #2a63d4;
+        --accent-hover:   #1f51b5;
+        --accent-dim:     #cedefa;
+        --accent-soft:    rgba(42, 99, 212, 0.10);
+        --accent-2:       #0b7d6e;
+        --accent-2-soft:  rgba(11, 125, 110, 0.11);
+        --cta:            #2a63d4;
+        --cta-hover:      #1f51b5;
+        --ink:            #1c1f27;
+        --on-ink:         #ffffff;
 
-        /* Per-tier identity: the cascade flows azure → sky → teal */
-        --t1:             #2f6fe6;
-        --t1-soft:        rgba(47, 111, 230, 0.13);
-        --t2:             #2c93c7;
-        --t2-soft:        rgba(44, 147, 199, 0.13);
-        --t3:             #12a594;
-        --t3-soft:        rgba(18, 165, 148, 0.13);
+        /* Each tier's own: the cascade flows azure, sky, teal. As words, and as the brand has it. */
+        --t1:             #2a63d4;
+        --t1-soft:        rgba(47, 111, 228, 0.12);
+        --t2:             #17789f;
+        --t2-soft:        rgba(28, 143, 190, 0.13);
+        --t3:             #0b7d6e;
+        --t3-soft:        rgba(14, 155, 137, 0.13);
+        --ramp:           linear-gradient(90deg, #2f6fe4, #1c8fbe 50%, #0e9b89);
 
-        /* Semantic */
-        --success:        #1f9d57;
-        --success-soft:   rgba(31, 157, 87, 0.13);
-        --warn:           #c6881f;
-        --warn-soft:      rgba(198, 136, 31, 0.13);
-        --danger:         #d23b34;
-        --danger-soft:    rgba(210, 59, 52, 0.13);
-        --info:           #2f6fed;
+        --success:        #0b7566;
+        --success-soft:   rgba(14, 138, 122, 0.10);
+        --warn:           #8a5810;
+        --warn-soft:      rgba(168, 103, 26, 0.12);
+        --danger:         #b3302a;
+        --danger-soft:    rgba(184, 50, 42, 0.09);
+        --info:           #2a63d4;
 
         /* Back-compat aliases (existing components read these) */
         --green:          var(--success);
         --yellow:         var(--warn);
         --red:            var(--danger);
 
-        /* Radii scale — slightly rounded, Fleet-like */
-        --radius-sm:      6px;
-        --radius-md:      9px;
-        --radius-lg:      13px;
+        --radius-sm:      7px;
+        --radius-md:      10px;
+        --radius-lg:      14px;
         --radius-xl:      18px;
         --radius:         var(--radius-md); /* back-compat */
 
-        /* Elevation — soft, low-contrast */
-        --shadow-1:       0 1px 2px rgba(20,24,33,0.08), 0 1px 3px rgba(20,24,33,0.05);
-        --shadow-2:       0 6px 22px rgba(20,24,33,0.10);
-        --shadow-3:       0 20px 56px rgba(20,24,33,0.16);
-        --glow-accent:    0 0 0 1px var(--accent-soft), 0 4px 18px rgba(47,111,237,0.14);
+        --shadow-1:       0 1px 2px rgba(21, 23, 28, 0.05);
+        --shadow-2:       0 1px 2px rgba(21, 23, 28, 0.05), 0 10px 30px rgba(21, 23, 28, 0.08);
+        --shadow-3:       0 24px 60px rgba(21, 23, 28, 0.18);
+        --glow-accent:    0 0 0 3px var(--accent-soft);
 
-        /* Typography */
-        --font-ui:        -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
-        --font-mono:      'JetBrains Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+        /* Geist for the interface, Source Serif 4 for reading, Geist Mono for code and
+           receipts: in the app itself (main.tsx), never fetched. */
+        --font-ui:        'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        --font-read:      'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+        --font-mono:      'Geist Mono Variable', 'JetBrains Mono', 'SF Mono', 'Cascadia Code', ui-monospace, monospace;
 
-        /* Motion */
-        --ease:           cubic-bezier(0.4, 0, 0.2, 1);
+        --ease:           cubic-bezier(0.2, 0.75, 0.2, 1);
         --dur:            0.15s;
       }
 
-      :root[data-theme="dark"] {
-        --accent-rgb:     76, 141, 255;
+      :root[data-theme="dark"], :root[data-theme="midnight"] {
         color-scheme: dark;
 
-        /* Neutral ramp — warm-neutral charcoal (not pure black) */
-        --bg-base:        #1b1c1e;
-        --bg-surface:     #202123;
-        --bg-raised:      #26282b;
-        --bg-overlay:     #2b2d30;
-        --bg-hover:       #2f3236;
-        --bg-active:      #383b40;
+        --bg-base:        #0e1117;
+        --side:           #0a0d12;
+        --bg-surface:     #161a22;
+        --bg-raised:      #1b2029;
+        --bubble:         #1f2530;
+        --bg-overlay:     #1b2029;
+        --bg-hover:       rgba(233, 235, 240, 0.06);
+        --bg-active:      rgba(233, 235, 240, 0.12);
 
-        --border:         #2c2e32;
-        --border-strong:  #3b3e44;
+        --border:         rgba(233, 235, 240, 0.11);
+        --border-strong:  rgba(233, 235, 240, 0.20);
 
-        --text:           #e7e8ea;
-        --text-muted:     #9ba0a8;
-        --text-dim:       #686d75;
+        --text:           #e9ebf0;
+        --text-muted:     #a2a8b4;
+        --text-dim:       #8c929f;
 
-        --accent:         #4c8dff;
-        --accent-hover:   #6ba0ff;
-        --accent-dim:     #20304f;
-        --accent-soft:    rgba(76, 141, 255, 0.16);
-        --accent-2:       #2dd4bf;
-        --accent-2-soft:  rgba(45, 212, 191, 0.16);
+        --accent-rgb:     111, 163, 255;
+        --accent:         #6fa3ff;
+        --accent-hover:   #8fbaff;
+        --accent-dim:     #20355d;
+        --accent-soft:    rgba(111, 163, 255, 0.14);
+        --accent-2:       #3edfc9;
+        --accent-2-soft:  rgba(62, 223, 201, 0.13);
+        --cta:            #2f6fe4;
+        --cta-hover:      #3f7ff0;
+        --ink:            #2f6fe4;
 
-        --t1:             #4c8dff;
-        --t1-soft:        rgba(76, 141, 255, 0.15);
-        --t2:             #38b0de;
-        --t2-soft:        rgba(56, 176, 222, 0.15);
-        --t3:             #2dd4bf;
-        --t3-soft:        rgba(45, 212, 191, 0.15);
+        --t1:             #6fa3ff;
+        --t1-soft:        rgba(111, 163, 255, 0.14);
+        --t2:             #4cc3ec;
+        --t2-soft:        rgba(76, 195, 236, 0.13);
+        --t3:             #3edfc9;
+        --t3-soft:        rgba(62, 223, 201, 0.13);
+        --ramp:           linear-gradient(90deg, #4c8dff, #38b0de 50%, #2dd4bf);
 
-        --success:        #4caf72;
-        --success-soft:   rgba(76, 175, 114, 0.16);
-        --warn:           #d9a441;
-        --warn-soft:      rgba(217, 164, 65, 0.16);
-        --danger:         #e5534b;
-        --danger-soft:    rgba(229, 83, 75, 0.16);
-        --info:           #4f8cff;
+        --success:        #3edfc9;
+        --success-soft:   rgba(62, 223, 201, 0.11);
+        --warn:           #e6b25c;
+        --warn-soft:      rgba(230, 178, 92, 0.13);
+        --danger:         #f08a80;
+        --danger-soft:    rgba(240, 138, 128, 0.12);
+        --info:           #6fa3ff;
 
-        --shadow-1:       0 1px 2px rgba(0,0,0,0.40), 0 1px 3px rgba(0,0,0,0.28);
-        --shadow-2:       0 8px 28px rgba(0,0,0,0.46);
-        --shadow-3:       0 24px 64px rgba(0,0,0,0.60);
-        --glow-accent:    0 0 0 1px var(--accent-soft), 0 4px 20px rgba(79,140,255,0.22);
+        --shadow-1:       0 1px 2px rgba(0, 0, 0, 0.3);
+        --shadow-2:       0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.35);
+        --shadow-3:       0 24px 60px rgba(0, 0, 0, 0.55);
       }
 
+      /* Midnight: the dark one over deep navy. */
       :root[data-theme="midnight"] {
-        --accent-rgb:     76, 141, 255;
-        color-scheme: dark;
-
-        /* Midnight — deep navy + the cascade (azure → teal), the Cascade brand */
-        --bg-base:        #06080f;
-        --bg-surface:     #0f1117;
-        --bg-raised:      #131520;
-        --bg-overlay:     #1a1d2e;
-        --bg-hover:       #1e2133;
-        --bg-active:      #2a2d3e;
-
-        --border:         #1a1d2e;
-        --border-strong:  #2a2d3e;
-
-        --text:           #cdd6f4;
-        --text-muted:     #a6adc8;
-        --text-dim:       #6e738d;
-
-        --accent:         #4c8dff;
-        --accent-hover:   #6ba0ff;
-        --accent-dim:     #16233f;
-        --accent-soft:    rgba(76, 141, 255, 0.16);
-        --accent-2:       #2dd4bf;
-        --accent-2-soft:  rgba(45, 212, 191, 0.16);
-
-        --t1:             #4c8dff;
-        --t1-soft:        rgba(76, 141, 255, 0.15);
-        --t2:             #38b0de;
-        --t2-soft:        rgba(56, 176, 222, 0.15);
-        --t3:             #2dd4bf;
-        --t3-soft:        rgba(45, 212, 191, 0.15);
-
-        --success:        #22d47a;
-        --success-soft:   rgba(34, 212, 122, 0.16);
-        --warn:           #f5a623;
-        --warn-soft:      rgba(245, 166, 35, 0.16);
-        --danger:         #f76d6d;
-        --danger-soft:    rgba(247, 109, 109, 0.16);
-        --info:           #4c8dff;
-
-        --shadow-1:       0 1px 2px rgba(0,0,0,0.50), 0 1px 3px rgba(0,0,0,0.38);
-        --shadow-2:       0 8px 28px rgba(0,0,0,0.55);
-        --shadow-3:       0 24px 64px rgba(0,0,0,0.70);
-        --glow-accent:    0 0 0 1px var(--accent-soft), 0 4px 20px rgba(76,141,255,0.28);
+        --bg-base:        #080c18;
+        --side:           #050811;
+        --bg-surface:     #0f1526;
+        --bg-raised:      #141b2f;
+        --bubble:         #18213a;
+        --bg-overlay:     #141b2f;
       }
 
       html, body, #root { height: 100%; overflow: hidden; }
       body {
-        background:
-          radial-gradient(1100px 560px at 82% -12%, var(--accent-soft), transparent 60%),
-          var(--bg-base);
+        background: var(--bg-base);
         color: var(--text);
         font-family: var(--font-ui);
         font-size: 13px;
@@ -219,7 +186,6 @@
       :focus-visible {
         outline: 2px solid var(--accent);
         outline-offset: 1px;
-        border-radius: 4px;
       }
       button { font-family: inherit; }
       button:focus:not(:focus-visible) { outline: none; }

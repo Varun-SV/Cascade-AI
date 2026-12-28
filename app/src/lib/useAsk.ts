@@ -1,4 +1,4 @@
-// Sending a message, from the chat, the Code view or Mission Control: as a new run, or to the one going on.
+// Sending a message, from the chat or beside the code: as a new run, or to the one going on.
 
 import type { Socket } from 'socket.io-client';
 import { useAppDispatch, useAppSelector, appendMessage, runStarted, saidChanged, setSessionId, type ChatAttachmentRef } from '../store/index.js';

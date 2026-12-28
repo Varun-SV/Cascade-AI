@@ -49,7 +49,7 @@ let tray: Tray | null = null;
 let backendPort = 0;
 let authToken = '';
 // Human-readable reason the dashboard socket backend isn't reachable, surfaced to
-// the renderer (status bar) so "offline" can explain itself and offer a retry.
+// the renderer (sidebar) so "offline" can explain itself and offer a retry.
 // null = healthy/connected-capable; a string = the dashboard failed to start.
 let backendError: string | null = null;
 /** The folder runs work in now: the saved one, or home when that one could not be used at start. */
@@ -303,7 +303,7 @@ async function startBackend(): Promise<void> {
   notifyBackendStatus();
 }
 
-// Push the current backend health to the renderer so the status bar can update
+// Push the current backend health to the renderer so the sidebar can update
 // live after an on-demand restart (the initial value is read via cascade:meta).
 function notifyBackendStatus(): void {
   mainWindow?.webContents.send('cascade:backendStatus', {
@@ -422,7 +422,7 @@ function registerIPC(): void {
     error: backendError,
   }));
 
-  // Retry the embedded backend on demand (the status bar exposes this when the
+  // Retry the embedded backend on demand (the sidebar offers this when the
   // dashboard failed to start). Returns the fresh meta so the renderer can
   // reconnect Socket.IO with the new port/token without a full app restart.
   ipcMain.handle('cascade:restartBackend', async () => {
@@ -1046,7 +1046,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: dark ? '#1b1c1e' : '#f4f5f7',
+    backgroundColor: dark ? '#0e1117' : '#f7f6f2', // --bg-base, before the page is there
     // Frameless-style chrome on every platform: macOS keeps inset traffic
     // lights, Windows/Linux get themed window controls via titleBarOverlay.
     // The app draws its own draggable title strip (see TitleBar.tsx).
@@ -1082,8 +1082,8 @@ function createWindow(): void {
 function titleBarOverlayColors(): Electron.TitleBarOverlay {
   const dark = nativeTheme.shouldUseDarkColors;
   return {
-    color: dark ? '#202123' : '#ffffff',
-    symbolColor: dark ? '#9ba0a8' : '#5b616b',
+    color: dark ? '#0a0d12' : '#efede7', // --side: they are on the title strip
+    symbolColor: dark ? '#a2a8b4' : '#555a63',
     height: 38,
   };
 }

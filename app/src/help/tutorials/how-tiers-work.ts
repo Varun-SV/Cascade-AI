@@ -5,18 +5,13 @@ export const VIDEO_ID = ''; // populate after HyperFrames render
 export const steps: TourStep[] = [
   {
     target: '.agent-graph',
-    content: 'The Agent Graph shows your three-tier hierarchy in real time. T1 is the Administrator at the top, T2 are section Managers in the middle, T3 are Worker agents at the bottom.',
+    content: 'Those who work on your request, as they do it: the planner (T1) at the top, a manager (T2) for each part, and the workers (T3) who do it at the bottom.',
     placement: 'left',
   },
   {
     target: '.agent-graph',
-    content: 'Glowing purple nodes are actively generating. Green means complete, red means failed, orange means escalated to you for a decision.',
+    content: 'Each says how it stands: working, done, failed, skipped, waiting, or in need of your decision. Click one to read what it writes, and which model it works with.',
     placement: 'left',
-  },
-  {
-    target: '.status-bar',
-    content: 'T1 / T2 / T3 labels in the status bar show the current model for each tier. With Cascade Auto on, T2 and T3 can each use different models simultaneously.',
-    placement: 'top',
   },
 ];
 
@@ -54,5 +49,5 @@ the best model for its subtask. This means:
 
 If a T3 Worker encounters a decision requiring human input (e.g. overwriting a file,
 incurring cost above a limit), it escalates to its T2 Manager, which escalates to T1,
-which surfaces an orange notification to you. Approve or reject in the Cockpit view.
+and in the end you are asked, above the message box of its chat.
 `;
