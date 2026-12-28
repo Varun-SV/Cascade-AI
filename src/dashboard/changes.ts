@@ -90,8 +90,15 @@ export class Changes {
       const left = this.store().filesLeft(runId);
       for (const { filePath, ...before } of this.store().getLatestFileSnapshots(runId)) {
         const had = files.get(filePath);
-        const from = had && had.left === stateOf(before) && had.real === before.real ? had : { ...before, folder };
-        files.set(filePath, { ...from, left: left.get(filePath) });
+        // Found by a command of the run before it was kept: from then on it is the run's.
+        const from = had && had.left === (left.get(filePath)?.found ?? stateOf(before)) && had.real === before.real ? had : { ...before, folder };
+        files.set(filePath, { ...from, left: left.get(filePath)?.mark });
+        left.delete(filePath);
+      }
+      // Changed by a command of it, and kept by a run before.
+      for (const [filePath, { mark, found }] of left) {
+        const had = files.get(filePath);
+        if (had) files.set(filePath, { ...had, left: had.left === found ? mark : undefined });
       }
     }
     return files;

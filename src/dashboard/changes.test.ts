@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -484,6 +485,53 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [made] });
   });
 
+  it('goes back to the first run where a later one changes the file by a command, and asks where somebody else did in between', async () => {
+    store.keepFiles();
+    let folder = '';
+    const next = async (tools: Array<{ name: string; input: Record<string, unknown> }>) => {
+      const { cascade, dir: at } = await start('T3', { work: (a) => (tools[a.nth - 1] ? { toolCalls: [{ id: `${a.nth}`, ...tools[a.nth - 1]! }] } : 'Done.') }, { hold: true, ...(folder ? { dir: folder } : {}), config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+      if (!folder) { folder = at; await fs.writeFile(path.join(folder, 'a.txt'), 'one\n'); }
+      cascade.setStore(store);
+      cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+      await cascade.run({ prompt: 'Change a.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+      await settle();
+    };
+    const a = () => fs.readFile(path.join(folder, 'a.txt'), 'utf-8');
+    await next([{ name: 'file_edit', input: { path: 'a.txt', old_string: 'one', new_string: 'two' } }]);
+    const add = (word: string) => ({ name: 'shell', input: { command: `echo ${word} >> a.txt` } });
+    await next([add('three'), add('four')]);
+    expect((await a()).split(/\s+/).filter(Boolean)).toEqual(['two', 'three', 'four']);
+    expect(await listed()).toMatchObject([['a.txt', { added: 3, removed: 1 }]]);
+    expect((await listed())[0]![1]).not.toHaveProperty('edited');
+
+    // By hand, and then once more by a command: that has both in it.
+    await fs.appendFile(path.join(folder, 'a.txt'), 'by hand\n');
+    await next([add('five')]);
+    expect(await listed()).toMatchObject([['a.txt', { edited: true }]]);
+    expect(await changes.undo('chat')).toMatchObject({ restored: 0, edited: [path.join(folder, 'a.txt')] });
+    expect(await changes.undo('chat', { force: true })).toMatchObject({ restored: 1 });
+    expect(await a()).toBe('one\n');
+  });
+
+  it('has for the run\'s own what git made of its file', async () => {
+    store.keepFiles();
+    let folder = '';
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: folder });
+    const { cascade, dir: at } = await start('T3', { work: (a) => {
+      if (a.nth === 1) return { toolCalls: [{ id: '1', name: 'file_edit', input: { path: 'a.txt', old_string: 'second', new_string: 'edited' } }] };
+      return a.nth === 2 ? { toolCalls: [{ id: '2', name: 'git', input: { operation: 'checkout', args: ['HEAD~1', '--', 'a.txt'] } }] } : 'Done.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    git('init', '-q');
+    for (const words of ['first\n', 'second\n']) { await fs.writeFile(path.join(folder, 'a.txt'), words); git('add', 'a.txt'); git('commit', '-q', '-m', words.trim()); }
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    await cascade.run({ prompt: 'Bring back the first a.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+    expect(await fs.readFile(path.join(folder, 'a.txt'), 'utf-8')).toBe('first\n');
+    expect(await listed()).toEqual([['a.txt', { added: 1, removed: 1, lines: '-second +first' }]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
+  });
+
   it('has a file for changed by hand that a command of the run wrote after that, too', async () => {
     store.keepFiles();
     let folder = '';
@@ -529,7 +577,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(opened.filter((f) => f.startsWith(real))).toEqual([]);
     vi.restoreAllMocks();
     // It is not the run's alone any more, and is told of as moved.
-    expect(store.filesLeft(task).size).toBe(0);
+    expect([...store.filesLeft(task).values()]).toEqual([{}]);
     expect((await listed()).map(([name, c]) => [name, (c as { moved?: boolean }).moved])).toEqual([['made.txt', true]]);
     expect(await changes.undo('chat', { force: true })).toMatchObject({ restored: 0, failed: [path.join(folder, 'src/made.txt')] });
     expect(await fs.readFile(path.join(elsewhere, 'made.txt'), 'utf-8')).toBe('private\n');

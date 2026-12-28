@@ -757,23 +757,26 @@ export class T3Worker extends BaseTier implements Steerable {
     const known = this.store.filesKept(this.taskId);
     const files = new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f)), ...(found?.keys() ?? [])]);
     for (const file of files) {
-      const real = known.get(file);
-      if (real === undefined) continue;
-      const mark = stateOf(await lookWhereKept(file, real));
+      const it = known.get(file);
+      if (!it) continue;
+      const mark = stateOf(await lookWhereKept(file, it.real));
       // A command says nothing of what it wrote, or took away: what differs from before it is its doing.
-      if (found?.get(file) !== mark) this.store.fileLeft(this.taskId, file, mark);
+      const before = found?.get(file);
+      if (before === mark) continue;
+      if (it.own || before === undefined) this.store.fileLeft(this.taskId, file, mark);
+      else this.store.fileChanged(this.taskId, file, before, mark);
     }
   }
 
   /**
-   * How the run's files are before a command of it, which may write any of them: what somebody else made of
+   * How the files are that the chat's runs have kept, before a command of this one, which may write any of them: what somebody else made of
    * one since the run wrote it would pass for the command's own work. One whose place leads elsewhere by
    * now is somebody else's doing, too, and not read.
    */
   private async noteFound(): Promise<Map<string, string>> {
     const found = new Map<string, string>();
     if (!this.store?.keepsFiles) return found;
-    for (const [file, real] of this.store.filesKept(this.taskId)) {
+    for (const [file, { real }] of this.store.filesKept(this.taskId)) {
       const mark = stateOf(await lookWhereKept(file, real));
       found.set(file, mark);
       this.store.fileFound(this.taskId, file, mark);
@@ -2171,13 +2174,15 @@ export class T3Worker extends BaseTier implements Steerable {
     // A read-only command (git status, ls, cat) writes nothing: no window, so a
     // change made meanwhile by someone else is never taken for the run's.
     const runsCommand = tc.name === 'shell' || tc.name === 'run_code';
+    // Git, too, or a server's tool, says nothing of the files it writes. Cascade's own file tools do.
+    const mayWriteAny = !this.isFileOperation(tc.name) && !callReadsOnly(tc.name, tc.input) && (runsCommand || (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe');
     const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
       ? noteRunCommand()
       : undefined;
     try {
       this.noteRan(tc.name);
       // One that only reads leaves them as they are: what differs after it is somebody else's doing.
-      if (runsCommand && !callReadsOnly(tc.name, tc.input)) found = await this.noteFound();
+      if (mayWriteAny) found = await this.noteFound();
       const result = await this.toolRegistry.execute(tc.name, tc.input, {
         tierId: this.id,
         sessionId: this.taskId,

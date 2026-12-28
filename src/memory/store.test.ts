@@ -126,7 +126,7 @@ describe('files as they were before a run', () => {
     store.fileLeft('a-run', '/b', 'm1'); store.fileLeft('a-run', '/b', 'm2'); store.fileLeft('a-run', '/z', 'm');
     await new Promise((r) => setTimeout(r, 40));
     expect(store.getLatestFileSnapshots('a-run')).toEqual([{ filePath: '/b', content: 'text', real: '/really/b', mode: 0o755 }, { filePath: '/c', content: new Uint8Array([0, 255, 128]), real: '/c' }, { filePath: '/d', content: null, real: '/d' }]);
-    expect([...store.filesLeft('a-run')]).toEqual([['/b', 'm2']]);
+    expect([...store.filesLeft('a-run')]).toEqual([['/b', { mark: 'm2' }]]);
     // Those of more than a week ago go.
     store.keepFiles();
     expect(store.getLatestFileSnapshots('chat')).toEqual([]);
