@@ -128,6 +128,12 @@
 .cx-files { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px 0; }
 .cx-tools { display: flex; align-items: center; gap: 2px; padding: 5px 8px 8px; }
 .cx-tools > .is-last { margin-left: auto; }
+/* A long model name gives way, so that the rest of the row keeps its room. */
+.model-picker { position: relative; min-width: 0; max-width: 260px; }
+.model-picker > .cx-icon { max-width: 100%; min-width: 0; flex-shrink: 1; }
+.cx-models { bottom: calc(100% + 8px); left: 0; min-width: 260px; max-width: min(360px, 90vw); max-height: min(380px, 50vh); overflow-y: auto; }
+.is-compact .model-picker { position: static; }
+.is-compact .cx-models { right: 0; min-width: 0; max-width: none; }
 .cx-round { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; margin-left: 5px; flex-shrink: 0; border: 0; border-radius: 50%; background: var(--cta); color: #fff; cursor: pointer; transition: background var(--dur), opacity var(--dur); }
 .cx-round:hover:not(:disabled) { background: var(--cta-hover); }
 .cx-round:disabled { background: var(--bg-active); color: var(--text-dim); cursor: default; }

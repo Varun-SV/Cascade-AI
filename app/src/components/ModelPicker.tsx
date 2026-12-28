@@ -114,7 +114,7 @@ export function ModelPicker({ value, onChange }: Props) {
     ?? (value === 'auto' ? 'auto' : discovered.find((m) => m.id === value)?.provider ?? '')] ?? '#888';
 
   return (
-    <div ref={ref} className="model-picker" style={{ position: 'relative' }}>
+    <div ref={ref} className="model-picker">
       <button
         type="button"
         className="cx-icon"
@@ -123,7 +123,6 @@ export function ModelPicker({ value, onChange }: Props) {
         aria-label={`Model: ${labelFor(value)}`}
         title="The model for this chat"
         onClick={() => setOpen((v) => !v)}
-        style={{ maxWidth: 260 }}
       >
         <span style={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, background: selectedColor }} />
         <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value === 'auto' || !value ? 'Auto' : labelFor(value)}</span>
@@ -132,7 +131,7 @@ export function ModelPicker({ value, onChange }: Props) {
 
       {open && (
         // Up from the message box, which is at the foot of the window.
-        <div role="dialog" aria-label="Model" className="cx-menu" style={{ bottom: 'calc(100% + 8px)', left: 0, minWidth: 260, maxWidth: 'min(360px, 90vw)', maxHeight: 'min(380px, 50vh)', overflowY: 'auto' }}>
+        <div role="dialog" aria-label="Model" className="cx-menu cx-models">
           {/* Auto */}
           <Item color={PROVIDER_COLORS.auto} label="Auto (best model)" active={value === 'auto' || !value} onClick={() => { onChange('auto'); setOpen(false); }} />
 

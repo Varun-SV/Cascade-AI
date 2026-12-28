@@ -205,6 +205,24 @@ describe('the desktop window', () => {
     expect(await w.locator('.cx-files').count()).toBe(0);
   }, 30_000);
 
+  it('has room for all of the message box beside the code, whatever the model is called', async () => {
+    const w = await open();
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.getByTitle('Toggle chat panel').click();
+    const all = (await w.locator('.cx-box').boundingBox())!;
+    const inside = async (name: string, what = w.getByRole('button', { name })) => {
+      const at = (await what.boundingBox())!;
+      expect([name, at.x >= all.x, at.x + at.width <= all.x + all.width]).toEqual([name, true, true]);
+    };
+    await w.getByRole('button', { name: /^Model:/ }).click();
+    await inside('the models', w.getByRole('dialog', { name: 'Model' }));
+    await w.getByPlaceholder('model id or .gguf path').fill('/home/v/models/a-model-of-a-very-long-name-Q4_K_M.gguf');
+    await w.getByPlaceholder('model id or .gguf path').press('Enter');
+    for (const name of ['Add pictures', 'Model:', 'Options', 'Send']) await inside(name);
+    await w.getByRole('button', { name: 'Options' }).click();
+    await inside('the options', w.getByRole('dialog', { name: 'Options' }));
+  }, 30_000);
+
   it('says why a run failed, and nothing of what an answer took that never came', async () => {
     const w = await open();
     await openChat(w, 'Write release notes');
