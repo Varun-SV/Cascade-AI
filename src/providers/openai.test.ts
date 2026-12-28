@@ -189,7 +189,12 @@ describe('OpenAIProvider — tool transport per model', () => {
       ],
     });
     const chunks: string[] = [];
-    const result = await p.generateStream({ messages: [{ role: 'user', content: 'go' }], tools: [tool] }, (c) => chunks.push(c.text));
+    const summaries: string[] = [];
+    const result = await p.generateStream({ messages: [{ role: 'user', content: 'go' }], tools: [tool] }, (c) => {
+      chunks.push(c.text);
+      if (c.isThinkingSummary) summaries.push(c.text);
+    });
+    expect(summaries).toEqual(['Need the file.']);
     expect(result.content).toBe('<think>\nNeed the file.\n</think>\n\nChecking now.');
     expect(chunks.join('')).toBe(result.content);
     expect(result.toolCalls).toEqual([{ id: 'call_9', name: 'read_file', input: { path: 'a.md' } }]);

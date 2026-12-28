@@ -208,7 +208,9 @@ export abstract class BaseTier extends EventEmitter {
       ? (chunk: Parameters<NonNullable<typeof onChunk>>[0]) => {
           onChunk!(chunk);
           const part = live.push(chunk.text ?? '');
-          if (part.reasoning) this.emitThinking(call, part.reasoning, false);
+          if (part.reasoning || chunk.isThinkingSummary) {
+            this.emitThinking(call, part.reasoning, false, chunk.isThinkingSummary ? chunk.text : undefined);
+          }
         }
       : onChunk;
     const result = await this.router.generate(tier, options, relay, ...rest);
@@ -275,8 +277,9 @@ export abstract class BaseTier extends EventEmitter {
    * next piece of that call's thinking, and the `done` event carries all of
    * it, which replaces what streamed.
    */
-  private emitThinking(call: number, text: string, done: boolean): void {
-    this.emit('tier:thinking', { tierId: this.id, role: this.role, call, text, done });
+  private emitThinking(call: number, text: string, done: boolean, summaryDelta?: string): void {
+    this.emit('tier:thinking', { tierId: this.id, role: this.role, call, text, done,
+      ...(summaryDelta ? { summaryDelta } : {}) });
   }
 
   /**

@@ -1,16 +1,20 @@
 # Cascade AI for VS Code
 
-**0.2.0 preview · Desktop VS Code 1.95 or newer · Manual install**
+**0.3.0 preview · Desktop VS Code 1.95 or newer · Manual install**
 
 Ask questions in the sidebar, watch answers arrive, and pick up a chat later in the same workspace. Add code or a project outline when you need it. You can also review a selection in a separate report or open the local agent tree. Chat works without the CLI.
 
 ## 1. Install or upgrade
 
 1. Download the test ZIP linked in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506) and extract it. GitHub may ask you to sign in. Skip extraction if you already have the VSIX.
-2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.2.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade 0.1.x, install in the same profile and keep the existing extension ID.
-3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:cascade-ai-local.cascade-ai-vscode` and check that version **0.2.0** is enabled for this profile.
+2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.3.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade 0.1.x or 0.2.x, install in the same profile and keep the existing extension ID.
+3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:cascade-ai-local.cascade-ai-vscode` and check that version **0.3.0** is enabled for this profile.
 4. Choose **File → Open Folder…** and open your project. Only trust a project you know. The extension is disabled in Restricted Mode.
 5. Open the Cascade AI icon in the Activity Bar or run **Cascade AI: Open Chat** with **Ctrl+Shift+P** on Windows/Linux or **⇧⌘P** on Mac. The Cascade sidebar has its own **Chat** view. On first use it shows sign-in. With a saved app key it opens the chat composer directly.
+
+## Preview agent activity without a model call
+
+Open the account icon in the Cascade sidebar → **Preview agent activity**. Click **Replay example** to watch a sample planner and manager delegate work to two workers. Open or close **Thinking summary** while it runs. This offline example uses sample data and never touches your project, account or chat history.
 
 ## 2. Connect your Cascade account
 
@@ -21,6 +25,8 @@ Ask questions in the sidebar, watch answers arrive, and pick up a chat later in 
 5. In [Cascade](https://cascadeai.in), check **Settings → API keys**. If your account needs a provider, configure one you can use. For providers saved only in your browser, review the [Connected apps storage guide](https://cascadeai.in/docs/other-apps). If you agree to store the keys on Cascade for app use, choose **Settings → Connected apps → Save keys from this browser**.
 
 **App key option.** Create a dedicated `csk_…` key in Connected apps and select **Use an app key**. Paste it into the masked VS Code prompt. Never paste provider keys into the extension or chat. To try browser sign-in after upgrading with a saved app key, choose **Account and tools → Remove app key** first. Removing the local copy leaves that key valid on the server until you revoke it.
+
+Already saved keys for apps? Check **Settings → Connected apps → Provider keys for apps and scheduled tasks**. If they need refreshing, **Update from this browser** replaces the saved set with the providers in this browser profile. Check the account and list first.
 
 ## 3. Test with your own project
 
@@ -38,12 +44,21 @@ Live messages can incur charges. Start small. The offline demo in **Account and 
 
 Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to delegate. **Fast** uses a single mid-tier model. **Quality** can spend more for a more thorough result. Providers may deliver some answers in large chunks.
 
+### Follow a live run
+
+1. Choose **Balanced** or **Quality**. Attach a small file and ask for a bug review and two regression tests. The task determines how many agents Cascade uses. **Fast** uses one model.
+2. Expand the activity row above the reply. It shows elapsed time and the roles, models and statuses Cascade reports. Agent times reflect when the extension receives updates. Overlapping workers can add up to more than the time for the whole run.
+3. Expand **Thinking summary** when available. Only explicitly identified, user-facing provider summaries appear here. Some models, calls and routes provide only status updates. The extension never generates a summary by making another model call.
+4. A successful reply folds the activity row. Reopen it to inspect reported usage and cost. Stop or interrupt a run to see its last reported activity. Reload the workspace and use **Chat history** to check that the activity remains available for saved turns.
+
+**Server compatibility.** Version 0.3.0 requests activity with the `X-Cascade-Activity: 1` header on streaming chat requests. Live agent details require the server update in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506). An older server still streams the answer. You'll see elapsed time and reported usage with no agent tree. An extension upgrade preserves sign-in and existing history. Earlier replies can't acquire activity retroactively.
+
 ### Data and limits
 
 - Each chat sends your prompt and up to ten recent completed question/answer pairs (60,000 previous characters) to `https://cascadeai.in/v1/chat/completions` and your configured providers. Stopped or failed replies are excluded. Cascade may keep its own records of requests. Local deletion only affects VS Code.
 - You choose attachments explicitly and confirm them each time. They stay pinned until you remove them, change chats or reload. The limit is six items, 24,000 characters each and 48,000 total. Prompts can contain up to 12,000 characters. The outline lists up to 300 eligible relative paths from at most 2,000 search results. Full files and outlines require a local folder.
 - Check names, contents and prompts for secrets. Some common credential patterns and private files are blocked. The filter cannot identify every sensitive value. No background indexing, automatic edits, command execution or extension telemetry.
-- VS Code SecretStorage holds app credentials. Workspace storage holds up to 30 recent chats and 60 turns per chat, within a total size limit. It includes prompts, answers, attachment labels and run details. File snapshots are kept in memory, but answers may quote code. History belongs to this VS Code workspace and profile, separate from existing web conversations. Clear it before sharing a computer or changing accounts.
+- VS Code SecretStorage holds app credentials. Workspace storage holds up to 30 recent chats and 60 turns per chat, within a total size limit. It includes prompts, answers, attachment labels, agent activity and available provider summaries. File snapshots stay in memory, but answers and summaries can quote code. Activity and summaries stay out of follow-up prompts and **Copy reply**. History belongs to this VS Code workspace and profile, separate from existing web conversations. Clear it before sharing a computer or changing accounts.
 
 ## More tools
 
@@ -67,7 +82,7 @@ With Node.js 22.22.2 or newer, run these commands from `vscode/`.
 ```sh
 npm test
 npm run package
-code --install-extension cascade-ai-vscode-0.2.0.vsix
+code --install-extension cascade-ai-vscode-0.3.0.vsix
 ```
 
 Packaging fetches a pinned VS Code packaging tool via npx. The preview workflow also runs Chrome interaction tests and exercises the installed VSIX on Linux with VS Code 1.95.0 and the current stable version.

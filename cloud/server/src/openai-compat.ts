@@ -28,7 +28,8 @@ import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
-import { putBackInto } from '#cascade-ai';
+import { putBackInto, ReasoningStream, withoutReasoning } from '#cascade-ai';
+import { RunActivity } from './run-activity.js';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
@@ -481,9 +482,10 @@ export class HttpRunSink implements RunSocket {
   /** The run's real token counts, captured from `session:complete`. */
   usage: TokenUsage | null = null;
 
-  constructor(private readonly onToken: (text: string) => void) {}
+  constructor(private readonly onToken: (text: string) => void, private readonly activity?: RunActivity) {}
 
   emit(event: string, payload: unknown): unknown {
+    this.activity?.take(event, payload);
     if (event === 'stream:token') {
       const e = payload as { text?: unknown; primary?: unknown };
       // Only the presenter tier's stream is the answer; background workers
@@ -717,11 +719,30 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     });
     res.write(streamChunk(id, created, request.model, { role: 'assistant', content: '' }));
 
+    // Opt-in only. Keep a normal empty delta on progress frames so a client
+    // can still concatenate content without mixing in agent metadata.
+    const activity = req.get('X-Cascade-Activity') === '1'
+      ? new RunActivity(frame => {
+          if (!res.destroyed && !res.writableEnded) {
+            res.write(streamChunk(id, created, request.model, {}, null, { cascade: { activity: frame } }));
+          }
+        })
+      : undefined;
+    const visible = activity ? new ReasoningStream() : undefined;
     let streamed = '';
+    let skippingThought = false;
     const sink = new HttpRunSink((text) => {
+      // The presenter may wrap reasoning in split <think> blocks. Keep
+      // those separate even if the tier also emits a public summary.
+      if (visible) {
+        const part = visible.push(text);
+        if (part.reasoning) skippingThought = true;
+        text = skippingThought && !streamed ? part.answer.trimStart() : part.answer;
+        if (!text) return;
+      }
       streamed += text;
       res.write(streamChunk(id, created, request.model, { content: text }));
-    });
+    }, activity);
 
     try {
       const result = await runChatTurn(payload, {
@@ -729,7 +750,8 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
           // An outside app reaches /v1 only: no memories, connectors or own skills.
           accountContext: !isOutsideApp(caller),
       });
-      const reconciled = reconcileStream(streamed, result.output);
+      const output = visible ? withoutReasoning(result.output) : result.output;
+      const reconciled = reconcileStream(streamed, output);
       if (reconciled.kind === 'diverged') {
         // Bytes are already on the wire and SSE cannot retract them, so the
         // only honest ending is a failure. Appending from the common prefix

@@ -51,6 +51,7 @@ function sidebarHtml(webview, media, Uri) {
     .replaceAll('{{nonce}}', nonce)
     .replace('{{origin}}', webview.cspSource)
     .replace('{{style}}', asset('sidebar.css'))
+    .replace('{{activity}}', asset('activity.js'))
     .replace('{{script}}', asset('sidebar.js'));
 }
 

@@ -162,3 +162,76 @@ option { background: var(--vscode-dropdown-background, var(--bg)) }
 @media(prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important } }
 .vscode-high-contrast :is(.prompt, button, #box, .pin),
 .vscode-high-contrast-light :is(.prompt, button, #box, .pin) { outline: 1px solid var(--vscode-contrastBorder) }
+/* Live activity is one disclosure per turn. The summary stays compact even
+   with several workers or a long-running request. */
+.streaming:empty { display: none }
+.activity {
+  --activity-good: var(--vscode-testing-iconPassed, #32af88);
+  --activity-warn: var(--vscode-editorWarning-foreground, #db9830);
+  container-type: inline-size; margin: 7px 0 11px; background: var(--tint);
+  border: 1px solid var(--line); border-radius: 9px;
+  font-size: .93em; line-height: 1.45; font-variant-numeric: tabular-nums;
+}
+.activity summary {
+  list-style: none; display: flex; align-items: center; gap: 7px; padding: 8px 10px;
+  cursor: pointer; user-select: none; border-radius: 8px;
+}
+.activity summary::-webkit-details-marker { display: none }
+.activity summary:hover { background: var(--hover) }
+.activity summary:focus-visible { outline: 1px solid var(--focus) }
+.activity summary > svg:last-child {
+  width: 14px; height: 14px; color: var(--quiet);
+  transform: rotate(-90deg); transition: transform .16s;
+}
+.activity[open] > summary > svg:last-child, .thinking[open] > summary > svg:last-child { transform: rotate(0) }
+.activity-title { font-weight: 550; margin-right: auto }
+.agent-count { color: var(--quiet); white-space: nowrap }
+.activity-icon { display: inline-grid; place-items: center; width: 15px; height: 16px; flex: none; color: var(--quiet) }
+.activity-icon svg { width: 15px; height: 15px; stroke-width: 2.1 }
+.activity [data-status="COMPLETED"] .activity-icon,
+.activity[data-status="COMPLETED"] > summary .activity-icon { color: var(--activity-good) }
+.activity :is([data-status="INTERRUPTED"],[data-status="BLOCKED"],[data-status="FAILED"]) .activity-icon,
+.activity[data-status="INTERRUPTED"] > summary .activity-icon { color: var(--activity-warn) }
+.activity[data-status="ACTIVE"] { border-color: color-mix(in srgb, var(--link) 36%, var(--line)) }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--link);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--link) 14%, transparent);
+  animation: pulse 1.2s ease-in-out infinite alternate }
+.elapsed { color: var(--quiet); white-space: nowrap; font-size: .95em }
+.activity-body { border-top: 1px solid var(--line); background: var(--bg); border-radius: 0 0 9px 9px }
+.agent-tree { padding: 4px 10px 6px }
+.agent {
+  display: grid; grid-template-columns: 15px auto 1fr auto; align-items: center; gap: 1px 6px;
+  padding: 7px 0; position: relative; margin-left: calc(var(--level) * 15px);
+}
+.agent.child::before {
+  content: ''; position: absolute; left: -10px; top: -3px; width: 8px; height: 18px;
+  border: solid var(--line); border-width: 0 0 1px 1px; border-radius: 0 0 0 5px;
+}
+.agent-state { color: var(--quiet); font-size: .96em; justify-self: end; text-align: right }
+.agent[data-status="ACTIVE"] .agent-state { color: var(--link) }
+.agent-model { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.thinking { margin: 0 6px 6px; background: var(--tint); border-radius: 7px }
+.thinking summary { font-weight: 550; gap: 6px; padding: 8px }
+.thinking summary svg:first-child { color: var(--link); width: 15px; height: 15px }
+.thinking summary svg:last-child { margin-left: auto }
+.notes { padding: 1px 10px 10px; max-height: min(33vh, 300px); overflow-y: auto; user-select: text }
+.notes > div + div:not([hidden]) { margin-top: 7px }
+.notes > div > div { color: var(--fg); white-space: pre-wrap; margin-top: 2px; line-height: 1.55 }
+.notes strong { color: var(--quiet); font-size: .91em }
+.activity-facts { padding: 8px 10px; border-top: 1px solid var(--line) }
+.no-events { margin: 6px 0 }
+@container (max-width: 260px) {
+  .agent { margin-left: calc(var(--level) * 10px); grid-template-columns: 15px 1fr auto }
+  .agent .elapsed { grid-area: 1 / 3 }
+  .agent-state { grid-area: 2 / 2 / 3 / 4; justify-self: start; text-align: left }
+  .agent-model { grid-row: 3 }
+  .activity-title { font-size: .96em }
+  .agent-count { display: none }
+}
+@container (max-width: 175px) {
+  .agent { margin-left: calc(var(--level) * 6px) }
+  .agent.child::before { left: -5px; width: 6px }
+  .activity summary { padding-inline: 6px; gap: 5px }
+  .agent-tree { padding-inline: 6px }
+}
+.vscode-high-contrast .activity, .vscode-high-contrast-light .activity { border-color: var(--vscode-contrastBorder) }

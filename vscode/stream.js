@@ -28,6 +28,43 @@ function chatBody({ mode, question, turns, context }) {
 
 const incomplete = 'The response was interrupted. Check your Cascade history before retrying.';
 const badFrame = 'Cascade returned an unreadable stream.';
+
+// Older servers can include leading reasoning tags in the presenter's text.
+// Discard those blocks (even across SSE boundaries). They are never a public
+// summary. Once the answer begins, preserve literal examples in its code.
+function answerFilter() {
+  const tags = ['<think>', '<thinking>', '<reasoning>'];
+  let held = '', closing = '', started = false, stripped = false;
+  return delta => {
+    if (started) return delta;
+    let text = held + delta;
+    held = '';
+    while (text) {
+      if (closing) {
+        const at = text.toLowerCase().indexOf(closing);
+        if (at === -1) { held = text.slice(1 - closing.length); return ''; }
+        text = text.slice(at + closing.length);
+        closing = '';
+        stripped = true;
+        continue;
+      }
+      const lead = text.trimStart().toLowerCase();
+      const tag = tags.find(t => lead.startsWith(t));
+      if (tag) {
+        closing = '</' + tag.slice(1);
+        text = text.trimStart().slice(tag.length);
+      } else if (tags.some(t => t.startsWith(lead))) {
+        held = text.slice(-64);
+        return '';
+      } else {
+        started = true;
+        return stripped ? text.trimStart() : text;
+      }
+    }
+    return '';
+  };
+}
+
 async function* frames(body) {
   const decoder = new TextDecoder();
   let buffer = '';
@@ -50,10 +87,11 @@ async function* frames(body) {
   throw new CascadeError(incomplete);
 }
 
-async function streamChat(input, access, signal, onText, send = fetch) {
+async function streamChat(input, access, signal, onText, send = fetch, onActivity) {
   const response = await send(endpoint, {
     method: 'POST', redirect: 'error', signal,
-    headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json', Accept: 'text/event-stream',
+      'X-Cascade-Activity': '1' },
     body: JSON.stringify(chatBody(input)),
   });
   if (!response.ok) {
@@ -64,7 +102,8 @@ async function streamChat(input, access, signal, onText, send = fetch) {
     throw new CascadeError(badFrame);
   }
 
-  let answer = '', info = {}, tokens, finished = false;
+  const visible = answerFilter();
+  let answer = '', info = {}, tokens, finished = false, received = 0;
   for await (const frame of frames(response.body)) {
     signal.throwIfAborted();
     if (frame?.error) {
@@ -78,16 +117,22 @@ async function streamChat(input, access, signal, onText, send = fetch) {
     const delta = choice?.delta?.content;
     if (delta) {
       if (finished || typeof delta !== 'string') throw new CascadeError(badFrame);
-      if (answer.length + delta.length > 240000) throw new CascadeError('The answer reached the display limit. Ask for a shorter reply.');
-      answer += delta;
-      onText(answer);
+      received += delta.length;
+      if (received > 240000) throw new CascadeError('The answer reached the display limit. Ask for a shorter reply.');
+      const text = visible(delta);
+      if (text) {
+        answer += text;
+        onText(answer);
+      }
     }
     if (choice?.finish_reason) {
       if (choice.finish_reason !== 'stop') throw new CascadeError(incomplete);
       finished = true;
     }
     if (frame.cascade?.cancelled) throw new CascadeError(incomplete);
-    if (frame.cascade) {
+    if (frame.cascade?.activity) {
+      if (!finished) onActivity?.(frame.cascade.activity);
+    } else if (frame.cascade) {
       const { tier, model, cost_usd } = frame.cascade;
       info = {
         tier: typeof tier === 'string' ? tier.slice(0, 30) : undefined,

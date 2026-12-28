@@ -1,8 +1,8 @@
 {
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
-  "description": "Chat with Cascade AI, stream answers, and share selected workspace context from VS Code.",
-  "version": "0.2.0",
+  "description": "Chat with Cascade AI, follow live agent activity, and share selected workspace context from VS Code.",
+  "version": "0.3.0",
   "publisher": "cascade-ai-local",
   "preview": true,
   "license": "MIT",

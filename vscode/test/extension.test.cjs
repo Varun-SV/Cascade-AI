@@ -355,7 +355,7 @@ test('installed sidebar routes a plain question to streaming chat without exposi
   h.api.window.onDidChangeActiveTextEditor = dispose;
   h.ui.provider.resolveWebviewView({ visible: true, webview, onDidChangeVisibility: dispose, onDidDispose: dispose });
   assert.match(webview.html, /Ask Cascade/);
-  assert.doesNotMatch(webview.html, /\{\{(script|style|nonce|origin)\}\}/);
+  assert.doesNotMatch(webview.html, /\{\{(script|style|nonce|origin|activity)\}\}/);
   receive({ type: 'ready' });
   await h.run('setKey');
   await new Promise(resolve => setImmediate(resolve));

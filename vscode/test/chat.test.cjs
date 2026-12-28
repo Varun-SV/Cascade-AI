@@ -244,3 +244,85 @@ test('selection and project filters agree on sensitive file names and compound e
   assert.equal(eligible('src/secretariat.js'), true);
   assert.equal(eligible('src/credentialHelpers.ts'), true);
 });
+const activity = update => frame({ choices: [{ delta: {}, finish_reason: null }], cascade: { activity: update } });
+
+test('the extension opts into activity without mixing agent summaries into answer, history prompts or usage', async () => {
+  const f = fixture((_, opts) => {
+    assert.equal(opts.headers['X-Cascade-Activity'], '1');
+    const parent = { id: 1, role: 'T1', status: 'ACTIVE', phase: 'planning', text: 'untrusted', output: 'untrusted' };
+    const worker = { id: 2, role: 'T3', status: 'ACTIVE', phase: 'testing', model: 'demo:tiny', parent: 1 };
+    return response(activity(parent) + activity(worker) +
+      activity({ ...worker, thinking: true, summaryDelta: 'Checking ' }) +
+      activity({ ...worker, thinking: true, summaryDelta: 'two cases.' }) +
+      delta('Actual ') + activity({ ...worker, status: 'COMPLETED', summaryDelta: 'untrusted' }) +
+      activity({ ...parent, phase: 'writing' }) + delta('reply') + activity({ ...parent, status: 'COMPLETED', phase: 'writing' }) +
+      finish + usage + done);
+  });
+  await f.session.handle(ask('Hello'));
+  const [turn] = f.reload().state().turns;
+  assert.equal(turn.status, 'complete');
+  assert.equal(turn.answer, 'Actual reply');
+  assert.equal(turn.tokens, 23);
+  assert.equal(turn.info.cost_usd, .0003);
+  assert.ok(turn.durationMs >= 0);
+  assert.deepEqual(turn.agents[0].steps.map(s => s.phase), ['planning', 'writing']);
+  assert.equal(turn.agents[1].parent, 1);
+  assert.equal(turn.agents[1].summary, 'Checking two cases.');
+  assert.equal(turn.agents[1].thinking, false);
+  assert.ok(turn.agents[1].ended >= turn.agents[1].started);
+  assert.doesNotMatch(JSON.stringify(f.saved()), /untrusted/);
+  const body = chatBody({ ...input, turns: [turn] });
+  assert.equal(body.messages.at(-2).content, 'Actual reply');
+  assert.doesNotMatch(JSON.stringify(body), /Checking two cases|demo:tiny/);
+});
+
+test('activity appears before the first token, cancellation freezes it and later turns are independent', async () => {
+  let count = 0;
+  const f = fixture((_, opts) => {
+    if (count++) return success();
+    return response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(activity({ id: 1, role: 'T3', status: 'ACTIVE', thinking: true })));
+      opts.signal.addEventListener('abort', () => controller.error(opts.signal.reason));
+    } }));
+  });
+  const run = f.session.handle(ask('Start'));
+  for (let i = 0; i < 200 && !f.notices.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  const partial = structuredClone(f.notices[0]);
+  await f.session.handle({ type: 'stop' });
+  await run;
+  assert.equal(partial.answer, '');
+  assert.equal(partial.agents[0].thinking, true);
+  assert.equal(f.session.state().turns[0].agents[0].status, 'STOPPED');
+  await f.session.handle(ask('Follow up'));
+  const [stopped, plain] = f.reload().state().turns;
+  assert.equal(stopped.agents[0].thinking, false);
+  assert.equal(stopped.agents[0].ended, stopped.durationMs);
+  assert.equal(plain.agents, undefined);
+  assert.equal(plain.answer, 'Yes');
+});
+
+test('malformed or excessive activity cannot break an answer and failures do not leave live agents', async () => {
+  const { recordActivity, finishActivity } = require('../activity');
+  const turn = { startedAt: 1000, status: 'error' };
+  const update = { role: 'T2', id: 1, status: 'ACTIVE', thinking: true };
+  for (const frame of [null, {}, { ...update, role: 'bad' }, { ...update, id: -1 }, { ...update, id: 61 }, { ...update, status: {} }]) {
+    assert.equal(recordActivity(turn, frame, 1050), false);
+  }
+  assert.equal(turn.agents, undefined);
+  for (let i = 0; i < 25; i++) recordActivity(turn, { ...update, phase: i % 2 ? 'working' : 'testing',
+    parent: 1, summaryDelta: 'X'.repeat(400) }, 1100 + i);
+  finishActivity(turn, 3000);
+  assert.equal(turn.agents[0].summary.length, 4000);
+  assert.equal(turn.agents[0].steps.length, 12);
+  assert.equal(turn.agents[0].parent, undefined);
+  assert.equal(turn.agents[0].status, 'INTERRUPTED');
+  assert.equal(turn.agents[0].ended, 2000);
+});
+test('legacy streams cannot put leading reasoning tags into the chat, clipboard or future prompts', async () => {
+  const chunks = [];
+  const blocks = [' <th', 'ink>hidden', ' data</th', 'ink>', '\n<reason', 'ing>also hidden</reasoning>\n', 'Keep ', '`<think>`'];
+  const result = await streamChat(input, 'test', signal, text => chunks.push(text),
+    () => response(blocks.map(delta).join('') + finish + done));
+  assert.deepEqual(chunks, ['Keep ', 'Keep `<think>`']);
+  assert.equal(result.answer, 'Keep `<think>`');
+});

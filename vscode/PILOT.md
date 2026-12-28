@@ -16,7 +16,11 @@ Ask each tester to use their normal workflow on one small review and the extensi
 
 | Check | Expected result |
 | --- | --- |
-| Fresh install and upgrade from 0.1.2 | Sign-in screen in a fresh profile. Existing app keys open chat directly. |
+| Fresh install and upgrade from 0.1.2 or 0.2.0 | Sign-in screen in a fresh profile. Existing credentials and saved chats still work. |
+| Account menu → Preview agent activity → Replay example | A labeled offline example demonstrates parallel workers, the tree and summaries without a call or history entry. |
+| Live activity on an updated server | A run shows the agents actually used. The view stays open during streaming and folds after success. Public summaries appear only when reported. |
+| Old server, older chat and Fast route | A reply works without activity metadata. Fast has one agent when reported. There are no simulated stages on real requests. |
+| Stopped or interrupted run | The timer stops. Incomplete agents and stopped replies remain identifiable after reload. |
 | Cascade, Google and GitHub | Check account and consent in the browser. Denial and cancellation allow a fresh attempt. Sign-out returns to sign-in. |
 | Unattached question and follow-up | Answers arrive in the sidebar. No file access is required. The follow-up has the previous exchange. |
 | Stop, then ask a different question | No second submission. Stopped answer is marked and omitted from future context. |

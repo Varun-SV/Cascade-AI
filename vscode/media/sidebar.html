@@ -91,6 +91,11 @@
   </main>
   <section id="drawer" hidden>
     <div class="bar"><h2 id="heading"></h2><button id="back" class="icon" data-icon="close" aria-label="Close"></button></div>
+    <section id="examplePage" hidden>
+      <p class="small">Offline example · Sample agents, times and costs. No model call or charge.</p>
+      <div id="example"></div>
+      <button id="replay" class="link" data-icon="history">Replay example</button>
+    </section>
     <section id="historyPage" hidden>
       <input type="search" id="search" placeholder="Search chat titles" aria-label="Search chat titles" autocomplete="off">
       <div id="threads"></div>
@@ -106,6 +111,7 @@
         <p class="small">Signing out keeps this workspace’s chats. Clear history before sharing this computer.</p>
       </div>
       <h3>Tools</h3>
+      <button id="previewActivity" data-icon="spark">Preview agent activity</button>
       <button data-action="dashboard" data-icon="tree">Open live agent tree</button>
       <button data-action="demo" data-icon="code">Run offline demo</button>
       <button data-action="guide" data-icon="external">Connected apps guide</button>
@@ -118,6 +124,7 @@
       <button id="cancel" class="link" data-action="cancel" hidden>Cancel report</button>
     </section>
   </section>
+  <script nonce="{{nonce}}" src="{{activity}}"></script>
   <script nonce="{{nonce}}" src="{{script}}"></script>
 </body>
 </html>

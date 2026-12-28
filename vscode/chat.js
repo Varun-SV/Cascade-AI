@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { CascadeError, validateSelection } = require('./cascade');
 const { chooseContext, addParts } = require('./context');
 const { streamChat } = require('./stream');
+const { recordActivity, finishActivity } = require('./activity');
 
 const storageKey = 'cascadeAi.chatHistory.v2';
 const empty = () => ({ id: randomUUID(), title: 'New chat', turns: [] });
@@ -74,7 +75,7 @@ function chatSession({ context, vscode, account, send, update, push }) {
     if ((await account.read())?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
 
     const turn = {
-      id: randomUUID(), question: text, mode, status: 'streaming', answer: '',
+      id: randomUUID(), question: text, mode, status: 'streaming', answer: '', startedAt: Date.now(),
       attachments: pins.map(p => p.name),
     };
     const input = { mode, question: text, turns: current.turns.slice(), context: pins };
@@ -86,16 +87,28 @@ function chatSession({ context, vscode, account, send, update, push }) {
     const request = controller = new AbortController();
     const timeout = setTimeout(() => request.abort('timeout'), 300000);
     refresh();
+    // Coalesce bursts of answer and activity updates. A restored view always
+    // receives the full turn through state(), even if it missed some events.
+    let activityChanged = false;
+    function schedule() {
+      if (streamTimer || closed) return;
+      streamTimer = setTimeout(() => {
+        streamTimer = undefined;
+        if (!closed) push({ type: 'partial', id: turn.id, answer: turn.answer,
+          ...(activityChanged ? { agents: turn.agents } : {}) });
+        activityChanged = false;
+      }, 60);
+    }
     try {
       const result = await streamChat(input, saved.access, request.signal, answer => {
         turn.answer = answer;
-        // Coalesce token bursts. A restored view always receives the entire
-        // pending turn through state(), even when it missed some updates.
-        if (!streamTimer) streamTimer = setTimeout(() => {
-          streamTimer = undefined;
-          if (!closed) push({ type: 'partial', id: turn.id, answer: turn.answer });
-        }, 45);
-      }, send);
+        schedule();
+      }, send, frame => {
+        if (recordActivity(turn, frame)) {
+          activityChanged = true;
+          schedule();
+        }
+      });
       Object.assign(turn, result, { status: 'complete' });
     } catch (err) {
       const stopped = request.signal.aborted && request.signal.reason !== 'timeout';
@@ -108,6 +121,7 @@ function chatSession({ context, vscode, account, send, update, push }) {
       clearTimeout(streamTimer);
       streamTimer = undefined;
       controller = undefined;
+      finishActivity(turn);
       if (current.turns.length > 60) current.turns.splice(0, current.turns.length - 60);
       if (!closed) await persist();
     }

@@ -3290,7 +3290,8 @@ ${prompt}`
         { messages, systemPrompt, maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
         (chunk) => {
           streamed += chunk.text;
-          this.emit('stream:token', { tierId: 'fast', text: chunk.text, primary: true });
+          this.emit('stream:token', { tierId: 'fast', text: chunk.text, primary: true,
+            ...(chunk.isThinkingSummary ? { summaryDelta: chunk.text } : {}) });
           options.streamCallback?.({ text: chunk.text, finishReason: null });
         },
         requireVision,

@@ -10,6 +10,9 @@ const feed = $('#feed');
 const drawer = $('#drawer');
 const sources = $('#sources');
 const paths = {
+  done: 'm5 12 4 4L19 6',
+  alert: 'M12 8v5m0 3v.1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
+  spark: 'm10 4 2.3 6.7L19 13l-6.7 2.3L10 22l-2.3-6.7L1 13l6.7-2.3zM19 2v6m-3-3h6',
   brand: ['M3 6Q12 13.7 21 6', 'M5.9 11.4Q12 16.9 18.1 11.4', 'M9 16.8Q12 19.9 15 16.8'],
   new: 'M12 5v14M5 12h14',
   history: 'M3 11a9 9 0 1 1 2 7M3 5v6h5m4-4v5l3 2',
@@ -148,11 +151,13 @@ function renderTurn(turn) {
   const route = { cascade: 'Balanced', 'cascade-fast': 'Fast', 'cascade-quality': 'Quality' }[turn.mode];
   header.append(icon('brand'), node('strong', 'Cascade'), node('span', route, 'small'));
   const body = node('div', '', 'answer');
-  article.append(header, body);
+  article.append(header);
+  if (turn.startedAt || turn.agents?.length) article.append(activityPanel(turn));
+  article.append(body);
   if (turn.status === 'streaming') {
     body.classList.add('streaming');
     body.dataset.turn = turn.id;
-    body.textContent = turn.answer || 'Thinking…';
+    body.textContent = turn.answer;
     return article;
   }
   body.append(markdown(turn.answer));
@@ -195,6 +200,7 @@ function menu(open) {
 }
 function closePage() {
   if (drawer.hidden) return;
+  stopPreview();
   drawer.hidden = true;
   for (const el of all('body > :not(#drawer)')) el.inert = false;
   $('#snapshotPage pre').textContent = '';
@@ -205,7 +211,7 @@ function openPage(name) {
   if (drawer.hidden) previousFocus = document.activeElement;
   for (const el of all('body > :not(#drawer)')) el.inert = true;
   for (const section of all('#drawer > section')) section.hidden = section.id !== name + 'Page';
-  $('#heading').textContent = { history: 'Chat history', snapshot: 'Context preview', account: 'Account and tools' }[name];
+  $('#heading').textContent = { history: 'Chat history', snapshot: 'Context preview', account: 'Account and tools', example: 'Activity preview' }[name];
   drawer.hidden = false;
   drawer.scrollTop = 0;
   if (name === 'history') {
@@ -266,6 +272,14 @@ function focus() {
   focusRequest = undefined;
 }
 
+function updateReply(turn) {
+  const body = $('#turns .streaming');
+  if (!body || body.dataset.turn !== turn.id) return;
+  if (body.textContent !== turn.answer) body.textContent = turn.answer;
+  body.closest('article').querySelector('.activity')?.update(turn);
+}
+
+let elapsedTimer;
 function render(next) {
   const prior = state;
   const changed = prior?.chat.id !== next.chat.id || next.account !== prior?.account;
@@ -301,6 +315,12 @@ function render(next) {
   }
   $('#send').hidden = chat.running;
   $('#stop').hidden = !chat.running;
+  if (chat.running && !elapsedTimer) {
+    elapsedTimer = setInterval(() => $('#turns .activity[data-status="ACTIVE"]')?.tick(), 1000);
+  } else if (!chat.running && elapsedTimer) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+  }
   $('#starters').hidden = !!last;
   $('#status').textContent = chat.running ? 'Responding' : last?.status === 'complete' ? 'Response complete' : last?.error || '';
   if (!account) {
@@ -308,10 +328,21 @@ function render(next) {
     $('#pins').replaceChildren();
   } else {
     if (changed || newTurn || prior?.chat.turns.at(-1)?.status !== last?.status) {
-      $('#turns').replaceChildren(...chat.turns.map(renderTurn));
+      const container = $('#turns');
+      // Keep previous disclosures and selections intact across follow-ups.
+      if (!changed && newTurn && chat.turns.length === container.children.length + 1) {
+        container.append(renderTurn(last));
+      } else if (!changed && !newTurn && last && chat.turns.length === container.children.length) {
+        const previous = container.lastElementChild;
+        const replacement = renderTurn(last);
+        const keepFocus = previous.contains(document.activeElement);
+        const activity = replacement.querySelector('.activity');
+        if (activity && last.status !== 'complete') activity.open = !!previous.querySelector('.activity')?.open;
+        previous.replaceWith(replacement);
+        if (keepFocus) (activity?.querySelector('summary') || question).focus({ preventScroll: true });
+      } else container.replaceChildren(...chat.turns.map(renderTurn));
     } else if (chat.running) {
-      const pending = $('.streaming');
-      if (pending) pending.textContent = last.answer || 'Thinking…';
+      updateReply(last);
     }
     renderPins();
     if (!drawer.hidden && !$('#historyPage').hidden) renderHistory();
@@ -325,10 +356,12 @@ function render(next) {
 
 window.addEventListener('message', ({ data }) => {
   if (data?.type === 'partial') {
-    const body = $('.streaming');
-    if (body?.dataset.turn === data.id) {
+    const turn = state?.chat.turns.at(-1);
+    if (turn?.id === data.id && turn.status === 'streaming') {
       const scroll = atBottom();
-      body.textContent = data.answer;
+      turn.answer = data.answer;
+      if (data.agents) turn.agents = data.agents;
+      updateReply(turn);
       if (scroll) scrollDown();
     }
   } else if (data?.type === 'focus') {
@@ -374,6 +407,7 @@ for (const button of all('[data-kind], [data-start]')) {
 }
 $('#search').oninput = renderHistory;
 $('#back').onclick = closePage;
+$('#previewActivity').onclick = previewActivity;
 $('#dismiss').onclick = () => { $('#notice').hidden = true; };
 $('#attach').onclick = () => menu(sources.hidden);
 $('#bottom').onclick = scrollDown;
