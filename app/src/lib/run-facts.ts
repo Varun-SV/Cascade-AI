@@ -17,6 +17,12 @@ export function money(usd: number, atLeast = false): string {
 
 export const tokens = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
+/**
+ * Whether this tells of an agent. The end of a run that had no planner is told once more under a name
+ * nobody has (`t3-root`), after its worker or manager has said so: counted, a quick answer had two.
+ */
+export const isSomeone = ({ tierId, label }: { tierId: string; label?: string }): boolean => !!label || !/^t[23]-root$/.test(tierId);
+
 /** Who worked on the last run of a chat, and how many on the one before it. */
 export interface Crew { ids: string[]; before: number }
 

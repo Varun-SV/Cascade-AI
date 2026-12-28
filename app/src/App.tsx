@@ -10,7 +10,7 @@ import { tellIfAway } from './lib/away.js';
 // or the handshake never completes and the app is stuck "offline" forever.
 import parser from 'socket.io-msgpack-parser';
 import { Sidebar } from './layout/Sidebar.js';
-import { agentsOf, isBeside } from './lib/run-facts.js';
+import { agentsOf, isBeside, isSomeone } from './lib/run-facts.js';
 import { TitleBar } from './layout/TitleBar.js';
 import { MainContent } from './layout/MainContent.js';
 import { BottomPanel } from './layout/BottomPanel.js';
@@ -417,7 +417,7 @@ export function App() {
       waveId: data.waveId,
       blockedBy: data.blockedBy,
     });
-    socket.on('tier:status', (data: TierStatus) => { dispatch(upsertAgent(nodeOf(data))); });
+    socket.on('tier:status', (data: TierStatus) => { if (isSomeone(data)) dispatch(upsertAgent(nodeOf(data))); });
 
     // The session just opened has a run going on: what it has done so far, and what was said to it.
     socket.on('run:progress', (data: { sessionId?: string; agents?: TierStatus[]; thinking?: Array<{ tierId: string; call: number; text: string }>; text?: string; steered?: Said[] }) => {
@@ -425,7 +425,7 @@ export function App() {
       if (!sessionId) return;
       dispatch(runShown({
         sessionId, text: data.text ?? '',
-        agents: (data.agents ?? []).map((a) => nodeOf({ ...a, sessionId })),
+        agents: (data.agents ?? []).filter(isSomeone).map((a) => nodeOf({ ...a, sessionId })),
         thinking: (data.thinking ?? []).map((t) => ({ id: t.tierId, call: t.call, text: t.text })),
       }));
       for (const one of data.steered ?? []) dispatch(saidChanged({ type: 'stands', said: { ...one, sessionId } }));

@@ -291,6 +291,16 @@ describe('the desktop window', () => {
     await inside('the options', w.getByRole('dialog', { name: 'Options' }));
   }, 30_000);
 
+  it('counts one agent as one, and leaves the chat to itself', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'What is this?');
+    backend.run('fix').alone('A session store.');
+    await w.locator('.cx-facts').waitFor();
+    expect(await w.locator('.cx-facts').innerText()).toMatch(/^1 agent worked for 3s · \$0\.002$/);
+    expect(await w.getByRole('complementary', { name: 'Agents' }).count()).toBe(0);
+  }, 30_000);
+
   it('says why a run failed, and nothing of what an answer took that never came', async () => {
     const w = await open();
     await openChat(w, 'Write release notes');
