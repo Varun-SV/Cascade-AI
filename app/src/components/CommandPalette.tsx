@@ -39,20 +39,20 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
   const currentSessionId = activeSessionId ?? sessionId;
   const { openChat, newChat } = useChats(socket);
 
-  // Global shortcut — Ctrl/Cmd+K toggles, independent of focus.
+  // Ctrl/Cmd+K opens and closes it, Escape closes it, wherever the cursor is: a question in the corner may have it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         dispatch(setShowPalette(!open));
-      }
+      } else if (open && e.key === 'Escape') { e.preventDefault(); dispatch(setShowPalette(false)); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [dispatch, open]);
 
   useEffect(() => {
-    if (open) { setQuery(''); setCursor(0); setTimeout(() => inputRef.current?.focus(), 0); }
+    if (open) { setQuery(''); setCursor(0); inputRef.current?.focus(); }
   }, [open]);
 
   const close = () => dispatch(setShowPalette(false));
@@ -128,8 +128,7 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') { e.preventDefault(); close(); }
-              else if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(results.length - 1, c + 1)); }
+              if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(results.length - 1, c + 1)); }
               else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); }
               else if (e.key === 'Enter' && results[cursor]) { e.preventDefault(); runItem(results[cursor]); }
             }}

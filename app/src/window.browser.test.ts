@@ -277,8 +277,13 @@ describe('the desktop window', () => {
     await w.locator('.cx-ask').getByRole('radio').first().click();
     await w.getByLabel('Notes for Backend').fill('Use port 8080');
     await w.keyboard.press('Control+k');
+    const search = w.getByPlaceholder(/Search your chats/);
+    await expect.poll(() => search.evaluate((el) => el === document.activeElement)).toBe(true);
     expect(await corner.getByLabel('Notes for Backend').inputValue()).toBe('Use port 8080');
+    // The search is closed by Escape from anywhere, the notes in the corner too.
+    await corner.getByLabel('Notes for Backend').click();
     await w.keyboard.press('Escape');
+    await search.waitFor({ state: 'detached' });
     expect(await w.locator('.cx-ask').getByLabel('Notes for Backend').inputValue()).toBe('Use port 8080');
   }, 30_000);
 
