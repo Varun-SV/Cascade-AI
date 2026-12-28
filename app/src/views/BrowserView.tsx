@@ -36,7 +36,7 @@ export function BrowserView() {
   // anything is asking for the user's attention.
   // EVERY overlay, not only the dialogs: the Why panel and Help panel are
   // slide-overs in the same content area, reachable from the always-visible
-  // status bar and the command palette, and a React z-index cannot put them
+  // chat's header and the command palette, and a React z-index cannot put them
   // above a native child view — they were simply invisible behind the page.
   const blocked = useAppSelector((st) =>
     st.app.showSettings
@@ -99,7 +99,7 @@ export function BrowserView() {
     const el = pageRef.current;
     const r = el?.getBoundingClientRect();
     // Mounting with an overlay already up — the Why panel is open and the user
-    // picks Browser from the activity bar — must NOT open the page. This effect
+    // picks Browser from the sidebar — must NOT open the page. This effect
     // runs after the visibility effect above, so an unconditional open here
     // would be the last IPC call and would put the native view straight back on
     // top of the panel it was just hidden for. Read the state instead; the

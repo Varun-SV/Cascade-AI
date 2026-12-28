@@ -1,194 +1,23 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import type { Socket } from 'socket.io-client';
 import { messageSent, pageDictation } from '@cascade/speech';
-import { ReadAloudButton } from './ReadAloud';
-import { DictationButton, DictationStatus, useDictation } from './Dictation';
-import { Send, Bot, User, ChevronRight, ChevronDown, Square, Paperclip, X, FileText } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import 'katex/dist/katex.min.css';
-import { MermaidBlock } from './MermaidBlock.js';
-import { CHAT_REHYPE_PLUGINS, CHAT_REMARK_PLUGINS, STREAMING_REHYPE_PLUGINS, createAnswerPreparer, usePacedText } from '../lib/markdown.js';
+import { useDictation } from './Dictation.js';
 import { useFollowEnd } from '@cascade/follow';
 import { LatestButton } from './LatestButton.js';
 import { SessionRating } from './SessionRating.js';
-import { useAppDispatch, useAppSelector, finalizeLastMessage, loadTranscript, clearComposerDraft, type ChatAttachmentRef } from '../store/index.js';
+import { Message, type RunFacts } from './Message.js';
+import { Composer } from './Composer.js';
+import { StartPage } from './StartPage.js';
+import { QuestionInChat } from './Questions.js';
+import { useAppDispatch, useAppSelector, clearComposerDraft, setBeside, setShowWhyPanel } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
 import { SaidInChat, UpNextList } from './SaidList.js';
-import { composerStep } from '../lib/drafts.js';
-import { THINKING_LABELS, THINKING_LEVELS, loadThinkingLevel, saveThinkingLevel, thinkingUnavailable, type ThinkingLevel } from '../lib/thinking.js';
-import { IMAGE_TYPES, MAX_FILES, attachmentName, readImageFile, uploadAttachment, useAttachmentImage } from '../lib/attachments.js';
-import { openSession } from '../utils/sessionLoad.js';
-
-// Reasoning-tuned models (Anthropic thinking_delta, OpenAI reasoning_content,
-// and local GGUF models that emit it natively) all surface their "thinking"
-// as literal `<think>...</think>` markup inline in the streamed text (see
-// src/providers/anthropic.ts and src/providers/openai.ts). Split it out at
-// render time so it can be shown collapsed instead of mixed into the answer.
-// An unterminated trailing `<think>` (no closing tag has streamed in yet)
-// means the model is still thinking — treat everything after it as
-// in-progress thinking, not as answer text.
-export function splitThinking(content: string): { thinking: string; answer: string; thinkingOpen: boolean } {
-  let thinking = '';
-  let thinkingOpen = false;
-
-  let answer = content.replace(/<think>([\s\S]*?)<\/think>\s*/g, (_m, inner: string) => {
-    thinking += (thinking ? '\n\n' : '') + inner.trim();
-    return '';
-  });
-
-  const openIdx = answer.indexOf('<think>');
-  if (openIdx !== -1) {
-    thinkingOpen = true;
-    thinking += (thinking ? '\n\n' : '') + answer.slice(openIdx + '<think>'.length).trim();
-    answer = answer.slice(0, openIdx);
-  }
-
-  return { thinking, answer, thinkingOpen };
-}
-
-function BlinkCursor({ marginLeft = 0 }: { marginLeft?: number }) {
-  return <span style={{ display: 'inline-block', width: 7, height: 14, marginLeft, background: 'var(--accent)', borderRadius: 1, animation: 'blink 1s step-end infinite', verticalAlign: 'middle' }} />;
-}
-
-function ThinkingBlock({ text, open }: { text: string; open: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  if (!text) return null;
-  return (
-    <div style={{ marginBottom: 8 }}>
-      <button
-        onClick={() => setExpanded((e) => !e)}
-        style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-dim)', fontSize: 11, padding: 0 }}
-      >
-        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <span>{open ? 'Thinking…' : 'Thinking'}</span>
-        {open && <span style={{ display: 'inline-block', width: 5, height: 5, borderRadius: '50%', background: 'var(--accent)', animation: 'blink 1s step-end infinite' }} />}
-      </button>
-      {expanded && (
-        <div style={{ marginTop: 4, padding: '6px 10px', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 6, fontSize: 11.5, color: 'var(--text-dim)', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
-          {text}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Reuses the themed code/heading/list rendering already proven in
-// app/src/help/DocsViewer.tsx, tuned for the chat bubble's own text color.
-const markdownComponents = {
-  code({ className, children, ...rest }: { className?: string; children?: React.ReactNode }) {
-    const match = /language-(\w+)/.exec(className ?? '');
-    if (!match) {
-      return (
-        <code {...rest} style={{ background: 'var(--bg-base)', padding: '1px 5px', borderRadius: 3, fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-          {children}
-        </code>
-      );
-    }
-    const source = String(children).replace(/\n$/, '');
-    const highlighted = (
-      <SyntaxHighlighter
-        style={vscDarkPlus as Record<string, React.CSSProperties>}
-        language={match[1]}
-        PreTag="div"
-        customStyle={{ borderRadius: 6, fontSize: 12 }}
-      >
-        {source}
-      </SyntaxHighlighter>
-    );
-    // ```mermaid fences render as live diagrams; anything unparseable
-    // (including a fence still streaming in) falls back to the code block.
-    return match[1] === 'mermaid' ? <MermaidBlock code={source} fallback={highlighted} /> : highlighted;
-  },
-  p: ({ children }: { children?: React.ReactNode }) => <p style={{ margin: '0 0 8px', color: 'var(--text)' }}>{children}</p>,
-  ul: ({ children }: { children?: React.ReactNode }) => <ul style={{ margin: '0 0 8px', paddingLeft: 20, color: 'var(--text)' }}>{children}</ul>,
-  ol: ({ children }: { children?: React.ReactNode }) => <ol style={{ margin: '0 0 8px', paddingLeft: 20, color: 'var(--text)' }}>{children}</ol>,
-  li: ({ children }: { children?: React.ReactNode }) => <li style={{ marginBottom: 2 }}>{children}</li>,
-  strong: ({ children }: { children?: React.ReactNode }) => <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{children}</strong>,
-  h1: ({ children }: { children?: React.ReactNode }) => <h1 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 8px', color: 'var(--text)' }}>{children}</h1>,
-  h2: ({ children }: { children?: React.ReactNode }) => <h2 style={{ fontSize: 13.5, fontWeight: 600, margin: '10px 0 6px', color: 'var(--text)' }}>{children}</h2>,
-  h3: ({ children }: { children?: React.ReactNode }) => <h3 style={{ fontSize: 13, fontWeight: 600, margin: '8px 0 4px', color: 'var(--text)' }}>{children}</h3>,
-  table: ({ children }: { children?: React.ReactNode }) => <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, marginBottom: 8 }}>{children}</table>,
-  th: ({ children }: { children?: React.ReactNode }) => <th style={{ padding: '4px 8px', borderBottom: '1px solid var(--border)', textAlign: 'left', color: 'var(--text)', fontWeight: 600 }}>{children}</th>,
-  td: ({ children }: { children?: React.ReactNode }) => <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--border)', color: 'var(--text)' }}>{children}</td>,
-};
-
-/** One file on a message or in the composer: an image's thumbnail, or a document's name. */
-function AttachmentChip({ file, compact, onRemove }: { file: ChatAttachmentRef; compact?: boolean; onRemove?: () => void }) {
-  const { backendPort, authToken } = useAppSelector((s) => s.app);
-  const src = useAttachmentImage(backendPort, authToken, file.kind === 'image' ? file.id : '');
-  const name = attachmentName(file);
-  const size = compact ? 44 : 64;
-  return (
-    <div title={name} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 220, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-raised)', padding: file.kind === 'image' && src ? 0 : '5px 8px', fontSize: 11.5, color: 'var(--text)' }}>
-      {file.kind === 'image' && src
-        ? <img src={src} alt={name} style={{ width: size, height: size, objectFit: 'cover', borderRadius: 7, display: 'block' }} />
-        : <><FileText size={13} style={{ flexShrink: 0, color: 'var(--text-muted)' }} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span></>}
-      {onRemove && (
-        <button type="button" aria-label={`Remove ${name}`} onClick={onRemove} style={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: '50%', border: '1px solid var(--border)', background: 'var(--bg-surface)', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}>
-          <X size={10} />
-        </button>
-      )}
-    </div>
-  );
-}
-
-function MessageBubble({ message, compact }: { message: { role: string; content: string; streaming?: boolean; attachments?: ChatAttachmentRef[] }; compact?: boolean }) {
-  const isUser = message.role === 'user';
-  const { thinking, answer, thinkingOpen } = isUser
-    ? { thinking: '', answer: message.content, thinkingOpen: false }
-    : splitThinking(message.content);
-  const hasThinking = !isUser && thinking.length > 0;
-  const hasAnswer = answer.trim().length > 0;
-  // A streamed answer re-renders on every token, and each render parses all of
-  // it: quadratic over a long answer. usePacedText renders the newest text as
-  // often as its cost allows; the renders between reuse the memoised element.
-  // One preparer per message re-reads just what follows its last final block.
-  const shown = usePacedText(isUser ? '' : answer);
-  const [prepare] = useState(createAnswerPreparer);
-  const rendered = useMemo(() => (isUser ? null : (
-    <ReactMarkdown remarkPlugins={CHAT_REMARK_PLUGINS} rehypePlugins={message.streaming ? STREAMING_REHYPE_PLUGINS : CHAT_REHYPE_PLUGINS} components={markdownComponents}>{prepare(shown)}</ReactMarkdown>
-  )), [isUser, prepare, shown, message.streaming]);
-
-  return (
-    <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexDirection: isUser ? 'row-reverse' : 'row', animation: 'fadeIn 0.25s var(--ease)' }}>
-      <div style={{
-        width: compact ? 24 : 30, height: compact ? 24 : 30, borderRadius: '50%', flexShrink: 0,
-        background: isUser ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)',
-        border: isUser ? 'none' : '1px solid var(--border)',
-        color: isUser ? '#fff' : 'var(--accent)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>
-        {isUser ? <User size={compact ? 12 : 14} /> : <Bot size={compact ? 12 : 14} />}
-      </div>
-      <div style={{
-        maxWidth: compact ? '92%' : '74%', background: isUser ? 'var(--accent-soft)' : 'var(--bg-raised)',
-        border: `1px solid ${isUser ? 'var(--accent-dim)' : 'var(--border)'}`,
-        borderRadius: isUser ? '12px 12px 4px 12px' : '12px 12px 12px 4px',
-        padding: compact ? '7px 10px' : '9px 13px',
-        fontSize: compact ? 12 : 13, lineHeight: 1.65, wordBreak: 'break-word',
-        color: 'var(--text)',
-      }}>
-        {message.attachments && message.attachments.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: hasAnswer ? 6 : 0 }}>
-            {message.attachments.map((f) => <AttachmentChip key={f.id} file={f} compact={compact} />)}
-          </div>
-        )}
-        {hasThinking && <ThinkingBlock text={thinking} open={thinkingOpen} />}
-        {hasAnswer ? (
-          isUser
-            ? <span style={{ whiteSpace: 'pre-wrap' }}>{message.content}</span>
-            : rendered
-        ) : (
-          !hasThinking && message.streaming ? <BlinkCursor /> : null
-        )}
-        {hasAnswer && message.streaming && <BlinkCursor marginLeft={2} />}
-        {!isUser && hasAnswer && !message.streaming && <ReadAloudButton text={answer} />}
-      </div>
-    </div>
-  );
-}
+import { unsent, useUnsent, writtenIn } from '../lib/unsent.js';
+import { MAX_FILES, readImageFile, uploadAttachment } from '../lib/attachments.js';
+import { agentsOf, doingNow, runLine } from '../lib/run-facts.js';
+import { folderName, sameFolder } from '../lib/projects.js';
+import { isOpening } from '../lib/goes-now.js';
+import { useChats } from '../lib/useChats.js';
 
 interface Props {
   socket: Socket | null;
@@ -205,149 +34,79 @@ export function ChatPanel({ socket, compact }: Props) {
   const dispatch = useAppDispatch();
   const messages = useAppSelector((s) => s.app.messages);
   const sessionId = useAppSelector((s) => s.app.sessionId);
-  const { sessions, activeSessionId, backendPort, authToken } = useAppSelector((s) => s.app);
-  // The run's thinking level: kept between launches, sent with every message.
-  const [thinking, setThinking] = useState<ThinkingLevel>(() => loadThinkingLevel());
-  const [noThinking, setNoThinking] = useState(false);
-  // Settings is an overlay over this panel: read the providers again each time it closes, and when
-  // another folder is opened, which has settings of its own.
-  const showSettings = useAppSelector((s) => s.app.showSettings);
-  const workspacePath = useAppSelector((s) => s.app.workspacePath);
-  useEffect(() => {
-    // With only Azure deployments set up, the setting would do nothing: they reject it.
-    if (showSettings) return;
-    let live = true;
-    const api = (window as unknown as { cascade?: { getSettings?: () => Promise<{ providersWithKey?: string[] }> } }).cascade;
-    void api?.getSettings?.().then((s) => { if (live) setNoThinking(thinkingUnavailable(s.providersWithKey)); }).catch(() => {});
-    return () => { live = false; };
-  }, [showSettings, workspacePath]);
-  const [input, setInput] = useState('');
-  const [focused, setFocused] = useState(false);
-  // Files for the next message: uploaded to the local backend as they're added.
-  const [pending, setPending] = useState<ChatAttachmentRef[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { sessions, activeSessionId, backendPort, authToken, agents, crews, whyBySession, finished, workspacePath } = useAppSelector((s) => s.app);
+  const chat = useAppSelector((s) => writtenIn(s.app));
+  const { text: input, files: pending, uploading, problem: fileError } = useUnsent(chat);
+  const setInput = (text: string) => unsent.set(chat, { text });
   const composerDrafts = useAppSelector((s) => s.app.composerDrafts);
   // Run-in-flight lives in the STORE (runActive), not component state: views are
   // conditionally mounted, so local state died on view switch and took the Stop
   // button with it while the backend kept running.
   const { ask, say, setCourse, takeBack, sendWaiting, running: streaming, saidHere } = useAsk(socket);
   const runSessionId = useAppSelector((s) => s.app.runSessionId);
-  const [sessionDone, setSessionDone] = useState(false);
-  const [costByFeature, setCostByFeature] = useState<Record<string, number> | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   // The text is followed for as long as the reader is at its end.
   const { following, toEnd } = useFollowEnd(threadRef, sessionId, messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0));
-  // The socket-listener effect below only re-subscribes on [socket, dispatch]
-  // (not on every session switch), so its handler needs the LIVE current
-  // session id via a ref rather than a stale closure.
-  const currentSessionIdRef = useRef<string | null>(null);
-  useEffect(() => { currentSessionIdRef.current = activeSessionId ?? sessionId ?? null; }, [activeSessionId, sessionId]);
-  // Cloud session mirror: the last prompt (to pair with the completed output on
-  // session:complete) and a per-local-session → cloud-conversation map, so each
-  // finished turn is appended to a SHARED cloud conversation (web + CLI too).
 
   // Compact mode (Code view's docked panel): a small picker replaces the full
   // session sidebar — select a past session to load and continue it in place.
+  const { openChat, newChat } = useChats(socket);
   const pickSession = async (id: string) => {
-    if (!id) {
-      // "New chat": fresh id now so the first send persists under it.
-      dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
-      return;
-    }
-    await openSession(socket, id);
+    if (!id) { newChat(); return; }
+    const chosen = sessions.find((s) => s.sessionId === id);
+    if (chosen) await openChat(chosen);
   };
-
-  useEffect(() => {
-    if (!socket) return;
-    // Streaming tokens are appended by the global handler in App.tsx (so they
-    // also update when you're on another view). Here we only react to
-    // completion to stop the cursor and offer rating.
-    const onComplete = (data?: {
-      sessionId?: string;
-      result?: { output?: string; costByFeature?: Record<string, number> };
-      /** What the run cost, as the cloud takes it with the copied chat. */
-      cloud?: { costUsd: number; why: string };
-      stopped?: boolean;
-    }) => {
-      // Ignore completions for a session other than the one this panel is
-      // currently showing — otherwise a background session finishing marked
-      // THIS panel's unrelated transcript done and swapped in its cost data.
-      if (data?.sessionId && data.sessionId !== currentSessionIdRef.current) return;
-      // runEnded/finalize are dispatched by the GLOBAL handler in App.tsx (it
-      // survives view switches); here we only handle panel-local concerns.
-      dispatch(finalizeLastMessage({ finalOutput: data?.result?.output, stopped: data?.stopped }));
-      setCostByFeature(data?.result?.costByFeature ?? null);
-      setSessionDone(true);
-      // Copying the run to the cloud account is App's job (lib/cloud-mirror),
-      // so it also happens for a run that finishes while another session or
-      // view is open.
-    };
-    socket.on('session:complete', onComplete);
-    return () => { socket.off('session:complete', onComplete); };
-  }, [socket, dispatch]);
 
   // A chat handed over from the web: its last message waits here, files and all, to send.
   // It stays saved until it's sent, so leaving the chat first doesn't lose it.
-  // It's that chat's alone: the composer holds it only while that chat is open, and
-  // leaving clears it from the composer (it stays saved, and comes back on return),
-  // so another chat never sends its text or claims its files.
   const currentChat = activeSessionId ?? sessionId ?? '';
   const waitingDraft = composerDrafts[currentChat];
-  const draftShownFor = useRef<string | null>(null);
   useEffect(() => {
-    const step = composerStep(draftShownFor.current, currentChat, waitingDraft);
-    if (step.kind === 'keep') return;
+    if (!unsent.lacks(chat, waitingDraft)) return;
     pageDictation().leave(); // or its next words would be written over this
-    setInput(step.input);
-    setPending(step.pending);
-    setFileError(null);
-    draftShownFor.current = step.shownFor;
-  }, [currentChat, waitingDraft]);
+    unsent.set(chat, { text: waitingDraft.prompt, files: waitingDraft.attachments, problem: null, draft: waitingDraft });
+  }, [chat, waitingDraft]);
 
   // Words appear where the cursor is as they are spoken, to be edited before sending. The
   // recording belongs to this chat: opening another one drops it.
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  // A box that comes back with a message in it is gone on with at its end.
+  useEffect(() => { const end = unsent.of(chat).text.length; boxRef.current?.setSelectionRange(end, end); }, [chat]);
   const dictation = useDictation(input, setInput, boxRef, currentChat);
 
+  // They are for the chat they were added in, whichever is open once they are there.
   const addFiles = async (files: File[]) => {
     if (!files.length) return;
-    setFileError(null);
-    setUploading(true);
+    unsent.set(chat, { problem: null, uploading: true });
     try {
-      let room = MAX_FILES - pending.length;
       for (const file of files) {
-        if (room <= 0) { setFileError(`A message can carry ${MAX_FILES} files.`); break; }
+        if (unsent.of(chat).files.length >= MAX_FILES) { unsent.set(chat, { problem: `A message can carry ${MAX_FILES} files.` }); break; }
         const read = await readImageFile(file);
-        if ('error' in read) { setFileError(read.error); continue; }
+        if ('error' in read) { unsent.set(chat, { problem: read.error }); continue; }
         try {
           const ref = await uploadAttachment(backendPort, authToken, read);
-          setPending((p) => [...p, ref]);
-          room -= 1;
+          unsent.set(chat, { files: [...unsent.of(chat).files, ref] });
         } catch (e) {
-          setFileError(e instanceof Error ? e.message : 'That file could not be added.');
+          unsent.set(chat, { problem: e instanceof Error ? e.message : 'That file could not be added.' });
         }
       }
     } finally {
-      setUploading(false);
+      unsent.set(chat, { uploading: false });
     }
   };
 
-  const canSend = !!input.trim() && !!socket && !uploading && !dictation.pending;
+  const opening = useAppSelector((s) => isOpening(s.app));
+  const canSend = !!input.trim() && !!socket && !uploading && !dictation.pending && !opening;
   const send = () => {
     if (!canSend) return;
-    if (streaming && pending.length) { setFileError('A message with a file can go once this answer is done.'); return; }
+    if (streaming && pending.length) { unsent.set(chat, { problem: 'A message with a file can go once this answer is done.' }); return; }
     messageSent(dictation.takeDictated());
     const text = input.trim();
-    setInput('');
-    setFileError(null);
+    unsent.set(chat, { text: '', problem: null });
     if (streaming) { say(text); return; }
     const sid = ask(text, { files: pending });
-    setPending([]);
+    unsent.set(chat, { files: [], draft: undefined });
     if (composerDrafts[sid]) dispatch(clearComposerDraft(sid));
-    draftShownFor.current = null;
-    setSessionDone(false);
   };
 
   const sortedSessions = [...sessions].sort(
@@ -355,180 +114,79 @@ export function ChatPanel({ socket, compact }: Props) {
   );
   const currentSessionId = activeSessionId ?? sessionId ?? '';
 
+  const here = agentsOf(agents, currentSessionId, crews[currentSessionId]);
+  const own = sessions.find((s) => s.sessionId === currentSessionId)?.workspacePath;
+  const last = messages.at(-1);
+  // What the last run came to stands over its answer, once it is over and there is one.
+  const report = whyBySession[currentSessionId];
+  const done = finished[currentSessionId];
+  const facts: RunFacts | undefined = last?.role === 'assistant' && !last.streaming && last.content.trim() && report
+    ? {
+      line: runLine(here.length, report, done?.costUnknown),
+      parts: done?.parts ?? null,
+      ...(here.length && !compact ? { onAgents: () => dispatch(setBeside('open')) } : {}),
+      onWhy: () => dispatch(setShowWhyPanel(true)),
+    }
+    : undefined;
+
+  const composer = (
+    <Composer
+      boxRef={boxRef} text={input} onText={setInput} files={pending} onAddFiles={(f) => void addFiles(f)} onRemoveFile={(id) => unsent.set(chat, { files: unsent.of(chat).files.filter((x) => x.id !== id) })}
+      uploading={uploading} problem={fileError} dictation={dictation} running={streaming} canSend={canSend} onSend={send} compact={compact} first={messages.length === 0}
+      // Target the actual in-flight run; the store's runActive is only cleared by the global
+      // session:complete/error handlers, so the button stays until the backend confirms the halt.
+      onStop={() => socket?.emit('session:halt', { sessionId: runSessionId ?? currentSessionId })}
+    />
+  );
+  const above = (
+    <>
+      <QuestionInChat socket={socket} />
+      {own && workspacePath && !sameFolder(own, workspacePath) && (
+        <p role="note" style={{ margin: '0 4px 8px', color: 'var(--warn)', fontSize: 12.5, lineHeight: 1.5 }}>This chat belongs to {folderName(own)}. What you send now works in {folderName(workspacePath)}, the folder that is open.</p>
+      )}
+      <UpNextList items={saidHere} onNow={(id) => setCourse(id, 'change')} onSend={sendWaiting} onRemove={takeBack} />
+    </>
+  );
+
+  if (!compact && messages.length === 0) {
+    return <StartPage socket={socket} onIdea={(text) => { setInput(text); boxRef.current?.focus(); }}>{above}{composer}</StartPage>;
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Session picker (compact mode only — the full views have the sidebar) */}
+    <div className={`cx-column${compact ? ' is-compact' : ''}`} style={{ height: '100%' }}>
+      {/* Beside the code there is no sidebar: another chat is picked here. */}
       {compact && (
-        <div style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+        <div style={{ padding: 8, borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
           <select
+            aria-label="Chat"
             value={sortedSessions.some((s) => s.sessionId === currentSessionId) ? currentSessionId : ''}
             onChange={(e) => { void pickSession(e.target.value); }}
-            style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '5px 8px', fontSize: 11.5, outline: 'none' }}
+            style={{ width: '100%', height: 30, background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', color: 'var(--text)', padding: '0 8px', font: 'inherit', fontSize: 12.5 }}
           >
-            <option value="">New chat…</option>
+            <option value="">New chat</option>
             {sortedSessions.map((s) => (
-              <option key={s.sessionId} value={s.sessionId}>{s.title || 'Untitled session'}</option>
+              <option key={s.sessionId} value={s.sessionId}>{s.title || 'Untitled chat'}</option>
             ))}
           </select>
         </div>
       )}
-      {/* Messages */}
-      <div ref={threadRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: compact ? 12 : 18, display: 'flex', flexDirection: 'column', gap: compact ? 12 : 18 }}>
-        {messages.length === 0 && (
-          <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: compact ? 24 : 64, animation: 'fadeIn 0.3s var(--ease)' }}>
-            {!compact && (
-              <div style={{
-                width: 56, height: 56, borderRadius: 'var(--radius-lg)', margin: '0 auto 16px',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
-                color: '#fff', boxShadow: 'var(--glow-accent)',
-              }}>
-                <Bot size={26} />
-              </div>
-            )}
-            <div style={{ fontSize: compact ? 13 : 16, fontWeight: 700, color: 'var(--text)', marginBottom: 5, letterSpacing: '-0.2px' }}>Cascade AI</div>
-            <div style={{ fontSize: compact ? 11.5 : 13 }}>Multi-tier AI orchestration. Ask anything.</div>
-          </div>
-        )}
-        {messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} compact={compact} />
-        ))}
-        <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />
-        {sessionDone && messages.length > 0 && (
-          <div style={{ padding: '0 4px' }}>
-            {costByFeature && Object.keys(costByFeature).length > 0 && (
-              <div style={{ marginBottom: 8, padding: '7px 10px', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 11 }}>
-                <div style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--text-dim)', marginBottom: 4 }}>Cost by feature</div>
-                {Object.entries(costByFeature)
-                  .sort(([, a], [, b]) => b - a)
-                  .slice(0, 5)
-                  .map(([feature, cost]) => (
-                    <div key={feature} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, color: 'var(--text-muted)' }}>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{feature}</span>
-                      <span style={{ color: 'var(--success)', flexShrink: 0, fontFamily: 'var(--font-mono)' }}>${cost.toFixed(4)}</span>
-                    </div>
-                  ))}
-              </div>
-            )}
-            <SessionRating socket={socket} sessionId={sessionId} />
-          </div>
-        )}
+      <div ref={threadRef} className="cx-thread">
+        <div className="cx-lane">
+          {compact && messages.length === 0 && <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.5 }}>Ask about this code, or for a change to it.</p>}
+          {messages.map((msg) => (
+            <Message
+              key={msg.id} message={msg} compact={compact}
+              facts={msg === last ? facts : undefined}
+              doing={msg === last && msg.streaming ? doingNow(here, !!msg.content.trim()) : undefined}
+            >
+              {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
+            </Message>
+          ))}
+          <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />
+        </div>
       </div>
       <LatestButton shown={!following && messages.length > 0} onClick={toEnd} />
-
-      <UpNextList items={saidHere} onNow={(id) => setCourse(id, 'change')} onSend={sendWaiting} onRemove={takeBack} />
-      {/* Files for the next message */}
-      {(pending.length > 0 || uploading || fileError) && (
-        <div style={{ padding: compact ? '8px 8px 0' : '10px 12px 0', borderTop: '1px solid var(--border)', background: 'var(--bg-surface)', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          {pending.map((f) => <AttachmentChip key={f.id} file={f} compact={compact} onRemove={() => setPending((p) => p.filter((x) => x.id !== f.id))} />)}
-          {uploading && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Adding…</span>}
-          {fileError && <span role="alert" style={{ fontSize: 11.5, color: 'var(--danger)' }}>{fileError}</span>}
-        </div>
-      )}
-      {dictation.supported && <DictationStatus />}
-      {/* Input */}
-      <div style={{
-        padding: compact ? 8 : 12, borderTop: '1px solid var(--border)',
-        background: 'var(--bg-surface)', display: 'flex', gap: compact ? 6 : 10, alignItems: 'flex-end',
-      }}>
-        <input
-          ref={fileInputRef} type="file" accept={IMAGE_TYPES.join(',')} multiple hidden
-          onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ''; void addFiles(list); }}
-        />
-        <button
-          type="button" title="Attach images" aria-label="Attach images"
-          disabled={uploading || pending.length >= MAX_FILES}
-          onClick={() => fileInputRef.current?.click()}
-          style={{ width: compact ? 34 : 42, height: compact ? 34 : 42, flexShrink: 0, background: 'var(--bg-raised)', color: 'var(--text-muted)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Paperclip size={compact ? 14 : 16} />
-        </button>
-        <select
-          aria-label="Thinking"
-          value={noThinking ? 'auto' : thinking}
-          disabled={noThinking}
-          title={noThinking ? "Not available: Azure deployments don't take a thinking setting." : 'How much the models think before answering. Not sent to Azure deployments.'}
-          onChange={(e) => { const level = e.target.value as ThinkingLevel; setThinking(level); saveThinkingLevel(level); }}
-          style={{ height: compact ? 34 : 42, flexShrink: 0, background: 'var(--bg-raised)', color: 'var(--text-muted)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '0 6px', fontSize: compact ? 11.5 : 12.5, fontFamily: 'inherit', cursor: noThinking ? 'not-allowed' : 'pointer' }}
-        >
-          {THINKING_LEVELS.map((level) => <option key={level} value={level}>{THINKING_LABELS[level]}</option>)}
-        </select>
-        <textarea
-          ref={boxRef}
-          value={input}
-          readOnly={dictation.pending}
-          onPaste={(e) => {
-            const images = Array.from(e.clipboardData.files).filter((f) => (IMAGE_TYPES as readonly string[]).includes(f.type));
-            if (images.length) { e.preventDefault(); void addFiles(images); }
-          }}
-          onChange={(e) => setInput(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onKeyDown={(e) => {
-            if (e.shiftKey) return;
-            if (dictation.onKey(e.key)) e.preventDefault();
-            else if (e.key === 'Enter') { e.preventDefault(); send(); }
-          }}
-          placeholder={streaming ? 'Change something, or say what comes next' : 'Message Cascade…  (Enter to send)'}
-          rows={compact ? 1 : 2}
-          style={{
-            flex: 1, resize: 'none', background: 'var(--bg-raised)',
-            border: `1px solid ${focused ? 'var(--accent)' : 'var(--border)'}`,
-            borderRadius: 'var(--radius-md)',
-            color: 'var(--text)', padding: compact ? '7px 9px' : '9px 12px', fontSize: compact ? 12 : 13,
-            fontFamily: 'inherit', outline: 'none', lineHeight: 1.5,
-            boxShadow: focused ? 'var(--glow-accent)' : 'none',
-            transition: 'border-color var(--dur), box-shadow var(--dur)',
-          }}
-        />
-        <DictationButton control={dictation} size={compact ? 34 : 42} icon={compact ? 14 : 16} />
-        {streaming && (
-          <button
-            onClick={() => {
-              // Target the actual in-flight run; the store's runActive is only
-              // cleared by the global session:complete/error handlers, so the
-              // button state stays honest until the backend confirms the halt.
-              socket?.emit('session:halt', { sessionId: runSessionId ?? currentSessionId });
-            }}
-            title="Stop generating"
-            style={{
-              width: compact ? 34 : 42, height: compact ? 34 : 42,
-              background: 'var(--bg-raised)',
-              color: '#ff4444',
-              border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
-              cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: 'var(--shadow-1)',
-              transition: 'background var(--dur), transform var(--dur)',
-            }}
-            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.transform = 'translateY(-1px)'; }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.transform = 'none'; }}
-          >
-            <Square size={compact ? 12 : 14} fill="currentColor" />
-          </button>
-        )}
-        {(!streaming || input.trim()) && (
-          <button
-            onClick={send}
-            disabled={!canSend}
-            title="Send"
-            style={{
-              width: compact ? 34 : 42, height: compact ? 34 : 42,
-              background: canSend ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)',
-              color: canSend ? '#fff' : 'var(--text-dim)',
-              border: canSend ? 'none' : '1px solid var(--border)', borderRadius: 'var(--radius-md)',
-              cursor: canSend ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: canSend ? 'var(--shadow-1)' : 'none',
-              transition: 'background var(--dur), transform var(--dur)',
-            }}
-            onMouseEnter={(e) => { if (canSend) (e.currentTarget as HTMLElement).style.transform = 'translateY(-1px)'; }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.transform = 'none'; }}
-          >
-            <Send size={compact ? 14 : 16} />
-          </button>
-        )}
-      </div>
+      <div className="cx-lane cx-ask">{above}{composer}</div>
     </div>
   );
 }

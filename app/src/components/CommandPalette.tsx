@@ -8,10 +8,10 @@ import {
 import {
   useAppDispatch, useAppSelector, setShowPalette, setView, setShowSettings,
   toggleTerminal, openBottomTab, setShowWhyPanel, setChangesSessionId,
-  loadTranscript, setSessionSidebarCollapsed, setShowContinue,
-  openTab, BROWSER_TAB_ID,
+  setShowContinue, setBeside,
 } from '../store/index.js';
-import { openSession } from '../utils/sessionLoad.js';
+import { useChats } from '../lib/useChats.js';
+import { folderName } from '../lib/projects.js';
 
 interface PaletteItem {
   id: string;
@@ -24,8 +24,8 @@ interface PaletteItem {
 
 /**
  * Ctrl/Cmd+K command palette: fuzzy jump to any view, action, or past session.
- * Mounted once in App so the shortcut works everywhere; sessions open in Chat
- * with their transcript loaded, exactly like clicking them in the sidebar.
+ * Mounted once in App so the shortcut works everywhere; chats open exactly as
+ * from the sidebar.
  */
 export function CommandPalette({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
@@ -37,44 +37,34 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
   const listRef = useRef<HTMLDivElement>(null);
 
   const currentSessionId = activeSessionId ?? sessionId;
+  const { openChat, newChat } = useChats(socket);
 
-  // Global shortcut — Ctrl/Cmd+K toggles, independent of focus.
+  // Ctrl/Cmd+K opens and closes it, Escape closes it, wherever the cursor is: a question in the corner may have it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         dispatch(setShowPalette(!open));
-      }
+      } else if (open && e.key === 'Escape') { e.preventDefault(); dispatch(setShowPalette(false)); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [dispatch, open]);
 
   useEffect(() => {
-    if (open) { setQuery(''); setCursor(0); setTimeout(() => inputRef.current?.focus(), 0); }
+    if (open) { setQuery(''); setCursor(0); inputRef.current?.focus(); }
   }, [open]);
 
   const close = () => dispatch(setShowPalette(false));
 
-  const goToSession = async (id: string) => {
-    await openSession(socket, id);
-    dispatch(setSessionSidebarCollapsed(true));
-    dispatch(setView('chat'));
-  };
-
   const items = useMemo<PaletteItem[]>(() => {
     const actions: PaletteItem[] = [
-      { id: 'view-cockpit',  title: 'Go to Cockpit',  hint: 'Mission Control graph', keywords: 'mission control agents graph', icon: Network,       run: () => { dispatch(setView('cockpit')); } },
       { id: 'view-chat',     title: 'Go to Chat',     keywords: 'conversation messages', icon: MessageSquare, run: () => { dispatch(setView('chat')); } },
       { id: 'view-code',     title: 'Go to Code',     keywords: 'editor files monaco', icon: Code2,         run: () => { dispatch(setView('code')); } },
-      // Also opens/activates the singleton browser tab (see BROWSER_TAB_ID)
-      // so it shows up in the tab strip, not only as a full view switch.
-      { id: 'view-browser',  title: 'Go to Browser',  hint: 'built-in browser', keywords: 'web internet url address bar', icon: Globe, run: () => {
-        dispatch(openTab({ id: BROWSER_TAB_ID, type: 'browser', title: 'Browser' }));
-        dispatch(setView('browser'));
-      } },
+      { id: 'view-browser',  title: 'Go to Browser',  hint: 'built-in browser', keywords: 'web internet url address bar', icon: Globe, run: () => { dispatch(setView('browser')); } },
+      { id: 'agents',        title: 'Show the agents', hint: 'who works on this chat', keywords: 'cockpit mission control graph tiers workers', icon: Network, run: () => { dispatch(setView('chat')); dispatch(setBeside('open')); } },
       { id: 'view-insights', title: 'Go to Insights', hint: 'costs · schedules · audit', keywords: 'analytics costs spend audit schedules cron', icon: BarChart3, run: () => { dispatch(setView('insights')); } },
-      { id: 'new-chat',      title: 'New chat',       keywords: 'start fresh session', icon: Plus, run: () => { dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] })); dispatch(setView('chat')); } },
+      { id: 'new-chat',      title: 'New chat',       keywords: 'start fresh session', icon: Plus, run: newChat },
       { id: 'settings',      title: 'Open Settings',  keywords: 'preferences providers models keys theme', icon: Settings, run: () => { dispatch(setShowSettings(true)); } },
       { id: 'terminal',      title: 'Toggle Terminal', hint: 'Ctrl+`', keywords: 'shell console pty', icon: TerminalSquare, run: () => { dispatch(toggleTerminal()); } },
       { id: 'comms',         title: 'Open Comms feed', hint: 'agent-to-agent chatter', keywords: 'peer messages broadcast radio', icon: Radio, run: () => { dispatch(openBottomTab('comms')); } },
@@ -95,11 +85,11 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       .map((s) => ({
         id: `session-${s.sessionId}`,
-        title: s.title || 'Untitled session',
-        hint: s.latestPrompt,
-        keywords: 'session chat open resume switch',
+        title: s.title || 'Untitled chat',
+        hint: s.workspacePath ? folderName(s.workspacePath) : undefined,
+        keywords: `session chat open resume switch ${s.latestPrompt ?? ''}`,
         icon: MessageSquare,
-        run: () => { void goToSession(s.sessionId); },
+        run: () => { void openChat(s); },
       }));
     return [...actions, ...sessionItems];
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -138,12 +128,11 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') { e.preventDefault(); close(); }
-              else if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(results.length - 1, c + 1)); }
+              if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(results.length - 1, c + 1)); }
               else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); }
               else if (e.key === 'Enter' && results[cursor]) { e.preventDefault(); runItem(results[cursor]); }
             }}
-            placeholder="Type a command or search sessions…"
+            placeholder="Search your chats, or type what to do"
             style={{ flex: 1, background: 'none', border: 'none', outline: 'none', color: 'var(--text)', fontSize: 13.5 }}
           />
           <kbd style={{ fontSize: 9.5, color: 'var(--text-dim)', border: '1px solid var(--border)', borderRadius: 4, padding: '1px 5px', flexShrink: 0 }}>esc</kbd>

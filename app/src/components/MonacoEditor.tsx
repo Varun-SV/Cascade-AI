@@ -1,4 +1,5 @@
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
+import { editorColor } from '../lib/editor-color.js';
 import { useAppSelector } from '../store/index.js';
 
 interface Props {
@@ -11,8 +12,7 @@ interface Props {
 }
 
 function cssVar(name: string, fallback: string): string {
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
+  return editorColor(getComputedStyle(document.documentElement).getPropertyValue(name), fallback);
 }
 
 // Define editor themes whose chrome (background, gutter, line highlight) matches

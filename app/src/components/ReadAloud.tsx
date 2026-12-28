@@ -10,13 +10,12 @@ export function ReadAloudButton({ text }: { text: string }) {
   const mine = reading === text;
   const label = mine ? 'Stop reading' : 'Read aloud';
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
       <button
-        type="button" aria-label={label} title={label} aria-pressed={mine}
+        type="button" className="cx-icon" aria-label={label} title={label} aria-pressed={mine}
         onClick={() => { if (mine) voice.stop(); else void voice.read(text); }}
-        style={{ display: 'inline-flex', padding: 3, background: 'none', border: 'none', borderRadius: 5, cursor: 'pointer', color: mine ? 'var(--accent)' : 'var(--text-dim)' }}
       >
-        {mine ? <Square size={12} /> : <Volume2 size={14} />}
+        {mine ? <Square size={13} /> : <Volume2 size={15} />}
       </button>
       {problem?.answer === text && <span role="alert" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{problem.message}</span>}
     </span>

@@ -17,6 +17,8 @@ export default defineConfig({
     include: [
       'src/**/*.test.ts', 'src/**/*.spec.ts', 'scripts/**/*.test.mjs',
       'app/electron/**/*.test.ts', 'app/src/lib/**/*.test.ts',
+      // The whole window, in a browser.
+      'app/src/*.browser.test.ts',
       'extension/**/*.test.ts',
     ],
     exclude: ['**/node_modules/**', 'extension/dist/**'],

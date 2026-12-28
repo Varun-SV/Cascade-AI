@@ -5,6 +5,22 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### The desktop app, laid out anew
+- **The chat and those who work on it are on one screen.** There is no separate Mission Control any more. When several agents work on a request, they show beside the chat by themselves; one alone is told of in the chat. Close them, or let them have the whole window.
+- **Your chats are listed by project.** A project is a folder. The one that is open shows its chats, and a chat of another one opens its folder with it, so the next message works in the right place.
+- **It asks you in the chat.** Whether a tool may be used, whether a plan is right, how to go on with a part that stopped: above the message box, with the chat still in sight. If that chat is not on screen, it asks in the corner. No key answers for you any more: Enter used to allow a command, wherever the cursor was.
+- **"Always" says what it does.** The button now reads "Allow shell for this run": every further use of that tool goes ahead until the run is over.
+- **An answer says what it took:** "4 agents worked for 1m 24s · $0.031". Click it for what each part cost, and why it was done that way.
+- **Depth and thinking are under Options** in the message box, in every chat. Depth was only in Mission Control.
+- **It looks like the website:** the same paper and midnight, the same type, answers set for reading. Small text is easier to read in every theme. System, light, dark and midnight are all still there.
+- **Deleting a chat asks first.** It was one click, without a way back.
+
+### Fixed
+- **Opening a file in the light theme no longer breaks the desktop app.** On the Code page, a click on any text file left nothing but "Something went wrong" and a button to reload.
+- **A chat of another project works in its own folder,** also when you go back and forth quickly, and what you were writing stays with the chat it is for.
+
 ## 1.5.1 - 2026-12-28
 
 ### Fixed

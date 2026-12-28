@@ -55,7 +55,7 @@ export function useDictation(
   };
 }
 
-export function DictationButton({ control, size, icon }: { control: DictationControl; size: number; icon: number }) {
+export function DictationButton({ control }: { control: DictationControl }) {
   if (!control.supported) return null;
   const { stage } = control;
   const recording = stage === 'recording';
@@ -63,19 +63,15 @@ export function DictationButton({ control, size, icon }: { control: DictationCon
   return (
     <button
       type="button"
+      className="cx-icon"
       aria-label={recording ? 'Finish dictating' : 'Dictate'}
       title={recording ? 'Finish (Enter)' : 'Speak instead of typing'}
       aria-pressed={recording}
       disabled={working}
       onClick={() => void (recording ? pageDictation().finish() : pageDictation().start())}
-      style={{
-        width: size, height: size, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: 'var(--bg-raised)', color: recording ? 'var(--danger)' : 'var(--text-muted)',
-        border: `1px solid ${recording ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 'var(--radius-md)',
-        cursor: working ? 'default' : 'pointer',
-      }}
+      style={recording ? { color: 'var(--danger)', background: 'var(--danger-soft)' } : undefined}
     >
-      {working ? <Loader2 size={icon} style={{ animation: 'spin 1s linear infinite' }} /> : <Mic size={icon} />}
+      {working ? <Loader2 size={16} className="spin" /> : <Mic size={16} />}
     </button>
   );
 }

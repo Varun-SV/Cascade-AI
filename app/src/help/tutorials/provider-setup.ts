@@ -4,19 +4,14 @@ export const VIDEO_ID = ''; // populate after HyperFrames render
 
 export const steps: TourStep[] = [
   {
-    target: '.activity-bar',
-    content: 'Open Settings from the bottom of the Activity Bar to manage your API keys.',
+    target: '.cx-side',
+    content: 'Open Settings, at the foot of the sidebar, to add your API keys or sign in to a plan you have.',
     placement: 'right',
   },
   {
-    target: '.status-bar',
-    content: 'The status bar shows which model each tier is using. A grey dot means no provider is configured for that tier.',
-    placement: 'top',
-  },
-  {
     target: '.model-picker',
-    content: 'Use the Model Picker to select a provider and model. Cascade Auto will override this per-subtask when enabled.',
-    placement: 'bottom',
+    content: 'Choose the model for a chat here. With Auto, Cascade picks one for each part of the work.',
+    placement: 'top',
   },
 ];
 
@@ -27,16 +22,14 @@ Cascade AI supports multiple LLM providers. You can configure them in Settings.
 
 ## Supported Providers
 
-| Provider | Models |
-|----------|--------|
-| Anthropic | Claude Sonnet 4.6, Opus 4.8, Haiku 4.5 |
-| OpenAI | GPT-4o, GPT-4o Mini |
-| Google | Gemini 2.0 Flash, Gemini 2.0 Pro |
+- With an API key: Anthropic, OpenAI, Google Gemini, Azure OpenAI, and any endpoint that speaks OpenAI's API.
+- By signing in: OpenRouter (it has free models), your ChatGPT plan, your GitHub Copilot plan.
+- On your own computer: Ollama, and models as .gguf files.
 
 ## Adding an API Key
 
-1. Click the Settings icon at the bottom of the Activity Bar.
-2. Navigate to **Providers**.
+1. Open **Settings**, at the foot of the sidebar.
+2. Go to **Providers**.
 3. Enter your API key for each provider you want to enable.
 4. Click **Save**.
 

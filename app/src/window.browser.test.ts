@@ -1,0 +1,528 @@
+// The desktop's window as a person uses it: built, in a real browser, with a backend that plays a part.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, type Browser } from 'playwright';
+import { build } from 'vite';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { startWindow, type Window } from '../test/window.js';
+
+const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let dist = '';
+let browser: Browser;
+let backend: Awaited<ReturnType<typeof startWindow>>;
+const opened: Window[] = [];
+const open: typeof backend.open = async (how) => { const w = await backend.open(how); opened.push(w); return w; };
+
+beforeAll(async () => {
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-window-'));
+  await build({ root: app, configFile: path.join(app, 'vite.config.ts'), logLevel: 'error', build: { outDir: dist, emptyOutDir: true, reportCompressedSize: false } });
+  browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+  backend = await startWindow(dist, browser);
+}, 120_000);
+afterAll(async () => { await backend?.close(); await browser?.close(); fs.rmSync(dist, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const w of opened.splice(0)) { expect(w.problems).toEqual([]); await w.context().close(); }
+  backend.forget();
+});
+
+const box = (w: Window) => w.getByLabel('Message Cascade');
+const openChat = async (w: Window, title = 'Fix session refresh') => {
+  await w.getByRole('navigation').getByRole('button', { name: title, exact: true }).click();
+  await w.locator('.cx-crumbs strong', { hasText: title }).waitFor();
+  await w.locator('[data-role="assistant"]').first().waitFor();
+};
+const send = async (w: Window, text: string) => { await box(w).fill(text); await box(w).press('Enter'); await expect.poll(() => backend.wasTold('cascade:run').length).toBeGreaterThan(0); };
+
+describe('the desktop window', () => {
+  it('lists the chats by project, and opens one with the folder it works in', async () => {
+    const w = await open();
+    await w.getByRole('heading', { name: 'What are we building in cascade?' }).waitFor();
+    const side = w.getByRole('navigation');
+    // The project that is open shows its chats, another one when it is opened.
+    expect(await side.getByRole('button', { name: 'Investigate audio clipping', exact: true }).count()).toBe(0);
+    await side.getByRole('button', { name: 'audio', exact: true }).click();
+    await openChat(w, 'Investigate audio clipping');
+    expect(await w.evaluate(() => (window as unknown as { calls: unknown }).calls)).toEqual([['setWorkspace', '/home/v/audio']]);
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/audio\s*\/\s*Investigate audio clipping/);
+    expect(await w.locator('[data-role="assistant"] table').count()).toBe(1);
+  }, 30_000);
+
+  it('says in which folder a message works, where that is not the one of its chat', async () => {
+    const w = await open({ refuses: '/home/v/audio' });
+    await w.getByRole('navigation').getByRole('button', { name: 'audio', exact: true }).click();
+    await openChat(w, 'Investigate audio clipping');
+    // It can be read, but the app still works in the other folder.
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/^cascade\s*\/\s*Investigate audio clipping/);
+    await w.getByText('This chat belongs to audio. What you send now works in cascade').waitFor();
+    await openChat(w);
+    expect(await w.getByText('This chat belongs to').count()).toBe(0);
+  }, 30_000);
+
+  it('works in the folder of the chat that was picked last, though another was still being opened', async () => {
+    const w = await open({ slow: 400 });
+    const side = w.getByRole('navigation');
+    await side.getByRole('button', { name: 'audio', exact: true }).click();
+    await side.getByRole('button', { name: 'Investigate audio clipping', exact: true }).click();
+    await openChat(w);
+    await w.waitForTimeout(500);
+    expect(await w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.map((c) => c[1]))).toEqual(['/home/v/audio', '/home/v/cascade']);
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/^cascade\s*\/\s*Fix session refresh/);
+    // Those passed over meanwhile are not opened at all.
+    for (const name of ['Investigate audio clipping', 'Write release notes', 'Fix session refresh']) await side.getByRole('button', { name, exact: true }).click();
+    await w.waitForTimeout(1_000);
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/^cascade\s*\/\s*Fix session refresh/);
+    expect(await w.getByText('This chat belongs to').count()).toBe(0);
+  }, 30_000);
+
+  it('shows several agents at work beside the chat by itself, and what the run came to over its answer', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the tests on Windows too');
+    const run = backend.run('fix');
+    const beside = w.getByRole('complementary', { name: 'Agents' });
+    run.agent('m', 'T2', 'Session refresh', 'ACTIVE', undefined, 'Reading the results');
+    await w.getByRole('status').getByText('Reading the results').waitFor();
+    expect(await beside.count()).toBe(0); // one alone is told of in the chat
+    run.team();
+    await beside.getByText('2 of 4 done').waitFor();
+    run.says('All 12 tests pass.');
+    run.ends('All 12 tests pass on Windows.');
+    const line = w.getByRole('button', { name: '4 agents worked for 1m 24s · $0.031' });
+    await line.click();
+    await w.getByText('$0.021').waitFor();
+    // Put away for this chat, they stay away; in another one the choice does not hold.
+    await beside.getByRole('button', { name: 'Close' }).click();
+    run.agent('b', 'T3', 'Write the test', 'ACTIVE', 'm');
+    await w.waitForTimeout(150);
+    expect(await beside.count()).toBe(0);
+    await openChat(w, 'Write release notes');
+    await openChat(w);
+    await beside.waitFor();
+  }, 30_000);
+
+  it('counts for an answer those who worked on it, not those of the answers before', async () => {
+    const w = await open();
+    await openChat(w);
+    const beside = w.getByRole('complementary', { name: 'Agents' });
+    await send(w, 'Run the tests');
+    backend.run('fix').team();
+    backend.run('fix').ends('They pass.');
+    await w.getByRole('button', { name: /^4 agents worked/ }).waitFor();
+    backend.forget();
+    await send(w, 'Thanks. What is 2 + 2?');
+    await w.waitForTimeout(150);
+    expect(await beside.count()).toBe(1); // it does not come and go while the next one gets under way
+    backend.run('fix').agent('quick', 'T3', 'Direct request', 'ACTIVE', undefined, 'Answering');
+    backend.run('fix').ends('4');
+    await w.getByRole('button', { name: /^1 agent worked/ }).waitFor();
+    expect(await w.getByRole('button', { name: /^4 agents worked/ }).count()).toBe(0);
+    expect(await beside.count()).toBe(0);
+  }, 30_000);
+
+  it('asks in the chat whether a tool may be used, and no key typed below answers it', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the tests');
+    const run = backend.run('fix');
+    run.asks('npm test');
+    const question = w.getByRole('alertdialog', { name: 'Allow shell?' });
+    await question.getByText('npm test').waitFor();
+    // The person goes on typing: this is a message to the run, not leave to use the tool.
+    await box(w).fill('only the fast ones');
+    await box(w).press('Enter');
+    await box(w).press('Enter');
+    await box(w).press('Escape');
+    await expect.poll(() => backend.wasTold('session:steer').length).toBe(1);
+    expect(backend.wasTold('permission:decision')).toEqual([]);
+    await question.getByRole('button', { name: 'Allow once' }).click();
+    run.asks('rm -r build');
+    await question.getByText('rm -r build').waitFor();
+    await question.getByRole('button', { name: 'Deny' }).click();
+    run.asks('ls');
+    await question.getByRole('button', { name: 'Allow shell for this run' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision')).toEqual([
+      { requestId: 'ask npm test', approved: true, always: false }, { requestId: 'ask rm -r build', approved: false, always: false }, { requestId: 'ask ls', approved: true, always: true },
+    ]);
+    expect(await question.count()).toBe(0);
+  }, 30_000);
+
+  it('asks in the corner where the chat is not on screen, and leads there', async () => {
+    const w = await open();
+    await w.getByRole('button', { name: 'Insights', exact: true }).click();
+    backend.run('fix').asks('npm test');
+    const corner = w.locator('.cx-corner');
+    await corner.getByText('Fix session refresh is waiting').waitFor();
+    // Over what covers a chat, too.
+    await w.keyboard.press('Control+k');
+    await w.getByPlaceholder(/Search your chats/).waitFor();
+    expect(await corner.getByRole('button', { name: 'Allow once' }).isVisible()).toBe(true);
+    // It leads to the chat with nothing left over it.
+    await corner.getByRole('button', { name: /is waiting/ }).click();
+    expect(await w.getByPlaceholder(/Search your chats/).count()).toBe(0);
+    await w.locator('.cx-ask').getByRole('alertdialog', { name: 'Allow shell?' }).waitFor();
+    expect(await corner.count()).toBe(0);
+    await w.getByRole('button', { name: 'Allow once' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
+  }, 30_000);
+
+  it('asks in the corner, too, while the agents have the whole window', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the tests');
+    backend.run('fix').team();
+    await w.getByRole('button', { name: 'Over the whole window' }).click();
+    expect(await box(w).count()).toBe(0);
+    backend.run('fix').asks('npm test');
+    await w.locator('.cx-corner').getByRole('button', { name: /is waiting/ }).click();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Allow once' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
+  }, 30_000);
+
+  it('keeps a message half written, pictures and all, while something else has its place', async () => {
+    const w = await open();
+    await openChat(w);
+    await box(w).fill('And check the ');
+    const taken = backend.holdUploads();
+    await w.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await w.getByRole('button', { name: 'Agents', exact: true }).click();
+    await w.getByRole('button', { name: 'Over the whole window' }).click();
+    expect(await box(w).count()).toBe(0);
+    taken();
+    await w.getByRole('button', { name: 'Beside the chat' }).click();
+    expect(await box(w).inputValue()).toBe('And check the ');
+    await w.locator('.cx-files').getByText('shot.png').waitFor();
+    await box(w).pressSequentially('login');
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await box(w).waitFor({ state: 'detached' });
+    await w.getByRole('navigation').getByRole('button', { name: 'Fix session refresh', exact: true }).click();
+    expect(await box(w).inputValue()).toBe('And check the login');
+    await box(w).press('Enter');
+    await expect.poll(() => backend.wasTold('cascade:run').at(-1)).toMatchObject({ prompt: 'And check the login', attachmentIds: ['pic'] });
+    expect(await box(w).inputValue()).toBe('');
+    expect(await w.locator('.cx-files').count()).toBe(0);
+  }, 30_000);
+
+  it('keeps what is written, and a picture on its way, with the chat it is for', async () => {
+    const w = await open();
+    await openChat(w);
+    await box(w).fill('For the refresh');
+    const taken = backend.holdUploads();
+    await w.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await w.getByText('Adding…').waitFor();
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await openChat(w, 'Write release notes');
+    expect(await box(w).inputValue()).toBe('');
+    await box(w).fill('For the notes');
+    taken();
+    await w.waitForTimeout(150);
+    expect(await w.locator('.cx-files').count()).toBe(0);
+    await openChat(w);
+    expect(await box(w).inputValue()).toBe('For the refresh');
+    await w.locator('.cx-files').getByText('shot.png').waitFor();
+    // What was typed before a first message goes along to another project.
+    await w.getByRole('navigation').getByRole('button', { name: 'New chat', exact: true }).click();
+    await box(w).fill('Something new');
+    await w.getByRole('button', { name: 'New chat in audio' }).click();
+    await w.getByRole('heading', { name: 'What are we building in audio?' }).waitFor();
+    expect(await box(w).inputValue()).toBe('Something new');
+  }, 30_000);
+
+  it('leaves the questions of a chat alone when the run of another one ends, and its costs', async () => {
+    const w = await open();
+    await openChat(w, 'Write release notes');
+    await send(w, 'Write them');
+    backend.run('docs').ends('Written.');
+    const cost = w.locator('.run-cost');
+    await cost.waitFor();
+    await openChat(w);
+    expect(await cost.count()).toBe(0); // nothing was run here yet
+    backend.forget();
+    await send(w, 'Build it');
+    backend.run('fix').asks('npm test');
+    backend.run('fix').plans();
+    await w.getByRole('alertdialog', { name: 'Is this plan right?' }).waitFor();
+    backend.run('docs').ends('Written once more.');
+    backend.run('docs').fails('No network');
+    await w.waitForTimeout(150);
+    await w.getByRole('button', { name: 'Go ahead', exact: true }).click();
+    await w.getByRole('alertdialog', { name: 'Allow shell?' }).getByRole('button', { name: 'Allow once' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
+    expect(await cost.count()).toBe(0);
+  }, 30_000);
+
+  it('keeps what was put into a question, wherever that is asked', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Build it');
+    backend.run('fix').plans();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Leave out: Web app' }).click();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Change it' }).click();
+    await w.getByLabel('What should be different?').fill('Add a changelog');
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    const corner = w.locator('.cx-corner');
+    expect(await corner.getByLabel('What should be different?').inputValue()).toBe('Add a changelog');
+    await corner.getByRole('button', { name: 'Back', exact: true }).click();
+    await corner.getByRole('button', { name: /is waiting/ }).click();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Go ahead with 2 of 3' }).click();
+    await expect.poll(() => backend.wasTold('plan:decision').length).toBe(1);
+    expect(backend.wasTold('plan:decision')[0]).toMatchObject({ approved: true, editedPlan: { sections: [{ sectionTitle: 'Backend' }, { sectionTitle: 'Tests' }] } });
+    // A plan made anew is another.
+    backend.run('fix').plans();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Go ahead', exact: true }).click();
+
+    backend.run('fix').stops();
+    await w.locator('.cx-ask').getByRole('radio').first().click();
+    await w.getByLabel('Notes for Backend').fill('Use port 8080');
+    await w.keyboard.press('Control+k');
+    const search = w.getByPlaceholder(/Search your chats/);
+    await expect.poll(() => search.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await corner.getByLabel('Notes for Backend').inputValue()).toBe('Use port 8080');
+    // The search is closed by Escape from anywhere, the notes in the corner too.
+    await corner.getByLabel('Notes for Backend').click();
+    await w.keyboard.press('Escape');
+    await search.waitFor({ state: 'detached' });
+    expect(await w.locator('.cx-ask').getByLabel('Notes for Backend').inputValue()).toBe('Use port 8080');
+  }, 30_000);
+
+  it('takes a key for one question alone, that of the chat on screen, where another waits in the corner', async () => {
+    const w = await open();
+    await openChat(w);
+    backend.run('fix').stops();
+    backend.run('docs').stops();
+    await w.locator('.cx-corner').getByRole('alertdialog').waitFor();
+    await w.locator('.cx-ask').getByRole('alertdialog').waitFor();
+    await w.locator('.cx-crumbs').click();
+    await w.keyboard.press('s');
+    await w.keyboard.press('Enter');
+    await expect.poll(() => backend.wasTold('escalation:decide')).toMatchObject([{ sessionId: 'fix', action: 'skip' }]);
+    await w.locator('.cx-ask').getByRole('alertdialog').waitFor({ state: 'detached' });
+    expect(await w.locator('.cx-corner').getByRole('radio', { checked: true }).count()).toBe(0);
+    // Once it is the only one, the keys are its own.
+    await w.keyboard.press('s');
+    await w.keyboard.press('Enter');
+    await expect.poll(() => backend.wasTold('escalation:decide').map((d) => d.sessionId)).toEqual(['fix', 'docs']);
+  }, 30_000);
+
+  it('sends nothing while another chat is still being opened, and then to that one', async () => {
+    const w = await open({ slow: 200 });
+    await openChat(w);
+    const come = backend.holdChats();
+    const side = w.getByRole('navigation');
+    await side.getByRole('button', { name: 'audio', exact: true }).click();
+    await side.getByRole('button', { name: 'Investigate audio clipping', exact: true }).click();
+    const tryToSend = async () => { await box(w).fill('Go on'); await box(w).press('Enter'); await w.waitForTimeout(120); };
+    await tryToSend(); // its folder is being opened
+    await w.locator('.cx-crumbs').getByText('Investigate audio clipping').waitFor();
+    await tryToSend(); // its messages are on their way
+    expect(backend.wasTold('cascade:run')).toEqual([]);
+    come();
+    await expect.poll(async () => { await box(w).press('Enter'); return backend.wasTold('cascade:run').map((r) => [r.sessionId, r.prompt]); }).toEqual([['audio', 'Go on']]);
+  }, 30_000);
+
+  it('never sends to the chat before, where one can\'t be read', async () => {
+    const w = await open();
+    await openChat(w);
+    backend.lose('docs');
+    await w.getByRole('navigation').getByRole('button', { name: 'Write release notes', exact: true }).click();
+    await w.getByText('This chat could not be loaded').waitFor();
+    expect(await w.locator('[data-role="assistant"]').count()).toBe(0);
+    await send(w, 'Still there?');
+    expect(backend.wasTold('cascade:run')[0]).toMatchObject({ sessionId: 'docs' });
+  }, 30_000);
+
+  it('goes back to the folder of a chat picked in the search, after another was opened beside the code', async () => {
+    const w = await open();
+    await openChat(w);
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.getByRole('button', { name: /open (a )?folder/i }).first().click();
+    const folders = () => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.map((c) => c[1]));
+    await expect.poll(folders).toEqual(['/home/v/notes']);
+    await w.keyboard.press('Control+k');
+    const search = w.getByPlaceholder(/search/i);
+    await search.fill('Write release notes');
+    await search.press('Enter');
+    await expect.poll(folders).toEqual(['/home/v/notes', '/home/v/cascade']);
+  }, 30_000);
+
+  it('shows a chat asked for from the code: beside it where it has a place there, else in the chat view', async () => {
+    const w = await open();
+    await openChat(w);
+    const code = () => w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    const find = async (what: string) => { await w.keyboard.press('Control+k'); const search = w.getByPlaceholder(/search/i); await search.fill(what); await search.press('Enter'); };
+    await code();
+    await w.getByRole('navigation').getByRole('button', { name: 'New chat' }).click();
+    await w.getByRole('heading', { name: 'What are we building in cascade?' }).waitFor();
+    await code();
+    await find('Write release notes');
+    await w.locator('.cx-crumbs strong', { hasText: 'Write release notes' }).waitFor();
+    // With the chat beside the code, both stay.
+    await code();
+    await w.getByTitle('Toggle chat panel').click();
+    await find('Fix session refresh');
+    await expect.poll(() => w.getByRole('combobox', { name: 'Chat' }).inputValue()).toBe('fix');
+    await box(w).waitFor();
+  }, 30_000);
+
+  it('starts the new chat asked for beside the code, though another one was still being opened there', async () => {
+    const w = await open({ slow: 300 });
+    await openChat(w);
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.getByTitle('Toggle chat panel').click();
+    const pick = w.getByRole('combobox', { name: 'Chat' });
+    await pick.selectOption({ label: 'Investigate audio clipping' });
+    await pick.selectOption({ label: 'New chat' });
+    await w.waitForTimeout(700);
+    expect(await pick.inputValue()).toBe('');
+    expect(await w.locator('[data-role="assistant"]').count()).toBe(0);
+  }, 30_000);
+
+  it('has room for all of the message box beside the code, whatever the model is called', async () => {
+    const w = await open();
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.getByTitle('Toggle chat panel').click();
+    const all = (await w.locator('.cx-box').boundingBox())!;
+    const inside = async (name: string, what = w.getByRole('button', { name })) => {
+      const at = (await what.boundingBox())!;
+      expect([name, at.x >= all.x, at.x + at.width <= all.x + all.width]).toEqual([name, true, true]);
+    };
+    await w.getByRole('button', { name: /^Model:/ }).click();
+    await inside('the models', w.getByRole('dialog', { name: 'Model' }));
+    await w.getByPlaceholder('model id or .gguf path').fill('/home/v/models/a-model-of-a-very-long-name-Q4_K_M.gguf');
+    await w.getByPlaceholder('model id or .gguf path').press('Enter');
+    for (const name of ['Add pictures', 'Model:', 'Options', 'Send']) await inside(name);
+    await w.getByRole('button', { name: 'Options' }).click();
+    await inside('the options', w.getByRole('dialog', { name: 'Options' }));
+  }, 30_000);
+
+  it('tells of each chat what its own last run cost, by its parts, and whether that is all', async () => {
+    const w = await open();
+    const facts = w.locator('.cx-facts');
+    await openChat(w);
+    await send(w, 'Fix it');
+    backend.run('fix').ends('Fixed.', { 'The fix': 0.021 }, true);
+    await facts.waitFor();
+    const fixed = await facts.innerText();
+    expect(fixed).toContain('$0.031+');
+    await openChat(w, 'Write release notes');
+    backend.forget();
+    await send(w, 'Write them');
+    backend.run('docs').ends('Written.', { 'The notes': 0.005 });
+    await expect.poll(() => facts.count()).toBe(1);
+    expect(await facts.innerText()).not.toBe(fixed);
+    await facts.click();
+    await w.getByText('The notes').waitFor();
+    await openChat(w);
+    await expect.poll(() => facts.innerText()).toBe(fixed);
+    await facts.click();
+    await w.getByText('The fix').waitFor();
+    expect(await w.getByText('The notes').count()).toBe(0);
+  }, 30_000);
+
+  it('counts one agent as one, and leaves the chat to itself', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'What is this?');
+    backend.run('fix').alone('A session store.');
+    await w.locator('.cx-facts').waitFor();
+    expect(await w.locator('.cx-facts').innerText()).toMatch(/^1 agent worked for 3s · \$0\.002$/);
+    expect(await w.getByRole('complementary', { name: 'Agents' }).count()).toBe(0);
+  }, 30_000);
+
+  it('says why a run failed, and nothing of what an answer took that never came', async () => {
+    const w = await open();
+    await openChat(w, 'Write release notes');
+    await send(w, 'Go on');
+    backend.run('docs').fails('The key was refused');
+    await w.getByRole('alert').getByText('Run failed: The key was refused').waitFor();
+    await w.getByRole('button', { name: 'Send' }).waitFor();
+    expect(await w.locator('.cx-facts').count()).toBe(0);
+  }, 30_000);
+
+  it('stops a run from any view', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Go on');
+    backend.run('fix').team();
+    const side = w.getByRole('navigation');
+    await side.getByText('2 agents at work').waitFor();
+    for (const view of ['Insights', 'Code']) {
+      await side.getByRole('button', { name: view, exact: true }).click();
+      await side.getByRole('button', { name: /^Stop/ }).click();
+    }
+    await expect.poll(() => backend.wasTold('session:halt')).toEqual([{ sessionId: 'fix' }, { sessionId: 'fix' }]);
+  }, 30_000);
+
+  it('sends a message as deep as was chosen, and asks before a chat is deleted', async () => {
+    const w = await open();
+    await openChat(w);
+    await w.getByRole('button', { name: 'Options' }).click();
+    await w.getByRole('radio', { name: 'Auto' }).first().focus();
+    await w.keyboard.press('ArrowRight');
+    await w.keyboard.press('Escape');
+    await w.getByRole('button', { name: 'Options: Quick' }).waitFor();
+    await send(w, 'What is 2 + 2?');
+    expect(backend.wasTold('cascade:run')[0]).toMatchObject({ prompt: 'What is 2 + 2?', sessionId: 'fix', forceTier: 'T3' });
+    backend.run('fix').ends('4');
+
+    await w.getByRole('button', { name: 'More for Write release notes' }).click();
+    await w.getByRole('menuitem', { name: 'Delete' }).click();
+    expect(backend.wasTold('DELETE')).toEqual([]);
+    await w.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect.poll(() => backend.wasTold('DELETE')).toEqual([{ pathname: '/api/sessions/docs' }]);
+    await expect.poll(() => w.getByRole('navigation').getByRole('button', { name: 'Write release notes', exact: true }).count()).toBe(0);
+  }, 30_000);
+
+  it.each(['light', 'dark', 'midnight'] as const)('can be read, in its smallest window and in the %s one', async (theme) => {
+    const w = await open({ theme, width: 900, height: 600 });
+    await openChat(w);
+    await send(w, 'Run the tests');
+    const run = backend.run('fix');
+    run.team();
+    run.asks('npm test');
+    await w.getByRole('complementary', { name: 'Agents' }).waitFor();
+    await w.getByRole('alertdialog').waitFor();
+    await w.waitForTimeout(400);
+    const found = await w.evaluate(() => {
+      const channels = (color: string): number[] => {
+        const c = document.createElement('canvas').getContext('2d')!;
+        c.fillStyle = color; c.fillRect(0, 0, 1, 1);
+        const [r = 0, g = 0, b = 0, a = 0] = c.getImageData(0, 0, 1, 1).data;
+        return [r, g, b, a / 255];
+      };
+      const light = (c: number[]): number => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+      /** The ground a text stands on: every half-clear one over the next. Unknown over a picture or a ramp. */
+      const ground = (el: Element | null): number[] | null => {
+        const over: number[][] = [];
+        for (let e = el; e; e = e.parentElement) {
+          const s = getComputedStyle(e);
+          if (s.backgroundImage !== 'none' && !e.classList.contains('cx-graph')) return null;
+          const c = channels(s.backgroundColor);
+          if (c[3]! > 0) over.push(c);
+          if (c[3] === 1) break;
+        }
+        return over.reverse().reduce((under, c) => [0, 1, 2].map((i) => c[i]! * c[3]! + under[i]! * (1 - c[3]!)), [255, 255, 255]);
+      };
+      const faint: string[] = [];
+      let read = 0;
+      for (const el of document.querySelectorAll('#root *')) {
+        const says = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent!.trim()).join('');
+        const at = el.getBoundingClientRect();
+        if (!says || !at.width || el.closest(':disabled')) continue;
+        const on = ground(el);
+        if (!on) continue;
+        read++;
+        const [a, b] = [light(channels(getComputedStyle(el).color)), light(on)].sort((x, y) => y - x) as [number, number];
+        const ratio = (a + 0.05) / (b + 0.05);
+        if (ratio < 4.5) faint.push(`${says.slice(0, 30)}: ${ratio.toFixed(2)}`);
+      }
+      return { read, faint, sideways: document.documentElement.scrollWidth > window.innerWidth, room: document.querySelector('.cx-column')!.getBoundingClientRect().width };
+    });
+    expect(found.read).toBeGreaterThan(25);
+    expect(found.faint).toEqual([]);
+    expect(found.sideways).toBe(false);
+    expect(found.room).toBeGreaterThan(440);
+  }, 30_000);
+});
