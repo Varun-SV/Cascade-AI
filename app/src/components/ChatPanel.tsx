@@ -12,8 +12,7 @@ import { QuestionInChat } from './Questions.js';
 import { useAppDispatch, useAppSelector, finalizeLastMessage, loadTranscript, clearComposerDraft, setBeside, setShowWhyPanel } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
 import { SaidInChat, UpNextList } from './SaidList.js';
-import { composerStep } from '../lib/drafts.js';
-import { unsent, useUnsent } from '../lib/unsent.js';
+import { unsent, useUnsent, writtenIn } from '../lib/unsent.js';
 import { MAX_FILES, readImageFile, uploadAttachment } from '../lib/attachments.js';
 import { agentsOf, doingNow, runLine } from '../lib/run-facts.js';
 import { folderName, sameFolder } from '../lib/projects.js';
@@ -35,8 +34,9 @@ export function ChatPanel({ socket, compact }: Props) {
   const messages = useAppSelector((s) => s.app.messages);
   const sessionId = useAppSelector((s) => s.app.sessionId);
   const { sessions, activeSessionId, backendPort, authToken, agents, crews, whyBySession, costUnknown, workspacePath } = useAppSelector((s) => s.app);
-  const { text: input, files: pending, uploading, problem: fileError } = useUnsent();
-  const setInput = (text: string) => unsent.set({ text });
+  const chat = useAppSelector((s) => writtenIn(s.app));
+  const { text: input, files: pending, uploading, problem: fileError } = useUnsent(chat);
+  const setInput = (text: string) => unsent.set(chat, { text });
   const composerDrafts = useAppSelector((s) => s.app.composerDrafts);
   // Run-in-flight lives in the STORE (runActive), not component state: views are
   // conditionally mounted, so local state died on view switch and took the Stop
@@ -99,55 +99,52 @@ export function ChatPanel({ socket, compact }: Props) {
 
   // A chat handed over from the web: its last message waits here, files and all, to send.
   // It stays saved until it's sent, so leaving the chat first doesn't lose it.
-  // It's that chat's alone: the composer holds it only while that chat is open, and
-  // leaving clears it from the composer (it stays saved, and comes back on return),
-  // so another chat never sends its text or claims its files.
   const currentChat = activeSessionId ?? sessionId ?? '';
   const waitingDraft = composerDrafts[currentChat];
   useEffect(() => {
-    const step = composerStep(unsent.now().draft, currentChat, waitingDraft);
-    if (step.kind === 'keep') return;
+    if (!unsent.lacks(chat, waitingDraft)) return;
     pageDictation().leave(); // or its next words would be written over this
-    unsent.set({ text: step.input, files: step.pending, problem: null, draft: waitingDraft });
-  }, [currentChat, waitingDraft]);
+    unsent.set(chat, { text: waitingDraft.prompt, files: waitingDraft.attachments, problem: null, draft: waitingDraft });
+  }, [chat, waitingDraft]);
 
   // Words appear where the cursor is as they are spoken, to be edited before sending. The
   // recording belongs to this chat: opening another one drops it.
   const boxRef = useRef<HTMLTextAreaElement>(null);
   // A box that comes back with a message in it is gone on with at its end.
-  useEffect(() => { const end = unsent.now().text.length; boxRef.current?.setSelectionRange(end, end); }, []);
+  useEffect(() => { const end = unsent.of(chat).text.length; boxRef.current?.setSelectionRange(end, end); }, [chat]);
   const dictation = useDictation(input, setInput, boxRef, currentChat);
 
+  // They are for the chat they were added in, whichever is open once they are there.
   const addFiles = async (files: File[]) => {
     if (!files.length) return;
-    unsent.set({ problem: null, uploading: true });
+    unsent.set(chat, { problem: null, uploading: true });
     try {
       for (const file of files) {
-        if (unsent.now().files.length >= MAX_FILES) { unsent.set({ problem: `A message can carry ${MAX_FILES} files.` }); break; }
+        if (unsent.of(chat).files.length >= MAX_FILES) { unsent.set(chat, { problem: `A message can carry ${MAX_FILES} files.` }); break; }
         const read = await readImageFile(file);
-        if ('error' in read) { unsent.set({ problem: read.error }); continue; }
+        if ('error' in read) { unsent.set(chat, { problem: read.error }); continue; }
         try {
           const ref = await uploadAttachment(backendPort, authToken, read);
-          unsent.set({ files: [...unsent.now().files, ref] });
+          unsent.set(chat, { files: [...unsent.of(chat).files, ref] });
         } catch (e) {
-          unsent.set({ problem: e instanceof Error ? e.message : 'That file could not be added.' });
+          unsent.set(chat, { problem: e instanceof Error ? e.message : 'That file could not be added.' });
         }
       }
     } finally {
-      unsent.set({ uploading: false });
+      unsent.set(chat, { uploading: false });
     }
   };
 
   const canSend = !!input.trim() && !!socket && !uploading && !dictation.pending;
   const send = () => {
     if (!canSend) return;
-    if (streaming && pending.length) { unsent.set({ problem: 'A message with a file can go once this answer is done.' }); return; }
+    if (streaming && pending.length) { unsent.set(chat, { problem: 'A message with a file can go once this answer is done.' }); return; }
     messageSent(dictation.takeDictated());
     const text = input.trim();
-    unsent.set({ text: '', problem: null });
+    unsent.set(chat, { text: '', problem: null });
     if (streaming) { say(text); return; }
     const sid = ask(text, { files: pending });
-    unsent.set({ files: [], draft: undefined });
+    unsent.set(chat, { files: [], draft: undefined });
     if (composerDrafts[sid]) dispatch(clearComposerDraft(sid));
     setSessionDone(false);
   };
@@ -173,7 +170,7 @@ export function ChatPanel({ socket, compact }: Props) {
 
   const composer = (
     <Composer
-      boxRef={boxRef} text={input} onText={setInput} files={pending} onAddFiles={(f) => void addFiles(f)} onRemoveFile={(id) => unsent.set({ files: unsent.now().files.filter((x) => x.id !== id) })}
+      boxRef={boxRef} text={input} onText={setInput} files={pending} onAddFiles={(f) => void addFiles(f)} onRemoveFile={(id) => unsent.set(chat, { files: unsent.of(chat).files.filter((x) => x.id !== id) })}
       uploading={uploading} problem={fileError} dictation={dictation} running={streaming} canSend={canSend} onSend={send} compact={compact} first={messages.length === 0}
       // Target the actual in-flight run; the store's runActive is only cleared by the global
       // session:complete/error handlers, so the button stays until the backend confirms the halt.

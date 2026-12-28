@@ -3,6 +3,9 @@ import type { Socket } from 'socket.io-client';
 import { ChevronDown, ChevronRight, MessageSquareText, RotateCcw, SkipForward } from 'lucide-react';
 import { useAppDispatch, useAppSelector, dequeueEscalation } from '../store/index.js';
 import { choicesFor, clock, draftPreview, readIssues, wordCount, type EscalationChoice } from '../lib/escalation-view.js';
+import { useAnswer } from '../lib/answering.js';
+
+const NONE = {};
 
 /**
  * A section stopped and asked a question, in its chat over the message box:
@@ -23,14 +26,13 @@ export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; 
   const waiting = all.filter((e) => e.sessionId === sessionId);
   const pending = waiting[0] ?? null;
   const queued = waiting.length;
-  const [choice, setChoice] = useState<EscalationChoice | null>(null);
-  const [note, setNote] = useState('');
+  // A different section asking starts from nothing: guidance never carries across.
+  const [{ choice, note }, put] = useAnswer<{ choice: EscalationChoice | null; note: string }>(pending ?? NONE, { choice: pending?.question ? 'guidance' : null, note: '' });
   const [showDraft, setShowDraft] = useState(false);
   const [showGoal, setShowGoal] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
-  // A different section asking starts from nothing: guidance never carries across.
-  useEffect(() => { setChoice(pending?.question ? 'guidance' : null); setNote(''); setShowDraft(false); setShowGoal(false); }, [pending?.sectionId, pending?.taskId, pending?.requestId]);
+  useEffect(() => { setShowDraft(false); setShowGoal(false); }, [pending?.sectionId, pending?.taskId, pending?.requestId]);
 
   useEffect(() => {
     if (!pending) return;
@@ -66,7 +68,7 @@ export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; 
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       const hit = choicesFor(pending.question).find((c) => c.key.toLowerCase() === e.key.toLowerCase());
-      if (hit) { e.preventDefault(); setChoice(hit.id); }
+      if (hit) { e.preventDefault(); put({ choice: hit.id }); }
       // Enter on a focused button or link is that control's own (View, a card, the goal):
       // it confirms only when nothing interactive has the focus.
       else if (e.key === 'Enter' && ready && !(e.target instanceof Element && e.target.closest('button, a, [role="button"], [role="radio"], summary'))) { e.preventDefault(); decide(); }
@@ -200,7 +202,7 @@ export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; 
                   type="button"
                   role="radio"
                   aria-checked={on}
-                  onClick={() => setChoice(c.id)}
+                  onClick={() => put({ choice: c.id })}
                   style={{
                     display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'left', cursor: 'pointer', padding: '10px 12px', borderRadius: 9,
                     border: `1px solid ${on ? 'color-mix(in srgb, var(--t2) 70%, transparent)' : 'var(--border)'}`,
@@ -226,7 +228,7 @@ export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; 
               // Focused as it appears: the next keys typed are the notes, never a shortcut.
               autoFocus
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => put({ note: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); decide(); }
               }}

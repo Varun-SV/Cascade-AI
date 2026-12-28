@@ -205,6 +205,74 @@ describe('the desktop window', () => {
     expect(await w.locator('.cx-files').count()).toBe(0);
   }, 30_000);
 
+  it('keeps what is written, and a picture on its way, with the chat it is for', async () => {
+    const w = await open();
+    await openChat(w);
+    await box(w).fill('For the refresh');
+    const taken = backend.holdUploads();
+    await w.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await w.getByText('Adding…').waitFor();
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await openChat(w, 'Write release notes');
+    expect(await box(w).inputValue()).toBe('');
+    await box(w).fill('For the notes');
+    taken();
+    await w.waitForTimeout(150);
+    expect(await w.locator('.cx-files').count()).toBe(0);
+    await openChat(w);
+    expect(await box(w).inputValue()).toBe('For the refresh');
+    await w.locator('.cx-files').getByText('shot.png').waitFor();
+    // What was typed before a first message goes along to another project.
+    await w.getByRole('navigation').getByRole('button', { name: 'New chat', exact: true }).click();
+    await box(w).fill('Something new');
+    await w.getByRole('button', { name: 'New chat in audio' }).click();
+    await w.getByRole('heading', { name: 'What are we building in audio?' }).waitFor();
+    expect(await box(w).inputValue()).toBe('Something new');
+  }, 30_000);
+
+  it('keeps what was put into a question, wherever that is asked', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Build it');
+    backend.run('fix').plans();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Leave out: Web app' }).click();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Change it' }).click();
+    await w.getByLabel('What should be different?').fill('Add a changelog');
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    const corner = w.locator('.cx-corner');
+    expect(await corner.getByLabel('What should be different?').inputValue()).toBe('Add a changelog');
+    await corner.getByRole('button', { name: 'Back', exact: true }).click();
+    await corner.getByRole('button', { name: /is waiting/ }).click();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Go ahead with 2 of 3' }).click();
+    await expect.poll(() => backend.wasTold('plan:decision').length).toBe(1);
+    expect(backend.wasTold('plan:decision')[0]).toMatchObject({ approved: true, editedPlan: { sections: [{ sectionTitle: 'Backend' }, { sectionTitle: 'Tests' }] } });
+    // A plan made anew is another.
+    backend.run('fix').plans();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Go ahead', exact: true }).click();
+
+    backend.run('fix').stops();
+    await w.locator('.cx-ask').getByRole('radio').first().click();
+    await w.getByLabel('Notes for Backend').fill('Use port 8080');
+    await w.keyboard.press('Control+k');
+    expect(await corner.getByLabel('Notes for Backend').inputValue()).toBe('Use port 8080');
+    await w.keyboard.press('Escape');
+    expect(await w.locator('.cx-ask').getByLabel('Notes for Backend').inputValue()).toBe('Use port 8080');
+  }, 30_000);
+
+  it('goes back to the folder of a chat picked in the search, after another was opened beside the code', async () => {
+    const w = await open();
+    await openChat(w);
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.getByRole('button', { name: /open (a )?folder/i }).first().click();
+    const folders = () => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.map((c) => c[1]));
+    await expect.poll(folders).toEqual(['/home/v/notes']);
+    await w.keyboard.press('Control+k');
+    const search = w.getByPlaceholder(/search/i);
+    await search.fill('Write release notes');
+    await search.press('Enter');
+    await expect.poll(folders).toEqual(['/home/v/notes', '/home/v/cascade']);
+  }, 30_000);
+
   it('has room for all of the message box beside the code, whatever the model is called', async () => {
     const w = await open();
     await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();

@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Landmark, X, Undo2 } from 'lucide-react';
 import { useAppDispatch, useAppSelector, setPendingPlan, type PendingPlan } from '../store/index.js';
 import { money } from '../lib/run-facts.js';
+import { useAnswer } from '../lib/answering.js';
+
+const NONE = {};
 
 /**
  * The boardroom: a Complex/Moderate run pauses here (planApproval in Settings)
@@ -16,23 +18,18 @@ import { money } from '../lib/run-facts.js';
 export function PlanQuestion({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
   const pending = useAppSelector((s) => s.app.pendingPlan);
-  const [dropped, setDropped] = useState<Set<number>>(new Set());
-  const [noteMode, setNoteMode] = useState(false);
-  const [note, setNote] = useState('');
-
-  // Reset per-plan editing state when a new plan arrives (re-plan rounds
-  // deliver a fresh payload for the same session).
-  useEffect(() => { setDropped(new Set()); setNoteMode(false); setNote(''); }, [pending?.taskId, pending?.plan]);
+  /** The sections left out, by their place, and what is to be different: null while that is not asked. A plan made anew is another. */
+  const [{ dropped, note }, put] = useAnswer<{ dropped: number[]; note: string | null }>(pending?.plan ?? NONE, { dropped: [], note: null });
 
   if (!pending) return null;
 
   const sections = pending.plan.sections ?? [];
-  const keptCount = sections.length - dropped.size;
+  const keptCount = sections.length - dropped.length;
 
   const decide = (approved: boolean, steerNote?: string) => {
     let editedPlan: PendingPlan['plan'] | undefined;
-    if (approved && dropped.size > 0 && keptCount > 0) {
-      editedPlan = { ...pending.plan, sections: sections.filter((_, i) => !dropped.has(i)) };
+    if (approved && dropped.length > 0 && keptCount > 0) {
+      editedPlan = { ...pending.plan, sections: sections.filter((_, i) => !dropped.includes(i)) };
     }
     socket?.emit('plan:decision', {
       sessionId: pending.sessionId,
@@ -44,12 +41,8 @@ export function PlanQuestion({ socket }: { socket: Socket | null }) {
   };
 
   const toggleDrop = (i: number) => {
-    setDropped((prev) => {
-      const next = new Set(prev);
-      if (next.has(i)) next.delete(i);
-      else if (sections.length - next.size > 1) next.add(i); // never drop the last
-      return next;
-    });
+    if (dropped.includes(i)) put({ dropped: dropped.filter((d) => d !== i) });
+    else if (keptCount > 1) put({ dropped: [...dropped, i] }); // never drop the last
   };
 
   return (
@@ -64,7 +57,7 @@ export function PlanQuestion({ socket }: { socket: Socket | null }) {
 
         <ol style={{ margin: '12px 0 0', padding: 0, listStyle: 'none', borderTop: '1px solid var(--border)' }}>
           {sections.map((s, i) => {
-            const isDropped = dropped.has(i);
+            const isDropped = dropped.includes(i);
             const workers = s.t3Subtasks?.length ?? 0;
             return (
               <li key={`${s.sectionTitle}-${i}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '9px 0', borderBottom: '1px solid var(--border)' }}>
@@ -95,30 +88,30 @@ export function PlanQuestion({ socket }: { socket: Socket | null }) {
             : <>It takes <b>{keptCount} manager{keptCount !== 1 ? 's' : ''}</b> and <b>{pending.t3Count} worker{pending.t3Count !== 1 ? 's' : ''}</b>, about <b>{money(pending.estCostUsd)}</b></>}
         </p>
 
-        {noteMode ? (
+        {note !== null ? (
           <>
             <input
               autoFocus
               value={note}
               aria-label="What should be different?"
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => put({ note: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && note.trim()) { e.preventDefault(); decide(true, note.trim()); }
-                else if (e.key === 'Escape') { e.preventDefault(); setNoteMode(false); setNote(''); }
+                else if (e.key === 'Escape') { e.preventDefault(); put({ note: null }); }
               }}
               placeholder="What should be different? e.g. split step 2, add tests, no docs"
               style={{ width: '100%', height: 36, marginTop: 12, padding: '0 12px', background: 'var(--bg-base)', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-md)', color: 'var(--text)', font: 'inherit', fontSize: 13 }}
             />
             <div className="cx-q-acts">
-              <button type="button" className="cx-btn" onClick={() => { setNoteMode(false); setNote(''); }}>Back</button>
+              <button type="button" className="cx-btn" onClick={() => put({ note: null })}>Back</button>
               <button type="button" className="cx-btn is-main" disabled={!note.trim()} onClick={() => decide(true, note.trim())}>Plan again</button>
             </div>
           </>
         ) : (
           <div className="cx-q-acts">
             <button type="button" className="cx-btn is-no" onClick={() => decide(false)}>Stop the run</button>
-            <button type="button" className="cx-btn" onClick={() => setNoteMode(true)}>Change it</button>
-            <button type="button" className="cx-btn is-main" onClick={() => decide(true)}>{dropped.size > 0 ? `Go ahead with ${keptCount} of ${sections.length}` : 'Go ahead'}</button>
+            <button type="button" className="cx-btn" onClick={() => put({ note: '' })}>Change it</button>
+            <button type="button" className="cx-btn is-main" onClick={() => decide(true)}>{dropped.length > 0 ? `Go ahead with ${keptCount} of ${sections.length}` : 'Go ahead'}</button>
           </div>
         )}
       </div>

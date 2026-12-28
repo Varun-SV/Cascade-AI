@@ -66,6 +66,7 @@ export async function startWindow(dist: string, browser: Browser) {
           getConfig: async () => ({ provider: 'anthropic', hasCredential: true, workspace: '/home/v/cascade', onboardingDone: true }),
           getSettings: async () => ({ providersWithKey: ['anthropic'] }),
           listModels: async () => ({ models: [] }),
+          selectDirectory: async () => '/home/v/notes',
           fs: { readDir: async () => [] },
           theme: { get: async () => ({ preference: set.theme, shouldUseDark: set.theme !== 'light' }), set: async () => ({}), onChanged: () => {} },
         },
@@ -88,6 +89,8 @@ export async function startWindow(dist: string, browser: Browser) {
       team: () => { agent('T1', 'T1', 'Plan the fix', 'COMPLETED'); agent('m', 'T2', 'Session refresh', 'ACTIVE', 'T1', 'Reading the results'); agent('a', 'T3', 'Fix the refresh', 'COMPLETED', 'm'); agent('b', 'T3', 'Write the test', 'ACTIVE', 'm', 'Using tool: shell'); },
       says: (text: string) => io.emit('stream:token', { sessionId, tierId: 'm', text, primary: true }),
       asks: (command: string) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'Write the test' }),
+      plans: () => io.emit('plan:approval-required', { sessionId, taskId: 't', t3Count: 3, estCostUsd: 0.12, plan: { reasoning: 'Three parts', sections: ['Backend', 'Web app', 'Tests'].map((sectionTitle) => ({ sectionTitle, description: `The ${sectionTitle}`, t3Subtasks: [{}] })) } }),
+      stops: () => io.emit('escalation:decision-required', { sessionId, taskId: 't', requestId: 'r1', sectionId: 's1', sectionTitle: 'Backend', issues: ['It does not start'], summary: 'A server', timeoutMs: 300_000 }),
       fails: (error: string) => {
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0, totalTokens: 0, costByTier: {}, durationMs: 300 });
         io.emit('session:error', { sessionId, error });
