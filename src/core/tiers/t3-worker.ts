@@ -752,12 +752,16 @@ export class T3Worker extends BaseTier implements Steerable {
    * (by their path in the project).
    * What differs from that later is somebody else's doing, and is not undone with it.
    */
-  private async noteLeft(kept: readonly string[], changed: readonly string[]): Promise<void> {
-    if (!this.store?.keepsFiles || !(kept.length || changed.length)) return;
+  private async noteLeft(kept: readonly string[], changed: readonly string[], found?: ReadonlyMap<string, string>): Promise<void> {
+    if (!this.store?.keepsFiles || !(kept.length || changed.length || found?.size)) return;
     const known = this.store.filesKept(this.taskId);
-    for (const file of new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f))])) {
+    const files = new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f)), ...(found?.keys() ?? [])]);
+    for (const file of files) {
       const real = known.get(file);
-      if (real !== undefined) this.store.fileLeft(this.taskId, file, markOf(await lookWhereKept(file, real)));
+      if (real === undefined) continue;
+      const mark = markOf(await lookWhereKept(file, real));
+      // A command says nothing of what it wrote, or took away: what differs from before it is its doing.
+      if (found?.get(file) !== mark) this.store.fileLeft(this.taskId, file, mark);
     }
   }
 
@@ -766,9 +770,15 @@ export class T3Worker extends BaseTier implements Steerable {
    * one since the run wrote it would pass for the command's own work. One whose place leads elsewhere by
    * now is somebody else's doing, too, and not read.
    */
-  private async noteFound(): Promise<void> {
-    if (!this.store?.keepsFiles) return;
-    for (const [file, real] of this.store.filesKept(this.taskId)) this.store.fileFound(this.taskId, file, markOf(await lookWhereKept(file, real)));
+  private async noteFound(): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    if (!this.store?.keepsFiles) return found;
+    for (const [file, real] of this.store.filesKept(this.taskId)) {
+      const mark = markOf(await lookWhereKept(file, real));
+      found.set(file, mark);
+      this.store.fileFound(this.taskId, file, mark);
+    }
+    return found;
   }
 
   setStore(store: MemoryStore, sessionId: string): void {
@@ -2145,6 +2155,8 @@ export class T3Worker extends BaseTier implements Steerable {
     const toolStartMs = Date.now();
     /** The files it kept as they were, about to change them. */
     const kept: string[] = [];
+    /** And, before a command, how the run's files were. */
+    let found: Map<string, string> | undefined;
     // A picture is of the page after the last browser action. One that ran
     // since and sent none — a fill, or a page whose picture was withheld —
     // leaves the older picture showing a page that is no longer there, under
@@ -2164,7 +2176,7 @@ export class T3Worker extends BaseTier implements Steerable {
       : undefined;
     try {
       this.noteRan(tc.name);
-      if (runsCommand) await this.noteFound();
+      if (runsCommand) found = await this.noteFound();
       const result = await this.toolRegistry.execute(tc.name, tc.input, {
         tierId: this.id,
         sessionId: this.taskId,
@@ -2204,7 +2216,7 @@ export class T3Worker extends BaseTier implements Steerable {
       });
       commandEnded?.();
       const changed = commandOver?.() ?? [];
-      await this.noteLeft(kept, changed);
+      await this.noteLeft(kept, found ? [] : changed, found);
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -2270,7 +2282,7 @@ export class T3Worker extends BaseTier implements Steerable {
     } catch (err) {
       commandEnded?.();
       const changed = commandOver?.() ?? watched?.();
-      await this.noteLeft(kept, changed ?? []);
+      await this.noteLeft(kept, found ? [] : changed ?? [], found);
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });

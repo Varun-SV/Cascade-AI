@@ -422,6 +422,24 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [made] });
   });
 
+  it('has a file that a command of the run took away for the run\'s own work, and puts it back', async () => {
+    store.keepFiles();
+    let folder = '';
+    const { cascade, dir: at } = await start('T3', { work: (a) => {
+      if (a.nth === 1) return { toolCalls: [{ id: '1', name: 'file_edit', input: { path: 'old.txt', old_string: 'one', new_string: 'two' } }] };
+      return a.nth === 2 ? { toolCalls: [{ id: '2', name: 'shell', input: { command: process.platform === 'win32' ? 'del old.txt' : 'unlink old.txt' } }] } : 'Took old.txt away.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    const old = path.join(folder, 'old.txt');
+    await fs.writeFile(old, 'one\n');
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    await cascade.run({ prompt: 'Change old.txt, then take it away', approvalCallback: async () => ({ approved: true, always: true }) });
+    expect(await listed()).toEqual([['old.txt', { added: 0, removed: 1, lines: '-one', gone: true }]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
+    expect(await fs.readFile(old, 'utf-8')).toBe('one\n');
+  });
+
   it('has a file for changed by hand that a command of the run wrote after that, too', async () => {
     store.keepFiles();
     let folder = '';
