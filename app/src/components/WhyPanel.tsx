@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Gauge, Cpu, RefreshCcw, ShieldAlert, X, PiggyBank, HelpCircle } from 'lucide-react';
 import { useAppDispatch, useAppSelector, setShowWhyPanel, setWhyReport, type WhyReport } from '../store/index.js';
+import { agentsOf } from '../lib/run-facts.js';
 
 const KIND_META: Record<WhyReport['decisions'][number]['kind'], { label: string; icon: typeof Gauge; color: string }> = {
   complexity: { label: 'Complexity', icon: Gauge,       color: 'var(--t1)' },
@@ -23,7 +24,7 @@ export function WhyPanel() {
   const dispatch = useAppDispatch();
   const open = useAppSelector((s) => s.app.showWhyPanel);
   const { whyBySession, activeSessionId, sessionId, backendPort, authToken } = useAppSelector((s) => s.app);
-  const agents = useAppSelector((s) => s.app.agents);
+  const { agents, crews } = useAppSelector((s) => s.app);
   const currentSessionId = activeSessionId ?? sessionId;
   const report = currentSessionId ? whyBySession[currentSessionId] : undefined;
   const [fetchState, setFetchState] = useState<'idle' | 'loading' | 'missing'>('idle');
@@ -33,8 +34,8 @@ export function WhyPanel() {
   // Cascade Auto per-subtask overrides the tier-level trail can't show.
   const modelsUsed = (() => {
     const byModel = new Map<string, { tiers: Set<string>; count: number }>();
-    for (const a of agents) {
-      if (a.sessionId !== currentSessionId || !a.model) continue;
+    for (const a of agentsOf(agents, currentSessionId, crews[currentSessionId ?? ''])) {
+      if (!a.model) continue;
       const entry = byModel.get(a.model) ?? { tiers: new Set<string>(), count: 0 };
       entry.tiers.add(a.tier);
       entry.count++;

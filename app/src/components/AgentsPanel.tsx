@@ -7,8 +7,9 @@ import { NodeDetailPanel } from './NodeDetailPanel.js';
 const over = (a: AgentNode): boolean => a.status !== 'ACTIVE' && a.status !== 'IDLE';
 
 /** Who works on this chat, beside it: the graph, and below it the one that was picked. */
-export function AgentsPanel({ agents, sessionId, wide, onWide }: { agents: AgentNode[]; sessionId: string | null; wide: boolean; onWide: () => void }) {
+export function AgentsPanel({ agents, sessionId }: { agents: AgentNode[]; sessionId: string | null }) {
   const dispatch = useAppDispatch();
+  const wide = useAppSelector((s) => s.app.beside === 'wide');
   const messages = useAppSelector((s) => s.app.commsEvents.length);
   const done = agents.filter(over).length;
   return (
@@ -20,7 +21,7 @@ export function AgentsPanel({ agents, sessionId, wide, onWide }: { agents: Agent
         {done > 0 && <button type="button" className="cx-icon" aria-label="Hide those that are done" title="Hide those that are done" onClick={() => sessionId && dispatch(dismissCompletedNodes(sessionId))}><Eraser size={15} /></button>}
         <button type="button" className="cx-icon" aria-label="What they tell each other" title="What they tell each other" onClick={() => dispatch(openBottomTab('comms'))}><Radio size={15} />{messages > 0 && messages}</button>
         <HelpButton context="how-tiers-work" />
-        <button type="button" className="cx-icon" aria-pressed={wide} aria-label={wide ? 'Beside the chat' : 'Over the whole window'} title={wide ? 'Beside the chat' : 'Over the whole window'} onClick={onWide}>{wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+        <button type="button" className="cx-icon" aria-pressed={wide} aria-label={wide ? 'Beside the chat' : 'Over the whole window'} title={wide ? 'Beside the chat' : 'Over the whole window'} onClick={() => dispatch(setBeside(wide ? 'open' : 'wide'))}>{wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
         <button type="button" className="cx-icon" aria-label="Close" title="Close" onClick={() => dispatch(setBeside('closed'))}><X size={16} /></button>
       </div>
       <div className="cx-graph agent-graph">

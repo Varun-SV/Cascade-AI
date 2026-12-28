@@ -50,6 +50,17 @@ describe('the desktop window', () => {
     expect(await w.locator('[data-role="assistant"] table').count()).toBe(1);
   }, 30_000);
 
+  it('says in which folder a message works, where that is not the one of its chat', async () => {
+    const w = await open({ refuses: '/home/v/audio' });
+    await w.getByRole('navigation').getByRole('button', { name: 'audio', exact: true }).click();
+    await openChat(w, 'Investigate audio clipping');
+    // It can be read, but the app still works in the other folder.
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/^cascade\s*\/\s*Investigate audio clipping/);
+    await w.getByText('This chat belongs to audio. What you send now works in cascade').waitFor();
+    await openChat(w);
+    expect(await w.getByText('This chat belongs to').count()).toBe(0);
+  }, 30_000);
+
   it('shows several agents at work beside the chat by itself, and what the run came to over its answer', async () => {
     const w = await open();
     await openChat(w);
@@ -74,6 +85,25 @@ describe('the desktop window', () => {
     await openChat(w, 'Write release notes');
     await openChat(w);
     await beside.waitFor();
+  }, 30_000);
+
+  it('counts for an answer those who worked on it, not those of the answers before', async () => {
+    const w = await open();
+    await openChat(w);
+    const beside = w.getByRole('complementary', { name: 'Agents' });
+    await send(w, 'Run the tests');
+    backend.run('fix').team();
+    backend.run('fix').ends('They pass.');
+    await w.getByRole('button', { name: /^4 agents worked/ }).waitFor();
+    backend.forget();
+    await send(w, 'Thanks. What is 2 + 2?');
+    await w.waitForTimeout(150);
+    expect(await beside.count()).toBe(1); // it does not come and go while the next one gets under way
+    backend.run('fix').agent('quick', 'T3', 'Direct request', 'ACTIVE', undefined, 'Answering');
+    backend.run('fix').ends('4');
+    await w.getByRole('button', { name: /^1 agent worked/ }).waitFor();
+    expect(await w.getByRole('button', { name: /^4 agents worked/ }).count()).toBe(0);
+    expect(await beside.count()).toBe(0);
   }, 30_000);
 
   it('asks in the chat whether a tool may be used, and no key typed below answers it', async () => {
@@ -119,6 +149,19 @@ describe('the desktop window', () => {
     await w.locator('.cx-ask').getByRole('alertdialog', { name: 'Allow shell?' }).waitFor();
     expect(await corner.count()).toBe(0);
     await w.getByRole('button', { name: 'Allow once' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
+  }, 30_000);
+
+  it('asks in the corner, too, while the agents have the whole window', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the tests');
+    backend.run('fix').team();
+    await w.getByRole('button', { name: 'Over the whole window' }).click();
+    expect(await box(w).count()).toBe(0);
+    backend.run('fix').asks('npm test');
+    await w.locator('.cx-corner').getByRole('button', { name: /is waiting/ }).click();
+    await w.locator('.cx-ask').getByRole('button', { name: 'Allow once' }).click();
     await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
   }, 30_000);
 

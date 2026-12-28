@@ -15,6 +15,7 @@ import { SaidInChat, UpNextList } from './SaidList.js';
 import { composerStep } from '../lib/drafts.js';
 import { MAX_FILES, readImageFile, uploadAttachment } from '../lib/attachments.js';
 import { agentsOf, doingNow, runLine } from '../lib/run-facts.js';
+import { folderName, sameFolder } from '../lib/projects.js';
 import { openSession } from '../utils/sessionLoad.js';
 
 interface Props {
@@ -32,7 +33,7 @@ export function ChatPanel({ socket, compact }: Props) {
   const dispatch = useAppDispatch();
   const messages = useAppSelector((s) => s.app.messages);
   const sessionId = useAppSelector((s) => s.app.sessionId);
-  const { sessions, activeSessionId, backendPort, authToken, agents, whyBySession, costUnknown } = useAppSelector((s) => s.app);
+  const { sessions, activeSessionId, backendPort, authToken, agents, crews, whyBySession, costUnknown, workspacePath } = useAppSelector((s) => s.app);
   const [input, setInput] = useState('');
   // Files for the next message: uploaded to the local backend as they're added.
   const [pending, setPending] = useState<ChatAttachmentRef[]>([]);
@@ -165,7 +166,8 @@ export function ChatPanel({ socket, compact }: Props) {
   );
   const currentSessionId = activeSessionId ?? sessionId ?? '';
 
-  const here = agentsOf(agents, currentSessionId);
+  const here = agentsOf(agents, currentSessionId, crews[currentSessionId]);
+  const own = sessions.find((s) => s.sessionId === currentSessionId)?.workspacePath;
   const last = messages.at(-1);
   // What the last run came to stands over its answer, once it is over and there is one.
   const report = whyBySession[currentSessionId];
@@ -190,6 +192,9 @@ export function ChatPanel({ socket, compact }: Props) {
   const above = (
     <>
       <QuestionInChat socket={socket} />
+      {own && workspacePath && !sameFolder(own, workspacePath) && (
+        <p role="note" style={{ margin: '0 4px 8px', color: 'var(--warn)', fontSize: 12.5, lineHeight: 1.5 }}>This chat belongs to {folderName(own)}. What you send now works in {folderName(workspacePath)}, the folder that is open.</p>
+      )}
       <UpNextList items={saidHere} onNow={(id) => setCourse(id, 'change')} onSend={sendWaiting} onRemove={takeBack} />
     </>
   );

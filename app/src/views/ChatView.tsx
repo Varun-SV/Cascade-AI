@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Folder, Network, TerminalSquare } from 'lucide-react';
 import { AgentsPanel } from '../components/AgentsPanel.js';
@@ -11,15 +10,16 @@ import { useAppDispatch, useAppSelector, setBeside, setShowWhyPanel, toggleTermi
 /** The chat, with those who work on it beside it. */
 export function ChatView({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
-  const { agents: everyone, dismissedNodeIds, activeSessionId, sessionId, sessions, workspacePath, beside, messages, totalCostUsd, totalTokens, costUnknown, terminalVisible, showWhyPanel } = useAppSelector((s) => s.app);
+  const { agents: everyone, crews, runActive, runSessionId, dismissedNodeIds, activeSessionId, sessionId, sessions, workspacePath, beside, messages, totalCostUsd, totalTokens, costUnknown, terminalVisible, showWhyPanel } = useAppSelector((s) => s.app);
   const here = activeSessionId ?? sessionId;
-  const agents = agentsOf(everyone, here, dismissedNodeIds);
-  const open = isBeside(beside, agents.length);
-  const [wide, setWide] = useState(false);
-  useEffect(() => { if (!open) setWide(false); }, [open]);
+  const crew = crews[here ?? ''];
+  const agents = agentsOf(everyone, here, crew, dismissedNodeIds);
+  const open = isBeside(beside, agents.length, runActive && runSessionId === here ? crew?.before : 0);
+  const wide = beside === 'wide';
 
   const chat = sessions.find((s) => s.sessionId === here);
-  const folder = chat?.workspacePath || workspacePath;
+  // The one the next message works in, which is the chat's own unless that could not be opened.
+  const folder = workspacePath || chat?.workspacePath;
   const working = agents.filter((a) => a.status === 'ACTIVE').length;
   return (
     <div className="cx-chatview">
@@ -49,7 +49,7 @@ export function ChatView({ socket }: { socket: Socket | null }) {
           <div style={{ flex: 1, minHeight: 0 }}><ChatPanel socket={socket} /></div>
         </div>
       )}
-      {open && <AgentsPanel agents={agents} sessionId={here} wide={wide} onWide={() => setWide((w) => !w)} />}
+      {open && <AgentsPanel agents={agents} sessionId={here} />}
     </div>
   );
 }

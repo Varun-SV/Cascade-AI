@@ -297,10 +297,12 @@ export interface CloudUser { id: string; email: string | null; name: string | nu
 
 export function App() {
   const dispatch = useAppDispatch();
-  const { backendPort, authToken, helpContext, showSettings, onboardingDone, backendError, view, sessionId, runSessionId, activeSessionId, sessionSidebarCollapsed, beside, agents, dismissedNodeIds } = useAppSelector((s) => s.app);
+  const { backendPort, authToken, helpContext, showSettings, onboardingDone, backendError, view, sessionId, runSessionId, activeSessionId, sessionSidebarCollapsed, beside, agents, crews, runActive, dismissedNodeIds } = useAppSelector((s) => s.app);
+  const here = activeSessionId ?? sessionId;
+  const crew = crews[here ?? ''];
   // Beside code, and where the window has no room for it and the agents, the sidebar is a slim one.
   const narrow = useNarrow(1120);
-  const mustRail = view === 'code' || (narrow && view === 'chat' && isBeside(beside, agentsOf(agents, activeSessionId ?? sessionId, dismissedNodeIds).length));
+  const mustRail = view === 'code' || (narrow && view === 'chat' && beside !== 'wide' && isBeside(beside, agentsOf(agents, here, crew, dismissedNodeIds).length, runActive && runSessionId === here ? crew?.before : 0));
   // Local, not redux: read once at startup and shown on exactly one screen.
   const [migrationNotice, setMigrationNotice] = useState<string | undefined>();
   // The workspace this install already had. Only onboarding consumes it, to

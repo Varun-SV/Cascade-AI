@@ -2,7 +2,7 @@ import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
 import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
-import type { Beside } from '../lib/run-facts.js';
+import type { Beside, Crew } from '../lib/run-facts.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type ViewMode = 'onboarding' | 'chat' | 'code' | 'browser' | 'insights';
@@ -127,6 +127,8 @@ export interface AppState {
   pendingApprovals: PendingApproval[];
   /** Whether the agents stand beside the chat on screen, as chosen for it (lib/run-facts.ts). */
   beside: Beside;
+  /** Who worked on the last run of each chat: `agents` keeps those of all its runs. */
+  crews: Record<string, Crew>;
   /** Agent node selected in the graph (shows its live detail panel). */
   selectedNodeId: string | null;
   /** Transient peer-communication edges, auto-expired shortly after arriving. */
@@ -298,6 +300,7 @@ const initialState: AppState = {
   onboardingDone: true, // assume done until we check IPC; avoids onboarding flash
   pendingApprovals: [],
   beside: 'auto',
+  crews: {},
   selectedNodeId: null,
   peerEdges: [],
   forceTier: 'auto',
@@ -328,6 +331,8 @@ function showAnswerSoFar(state: AppState): void {
 
 /** An agent as it stands now. What a status update leaves out stays: its stream and thinking, never sent again, and its model, sent once known. */
 function takeAgent(state: AppState, now: AgentNode): void {
+  const crew = state.runActive && now.sessionId === state.runSessionId ? state.crews[now.sessionId ?? ''] : undefined;
+  if (crew && !crew.ids.includes(now.id)) crew.ids.push(now.id);
   const i = state.agents.findIndex((a) => a.id === now.id);
   const had = state.agents[i];
   if (!had) { state.agents.push(now); return; }
@@ -422,8 +427,11 @@ const appSlice = createSlice({
     // Run lifecycle — dispatched wherever a run starts (lib/useAsk.ts) and
     // ended by the GLOBAL session:complete/session:error handlers in App.tsx.
     runStarted(state, action: PayloadAction<{ sessionId: string }>) {
+      const { sessionId } = action.payload;
+      const last = state.crews[sessionId]?.ids ?? state.agents.filter((a) => a.sessionId === sessionId);
+      state.crews[sessionId] = { ids: [], before: last.length };
       state.runActive = true;
-      state.runSessionId = action.payload.sessionId;
+      state.runSessionId = sessionId;
       state.answerSoFar = '';
       state.said = saidReducer(state.said, { type: 'began', sessionId: action.payload.sessionId });
     },
@@ -535,6 +543,7 @@ const appSlice = createSlice({
       state.sessions = state.sessions.filter((s) => s.sessionId !== action.payload);
       if (state.activeSessionId === action.payload) state.activeSessionId = null;
       delete state.composerDrafts[action.payload];
+      delete state.crews[action.payload];
       state.said = state.said.filter((s) => s.sessionId !== action.payload);
     },
     toggleSessionSidebar(state) {

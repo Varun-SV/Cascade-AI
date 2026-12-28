@@ -32,7 +32,10 @@ export function useChats(socket: Socket | null) {
     if (next) dispatch(setView(next));
   };
 
-  /** A chat of another project works in that one's folder: opened first, or the next message would go to work in this one. */
+  /**
+   * A chat of another project works in that one's folder: opened first, or the next message would go to
+   * work in this one. Where that can't be, the chat can still be read, and says where a message would work.
+   */
   const openChat = async (chat: RuntimeSession): Promise<void> => {
     if (store.getState().app.view !== 'code') dispatch(setView('chat'));
     const mine = ++wanted;

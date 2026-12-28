@@ -17,9 +17,12 @@ export function money(usd: number, atLeast = false): string {
 
 export const tokens = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
-/** The agents of one chat that are to be seen. */
-export function agentsOf(agents: readonly AgentNode[], sessionId: string | null, hidden: readonly string[] = []): AgentNode[] {
-  return sessionId ? agents.filter((a) => a.sessionId === sessionId && !hidden.includes(a.id)) : [];
+/** Who worked on the last run of a chat, and how many on the one before it. */
+export interface Crew { ids: string[]; before: number }
+
+/** The agents of a chat's last run that are to be seen. Where no run was begun here, all that are known of it. */
+export function agentsOf(agents: readonly AgentNode[], sessionId: string | null, crew?: Crew, hidden: readonly string[] = []): AgentNode[] {
+  return sessionId ? agents.filter((a) => a.sessionId === sessionId && (!crew || crew.ids.includes(a.id)) && !hidden.includes(a.id)) : [];
 }
 
 /** "4 agents worked for 1m 24s": the parts that are known, and nothing where there is none. */
@@ -42,8 +45,10 @@ export function doingNow(agents: readonly AgentNode[], hasAnswer: boolean): stri
 }
 
 /**
- * Whether the agents stand beside the chat. By itself for a run that several work on; one agent is
- * told of in the chat. What the person chose for this chat goes before that.
+ * Whether the agents stand beside the chat, or have its place (`wide`). By themselves for a run that
+ * several work on; one agent is told of in the chat. A run that gets under way after one of several
+ * leaves them there until it is over, so that they don't come and go. What the person chose for this
+ * chat goes before that.
  */
-export type Beside = 'auto' | 'open' | 'closed';
-export const isBeside = (chosen: Beside, agentCount: number): boolean => chosen === 'open' || (chosen === 'auto' && agentCount > 1);
+export type Beside = 'auto' | 'open' | 'closed' | 'wide';
+export const isBeside = (chosen: Beside, agentCount: number, before = 0): boolean => chosen === 'open' || chosen === 'wide' || (chosen === 'auto' && Math.max(agentCount, before) > 1);

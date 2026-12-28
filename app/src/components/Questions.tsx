@@ -1,7 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import { ShieldAlert } from 'lucide-react';
 import {
-  useAppDispatch, useAppSelector, dequeueApproval, setChangesSessionId, setHelpContext, setShowContinue, setShowPalette, setShowWhyPanel, setView,
+  useAppDispatch, useAppSelector, dequeueApproval, setBeside, setChangesSessionId, setHelpContext, setShowContinue, setShowPalette, setShowWhyPanel, setView,
   type AppState,
 } from '../store/index.js';
 import { openSession } from '../utils/sessionLoad.js';
@@ -21,7 +21,7 @@ export function askedNow(app: Pick<AppState, 'pendingEscalations' | 'pendingPlan
 
 /** The chat a question belongs to is on screen, with nothing over it: it is asked there. */
 export function askedInChat(app: AppState): boolean {
-  const chat = app.view === 'chat' || (app.view === 'code' && app.codeChatVisible);
+  const chat = (app.view === 'chat' && app.beside !== 'wide') || (app.view === 'code' && app.codeChatVisible);
   return chat && !app.showSettings && !app.showPalette && !app.showContinue && !app.changesSessionId && !app.helpContext && !app.showWhyPanel;
 }
 
@@ -50,6 +50,7 @@ export function QuestionInCorner({ socket }: { socket: Socket | null }) {
   const goThere = () => {
     dispatch(setShowPalette(false)); dispatch(setShowContinue(false)); dispatch(setShowWhyPanel(false)); dispatch(setHelpContext(null)); dispatch(setChangesSessionId(null));
     dispatch(setView('chat'));
+    if (app.beside === 'wide') dispatch(setBeside('open'));
     if (elsewhere) void openSession(socket, asked.sessionId!);
   };
   return (

@@ -39,12 +39,17 @@ describe('the agents beside a chat', () => {
   const agent = (id: string, sessionId?: string): AgentNode => ({ id, tier: 'T3', label: id, status: 'COMPLETED', sessionId });
 
   it('are its own, but for those put away', () => {
-    expect(agentsOf([agent('a', 's'), agent('b', 's'), agent('c', 'other'), agent('d')], 's', ['b']).map((a) => a.id)).toEqual(['a']);
+    expect(agentsOf([agent('a', 's'), agent('b', 's'), agent('c', 'other'), agent('d')], 's', undefined, ['b']).map((a) => a.id)).toEqual(['a']);
+    // Of its last run, where that is known.
+    expect(agentsOf([agent('a', 's'), agent('b', 's')], 's', { ids: ['b'], before: 3 }).map((a) => a.id)).toEqual(['b']);
+    expect(agentsOf([agent('a', 's')], 's', { ids: [], before: 1 })).toEqual([]);
     expect(agentsOf([agent('d')], null)).toEqual([]);
   });
 
   it('stand there by themselves once there are several, unless the person chose otherwise', () => {
     expect([isBeside('auto', 0), isBeside('auto', 1), isBeside('auto', 2)]).toEqual([false, false, true]);
-    expect([isBeside('closed', 9), isBeside('open', 1)]).toEqual([false, true]);
+    expect([isBeside('closed', 9), isBeside('open', 1), isBeside('wide', 0)]).toEqual([false, true, true]);
+    // They were there for the run before: this one, just begun, does not send them away.
+    expect([isBeside('auto', 0, 4), isBeside('auto', 1, 1), isBeside('closed', 1, 4)]).toEqual([true, false, false]);
   });
 });
