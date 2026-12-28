@@ -55,6 +55,7 @@ describe.skipIf(!hasSqlite)('the log of what was spent', () => {
 
   it('sets aside for one call at a time, over all processes, until it is over or its process is long gone', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date(2026, 11, 28, 12, 0));
     const file = path.join(dir, 'spending.db');
     const [app, terminal] = [new SpendLog(file), new SpendLog(file)];
     const [one, two] = [app.for('chat'), terminal.for('chat')];
@@ -79,6 +80,26 @@ describe.skipIf(!hasSqlite)('the log of what was spent', () => {
     vi.setSystemTime(Date.now() + 6 * 60_000);
     expect(two.besides(1).heldTodayUsd).toBe(0);
     terminal.close();
+  });
+
+  it('leaves what was set aside in sight of the others until the real cost is, where that comes late', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date(2026, 11, 28, 12, 0));
+    const file = path.join(dir, 'spending.db');
+    const [app, terminal, other] = [new SpendLog(file), new SpendLog(file), openSqlite(file)];
+    const [one, two] = [app.for('one'), terminal.for('two')];
+    const over = one.admit(1, () => 0.8);
+    other.exec('ALTER TABLE spent RENAME TO away');
+    one.add(1, 0.9, 10);
+    over();
+    other.exec('ALTER TABLE away RENAME TO spent');
+    // The other process can read the log again, and the first has not come to it yet.
+    expect(two.besides(1)).toMatchObject({ todayUsd: 0, heldTodayUsd: 0.8 });
+    vi.advanceTimersByTime(61_000);
+    expect(two.besides(1)).toMatchObject({ todayUsd: 0.9, heldTodayUsd: 0 });
+    vi.advanceTimersByTime(3_600_000);
+    expect(two.besides(1)).toMatchObject({ todayUsd: 0.9, heldTodayUsd: 0 });
+    app.close(); terminal.close(); other.close();
   });
 
   it('says that it does not know, as long as it lacks something that was spent, and has it all once it can be written', () => {
@@ -154,14 +175,14 @@ describe('the limits of a day and of a chat', () => {
     expect([stopped.files, stopped.said]).toEqual([2, expect.stringContaining('Today\'s limit of $5.00')]);
   });
 
-  it('let only one of two have the last of it, though neither has spent it yet', async () => {
+  it.each([['of the same limit', 4.2], ['of which one is in a folder without a limit', undefined]])('let only one of two have the last of it, though neither has spent it yet: two %s', async (_, dailyBudgetUsd) => {
     // Two windows, each with its own way to the file.
     const file = path.join(dir, 'spending.db');
     const [here, there] = [new SpendLog(file), new SpendLog(file)];
     here.for('before').add(1, 4, 1);
     const long = `Sum this up: ${'word '.repeat(120_000)}`; // some 12 cents to read
     const [asked, answer] = [gate(), gate()];
-    const began = await start('T3', { work: async () => { asked.open(); await answer.passed; return 'Done.'; } }, { hold: true, config: { budget: { warnAtPct: 80, maxTokensPerRun: 1e12, dailyBudgetUsd: 4.2 } } as unknown as CascadeConfig });
+    const began = await start('T3', { work: async () => { asked.open(); await answer.passed; return 'Done.'; } }, { hold: true, config: { budget: { warnAtPct: 80, maxTokensPerRun: 1e12, ...(dailyBudgetUsd ? { dailyBudgetUsd } : {}) } } as unknown as CascadeConfig });
     const second = await start('T3', { work: () => 'Done.' }, { hold: true, config: { budget: { warnAtPct: 80, maxTokensPerRun: 1e12, dailyBudgetUsd: 4.2 } } as unknown as CascadeConfig });
     began.router.setSpending(here.for('one')); second.router.setSpending(there.for('two'));
     const first = began.cascade.run({ prompt: long });
@@ -199,6 +220,16 @@ describe('the limits of a day and of a chat', () => {
     await cascade.reconfigure({ ...config, budget: { ...config.budget, dailyBudgetUsd: 5 } });
     expect((await cascade.run({ prompt: 'Say done' })).output).toMatch(/today's limit of \$5\.00 is used up/i);
     SpendLog.ofThisComputer().close();
+  });
+
+  it('can\'t count a model whose price nobody knows, and say so', async () => {
+    const { cascade, router } = await start('T3', { work: () => 'Done.' }, { hold: true, config: { budget: { warnAtPct: 80, dailyBudgetUsd: 5 } } as unknown as CascadeConfig });
+    for (const [tier, m] of router['tierModels']) router['tierModels'].set(tier, { ...m, id: `nobody-knows-${tier}`, name: 'x', inputCostPer1kTokens: 0, outputCostPer1kTokens: 0 });
+    router.setSpending(new SpendLog(':memory:').for('chat'));
+    const told: string[] = [];
+    router.on('cost:untracked', ({ reason }: { reason: string }) => told.push(reason));
+    expect((await cascade.run({ prompt: 'Say done' })).output).toBe('Done.');
+    expect(told).toEqual([expect.stringContaining('not counted toward your cost budget')]);
   });
 
   it('begin anew for a run that goes on past midnight', async () => {

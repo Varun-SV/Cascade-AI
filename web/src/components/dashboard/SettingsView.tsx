@@ -438,7 +438,7 @@ function BudgetPanel({ token }: { token: string }) {
           <div className="flex items-center justify-between gap-6">
             <div>
               <p className="font-medium text-[var(--text-primary)]">Daily Budget</p>
-              <p className="text-sm text-[var(--text-muted)] mt-0.5">All that is spent on this computer in a day counts, whichever folder or window it is in. A run stops when it is used up.</p>
+              <p className="text-sm text-[var(--text-muted)] mt-0.5">All that is spent on this computer in a day counts, whichever project or window it is in. The runs of this project stop when it is used up. A model without a known price can’t be counted.</p>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[var(--text-faint)] font-mono text-sm">$</span>

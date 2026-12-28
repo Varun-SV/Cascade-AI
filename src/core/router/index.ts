@@ -3021,6 +3021,7 @@ export class CascadeRouter extends EventEmitter {
         this.stats.untrackedCostModels.push(model.id);
         const capped =
           this.config?.budget?.maxCostPerRunUsd != null ||
+          this.config?.budget?.dailyBudgetUsd != null ||
           this.config?.budget?.sessionBudgetUsd != null;
         this.emit('cost:untracked', {
           modelId: model.id,
@@ -3585,7 +3586,8 @@ export class CascadeRouter extends EventEmitter {
   private admitCall(model: ModelInfo, options: GenerateOptions, finalCall: boolean): { options: GenerateOptions; release?: () => void } {
     const { dailyBudgetUsd, sessionBudgetUsd } = this.config?.budget ?? {};
     const price = resolveModelPricing(model, { inputTokens: this.estimateInputTokens(options, model) });
-    if (!this.spending || !(dailyBudgetUsd || sessionBudgetUsd) || price.unknown || (price.input <= 0 && price.output <= 0)) return this.admitHere(model, options, finalCall);
+    // Also where no limit is set here: the settings are a folder's own, and one with a limit counts what is under way in this one.
+    if (!this.spending || price.unknown || (price.input <= 0 && price.output <= 0)) return this.admitHere(model, options, finalCall);
     let here: ReturnType<CascadeRouter['admitHere']> | undefined;
     try {
       const done = this.spending.admit(this.runGeneration, () => {
@@ -3596,9 +3598,10 @@ export class CascadeRouter extends EventEmitter {
       return { options: here!.options, release: () => { here!.release?.(); done(); } };
     } catch (err) {
       here?.release?.();
+      if (!(err instanceof SpendingUnknownError)) throw err;
+      if (!dailyBudgetUsd && !sessionBudgetUsd) return this.admitHere(model, options, finalCall);
       // Not to know is not to have something left.
-      if (err instanceof SpendingUnknownError) this.failPreflight(`${err.message} So the limit you set can’t be kept, and nothing that costs something is asked until it can, or the limit is taken out.`);
-      throw err;
+      this.failPreflight(`${err.message} So the limit you set can’t be kept, and nothing that costs something is asked until it can, or the limit is taken out.`);
     }
   }
 

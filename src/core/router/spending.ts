@@ -60,6 +60,8 @@ export class SpendLog {
   private closed = false;
   /** What could not be written yet, by whichever run of this process. */
   private readonly owed = new Map<string, Row>();
+  /** What was set aside for calls that are over, and whose cost is not all written: until it is, the others go by this. */
+  private readonly late = new Set<string>();
 
   /** The computer's own. One for the process, so that what one run could not write is known to the next. */
   static ofThisComputer(): SpendLog {
@@ -103,13 +105,19 @@ export class SpendLog {
   /** The log with all in it that this process knows of. Throws where there is something it can't write. */
   private complete(): SqliteDatabase {
     const db = this.open();
-    for (const [key, row] of this.owed) {
-      db.prepare(`
-        INSERT INTO spent (day, run, chat, usd, tokens) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(day, run) DO UPDATE SET usd = usd + excluded.usd, tokens = tokens + excluded.tokens
-      `).run(row.day, row.run, row.chat, row.usd, row.tokens);
-      this.owed.delete(key);
-    }
+    if (!this.owed.size && !this.late.size) return db;
+    // In one step for whoever else reads it: what was set aside goes as the cost comes.
+    db.transaction(() => {
+      for (const row of this.owed.values()) {
+        db.prepare(`
+          INSERT INTO spent (day, run, chat, usd, tokens) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(day, run) DO UPDATE SET usd = usd + excluded.usd, tokens = tokens + excluded.tokens
+        `).run(row.day, row.run, row.chat, row.usd, row.tokens);
+      }
+      for (const id of this.late) db.prepare('DELETE FROM held WHERE id = ?').run(id);
+    })();
+    this.owed.clear();
+    this.late.clear();
     return db;
   }
 
@@ -165,11 +173,19 @@ export class SpendLog {
           try { db.exec('ROLLBACK'); } catch { /* nothing was begun */ }
           throw err;
         }
-        const renewing = setInterval(() => { try { hold(); } catch { /* with the next one */ } }, RENEWED_EVERY_MS);
+        let over = false;
+        const renewing = setInterval(() => {
+          try {
+            if (over) this.complete();
+            if (over && !this.late.has(key)) clearInterval(renewing); else hold();
+          } catch { /* with the next one */ }
+        }, RENEWED_EVERY_MS);
         renewing.unref();
         return () => {
-          clearInterval(renewing);
-          try { db.prepare('DELETE FROM held WHERE id = ?').run(key); } catch { /* it runs out by itself */ }
+          if (over) return;
+          over = true;
+          this.late.add(key);
+          try { this.complete(); clearInterval(renewing); } catch { /* tried again with each renewal, and by whoever needs the log next */ }
         };
       },
     };

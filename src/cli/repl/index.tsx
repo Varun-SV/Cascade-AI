@@ -106,7 +106,7 @@ function attachCostNotice(router: ReturnType<Cascade['getRouter']>, config: Casc
   if (routersNoticed.has(router)) return;
   routersNoticed.add(router);
   router.on('cost:untracked', (ev: { modelId: string; provider: string }) => {
-    const capped = config.budget?.maxCostPerRunUsd != null || config.budget?.sessionBudgetUsd != null;
+    const capped = config.budget?.maxCostPerRunUsd != null || config.budget?.dailyBudgetUsd != null || config.budget?.sessionBudgetUsd != null;
     const content = `Cost not counted for ${ev.provider}:${ev.modelId}: Cascade has no price for this model. Its tokens still count, but the cost shown leaves its calls out (marked "+"); /cost lists them.`
       + (capped ? ' Your cost budget can\'t see this spend either; the token cap still applies.' : '');
     dispatch({ type: 'ADD_NOTICE', message: { id: randomUUID(), role: 'system', content, timestamp: new Date().toISOString() } });
