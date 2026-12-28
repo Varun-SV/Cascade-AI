@@ -408,7 +408,7 @@ More: [docs/mcp-oauth.md](docs/mcp-oauth.md), [docs/connectors-broker.md](docs/c
 - **Spend & savings report** (web app): what your runs cost, with the all-T1 comparison, by day and period (today, 7 days, 30 days, all time), with a per-tier and per-model breakdown. Only numbers are stored, never prompts or replies. Memory building and skill suggestions show up there too.
 - **Live cost** in every surface: tokens, USD and the all-T1 comparison per run (`/cost` in the CLI).
 - **Per-run caps:** *Max tokens per run* (default 200k) and a *per-run cost cap*. A run plans within its cap, and at 80% starts no new work and writes the answer from what is done, so you still get one.
-- **Session and daily caps** (CLI and SDK config): `budget.sessionBudgetUsd`, `budget.dailyBudgetUsd` (`/budget set <$>`, `/budget clear`), with a warning at `budget.warnAtPct` (default 80). `/continue` resumes a run that hit its token cap.
+- **Session and daily caps:** `budget.sessionBudgetUsd` for a session or chat (`/budget set <$>`, `/budget clear` in the CLI), `budget.dailyBudgetUsd` for all that is spent on this computer from midnight to midnight, in the CLI and the desktop app together, with a warning at `budget.warnAtPct` (default 80). `/continue` resumes a run that hit its token cap.
 - **Plan limits** on Cascade Cloud: Free is 20 runs a day, Pro 200 (resets at midnight UTC), plus a daily allowance of hosted browser sessions where a deployment offers them.
 
 ### Conversation branches

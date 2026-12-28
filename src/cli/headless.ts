@@ -14,6 +14,7 @@ import chalk from 'chalk';
 import type { CascadeConfig, CascadeRunResult, CascadeRunOptions } from '../types.js';
 import { ProvidersWaitingError } from '../config/held-providers.js';
 import { ConfigManager, hasUsableProvider } from '../config/index.js';
+import { SpendLog } from '../core/router/spending.js';
 import { Cascade } from '../core/cascade.js';
 import { RUN_DEPTHS, parseDepth, tierForDepth } from '../core/depth.js';
 import { claimStopSignals, signalExitCode } from './exit-guard.js';
@@ -56,7 +57,11 @@ export function defaultHeadlessDeps(): HeadlessDeps {
       await cm.load({ refuseHeld: true });
       return cm.getConfig();
     },
-    createCascade: (config, workspacePath) => new Cascade(config, workspacePath) as unknown as HeadlessCascade,
+    createCascade: (config, workspacePath) => {
+      const cascade = new Cascade(config, workspacePath);
+      cascade.getRouter().setSpending(SpendLog.ofThisComputer().for());
+      return cascade as unknown as HeadlessCascade;
+    },
     out: (text) => { process.stdout.write(text); },
     err: (text) => { process.stderr.write(text); },
     isWritable: isWritableFolder,

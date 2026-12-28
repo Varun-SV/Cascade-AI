@@ -433,12 +433,12 @@ function BudgetPanel({ token }: { token: string }) {
           )}
         </div>
 
-        {/* Daily budget (display only) */}
+        {/* Daily budget */}
         <div className="p-5">
           <div className="flex items-center justify-between gap-6">
             <div>
-              <p className="font-medium text-[var(--text-primary)]">Daily Budget <span className="text-xs text-[var(--text-faint)] ml-1">(display only)</span></p>
-              <p className="text-sm text-[var(--text-muted)] mt-0.5">Informational limit shown in the dashboard for reference.</p>
+              <p className="font-medium text-[var(--text-primary)]">Daily Budget</p>
+              <p className="text-sm text-[var(--text-muted)] mt-0.5">All that is spent on this computer in a day counts, whichever folder or window it is in. A run stops when it is used up.</p>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[var(--text-faint)] font-mono text-sm">$</span>

@@ -47,7 +47,8 @@ import { DeadModelStore } from './dead-models.js';
 import { MODELS, OLLAMA_BASE_URL } from '../../constants.js';
 import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
-import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, workShare, type RunBudget } from './run-budget.js';
+import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, nameOfCap, wayPast, workShare, type CostCap, type RunBudget } from './run-budget.js';
+import { dayOf, type Spending } from './spending.js';
 import { hasProviderCredential } from '../../config/index.js';
 import { isLocalEndpoint, isPlanBilled } from './pricing.js';
 import { estimateTokens, contentToText, CHARS_PER_TOKEN } from '../context/compaction.js';
@@ -630,6 +631,10 @@ export class CascadeRouter extends EventEmitter {
   // start of every `cascade run`, independent of the session-wide budget.
   private runTokens = 0;
   private runCostUsd = 0;
+  /** Where what is spent is noted, and what was spent besides this router's run. */
+  private spending: Spending | undefined;
+  /** The limits it was told of that they are nearly used up, each once a day. */
+  private readonly warnedOf = new Set<string>();
   /**
    * Budget held for calls that are IN FLIGHT — admitted by the preflight check
    * but not yet counted by recordStats. Without these, concurrent calls all
@@ -1449,7 +1454,18 @@ export class CascadeRouter extends EventEmitter {
     // against the same unspent allowance.
     // The answer's call is fitted to what the cap has left, or declined without
     // stopping the run so the caller can fall back to the finished work as is.
-    if (finalCall) options = this.fitFinalCall(model, options);
+    // One that has done nothing yet has nothing to fall back to: it is stopped, and says why.
+    const nothingDone = this.runTokens === 0 && this.runCostUsd === 0;
+    if (!finalCall || nothingDone) this.refuseWhereUsedUp(model, options);
+    if (finalCall && nothingDone) this.enforcePreflightBudget(model, options)?.();
+    if (finalCall) {
+      try {
+        options = this.fitFinalCall(model, options);
+      } catch (err) {
+        if (!nothingDone) throw err;
+        this.failPreflight(`Too little is left of ${this.nameOfLeast()} to write an answer.`);
+      }
+    }
     const releasePreflight = this.enforcePreflightBudget(model, options);
     let releaseWork: (() => void) | undefined;
     if (!finalCall) {
@@ -2569,6 +2585,13 @@ export class CascadeRouter extends EventEmitter {
     this.config = { ...this.config, budget: { ...this.config.budget, maxTokensPerRun: maxTokens } };
   }
 
+  /**
+   * A host with one user says where what is spent is noted: the limit of a day, and that of a chat whose
+   * runs each have a router of their own, count all of it.
+   */
+  setSpending(spending: Spending): void { this.spending = spending; }
+  get notesSpending(): boolean { return this.spending !== undefined; }
+
   setSessionBudget(usd: number | null): void {
     if (!this.config) return;
     if (!this.config.budget) {
@@ -3050,6 +3073,7 @@ export class CascadeRouter extends EventEmitter {
       this.runTokens += budgetTokens(model, usage);
       this.runCostUsd += usage.estimatedCostUsd;
     }
+    if (usage.estimatedCostUsd > 0) this.spending?.add(runGeneration ?? this.runGeneration, usage.estimatedCostUsd, usage.totalTokens);
 
     // ── Budget enforcement & warning (atomic state transitions) ─
     this.updateBudgetState();
@@ -3215,10 +3239,9 @@ export class CascadeRouter extends EventEmitter {
     model: ModelInfo,
     options: GenerateOptions,
   ): (() => void) | undefined {
-    const budget = this.config?.budget;
-    const maxCost = budget?.maxCostPerRunUsd;
-    const maxTokens = budget?.maxTokensPerRun;
-    if (maxCost == null && maxTokens == null) return undefined;
+    const cap = this.costCap();
+    const maxTokens = this.config?.budget?.maxTokensPerRun;
+    if (!cap && maxTokens == null) return undefined;
 
     const inputTokens = this.estimateInputTokens(options, model);
 
@@ -3236,7 +3259,7 @@ export class CascadeRouter extends EventEmitter {
     }
 
     let estimatedUsd = 0;
-    if (maxCost != null) {
+    if (cap) {
       // Priced at the CONTEXT BAND this input lands in. Several long-context
       // models charge more past a threshold, and resolving the cheapest band
       // unconditionally under-estimated exactly the large calls this check
@@ -3244,14 +3267,13 @@ export class CascadeRouter extends EventEmitter {
       const { input: inputPer1k, unknown } = resolveModelPricing(model, { inputTokens });
       if (!unknown && inputPer1k > 0) {
         estimatedUsd = (inputTokens / 1000) * inputPer1k;
-        const remaining = maxCost - this.runCostUsd - this.reservedCostUsd;
+        const remaining = cap.usd - this.runCostUsd - this.reservedCostUsd;
         if (estimatedUsd > remaining) {
           this.failPreflight(
             `Sending this request to ${model.provider}:${model.id} would cost about `
             + `$${estimatedUsd.toFixed(4)} in input alone (~${inputTokens.toLocaleString()} tokens), `
-            + `and only $${Math.max(0, remaining).toFixed(4)} of the per-task cap of `
-            + `$${maxCost.toFixed(4)} remains. Shorten the input, choose a cheaper model, `
-            + 'or raise budget.maxCostPerRunUsd.',
+            + `and only $${Math.max(0, remaining).toFixed(4)} of ${nameOfCap(cap)} remains. `
+            + `Shorten the input, choose a cheaper model, or ${wayPast(cap)}.`,
           );
         }
       }
@@ -3401,9 +3423,8 @@ export class CascadeRouter extends EventEmitter {
   /** Trips the same run-level flag a post-hoc overrun does, and reports it the same way. */
   /** Where this run stands against its caps. */
   runBudget(): RunBudget {
-    const budget = this.config?.budget;
-    const capUsd = budget?.maxCostPerRunUsd;
-    const capTokens = budget?.maxTokensPerRun;
+    const capUsd = this.costCap()?.usd;
+    const capTokens = this.config?.budget?.maxTokensPerRun;
     const heldUsd = this.runCostUsd + this.reservedCostUsd + this.reservedWorkUsd;
     const heldTokens = this.runTokens + this.reservedTokens + this.reservedWorkTokens;
     return {
@@ -3445,9 +3466,9 @@ export class CascadeRouter extends EventEmitter {
    * answer's call is fitted to what is actually left in any case.
    */
   private admitWork(model: ModelInfo, options: GenerateOptions): (() => void) | undefined {
-    const budget = this.config?.budget;
-    const capUsd = budget?.maxCostPerRunUsd;
-    const capTokens = budget?.maxTokensPerRun;
+    const cap = this.costCap();
+    const capUsd = cap?.usd;
+    const capTokens = this.config?.budget?.maxTokensPerRun;
     if (capUsd == null && capTokens == null) return undefined;
 
     const inputTokens = this.estimateInputTokens(options, model);
@@ -3462,7 +3483,7 @@ export class CascadeRouter extends EventEmitter {
       if (!unknown) outputUsd = (outputTokens / 1000) * output;
       const held = this.runCostUsd + this.reservedCostUsd + this.reservedWorkUsd;
       if (held + outputUsd > workShare(capUsd)) {
-        this.startWrapUp(this.costWrapUpReason(capUsd));
+        this.startWrapUp(this.costWrapUpReason(cap!));
         this.runWorkNotStarted++;
         throw new CascadeRouter.BudgetWrapUpError(this.runWrapUpReason ?? WRAP_UP_MESSAGE);
       }
@@ -3495,9 +3516,8 @@ export class CascadeRouter extends EventEmitter {
    * finished work as it stands.
    */
   private fitFinalCall(model: ModelInfo, options: GenerateOptions): GenerateOptions {
-    const budget = this.config?.budget;
-    const capUsd = budget?.maxCostPerRunUsd;
-    const capTokens = budget?.maxTokensPerRun;
+    const capUsd = this.costCap()?.usd;
+    const capTokens = this.config?.budget?.maxTokensPerRun;
     if (capUsd == null && capTokens == null) return options;
 
     const inputTokens = this.estimateInputTokens(options, model);
@@ -3528,11 +3548,11 @@ export class CascadeRouter extends EventEmitter {
   /** After each call: has work reached its share of a cap? */
   private checkWrapUp(): void {
     if (this.runWrappingUp || this.runBudgetExceeded) return;
-    const budget = this.config?.budget;
-    const capUsd = budget?.maxCostPerRunUsd;
-    const capTokens = budget?.maxTokensPerRun;
-    if (capUsd != null && this.runCostUsd >= workShare(capUsd)) {
-      this.startWrapUp(this.costWrapUpReason(capUsd));
+    const cap = this.costCap();
+    const capTokens = this.config?.budget?.maxTokensPerRun;
+    // A run that has cost nothing is not over: its models are free, whatever is left of a limit.
+    if (cap && this.runCostUsd > 0 && this.runCostUsd >= workShare(cap.usd)) {
+      this.startWrapUp(this.costWrapUpReason(cap));
     } else if (capTokens != null && this.runTokens >= workShare(capTokens)) {
       this.startWrapUp(this.tokenWrapUpReason(capTokens));
     }
@@ -3542,18 +3562,66 @@ export class CascadeRouter extends EventEmitter {
     if (this.runWrappingUp) return;
     this.runWrappingUp = true;
     this.runWrapUpReason = reason;
-    const budget = this.config?.budget;
+    const capUsd = this.costCap()?.usd;
+    const capTokens = this.config?.budget?.maxTokensPerRun;
     this.emit('budget:wrap-up', {
       reason,
       spentUsd: this.runCostUsd,
       usedTokens: this.runTokens,
-      ...(budget?.maxCostPerRunUsd != null ? { capUsd: budget.maxCostPerRunUsd } : {}),
-      ...(budget?.maxTokensPerRun != null ? { capTokens: budget.maxTokensPerRun } : {}),
+      ...(capUsd != null ? { capUsd } : {}),
+      ...(capTokens != null ? { capTokens } : {}),
     });
   }
 
-  private costWrapUpReason(capUsd: number): string {
-    return `Used $${this.runCostUsd.toFixed(4)} of this task's $${capUsd.toFixed(2)} budget, `
+  private warnOfLimit(): void {
+    const cap = this.costCap();
+    if (!cap || cap.of === 'run') return;
+    const spentUsd = cap.besidesUsd + this.runCostUsd;
+    const [spendPct, warnAtPct] = [(spentUsd / cap.limitUsd) * 100, this.config?.budget?.warnAtPct ?? 80];
+    const told = `${cap.of} ${dayOf(new Date())}`;
+    if (spendPct < warnAtPct || this.runCostUsd <= 0 || this.warnedOf.has(told)) return;
+    this.warnedOf.add(told);
+    this.emit('budget:warning', { spentUsd, capUsd: cap.limitUsd, spendPct: Math.round(spendPct * 10) / 10, warnAtPct, remainingUsd: Math.max(0, cap.limitUsd - spentUsd), limit: cap.of });
+  }
+
+  /**
+   * What holds this run's cost, if anything does. The day's limit and the chat's need what was spent
+   * besides it, which only a host with one user can tell (`setSpending`).
+   */
+  private costCap(): CostCap | undefined {
+    const { maxCostPerRunUsd: run, dailyBudgetUsd: day, sessionBudgetUsd: chat } = this.config?.budget ?? {};
+    const caps: CostCap[] = run != null ? [{ of: 'run', usd: run, limitUsd: run, besidesUsd: 0 }] : [];
+    if (this.spending && (day || chat)) {
+      const { todayUsd, chatUsd } = this.spending.besides(this.runGeneration);
+      if (day) caps.push({ of: 'day', usd: Math.max(0, day - todayUsd), limitUsd: day, besidesUsd: todayUsd });
+      if (chat && chatUsd !== undefined) caps.push({ of: 'chat', usd: Math.max(0, chat - chatUsd), limitUsd: chat, besidesUsd: chatUsd });
+    }
+    return caps.length ? caps.reduce((least, one) => (one.usd < least.usd ? one : least)) : undefined;
+  }
+
+  /** The cap an answer did not fit in. */
+  private nameOfLeast(): string {
+    const [cap, tokens] = [this.costCap(), this.config?.budget?.maxTokensPerRun];
+    return cap && (tokens == null || cap.usd < 0.01) ? nameOfCap(cap) : `the per-task cap of ${tokens?.toLocaleString()} tokens`;
+  }
+
+  /** Before a call that costs something: is anything left of the day, or of the chat, at all? */
+  private refuseWhereUsedUp(model: ModelInfo, options: GenerateOptions): void {
+    const cap = this.costCap();
+    if (!cap || cap.usd > 0) return;
+    const { input, output, unknown } = resolveModelPricing(model, { inputTokens: this.estimateInputTokens(options, model) });
+    if (!unknown && (input > 0 || output > 0)) this.failPreflight(this.usedUp(cap));
+  }
+
+  private usedUp(cap: CostCap): string {
+    const name = nameOfCap(cap);
+    return `${name[0]!.toUpperCase()}${name.slice(1)} is used up ($${(cap.besidesUsd + this.runCostUsd).toFixed(2)} spent). To go on, ${wayPast(cap)}.`;
+  }
+
+  private costWrapUpReason(cap: CostCap): string {
+    const used = cap.of === 'run' ? `Used $${this.runCostUsd.toFixed(4)} of this task's $${cap.usd.toFixed(2)} budget`
+      : `Used $${(cap.besidesUsd + this.runCostUsd).toFixed(4)} of ${nameOfCap(cap)}`;
+    return `${used}, `
       + 'so no more work was started and the rest pays for writing the answer from what is done.';
   }
 
@@ -3578,14 +3646,15 @@ export class CascadeRouter extends EventEmitter {
     if (this.runBudgetExceeded) return;
     const budget = this.config?.budget;
     const maxTokens = budget?.maxTokensPerRun;
-    const maxCost = budget?.maxCostPerRunUsd;
+    const cap = this.costCap();
     const overTokens = maxTokens != null && this.runTokens >= maxTokens;
-    const overCost = maxCost != null && this.runCostUsd >= maxCost;
+    const overCost = cap !== undefined && this.runCostUsd > 0 && this.runCostUsd >= cap.usd;
     if (!overTokens && !overCost) return;
 
     const reason = overTokens
       ? `Per-task token cap of ${maxTokens!.toLocaleString()} reached (used ${this.runTokens.toLocaleString()}). Stopping this run to avoid runaway cost — raise budget.maxTokensPerRun for larger jobs.`
-      : `Per-task cost cap of $${maxCost!.toFixed(4)} reached (spent $${this.runCostUsd.toFixed(4)}). Stopping this run to avoid runaway cost.`;
+      : cap!.of === 'run' ? `Per-task cost cap of $${cap!.limitUsd.toFixed(4)} reached (spent $${this.runCostUsd.toFixed(4)}). Stopping this run to avoid runaway cost.`
+        : this.usedUp(cap!);
     this.runBudgetExceeded = true;
     this.runBudgetExceededReason = reason;
     // Reaches the calls already at the provider, not only the ones still
@@ -3603,8 +3672,10 @@ export class CascadeRouter extends EventEmitter {
    */
   private updateBudgetState(): void {
     const budget = this.config?.budget;
+    if (this.spending) this.warnOfLimit();
     const cap = budget?.sessionBudgetUsd;
-    if (!cap) return;
+    // Where what the chat spent before is known, its limit holds each run like the run's own (costCap).
+    if (!cap || this.spending?.besides(this.runGeneration).chatUsd !== undefined) return;
     const spendPct = (this.sessionCostUsd / cap) * 100;
     const warnAt = budget.warnAtPct ?? 80;
 

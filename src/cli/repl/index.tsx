@@ -30,6 +30,7 @@ import { statePath, STATE } from '../../config/project-state.js';
 import { writeProjectConfig } from '../../config/write-config.js';
 import { describeMcpServer, type McpServerConfig } from '../../mcp/client.js';
 import { applyProxyConfig } from '../../utils/proxy.js';
+import { SpendLog } from '../../core/router/spending.js';
 import { Cascade, type DecisionLogEntry } from '../../core/cascade.js';
 import { Checkpoints, type Checkpoint } from '../../core/checkpoints.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
@@ -797,6 +798,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       if (cloud) cloudMirrorRef.current = { client: cloud, convId: null };
     } catch { /* not signed in — CLI stays fully local */ }
     cascadeRef.current = new Cascade(config, workspacePath);
+    cascadeRef.current.getRouter().setSpending(SpendLog.ofThisComputer().for());
     // Before anything can call a model: /plan, the session's title and runs alike.
     attachCostNotice(cascadeRef.current.getRouter(), config, dispatch);
     // Servers connect here, before any run has put its listeners on: with
@@ -1394,14 +1396,14 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         },
       });
     });
-    cascade.on('budget:warning', (payload: { spentUsd: number; capUsd: number; spendPct: number; remainingUsd: number }) => {
+    cascade.on('budget:warning', (payload: { spentUsd: number; capUsd: number; spendPct: number; remainingUsd: number; limit?: 'day' | 'chat' }) => {
       const bar = '█'.repeat(Math.round(payload.spendPct / 10)) + '░'.repeat(10 - Math.round(payload.spendPct / 10));
       dispatch({
         type: 'ADD_MESSAGE',
         message: {
           id: randomUUID(),
           role: 'system',
-          content: `⚠ Budget warning: ${payload.spendPct}% used ($${payload.spentUsd.toFixed(4)} of $${payload.capUsd.toFixed(2)}) — $${payload.remainingUsd.toFixed(4)} remaining  [${bar}]`,
+          content: `⚠ ${payload.limit === 'day' ? 'Today’s limit' : 'Budget warning'}: ${payload.spendPct}% used ($${payload.spentUsd.toFixed(4)} of $${payload.capUsd.toFixed(2)}) — $${payload.remainingUsd.toFixed(4)} remaining  [${bar}]`,
           timestamp: new Date().toISOString(),
         },
       });
@@ -1430,7 +1432,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         message: {
           id: randomUUID(),
           role: 'error',
-          content: `Budget exceeded: ${payload.reason}. New LLM calls rejected.`,
+          content: `Budget exceeded: ${payload.reason.replace(/\.$/, '')}. New LLM calls rejected.`,
           timestamp: new Date().toISOString(),
         },
       });
