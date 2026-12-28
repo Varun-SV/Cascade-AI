@@ -1,7 +1,7 @@
 // Going from one chat to another, and from one project to another: from the sidebar, the start page and the palette.
 
 import type { Socket } from 'socket.io-client';
-import { useAppDispatch, loadTranscript, setOpening, setView, setWorkspacePath, store, type RuntimeSession } from '../store/index.js';
+import { useAppDispatch, loadTranscript, setOpening, setView, setWorkspacePath, store, type ChatMessage, type RuntimeSession } from '../store/index.js';
 import { leaveSession, openSession } from '../utils/sessionLoad.js';
 import { newChatView } from './new-chat.js';
 import { rememberFolder, sameFolder } from './projects.js';
@@ -36,17 +36,19 @@ export function useChats(socket: Socket | null) {
     return done;
   };
 
-  /** An empty chat under a new id, which the first message saves. The one on screen is left, so its words don't come into this one. */
-  const newChat = (): void => {
+  /** Shows a chat that is at hand already, in the folder that is open. The one on screen is left, so its words don't come into this one. */
+  const show = (sessionId: string, messages: ChatMessage[]): void => {
     const mine = begin();
     void folder.then(() => end(mine)); // one asked for before may still be opening
-    const { activeSessionId, sessionId, view } = store.getState().app;
-    const left = activeSessionId ?? sessionId;
+    const before = store.getState().app;
+    const left = before.activeSessionId ?? before.sessionId;
     if (left) leaveSession(socket, left);
-    dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
-    const next = newChatView(view);
+    dispatch(loadTranscript({ sessionId, messages }));
+    const next = newChatView(before.view);
     if (next) dispatch(setView(next));
   };
+  /** An empty chat under a new id, which the first message saves. */
+  const newChat = (): void => show(crypto.randomUUID(), []);
 
   /**
    * A chat of another project works in that one's folder: opened first, or the next message would go to
@@ -61,12 +63,15 @@ export function useChats(socket: Socket | null) {
     } finally { end(mine); }
   };
 
-  const newChatIn = async (path: string): Promise<void> => {
+  /** Goes on in another folder. Whether that is so: it could be opened, and nothing else was asked for since. */
+  const goToFolder = async (path: string): Promise<boolean> => {
     const mine = begin();
     let opened = false;
     try { opened = await openFolder(path, mine); } finally { end(mine); }
-    if (opened && mine === wanted) newChat();
+    return opened && mine === wanted;
   };
+
+  const newChatIn = async (path: string): Promise<void> => { if (await goToFolder(path)) newChat(); };
 
   /** Asks for a folder, and starts a chat in it. */
   const chooseFolder = async (): Promise<void> => {
@@ -74,5 +79,5 @@ export function useChats(socket: Socket | null) {
     if (folder) await newChatIn(folder);
   };
 
-  return { openChat, newChat, newChatIn, chooseFolder };
+  return { openChat, show, newChat, newChatIn, goToFolder, chooseFolder };
 }

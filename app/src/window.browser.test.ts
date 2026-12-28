@@ -319,6 +319,19 @@ describe('the desktop window', () => {
     await expect.poll(folders).toEqual(['/home/v/notes', '/home/v/cascade']);
   }, 30_000);
 
+  it('starts the new chat asked for beside the code, though another one was still being opened there', async () => {
+    const w = await open({ slow: 300 });
+    await openChat(w);
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.getByTitle('Toggle chat panel').click();
+    const pick = w.getByRole('combobox', { name: 'Chat' });
+    await pick.selectOption({ label: 'Investigate audio clipping' });
+    await pick.selectOption({ label: 'New chat' });
+    await w.waitForTimeout(700);
+    expect(await pick.inputValue()).toBe('');
+    expect(await w.locator('[data-role="assistant"]').count()).toBe(0);
+  }, 30_000);
+
   it('has room for all of the message box beside the code, whatever the model is called', async () => {
     const w = await open();
     await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();

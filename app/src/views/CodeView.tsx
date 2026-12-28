@@ -7,9 +7,10 @@ import { MonacoEditor } from '../components/MonacoEditor.js';
 import { FilePreview } from '../components/FilePreview.js';
 import { fileKind, type FileKind } from '../lib/file-kind.js';
 import { ChatPanel } from '../components/ChatPanel.js';
-import { foldersOpened, rememberFolder } from '../lib/projects.js';
+import { foldersOpened } from '../lib/projects.js';
+import { useChats } from '../lib/useChats.js';
 import { HelpButton } from '../help/HelpButton.js';
-import { useAppSelector, useAppDispatch, setWorkspacePath, toggleCodeChat } from '../store/index.js';
+import { useAppSelector, useAppDispatch, toggleCodeChat } from '../store/index.js';
 
 // Non-text files (kind !== 'text') keep content === saved === '': never dirty, never saved.
 interface OpenFile { path: string; content: string; saved: string; language: string; kind: FileKind; mime: string | null; size: number }
@@ -136,13 +137,14 @@ export function CodeView({ socket }: { socket: Socket | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFiles, activeIdx]);
 
+  const { goToFolder } = useChats(socket);
   const openWorkspace = async (dir: string) => {
     // Make this the backend's actual task-execution root too — otherwise
     // file-creating runs kept landing wherever onboarding originally pointed,
     // one level off from whatever folder looked "open" here. First, since it
     // loads that folder's settings: when it can't (it has said why), all stays.
-    if (!((await window.cascade?.setWorkspace(dir)) ?? { ok: true }).ok) return;
-    dispatch(setWorkspacePath(dir)); setReloadToken((t) => t + 1); setMode('files'); setRecent(rememberFolder(dir));
+    if (!await goToFolder(dir)) return;
+    setReloadToken((t) => t + 1); setMode('files'); setRecent(foldersOpened());
   };
   const openFolder = async () => {
     const dir = await window.cascade?.selectDirectory();

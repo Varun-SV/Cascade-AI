@@ -5,7 +5,8 @@ import {
   UploadCloud, DownloadCloud, KeyRound,
 } from 'lucide-react';
 import { CascadeMark } from './CascadeMark.js';
-import { useAppDispatch, useAppSelector, setShowContinue, loadTranscript, saveComposerDraft, setView } from '../store/index.js';
+import { useChats } from '../lib/useChats.js';
+import { useAppDispatch, useAppSelector, setShowContinue, saveComposerDraft, setView } from '../store/index.js';
 import { uploadAttachment } from '../lib/attachments.js';
 import { keepHandoffFiles } from '../lib/cloudHandoff.js';
 import type { CloudUser, CloudMsg } from '../App.js';
@@ -688,6 +689,7 @@ function ReceiveTab({ backendPort, authToken, onDone }: { backendPort: number; a
   // A chat that ends on a message not yet answered (one handed over to run here)
   // opens with that message in the composer, its files with it, to send.
   const [toSend, setToSend] = useState<string | null>(null);
+  const { show } = useChats(null);
   const [missed, setMissed] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -740,7 +742,7 @@ function ReceiveTab({ backendPort, authToken, onDone }: { backendPort: number; a
             onClick={() => {
               void (async () => {
                 const history = await fetchSessionTranscript(backendPort, authToken, toSend);
-                dispatch(loadTranscript({ sessionId: toSend, messages: history ?? [] }));
+                show(toSend, history ?? []);
                 dispatch(setView('chat'));
                 onDone();
               })();

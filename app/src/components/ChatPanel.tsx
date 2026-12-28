@@ -9,7 +9,7 @@ import { Message, type RunFacts } from './Message.js';
 import { Composer } from './Composer.js';
 import { StartPage } from './StartPage.js';
 import { QuestionInChat } from './Questions.js';
-import { useAppDispatch, useAppSelector, loadTranscript, clearComposerDraft, setBeside, setShowWhyPanel } from '../store/index.js';
+import { useAppDispatch, useAppSelector, clearComposerDraft, setBeside, setShowWhyPanel } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
 import { SaidInChat, UpNextList } from './SaidList.js';
 import { unsent, useUnsent, writtenIn } from '../lib/unsent.js';
@@ -50,13 +50,9 @@ export function ChatPanel({ socket, compact }: Props) {
 
   // Compact mode (Code view's docked panel): a small picker replaces the full
   // session sidebar — select a past session to load and continue it in place.
-  const { openChat } = useChats(socket);
+  const { openChat, newChat } = useChats(socket);
   const pickSession = async (id: string) => {
-    if (!id) {
-      // "New chat": fresh id now so the first send persists under it.
-      dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
-      return;
-    }
+    if (!id) { newChat(); return; }
     const chosen = sessions.find((s) => s.sessionId === id);
     if (chosen) await openChat(chosen);
   };
