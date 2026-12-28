@@ -57,6 +57,8 @@ export interface CostCap {
   besidesUsd: number;
   /** And set aside for calls under way elsewhere. */
   heldUsd: number;
+  /** Of `usd`: what the run spent before today, which is in its cost and not in the day's limit. */
+  earlierUsd?: number;
 }
 
 /** As the user knows it, for a sentence about it. */
@@ -72,6 +74,11 @@ export function wayPast({ of }: CostCap): string {
 /** The part of a cap that work may spend. */
 export function workShare(cap: number): number {
   return cap * (1 - WRAP_UP_RESERVE);
+}
+
+/** The part of a cap that a run's work may cost: a share of what it has now, and what it had before. */
+export function workUsd({ usd, earlierUsd = 0 }: CostCap): number {
+  return workShare(usd - earlierUsd) + earlierUsd;
 }
 
 /** A call refused, or cut off, by a per-run cap — wrap-up or the hard stop. */

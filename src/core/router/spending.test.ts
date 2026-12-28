@@ -243,6 +243,15 @@ describe('the limits of a day and of a chat', () => {
     expect((await run({ dailyBudgetUsd: 1.4 }, new SpendLog(':memory:').for('chat'), 0.35)).said).not.toBe('Done.');
   });
 
+  it('leave a run that goes on past midnight four fifths of the new day for its work, as any other', async () => {
+    const { router } = await start('T3', { work: () => 'Done.' }, { hold: true, config: { budget: { warnAtPct: 80, dailyBudgetUsd: 10 } } as unknown as CascadeConfig });
+    router.beginRun();
+    Object.assign(router, { runCostUsd: 7 });
+    router.setSpending({ add: () => {}, admit: () => () => {}, besides: () => ({ todayUsd: 0, heldTodayUsd: 0, ownEarlierUsd: 7 }) });
+    const { workRemainingUsd, remainingUsd } = router.runBudget();
+    expect([workRemainingUsd, remainingUsd].map((n) => Number(n?.toFixed(2)))).toEqual([8, 10]);
+  });
+
   it('don\'t hold what costs nothing: a model on this computer, or a plan', async () => {
     const log = new SpendLog(':memory:');
     log.for('other').add(1, 9, 1);

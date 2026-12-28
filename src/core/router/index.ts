@@ -47,7 +47,7 @@ import { DeadModelStore } from './dead-models.js';
 import { MODELS, OLLAMA_BASE_URL } from '../../constants.js';
 import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
-import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, nameOfCap, wayPast, workShare, type CostCap, type RunBudget } from './run-budget.js';
+import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, nameOfCap, wayPast, workShare, workUsd, type CostCap, type RunBudget } from './run-budget.js';
 import { dayOf, SpendingUnknownError, type Besides, type Spending } from './spending.js';
 import { hasProviderCredential } from '../../config/index.js';
 import { isLocalEndpoint, isPlanBilled } from './pricing.js';
@@ -3402,14 +3402,15 @@ export class CascadeRouter extends EventEmitter {
   /** Trips the same run-level flag a post-hoc overrun does, and reports it the same way. */
   /** Where this run stands against its caps. */
   runBudget(): RunBudget {
-    const capUsd = this.costCap()?.usd;
+    const cap = this.costCap();
+    const capUsd = cap?.usd;
     const capTokens = this.config?.budget?.maxTokensPerRun;
     const heldUsd = this.runCostUsd + this.reservedCostUsd + this.reservedWorkUsd;
     const heldTokens = this.runTokens + this.reservedTokens + this.reservedWorkTokens;
     return {
       ...(capUsd != null ? {
         capUsd,
-        workRemainingUsd: Math.max(0, workShare(capUsd) - heldUsd),
+        workRemainingUsd: Math.max(0, workUsd(cap!) - heldUsd),
         remainingUsd: Math.max(0, capUsd - heldUsd),
       } : {}),
       spentUsd: this.runCostUsd,
@@ -3461,7 +3462,7 @@ export class CascadeRouter extends EventEmitter {
       const { output, unknown } = resolveModelPricing(model, { inputTokens });
       if (!unknown) outputUsd = (outputTokens / 1000) * output;
       const held = this.runCostUsd + this.reservedCostUsd + this.reservedWorkUsd;
-      if (held + outputUsd > workShare(capUsd)) {
+      if (held + outputUsd > workUsd(cap!)) {
         this.startWrapUp(this.costWrapUpReason(cap!));
         this.runWorkNotStarted++;
         throw new CascadeRouter.BudgetWrapUpError(this.runWrapUpReason ?? WRAP_UP_MESSAGE);
@@ -3530,7 +3531,7 @@ export class CascadeRouter extends EventEmitter {
     const cap = this.costCap();
     const capTokens = this.config?.budget?.maxTokensPerRun;
     // A run that has cost nothing is not over: its models are free, whatever is left of a limit.
-    if (cap && this.runCostUsd > 0 && this.runCostUsd >= workShare(cap.usd)) {
+    if (cap && this.runCostUsd > 0 && this.runCostUsd >= workUsd(cap)) {
       this.startWrapUp(this.costWrapUpReason(cap));
     } else if (capTokens != null && this.runTokens >= workShare(capTokens)) {
       this.startWrapUp(this.tokenWrapUpReason(capTokens));
@@ -3573,7 +3574,7 @@ export class CascadeRouter extends EventEmitter {
     if (this.spending && (day || chat)) {
       const { todayUsd, heldTodayUsd, chatUsd, heldChatUsd = 0, ownEarlierUsd } = this.besides();
       // What this run spent before midnight is in its cost, but not of today.
-      if (day) caps.push({ of: 'day', usd: Math.max(0, day - todayUsd - heldTodayUsd) + ownEarlierUsd, limitUsd: day, besidesUsd: todayUsd - ownEarlierUsd, heldUsd: heldTodayUsd });
+      if (day) caps.push({ of: 'day', usd: Math.max(0, day - todayUsd - heldTodayUsd) + ownEarlierUsd, limitUsd: day, besidesUsd: todayUsd - ownEarlierUsd, heldUsd: heldTodayUsd, earlierUsd: ownEarlierUsd });
       if (chat && chatUsd !== undefined) caps.push({ of: 'chat', usd: Math.max(0, chat - chatUsd - heldChatUsd), limitUsd: chat, besidesUsd: chatUsd, heldUsd: heldChatUsd });
     }
     return caps.length ? caps.reduce((least, one) => (one.usd < least.usd ? one : least)) : undefined;
