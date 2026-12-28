@@ -46,8 +46,8 @@ export async function startWindow(dist: string, browser: Browser) {
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   const { port } = server.address() as AddressInfo;
 
-  /** `refuses`: a folder that cannot be opened. */
-  const open = async ({ width = 1440, height = 900, theme = 'light', refuses = '' }: { width?: number; height?: number; theme?: 'light' | 'dark' | 'midnight'; refuses?: string } = {}): Promise<Window> => {
+  /** `refuses`: a folder that cannot be opened. `slow`: how long opening one takes. */
+  const open = async ({ width = 1440, height = 900, theme = 'light', refuses = '', slow = 0 }: { width?: number; height?: number; theme?: 'light' | 'dark' | 'midnight'; refuses?: string; slow?: number } = {}): Promise<Window> => {
     const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
     const page = (await context.newPage()) as Window;
     page.setDefaultTimeout(8_000);
@@ -61,7 +61,7 @@ export async function startWindow(dist: string, browser: Browser) {
           platform: 'win32',
           getMeta: async () => ({ port: set.port, token: 't', platform: 'win32', version: '0', error: null }),
           restartBackend: async () => ({ port: set.port, token: 't', error: null }),
-          setWorkspace: async (folder: string) => { calls.push(['setWorkspace', folder]); return { ok: folder !== set.refuses }; },
+          setWorkspace: async (folder: string) => { calls.push(['setWorkspace', folder]); await new Promise((r) => { setTimeout(r, set.slow); }); return { ok: folder !== set.refuses }; },
           onBackendStatus: () => {},
           getConfig: async () => ({ provider: 'anthropic', hasCredential: true, workspace: '/home/v/cascade', onboardingDone: true }),
           getSettings: async () => ({ providersWithKey: ['anthropic'] }),
@@ -70,7 +70,7 @@ export async function startWindow(dist: string, browser: Browser) {
           theme: { get: async () => ({ preference: set.theme, shouldUseDark: set.theme !== 'light' }), set: async () => ({}), onChanged: () => {} },
         },
       });
-    }, { port, theme, refuses });
+    }, { port, theme, refuses, slow });
     await page.goto(`http://localhost:${port}/`);
     await page.getByText('On this computer').waitFor({ state: 'attached' });
     return page;

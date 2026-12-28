@@ -61,6 +61,22 @@ describe('the desktop window', () => {
     expect(await w.getByText('This chat belongs to').count()).toBe(0);
   }, 30_000);
 
+  it('works in the folder of the chat that was picked last, though another was still being opened', async () => {
+    const w = await open({ slow: 400 });
+    const side = w.getByRole('navigation');
+    await side.getByRole('button', { name: 'audio', exact: true }).click();
+    await side.getByRole('button', { name: 'Investigate audio clipping', exact: true }).click();
+    await openChat(w);
+    await w.waitForTimeout(500);
+    expect(await w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.map((c) => c[1]))).toEqual(['/home/v/audio', '/home/v/cascade']);
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/^cascade\s*\/\s*Fix session refresh/);
+    // Those passed over meanwhile are not opened at all.
+    for (const name of ['Investigate audio clipping', 'Write release notes', 'Fix session refresh']) await side.getByRole('button', { name, exact: true }).click();
+    await w.waitForTimeout(1_000);
+    expect(await w.locator('.cx-crumbs').innerText()).toMatch(/^cascade\s*\/\s*Fix session refresh/);
+    expect(await w.getByText('This chat belongs to').count()).toBe(0);
+  }, 30_000);
+
   it('shows several agents at work beside the chat by itself, and what the run came to over its answer', async () => {
     const w = await open();
     await openChat(w);
