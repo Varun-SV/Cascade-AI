@@ -31,6 +31,7 @@ import { writeProjectConfig } from '../../config/write-config.js';
 import { describeMcpServer, type McpServerConfig } from '../../mcp/client.js';
 import { applyProxyConfig } from '../../utils/proxy.js';
 import { SpendLog } from '../../core/router/spending.js';
+import { meterBar } from './meter.js';
 import { Cascade, type DecisionLogEntry } from '../../core/cascade.js';
 import { Checkpoints, type Checkpoint } from '../../core/checkpoints.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
@@ -1180,7 +1181,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         }
         const remaining = Math.max(0, cap - spent);
         const pct = Math.min(100, Math.round((spent / cap) * 100));
-        const bar = '█'.repeat(Math.round(pct / 5)) + '░'.repeat(20 - Math.round(pct / 5));
+        const bar = meterBar(pct, 20);
         return `Session budget:  $${cap.toFixed(2)}\nSpent:           $${spent.toFixed(6)} (${pct}%)\nRemaining:       $${remaining.toFixed(6)}\n[${bar}]`;
       },
       onCompact: async () => {
@@ -1397,7 +1398,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       });
     });
     cascade.on('budget:warning', (payload: { spentUsd: number; capUsd: number; spendPct: number; remainingUsd: number; limit?: 'day' | 'chat' }) => {
-      const bar = '█'.repeat(Math.round(payload.spendPct / 10)) + '░'.repeat(10 - Math.round(payload.spendPct / 10));
+      const bar = meterBar(payload.spendPct, 10);
       dispatch({
         type: 'ADD_MESSAGE',
         message: {

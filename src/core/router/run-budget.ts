@@ -52,7 +52,7 @@ export interface CostCap {
   of: 'run' | 'day' | 'chat';
   /** For this run. */
   usd: number;
-  /** As it is set, and what of it was gone before this run. */
+  /** As it is set, and what of it is gone besides this run's cost. */
   limitUsd: number;
   besidesUsd: number;
 }

@@ -32,17 +32,18 @@ describe.skipIf(!hasSqlite)('the limits of the desktop, where each message has a
     };
     expect([await most('chat', { sessionBudgetUsd: 5 }), await most('new', { sessionBudgetUsd: 5 })]).toEqual([3, 5]);
     // A run of it ends, or is cut off: what it spent counts from the moment it did.
-    SpendLog.ofThisComputer().for('chat').add(1, 4, 100);
+    SpendLog.ofThisComputer().for('chat').add(1, 2, 100);
     SpendLog.ofThisComputer().for('new').add(1, 1.5, 100);
-    expect([await most('chat', { sessionBudgetUsd: 5 }), await most('chat', { dailyBudgetUsd: 6 }), await most('new', { dailyBudgetUsd: 6 })]).toEqual([1, 0.5, 0.5]);
-    expect([await most('chat', { sessionBudgetUsd: 5, dailyBudgetUsd: 6, maxCostPerRunUsd: 0.25 }), await most('chat', { dailyBudgetUsd: 3 })]).toEqual([0.25, 0]);
+    // Two dollars before, two since: one is left of the chat's five. And three and a half are gone of the day's four.
+    expect([await most('chat', { sessionBudgetUsd: 5 }), await most('chat', { dailyBudgetUsd: 4 }), await most('new', { dailyBudgetUsd: 4 })]).toEqual([1, 0.5, 0.5]);
+    expect([await most('chat', { sessionBudgetUsd: 5, dailyBudgetUsd: 4, maxCostPerRunUsd: 0.25 }), await most('chat', { dailyBudgetUsd: 3 })]).toEqual([0.25, 0]);
 
     // And that is what Insights says of today, not all that the chats of today ever cost.
     const listening = http.createServer(server.app);
     await new Promise<void>((r) => { listening.listen(0, '127.0.0.1', r); });
     try {
       const costs = await (await fetch(`http://127.0.0.1:${(listening.address() as AddressInfo).port}/api/costs`)).json() as { perDay: Array<{ costUsd: number; runs: number }>; totalCostUsd: number };
-      expect(costs.perDay.at(-1)).toMatchObject({ costUsd: 5.5, runs: 2 });
+      expect(costs.perDay.at(-1)).toMatchObject({ costUsd: 3.5, runs: 2 });
     } finally { await new Promise((r) => { listening.close(r); }); }
   });
 });

@@ -22,13 +22,15 @@ describe.skipIf(!hasSqlite)('the log of what was spent', () => {
     const [chat, other, cli] = [app.for('chat'), app.for('other'), terminal.for()];
     chat.add(1, 0.5, 100); chat.add(1, 0.25, 50); other.add(1, 1, 10); cli.add(1, 2, 20);
     // A run is told of what the others spent, its own left out: it counts that itself.
-    expect(chat.besides(1)).toEqual({ todayUsd: 3, chatUsd: 0 });
-    expect(chat.besides(2)).toEqual({ todayUsd: 3.75, chatUsd: 0.75 });
-    expect(cli.besides(1)).toEqual({ todayUsd: 1.75 });
+    expect(chat.besides(1)).toEqual({ todayUsd: 3, chatUsd: 0, ownEarlierUsd: 0 });
+    expect(chat.besides(2)).toEqual({ todayUsd: 3.75, chatUsd: 0.75, ownEarlierUsd: 0 });
+    expect(cli.besides(1)).toEqual({ todayUsd: 1.75, ownEarlierUsd: 0 });
 
     // Past midnight here, whatever the time in Greenwich: another day, the same chat.
     vi.setSystemTime(new Date(2026, 11, 29, 0, 10));
-    expect(app.for('chat').besides(1)).toEqual({ todayUsd: 0, chatUsd: 0.75 });
+    expect(app.for('chat').besides(1)).toEqual({ todayUsd: 0, chatUsd: 0.75, ownEarlierUsd: 0 });
+    // One that began before midnight is told how much of its cost is not of today.
+    expect(chat.besides(1)).toEqual({ todayUsd: 0, chatUsd: 0, ownEarlierUsd: 0.75 });
     chat.add(2, 0.1, 5);
     expect(terminal.since('2026-12-01')).toEqual([
       { date: '2026-12-28', costUsd: 3.75, tokens: 180, runs: 3 }, { date: '2026-12-29', costUsd: 0.1, tokens: 5, runs: 1 },
@@ -37,14 +39,27 @@ describe.skipIf(!hasSqlite)('the log of what was spent', () => {
     app.close(); terminal.close();
   });
 
-  it('knows of what a chat spent before there was a log', () => {
+  it('adds what a chat spent before there was a log to what it did since, whatever became of those runs', () => {
+    const file = path.join(dir, 'spending.db');
+    const first = new SpendLog(file);
+    // Two dollars before, then a run that fails after four: the chat's own sum never hears of these.
+    first.for('chat', 2).add(1, 4, 10);
+    first.close();
+    const log = new SpendLog(file);
+    expect(log.for('chat', 2).besides(1).chatUsd).toBe(6);
+    // One that ends well is in both: it counts once.
+    log.for('chat', 2).add(1, 1, 10);
+    expect(log.for('chat', 3).besides(1).chatUsd).toBe(7);
+    log.close();
+  });
+
+  it('goes on with what was known where it can\'t be read, or written, any more', () => {
     const log = new SpendLog(':memory:');
     const chat = log.for('chat', 4);
     expect(chat.besides(1).chatUsd).toBe(4);
     log.close();
-    // It can't be read, or written, any more: a run goes on with what was known.
     chat.add(1, 1, 1);
-    expect(chat.besides(1)).toEqual({ todayUsd: 0, chatUsd: 4 });
+    expect(chat.besides(1)).toEqual({ todayUsd: 0, chatUsd: 4, ownEarlierUsd: 0 });
   });
 });
 
@@ -101,6 +116,17 @@ describe('the limits of a day and of a chat', () => {
     expect([stopped.files, stopped.said]).toEqual([2, expect.stringContaining('Today\'s limit of $5.00')]);
   });
 
+  it('begin anew for a run that goes on past midnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 28, 23, 59));
+    const log = new SpendLog(':memory:');
+    // Two calls of 0.35 before, and three after: 1.75 in all, of which 1.05 today.
+    const over = await run({ dailyBudgetUsd: 1.4 }, log.for('chat'), 0.35, { before: () => { vi.setSystemTime(new Date(2026, 11, 29, 0, 1)); } });
+    expect([over.said, over.files]).toEqual(['Done.', FILES]);
+    // Without that it is over the limit.
+    expect((await run({ dailyBudgetUsd: 1.4 }, new SpendLog(':memory:').for('chat'), 0.35)).said).not.toBe('Done.');
+  });
+
   it('don\'t hold what costs nothing: a model on this computer, or a plan', async () => {
     const log = new SpendLog(':memory:');
     log.for('other').add(1, 9, 1);
@@ -108,5 +134,8 @@ describe('the limits of a day and of a chat', () => {
     for (const [tier, m] of router['tierModels']) router['tierModels'].set(tier, { ...m, inputCostPer1kTokens: 0, outputCostPer1kTokens: 0, isLocal: true });
     router.setSpending(log.for('chat'));
     expect((await cascade.run({ prompt: 'Say done' })).output).toBe('Done.');
+    // It was a run of today all the same, with its tokens.
+    expect(log.since('2000-01-01')).toMatchObject([{ costUsd: 9, runs: 2 }]);
+    expect(log.since('2000-01-01')[0]!.tokens).toBeGreaterThan(1);
   });
 });

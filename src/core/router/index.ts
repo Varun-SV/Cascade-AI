@@ -3073,7 +3073,8 @@ export class CascadeRouter extends EventEmitter {
       this.runTokens += budgetTokens(model, usage);
       this.runCostUsd += usage.estimatedCostUsd;
     }
-    if (usage.estimatedCostUsd > 0) this.spending?.add(runGeneration ?? this.runGeneration, usage.estimatedCostUsd, usage.totalTokens);
+    // What cost nothing, too: its tokens and its run are of that day.
+    this.spending?.add(runGeneration ?? this.runGeneration, usage.estimatedCostUsd, usage.totalTokens);
 
     // ── Budget enforcement & warning (atomic state transitions) ─
     this.updateBudgetState();
@@ -3592,8 +3593,9 @@ export class CascadeRouter extends EventEmitter {
     const { maxCostPerRunUsd: run, dailyBudgetUsd: day, sessionBudgetUsd: chat } = this.config?.budget ?? {};
     const caps: CostCap[] = run != null ? [{ of: 'run', usd: run, limitUsd: run, besidesUsd: 0 }] : [];
     if (this.spending && (day || chat)) {
-      const { todayUsd, chatUsd } = this.spending.besides(this.runGeneration);
-      if (day) caps.push({ of: 'day', usd: Math.max(0, day - todayUsd), limitUsd: day, besidesUsd: todayUsd });
+      const { todayUsd, chatUsd, ownEarlierUsd } = this.spending.besides(this.runGeneration);
+      // What this run spent before midnight is in its cost, but not of today.
+      if (day) caps.push({ of: 'day', usd: Math.max(0, day - todayUsd) + ownEarlierUsd, limitUsd: day, besidesUsd: todayUsd - ownEarlierUsd });
       if (chat && chatUsd !== undefined) caps.push({ of: 'chat', usd: Math.max(0, chat - chatUsd), limitUsd: chat, besidesUsd: chatUsd });
     }
     return caps.length ? caps.reduce((least, one) => (one.usd < least.usd ? one : least)) : undefined;
@@ -3608,7 +3610,7 @@ export class CascadeRouter extends EventEmitter {
   /** Before a call that costs something: is anything left of the day, or of the chat, at all? */
   private refuseWhereUsedUp(model: ModelInfo, options: GenerateOptions): void {
     const cap = this.costCap();
-    if (!cap || cap.usd > 0) return;
+    if (!cap || cap.usd > this.runCostUsd) return;
     const { input, output, unknown } = resolveModelPricing(model, { inputTokens: this.estimateInputTokens(options, model) });
     if (!unknown && (input > 0 || output > 0)) this.failPreflight(this.usedUp(cap));
   }
