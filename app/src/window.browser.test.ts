@@ -337,6 +337,30 @@ describe('the desktop window', () => {
     await inside('the options', w.getByRole('dialog', { name: 'Options' }));
   }, 30_000);
 
+  it('tells of each chat what its own last run cost, by its parts, and whether that is all', async () => {
+    const w = await open();
+    const facts = w.locator('.cx-facts');
+    await openChat(w);
+    await send(w, 'Fix it');
+    backend.run('fix').ends('Fixed.', { 'The fix': 0.021 }, true);
+    await facts.waitFor();
+    const fixed = await facts.innerText();
+    expect(fixed).toContain('$0.031+');
+    await openChat(w, 'Write release notes');
+    backend.forget();
+    await send(w, 'Write them');
+    backend.run('docs').ends('Written.', { 'The notes': 0.005 });
+    await expect.poll(() => facts.count()).toBe(1);
+    expect(await facts.innerText()).not.toBe(fixed);
+    await facts.click();
+    await w.getByText('The notes').waitFor();
+    await openChat(w);
+    await expect.poll(() => facts.innerText()).toBe(fixed);
+    await facts.click();
+    await w.getByText('The fix').waitFor();
+    expect(await w.getByText('The notes').count()).toBe(0);
+  }, 30_000);
+
   it('counts one agent as one, and leaves the chat to itself', async () => {
     const w = await open();
     await openChat(w);

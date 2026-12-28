@@ -18,7 +18,7 @@ import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, answerReplaced, runShown,
+  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, answerReplaced, runShown, runFinished,
   setSessions, removeSession, setOnboardingDone,
   enqueueApproval, clearApprovals, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, appendCommsEvent,
@@ -572,7 +572,7 @@ export function App() {
       if (data?.sessionId) runOver(socket, data.sessionId);
       tellIfAway('A run stopped with a problem.');
     });
-    socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string; steered?: Said[] }; stopped?: boolean } | undefined) => {
+    socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string; steered?: Said[]; costByFeature?: Record<string, number>; usage?: { costUnknown?: boolean } }; stopped?: boolean } | undefined) => {
       dispatch(setBackendError(null));
       dispatch(clearApprovals());
       dispatch(setPendingPlan(null));
@@ -581,6 +581,7 @@ export function App() {
       // parked — taking away the only way to answer it, so that section then
       // waited out its full timeout and failed.
       dispatch(clearEscalationForSession(data?.sessionId));
+      if (data?.sessionId) dispatch(runFinished({ sessionId: data.sessionId, parts: data.result?.costByFeature, costUnknown: data.result?.usage?.costUnknown }));
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
       if (!data?.sessionId || data.sessionId === sessionIdRef.current) {
         dispatch(finalizeLastMessage({ finalOutput: data?.result?.output, stopped: data?.stopped }));

@@ -110,10 +110,10 @@ export async function startWindow(dist: string, browser: Browser) {
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0, totalTokens: 0, costByTier: {}, durationMs: 300 });
         io.emit('session:error', { sessionId, error });
       },
-      ends: (output: string) => {
+      ends: (output: string, parts: Record<string, number> = { 'Fix the refresh': 0.021 }, costUnknown = false) => {
         io.emit('cost:update', { totalCostUsd: 0.0312, totalTokens: 4920 });
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0.0312, totalTokens: 4920, costByTier: {}, durationMs: 84_000 });
-        io.emit('session:complete', { sessionId, result: { output, costByFeature: { 'Fix the refresh': 0.021 } } });
+        io.emit('session:complete', { sessionId, result: { output, costByFeature: parts, usage: { costUnknown } } });
       },
     };
   };

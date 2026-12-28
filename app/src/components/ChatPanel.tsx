@@ -9,7 +9,7 @@ import { Message, type RunFacts } from './Message.js';
 import { Composer } from './Composer.js';
 import { StartPage } from './StartPage.js';
 import { QuestionInChat } from './Questions.js';
-import { useAppDispatch, useAppSelector, finalizeLastMessage, loadTranscript, clearComposerDraft, setBeside, setShowWhyPanel } from '../store/index.js';
+import { useAppDispatch, useAppSelector, loadTranscript, clearComposerDraft, setBeside, setShowWhyPanel } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
 import { SaidInChat, UpNextList } from './SaidList.js';
 import { unsent, useUnsent, writtenIn } from '../lib/unsent.js';
@@ -34,7 +34,7 @@ export function ChatPanel({ socket, compact }: Props) {
   const dispatch = useAppDispatch();
   const messages = useAppSelector((s) => s.app.messages);
   const sessionId = useAppSelector((s) => s.app.sessionId);
-  const { sessions, activeSessionId, backendPort, authToken, agents, crews, whyBySession, costUnknown, workspacePath } = useAppSelector((s) => s.app);
+  const { sessions, activeSessionId, backendPort, authToken, agents, crews, whyBySession, finished, workspacePath } = useAppSelector((s) => s.app);
   const chat = useAppSelector((s) => writtenIn(s.app));
   const { text: input, files: pending, uploading, problem: fileError } = useUnsent(chat);
   const setInput = (text: string) => unsent.set(chat, { text });
@@ -44,19 +44,9 @@ export function ChatPanel({ socket, compact }: Props) {
   // button with it while the backend kept running.
   const { ask, say, setCourse, takeBack, sendWaiting, running: streaming, saidHere } = useAsk(socket);
   const runSessionId = useAppSelector((s) => s.app.runSessionId);
-  const [sessionDone, setSessionDone] = useState(false);
-  const [costByFeature, setCostByFeature] = useState<Record<string, number> | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   // The text is followed for as long as the reader is at its end.
   const { following, toEnd } = useFollowEnd(threadRef, sessionId, messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0));
-  // The socket-listener effect below only re-subscribes on [socket, dispatch]
-  // (not on every session switch), so its handler needs the LIVE current
-  // session id via a ref rather than a stale closure.
-  const currentSessionIdRef = useRef<string | null>(null);
-  useEffect(() => { currentSessionIdRef.current = activeSessionId ?? sessionId ?? null; }, [activeSessionId, sessionId]);
-  // Cloud session mirror: the last prompt (to pair with the completed output on
-  // session:complete) and a per-local-session → cloud-conversation map, so each
-  // finished turn is appended to a SHARED cloud conversation (web + CLI too).
 
   // Compact mode (Code view's docked panel): a small picker replaces the full
   // session sidebar — select a past session to load and continue it in place.
@@ -70,35 +60,6 @@ export function ChatPanel({ socket, compact }: Props) {
     const chosen = sessions.find((s) => s.sessionId === id);
     if (chosen) await openChat(chosen);
   };
-
-  useEffect(() => {
-    if (!socket) return;
-    // Streaming tokens are appended by the global handler in App.tsx (so they
-    // also update when you're on another view). Here we only react to
-    // completion to stop the cursor and offer rating.
-    const onComplete = (data?: {
-      sessionId?: string;
-      result?: { output?: string; costByFeature?: Record<string, number> };
-      /** What the run cost, as the cloud takes it with the copied chat. */
-      cloud?: { costUsd: number; why: string };
-      stopped?: boolean;
-    }) => {
-      // Ignore completions for a session other than the one this panel is
-      // currently showing — otherwise a background session finishing marked
-      // THIS panel's unrelated transcript done and swapped in its cost data.
-      if (data?.sessionId && data.sessionId !== currentSessionIdRef.current) return;
-      // runEnded/finalize are dispatched by the GLOBAL handler in App.tsx (it
-      // survives view switches); here we only handle panel-local concerns.
-      dispatch(finalizeLastMessage({ finalOutput: data?.result?.output, stopped: data?.stopped }));
-      setCostByFeature(data?.result?.costByFeature ?? null);
-      setSessionDone(true);
-      // Copying the run to the cloud account is App's job (lib/cloud-mirror),
-      // so it also happens for a run that finishes while another session or
-      // view is open.
-    };
-    socket.on('session:complete', onComplete);
-    return () => { socket.off('session:complete', onComplete); };
-  }, [socket, dispatch]);
 
   // A chat handed over from the web: its last message waits here, files and all, to send.
   // It stays saved until it's sent, so leaving the chat first doesn't lose it.
@@ -150,7 +111,6 @@ export function ChatPanel({ socket, compact }: Props) {
     const sid = ask(text, { files: pending });
     unsent.set(chat, { files: [], draft: undefined });
     if (composerDrafts[sid]) dispatch(clearComposerDraft(sid));
-    setSessionDone(false);
   };
 
   const sortedSessions = [...sessions].sort(
@@ -163,10 +123,11 @@ export function ChatPanel({ socket, compact }: Props) {
   const last = messages.at(-1);
   // What the last run came to stands over its answer, once it is over and there is one.
   const report = whyBySession[currentSessionId];
+  const done = finished[currentSessionId];
   const facts: RunFacts | undefined = last?.role === 'assistant' && !last.streaming && last.content.trim() && report
     ? {
-      line: runLine(here.length, report, costUnknown),
-      parts: sessionDone ? costByFeature : null,
+      line: runLine(here.length, report, done?.costUnknown),
+      parts: done?.parts ?? null,
       ...(here.length && !compact ? { onAgents: () => dispatch(setBeside('open')) } : {}),
       onWhy: () => dispatch(setShowWhyPanel(true)),
     }
@@ -222,7 +183,7 @@ export function ChatPanel({ socket, compact }: Props) {
               facts={msg === last ? facts : undefined}
               doing={msg === last && msg.streaming ? doingNow(here, !!msg.content.trim()) : undefined}
             >
-              {msg === last && sessionDone && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
+              {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
             </Message>
           ))}
           <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />

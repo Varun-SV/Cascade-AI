@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **It looks like the website:** the same paper and midnight, the same type, answers set for reading. Small text is easier to read in every theme. System, light, dark and midnight are all still there.
 - **Deleting a chat asks first.** It was one click, without a way back.
 
+### Fixed
+- **Opening a file in the light theme no longer breaks the desktop app.** On the Code page, a click on any text file left nothing but "Something went wrong" and a button to reload.
+- **A chat of another project works in its own folder,** also when you go back and forth quickly, and what you were writing stays with the chat it is for.
+
 ## 1.5.1 - 2026-12-28
 
 ### Fixed

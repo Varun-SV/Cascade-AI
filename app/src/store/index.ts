@@ -164,6 +164,8 @@ export interface AppState {
   pendingEscalations: PendingEscalation[];
   /** Per-session decision trails from `run:why`, keyed by sessionId. */
   whyBySession: Record<string, WhyReport>;
+  /** What its last run cost by its parts, and whether that is all of it: by chat, as the report is. Not there while one goes on. */
+  finished: Record<string, { parts: Record<string, number> | null; costUnknown: boolean }>;
   /** The Why panel (run inspector) slide-over is open. */
   showWhyPanel: boolean;
   /** Ring buffer of agent-to-agent comms for the bottom-panel feed. */
@@ -314,6 +316,7 @@ const initialState: AppState = {
   pendingPlan: null,
   pendingEscalations: [],
   whyBySession: {},
+  finished: {},
   showWhyPanel: false,
   commsEvents: [],
   bottomTab: 'terminal',
@@ -400,6 +403,10 @@ const appSlice = createSlice({
       const { id, call, text, done } = action.payload;
       takeThought(state, id, call, (had) => (done ? text.trim() : had + text));
     },
+    runFinished(state, action: PayloadAction<{ sessionId: string; parts?: Record<string, number>; costUnknown?: boolean }>) {
+      const { sessionId, parts = null, costUnknown = false } = action.payload;
+      state.finished[sessionId] = { parts, costUnknown };
+    },
     setOpening(state, action: PayloadAction<boolean>) {
       state.opening = action.payload;
     },
@@ -436,6 +443,7 @@ const appSlice = createSlice({
       const { sessionId } = action.payload;
       const last = state.crews[sessionId]?.ids ?? state.agents.filter((a) => a.sessionId === sessionId);
       state.crews[sessionId] = { ids: [], before: last.length };
+      delete state.finished[sessionId];
       state.runActive = true;
       state.runSessionId = sessionId;
       state.answerSoFar = '';
@@ -550,6 +558,7 @@ const appSlice = createSlice({
       if (state.activeSessionId === action.payload) state.activeSessionId = null;
       delete state.composerDrafts[action.payload];
       delete state.crews[action.payload];
+      delete state.finished[action.payload];
       state.said = state.said.filter((s) => s.sessionId !== action.payload);
     },
     toggleSessionSidebar(state) {
@@ -657,7 +666,7 @@ export const {
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
+  appendAgentStream, mergeAgentThinking, runFinished, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,
