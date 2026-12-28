@@ -98,7 +98,7 @@ export async function startWindow(dist: string, browser: Browser) {
       says: (text: string) => io.emit('stream:token', { sessionId, tierId: 'm', text, primary: true }),
       asks: (command: string) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'Write the test' }),
       plans: () => io.emit('plan:approval-required', { sessionId, taskId: 't', t3Count: 3, estCostUsd: 0.12, plan: { reasoning: 'Three parts', sections: ['Backend', 'Web app', 'Tests'].map((sectionTitle) => ({ sectionTitle, description: `The ${sectionTitle}`, t3Subtasks: [{}] })) } }),
-      stops: () => io.emit('escalation:decision-required', { sessionId, taskId: 't', requestId: 'r1', sectionId: 's1', sectionTitle: 'Backend', issues: ['It does not start'], summary: 'A server', timeoutMs: 300_000 }),
+      stops: () => io.emit('escalation:decision-required', { sessionId, taskId: 't', requestId: `stop ${sessionId}`, sectionId: `s ${sessionId}`, sectionTitle: 'Backend', issues: ['It does not start'], summary: 'A server', timeoutMs: 300_000 }),
       fails: (error: string) => {
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0, totalTokens: 0, costByTier: {}, durationMs: 300 });
         io.emit('session:error', { sessionId, error });

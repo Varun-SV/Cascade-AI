@@ -18,7 +18,7 @@ const NONE = {};
  *
  * Same layout, words and keys as the web card (cloud/web/src/chat/EscalationModal.tsx).
  */
-export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?: string }) {
+export function SectionQuestion({ socket, sessionId, keys }: { socket: Socket | null; sessionId?: string; keys: boolean }) {
   const dispatch = useAppDispatch();
   // The first of this chat's. Sections in a wave escalate concurrently, so more
   // than one can be waiting; answering reveals the next rather than losing it.
@@ -63,7 +63,7 @@ export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; 
 
   // G / R / S choose and Enter confirms; never while typing, where a letter is a letter.
   useEffect(() => {
-    if (!pending || expired) return;
+    if (!pending || expired || !keys) return;
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -215,7 +215,7 @@ export function SectionQuestion({ socket, sessionId }: { socket: Socket | null; 
                       <span style={{ color: on ? 'var(--t2)' : 'var(--text-dim)', display: 'flex' }}>{icon(c.id)}</span>
                       {c.label}
                     </span>
-                    <kbd style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 10, color: 'var(--text-dim)', border: '1px solid var(--border-strong)', borderRadius: 4, padding: '0 4px' }}>{c.key}</kbd>
+                    {keys && <kbd style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 10, color: 'var(--text-dim)', border: '1px solid var(--border-strong)', borderRadius: 4, padding: '0 4px' }}>{c.key}</kbd>}
                   </span>
                   <span style={{ fontSize: 11, lineHeight: 1.4, color: 'var(--text-dim)' }}>{c.detail}</span>
                 </button>

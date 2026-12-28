@@ -25,8 +25,9 @@ export function askedInChat(app: AppState): boolean {
   return chat && !app.showSettings && !app.showPalette && !app.showContinue && !app.changesSessionId && !app.helpContext && !app.showWhyPanel;
 }
 
-const Question = ({ kind, sessionId, socket }: Asked & { socket: Socket | null }) => (
-  kind === 'section' ? <SectionQuestion socket={socket} sessionId={sessionId} /> : kind === 'plan' ? <PlanQuestion socket={socket} /> : <ToolQuestion socket={socket} sessionId={sessionId} />
+/** `keys`: whether a key pressed anywhere is for this one. With two to be seen, it is for the one of the chat on screen. */
+const Question = ({ kind, sessionId, socket, keys }: Asked & { socket: Socket | null; keys: boolean }) => (
+  kind === 'section' ? <SectionQuestion socket={socket} sessionId={sessionId} keys={keys} /> : kind === 'plan' ? <PlanQuestion socket={socket} /> : <ToolQuestion socket={socket} sessionId={sessionId} />
 );
 
 /** Those of the chat on screen, over its message box. */
@@ -34,7 +35,7 @@ export function QuestionInChat({ socket }: { socket: Socket | null }) {
   const app = useAppSelector((s) => s.app);
   const here = app.activeSessionId ?? app.sessionId;
   const asked = askedInChat(app) ? askedNow(app, (id) => !id || id === here) : null;
-  return asked && <Question {...asked} socket={socket} />;
+  return asked && <Question {...asked} socket={socket} keys />;
 }
 
 /** All others, over whatever is on screen: a run that waits must never do so unseen. */
@@ -42,7 +43,8 @@ export function QuestionInCorner({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
   const app = useAppSelector((s) => s.app);
   const here = app.activeSessionId ?? app.sessionId;
-  const asked = askedNow(app, (id) => !(askedInChat(app) && (!id || id === here)));
+  const inChat = (id?: string) => askedInChat(app) && (!id || id === here);
+  const asked = askedNow(app, (id) => !inChat(id));
   if (!asked) return null;
   const chat = asked.sessionId ? app.sessions.find((s) => s.sessionId === asked.sessionId) : undefined;
   const elsewhere = asked.sessionId && asked.sessionId !== here;
@@ -65,7 +67,7 @@ export function QuestionInCorner({ socket }: { socket: Socket | null }) {
             <span className="cx-dot is-asking" /><span className="cx-name">{chat?.title || 'Your chat'} is waiting</span><span style={{ color: 'var(--accent)' }}>Open</span>
           </button>
         )}
-        <div style={{ margin: -1 }}><Question {...asked} socket={socket} /></div>
+        <div style={{ margin: -1 }}><Question {...asked} socket={socket} keys={!askedNow(app, inChat)} /></div>
       </div>
     </div>
   );

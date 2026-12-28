@@ -259,6 +259,25 @@ describe('the desktop window', () => {
     expect(await w.locator('.cx-ask').getByLabel('Notes for Backend').inputValue()).toBe('Use port 8080');
   }, 30_000);
 
+  it('takes a key for one question alone, that of the chat on screen, where another waits in the corner', async () => {
+    const w = await open();
+    await openChat(w);
+    backend.run('fix').stops();
+    backend.run('docs').stops();
+    await w.locator('.cx-corner').getByRole('alertdialog').waitFor();
+    await w.locator('.cx-ask').getByRole('alertdialog').waitFor();
+    await w.locator('.cx-crumbs').click();
+    await w.keyboard.press('s');
+    await w.keyboard.press('Enter');
+    await expect.poll(() => backend.wasTold('escalation:decide')).toMatchObject([{ sessionId: 'fix', action: 'skip' }]);
+    await w.locator('.cx-ask').getByRole('alertdialog').waitFor({ state: 'detached' });
+    expect(await w.locator('.cx-corner').getByRole('radio', { checked: true }).count()).toBe(0);
+    // Once it is the only one, the keys are its own.
+    await w.keyboard.press('s');
+    await w.keyboard.press('Enter');
+    await expect.poll(() => backend.wasTold('escalation:decide').map((d) => d.sessionId)).toEqual(['fix', 'docs']);
+  }, 30_000);
+
   it('goes back to the folder of a chat picked in the search, after another was opened beside the code', async () => {
     const w = await open();
     await openChat(w);
