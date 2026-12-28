@@ -3,7 +3,7 @@
 import type { Socket } from 'socket.io-client';
 import { useAppDispatch, loadTranscript, setOpening, setView, setWorkspacePath, store, type ChatMessage, type RuntimeSession } from '../store/index.js';
 import { leaveSession, openSession } from '../utils/sessionLoad.js';
-import { newChatView } from './new-chat.js';
+import { chatView } from './new-chat.js';
 import { rememberFolder, sameFolder } from './projects.js';
 
 /** Of several opened one after the other, the last is the one that is wanted. */
@@ -36,6 +36,8 @@ export function useChats(socket: Socket | null) {
     return done;
   };
 
+  const intoView = (): void => { const next = chatView(store.getState().app); if (next) dispatch(setView(next)); };
+
   /** Shows a chat that is at hand already, in the folder that is open. The one on screen is left, so its words don't come into this one. */
   const show = (sessionId: string, messages: ChatMessage[]): void => {
     const mine = begin();
@@ -44,8 +46,7 @@ export function useChats(socket: Socket | null) {
     const left = before.activeSessionId ?? before.sessionId;
     if (left) leaveSession(socket, left);
     dispatch(loadTranscript({ sessionId, messages }));
-    const next = newChatView(before.view);
-    if (next) dispatch(setView(next));
+    intoView();
   };
   /** An empty chat under a new id, which the first message saves. */
   const newChat = (): void => show(crypto.randomUUID(), []);
@@ -55,7 +56,7 @@ export function useChats(socket: Socket | null) {
    * work in this one. Where that can't be, the chat can still be read, and says where a message would work.
    */
   const openChat = async (chat: RuntimeSession): Promise<void> => {
-    if (store.getState().app.view !== 'code') dispatch(setView('chat'));
+    intoView();
     const mine = begin();
     try {
       if (chat.workspacePath) await openFolder(chat.workspacePath, mine);

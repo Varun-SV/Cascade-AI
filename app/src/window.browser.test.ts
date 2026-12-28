@@ -319,6 +319,25 @@ describe('the desktop window', () => {
     await expect.poll(folders).toEqual(['/home/v/notes', '/home/v/cascade']);
   }, 30_000);
 
+  it('shows a chat asked for from the code: beside it where it has a place there, else in the chat view', async () => {
+    const w = await open();
+    await openChat(w);
+    const code = () => w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    const find = async (what: string) => { await w.keyboard.press('Control+k'); const search = w.getByPlaceholder(/search/i); await search.fill(what); await search.press('Enter'); };
+    await code();
+    await w.getByRole('navigation').getByRole('button', { name: 'New chat' }).click();
+    await w.getByRole('heading', { name: 'What are we building in cascade?' }).waitFor();
+    await code();
+    await find('Write release notes');
+    await w.locator('.cx-crumbs strong', { hasText: 'Write release notes' }).waitFor();
+    // With the chat beside the code, both stay.
+    await code();
+    await w.getByTitle('Toggle chat panel').click();
+    await find('Fix session refresh');
+    await expect.poll(() => w.getByRole('combobox', { name: 'Chat' }).inputValue()).toBe('fix');
+    await box(w).waitFor();
+  }, 30_000);
+
   it('starts the new chat asked for beside the code, though another one was still being opened there', async () => {
     const w = await open({ slow: 300 });
     await openChat(w);
