@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────
 
 import { openSqlite, type SqliteDatabase } from '../utils/sqlite.js';
+import { markOf } from '../tools/utils/before.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -645,24 +646,48 @@ export class MemoryStore {
 
   /** From here on they are, for a week. */
   keepFiles(): void {
-    if (this.keepsFiles) return;
     this.keepsFiles = true;
-    const before = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    this.db.prepare('DELETE FROM file_snapshots WHERE timestamp < ?').run(before);
-    this.db.prepare('DELETE FROM chat_runs WHERE at < ?').run(before);
+    this.dropOldFiles();
+  }
+
+  /** When a run was begun that is a week old now. */
+  private weekAgo(): string { return new Date(Date.now() - 7 * 86_400_000).toISOString(); }
+
+  /** A run's files go all at once, a week after it was begun; what has no run to it, a week after it was kept. */
+  dropOldFiles(): void {
+    const old = this.weekAgo();
+    this.db.prepare(`
+      DELETE FROM file_snapshots WHERE session_id IN (SELECT run_id FROM chat_runs WHERE at < ?)
+        OR (timestamp < ? AND session_id NOT IN (SELECT run_id FROM chat_runs))
+    `).run(old, old);
+    this.db.prepare('DELETE FROM chat_runs WHERE at < ?').run(old);
     this.db.prepare('DELETE FROM files_left WHERE run_id NOT IN (SELECT session_id FROM file_snapshots)').run();
   }
 
   /** What a file was before a run changed it. Bytes that are no text are kept as base64, a file that was not there as such (`kind`). */
   addFileSnapshot(sessionId: string, filePath: string, before: FileBefore): void {
+    const mark = markOf(before);
     const { content: was, real, mode = null, lost } = before;
-    const [kind, content] = lost ? ['lost', ''] : was === null ? ['none', ''] : typeof was === 'string' ? [null, was] : ['bytes', Buffer.from(was).toString('base64')];
+    const [kind, content] = lost ? ['lost', lost] : was === null ? ['none', ''] : typeof was === 'string' ? [null, was] : ['bytes', Buffer.from(was).toString('base64')];
     this.enqueueWrite(() => {
+      this.noteMixed(sessionId, filePath, mark);
       this.db.prepare(`
         INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind, real_path, mode)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(randomUUID(), sessionId, filePath, content, new Date().toISOString(), kind, real, mode);
     });
+  }
+
+  /**
+   * A file as the run comes back to it. Where that is not how it left it, somebody else wrote it in between,
+   * and what the run makes of it now has their work in it. It stays that way, however often the run writes it.
+   */
+  fileFound(runId: string, filePath: string, mark: string): void {
+    this.enqueueWrite(() => this.noteMixed(runId, filePath, mark));
+  }
+
+  private noteMixed(runId: string, filePath: string, mark: string): void {
+    this.db.prepare('UPDATE files_left SET mixed = 1 WHERE run_id = ? AND file_path = ? AND mark <> ?').run(runId, filePath, mark);
   }
 
   /** Those of a run, or of one of its files, are not needed any more. */
@@ -685,8 +710,9 @@ export class MemoryStore {
   fileLeft(runId: string, filePath: string, mark: string): void {
     this.enqueueWrite(() => {
       this.db.prepare(`
-        INSERT OR REPLACE INTO files_left (run_id, file_path, mark)
+        INSERT INTO files_left (run_id, file_path, mark)
         SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM file_snapshots WHERE session_id = ? AND file_path = ?)
+        ON CONFLICT(run_id, file_path) DO UPDATE SET mark = excluded.mark
       `).run(runId, filePath, mark, runId, filePath);
     });
   }
@@ -696,8 +722,9 @@ export class MemoryStore {
     return new Set((this.db.prepare('SELECT DISTINCT file_path FROM file_snapshots WHERE session_id = ?').all(runId) as Array<{ file_path: string }>).map((r) => r.file_path));
   }
 
+  /** Of one with somebody else's work in it, none: it is not the run's alone. */
   filesLeft(runId: string): Map<string, string> {
-    const rows = this.db.prepare('SELECT file_path, mark FROM files_left WHERE run_id = ?').all(runId) as Array<{ file_path: string; mark: string }>;
+    const rows = this.db.prepare('SELECT file_path, mark FROM files_left WHERE run_id = ? AND mixed = 0').all(runId) as Array<{ file_path: string; mark: string }>;
     return new Map(rows.map((r) => [r.file_path, r.mark]));
   }
 
@@ -706,9 +733,9 @@ export class MemoryStore {
     this.db.prepare('UPDATE chat_runs SET besides = ? WHERE run_id = ?').run(JSON.stringify(files), runId);
   }
 
-  /** The runs of a chat, in the order they were begun. */
+  /** The runs of a chat in the last week, in the order they were begun. */
   chatRuns(chatId: string): Array<{ runId: string; folder: string; besides: string[] }> {
-    const rows = this.db.prepare('SELECT run_id, folder, besides FROM chat_runs WHERE chat_id = ? ORDER BY rowid').all(chatId) as Array<{ run_id: string; folder: string; besides: string | null }>;
+    const rows = this.db.prepare('SELECT run_id, folder, besides FROM chat_runs WHERE chat_id = ? AND at >= ? ORDER BY rowid').all(chatId, this.weekAgo()) as Array<{ run_id: string; folder: string; besides: string | null }>;
     return rows.map((r) => ({ runId: r.run_id, folder: r.folder, besides: r.besides === null ? [] : JSON.parse(r.besides) as string[] }));
   }
 
@@ -737,10 +764,10 @@ export class MemoryStore {
 
     return rows.map((r) => ({
       filePath: r.file_path,
-      content: r.kind === 'none' ? null : r.kind === 'bytes' ? new Uint8Array(Buffer.from(r.content, 'base64')) : r.content,
+      content: r.kind === 'none' ? null : r.kind === 'lost' ? '' : r.kind === 'bytes' ? new Uint8Array(Buffer.from(r.content, 'base64')) : r.content,
       real: r.real_path ?? r.file_path,
       ...(r.mode === null ? {} : { mode: r.mode }),
-      ...(r.kind === 'lost' ? { lost: true as const } : {}),
+      ...(r.kind === 'lost' ? { lost: r.content } : {}),
     }));
   }
 
@@ -1060,6 +1087,7 @@ export class MemoryStore {
         run_id TEXT NOT NULL,
         file_path TEXT NOT NULL,
         mark TEXT NOT NULL,
+        mixed INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (run_id, file_path)
       );
     `);

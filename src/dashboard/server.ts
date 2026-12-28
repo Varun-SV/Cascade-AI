@@ -181,6 +181,7 @@ export class DashboardServer {
   private store: MemoryStore;
   private globalStore: MemoryStore | null = null;
   private broadcastTimer: NodeJS.Timeout | null = null;
+  private oldFilesTimer: NodeJS.Timeout | null = null;
   private activeSessions = new Map<string, import('../core/cascade.js').Cascade>();
   /** Said to a run still getting ready (its checkpoint is being made), by session: handed over as it begins. */
   private readonly saidEarly = new Map<string, SaidToRun[]>();
@@ -637,6 +638,9 @@ export class DashboardServer {
 
   async start(): Promise<void> {
     this.store.keepFiles();
+    // A week is a week also where Cascade is never closed.
+    this.oldFilesTimer = setInterval(() => { try { this.store.dropOldFiles(); } catch (err) { console.warn('[dashboard] old files could not be dropped:', err); } }, 60 * 60 * 1000);
+    this.oldFilesTimer.unref();
     const isLoopback = this.host === '127.0.0.1' || this.host === '::1' || this.host === 'localhost';
     if (!isLoopback) {
       console.warn(
@@ -671,6 +675,7 @@ export class DashboardServer {
       clearTimeout(this.broadcastTimer);
       this.broadcastTimer = null;
     }
+    if (this.oldFilesTimer) { clearInterval(this.oldFilesTimer); this.oldFilesTimer = null; }
     try { this.scheduler.stop(); } catch { /* ignore */ }
     this.socket.close();
     // Release the lazily-opened global runtime DB handle so the caller can

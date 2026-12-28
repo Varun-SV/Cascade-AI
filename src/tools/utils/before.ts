@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import type { FileBefore, FileContent } from '../../types.js';
 import { realPathOf } from '../../utils/real-path.js';
@@ -7,27 +8,34 @@ import { realPathOf } from '../../utils/real-path.js';
 const MOST = 32 * 1024 * 1024;
 
 /** What is at a path: a file and what it is, one too large to read, nothing (`content: null`), or something that is no file. */
-export type Found = { content: FileContent; mode?: number; lost?: true } | { large: string; mode: number } | { other: true };
+export type Found = { content: FileContent; mode?: number; lost?: string } | { large: string; mode: number } | { other: true };
 
-/** Reads a file as its text, or as its bytes where they are no text: a picture came back broken when it was kept as one. */
-export async function lookAt(absPath: string): Promise<Found> {
+/**
+ * Reads a file as its text, or as its bytes where they are no text: a picture came back broken when it was
+ * kept as one. `here`: that very path, and nothing that a link there leads to.
+ */
+export async function lookAt(absPath: string, { here = false } = {}): Promise<Found> {
+  let file: fs.FileHandle | undefined;
   try {
-    const at = await fs.stat(absPath);
-    if (!at.isFile()) return { other: true };
+    // Asked of what is opened, not of the path: another file may stand there a moment later.
+    file = await fs.open(absPath, constants.O_RDONLY | (here ? constants.O_NOFOLLOW ?? 0 : 0) | (constants.O_NONBLOCK ?? 0));
+    const at = await file.stat();
+    // Where there is no such way to open (Windows), a link is told by looking.
+    if (!at.isFile() || (here && constants.O_NOFOLLOW === undefined && (await fs.lstat(absPath)).isSymbolicLink())) return { other: true };
     if (at.size > MOST) return { large: `${at.size} ${at.mtimeMs}`, mode: at.mode };
-    const bytes = await fs.readFile(absPath);
+    const bytes = await file.readFile();
     const text = bytes.toString('utf-8');
     return { content: Buffer.from(text, 'utf-8').equals(bytes) ? text : new Uint8Array(bytes), mode: at.mode };
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { content: null } : { other: true };
-  }
+  } finally { await file?.close(); }
 }
 
 /** Two of the same mark are the same. */
 export function markOf(found: Found): string {
   if ('other' in found) return 'other';
   if ('large' in found) return `large ${found.large}`;
-  if (found.lost) return 'lost';
+  if (found.lost) return `large ${found.lost}`;
   return found.content === null ? 'none' : createHash('sha256').update(found.content).digest('hex');
 }
 
@@ -39,5 +47,5 @@ export async function keepBefore(absPath: string, save?: (filePath: string, befo
   if (!save) return;
   const found = await lookAt(absPath);
   if ('content' in found) await save(absPath, { ...found, real: realPathOf(absPath) });
-  else if ('large' in found) await save(absPath, { content: '', lost: true, real: realPathOf(absPath) });
+  else if ('large' in found) await save(absPath, { content: '', lost: found.large, real: realPathOf(absPath) });
 }

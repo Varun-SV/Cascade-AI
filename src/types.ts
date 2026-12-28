@@ -385,8 +385,9 @@ export type FileContent = string | Uint8Array | null;
 /**
  * A file as it was before a tool changed it, and where it really was, every link on the way followed.
  * `lost`: it was too large to keep, and can't be put back; said, or a later and smaller one would pass for it.
+ * It is what tells it from another one (`large` in tools/utils/before.ts).
  */
-export interface FileBefore { content: FileContent; real: string; mode?: number; lost?: true }
+export interface FileBefore { content: FileContent; real: string; mode?: number; lost?: string }
 
 export interface ToolExecuteOptions {
   tierId: string;

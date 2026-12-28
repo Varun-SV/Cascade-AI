@@ -759,6 +759,15 @@ export class T3Worker extends BaseTier implements Steerable {
     for (const file of files) this.store.fileLeft(this.taskId, file, markOf(await lookAt(file)));
   }
 
+  /**
+   * How the run's files are before a command of it, which may write any of them: what somebody else made of
+   * one since the run wrote it would pass for the command's own work.
+   */
+  private async noteFound(): Promise<void> {
+    if (!this.store?.keepsFiles) return;
+    for (const file of this.store.filesKept(this.taskId)) this.store.fileFound(this.taskId, file, markOf(await lookAt(file)));
+  }
+
   setStore(store: MemoryStore, sessionId: string): void {
     this.store = store;
     this.audit = new AuditLogger(store, sessionId);
@@ -2152,6 +2161,7 @@ export class T3Worker extends BaseTier implements Steerable {
       : undefined;
     try {
       this.noteRan(tc.name);
+      if (runsCommand) await this.noteFound();
       const result = await this.toolRegistry.execute(tc.name, tc.input, {
         tierId: this.id,
         sessionId: this.taskId,

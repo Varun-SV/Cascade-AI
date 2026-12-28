@@ -113,7 +113,7 @@ export class Changes {
     const changes: FileChange[] = [];
     for (const [filePath, was] of kept) {
       if (!await this.isThere(filePath, was)) { changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, moved: true }); continue; }
-      const is = await lookAt(filePath);
+      const is = await lookAt(was.real, { here: true });
       const [before, after] = [markOf(was), markOf(is)];
       if (before === after) continue;
       const found = this.compared.get(`${before} ${after}`) ?? compare(was, is);
@@ -126,7 +126,7 @@ export class Changes {
       });
     }
     for (const filePath of new Set(runs.flatMap((run) => run.besides))) {
-      if (!kept.has(filePath) && markOf(await lookAt(filePath)) !== 'none') changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true });
+      if (!kept.has(filePath) && await fs.lstat(filePath).then(() => true, () => false)) changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true });
     }
     return { folder: runs.at(-1)?.folder ?? '', changes: changes.sort((a, b) => a.filePath.localeCompare(b.filePath)) };
   }
@@ -142,11 +142,15 @@ export class Changes {
     let restored = 0;
     for (const [filePath, was] of this.kept(sessionId)) {
       if (only !== undefined && filePath !== only) continue;
-      const is = await lookAt(filePath);
-      if (was.lost || !await this.isThere(filePath, was) || 'other' in is) { failed.push(filePath); continue; }
+      // Its place first: what a link leads to that has come there is not even read.
+      if (!await this.isThere(filePath, was)) { failed.push(filePath); continue; }
+      const is = await lookAt(was.real, { here: true });
+      if ('other' in is) { failed.push(filePath); continue; }
       if (markOf(was) === markOf(is)) continue;
+      if (was.lost) { failed.push(filePath); continue; }
       if (!force && was.left !== markOf(is)) { edited.push(filePath); continue; }
       try {
+        if (!await this.isThere(filePath, was)) throw new Error('moved');
         await putBack(was, is);
         restored++;
         // From here on it is as it was: what the person makes of it is no change of a run's.
