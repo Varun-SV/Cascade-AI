@@ -232,3 +232,15 @@ test('workspace picker excludes private paths, dependency trees, binaries and sy
   vscode.workspace.isTrusted = false;
   await assert.rejects(chooseContext(vscode, 'files'), /trusted/);
 });
+
+test('selection and project filters agree on sensitive file names and compound extensions', async () => {
+  const f = fixture();
+  const doc = f.window.activeTextEditor.document;
+  for (const base of ['.env.production.local', 'Secrets.dev.json', 'credentials.toml', 'ID_ED25519.backup', 'Server.PEM', '.netrc']) {
+    doc.fileName = 'C:\\project\\' + base;
+    assert.equal(eligible('src/' + base), false);
+    await assert.rejects(f.session.handle({ type: 'attach', kind: 'selection' }), /credentials/);
+  }
+  assert.equal(eligible('src/secretariat.js'), true);
+  assert.equal(eligible('src/credentialHelpers.ts'), true);
+});

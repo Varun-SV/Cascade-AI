@@ -8,12 +8,20 @@ const { CascadeError, validateSelection } = require('./cascade');
 const maxChars = 48000;
 const maxParts = 6;
 const ignored = /(^|\/)(?:\.|node_modules\/|vendor\/|dist\/|out\/|coverage\/|build\/|__pycache__\/|target\/|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$)/i;
-const privateFile = /(^|\/)(?:\.env(?:\..*)?|credentials?(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|dsa|ed25519|ecdsa)(?:\..*)?|\.npmrc|\.netrc)$|\.(?:pem|key|crt|p12|pfx|keystore|kdbx)$/i;
+const privateNames = ['.env', '.npmrc', '.netrc', 'credential', 'credentials', 'secret', 'secrets',
+  'id_rsa', 'id_dsa', 'id_ed25519', 'id_ecdsa'];
+const privateExtensions = new Set(['pem', 'key', 'crt', 'p12', 'pfx', 'keystore', 'kdbx']);
 const binary = /\.(?:png|jpg|gif|jpeg|webp|zip|ico|pdf|mp4|wav|gz|bin|so|wasm|exe|dll|class|woff2?|sqlite|db)$/i;
+
+function privateFile(name) {
+  const base = path.posix.basename(name).toLowerCase();
+  return privateNames.some(stem => base === stem || base.startsWith(stem + '.')) ||
+    privateExtensions.has(path.posix.extname(base).slice(1));
+}
 
 function eligible(name) {
   return name && !path.isAbsolute(name) && !name.includes('..' + '/') &&
-    !ignored.test(name) && !privateFile.test(name) && !binary.test(name) && !/[\r\n\0]/.test(name);
+    !ignored.test(name) && !privateFile(name) && !binary.test(name) && !/[\r\n\0]/.test(name);
 }
 
 async function workspacePath(workspace, uri) {
@@ -53,7 +61,7 @@ async function chooseContext({ workspace, window }, kind) {
     if (!editor || editor.selection.isEmpty || editor.selections.length !== 1) throw new CascadeError('Highlight one block of code in the editor.');
     const { document: doc, selection } = editor;
     const base = doc.fileName.split(/[\\/]/).pop();
-    if (privateFile.test(base)) throw new CascadeError('Choose a source file without credentials.');
+    if (privateFile(base)) throw new CascadeError('Choose a source file without credentials.');
     const from = selection.start.line + 1;
     const to = Math.max(from, selection.end.line + (selection.end.character ? 1 : 0));
     return [snapshot(`${base}:${from}–${to}`, doc.getText(selection))];
