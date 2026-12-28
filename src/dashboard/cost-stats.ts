@@ -9,6 +9,7 @@
 
 import type { Session } from '../types.js';
 import type { DecisionLogEntry } from '../core/cascade.js';
+import { dayOf, type SpendLog } from '../core/router/spending.js';
 
 /** The decision trail + router economics of one session's most recent run. */
 export interface WhyReport {
@@ -24,7 +25,7 @@ export interface WhyReport {
 }
 
 export interface DayCostBucket {
-  /** ISO date (YYYY-MM-DD, UTC). */
+  /** YYYY-MM-DD, by the clock of this computer. */
   date: string;
   costUsd: number;
   tokens: number;
@@ -41,22 +42,15 @@ export interface CostStats {
   topSessions: Array<{ sessionId: string; title: string; costUsd: number; tokens: number; runs: number; updatedAt: string }>;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function utcDateKey(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 /**
- * Aggregate spend/token/run counts from stored sessions. A session's activity
- * is bucketed by its `updatedAt` day (sessions are the finest persisted grain
- * — per-run receipts aren't stored), so a long-lived session counts toward
- * the day it last ran. Days with no activity are zero-filled so charts render
- * a continuous axis.
+ * Aggregate spend/token/run counts. The days come from the log of what was spent (`spent`), which has
+ * every call on the day it was made. Those before that log was begun can only be told by the day a chat
+ * was last used, with all it ever cost. Days with no activity are zero-filled so charts render a
+ * continuous axis.
  */
 export function aggregateCostStats(
   sessions: Session[],
-  opts: { days?: number; topN?: number; now?: Date } = {},
+  opts: { days?: number; topN?: number; now?: Date; spent?: Pick<SpendLog, 'begun' | 'since'> } = {},
 ): CostStats {
   const days = Math.max(1, opts.days ?? 30);
   const topN = Math.max(1, opts.topN ?? 8);
@@ -64,9 +58,12 @@ export function aggregateCostStats(
 
   const buckets = new Map<string, DayCostBucket>();
   for (let i = days - 1; i >= 0; i--) {
-    const key = utcDateKey(new Date(now.getTime() - i * DAY_MS));
+    const key = dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i));
     buckets.set(key, { date: key, costUsd: 0, tokens: 0, runs: 0 });
   }
+
+  const begun = opts.spent?.begun();
+  if (begun) for (const day of opts.spent!.since([...buckets.keys()][0]!)) if (buckets.has(day.date)) buckets.set(day.date, day);
 
   let totalCostUsd = 0;
   let totalTokens = 0;
@@ -82,8 +79,8 @@ export function aggregateCostStats(
 
     const when = new Date(s.updatedAt || s.createdAt);
     if (!Number.isNaN(when.getTime())) {
-      const bucket = buckets.get(utcDateKey(when));
-      if (bucket) {
+      const bucket = buckets.get(dayOf(when));
+      if (bucket && !(begun && bucket.date >= begun)) {
         bucket.costUsd += cost;
         bucket.tokens += tokens;
         bucket.runs += runs;

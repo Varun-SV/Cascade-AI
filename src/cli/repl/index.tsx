@@ -30,6 +30,8 @@ import { statePath, STATE } from '../../config/project-state.js';
 import { writeProjectConfig } from '../../config/write-config.js';
 import { describeMcpServer, type McpServerConfig } from '../../mcp/client.js';
 import { applyProxyConfig } from '../../utils/proxy.js';
+import { SpendLog } from '../../core/router/spending.js';
+import { meterBar } from './meter.js';
 import { Cascade, type DecisionLogEntry } from '../../core/cascade.js';
 import { Checkpoints, type Checkpoint } from '../../core/checkpoints.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
@@ -104,7 +106,7 @@ function attachCostNotice(router: ReturnType<Cascade['getRouter']>, config: Casc
   if (routersNoticed.has(router)) return;
   routersNoticed.add(router);
   router.on('cost:untracked', (ev: { modelId: string; provider: string }) => {
-    const capped = config.budget?.maxCostPerRunUsd != null || config.budget?.sessionBudgetUsd != null;
+    const capped = config.budget?.maxCostPerRunUsd != null || config.budget?.dailyBudgetUsd != null || config.budget?.sessionBudgetUsd != null;
     const content = `Cost not counted for ${ev.provider}:${ev.modelId}: Cascade has no price for this model. Its tokens still count, but the cost shown leaves its calls out (marked "+"); /cost lists them.`
       + (capped ? ' Your cost budget can\'t see this spend either; the token cap still applies.' : '');
     dispatch({ type: 'ADD_NOTICE', message: { id: randomUUID(), role: 'system', content, timestamp: new Date().toISOString() } });
@@ -797,6 +799,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       if (cloud) cloudMirrorRef.current = { client: cloud, convId: null };
     } catch { /* not signed in — CLI stays fully local */ }
     cascadeRef.current = new Cascade(config, workspacePath);
+    cascadeRef.current.getRouter().setSpending(SpendLog.ofThisComputer().for());
     // Before anything can call a model: /plan, the session's title and runs alike.
     attachCostNotice(cascadeRef.current.getRouter(), config, dispatch);
     // Servers connect here, before any run has put its listeners on: with
@@ -1178,7 +1181,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         }
         const remaining = Math.max(0, cap - spent);
         const pct = Math.min(100, Math.round((spent / cap) * 100));
-        const bar = '█'.repeat(Math.round(pct / 5)) + '░'.repeat(20 - Math.round(pct / 5));
+        const bar = meterBar(pct, 20);
         return `Session budget:  $${cap.toFixed(2)}\nSpent:           $${spent.toFixed(6)} (${pct}%)\nRemaining:       $${remaining.toFixed(6)}\n[${bar}]`;
       },
       onCompact: async () => {
@@ -1394,14 +1397,14 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         },
       });
     });
-    cascade.on('budget:warning', (payload: { spentUsd: number; capUsd: number; spendPct: number; remainingUsd: number }) => {
-      const bar = '█'.repeat(Math.round(payload.spendPct / 10)) + '░'.repeat(10 - Math.round(payload.spendPct / 10));
+    cascade.on('budget:warning', (payload: { spentUsd: number; capUsd: number; spendPct: number; remainingUsd: number; limit?: 'day' | 'chat' }) => {
+      const bar = meterBar(payload.spendPct, 10);
       dispatch({
         type: 'ADD_MESSAGE',
         message: {
           id: randomUUID(),
           role: 'system',
-          content: `⚠ Budget warning: ${payload.spendPct}% used ($${payload.spentUsd.toFixed(4)} of $${payload.capUsd.toFixed(2)}) — $${payload.remainingUsd.toFixed(4)} remaining  [${bar}]`,
+          content: `⚠ ${payload.limit === 'day' ? 'Today’s limit' : 'Budget warning'}: ${payload.spendPct}% used ($${payload.spentUsd.toFixed(4)} of $${payload.capUsd.toFixed(2)}) — $${payload.remainingUsd.toFixed(4)} remaining  [${bar}]`,
           timestamp: new Date().toISOString(),
         },
       });
@@ -1430,7 +1433,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         message: {
           id: randomUUID(),
           role: 'error',
-          content: `Budget exceeded: ${payload.reason}. New LLM calls rejected.`,
+          content: `Budget exceeded: ${payload.reason.replace(/\.$/, '')}. New LLM calls rejected.`,
           timestamp: new Date().toISOString(),
         },
       });

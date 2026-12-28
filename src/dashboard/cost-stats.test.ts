@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { aggregateCostStats } from './cost-stats.js';
 import type { Session } from '../types.js';
+import { SpendLog } from '../core/router/spending.js';
 
 function makeSession(overrides: Partial<Session> & { id: string }): Session {
   return {
@@ -15,6 +16,8 @@ function makeSession(overrides: Partial<Session> & { id: string }): Session {
   } as Session;
 }
 
+// Days are those of the clock here: the times below are meant as they stand.
+process.env['TZ'] = 'UTC';
 const NOW = new Date('2026-07-08T12:00:00.000Z');
 
 describe('aggregateCostStats', () => {
@@ -27,6 +30,19 @@ describe('aggregateCostStats', () => {
     expect(stats.perDay[6]!.date).toBe('2026-07-08');
     expect(stats.perDay.every((d) => d.costUsd === 0 && d.tokens === 0 && d.runs === 0)).toBe(true);
     expect(stats.topSessions).toHaveLength(0);
+  });
+
+  it('has each day from the log of what was spent, and those before it by when a chat was last used', () => {
+    const chat = (id: string, updatedAt: string, totalCostUsd: number) => makeSession({ id, updatedAt, metadata: { totalTokens: 10, totalCostUsd, modelsUsed: [], toolsUsed: [], taskCount: 1 } });
+    const log = new SpendLog(':memory:');
+    const spent = { begun: () => '2026-07-06', since: (day: string) => [{ date: '2026-07-06', costUsd: 1, tokens: 5, runs: 1 }, { date: '2026-07-08', costUsd: 0.2, tokens: 3, runs: 2 }].filter((d) => d.date >= day) };
+    // It cost 7 in all, of which 0.2 today.
+    const stats = aggregateCostStats([chat('long', '2026-07-08T01:00:00.000Z', 7), chat('old', '2026-07-04T09:00:00.000Z', 0.5)], { days: 5, now: NOW, spent });
+    expect(stats.perDay.map((d) => [d.date.slice(8), d.costUsd, d.runs])).toEqual([['04', 0.5, 1], ['05', 0, 0], ['06', 1, 1], ['07', 0, 0], ['08', 0.2, 2]]);
+    expect(stats.totalCostUsd).toBeCloseTo(7.5);
+    // One that is empty still changes nothing.
+    expect(aggregateCostStats([chat('old', '2026-07-04T09:00:00.000Z', 0.5)], { days: 5, now: NOW, spent: log }).perDay[0]).toMatchObject({ costUsd: 0.5 });
+    log.close();
   });
 
   it('buckets sessions into their updatedAt day and sums totals', () => {

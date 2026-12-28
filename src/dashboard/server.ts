@@ -36,6 +36,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Identity, TierLimits, BudgetConfig } from '../types.js';
 import { Cascade } from '../core/cascade.js';
 import { WorldStateDB } from '../core/knowledge/world-state.js';
+import { SpendLog } from '../core/router/spending.js';
 import { TaskScheduler } from '../scheduler/index.js';
 import type { ScheduledTask, CascadeRunResult } from '../types.js';
 import { cloudRunReport, cloudTurnAccounting } from '../cloud/run-report.js';
@@ -408,7 +409,7 @@ export class DashboardServer {
       // The run's thinking level, from the composer.
       if (thinking) cfg = { ...cfg, thinking };
       const folder = this.workspacePath;
-      const cascade = this.cascadeFor(cfg, folder);
+      const cascade = this.cascadeFor(cfg, folder, sessionId);
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
       const progress = new RunProgress();
@@ -740,8 +741,10 @@ export class DashboardServer {
   }
 
   /** A run in a folder, by its settings and as one of its identities, its chat kept with the others. */
-  private cascadeFor(config: CascadeConfig, folder: string, identities = this.folderStore): Cascade {
+  private cascadeFor(config: CascadeConfig, folder: string, chat: string, identities = this.folderStore): Cascade {
     const cascade = new Cascade(config, folder, this.store);
+    // Each run has an engine of its own, so what the chat spent before, and the day, is told to it.
+    cascade.getRouter().setSpending(SpendLog.ofThisComputer().for(chat, this.store.getSession(chat)?.metadata.totalCostUsd));
     if (identities !== this.store) cascade.setIdentities(() => [...identities.listIdentities(), ...this.store.listIdentities()]);
     return cascade;
   }
@@ -1203,7 +1206,7 @@ export class DashboardServer {
       this.socket.broadcast('session:error', { sessionId, error: err instanceof Error ? err.message : String(err) });
       throw err;
     }
-    const cascade = elsewhere ? this.cascadeFor(elsewhere.getConfig(), folder, elsewhere.getStore()) : this.cascadeFor(this.config, folder);
+    const cascade = elsewhere ? this.cascadeFor(elsewhere.getConfig(), folder, sessionId, elsewhere.getStore()) : this.cascadeFor(this.config, folder, sessionId);
     // Said out loud rather than left to the absence of a setBrowserController
     // call below. A scheduled run auto-approves every tool (see the
     // approvalCallback further down) because there is nobody to ask, and that
@@ -2000,7 +2003,7 @@ export class DashboardServer {
 
       void (async () => {
         const folder = this.workspacePath;
-        const cascade = this.cascadeFor(this.config, folder);
+        const cascade = this.cascadeFor(this.config, folder, sessionId);
         this.activeSessions.set(sessionId, cascade);
         this.saidEarly.set(sessionId, []);
         const progress = new RunProgress();
@@ -2180,7 +2183,7 @@ export class DashboardServer {
         const sessions = this.store.listSessions(undefined, 1000);
         const budget = this.config.budget ?? { warnAtPct: 80 };
         res.json({
-          ...aggregateCostStats(sessions, { days: 30, topN: 8 }),
+          ...aggregateCostStats(sessions, { days: 30, topN: 8, spent: SpendLog.ofThisComputer() }),
           budget: {
             dailyBudgetUsd: budget.dailyBudgetUsd,
             sessionBudgetUsd: budget.sessionBudgetUsd,

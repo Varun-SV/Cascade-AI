@@ -47,9 +47,38 @@ export interface RunBudget {
   workNotStarted: number;
 }
 
+/** The most a run may cost: its own limit, or what the day's or its chat's has left for it, whichever is less. */
+export interface CostCap {
+  of: 'run' | 'day' | 'chat';
+  /** For this run. */
+  usd: number;
+  /** As it is set, and what of it is gone besides this run's cost. */
+  limitUsd: number;
+  besidesUsd: number;
+  /** And set aside for calls under way elsewhere. */
+  heldUsd: number;
+  /** Of `usd`: what the run spent before today, which is in its cost and not in the day's limit. */
+  earlierUsd?: number;
+}
+
+/** As the user knows it, for a sentence about it. */
+export function nameOfCap({ of, limitUsd }: CostCap): string {
+  return of === 'run' ? `the per-task cap of $${limitUsd.toFixed(4)}` : of === 'day' ? `today's limit of $${limitUsd.toFixed(2)}` : `this chat's limit of $${limitUsd.toFixed(2)}`;
+}
+
+/** What to do about it. */
+export function wayPast({ of }: CostCap): string {
+  return of === 'run' ? 'raise budget.maxCostPerRunUsd' : of === 'day' ? 'raise the daily limit (budget.dailyBudgetUsd), or go on tomorrow' : 'raise it (budget.sessionBudgetUsd), or go on in a new chat';
+}
+
 /** The part of a cap that work may spend. */
 export function workShare(cap: number): number {
   return cap * (1 - WRAP_UP_RESERVE);
+}
+
+/** The part of a cap that a run's work may cost: a share of what it has now, and what it had before. */
+export function workUsd({ usd, earlierUsd = 0 }: CostCap): number {
+  return workShare(usd - earlierUsd) + earlierUsd;
 }
 
 /** A call refused, or cut off, by a per-run cap — wrap-up or the hard stop. */
