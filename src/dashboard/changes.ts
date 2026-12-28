@@ -5,9 +5,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { structuredPatch } from 'diff';
 import type { MemoryStore } from '../memory/store.js';
-import { lookAt, markOf, type Found } from '../tools/utils/before.js';
+import { leadsTo, lookAt, markOf, type Found } from '../tools/utils/before.js';
 import type { CascadeRunResult, FileBefore } from '../types.js';
-import { realPathOf } from '../utils/real-path.js';
 
 export interface FileChange {
   filePath: string;
@@ -104,7 +103,7 @@ export class Changes {
    * folder on the way, would have another file read here, and written over.
    */
   private async isThere(filePath: string, { real, folder }: Kept): Promise<boolean> {
-    return realPathOf(filePath) === real && (await fs.stat(folder).then((at) => at.isDirectory(), () => false));
+    return leadsTo(filePath, real) && (await fs.stat(folder).then((at) => at.isDirectory(), () => false));
   }
 
   async list(sessionId: string): Promise<{ folder: string; changes: FileChange[] }> {
@@ -126,7 +125,7 @@ export class Changes {
       });
     }
     for (const filePath of new Set(runs.flatMap((run) => run.besides))) {
-      if (!kept.has(filePath) && await fs.lstat(filePath).then(() => true, () => false)) changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true });
+      if (!kept.has(filePath) && await fs.lstat(filePath).then((at) => at.isFile(), () => false)) changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true });
     }
     return { folder: runs.at(-1)?.folder ?? '', changes: changes.sort((a, b) => a.filePath.localeCompare(b.filePath)) };
   }

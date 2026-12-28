@@ -31,6 +31,14 @@ export async function lookAt(absPath: string, { here = false } = {}): Promise<Fo
   } finally { await file?.close(); }
 }
 
+/** Whether a path still leads to where the file was kept, or a link has come in its place, or in that of a folder on the way. */
+export const leadsTo = (absPath: string, real: string): boolean => realPathOf(absPath) === real;
+
+/** A file that was kept, where it was then. Another one that its path leads to by now is not looked into. */
+export async function lookWhereKept(absPath: string, real: string): Promise<Found> {
+  return leadsTo(absPath, real) ? lookAt(real, { here: true }) : { other: true };
+}
+
 /** Two of the same mark are the same. */
 export function markOf(found: Found): string {
   if ('other' in found) return 'other';

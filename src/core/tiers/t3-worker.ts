@@ -6,7 +6,7 @@ import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, matters, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, showsThatTestsRan, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
-import { lookAt, markOf } from '../../tools/utils/before.js';
+import { lookWhereKept, markOf } from '../../tools/utils/before.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { isSetting } from '../knowledge/project-settings.js';
@@ -753,19 +753,22 @@ export class T3Worker extends BaseTier implements Steerable {
    * What differs from that later is somebody else's doing, and is not undone with it.
    */
   private async noteLeft(kept: readonly string[], changed: readonly string[]): Promise<void> {
-    if (!this.store?.keepsFiles) return;
-    const known = changed.length ? this.store.filesKept(this.taskId) : new Set<string>();
-    const files = new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f)).filter((f) => known.has(f))]);
-    for (const file of files) this.store.fileLeft(this.taskId, file, markOf(await lookAt(file)));
+    if (!this.store?.keepsFiles || !(kept.length || changed.length)) return;
+    const known = this.store.filesKept(this.taskId);
+    for (const file of new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f))])) {
+      const real = known.get(file);
+      if (real !== undefined) this.store.fileLeft(this.taskId, file, markOf(await lookWhereKept(file, real)));
+    }
   }
 
   /**
    * How the run's files are before a command of it, which may write any of them: what somebody else made of
-   * one since the run wrote it would pass for the command's own work.
+   * one since the run wrote it would pass for the command's own work. One whose place leads elsewhere by
+   * now is somebody else's doing, too, and not read.
    */
   private async noteFound(): Promise<void> {
     if (!this.store?.keepsFiles) return;
-    for (const file of this.store.filesKept(this.taskId)) this.store.fileFound(this.taskId, file, markOf(await lookAt(file)));
+    for (const [file, real] of this.store.filesKept(this.taskId)) this.store.fileFound(this.taskId, file, markOf(await lookWhereKept(file, real)));
   }
 
   setStore(store: MemoryStore, sessionId: string): void {

@@ -717,9 +717,10 @@ export class MemoryStore {
     });
   }
 
-  /** The files a run has kept as they were. */
-  filesKept(runId: string): Set<string> {
-    return new Set((this.db.prepare('SELECT DISTINCT file_path FROM file_snapshots WHERE session_id = ?').all(runId) as Array<{ file_path: string }>).map((r) => r.file_path));
+  /** The files a run has kept as they were, and where each really was when it first was. */
+  filesKept(runId: string): Map<string, string> {
+    const rows = this.db.prepare('SELECT file_path, real_path FROM file_snapshots WHERE session_id = ? ORDER BY timestamp DESC, rowid DESC').all(runId) as Array<{ file_path: string; real_path: string | null }>;
+    return new Map(rows.map((r) => [r.file_path, r.real_path ?? r.file_path])); // the first one last, so it is the one that stays
   }
 
   /** Of one with somebody else's work in it, none: it is not the run's alone. */

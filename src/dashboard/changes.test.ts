@@ -439,4 +439,37 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [made] });
     expect((await fs.readFile(made, 'utf-8')).split(/\r?\n/).map((l) => l.trim())).toEqual(['hello', 'by hand', 'more', '']);
   });
+
+  it.skipIf(process.platform === 'win32')('is not looked for behind a link by what the run does next, a command that has nothing to do with it', async () => {
+    store.keepFiles();
+    const elsewhere = path.join(dir, 'elsewhere');
+    await fs.mkdir(elsewhere);
+    await fs.writeFile(path.join(elsewhere, 'made.txt'), 'private\n');
+    const real = await fs.realpath(elsewhere);
+    let folder = '';
+    const opened: string[] = [];
+    const { cascade, dir: at } = await start('T3', { work: async (a) => {
+      if (a.nth === 1) return { toolCalls: [{ id: '1', name: 'file_write', input: { path: 'src/made.txt', content: 'hello\n' } }] };
+      if (a.nth === 2) {
+        await fs.rename(path.join(folder, 'src'), path.join(folder, 'moved'));
+        await fs.symlink(elsewhere, path.join(folder, 'src'));
+        const open = fs.open;
+        vi.spyOn(fs, 'open').mockImplementation(async (...of) => { opened.push(await fs.realpath(String(of[0])).catch(() => String(of[0]))); return open(...of); });
+        return { toolCalls: [{ id: '2', name: 'shell', input: { command: 'echo hi' } }] };
+      }
+      return 'Wrote made.txt.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    cascade.setStore(store);
+    let task = '';
+    cascade.on('run:started', (e: { taskId: string }) => { task = e.taskId; changes.began('chat', e.taskId, folder); });
+    await cascade.run({ prompt: 'Write hello into src/made.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+    expect(opened.filter((f) => f.startsWith(real))).toEqual([]);
+    vi.restoreAllMocks();
+    // It is not the run's alone any more, and is told of as moved.
+    expect(store.filesLeft(task).size).toBe(0);
+    expect((await listed()).map(([name, c]) => [name, (c as { moved?: boolean }).moved])).toEqual([['made.txt', true]]);
+    expect(await changes.undo('chat', { force: true })).toMatchObject({ restored: 0, failed: [path.join(folder, 'src/made.txt')] });
+    expect(await fs.readFile(path.join(elsewhere, 'made.txt'), 'utf-8')).toBe('private\n');
+  });
 });
