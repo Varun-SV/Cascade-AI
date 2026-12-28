@@ -99,14 +99,6 @@ export interface AppState {
   authToken: string;
   sessionId: string | null;
   sessionTitle: string;
-  totalCostUsd: number;
-  totalTokens: number;
-  /**
-   * True when part of this session's spend ran on a model with no known price.
-   * `totalCostUsd` is then an undercount, and must be labelled as such rather
-   * than shown as the definitive figure.
-   */
-  costUnknown: boolean;
   activeModel: { t1: string; t2: string; t3: string; chat: string };
   agents: AgentNode[];
   messages: ChatMessage[];
@@ -285,9 +277,6 @@ const initialState: AppState = {
   authToken: '',
   sessionId: null,
   sessionTitle: 'Cascade AI',
-  totalCostUsd: 0,
-  totalTokens: 0,
-  costUnknown: false,
   activeModel: { t1: 'auto', t2: 'auto', t3: 'auto', chat: 'auto' },
   agents: [],
   messages: [],
@@ -380,13 +369,6 @@ const appSlice = createSlice({
     },
     setSessionId(state, action: PayloadAction<string | null>) {
       state.sessionId = action.payload;
-    },
-    updateCost(state, action: PayloadAction<{ totalCostUsd: number; totalTokens: number; costUnknown?: boolean }>) {
-      state.totalCostUsd = action.payload.totalCostUsd;
-      state.totalTokens = action.payload.totalTokens;
-      // Sticky for the session: once any run has spent money we couldn't
-      // price, every later total is still an undercount.
-      if (action.payload.costUnknown) state.costUnknown = true;
     },
     setAgents(state, action: PayloadAction<AgentNode[]>) {
       state.agents = action.payload;
@@ -576,9 +558,6 @@ const appSlice = createSlice({
     dequeueApproval(state, action: PayloadAction<string>) {
       state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== action.payload);
     },
-    clearApprovals(state) {
-      state.pendingApprovals = [];
-    },
     // Onboarding
     setOnboardingDone(state, action: PayloadAction<boolean>) {
       state.onboardingDone = action.payload;
@@ -603,17 +582,16 @@ const appSlice = createSlice({
       state.pendingEscalations = state.pendingEscalations.filter((e) => escalationKey(e) !== key);
     },
     /**
-     * Clear the prompt only if it belongs to the session that just ended.
-     * An undefined sessionId means "unattributed event" — clear regardless,
-     * matching how the run-lifecycle handlers treat the same case. Runs can
-     * proceed in the background, so an unconditional clear took away the only
-     * way to answer a DIFFERENT run's still-parked question.
+     * The run of a session is over, and with it all that it asked: a tool, its plan, a section that stopped.
+     * Another one may be waiting for its answers still, and those are the only way to give them. Of an
+     * event that names no session, all go.
      */
-    clearEscalationForSession(state, action: PayloadAction<string | undefined>) {
+    clearQuestions(state, action: PayloadAction<string | undefined>) {
       const id = action.payload;
-      state.pendingEscalations = id
-        ? state.pendingEscalations.filter((e) => e.sessionId !== id)
-        : [];
+      const stays = (asked: { sessionId?: string }): boolean => !!id && !!asked.sessionId && asked.sessionId !== id;
+      state.pendingApprovals = state.pendingApprovals.filter(stays);
+      state.pendingEscalations = state.pendingEscalations.filter(stays);
+      if (state.pendingPlan && !stays(state.pendingPlan)) state.pendingPlan = null;
     },
     // Why panel (run inspector)
     setWhyReport(state, action: PayloadAction<WhyReport>) {
@@ -660,15 +638,15 @@ const appSlice = createSlice({
 });
 
 export const {
-  setView, setConnected, setReconnecting, setBackendError, setShowSettings, setMeta, setSessionId, updateCost,
+  setView, setConnected, setReconnecting, setBackendError, setShowSettings, setMeta, setSessionId,
   saveComposerDraft, clearComposerDraft,
   setAgents, upsertAgent, appendMessage, finalizeLastMessage, loadTranscript,
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
-  enqueueApproval, dequeueApproval, clearApprovals,
+  enqueueApproval, dequeueApproval, clearQuestions,
   appendAgentStream, mergeAgentThinking, runFinished, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
-  setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,
+  setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,
   setShowPalette, setChangesSessionId, setShowContinue,
 } = appSlice.actions;

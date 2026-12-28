@@ -1,7 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import type { Said } from '@cascade/steering';
 import {
-  clearApprovals, clearEscalationForSession, finalizeLastMessage, loadTranscript, runEnded, saidChanged, setActiveSessionId, setBackendError, setPendingPlan, store,
+  clearQuestions, finalizeLastMessage, loadTranscript, runEnded, saidChanged, setActiveSessionId, setBackendError, store,
   type ChatMessage,
 } from '../store/index.js';
 
@@ -81,9 +81,7 @@ export async function runWasOver(socket: Socket | null, { sessionId, ended, stee
   const messages = await fetchSessionTranscript(backendPort, authToken, sessionId);
   if (!running(sessionId)) return;
   store.dispatch(runEnded());
-  store.dispatch(clearApprovals());
-  store.dispatch(setPendingPlan(null));
-  store.dispatch(clearEscalationForSession(sessionId));
+  store.dispatch(clearQuestions(sessionId));
   store.dispatch(saidChanged({ type: 'over', sessionId, steered, well: ended === 'well' }));
   if (onScreen() === sessionId) store.dispatch(messages ? loadTranscript({ sessionId, messages }) : finalizeLastMessage({}));
   runOver(socket, sessionId);

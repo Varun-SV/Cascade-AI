@@ -230,6 +230,29 @@ describe('the desktop window', () => {
     expect(await box(w).inputValue()).toBe('Something new');
   }, 30_000);
 
+  it('leaves the questions of a chat alone when the run of another one ends, and its costs', async () => {
+    const w = await open();
+    await openChat(w, 'Write release notes');
+    await send(w, 'Write them');
+    backend.run('docs').ends('Written.');
+    const cost = w.locator('.run-cost');
+    await cost.waitFor();
+    await openChat(w);
+    expect(await cost.count()).toBe(0); // nothing was run here yet
+    backend.forget();
+    await send(w, 'Build it');
+    backend.run('fix').asks('npm test');
+    backend.run('fix').plans();
+    await w.getByRole('alertdialog', { name: 'Is this plan right?' }).waitFor();
+    backend.run('docs').ends('Written once more.');
+    backend.run('docs').fails('No network');
+    await w.waitForTimeout(150);
+    await w.getByRole('button', { name: 'Go ahead', exact: true }).click();
+    await w.getByRole('alertdialog', { name: 'Allow shell?' }).getByRole('button', { name: 'Allow once' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
+    expect(await cost.count()).toBe(0);
+  }, 30_000);
+
   it('keeps what was put into a question, wherever that is asked', async () => {
     const w = await open();
     await openChat(w);

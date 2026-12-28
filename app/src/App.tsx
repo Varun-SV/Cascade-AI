@@ -18,10 +18,10 @@ import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, updateCost, upsertAgent, answerGrew, answerReplaced, runShown, runFinished,
+  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, upsertAgent, answerGrew, answerReplaced, runShown, runFinished,
   setSessions, removeSession, setOnboardingDone,
-  enqueueApproval, clearApprovals, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
-  setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, appendCommsEvent,
+  enqueueApproval, clearQuestions, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
+  setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, appendCommsEvent,
   type AgentNode, type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
 } from './store/index.js';
 import { SettingsView } from './views/SettingsView.js';
@@ -390,10 +390,6 @@ export function App() {
     socket.on('connect_error', () => dispatch(setReconnecting(true)));
     socket.on('reconnect', () => { dispatch(setConnected(true)); dispatch(setReconnecting(false)); rejoinSession(); });
 
-    socket.on('cost:update', (data: { totalCostUsd: number; totalTokens: number; costUnknown?: boolean }) => {
-      dispatch(updateCost(data));
-    });
-
     type TierStatus = {
       tierId: string; role: string; label: string; status: string;
       progressPct?: number; currentAction?: string; parentId?: string; sessionId?: string; model?: string;
@@ -559,9 +555,7 @@ export function App() {
       // The plan's own limit: say so with Manage usage first, besides the run's error line.
       if (isUsageLimitMessage(data?.error)) window.dispatchEvent(new CustomEvent('cascade:chatgpt-usage-limit'));
       dispatch(setBackendError(data?.error ? `Run failed: ${data.error}` : 'Run failed — check your model/key and try again.'));
-      dispatch(clearApprovals());
-      dispatch(setPendingPlan(null));
-      dispatch(clearEscalationForSession(data?.sessionId));
+      dispatch(clearQuestions(data?.sessionId));
       // Only end/finalize if this event belongs to the run/session actually
       // being tracked right now — otherwise a background session finishing
       // (or erroring) clobbered the Stop control and transcript of whatever
@@ -574,13 +568,11 @@ export function App() {
     });
     socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string; steered?: Said[]; costByFeature?: Record<string, number>; usage?: { costUnknown?: boolean } }; stopped?: boolean } | undefined) => {
       dispatch(setBackendError(null));
-      dispatch(clearApprovals());
-      dispatch(setPendingPlan(null));
       // Only for the session that finished. A background session completing
       // used to wipe the prompt belonging to a DIFFERENT run that was still
       // parked — taking away the only way to answer it, so that section then
       // waited out its full timeout and failed.
-      dispatch(clearEscalationForSession(data?.sessionId));
+      dispatch(clearQuestions(data?.sessionId));
       if (data?.sessionId) dispatch(runFinished({ sessionId: data.sessionId, parts: data.result?.costByFeature, costUnknown: data.result?.usage?.costUnknown }));
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
       if (!data?.sessionId || data.sessionId === sessionIdRef.current) {

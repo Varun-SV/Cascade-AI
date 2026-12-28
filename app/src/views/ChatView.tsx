@@ -10,13 +10,16 @@ import { useAppDispatch, useAppSelector, setBeside, setShowWhyPanel, toggleTermi
 /** The chat, with those who work on it beside it. */
 export function ChatView({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
-  const { agents: everyone, crews, runActive, runSessionId, dismissedNodeIds, activeSessionId, sessionId, sessions, workspacePath, beside, messages, totalCostUsd, totalTokens, costUnknown, terminalVisible, showWhyPanel } = useAppSelector((s) => s.app);
+  const { agents: everyone, crews, runActive, runSessionId, dismissedNodeIds, activeSessionId, sessionId, sessions, workspacePath, beside, messages, whyBySession, finished, terminalVisible, showWhyPanel } = useAppSelector((s) => s.app);
   const here = activeSessionId ?? sessionId;
   const crew = crews[here ?? ''];
   const agents = agentsOf(everyone, here, crew, dismissedNodeIds);
   const open = isBeside(beside, agents.length, runActive && runSessionId === here ? crew?.before : 0);
   const wide = beside === 'wide';
 
+  // What its last run took. Not while the next one goes on: that is told of when it is over.
+  const report = runActive && runSessionId === here ? undefined : whyBySession[here ?? ''];
+  const costUnknown = finished[here ?? '']?.costUnknown;
   const chat = sessions.find((s) => s.sessionId === here);
   // The one the next message works in, which is the chat's own unless that could not be opened.
   const folder = workspacePath || chat?.workspacePath;
@@ -31,13 +34,13 @@ export function ChatView({ socket }: { socket: Socket | null }) {
               <strong className="cx-name">{chat?.title || (messages.length ? 'This chat' : 'New chat')}</strong>
             </div>
             <span style={{ flex: 1 }} />
-            {(totalCostUsd > 0 || totalTokens > 0 || costUnknown) && (
+            {report && (report.totalTokens > 0 || report.totalCostUsd > 0) && (
               <button
                 type="button" className="cx-icon run-cost" aria-pressed={showWhyPanel} onClick={() => dispatch(setShowWhyPanel(!showWhyPanel))}
                 style={{ fontVariantNumeric: 'tabular-nums' }}
-                title={`${tokens(totalTokens)} tokens. ${costUnknown ? 'Some calls used a model with no published price: what they cost is not in this figure, and does not count toward a budget. ' : ''}Shows how the last run was done, and why`}
+                title={`${tokens(report.totalTokens)} tokens. ${costUnknown ? 'Some calls used a model with no published price: what they cost is not in this figure, and does not count toward a budget. ' : ''}Shows how the last run was done, and why`}
               >
-                {money(totalCostUsd, costUnknown)}
+                {money(report.totalCostUsd, costUnknown)}
               </button>
             )}
             <button type="button" className="cx-icon" aria-label="Terminal" aria-pressed={terminalVisible} title="Terminal (Ctrl `)" onClick={() => dispatch(toggleTerminal())}><TerminalSquare size={16} /></button>
