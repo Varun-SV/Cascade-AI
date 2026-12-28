@@ -9,6 +9,12 @@ exports.run = async function run() {
   const id = manifest.publisher + '.' + manifest.name;
   const extension = vscode.extensions.getExtension(id);
   assert.ok(extension, 'VS Code discovered ' + id);
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const file of ['media/sidebar.html', 'media/sidebar.css', 'media/sidebar.js', 'media/icon.png']) {
+    assert.ok(fs.existsSync(path.join(extension.extensionPath, file)), 'Installed ' + file);
+  }
+  assert.equal(extension.packageJSON.version, manifest.version);
   await vscode.commands.executeCommand('cascadeAi.demo');
   assert.ok(extension.isActive, 'The demo command activated the extension');
   const available = await vscode.commands.getCommands(true);
@@ -17,5 +23,11 @@ exports.run = async function run() {
   for (let i = 0; i < 60 && !hasDemo(); i++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.ok(hasDemo(), 'The offline report opened in an editor tab');
   await vscode.commands.executeCommand('cascadeAi.actions.focus');
-  console.log('Cascade AI activated, displayed a report and opened the activity view.');
+  await vscode.commands.executeCommand('cascadeAi.latest');
+  const demoCount = () => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.label === 'Cascade AI · Demo').length;
+  assert.equal(demoCount(), 1);
+  await vscode.commands.executeCommand('cascadeAi.clear');
+  for (let i = 0; i < 60 && hasDemo(); i++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(demoCount(), 0, 'Clearing the saved answer closes the report');
+  console.log('VS Code ' + vscode.version + ' passed activation, sidebar, demo, reopen and clear checks.');
 };

@@ -33,21 +33,27 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/checks/node_modules" node test/webview.cjs
       - name: Package the extension
         run: npm run package
-      - name: Check installation and exercise the Extension Development Host
+      - name: Test the installed VSIX on minimum and stable VS Code
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/editor"
-          curl -fsSL --retry 3 https://update.code.visualstudio.com/latest/linux-x64/stable |
-            tar -xz -C "$RUNNER_TEMP/editor" --strip-components=1
           export VSCODE_DISABLE_TELEMETRY=1
-          code="$RUNNER_TEMP/editor/bin/code"
-          profile=(--user-data-dir="$RUNNER_TEMP/profile" --extensions-dir="$RUNNER_TEMP/extensions")
-          "$code" "${profile[@]}" --install-extension "$(pwd)"/cascade-ai-vscode-*.vsix --force
-          "$code" "${profile[@]}" --list-extensions | grep -Fx 'cascade-ai-local.cascade-ai-vscode'
-          xvfb-run -a "$RUNNER_TEMP/editor/code" --disable-gpu --no-sandbox \
-            --disable-extensions --disable-workspace-trust --skip-welcome --skip-release-notes \
-            --user-data-dir="$RUNNER_TEMP/test-profile" --extensions-dir="$RUNNER_TEMP/test-extensions" \
-            --extensionDevelopmentPath="$PWD" --extensionTestsPath="$PWD/test/host.cjs" "$PWD/sample"
+          for version in latest 1.95.0; do
+            root="$RUNNER_TEMP/vscode-$version"
+            mkdir -p "$root/editor"
+            curl -fsSL --retry 3 "https://update.code.visualstudio.com/$version/linux-x64/stable" |
+              tar -xz -C "$root/editor" --strip-components=1
+            code="$root/editor/bin/code"
+            profile=(--user-data-dir="$root/profile" --extensions-dir="$root/extensions")
+            "$code" "${profile[@]}" --install-extension "$PWD"/cascade-ai-vscode-*.vsix --force
+            "$code" "${profile[@]}" --list-extensions | grep -Fx 'cascade-ai-local.cascade-ai-vscode'
+            installed=$(find "$root/extensions" -maxdepth 1 -type d -name 'cascade-ai-local.cascade-ai-vscode-*' -print -quit)
+            test -f "$installed/package.json"
+            # Only this disposable CI profile runs in test mode.
+            timeout 120s xvfb-run -a "$root/editor/code" --disable-gpu --no-sandbox \
+              --disable-extensions --disable-workspace-trust --skip-welcome --skip-release-notes \
+              --user-data-dir="$root/test-profile" --extensions-dir="$root/test-extensions" \
+              --extensionDevelopmentPath="$installed" --extensionTestsPath="$PWD/test/host.cjs" "$PWD/sample"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: cascade-ai-vscode

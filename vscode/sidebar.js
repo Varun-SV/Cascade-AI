@@ -24,7 +24,7 @@ function actionFor(message) {
     if (message.task === 'ask' && !message.question.trim()) return;
     return { type: 'run', task: message.task, mode: message.mode, question: message.question.trim() };
   }
-  if (['ready', 'guide', 'demo', 'dashboard', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
+  if (['ready', 'check', 'guide', 'demo', 'dashboard', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
     return { type: message.type };
   }
 }

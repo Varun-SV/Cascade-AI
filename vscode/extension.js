@@ -1,6 +1,6 @@
 'use strict';
 
-const { CascadeError, complete, dashboardUrl, modes, tasks, validateSelection } = require('./cascade');
+const { CascadeError, checkConnection, complete, dashboardUrl, modes, tasks, validateSelection } = require('./cascade');
 const { installSidebar, selectionInfo } = require('./sidebar');
 const { demo, report, costText } = require('./report');
 
@@ -18,11 +18,13 @@ function register(context, vscode, send = fetch) {
   let controller;
   let closed = false;
   let last;
+  let panel;
+  let completed = 0;
   let keyStatus;
   const update = installSidebar(context, vscode, async () => {
     keyStatus ??= secrets.get(secretName).then(Boolean, () => false);
     return {
-      hasKey: await keyStatus, busy: active, running: !!controller,
+      hasKey: await keyStatus, completed, busy: active, running: !!controller,
       recent: last ? { title: last.title, meta: last.meta } : null,
     };
   }, action => guarded(async () => {
@@ -38,7 +40,7 @@ function register(context, vscode, send = fetch) {
       update();
     }
   }));
-  subscriptions.push({ dispose() { closed = true; controller?.abort(); } });
+  subscriptions.push({ dispose() { closed = true; controller?.abort(); panel?.dispose(); } });
 
   async function guarded(action) {
     if (!workspace.isTrusted) {
@@ -90,9 +92,15 @@ function register(context, vscode, send = fetch) {
       [result.source.name, result.source.detail, costText(result.info.cost_usd)].join(' · ');
     last = { title: label, meta, result };
     update();
-    const panel = window.createWebviewPanel('cascadeAi.report', title, vscode.ViewColumn.Beside, {
-      enableScripts: false, enableCommandUris: false, localResourceRoots: [],
-    });
+    if (!panel) {
+      panel = window.createWebviewPanel('cascadeAi.report', title, {
+        viewColumn: vscode.ViewColumn.Beside, preserveFocus: !result.offline,
+      }, { enableScripts: false, enableCommandUris: false, localResourceRoots: [] });
+      panel.onDidDispose(() => { panel = undefined; });
+    } else {
+      panel.title = title;
+      panel.reveal(panel.viewColumn, !result.offline);
+    }
     panel.webview.html = report(result);
   }
 
@@ -159,7 +167,10 @@ function register(context, vscode, send = fetch) {
           controller = undefined;
         }
       });
-      if (result && !closed) show({ ...input, ...result, source });
+      if (result && !closed) {
+        if (draft) completed++;
+        show({ ...input, ...result, source });
+      }
     } finally {
       active = false;
       update();
@@ -198,6 +209,14 @@ function register(context, vscode, send = fetch) {
   for (const task of Object.keys(tasks)) command(task, () => review(task));
   command('demo', () => show(demo));
   command('dashboard', openTree);
+  command('check', async () => {
+    const key = await secrets.get(secretName);
+    if (!key) throw new CascadeError('Use Cascade AI: Set API Key before checking your connection.');
+    await window.withProgress({
+      location: vscode.ProgressLocation.Notification, title: 'Checking the Cascade app key…',
+    }, () => checkConnection(key, send));
+    await window.showInformationMessage('Cascade accepted your key and listed all three routes. No code was sent or model run started.');
+  });
   command('setKey', async () => {
     if (await setKey()) await window.showInformationMessage('Cascade AI saved your app key in VS Code SecretStorage.');
   });
@@ -217,8 +236,9 @@ function register(context, vscode, send = fetch) {
   });
   command('clear', () => {
     last = undefined;
+    panel?.dispose();
     update();
-    window.setStatusBarMessage('Cascade AI · Last answer cleared. Open tabs stay visible.', 3000);
+    window.setStatusBarMessage('Cascade AI · Last answer cleared.', 3000);
   });
 }
 

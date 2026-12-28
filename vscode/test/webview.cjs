@@ -47,7 +47,7 @@ async function main() {
     };
     const state = {
       selection: { ready: true, name: 'very-long-'.repeat(10) + 'average.js', detail: 'javascript · Lines 2–4' },
-      hasKey: true,
+      hasKey: true, completed: 0,
     };
     const post = async data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     await page.goto(root);
@@ -66,10 +66,11 @@ async function main() {
     await post({ ...state, busy: true, running: true });
     await page.locator('#cancel').click();
     assert.equal((await last()).type, 'cancel');
-    await post({ ...state, recent: { title: '<input>', meta: state.selection.name } });
+    await post({ ...state, completed: 1, recent: { title: '<input>', meta: state.selection.name } });
+    assert.equal(await page.locator('#question').inputValue(), '');
     assert.equal(await page.locator('#latest').textContent(), '<input>');
     for (const width of [180, 240, 320, 460]) await widthCheck(width);
-    for (const type of ['latest', 'copy', 'clear', 'dashboard', 'setKey', 'forgetKey']) {
+    for (const type of ['latest', 'copy', 'clear', 'dashboard', 'setKey', 'check', 'forgetKey']) {
       await page.locator('[data-action=' + type + ']').first().click();
       assert.equal((await last()).type, type);
     }

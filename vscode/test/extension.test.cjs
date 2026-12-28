@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { complete, dashboardUrl, requestBody, validateSelection } = require('../cascade');
+const { checkConnection, complete, dashboardUrl, requestBody, validateSelection } = require('../cascade');
 const { report, demo } = require('../report');
 const { actionFor, selectionInfo } = require('../sidebar');
 const { register } = require('../extension');
@@ -117,7 +117,9 @@ function host() {
       return disposable;
     },
     createWebviewPanel: (_type, title, _col, options) => {
-      const panel = { title, options, webview: {} };
+      let closed;
+      const panel = { title, options, webview: {}, onDidDispose: fn => { closed = fn; },
+        dispose: () => { panel.closed = true; closed(); }, reveal: () => { panel.revealed = true; } };
       panels.push(panel);
       return panel;
     },
@@ -267,7 +269,7 @@ test('explanations and test suggestions use distinct task instructions', async (
   assert.ok(h.calls[0].opts.body.includes('Explain what'));
   assert.ok(h.calls[1].opts.body.includes('Propose focused tests'));
   for (const { opts } of h.calls) assert.ok(!opts.body.includes('average.js'));
-  assert.ok(h.panels[1].webview.html.includes('average.js'));
+  assert.ok(h.panels[0].webview.html.includes('average.js'));
 });
 
 test('reopening, copying and clearing the previous answer do not run Cascade again', async () => {
@@ -276,8 +278,13 @@ test('reopening, copying and clearing the previous answer do not run Cascade aga
   await h.run('copy');
   assert.equal(h.ui.copied, 'Try an empty list.');
   await h.run('latest');
+  assert.equal(h.panels.length, 1);
+  assert.ok(h.panels[0].revealed);
+  h.panels[0].dispose();
+  await h.run('latest');
   assert.equal(h.panels.length, 2);
   await h.run('clear');
+  assert.ok(h.panels[1].closed);
   await h.run('latest');
   assert.equal(h.panels.length, 2);
   assert.equal(h.calls.length, 1);
@@ -312,4 +319,22 @@ test('disposing the extension aborts its pending request', async () => {
   await run;
   assert.ok(h.calls[0].opts.signal.aborted);
   assert.equal(h.panels.length, 0);
+});
+
+test('connection checks use the authenticated route list without sending code', async () => {
+  const h = host();
+  await h.run('check');
+  assert.equal(h.calls.length, 0);
+  await h.run('setKey');
+  h.net.send = async () => reply({ data: ['cascade', 'cascade-quality', 'cascade-fast'].map(id => ({ id })) });
+  await h.run('check');
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].url, 'https://cascadeai.in/v1/models');
+  assert.equal(h.calls[0].opts.headers.Authorization, 'Bearer ' + key);
+  assert.equal(h.calls[0].opts.method, 'GET');
+  assert.equal(h.calls[0].opts.redirect, 'error');
+  assert.equal(h.calls[0].opts.body, undefined);
+  assert.ok(h.notices.at(-1).includes('accepted'));
+  await assert.rejects(checkConnection(key, async () => reply({ data: [] })), /three Cascade routes/);
+  await assert.rejects(checkConnection(key, async () => reply({}, 401)), /Access denied/);
 });

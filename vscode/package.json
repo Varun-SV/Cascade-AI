@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Review selected code with Cascade AI, see the model and cost, and open the local live agent tree.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "cascade-ai-local",
   "preview": true,
   "license": "MIT",
@@ -101,6 +101,12 @@
         "category": "Cascade AI",
         "title": "Clear Last Answer",
         "icon": "$(clear-all)"
+      },
+      {
+        "command": "cascadeAi.check",
+        "category": "Cascade AI",
+        "title": "Check Connection",
+        "icon": "$(plug)"
       }
     ],
     "menus": {

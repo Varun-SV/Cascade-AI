@@ -60,6 +60,19 @@ function responseError(status, code) {
   return 'Cascade could not complete this request (HTTP ' + status + '). Check your account and provider settings.';
 }
 
+// The authenticated model list checks app access without starting a model run.
+async function checkConnection(key, send = fetch) {
+  const res = await send('https://cascadeai.in/v1/models', {
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(12000),
+    headers: { Authorization: 'Bearer ' + key },
+  });
+  if (!res.ok) throw new CascadeError(responseError(res.status));
+  const body = await res.json();
+  if (!Array.isArray(body?.data) || !modes.every(mode => body.data.some(item => item?.id === mode.id))) {
+    throw new CascadeError('Your account did not return all three Cascade routes. Check your app key and try again.');
+  }
+}
+
 async function complete(input, key, signal, send = fetch) {
   const body = requestBody(input);
   const res = await send(endpoint, {
@@ -82,4 +95,4 @@ async function complete(input, key, signal, send = fetch) {
   return { answer, info: data.cascade || {}, tokens: data.usage?.total_tokens };
 }
 
-module.exports = { CascadeError, complete, dashboardUrl, modes, tasks, requestBody, validateSelection };
+module.exports = { CascadeError, checkConnection, complete, dashboardUrl, modes, tasks, requestBody, validateSelection };

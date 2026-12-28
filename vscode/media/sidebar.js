@@ -56,13 +56,14 @@
   }
   window.addEventListener('message', ({ data }) => {
     if (!data?.selection) return;
+    if (state.completed !== undefined && data.completed !== state.completed) question.value = '';
     state = data;
     el('filename').textContent = el('filename').title = state.selection.name;
     el('range').textContent = state.selection.detail;
     el('selection').classList.toggle('ready', !!state.selection.ready);
     el('key').classList.toggle('saved', state.hasKey);
     el('key').textContent = state.hasKey ? 'Key saved' : 'Add key';
-    el('forget').hidden = !state.hasKey;
+    el('check').hidden = el('forget').hidden = !state.hasKey;
     el('recent').hidden = !state.recent;
     el('latest').textContent = state.recent?.title || '';
     el('meta').textContent = state.recent?.meta || '';
