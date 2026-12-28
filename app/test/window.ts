@@ -26,13 +26,15 @@ export async function startWindow(dist: string, browser: Browser) {
   /** What the window told the backend. */
   const told: Told[] = [];
   let uploads: Promise<void> = Promise.resolve();
+  let chats: Promise<void> = Promise.resolve();
+  let lost = '';
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
     if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS })); return; }
     if (/^\/api\/sessions\/[^/]+$/.test(pathname)) {
       if (req.method === 'DELETE') told.push({ event: 'DELETE', data: { pathname } });
       const said = [['user', 'Fix the sign-in loop'], ['assistant', ANSWER]].map(([role, content], i) => ({ id: `${pathname}${i}`, role, content, timestamp: ago(1) }));
-      res.end(JSON.stringify({ messages: said }));
+      void (async () => { await chats; if (lost === pathname.split('/').at(-1)) res.statusCode = 500; res.end(JSON.stringify({ messages: said })); })();
       return;
     }
     if (pathname === '/api/attachments') { void (async () => { await uploads; res.end(JSON.stringify({ id: 'pic', kind: 'image', mime: 'image/png', filename: 'shot.png', size: 9 })); })(); return; }
@@ -80,6 +82,11 @@ export async function startWindow(dist: string, browser: Browser) {
   /** Pictures sent from here on are taken only once this is called. */
   const holdUploads = (): (() => void) => { let go = () => {}; uploads = new Promise((done) => { go = done; }); return go; };
 
+  /** Chats opened from here on come only once this is called. */
+  const holdChats = (): (() => void) => { let go = () => {}; chats = new Promise((done) => { go = done; }); return go; };
+  /** A chat that can't be read. */
+  const lose = (id: string): void => { lost = id; };
+
   /** A run in a chat, as the backend tells of it. */
   const run = (sessionId: string) => {
     const agent = (tierId: string, role: string, label: string, status: string, parentId?: string, currentAction?: string) =>
@@ -111,5 +118,5 @@ export async function startWindow(dist: string, browser: Browser) {
     };
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
-  return { open, run, holdUploads, wasTold, forget: () => { told.length = 0; }, close: async () => { await io.close(); server.close(); } };
+  return { open, run, holdUploads, holdChats, lose, wasTold, forget: () => { told.length = 0; lost = ''; }, close: async () => { await io.close(); server.close(); } };
 }

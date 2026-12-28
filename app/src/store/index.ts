@@ -140,6 +140,8 @@ export interface AppState {
    * survives view switches — views are conditionally mounted, so any useState
    * tracking this dies the moment the user leaves the view that started the run.
    */
+  /** Another chat's folder is being opened, for that chat: what is on screen is the one before it. */
+  opening: boolean;
   runActive: boolean;
   /** The sessionId of the in-flight run — the target for session:halt. */
   runSessionId: string | null;
@@ -304,6 +306,7 @@ const initialState: AppState = {
   selectedNodeId: null,
   peerEdges: [],
   forceTier: 'auto',
+  opening: false,
   runActive: false,
   runSessionId: null,
   answerSoFar: '',
@@ -396,6 +399,9 @@ const appSlice = createSlice({
     mergeAgentThinking(state, action: PayloadAction<{ id: string; call: number; text: string; done: boolean }>) {
       const { id, call, text, done } = action.payload;
       takeThought(state, id, call, (had) => (done ? text.trim() : had + text));
+    },
+    setOpening(state, action: PayloadAction<boolean>) {
+      state.opening = action.payload;
     },
     setBeside(state, action: PayloadAction<Beside>) {
       state.beside = action.payload;
@@ -651,7 +657,7 @@ export const {
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
+  appendAgentStream, mergeAgentThinking, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,

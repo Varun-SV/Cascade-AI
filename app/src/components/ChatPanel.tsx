@@ -16,7 +16,8 @@ import { unsent, useUnsent, writtenIn } from '../lib/unsent.js';
 import { MAX_FILES, readImageFile, uploadAttachment } from '../lib/attachments.js';
 import { agentsOf, doingNow, runLine } from '../lib/run-facts.js';
 import { folderName, sameFolder } from '../lib/projects.js';
-import { openSession } from '../utils/sessionLoad.js';
+import { isOpening } from '../lib/goes-now.js';
+import { useChats } from '../lib/useChats.js';
 
 interface Props {
   socket: Socket | null;
@@ -59,13 +60,15 @@ export function ChatPanel({ socket, compact }: Props) {
 
   // Compact mode (Code view's docked panel): a small picker replaces the full
   // session sidebar — select a past session to load and continue it in place.
+  const { openChat } = useChats(socket);
   const pickSession = async (id: string) => {
     if (!id) {
       // "New chat": fresh id now so the first send persists under it.
       dispatch(loadTranscript({ sessionId: crypto.randomUUID(), messages: [] }));
       return;
     }
-    await openSession(socket, id);
+    const chosen = sessions.find((s) => s.sessionId === id);
+    if (chosen) await openChat(chosen);
   };
 
   useEffect(() => {
@@ -135,7 +138,8 @@ export function ChatPanel({ socket, compact }: Props) {
     }
   };
 
-  const canSend = !!input.trim() && !!socket && !uploading && !dictation.pending;
+  const opening = useAppSelector((s) => isOpening(s.app));
+  const canSend = !!input.trim() && !!socket && !uploading && !dictation.pending && !opening;
   const send = () => {
     if (!canSend) return;
     if (streaming && pending.length) { unsent.set(chat, { problem: 'A message with a file can go once this answer is done.' }); return; }

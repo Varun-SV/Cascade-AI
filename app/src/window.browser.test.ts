@@ -278,6 +278,33 @@ describe('the desktop window', () => {
     await expect.poll(() => backend.wasTold('escalation:decide').map((d) => d.sessionId)).toEqual(['fix', 'docs']);
   }, 30_000);
 
+  it('sends nothing while another chat is still being opened, and then to that one', async () => {
+    const w = await open({ slow: 200 });
+    await openChat(w);
+    const come = backend.holdChats();
+    const side = w.getByRole('navigation');
+    await side.getByRole('button', { name: 'audio', exact: true }).click();
+    await side.getByRole('button', { name: 'Investigate audio clipping', exact: true }).click();
+    const tryToSend = async () => { await box(w).fill('Go on'); await box(w).press('Enter'); await w.waitForTimeout(120); };
+    await tryToSend(); // its folder is being opened
+    await w.locator('.cx-crumbs').getByText('Investigate audio clipping').waitFor();
+    await tryToSend(); // its messages are on their way
+    expect(backend.wasTold('cascade:run')).toEqual([]);
+    come();
+    await expect.poll(async () => { await box(w).press('Enter'); return backend.wasTold('cascade:run').map((r) => [r.sessionId, r.prompt]); }).toEqual([['audio', 'Go on']]);
+  }, 30_000);
+
+  it('never sends to the chat before, where one can\'t be read', async () => {
+    const w = await open();
+    await openChat(w);
+    backend.lose('docs');
+    await w.getByRole('navigation').getByRole('button', { name: 'Write release notes', exact: true }).click();
+    await w.getByText('This chat could not be loaded').waitFor();
+    expect(await w.locator('[data-role="assistant"]').count()).toBe(0);
+    await send(w, 'Still there?');
+    expect(backend.wasTold('cascade:run')[0]).toMatchObject({ sessionId: 'docs' });
+  }, 30_000);
+
   it('goes back to the folder of a chat picked in the search, after another was opened beside the code', async () => {
     const w = await open();
     await openChat(w);

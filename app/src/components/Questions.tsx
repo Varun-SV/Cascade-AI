@@ -4,6 +4,7 @@ import {
   useAppDispatch, useAppSelector, dequeueApproval, setBeside, setChangesSessionId, setHelpContext, setShowContinue, setShowPalette, setShowWhyPanel, setView,
   type AppState,
 } from '../store/index.js';
+import { useChats } from '../lib/useChats.js';
 import { openSession } from '../utils/sessionLoad.js';
 import { PlanQuestion } from './PlanQuestion.js';
 import { SectionQuestion } from './SectionQuestion.js';
@@ -41,6 +42,7 @@ export function QuestionInChat({ socket }: { socket: Socket | null }) {
 /** All others, over whatever is on screen: a run that waits must never do so unseen. */
 export function QuestionInCorner({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
+  const { openChat } = useChats(socket);
   const app = useAppSelector((s) => s.app);
   const here = app.activeSessionId ?? app.sessionId;
   const inChat = (id?: string) => askedInChat(app) && (!id || id === here);
@@ -53,7 +55,7 @@ export function QuestionInCorner({ socket }: { socket: Socket | null }) {
     dispatch(setShowPalette(false)); dispatch(setShowContinue(false)); dispatch(setShowWhyPanel(false)); dispatch(setHelpContext(null)); dispatch(setChangesSessionId(null));
     dispatch(setView('chat'));
     if (app.beside === 'wide') dispatch(setBeside('open'));
-    if (elsewhere) void openSession(socket, asked.sessionId!);
+    if (elsewhere) void (chat ? openChat(chat) : openSession(socket, asked.sessionId!));
   };
   return (
     <div className="cx-corner">

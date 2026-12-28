@@ -1,7 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import type { Said } from '@cascade/steering';
 import {
-  clearApprovals, clearEscalationForSession, finalizeLastMessage, loadTranscript, runEnded, saidChanged, setActiveSessionId, setPendingPlan, store,
+  clearApprovals, clearEscalationForSession, finalizeLastMessage, loadTranscript, runEnded, saidChanged, setActiveSessionId, setBackendError, setPendingPlan, store,
   type ChatMessage,
 } from '../store/index.js';
 
@@ -98,7 +98,9 @@ export async function openSession(socket: Socket | null, sessionId: string): Pro
   store.dispatch(setActiveSessionId(sessionId));
   const messages = await fetchSessionTranscript(backendPort, authToken, sessionId);
   if (store.getState().app.activeSessionId !== sessionId) return;
-  if (messages) store.dispatch(loadTranscript({ sessionId, messages }));
+  // One that can't be read is shown empty, never as the one before it: what is sent goes to the chat that is named.
+  store.dispatch(loadTranscript({ sessionId, messages: messages ?? [] }));
+  if (!messages) store.dispatch(setBackendError('This chat could not be loaded. Open it again to see what was said in it.'));
   // Once its messages are there: a run going on in it is told from here on, and as far as it has come.
   socket?.emit('join:session', { sessionId });
 }
