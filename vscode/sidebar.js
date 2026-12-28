@@ -17,6 +17,19 @@ function selectionInfo(editor) {
 // Never accept a command name, endpoint, credential or code from the view.
 function actionFor(message) {
   if (!message || typeof message.type !== 'string') return;
+  if (message.type === 'send') {
+    if (!modes.some(m => m.id === message.mode) || typeof message.question !== 'string' ||
+        !message.question.trim() || message.question.length > 12000) return;
+    return { type: 'send', mode: message.mode, question: message.question };
+  }
+  if (message.type === 'attach' && ['file', 'files', 'selection', 'outline'].includes(message.kind)) {
+    return { type: 'attach', kind: message.kind };
+  }
+  if (['open', 'delete', 'rename', 'preview', 'unpin'].includes(message.type) &&
+      typeof message.id === 'string' && message.id.length <= 64) return { type: message.type, id: message.id };
+  if (message.type === 'copyText' && typeof message.text === 'string' && message.text.length <= 240000) {
+    return { type: 'copyText', text: message.text };
+  }
   if (message.type === 'run') {
     if (typeof message.task !== 'string' || !Object.hasOwn(tasks, message.task)) return;
     if (!modes.some(m => m.id === message.mode)) return;
@@ -24,7 +37,7 @@ function actionFor(message) {
     if (message.task === 'ask' && !message.question.trim()) return;
     return { type: 'run', task: message.task, mode: message.mode, question: message.question.trim() };
   }
-  if (['ready', 'check', 'guide', 'demo', 'dashboard', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
+  if (['ready', 'new', 'clearHistory', 'stop', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
     return { type: message.type };
   }
 }
@@ -45,6 +58,15 @@ function installSidebar(context, vscode, status, handle) {
   const { window, Uri } = vscode;
   let view;
   let generation = 0;
+  let pendingFocus;
+  let ready = false;
+  function push(message) {
+    if (message.type === 'focus') pendingFocus = message;
+    if (view?.visible && ready) {
+      void Promise.resolve(view.webview.postMessage(message)).catch(() => {});
+      if (message.type === 'focus') pendingFocus = undefined;
+    }
+  }
   async function refresh() {
     if (!view?.visible) return;
     const current = ++generation;
@@ -60,6 +82,7 @@ function installSidebar(context, vscode, status, handle) {
 
   const provider = {
     resolveWebviewView(next) {
+      ready = false;
       view = next;
       const webview = next.webview;
       const media = Uri.joinPath(context.extensionUri, 'media');
@@ -67,11 +90,14 @@ function installSidebar(context, vscode, status, handle) {
       const events = [
         next.onDidChangeVisibility(update),
         window.onDidChangeActiveTextEditor(update),
-        window.onDidChangeTextEditorSelection(update),
         webview.onDidReceiveMessage(message => {
           const action = actionFor(message);
           if (!action) return;
-          if (action.type === 'ready') update();
+          if (action.type === 'ready') {
+            ready = true;
+            update();
+            if (pendingFocus) push(pendingFocus);
+          }
           else void handle(action);
         }),
       ];
@@ -82,8 +108,10 @@ function installSidebar(context, vscode, status, handle) {
       webview.html = sidebarHtml(webview, media, Uri);
     },
   };
-  context.subscriptions.push(window.registerWebviewViewProvider('cascadeAi.actions', provider));
-  return update;
+  context.subscriptions.push(window.registerWebviewViewProvider('cascadeAi.actions', provider, {
+    webviewOptions: { retainContextWhenHidden: true },
+  }));
+  return { update, push };
 }
 
 module.exports = { installSidebar, selectionInfo, actionFor };

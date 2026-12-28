@@ -4,7 +4,7 @@
 
 ## Week 1 · First use and trust
 
-- Install the same VSIX in a fresh profile. Ask each person to try the offline demo without coaching, then check their app key and review the sample from the [test guide](README.md). Record time to first useful answer and where they got stuck.
+- Install the same VSIX in a fresh profile. Ask each person to sign in, start a chat, and follow up about a selection from the [test guide](README.md). Record time to first useful answer and where they got stuck.
 - Try a real change they have permission to send. Ask them to predict what will leave their editor and how routing affects cost before they confirm.
 - Use a mix of Windows, macOS and Linux. Try a narrow sidebar, a high-contrast theme, keyboard-only use and a screen reader. Fix any setup or accessibility blocker before adding features.
 
@@ -16,6 +16,12 @@ Ask each tester to use their normal workflow on one small review and the extensi
 
 | Check | Expected result |
 | --- | --- |
+| Fresh install and upgrade from 0.1.2 | Sign-in screen in a fresh profile. Existing app keys open chat directly. |
+| Cascade, Google and GitHub | Check account and consent in the browser. Denial and cancellation allow a fresh attempt. Sign-out returns to sign-in. |
+| Unattached question and follow-up | Answers arrive in the sidebar. No file access is required. The follow-up has the previous exchange. |
+| Stop, then ask a different question | No second submission. Stopped answer is marked and omitted from future context. |
+| Selection, active file, project files and outline | Preview matches the snapshot. Cancel sends nothing. Remove or switch chats to drop pins. |
+| History | Search, rename and reopen. Reload keeps chats and drops snapshots. A different project has separate history. Delete and clear require confirmation. |
 | Offline demo, no credentials | Sample report shows the empty-list issue, guard and tests. No model call. |
 | Valid key, missing provider | Connection check lists the available routes. The live request explains how to configure a provider. |
 | Invalid or revoked key | Actionable error without raw response or secrets. Replacement works without reload. |
@@ -30,7 +36,7 @@ Ask each tester to use their normal workflow on one small review and the extensi
 ## Proposed decision rules
 
 - **Continue** if at least four of five testers complete the initial live review without assistance and at least three return on two more days during the pilot. At least three should identify a concrete bug caught or test adopted. These thresholds are proposals for this small pilot.
-- **Fix setup first** if people fail before their initial review. Consider Cascade sign-in if app keys are the recurring obstacle.
+- **Fix setup first** if people fail before their initial answer. Record whether the obstacle was browser return, consent, provider setup or workspace trust.
 - **Pause expansion** if setup works but developers prefer the existing CLI or browser for the same task. Ask what made them switch away.
 - **Hold release** for any unapproved transmission, unexpected edit, exposed credential, duplicate billed request, crash or unresolved accessibility blocker. Reproduce it with a harmless sample and add a regression test. Verify the fix on the affected system.
 

@@ -30,7 +30,7 @@ function dashboardUrl(port) {
 function validateSelection(code) {
   if (typeof code !== 'string' || !code.trim()) throw new CascadeError('Highlight some code in the editor first.');
   if (code.length > maxSelection) throw new CascadeError('Select a smaller snippet, up to 24,000 characters.');
-  if (/\bcsk_[a-zA-Z0-9_-]{24,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(code)) {
+  if (/\b(?:csk_|cat_|crt_|sk-|ghp_|github_pat_|AIza)[a-zA-Z0-9_-]{24,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(code)) {
     throw new CascadeError('Remove the apparent key from your selection or question before sending.');
   }
 }
@@ -53,7 +53,7 @@ function requestBody({ code, language, question, mode, task = 'review' }) {
 }
 
 function responseError(status, code) {
-  if (status === 401 || status === 403) return 'Access denied. Use Cascade AI: Set API Key with a new Connected apps key.';
+  if (status === 401 || status === 403) return 'Access denied. Sign in again, or use Cascade AI: Set API Key to replace your key.';
   if (code === 'no_provider_keys') return 'No provider is configured for apps. In Cascade, check Settings → Connected apps → Save keys from this browser.';
   if (status === 429) return 'Cascade reached a usage or concurrency limit. Check your plan or try again later.';
   if (status === 413) return 'The selection is too large for Cascade. Try a smaller snippet.';
@@ -95,4 +95,4 @@ async function complete(input, key, signal, send = fetch) {
   return { answer, info: data.cascade || {}, tokens: data.usage?.total_tokens };
 }
 
-module.exports = { CascadeError, checkConnection, complete, dashboardUrl, modes, tasks, requestBody, validateSelection };
+module.exports = { CascadeError, endpoint, responseError, checkConnection, complete, dashboardUrl, modes, tasks, requestBody, validateSelection };

@@ -1,8 +1,8 @@
 {
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
-  "description": "Review selected code with Cascade AI, see the model and cost, and open the local live agent tree.",
-  "version": "0.1.2",
+  "description": "Chat with Cascade AI, stream answers, and share selected workspace context from VS Code.",
+  "version": "0.2.0",
   "publisher": "cascade-ai-local",
   "preview": true,
   "license": "MIT",
@@ -15,8 +15,10 @@
   ],
   "keywords": [
     "cascade",
+    "chat",
+    "agents",
     "review",
-    "agents"
+    "workspace"
   ],
   "homepage": "https://cascadeai.in",
   "repository": {
@@ -31,7 +33,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Cascade AI sends selected text to your account only after confirmation. The local dashboard can run tools."
+      "description": "Chat, workspace context and the local dashboard require a trusted workspace."
     }
   },
   "contributes": {
@@ -107,6 +109,54 @@
         "category": "Cascade AI",
         "title": "Check Connection",
         "icon": "$(plug)"
+      },
+      {
+        "command": "cascadeAi.openChat",
+        "category": "Cascade AI",
+        "title": "Open Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "cascadeAi.newChat",
+        "category": "Cascade AI",
+        "title": "New Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "cascadeAi.history",
+        "category": "Cascade AI",
+        "title": "Chat History",
+        "icon": "$(history)"
+      },
+      {
+        "command": "cascadeAi.attach",
+        "category": "Cascade AI",
+        "title": "Add Selection to Chat",
+        "icon": "$(attach)"
+      },
+      {
+        "command": "cascadeAi.signIn",
+        "category": "Cascade AI",
+        "title": "Sign In with Cascade",
+        "icon": "$(account)"
+      },
+      {
+        "command": "cascadeAi.google",
+        "category": "Cascade AI",
+        "title": "Sign In with Google",
+        "icon": "$(account)"
+      },
+      {
+        "command": "cascadeAi.github",
+        "category": "Cascade AI",
+        "title": "Sign In with GitHub",
+        "icon": "$(github)"
+      },
+      {
+        "command": "cascadeAi.signOut",
+        "category": "Cascade AI",
+        "title": "Sign Out",
+        "icon": "$(sign-out)"
       }
     ],
     "menus": {
@@ -118,6 +168,10 @@
         }
       ],
       "cascadeAi.selection": [
+        {
+          "command": "cascadeAi.attach",
+          "group": "1_selection@0"
+        },
         {
           "command": "cascadeAi.review",
           "group": "1_selection@1"
@@ -149,7 +203,7 @@
       "cascadeAi": [
         {
           "id": "cascadeAi.actions",
-          "name": "Assistant",
+          "name": "Chat",
           "type": "webview"
         }
       ]
@@ -175,7 +229,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",

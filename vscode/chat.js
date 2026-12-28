@@ -1,0 +1,182 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+const { CascadeError, validateSelection } = require('./cascade');
+const { chooseContext, addParts } = require('./context');
+const { streamChat } = require('./stream');
+
+const storageKey = 'cascadeAi.chatHistory.v2';
+const empty = () => ({ id: randomUUID(), title: 'New chat', turns: [] });
+const titleOf = text => text.trim().replace(/\s+/g, ' ').slice(0, 72);
+
+// Only prompts, answers, context labels and run facts are persisted. Pinned
+// file content lives in the extension host while this thread is open.
+function chatSession({ context, vscode, account, send, update, push }) {
+  const { window, workspace } = vscode;
+  const storage = context.workspaceState;
+  const saved = storage?.get(storageKey);
+  let threads = saved?.threads || [];
+  let current = threads.find(t => t.id === saved?.selected) || empty();
+  let pins = [];
+  let controller, busy = false, closed = false;
+  let streamTimer;
+  const refresh = () => { if (!closed) update(); };
+
+  function state() {
+    return {
+      id: current.id, title: current.title, turns: current.turns, busy, running: !!controller,
+      history: threads.map(({ id, title, updated }) => ({ id, title, updated })),
+      pins: pins.map(({ id, name, text }) => ({ id, name, size: text.length })),
+    };
+  }
+
+  async function persist() {
+    // Keep the most recent chats within a predictable workspace-storage budget.
+    let space = 2_000_000;
+    threads = threads.slice(0, 30).filter(t => {
+      let size = JSON.stringify(t).length;
+      if (size > space && t === current) {
+        while (size > space && t.turns.length > 1) {
+          size -= JSON.stringify(t.turns.shift()).length + 1;
+        }
+      }
+      space -= size;
+      return space >= 0;
+    });
+    await storage?.update(storageKey, { selected: current.id, threads });
+  }
+
+  function select(thread) {
+    current = thread || empty();
+    pins = [];
+  }
+
+  async function confirm(message, label, detail) {
+    return await window.showWarningMessage(message, { modal: true, detail }, label) === label;
+  }
+
+  async function run({ question, mode }) {
+    const text = question.trim();
+    if (!text) throw new CascadeError('Type a message first.');
+    validateSelection(text);
+    const saved = await account.current();
+    if (!saved) throw new CascadeError('Sign in to Cascade or add an app key before sending.');
+    const changed = current.owner && current.owner !== saved.id;
+    if (pins.length || changed) {
+      const detail = [
+        changed ? 'This chat used a different sign-in. Continuing shares recent messages with the current account.' : '',
+        ...pins.map(p => `${p.name} · ${p.text.length.toLocaleString()} characters`),
+        'Cascade and your providers receive these snapshots, your message and recent conversation. Check for secrets. Provider charges may apply.',
+      ].filter(Boolean).join('\n');
+      if (!await confirm('Send this context to Cascade?', 'Send message', detail)) return;
+    }
+    if (closed || !workspace.isTrusted) return;
+    if ((await account.read())?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
+
+    const turn = {
+      id: randomUUID(), question: text, mode, status: 'streaming', answer: '',
+      attachments: pins.map(p => p.name),
+    };
+    const input = { mode, question: text, turns: current.turns.slice(), context: pins };
+    if (!current.turns.length) current.title = titleOf(text);
+    current.owner = saved.id;
+    current.turns.push(turn);
+    current.updated = Date.now();
+    threads = [current, ...threads.filter(item => item.id !== current.id)];
+    const request = controller = new AbortController();
+    const timeout = setTimeout(() => request.abort('timeout'), 300000);
+    refresh();
+    try {
+      const result = await streamChat(input, saved.access, request.signal, answer => {
+        turn.answer = answer;
+        // Coalesce token bursts. A restored view always receives the entire
+        // pending turn through state(), even when it missed some updates.
+        if (!streamTimer) streamTimer = setTimeout(() => {
+          streamTimer = undefined;
+          if (!closed) push({ type: 'partial', id: turn.id, answer: turn.answer });
+        }, 45);
+      }, send);
+      Object.assign(turn, result, { status: 'complete' });
+    } catch (err) {
+      const stopped = request.signal.aborted && request.signal.reason !== 'timeout';
+      turn.status = stopped ? 'stopped' : 'error';
+      turn.error = stopped ? 'Stopped. This reply won’t be used in later messages.'
+        : request.signal.aborted ? 'Timed out after five minutes. Check Cascade before retrying.'
+        : err instanceof CascadeError ? err.message : 'Connection lost. Check your network and Cascade history before retrying.';
+    } finally {
+      clearTimeout(timeout);
+      clearTimeout(streamTimer);
+      streamTimer = undefined;
+      controller = undefined;
+      if (current.turns.length > 60) current.turns.splice(0, current.turns.length - 60);
+      if (!closed) await persist();
+    }
+  }
+
+  async function handle(action) {
+    if (action.type === 'stop') return controller?.abort();
+    if (busy || closed) return;
+    busy = true;
+    refresh();
+    try {
+      const target = threads.find(thread => thread.id === action.id);
+      switch (action.type) {
+        case 'send': return await run(action);
+        case 'attach': {
+          const parts = await chooseContext(vscode, action.kind);
+          pins = addParts(pins, parts);
+          break;
+        }
+        case 'unpin': pins = pins.filter(p => p.id !== action.id); break;
+        case 'preview': {
+          const part = pins.find(p => p.id === action.id);
+          if (part) push({ type: 'snapshot', name: part.name, text: part.text });
+          break;
+        }
+        case 'new':
+          select();
+          await persist();
+          break;
+        case 'open':
+          if (target && current !== target) { select(target); await persist(); }
+          break;
+        case 'rename': {
+          if (!target) break;
+          const value = await window.showInputBox({ title: 'Rename chat', value: target.title });
+          if (value?.trim()) { target.title = titleOf(value); await persist(); }
+          break;
+        }
+        case 'delete':
+          if (target && await confirm('Delete “' + target.title + '” from this workspace?', 'Delete', 'This leaves any copies in Cascade Cloud unchanged.')) {
+            threads = threads.filter(thread => thread !== target);
+            if (current === target) select();
+            await persist();
+          }
+          break;
+        case 'clearHistory':
+          if (await confirm('Clear all local chats in this workspace?', 'Clear chats', 'This permanently removes local history. Cascade Cloud history is separate.')) {
+            threads = [];
+            select();
+            await persist();
+          }
+          break;
+      }
+    } finally {
+      busy = false;
+      refresh();
+    }
+  }
+
+  return {
+    state, handle,
+    get busy() { return busy; },
+    dispose() {
+      closed = true;
+      controller?.abort();
+      clearTimeout(streamTimer);
+      pins = [];
+    },
+  };
+}
+
+module.exports = { chatSession };

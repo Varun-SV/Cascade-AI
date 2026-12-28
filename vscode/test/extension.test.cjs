@@ -114,6 +114,7 @@ function host() {
     registerWebviewViewProvider: (id, provider) => {
       assert.equal(id, 'cascadeAi.actions');
       assert.ok(provider.resolveWebviewView);
+      ui.provider = provider;
       return disposable;
     },
     createWebviewPanel: (_type, title, _col, options) => {
@@ -125,6 +126,7 @@ function host() {
     },
   };
   const api = {
+    Uri: { joinPath: (base, file) => ({ fsPath: require('node:path').join(base?.fsPath || require('node:path').dirname(__dirname), file) }) },
     window: ui, workspace: { isTrusted: true, getConfiguration: () => ({ get: () => 4891 }) },
     ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 },
     env: { clipboard: { writeText: async text => { ui.copied = text; } } },
@@ -337,4 +339,40 @@ test('connection checks use the authenticated route list without sending code', 
   assert.ok(h.notices.at(-1).includes('accepted'));
   await assert.rejects(checkConnection(key, async () => reply({ data: [] })), /three Cascade routes/);
   await assert.rejects(checkConnection(key, async () => reply({}, 401)), /Access denied/);
+});
+test('installed sidebar routes a plain question to streaming chat without exposing credentials or editor contents', async () => {
+  const h = host();
+  h.ui.activeTextEditor = undefined;
+  const delivered = [];
+  const dispose = () => ({ dispose() {} });
+  let receive;
+  const webview = {
+    asWebviewUri: uri => 'https://resource.invalid/' + uri.fsPath.split(/[\\/]/).pop(),
+    cspSource: 'https://resource.invalid',
+    onDidReceiveMessage(listener) { receive = listener; return dispose(); },
+    postMessage(message) { delivered.push(structuredClone(message)); return true; },
+  };
+  h.api.window.onDidChangeActiveTextEditor = dispose;
+  h.ui.provider.resolveWebviewView({ visible: true, webview, onDidChangeVisibility: dispose, onDidDispose: dispose });
+  assert.match(webview.html, /Ask Cascade/);
+  assert.doesNotMatch(webview.html, /\{\{(script|style|nonce|origin)\}\}/);
+  receive({ type: 'ready' });
+  await h.run('setKey');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(delivered.at(-1).account, 'key');
+  h.net.send = async () => new Response(
+    'data: {"choices":[{"delta":{"content":"Hello!"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } });
+  receive({ type: 'send', question: 'Say hello', mode: 'cascade' });
+  for (let i = 0; i < 100 && delivered.at(-1)?.chat?.turns[0]?.status !== 'complete'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(h.calls.length, 1);
+  assert.equal(JSON.parse(h.calls[0].opts.body).messages.at(-1).content, 'Say hello');
+  assert.equal(delivered.at(-1).chat.turns[0].answer, 'Hello!');
+  assert.equal(JSON.stringify(delivered).includes(key), false);
+  await h.run('forgetKey');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(delivered.at(-1).chat.turns, []);
+  assert.equal(delivered.at(-1).account, undefined);
 });

@@ -4,7 +4,8 @@ const { CascadeError, checkConnection, complete, dashboardUrl, modes, tasks, val
 const { installSidebar, selectionInfo } = require('./sidebar');
 const { demo, report, costText } = require('./report');
 
-const secretName = 'cascadeAi.cascadeai.in.appKey';
+const { account, keyName: secretName, sessionName } = require('./auth');
+const { chatSession } = require('./chat');
 const setupGuide = 'https://cascadeai.in/docs/other-apps';
 
 function activate(context) {
@@ -20,27 +21,46 @@ function register(context, vscode, send = fetch) {
   let last;
   let panel;
   let completed = 0;
-  let keyStatus;
-  const update = installSidebar(context, vscode, async () => {
-    keyStatus ??= secrets.get(secretName).then(Boolean, () => false);
+  let login;
+  let loginPending = false;
+  const auth = account(context, send);
+  const chat = chatSession({
+    context, vscode, account: auth, send,
+    update: () => update(), push: message => push(message),
+  });
+  const { update, push } = installSidebar(context, vscode, async () => {
+    const identity = await auth.read();
     return {
-      hasKey: await keyStatus, completed, busy: active, running: !!controller,
+      account: identity?.kind, loginPending, busy: active, running: !!controller,
+      chat: identity ? chat.state() : { turns: [], history: [], pins: [] }, completed,
       recent: last ? { title: last.title, meta: last.meta } : null,
     };
   }, action => guarded(async () => {
-    if (action.type === 'run') return review(action.task, action);
+    if (action.type === 'cancelLogin') return login?.abort();
+    if (action.type === 'stop') return chat.handle(action);
     if (action.type === 'cancel') return controller?.abort();
     if (action.type === 'guide') return env.openExternal(Uri.parse(setupGuide));
-    // actionFor in sidebar.js limits this to the fixed set of UI actions.
+    if (action.type === 'copyText') {
+      await env.clipboard.writeText(action.text);
+      return;
+    }
+    if (active || loginPending || chat.busy) return;
+    if (action.type === 'run') return review(action.task, action);
+    if (['send', 'attach', 'unpin', 'preview', 'new', 'open', 'delete', 'rename', 'clearHistory'].includes(action.type)) {
+      return chat.handle(action);
+    }
     await commands.executeCommand('cascadeAi.' + action.type);
   }));
   subscriptions.push(secrets.onDidChange(event => {
-    if (event.key === secretName) {
-      keyStatus = undefined;
-      update();
-    }
+    if ([secretName, sessionName].includes(event.key)) update();
   }));
-  subscriptions.push({ dispose() { closed = true; controller?.abort(); panel?.dispose(); } });
+  subscriptions.push({ dispose() {
+    closed = true;
+    controller?.abort();
+    login?.abort();
+    chat.dispose();
+    panel?.dispose();
+  } });
 
   async function guarded(action) {
     if (!workspace.isTrusted) {
@@ -52,6 +72,7 @@ function register(context, vscode, send = fetch) {
     } catch (err) {
       if (closed) return;
       const message = err instanceof CascadeError ? err.message : 'Could not complete this action. Check your network connection and VS Code settings.';
+      push({ type: 'notice', message });
       const choice = await window.showErrorMessage(message, 'Setup guide');
       if (choice === 'Setup guide') await env.openExternal(Uri.parse(setupGuide));
     }
@@ -61,7 +82,48 @@ function register(context, vscode, send = fetch) {
     subscriptions.push(commands.registerCommand('cascadeAi.' + name, () => guarded(action)));
   }
 
+  async function signIn(provider) {
+    if (loginPending || chat.busy) return;
+    if ((await auth.read())?.kind === 'oauth') {
+      throw new CascadeError('Sign out of the current Cascade account before switching accounts.');
+    }
+    if (loginPending) return;
+    loginPending = true;
+    login = new AbortController();
+    update();
+    const signal = AbortSignal.any([login.signal, AbortSignal.timeout(300000)]);
+    try {
+      await window.withProgress({
+        location: vscode.ProgressLocation.Notification,
+        title: 'Complete Cascade sign-in in your browser…', cancellable: true,
+      }, async (_progress, token) => {
+        const cancel = token.onCancellationRequested(() => login?.abort());
+        try {
+          await auth.login({ provider, signal, open: url => env.openExternal(Uri.parse(url)) });
+        } finally { cancel.dispose(); }
+      });
+      if (!closed) {
+        await chat.handle({ type: 'new' });
+        window.setStatusBarMessage('Signed in to Cascade AI', 4000);
+      }
+    } catch (err) {
+      if (login.signal.aborted) return;
+      if (signal.aborted) throw new CascadeError('Sign-in timed out. Try again and approve access within five minutes.');
+      throw err;
+    } finally {
+      loginPending = false;
+      login = undefined;
+      update();
+    }
+  }
+
+  async function focusChat(destination) {
+    await commands.executeCommand('cascadeAi.actions.focus');
+    push({ type: 'focus', destination });
+  }
+
   async function setKey() {
+    if ((await auth.read())?.kind === 'oauth') throw new CascadeError('Sign out before switching to an app key.');
     const key = (await window.showInputBox({
       title: 'Cascade AI · Set API key',
       prompt: 'Paste an app key from cascadeai.in → Settings → Connected apps. VS Code stores it in SecretStorage.',
@@ -70,15 +132,20 @@ function register(context, vscode, send = fetch) {
     }))?.trim();
     if (!key) return;
     await secrets.store(secretName, key);
+    update();
     return key;
   }
 
   async function getKey() {
-    const saved = await secrets.get(secretName);
-    if (saved) return saved;
+    const saved = await auth.current();
+    if (saved) return saved.access;
     const action = await window.showInformationMessage(
-      'Live review uses a Cascade Connected apps key and a provider configured for apps.',
-      { modal: true }, 'Enter key', 'Setup guide', 'Offline demo');
+      'Connect Cascade to review code with a provider saved in Connected apps.',
+      { modal: true }, 'Sign in', 'Enter key', 'Setup guide', 'Offline demo');
+    if (action === 'Sign in') {
+      await signIn('cascade');
+      return (await auth.current())?.access;
+    }
     if (action === 'Enter key') return setKey();
     if (action === 'Setup guide') await env.openExternal(Uri.parse(setupGuide));
     if (action === 'Offline demo') show(demo);
@@ -105,7 +172,7 @@ function register(context, vscode, send = fetch) {
   }
 
   async function review(task, draft) {
-    if (active) {
+    if (active || loginPending || chat.busy) {
       await window.showInformationMessage('Finish or cancel your current Cascade request first.');
       return;
     }
@@ -207,21 +274,52 @@ function register(context, vscode, send = fetch) {
   }
 
   for (const task of Object.keys(tasks)) command(task, () => review(task));
+  command('openChat', () => focusChat('composer'));
+  command('newChat', async () => {
+    await chat.handle({ type: 'new' });
+    await focusChat('composer');
+  });
+  command('history', () => focusChat('history'));
+  command('attach', async () => {
+    if (!await auth.read()) {
+      await focusChat('composer');
+      throw new CascadeError('Sign in to Cascade before adding your selection to a chat.');
+    }
+    await chat.handle({ type: 'attach', kind: 'selection' });
+    await focusChat('composer');
+  });
+  command('signIn', () => signIn('cascade'));
+  command('google', () => signIn('google'));
+  command('github', () => signIn('github'));
+  command('signOut', async () => {
+    if (loginPending || active || chat.busy) throw new CascadeError('Finish or cancel your request first.');
+    try { await auth.logout(); }
+    finally {
+      panel?.dispose();
+      last = undefined;
+      await chat.handle({ type: 'new' });
+      update();
+    }
+    window.setStatusBarMessage('Signed out of Cascade AI', 3000);
+  });
   command('demo', () => show(demo));
   command('dashboard', openTree);
   command('check', async () => {
-    const key = await secrets.get(secretName);
-    if (!key) throw new CascadeError('Use Cascade AI: Set API Key before checking your connection.');
+    const key = (await auth.current())?.access;
+    if (!key) throw new CascadeError('Sign in to Cascade or use Cascade AI: Set API Key first.');
     await window.withProgress({
-      location: vscode.ProgressLocation.Notification, title: 'Checking the Cascade app key…',
+      location: vscode.ProgressLocation.Notification, title: 'Checking the Cascade connection…',
     }, () => checkConnection(key, send));
-    await window.showInformationMessage('Cascade accepted your key and listed all three routes. No code was sent or model run started.');
+    await window.showInformationMessage('Cascade accepted your credentials and listed all three routes. No code was sent or model run started.');
   });
   command('setKey', async () => {
     if (await setKey()) await window.showInformationMessage('Cascade AI saved your app key in VS Code SecretStorage.');
   });
   command('forgetKey', async () => {
+    if (loginPending || active || chat.busy) throw new CascadeError('Finish or cancel your request first.');
     await secrets.delete(secretName);
+    if (!await auth.read()) await chat.handle({ type: 'new' });
+    update();
     await window.showInformationMessage('Cascade AI removed the local key. Revoke it in Connected apps to invalidate it on the server.');
   });
 

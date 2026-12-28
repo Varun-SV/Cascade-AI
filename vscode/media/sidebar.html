@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -9,61 +9,115 @@
 </head>
 <body>
   <header>
-    <svg class="mark" viewBox="0 0 24 24" fill="none" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
-      <path d="M3.5 6 Q12 13 20.5 6"/><path d="M6.25 11 Q12 16.25 17.75 11"/><path d="M9 16 Q12 19 15 16"/>
-    </svg>
-    <h1>Cascade AI</h1>
-    <button id="key" data-action="setKey" title="Set or replace your Connected apps key">Add key</button>
+    <span data-icon="brand"></span><h1 id="title">Cascade AI</h1>
+    <button class="icon" id="new" data-action="new" data-icon="new" aria-label="New chat" hidden></button>
+    <button class="icon" id="history" data-page="history" data-icon="history" aria-label="Chat history" hidden></button>
+    <button class="icon" id="account" data-page="account" data-icon="user" aria-label="Account and tools"></button>
   </header>
-  <main>
-    <form id="composer">
-      <fieldset id="tasks" aria-label="Choose an action">
-        <label><input type="radio" name="task" value="review" checked><span>Review</span></label>
-        <label><input type="radio" name="task" value="explain"><span>Explain</span></label>
-        <label><input type="radio" name="task" value="tests"><span>Tests</span></label>
-        <label><input type="radio" name="task" value="ask"><span>Ask</span></label>
-      </fieldset>
-      <div id="selection">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>
-        </svg>
-        <div><strong id="filename">Select code in the editor</strong><div id="range" class="sub">Choose a snippet to get started.</div></div>
-      </div>
-      <textarea id="question" rows="3" spellcheck="true" maxlength="2000" aria-label="Question or focus for the selection" placeholder="Optional focus, e.g. empty inputs"></textarea>
-      <label class="route">Route
-        <select id="mode" aria-describedby="description">
-          <option value="cascade">Balanced</option>
-          <option value="cascade-fast">Fast</option>
-          <option value="cascade-quality">Quality</option>
-        </select>
-      </label>
-      <div id="description" class="sub"></div>
-      <button class="primary" id="run" type="submit" disabled>Review selection</button>
-    </form>
-    <button id="cancel" class="secondary" data-action="cancel" hidden>Cancel request</button>
-    <div role="status" id="status" class="sub">You'll confirm before anything is sent.</div>
-    <section id="recent" hidden>
-      <h2>Last answer</h2>
-      <button id="latest" data-action="latest" title="Reopen report"></button>
-      <div id="meta" class="sub"></div>
-      <div class="controls">
-        <button data-action="latest">Open</button>
-        <button data-action="copy">Copy answer</button>
-        <button data-action="clear">Clear</button>
-      </div>
-    </section>
+  <div id="notice" role="alert" hidden><span></span><button id="dismiss" class="icon" data-icon="close" aria-label="Dismiss"></button></div>
+  <div id="loading" class="center" role="status"><span class="spinner"></span>Opening Cascade…</div>
+  <main id="welcome" class="center" hidden>
     <section>
-      <button class="row" data-action="demo">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 13h8"/></svg>
-        <span>Try an offline demo<small>No key or network needed</small></span>
-      </button>
-      <button class="row" data-action="dashboard">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4m-7 4v-4h14v4"/></svg>
-        <span>Open live agent tree<small>Local Cascade dashboard</small></span>
-      </button>
+      <div class="hero" data-icon="brand"></div>
+      <h2>Welcome to Cascade</h2>
+      <p>Chat about your project and get help with code, right here in VS Code.</p>
+      <div id="login">
+        <button class="primary" data-action="signIn" data-icon="external">Sign in with Cascade</button>
+        <div class="divider">or continue with</div>
+        <button class="provider" data-action="google">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.09-1.92 3.27-4.74 3.27-8.1z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06a6.6 6.6 0 0 1-6.16-4.55H2.18v2.84A11 11 0 0 0 12 23z"/>
+            <path fill="#FBBC05" d="M5.84 14.08a6.5 6.5 0 0 1 0-4.16V7.08H2.18a11 11 0 0 0 0 9.84z"/>
+            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.56 10.56 0 0 0 12 1a11 11 0 0 0-9.82 6.08l3.66 2.84A6.6 6.6 0 0 1 12 5.38z"/>
+          </svg>Google
+        </button>
+        <button class="provider" data-action="github">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38l-.01-1.49c-2.23.49-2.7-.94-2.7-.94-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49l-.01 2.29c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>GitHub
+        </button>
+        <button class="link" data-action="setKey">Use an app key</button>
+        <p class="small">Sign-in opens your browser. Review the account before approving access.</p>
+      </div>
+      <div id="pending" hidden>
+        <p role="status"><span class="spinner"></span>Waiting for your browser…</p>
+        <button class="provider" data-action="cancelLogin">Cancel sign-in</button>
+      </div>
     </section>
+    <footer><button class="link" data-action="demo">Offline demo</button> · <button class="link" data-action="guide">Setup guide</button></footer>
   </main>
-  <footer class="controls"><button data-action="guide">Setup guide ↗</button><button id="check" data-action="check" hidden>Check connection</button><button id="forget" data-action="forgetKey" hidden>Forget key</button></footer>
+  <main id="chat" hidden>
+    <section id="feed" aria-label="Conversation" tabindex="0">
+      <div id="starters" class="center">
+        <section>
+          <div class="hero" data-icon="brand"></div>
+          <h2>What are you working on?</h2>
+          <p>Ask a question or add project context.<br>You choose what to share.</p>
+          <button data-start="selection" data-icon="code">Explain selected code</button>
+          <button data-start="file" data-icon="file">Review the active file</button>
+          <button data-start="outline" data-icon="tree">Explore this workspace</button>
+        </section>
+      </div>
+      <div id="turns"></div>
+    </section>
+    <button id="bottom" class="icon" data-icon="down" aria-label="Jump to latest" hidden></button>
+    <div id="status" role="status" class="sr"></div>
+    <form id="composer">
+      <div id="box">
+        <div id="pins"></div>
+        <textarea id="question" rows="2" maxlength="12000" aria-label="Message Cascade AI" placeholder="Ask Cascade…" aria-describedby="help"></textarea>
+        <div class="toolbar">
+          <button type="button" class="icon" id="attach" data-icon="attach" aria-label="Add context" aria-expanded="false" aria-controls="sources"></button>
+          <label class="route">
+            <select id="mode" aria-label="Model route">
+              <option value="cascade">Balanced</option>
+              <option value="cascade-fast">Fast</option>
+              <option value="cascade-quality">Quality</option>
+            </select><span data-icon="chevron"></span>
+          </label>
+          <span id="count" class="small"></span>
+          <button class="primary icon" id="send" aria-label="Send message" data-icon="send" disabled></button>
+          <button type="button" class="primary icon" id="stop" data-action="stop" aria-label="Stop response" data-icon="stop" hidden></button>
+        </div>
+        <div id="sources" hidden>
+          <button type="button" data-kind="selection" data-icon="code">Editor selection</button>
+          <button type="button" data-kind="file" data-icon="file">Active file</button>
+          <button type="button" data-kind="files" data-icon="folder">Choose project files…</button>
+          <button type="button" data-kind="outline" data-icon="tree">Workspace outline</button>
+          <div class="small">Snapshots stay attached until removed or you switch chats.</div>
+        </div>
+      </div>
+      <div class="small" id="help" title="Enter to send · Shift+Enter for a new line">Sent to Cascade · Provider charges may apply</div>
+    </form>
+  </main>
+  <section id="drawer" hidden>
+    <div class="bar"><h2 id="heading"></h2><button id="back" class="icon" data-icon="close" aria-label="Close"></button></div>
+    <section id="historyPage" hidden>
+      <input type="search" id="search" placeholder="Search chat titles" aria-label="Search chat titles" autocomplete="off">
+      <div id="threads"></div>
+      <p class="small">Saved in this workspace on this device. Prompts and answers may include code.</p>
+      <button class="link" data-action="clearHistory">Clear local history</button>
+    </section>
+    <section id="snapshotPage" hidden><h3></h3><pre tabindex="0"></pre></section>
+    <section id="accountPage" hidden>
+      <h3 id="identity"></h3>
+      <div id="connected">
+        <button data-action="check" data-icon="pulse">Check connection</button>
+        <button data-action="signOut" data-icon="exit" id="disconnect">Sign out</button>
+        <p class="small">Signing out keeps this workspace’s chats. Clear history before sharing this computer.</p>
+      </div>
+      <h3>Tools</h3>
+      <button data-action="dashboard" data-icon="tree">Open live agent tree</button>
+      <button data-action="demo" data-icon="code">Run offline demo</button>
+      <button data-action="guide" data-icon="external">Connected apps guide</button>
+      <div id="report" hidden>
+        <h3>Last report</h3>
+        <button data-action="latest" data-icon="file">Open report</button>
+        <button data-action="copy" data-icon="copy">Copy answer</button>
+        <button data-action="clear" data-icon="trash">Clear report</button>
+      </div>
+      <button id="cancel" class="link" data-action="cancel" hidden>Cancel report</button>
+    </section>
+  </section>
   <script nonce="{{nonce}}" src="{{script}}"></script>
 </body>
 </html>

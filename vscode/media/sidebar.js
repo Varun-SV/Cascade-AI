@@ -1,74 +1,413 @@
 'use strict';
 
-(() => {
-  const host = acquireVsCodeApi();
-  const el = id => document.getElementById(id);
-  const tasks = {
-    review: ['Review selection', 'Optional focus, e.g. empty inputs'],
-    explain: ['Explain selection', 'Optional focus, e.g. how state changes'],
-    tests: ['Suggest tests', 'Optional framework, e.g. Vitest'],
-    ask: ['Ask Cascade', 'What do you want to know about this code?'],
-  };
-  const routes = {
-    'cascade': 'Balance quality and cost across agents.',
-    'cascade-fast': 'Use one mid-tier model for a quick answer.',
-    'cascade-quality': 'Favor quality. Multiple agents can cost more.',
-  };
-  const form = el('composer');
-  const mode = el('mode');
-  const question = el('question');
-  const prefs = host.getState() || {};
-  if (Object.hasOwn(tasks, prefs.task)) form.elements.task.value = prefs.task;
-  if (Object.hasOwn(routes, prefs.mode)) mode.value = prefs.mode;
-  let state = { selection: {} };
+const host = acquireVsCodeApi();
+const $ = selector => document.querySelector(selector);
+const all = selector => document.querySelectorAll(selector);
+const post = (type, fields) => host.postMessage({ type, ...fields });
+const question = $('#question');
+const mode = $('#mode');
+const feed = $('#feed');
+const drawer = $('#drawer');
+const sources = $('#sources');
+const paths = {
+  brand: ['M3 6Q12 13.7 21 6', 'M5.9 11.4Q12 16.9 18.1 11.4', 'M9 16.8Q12 19.9 15 16.8'],
+  new: 'M12 5v14M5 12h14',
+  history: 'M3 11a9 9 0 1 1 2 7M3 5v6h5m4-4v5l3 2',
+  user: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M6 19a6.5 5 0 0 1 12 0M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  file: 'M14 2.5H5V22h14V7.5zM14 3v5h5M9 12h6M9 16h4',
+  folder: 'M3 5h6l2 2h10v12H3z',
+  tree: 'M3 3h6v5H3zM15 10h6v4h-6zM15 18h6v4h-6zM6 8v12h9m-9-8h9',
+  attach: 'm9.5 13.5 6-6a2.1 2.1 0 0 1 3 3l-8 8a4 4 0 0 1-5.7-5.7l9-9a5.7 5.7 0 0 1 8 8l-9 9',
+  down: 'M12 4v16m-7-7 7 7 7-7',
+  send: 'M12 20V4m-7 7 7-7 7 7',
+  stop: 'M6 6h12v12H6z',
+  close: 'M6 6l12 12M6 18 18 6',
+  external: 'M13 4h7v7M20 4 10 14m0-9H4v15h15v-6',
+  exit: 'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
+  pulse: 'M2 12h5l3-8 4 16 3-8h5',
+  chevron: 'm6 9 6 6 6-6',
+  copy: 'M8 8h12v13H8zM4 16V3h11',
+  trash: 'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',
+  edit: 'm4 15 12-12 5 5L9 20l-6 1zM13 6l5 5',
+};
 
-  function render() {
-    const task = form.elements.task.value;
-    el('run').textContent = tasks[task][0];
-    question.placeholder = tasks[task][1];
-    el('description').textContent = routes[mode.value];
-    el('run').disabled = !state.selection.ready || state.busy || (task === 'ask' && !question.value.trim());
-    el('run').hidden = state.running;
-    el('cancel').hidden = !state.running;
-    el('tasks').disabled = question.disabled = mode.disabled = !!state.busy;
-    el('status').textContent = state.running ? 'Waiting for Cascade…' :
-      state.busy ? 'Complete the prompts in VS Code.' : "You'll confirm before anything is sent.";
-    document.body.classList.toggle('running', !!state.running);
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const attrs = { viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: name === 'stop' ? 'currentColor' : 'none',
+    stroke: 'currentColor', 'stroke-width': name === 'brand' ? '2.4' : '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  for (const [key, value] of Object.entries(attrs)) svg.setAttribute(key, value);
+  if (name === 'brand') svg.classList.add('brand');
+  for (const d of [paths[name]].flat()) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
   }
+  return svg;
+}
 
-  form.addEventListener('change', () => {
-    host.setState({ task: form.elements.task.value, mode: mode.value });
-    render();
+function node(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text !== undefined) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+
+function tool(label, glyph, action) {
+  const button = node('button', '', 'icon');
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.append(icon(glyph));
+  button.addEventListener('click', action);
+  return button;
+}
+
+function copyButton(text, label, showText = false) {
+  const button = tool(label, 'copy', () => {
+    post('copyText', { text });
+    $('#status').textContent = 'Copied to clipboard';
+    button.className = '';
+    button.textContent = 'Copied';
+    setTimeout(() => {
+      button.replaceChildren(icon('copy'));
+      if (showText) button.append('Copy');
+      else button.className = 'icon';
+    }, 1600);
   });
-  question.addEventListener('input', render);
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    if (!el('run').disabled) host.postMessage({ type: 'run', task: form.elements.task.value, mode: mode.value, question: question.value });
-  });
-  question.addEventListener('keydown', event => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-      event.preventDefault();
-      form.requestSubmit();
+  if (showText) {
+    button.className = '';
+    button.append('Copy');
+  }
+  return button;
+}
+
+// A deliberately small Markdown subset. Model text can never become an
+// element name, a URL, a command, an attribute or raw HTML.
+function inline(el, line) {
+  for (const part of line.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)) {
+    if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) el.append(node('code', part.slice(1, -1)));
+    else if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) el.append(node('strong', part.slice(2, -2)));
+    else el.append(part);
+  }
+}
+
+function markdown(text) {
+  const result = document.createDocumentFragment();
+  const lines = text.replaceAll('\r\n', '\n').split('\n');
+  let list, paragraph;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = /^\s*```(.*)$/.exec(line);
+    const heading = /^#{1,6}\s+(.+)/.exec(line);
+    const item = /^\s*([-*+]|\d+[.)])\s+(.+)/.exec(line);
+    if (!item) list = undefined;
+    if (fence || heading || item || !line.trim()) paragraph = undefined;
+    if (fence) {
+      const start = ++i;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) i++;
+      const code = lines.slice(start, i).join('\n');
+      const box = node('section', '', 'fence');
+      const bar = node('div', '', 'bar');
+      bar.append(node('span', fence[1].trim().slice(0, 40) || 'Code', 'truncate'), copyButton(code, 'Copy code', true));
+      const pre = node('pre', code);
+      pre.tabIndex = 0;
+      box.append(bar, pre);
+      result.append(box);
+    } else if (heading) {
+      const h = node('h3');
+      inline(h, heading[1]);
+      result.append(h);
+    } else if (item) {
+      const type = /^\d/.test(item[1]) ? 'ol' : 'ul';
+      if (list?.localName !== type) result.append(list = node(type));
+      const li = node('li');
+      inline(li, item[2]);
+      list.append(li);
+    } else if (line.trim()) {
+      if (!paragraph) result.append(paragraph = node('p'));
+      else paragraph.append('\n');
+      inline(paragraph, line);
     }
-  });
-  for (const button of document.querySelectorAll('[data-action]')) {
-    button.addEventListener('click', () => host.postMessage({ type: button.dataset.action }));
   }
-  window.addEventListener('message', ({ data }) => {
-    if (!data?.selection) return;
-    if (state.completed !== undefined && data.completed !== state.completed) question.value = '';
-    state = data;
-    el('filename').textContent = el('filename').title = state.selection.name;
-    el('range').textContent = state.selection.detail;
-    el('selection').classList.toggle('ready', !!state.selection.ready);
-    el('key').classList.toggle('saved', state.hasKey);
-    el('key').textContent = state.hasKey ? 'Key saved' : 'Add key';
-    el('check').hidden = el('forget').hidden = !state.hasKey;
-    el('recent').hidden = !state.recent;
-    el('latest').textContent = state.recent?.title || '';
-    el('meta').textContent = state.recent?.meta || '';
-    render();
-  });
-  render();
-  host.postMessage({ type: 'ready' });
-})();
+  return result;
+}
+
+function metadata({ info, tokens }) {
+  const cost = info?.cost_usd;
+  const price = Number.isFinite(cost) ? cost > 0 && cost < .0001 ? '<$0.0001' : '$' + cost.toFixed(4) : '';
+  return [info?.model || info?.tier, tokens && tokens.toLocaleString() + ' tokens', price].filter(Boolean).join(' · ');
+}
+
+function renderTurn(turn) {
+  const article = node('article');
+  article.append(node('div', turn.question, 'prompt'));
+  if (turn.attachments?.length) article.append(node('div', turn.attachments.join(' · '), 'small attached'));
+  const header = node('div', '', 'reply-head');
+  const route = { cascade: 'Balanced', 'cascade-fast': 'Fast', 'cascade-quality': 'Quality' }[turn.mode];
+  header.append(icon('brand'), node('strong', 'Cascade'), node('span', route, 'small'));
+  const body = node('div', '', 'answer');
+  article.append(header, body);
+  if (turn.status === 'streaming') {
+    body.classList.add('streaming');
+    body.dataset.turn = turn.id;
+    body.textContent = turn.answer || 'Thinking…';
+    return article;
+  }
+  body.append(markdown(turn.answer));
+  if (turn.error) article.append(node('div', turn.error, 'warning'));
+  const info = node('div', '', 'info');
+  info.append(node('span', metadata(turn), 'small'));
+  if (turn.error) {
+    const edit = node('button', 'Edit & retry', 'link');
+    edit.onclick = () => draft(turn.question);
+    info.append(edit);
+  }
+  if (turn.answer) info.append(copyButton(turn.answer, 'Copy reply'));
+  article.append(info);
+  return article;
+}
+
+let state;
+let focusRequest;
+let pendingMessage;
+let previousFocus;
+const busy = () => !state || state.chat.busy || state.busy || state.loginPending;
+const atBottom = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight < 56;
+function scrollDown() { feed.scrollTop = feed.scrollHeight; }
+function resize() {
+  question.style.height = 'auto';
+  question.style.height = question.scrollHeight + 'px';
+  $('#send').disabled = busy() || !question.value.trim();
+  $('#count').textContent = question.value.length > 10000 ? (12000 - question.value.length).toLocaleString() : '';
+}
+function draft(text) {
+  if (question.value && question.value !== text) question.value += '\n';
+  if (question.value !== text) question.value = (question.value + text).slice(0, 12000);
+  resize();
+  question.focus();
+}
+function menu(open) {
+  sources.hidden = !open;
+  $('#attach').setAttribute('aria-expanded', String(open));
+  if (open) sources.querySelector('button').focus();
+}
+function closePage() {
+  if (drawer.hidden) return;
+  drawer.hidden = true;
+  for (const el of all('body > :not(#drawer)')) el.inert = false;
+  $('#snapshotPage pre').textContent = '';
+  previousFocus?.focus();
+}
+function openPage(name) {
+  menu(false);
+  if (drawer.hidden) previousFocus = document.activeElement;
+  for (const el of all('body > :not(#drawer)')) el.inert = true;
+  for (const section of all('#drawer > section')) section.hidden = section.id !== name + 'Page';
+  $('#heading').textContent = { history: 'Chat history', snapshot: 'Context preview', account: 'Account and tools' }[name];
+  drawer.hidden = false;
+  drawer.scrollTop = 0;
+  if (name === 'history') {
+    $('#search').value = '';
+    renderHistory();
+    $('#search').focus();
+  } else $('#back').focus();
+}
+
+function renderHistory() {
+  const filter = $('#search').value.toLocaleLowerCase().trim();
+  const threads = $('#threads');
+  threads.replaceChildren();
+  for (const { id, title, updated } of state.chat.history) {
+    if (!title.toLocaleLowerCase().includes(filter)) continue;
+    const row = node('div', '', 'thread' + (id === state.chat.id ? ' current' : ''));
+    const open = node('button');
+    open.title = title;
+    open.append(node('span', title, 'truncate'), node('span', new Date(updated).toLocaleString(undefined, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    }), 'small'));
+    open.onclick = () => {
+      closePage();
+      post('open', { id });
+      question.focus();
+    };
+    row.append(open, tool('Rename chat', 'edit', () => post('rename', { id })),
+      tool('Delete chat', 'trash', () => post('delete', { id })));
+    for (const button of row.children) button.disabled = busy();
+    threads.append(row);
+  }
+  if (!threads.childElementCount) threads.append(node('p', filter ? 'No matching chats.' : 'Your first conversation will appear here.'));
+  $('[data-action="clearHistory"]').hidden = !state.chat.history.length;
+}
+
+function renderPins() {
+  const pins = $('#pins');
+  pins.replaceChildren();
+  for (const { name, size, id } of state.chat.pins) {
+    const chip = node('div', '', 'pin');
+    const preview = node('button');
+    preview.type = 'button';
+    preview.title = name + ' · ' + size.toLocaleString() + ' characters · Preview';
+    preview.append(icon('file'), node('span', name, 'truncate'));
+    preview.onclick = () => post('preview', { id });
+    chip.append(preview, tool('Remove ' + name, 'close', () => post('unpin', { id })));
+    for (const button of chip.children) button.disabled = busy();
+    pins.append(chip);
+  }
+}
+function focus() {
+  if (!state || !focusRequest) return;
+  if (focusRequest === 'history' && state.account) openPage('history');
+  else {
+    closePage();
+    (state.account ? question : $('[data-action="signIn"]')).focus();
+  }
+  focusRequest = undefined;
+}
+
+function render(next) {
+  const prior = state;
+  const changed = prior?.chat.id !== next.chat.id || next.account !== prior?.account;
+  const { chat, account, loginPending } = state = next;
+  const last = chat.turns.at(-1);
+  const newTurn = last && last.id !== prior?.chat.turns.at(-1)?.id;
+  const scroll = changed || newTurn || atBottom();
+  if (changed) {
+    closePage();
+    menu(false);
+    question.value = '';
+    $('#threads').replaceChildren();
+    $('#notice').hidden = true;
+  }
+  if (pendingMessage && newTurn && last.question === pendingMessage.trim() && question.value === pendingMessage) {
+    question.value = '';
+  }
+  if (!chat.busy || newTurn) pendingMessage = undefined;
+  $('#loading').hidden = true;
+  $('#welcome').hidden = !!account && !loginPending;
+  $('#pending').hidden = !loginPending;
+  $('#login').hidden = loginPending;
+  $('#chat').hidden = !account || loginPending;
+  $('#history').hidden = $('#new').hidden = !account;
+  $('#title').textContent = $('#title').title = account && last ? chat.title : 'Cascade AI';
+  $('#identity').textContent = account === 'key' ? 'Connected with an app key' : account ? 'Signed in to Cascade' : 'Signed out';
+  $('#disconnect').lastChild.textContent = account === 'key' ? 'Remove app key' : 'Sign out';
+  $('#report').hidden = !state.recent;
+  $('#connected').hidden = !account;
+  $('#cancel').hidden = !state.running;
+  for (const button of all('[data-action], [data-start], #attach')) {
+    button.disabled = busy() && !['stop', 'cancelLogin', 'cancel', 'guide'].includes(button.dataset.action);
+  }
+  $('#send').hidden = chat.running;
+  $('#stop').hidden = !chat.running;
+  $('#starters').hidden = !!last;
+  $('#status').textContent = chat.running ? 'Responding' : last?.status === 'complete' ? 'Response complete' : last?.error || '';
+  if (!account) {
+    $('#turns').replaceChildren();
+    $('#pins').replaceChildren();
+  } else {
+    if (changed || newTurn || prior?.chat.turns.at(-1)?.status !== last?.status) {
+      $('#turns').replaceChildren(...chat.turns.map(renderTurn));
+    } else if (chat.running) {
+      const pending = $('.streaming');
+      if (pending) pending.textContent = last.answer || 'Thinking…';
+    }
+    renderPins();
+    if (!drawer.hidden && !$('#historyPage').hidden) renderHistory();
+    resize();
+    if (scroll) scrollDown();
+    $('#bottom').hidden = atBottom() || !last;
+    if (changed && !loginPending) question.focus();
+  }
+  focus();
+}
+
+window.addEventListener('message', ({ data }) => {
+  if (data?.type === 'partial') {
+    const body = $('.streaming');
+    if (body?.dataset.turn === data.id) {
+      const scroll = atBottom();
+      body.textContent = data.answer;
+      if (scroll) scrollDown();
+    }
+  } else if (data?.type === 'focus') {
+    focusRequest = data.destination;
+    focus();
+  } else if (data?.type === 'notice') {
+    closePage();
+    $('#notice span').textContent = data.message;
+    $('#notice').hidden = false;
+  } else if (data?.type === 'snapshot' && state?.account) {
+    $('#snapshotPage h3').textContent = data.name;
+    $('#snapshotPage pre').textContent = data.text;
+    openPage('snapshot');
+  } else if (data?.chat) render(data);
+});
+
+for (const el of all('[data-icon]')) {
+  el.prepend(icon(el.dataset.icon));
+  if (el.hasAttribute('aria-label')) el.title = el.getAttribute('aria-label');
+}
+for (const button of all('[data-action]')) {
+  button.onclick = () => {
+    const action = button.dataset.action;
+    if (!['clearHistory', 'check', 'clear', 'copy'].includes(action)) closePage();
+    $('#notice').hidden = true;
+    if (action === 'stop') question.focus();
+    post(action);
+  };
+}
+for (const button of all('[data-page]')) button.onclick = () => openPage(button.dataset.page);
+for (const button of all('[data-kind], [data-start]')) {
+  button.onclick = () => {
+    menu(false);
+    const kind = button.dataset.start || button.dataset.kind;
+    if (button.dataset.start && !question.value.trim()) draft({
+      selection: 'Explain this selection step by step and walk through one example.',
+      file: 'Review this file for bugs. Show a failing input, a minimal fix and a regression test.',
+      outline: 'Based on these paths, where should I start reading this project? Identify likely entry points and tests.',
+    }[kind]);
+    question.focus();
+    post('attach', { kind });
+  };
+}
+$('#search').oninput = renderHistory;
+$('#back').onclick = closePage;
+$('#dismiss').onclick = () => { $('#notice').hidden = true; };
+$('#attach').onclick = () => menu(sources.hidden);
+$('#bottom').onclick = scrollDown;
+feed.onscroll = () => { $('#bottom').hidden = atBottom() || !state?.chat.turns.length; };
+document.addEventListener('pointerdown', ({ target }) => {
+  if (!target.closest('#attach, #sources')) menu(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    if (!sources.hidden) { menu(false); $('#attach').focus(); }
+    else closePage();
+  }
+});
+sources.onfocusout = event => {
+  if (event.relatedTarget && !sources.contains(event.relatedTarget) && event.relatedTarget !== $('#attach')) menu(false);
+};
+question.oninput = resize;
+question.onkeydown = event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!event.repeat) $('#composer').requestSubmit();
+  }
+};
+$('#composer').onsubmit = event => {
+  event.preventDefault();
+  if (busy() || pendingMessage || !question.value.trim()) return;
+  $('#notice').hidden = true;
+  menu(false);
+  pendingMessage = question.value;
+  post('send', { question: pendingMessage, mode: mode.value });
+  question.focus();
+};
+const savedMode = host.getState()?.mode;
+if ([...mode.options].some(option => option.value === savedMode)) mode.value = savedMode;
+mode.onchange = () => host.setState({ mode: mode.value });
+window.addEventListener('resize', resize);
+post('ready');

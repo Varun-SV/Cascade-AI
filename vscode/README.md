@@ -1,74 +1,73 @@
 # Cascade AI for VS Code
 
-Review selected code, explain a function, draft tests or ask a question. Each answer opens beside the editor with the model, tier, token count and cost that Cascade reports. The local agent tree is available from the same sidebar.
+**0.2.0 preview · Desktop VS Code 1.95 or newer · Manual install**
 
-**Test build for desktop VS Code 1.95 or newer.** There is no Marketplace release. You can try the demo offline without the Cascade CLI or a provider account.
+Ask questions in the sidebar, watch answers arrive, and pick up a chat later in the same workspace. Add code or a project outline when you need it. You can also review a selection in a separate report or open the local agent tree. Chat works without the CLI.
 
-## Try the sample review
+## 1. Install or upgrade
 
-1. Download the `cascade-ai-vscode` ZIP from a successful **VS Code preview** run in GitHub Actions. Sign in to GitHub if prompted and extract the ZIP.
-2. In desktop VS Code, open **Extensions → … → Install from VSIX…** and choose the extracted `.vsix`. Use an empty profile to keep your test separate. Open a trusted folder you control.
-3. Open the Cascade AI icon in the Activity Bar and choose **Try an offline demo**. You can also use the Command Palette and run **Cascade AI: Run Offline Demo**.
-4. The sample answer explains why `average([])` returns `NaN`. Check the proposed guard and the two regression checks. The answer is built in. It never contacts a provider.
+1. Download the test ZIP linked in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506) and extract it. GitHub may ask you to sign in. Skip extraction if you already have the VSIX.
+2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.2.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade 0.1.x, install in the same profile and keep the existing extension ID.
+3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:cascade-ai-local.cascade-ai-vscode` and check that version **0.2.0** is enabled for this profile.
+4. Choose **File → Open Folder…** and open your project. Only trust a project you know. The extension is disabled in Restricted Mode.
+5. Open the Cascade AI icon in the Activity Bar or run **Cascade AI: Open Chat** with **Ctrl+Shift+P** on Windows/Linux or **⇧⌘P** on Mac. The Cascade sidebar has its own **Chat** view. On first use it shows sign-in. With a saved app key it opens the chat composer directly.
 
-To try your own selection, paste this example in a JavaScript file and select the comment and function.
+## 2. Connect your Cascade account
 
-```js
-// An empty list should average to zero.
-function average(values) {
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-```
+1. Click **Sign in with Cascade**, **Google** or **GitHub**. Allow VS Code to open `https://cascadeai.in` in your browser. Use the provider linked to your Cascade account. If you already have an active session, check the identity shown on the consent page. To switch, sign out on the website before starting again.
+2. If the browser shows both providers, choose yours there. The provider shortcut needs the web update in this PR. The existing site can complete the same sign-in through its normal login page.
+3. Approve **Cascade AI for VS Code** only for the request you started. The return address should be `127.0.0.1` with a temporary port. Finish within five minutes and return to VS Code. Sign-in authorizes model API access. The extension does not receive your Google or GitHub password.
+4. Open the account icon at the top right → **Check connection**. This reads the three available routes from `/v1/models` without sending code or starting a model run. A successful check confirms API access. Model availability and billing are checked when you send a message.
+5. In [Cascade](https://cascadeai.in), check **Settings → API keys**. If your account needs a provider, configure one you can use. For providers saved only in your browser, review the [Connected apps storage guide](https://cascadeai.in/docs/other-apps). If you agree to store the keys on Cascade for app use, choose **Settings → Connected apps → Save keys from this browser**.
 
-## Connect your account
+**App key option.** Create a dedicated `csk_…` key in Connected apps and select **Use an app key**. Paste it into the masked VS Code prompt. Never paste provider keys into the extension or chat. To try browser sign-in after upgrading with a saved app key, choose **Account and tools → Remove app key** first. Removing the local copy leaves that key valid on the server until you revoke it.
 
-1. Sign in at [cascadeai.in](https://cascadeai.in). Under **Settings → Connected apps**, create a key for VS Code. It begins with `csk_` and appears once.
-2. Click **Add key** in the sidebar, or run **Cascade AI: Set API Key**. Paste the app key into the masked prompt. Keep your model provider key out of this field.
-3. Choose **Check connection**. This calls `GET /v1/models` with the app key. It checks sign-in and the available routes without starting a model run. A successful check does not verify provider billing or availability.
-4. A live review needs a model provider available to Connected apps. In Cascade, add a provider under **Settings → API keys**. If you agree to store your provider credentials with Cascade for apps, use **Connected apps → Save keys from this browser**. Read the [setup and storage guide](https://cascadeai.in/docs/other-apps) before deciding.
+## 3. Test with your own project
 
-## Review a selection
+Live messages can incur charges. Start small. The offline demo in **Account and tools** opens a built-in sample report without a network call.
 
-Choose **Review**, **Explain**, **Tests** or **Ask**. The sidebar shows the active file and line range. Add a focus such as “Only check empty inputs” or “Use Vitest”, then choose a route. Press the run button or **Ctrl+Enter** (**⌘+Enter** on macOS) in the text box. You can also right-click a selection and use the **Cascade AI** submenu.
-
-| Route | What runs | A useful first test |
+| Step | What to try | What to look for |
 | --- | --- | --- |
-| Fast | One mid-tier model | Explain a short function |
-| Balanced | Cascade chooses how to delegate | Review the sample for correctness |
-| Quality | Cascade favors quality and can spend more | Suggest boundary and regression tests |
+| 1 | Select **Fast** and type “Remember the word apricot. Reply with just OK.” Press Enter. Then ask “What word did I give you?” | Two turns appear in one chat without selecting code. The second response should mention apricot. |
+| 2 | Select one small function in an editor. Right-click → **Cascade AI → Add Selection to Chat**. | A chip appears above the message box. Click it to check the exact snapshot. Escape closes the preview. |
+| 3 | Ask “Which input would break this function? Show one test.” Cancel the first confirmation. Send again and approve it. | Cancelling keeps your draft. After approval an answer streams in, with a copy button for fenced code and model usage when available. Check that your source stays unchanged. |
+| 4 | Remove the chip with **×**. Use the paperclip to choose **Active file**, **Choose project files…** or **Workspace outline**. | Check each preview. The outline contains relative paths only. Files include the editor’s current text, including unsaved changes. Reattach after editing to refresh a snapshot. |
+| 5 | Ask a longer question and click the square **Stop response** button while the answer is arriving. | Partial text stays visible as stopped. Edit the question to retry. Already performed work may be billed. |
+| 6 | Click **+**, then the history icon. Search, rename and reopen your first chat. Reload the window and try again. | Chats persist in this workspace. Reattach any files you still need. A different folder has its own history. |
+| 7 | Delete a chat or use **Clear local history**. Click the account icon → **Sign out**. | Confirm removal, check the history, then check the sign-in page. Sign-out revokes the current OAuth grant and leaves other local chats in place. |
 
-Review the confirmation before sending. Each confirmed request starts a new conversation and can incur provider charges. **Cancel request** stops the client request. Work already performed can still be billed. Check your Cascade history before retrying.
+Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to delegate. **Fast** uses a single mid-tier model. **Quality** can spend more for a more thorough result. Providers may deliver some answers in large chunks.
 
-The report never edits your source. Use **Last answer** to reopen it or copy its text without running Cascade again. **Clear** discards the last answer and closes the report. It has no effect on the clipboard or your Cascade history.
+### Data and limits
 
-## Watch agents on this computer
+- Each chat sends your prompt and up to ten recent completed question/answer pairs (60,000 previous characters) to `https://cascadeai.in/v1/chat/completions` and your configured providers. Stopped or failed replies are excluded. Cascade may keep its own records of requests. Local deletion only affects VS Code.
+- You choose attachments explicitly and confirm them each time. They stay pinned until you remove them, change chats or reload. The limit is six items, 24,000 characters each and 48,000 total. Prompts can contain up to 12,000 characters. The outline lists up to 300 eligible relative paths from at most 2,000 search results. Full files and outlines require a local folder.
+- Check names, contents and prompts for secrets. Some common credential patterns and private files are blocked. The filter cannot identify every sensitive value. No background indexing, automatic edits, command execution or extension telemetry.
+- VS Code SecretStorage holds app credentials. Workspace storage holds up to 30 recent chats and 60 turns per chat, within a total size limit. It includes prompts, answers, attachment labels and run details. File snapshots are kept in memory, but answers may quote code. History belongs to this VS Code workspace and profile, separate from existing web conversations. Clear it before sharing a computer or changing accounts.
 
-The existing local dashboard uses its own login and sessions. It is independent of hosted code reviews. If you use the [Cascade CLI](https://cascadeai.in/docs/cli), run this in the project you want to monitor.
+## More tools
 
-```sh
-cascade dashboard --port 4891
-```
+For a one-off report, right-click selected code and choose **Cascade AI → Review Selection**, **Explain Selection**, **Suggest Tests** or **Ask About Selection**. Choose a route and check the confirmation. Use the account menu to reopen, copy or clear the last report in this window.
 
-Select **Open live agent tree**. The desktop must be able to reach the dashboard at `127.0.0.1`. Use the **User** setting `cascadeAi.dashboardPort` for another port. Check the port and the intended project before entering a dashboard password. Stop the dashboard in its terminal with **Ctrl+C**.
+To watch local agents, run `cascade dashboard --port 4891` from the intended project using the [Cascade CLI](https://cascadeai.in/docs/cli), then choose **Account and tools → Open live agent tree**. The dashboard uses its own login. The `cascadeAi.dashboardPort` user setting changes the loopback port. Stop it with Ctrl+C in its terminal.
 
-## Privacy and limits
+## Troubleshooting
 
-- Live requests send the selected text, its language and the task prompt, including any question you enter, to `https://cascadeai.in/v1/chat/completions` and configured providers. Cascade can retain the conversation. File names and line ranges are displayed locally. The extension does not attach workspace paths, nearby files or previous answers.
-- Send a single nonempty selection up to 24,000 characters and an optional question up to 2,000 characters. The extension blocks some obvious keys. Always check your selection and question for secrets.
-- The app key lives in VS Code SecretStorage. **Forget key** clears that local copy. Revoke it in Connected apps to disable it on the server. The local dashboard receives no cloud key.
-- The extension keeps the latest result in memory, runs no shell commands and adds no telemetry. The local dashboard has its own tool permissions. Review any suggested code before using it.
-- Desktop VS Code and a trusted workspace are required. The hosted API is fixed for this build. The browser version of VS Code, self-hosted model endpoints, automatic edits and multi-turn chat are outside this pilot.
+- **No chat command or only the old Review panel.** Check the installed version and active profile, exit any older Extension Development Host, then reload the desktop window. Use **View: Open View… → Cascade AI** or **Cascade AI: Open Chat**. If activation fails, check **Output → Log (Extension Host)**. Remove personal data before sharing logs.
+- **Waiting for browser.** Use the browser on the computer running desktop VS Code. Allow the temporary loopback redirect. If cookies or session storage are blocked, enable them for Cascade, cancel the attempt and start again. A remote browser cannot reach your desktop callback.
+- **Check connection succeeds but chat fails.** Check Connected apps, available providers, credit and plan limits. For a revoked session, sign out and sign in again. If the connection drops, check Cascade usage before retrying to avoid duplicate costs.
+- **Uninstall.** Clear local history if needed. Sign out, or remove and revoke your app key in Connected apps. In Extensions select Cascade AI → **Uninstall**.
 
 ## Run from source
 
-Open the `vscode` folder itself in VS Code and press **F5**. Choose **Run Cascade AI**. The new Extension Development Host opens the sample folder containing `average.js`. No build or root dependency install is needed. Uninstall or disable a previously installed test build first.
+Open `vscode/` as a folder. Press **F5** and choose **Run Cascade AI**. The Extension Development Host opens `sample/average.js`. To test your project, open that folder in the development window. Disable an older installed preview first. No compilation step is needed.
 
-For offline unit tests and packaging, use Node.js 22.22.2 or newer in this directory.
+With Node.js 22.22.2 or newer, run these commands from `vscode/`.
 
 ```sh
 npm test
 npm run package
-code --install-extension cascade-ai-vscode-0.1.2.vsix
+code --install-extension cascade-ai-vscode-0.2.0.vsix
 ```
 
-Packaging fetches the pinned VS Code packaging tool with npx. The preview workflow also runs Chrome checks and tests the installed extension in VS Code on Linux. To uninstall, open Extensions, select Cascade AI and choose **Uninstall**.
+Packaging fetches a pinned VS Code packaging tool via npx. The preview workflow also runs Chrome interaction tests and exercises the installed VSIX on Linux with VS Code 1.95.0 and the current stable version.

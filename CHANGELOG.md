@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
-- **VS Code preview.** Review selected code, ask a question and see the reported model and cost beside the editor. Open the local agent tree or try the [offline demo](vscode/README.md) without a key.
+- **VS Code preview 0.2.0.** Sign in through Cascade, Google or GitHub. Chat in the sidebar, watch replies arrive, attach selected code or project files, and reopen previous chats in the same workspace. See the [setup and testing guide](vscode/README.md).
 
 ### Fixed
 - **A finished answer no longer flashes on the web.** At the end of every answer, your question and the answer stood there two or three times for a moment, and the page jumped. They now stay where they are, from the first word on.
