@@ -165,6 +165,30 @@ describe('the desktop window', () => {
     await expect.poll(() => backend.wasTold('permission:decision').length).toBe(1);
   }, 30_000);
 
+  it('keeps a message half written, pictures and all, while something else has its place', async () => {
+    const w = await open();
+    await openChat(w);
+    await box(w).fill('And check the ');
+    const taken = backend.holdUploads();
+    await w.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await w.getByRole('button', { name: 'Agents', exact: true }).click();
+    await w.getByRole('button', { name: 'Over the whole window' }).click();
+    expect(await box(w).count()).toBe(0);
+    taken();
+    await w.getByRole('button', { name: 'Beside the chat' }).click();
+    expect(await box(w).inputValue()).toBe('And check the ');
+    await w.locator('.cx-files').getByText('shot.png').waitFor();
+    await box(w).pressSequentially('login');
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await box(w).waitFor({ state: 'detached' });
+    await w.getByRole('navigation').getByRole('button', { name: 'Fix session refresh', exact: true }).click();
+    expect(await box(w).inputValue()).toBe('And check the login');
+    await box(w).press('Enter');
+    await expect.poll(() => backend.wasTold('cascade:run').at(-1)).toMatchObject({ prompt: 'And check the login', attachmentIds: ['pic'] });
+    expect(await box(w).inputValue()).toBe('');
+    expect(await w.locator('.cx-files').count()).toBe(0);
+  }, 30_000);
+
   it('says why a run failed, and nothing of what an answer took that never came', async () => {
     const w = await open();
     await openChat(w, 'Write release notes');

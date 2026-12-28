@@ -25,6 +25,7 @@ export interface Window extends Page { problems: string[] }
 export async function startWindow(dist: string, browser: Browser) {
   /** What the window told the backend. */
   const told: Told[] = [];
+  let uploads: Promise<void> = Promise.resolve();
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
     if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS })); return; }
@@ -34,6 +35,7 @@ export async function startWindow(dist: string, browser: Browser) {
       res.end(JSON.stringify({ messages: said }));
       return;
     }
+    if (pathname === '/api/attachments') { void (async () => { await uploads; res.end(JSON.stringify({ id: 'pic', kind: 'image', mime: 'image/png', filename: 'shot.png', size: 9 })); })(); return; }
     const file = path.join(dist, pathname === '/' ? 'index.html' : pathname);
     if (pathname.startsWith('/api') || !file.startsWith(dist) || !fs.existsSync(file)) { res.statusCode = 404; res.end('{}'); return; }
     res.setHeader('Content-Type', TYPES[path.extname(file)] ?? 'application/octet-stream');
@@ -74,6 +76,9 @@ export async function startWindow(dist: string, browser: Browser) {
     return page;
   };
 
+  /** Pictures sent from here on are taken only once this is called. */
+  const holdUploads = (): (() => void) => { let go = () => {}; uploads = new Promise((done) => { go = done; }); return go; };
+
   /** A run in a chat, as the backend tells of it. */
   const run = (sessionId: string) => {
     const agent = (tierId: string, role: string, label: string, status: string, parentId?: string, currentAction?: string) =>
@@ -95,5 +100,5 @@ export async function startWindow(dist: string, browser: Browser) {
     };
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
-  return { open, run, wasTold, forget: () => { told.length = 0; }, close: async () => { await io.close(); server.close(); } };
+  return { open, run, holdUploads, wasTold, forget: () => { told.length = 0; }, close: async () => { await io.close(); server.close(); } };
 }

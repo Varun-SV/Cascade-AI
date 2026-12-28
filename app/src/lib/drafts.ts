@@ -36,14 +36,15 @@ export function saveDrafts(drafts: Record<string, ComposerDraft>): void {
  * What the composer does when the open chat or its draft changes. A draft is shown
  * only in its own chat: opening that chat fills the composer with it; leaving it
  * empties the composer, so the next chat doesn't send its text or claim its files.
- * What the user typed in a chat without a draft is left alone.
+ * What the user typed in a chat without a draft is left alone, and so is what they made of a draft
+ * that is shown already.
  */
 export function composerStep(
-  shownFor: string | null,
+  shown: ComposerDraft | undefined,
   chat: string,
   draft: ComposerDraft | undefined,
-): { kind: 'keep' } | { kind: 'set'; input: string; pending: ComposerDraft['attachments']; shownFor: string | null } {
-  if (draft) return { kind: 'set', input: draft.prompt, pending: draft.attachments, shownFor: chat };
-  if (shownFor !== null && shownFor !== chat) return { kind: 'set', input: '', pending: [], shownFor: null };
+): { kind: 'keep' } | { kind: 'set'; input: string; pending: ComposerDraft['attachments'] } {
+  if (draft) return draft === shown ? { kind: 'keep' } : { kind: 'set', input: draft.prompt, pending: draft.attachments };
+  if (shown && shown.sessionId !== chat) return { kind: 'set', input: '', pending: [] };
   return { kind: 'keep' };
 }
