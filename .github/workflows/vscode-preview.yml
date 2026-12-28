@@ -27,6 +27,10 @@ jobs:
           node-version: '22.22.2'
       - name: Run offline tests
         run: npm test
+      - name: Check sidebar interactions and layout in Chrome
+        run: |
+          npm install --no-save --ignore-scripts --prefix "$RUNNER_TEMP/checks" playwright-core@1.60.0
+          NODE_PATH="$RUNNER_TEMP/checks/node_modules" node test/webview.cjs
       - name: Package the extension
         run: npm run package
       - name: Check installation and exercise the Extension Development Host

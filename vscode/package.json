@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Review selected code with Cascade AI, see the model and cost, and open the local live agent tree.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "cascade-ai-local",
   "preview": true,
   "license": "MIT",
@@ -71,19 +71,62 @@
         "category": "Cascade AI",
         "title": "Forget API Key",
         "icon": "$(trash)"
+      },
+      {
+        "command": "cascadeAi.explain",
+        "category": "Cascade AI",
+        "title": "Explain Selection",
+        "icon": "$(book)"
+      },
+      {
+        "command": "cascadeAi.tests",
+        "category": "Cascade AI",
+        "title": "Suggest Tests",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "cascadeAi.latest",
+        "category": "Cascade AI",
+        "title": "Reopen Last Answer",
+        "icon": "$(history)"
+      },
+      {
+        "command": "cascadeAi.copy",
+        "category": "Cascade AI",
+        "title": "Copy Last Answer",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "cascadeAi.clear",
+        "category": "Cascade AI",
+        "title": "Clear Last Answer",
+        "icon": "$(clear-all)"
       }
     ],
     "menus": {
       "editor/context": [
         {
-          "command": "cascadeAi.review",
+          "submenu": "cascadeAi.selection",
           "when": "editorHasSelection && isWorkspaceTrusted",
-          "group": "cascade-ai@1"
+          "group": "navigation@90"
+        }
+      ],
+      "cascadeAi.selection": [
+        {
+          "command": "cascadeAi.review",
+          "group": "1_selection@1"
+        },
+        {
+          "command": "cascadeAi.explain",
+          "group": "1_selection@2"
+        },
+        {
+          "command": "cascadeAi.tests",
+          "group": "1_selection@3"
         },
         {
           "command": "cascadeAi.ask",
-          "when": "editorHasSelection && isWorkspaceTrusted",
-          "group": "cascade-ai@2"
+          "group": "1_selection@4"
         }
       ]
     },
@@ -100,8 +143,8 @@
       "cascadeAi": [
         {
           "id": "cascadeAi.actions",
-          "name": "Cascade AI",
-          "type": "tree"
+          "name": "Assistant",
+          "type": "webview"
         }
       ]
     },
@@ -117,10 +160,21 @@
           "description": "Local port used by cascade dashboard. Only the IPv4 loopback address is supported."
         }
       }
-    }
+    },
+    "submenus": [
+      {
+        "id": "cascadeAi.selection",
+        "label": "Cascade AI"
+      }
+    ]
   },
   "scripts": {
     "test": "node --test test/extension.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
+  },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0c0c0f",
+    "theme": "dark"
   }
 }

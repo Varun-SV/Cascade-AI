@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { complete, dashboardUrl, requestBody, validateSelection } = require('../cascade');
 const { report, demo } = require('../report');
+const { actionFor, selectionInfo } = require('../sidebar');
 const { register } = require('../extension');
 const manifest = require('../package.json');
 
@@ -80,7 +81,7 @@ test('model and snippet markup stay inert and unknown costs stay unknown', () =>
   assert.ok(!html.includes('<img'));
   assert.ok(html.includes('&lt;script&gt;'));
   assert.ok(html.includes("default-src 'none'"));
-  assert.ok(html.includes('Unavailable'));
+  assert.ok(html.includes('Cost unavailable'));
   assert.ok(!html.includes('$0.0000'));
 });
 
@@ -93,11 +94,11 @@ test('only a valid loopback port can select the local dashboard', () => {
 function host() {
   const handlers = new Map(), saved = new Map(), calls = [], panels = [], notices = [], commands = [];
   const subscriptions = [];
-  const selection = { isEmpty: false, isEqual: other => selection === other };
-  const doc = { getText: range => { assert.equal(range, selection); return input.code; }, languageId: input.language, version: 1 };
+  const selection = { start: { line: 1 }, end: { line: 4, character: 0 }, isEmpty: false, isEqual: other => selection === other };
+  const doc = { fileName: '/project/average.js', getText: range => { assert.equal(range, selection); return input.code; }, languageId: input.language, version: 1 };
   const disposable = { dispose() {} };
   const ctx = {
-    subscriptions, secrets: {
+    subscriptions, secrets: { onDidChange: () => disposable,
       store: async (k, v) => saved.set(k, v), get: async k => saved.get(k), delete: async k => saved.delete(k),
     },
   };
@@ -109,8 +110,10 @@ function host() {
     showWarningMessage: async msg => { notices.push(msg); return 'Send selection'; },
     showQuickPick: async items => items[1],
     withProgress: async (_opts, callback) => callback({}, { onCancellationRequested: () => disposable }),
-    registerTreeDataProvider: (_id, provider) => {
-      assert.equal(provider.getChildren().length, manifest.contributes.commands.length);
+    setStatusBarMessage: msg => notices.push(msg),
+    registerWebviewViewProvider: (id, provider) => {
+      assert.equal(id, 'cascadeAi.actions');
+      assert.ok(provider.resolveWebviewView);
       return disposable;
     },
     createWebviewPanel: (_type, title, _col, options) => {
@@ -121,7 +124,8 @@ function host() {
   };
   const api = {
     window: ui, workspace: { isTrusted: true, getConfiguration: () => ({ get: () => 4891 }) },
-    ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 }, ThemeIcon: class {}, TreeItem: class {},
+    ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 },
+    env: { clipboard: { writeText: async text => { ui.copied = text; } } },
     commands: {
       registerCommand: (id, fn) => { handlers.set(id, fn); return disposable; },
       executeCommand: async (id, url) => { commands.push([id, url]); },
@@ -226,4 +230,86 @@ test('a missing dashboard suggests a command without executing it', async () => 
   await h.run('dashboard');
   assert.equal(h.commands.length, 0);
   assert.ok(h.notices[0].includes('cascade dashboard --port 4891'));
+});
+
+test('selection metadata handles Windows paths and excludes the following line', () => {
+  const { ui } = host();
+  const editor = ui.activeTextEditor;
+  editor.document.fileName = 'C:\\Users\\Example\\average.js';
+  assert.equal(selectionInfo(editor).name, 'average.js');
+  assert.equal(selectionInfo(editor).detail, 'javascript · Lines 2–4');
+  editor.selection.end = { line: 1, character: 3 };
+  assert.equal(selectionInfo(editor).detail, 'javascript · Line 2');
+  assert.ok(!selectionInfo(undefined).ready);
+});
+
+test('sidebar messages have a closed action list and cannot supply code or endpoints', () => {
+  for (const m of [null, {}, { type: 'executeCommand' }, { type: 'run', task: '__proto__' },
+    { type: 'run', task: 'ask', mode: 'cascade', question: ' ' },
+    { type: 'run', task: 'review', mode: 'bad', question: '' },
+    { type: 'run', task: 'review', mode: 'cascade', question: 'a'.repeat(2001) }]) {
+    assert.equal(actionFor(m), undefined);
+  }
+  const a = actionFor({ type: 'run', task: 'tests', mode: 'cascade-quality', question: '  node:test ',
+    url: 'https://example.org', code: 'bad', key: 'bad' });
+  assert.equal(a.task, 'tests');
+  assert.equal(a.question, 'node:test');
+  assert.equal(a.url, undefined);
+  assert.equal(a.code, undefined);
+  assert.equal(a.key, undefined);
+});
+
+test('explanations and test suggestions use distinct task instructions', async () => {
+  const h = host();
+  await h.run('explain');
+  await h.run('tests');
+  assert.equal(h.calls.length, 2);
+  assert.ok(h.calls[0].opts.body.includes('Explain what'));
+  assert.ok(h.calls[1].opts.body.includes('Propose focused tests'));
+  for (const { opts } of h.calls) assert.ok(!opts.body.includes('average.js'));
+  assert.ok(h.panels[1].webview.html.includes('average.js'));
+});
+
+test('reopening, copying and clearing the previous answer do not run Cascade again', async () => {
+  const h = host();
+  await h.run('review');
+  await h.run('copy');
+  assert.equal(h.ui.copied, 'Try an empty list.');
+  await h.run('latest');
+  assert.equal(h.panels.length, 2);
+  await h.run('clear');
+  await h.run('latest');
+  assert.equal(h.panels.length, 2);
+  assert.equal(h.calls.length, 1);
+});
+
+test('a cancellation during route choice and a failed connection recover on the next run', async () => {
+  const h = host();
+  const pick = h.ui.showQuickPick;
+  h.ui.showQuickPick = async () => undefined;
+  await h.run('tests');
+  assert.equal(h.calls.length, 0);
+  h.ui.showQuickPick = pick;
+  h.net.send = async () => { throw Error('private detail'); };
+  await h.run('review');
+  assert.ok(!JSON.stringify(h.notices).includes('private detail'));
+  h.net.send = async () => success();
+  await h.run('review');
+  assert.equal(h.panels.length, 1);
+});
+
+test('disposing the extension aborts its pending request', async () => {
+  const h = host();
+  let started;
+  const ready = new Promise(resolve => { started = resolve; });
+  h.net.send = (_url, opts) => new Promise((_resolve, reject) => {
+    opts.signal.addEventListener('abort', () => reject(Error('stopped')));
+    started();
+  });
+  const run = h.run('review');
+  await ready;
+  for (const subscription of h.subscriptions) subscription.dispose();
+  await run;
+  assert.ok(h.calls[0].opts.signal.aborted);
+  assert.equal(h.panels.length, 0);
 });

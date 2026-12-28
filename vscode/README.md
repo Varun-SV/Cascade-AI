@@ -1,6 +1,6 @@
 # Cascade AI for VS Code
 
-Review a selection, ask a focused question, and see what Cascade reports for the model, tier, tokens and cost. Open the existing local dashboard to follow agents in your project.
+Review a selection, explain a function, suggest tests or ask a focused question, and see what Cascade reports for the model, tier, tokens and cost. Open the existing local dashboard to follow agents in your project.
 
 This is an **unpublished test build** for desktop VS Code 1.95 or newer.
 
@@ -15,7 +15,7 @@ This is an **unpublished test build** for desktop VS Code 1.95 or newer.
 
 1. At [cascadeai.in](https://cascadeai.in), add a model provider under **Settings → API keys**. In **Connected apps**, make a dedicated key for VS Code. If your server offers **Save keys from this browser**, use it only if you agree to store your provider credentials with Cascade for app requests. See the [Connected apps guide](https://cascadeai.in/docs/other-apps).
 2. Run **Cascade AI: Set API Key** and paste the `csk_` app key. Never paste a provider secret here.
-3. Open `sample/average.js`, select the function including its comment, right-click and choose **Review Selection**. Choose **Fast**, **Balanced** or **Quality** and check the confirmation before sending.
+3. Open `sample/average.js`, select the function including its comment, right-click and choose **Cascade AI → Review Selection**. Choose **Fast**, **Balanced** or **Quality** and check the confirmation before sending.
 4. The report opens beside the source. Use **Ask About Selection** for a specific question. Each request starts a new Cascade conversation.
 
 Fast uses one model. Balanced and Quality allow Cascade to orchestrate multiple models. A run can incur charges. Cancelling stops the client request. Check Cascade history before retrying because processing may already have started.
@@ -37,7 +37,7 @@ From this directory, use Node.js 22.22.2 or newer for development.
 ```sh
 npm test
 npm run package
-code --install-extension cascade-ai-vscode-0.1.0.vsix
+code --install-extension cascade-ai-vscode-0.1.1.vsix
 ```
 
 The tests use Node's built-in runner. Packaging fetches the pinned VS Code packaging tool with npx. Install the VSIX through **Extensions → … → Install from VSIX…** if the `code` command is unavailable. Uninstall the test build before running the same extension with F5.

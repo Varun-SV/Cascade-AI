@@ -1,0 +1,66 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root {
+  color-scheme: light dark;
+  --text: var(--vscode-foreground);
+  --quiet: var(--vscode-descriptionForeground);
+  --rule: var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border));
+  --accent: var(--vscode-textLink-foreground);
+  --ring: var(--vscode-focusBorder);
+  --pad: clamp(9px, 5vw, 18px);
+}
+body { padding: 0 var(--pad) 12px; background: var(--vscode-sideBar-background); color: var(--text); line-height: 1.45; font: var(--vscode-font-size)/1.45 var(--vscode-font-family) }
+button, input, select, textarea { font: inherit; color: inherit }
+button { border: 0; padding: 0; background: transparent; cursor: pointer; border-radius: 4px; color: var(--accent); overflow-wrap: anywhere }
+button:hover { text-decoration: underline }
+button:focus-visible, input:focus-visible + span, select:focus-visible, textarea:focus-visible { outline: 1px solid var(--ring); outline-offset: 2px }
+button:disabled { cursor: default; opacity: .6; text-decoration: none }
+header, .route, .controls, .row, #selection { display: flex; align-items: center; gap: 9px }
+header { padding: 15px 0 16px; flex-wrap: wrap; gap: 7px }
+h1, h2 { margin: 0; line-height: 1.2; font-weight: 600 }
+h1 { font-size: 1.12em; letter-spacing: -.02em }
+h2 { margin-bottom: 10px; color: var(--quiet); font-size: .85em; text-transform: uppercase; letter-spacing: .07em }
+.mark { width: 26px; height: 26px; flex: none; margin-left: -3px }
+.mark path:nth-child(1) { stroke: #9480fa }
+.mark path:nth-child(2) { stroke: #609feb; animation-delay: .16s }
+.mark path:nth-child(3) { stroke: #34bfcc; animation-delay: .32s }
+@media (prefers-reduced-motion: no-preference) {
+  .running:not(.vscode-reduce-motion) .mark path { animation-name: lit; animation-duration: 1.3s; animation-iteration-count: infinite }
+}
+@keyframes lit { 0%, 80%, 100% { opacity: .3 } 35% { opacity: 1 } }
+#key { margin-left: auto; font-size: .91em; padding: 3px 0 }
+#key.saved { color: var(--quiet) }
+#key.saved::before { content: '●'; color: var(--vscode-charts-green); margin-right: 5px }
+fieldset { display: grid; grid-template-columns: repeat(4, 1fr); min-width: 0; margin: 0; border: 1px solid var(--rule); border-radius: 6px; padding: 2px; gap: 2px }
+fieldset label { position: relative; cursor: pointer }
+fieldset input { position: absolute; opacity: 0; width: 1px; height: 1px }
+fieldset span { padding: 5px 2px; border-radius: 4px; text-align: center; display: block; font-size: .94em; color: var(--quiet) }
+fieldset span:hover, .row:hover { background: var(--vscode-list-hoverBackground); text-decoration: none }
+fieldset input:checked + span { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); outline: 1px solid var(--vscode-contrastActiveBorder, transparent); font-weight: 600 }
+#selection { margin: 17px 0 12px; align-items: flex-start }
+#selection svg { flex: none; margin-top: 2px; color: var(--quiet) }
+#selection.ready svg { color: var(--accent) }
+#selection div { min-width: 0 }
+#selection strong { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; font-weight: 500 }
+.sub, small { color: var(--quiet); font-size: .91em; display: block; overflow-wrap: anywhere }
+textarea, select { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--rule)); border-radius: 4px; padding: 7px 9px }
+textarea { display: block; resize: vertical; width: 100%; min-height: 64px }
+textarea::placeholder { color: var(--vscode-input-placeholderForeground) }
+.route { justify-content: space-between; margin-top: 14px; flex-wrap: wrap }
+select { padding: 4px 5px; max-width: 100%; min-width: min(110px, 100%); color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background) }
+#description { margin: 6px 0 13px }
+.primary, .secondary { width: 100%; padding: 8px 6px; font-weight: 500; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid var(--vscode-button-border, transparent) }
+.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); text-decoration: none }
+.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground) }
+#status { margin: 8px 0 19px }
+#latest { display: block; font-weight: 600; text-align: left; color: var(--text); margin-bottom: 3px }
+#meta { margin-bottom: 7px }
+section, footer { padding: 13px 0; border-top: 1px solid var(--rule) }
+.row { width: calc(100% + 12px); text-align: left; color: var(--text); padding: 8px 6px; margin: 0 -6px; gap: 11px; font-weight: 500 }
+.row small { font-weight: 400; margin-top: 2px }
+.row svg { flex: none; stroke: var(--quiet); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; fill: none; width: 18px; height: 18px }
+.controls { gap: 6px 13px; flex-wrap: wrap; font-size: .93em }
+.controls button { padding: 3px 0 }
+#forget { margin-left: auto; color: var(--quiet) }
+@media(max-width: 275px) { fieldset { grid-template-columns: repeat(2, 1fr) } }
+@media(max-width: 190px) { .row svg, #selection svg { display: none } }

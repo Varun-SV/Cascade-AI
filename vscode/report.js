@@ -1,5 +1,7 @@
 'use strict';
 
+const { tasks } = require('./cascade');
+
 const demo = {
   offline: true,
   language: 'javascript',
@@ -54,42 +56,45 @@ function renderAnswer(text) {
   return out.join('\n');
 }
 
+function costText(cost) {
+  if (!Number.isFinite(cost) || cost < 0) return 'Cost unavailable';
+  return cost > 0 && cost < 0.0001 ? '< $0.0001' : '$' + cost.toFixed(4);
+}
+
 function runDetails({ info = {}, tokens, mode }) {
   const stats = [['Route', mode]];
   if (typeof info.tier === 'string') stats.push(['Tier', info.tier]);
   if (typeof info.model === 'string') stats.push(['Model', info.model]);
   if (Number.isSafeInteger(tokens) && tokens >= 0) stats.push(['Tokens', tokens.toLocaleString('en-US')]);
-  const cost = info.cost_usd;
-  const valid = Number.isFinite(cost) && cost >= 0;
-  stats.push(['Reported cost', !valid ? 'Unavailable' : cost > 0 && cost < 0.0001 ? '< $0.0001' : '$' + cost.toFixed(4)]);
+  stats.push(['Reported cost', costText(info.cost_usd)]);
   return '<dl>' + stats.map(([name, value]) =>
     '<div><dt>' + name + '</dt><dd>' + escape(value) + '</dd></div>').join('') + '</dl>';
 }
 
 function report(result) {
-  const { code, language, offline, question, answer } = result;
+  const { code, language, offline, question, answer, source, task = 'review' } = result;
+  const context = source ? source.name + ' · ' + source.detail : language;
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1"><style>' + css +
-    '</style></head><body><main><header><b aria-hidden="true">◈</b> Cascade AI<span>' +
+    '</style></head><body><main><header><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6 Q12 13 20.5 6" stroke="#9480fa"/><path d="M6.25 11 Q12 16.25 17.75 11" stroke="#609feb"/><path d="M9 16 Q12 19 15 16" stroke="#34bfcc"/></svg> Cascade AI<span>' +
     (offline ? 'Offline demo' : 'Cascade Cloud') + '</span></header>' +
-    '<h1>' + (question ? escape(question) : 'Code review') + '</h1>' +
+    '<h1>' + tasks[task].label + '</h1>' + (question ? '<p>' + escape(question) + '</p>' : '') +
     (offline ? '<p class="hint">Sample answer · No network request or charge</p>' : runDetails(result)) +
     '<details' + (offline ? ' open' : '') + '><summary>' +
-    (offline ? 'Sample' : 'Sent selection') + ' · ' + escape(language) + '</summary><pre><code>' +
+    (offline ? 'Sample' : 'Sent selection') + ' · ' + escape(context) + '</summary><pre><code>' +
     escape(code) + '</code></pre></details><article>' + renderAnswer(answer) + '</article>' +
-    '<footer>' + (offline ? 'To review your own code, select a snippet, right-click and choose Review Selection.' :
+    '<footer>' + (offline ? 'To review your own code, select a snippet, right-click and choose Cascade AI → Review Selection.' :
       'Review suggestions before using them. Your files were left unchanged.') +
     '</footer></main></body></html>';
 }
 
 const css = [
-  ':root{--rule:var(--vscode-widget-border,var(--vscode-panel-border));--muted:var(--vscode-descriptionForeground);--accent:#aaff00}',
-  '.vscode-light,.vscode-high-contrast-light{--accent:#447200}',
+  ':root{--rule:var(--vscode-widget-border,var(--vscode-panel-border));--muted:var(--vscode-descriptionForeground);--accent:var(--vscode-textLink-foreground)}',
   'body{font:var(--vscode-font-size)/1.65 var(--vscode-font-family);color:var(--vscode-editor-foreground);background:var(--vscode-editor-background)}',
   'main{max-width:760px;margin:auto;padding:20px clamp(0px,3vw,36px);overflow-wrap:anywhere}',
   'header{display:flex;gap:8px;align-items:center;font-weight:600;border-bottom:1px solid var(--rule);padding-bottom:14px;flex-wrap:wrap}',
-  'header b{color:var(--accent);font-size:1.7em;line-height:1}header span{margin-left:auto;font-size:.9em;color:var(--muted);font-weight:400}',
+  'header span{margin-left:auto;font-size:.9em;color:var(--muted);font-weight:400}',
   'h1,h2{line-height:1.3;font-weight:600}h1{font-size:1.7em;margin:1.2em 0 .5em}h2{font-size:1.16em;margin:1.6em 0 .5em}',
   'p{margin:.5em 0}details{margin:20px 0}summary{cursor:pointer;color:var(--vscode-textLink-foreground)}',
   'pre,code{font-family:var(--vscode-editor-font-family);font-size:var(--vscode-editor-font-size);background:var(--vscode-textCodeBlock-background)}',
@@ -98,4 +103,4 @@ const css = [
   'dt,.hint,footer{color:var(--muted);font-size:.93em}footer{border-top:1px solid var(--rule);margin-top:30px;padding-top:14px}',
 ].join('\n');
 
-module.exports = { report, demo };
+module.exports = { report, demo, costText };

@@ -1,7 +1,8 @@
 'use strict';
 
-const { CascadeError, complete, dashboardUrl, modes, validateSelection } = require('./cascade');
-const { demo, report } = require('./report');
+const { CascadeError, complete, dashboardUrl, modes, tasks, validateSelection } = require('./cascade');
+const { installSidebar, selectionInfo } = require('./sidebar');
+const { demo, report, costText } = require('./report');
 
 const secretName = 'cascadeAi.cascadeai.in.appKey';
 const setupGuide = 'https://cascadeai.in/docs/other-apps';
@@ -16,23 +17,46 @@ function register(context, vscode, send = fetch) {
   let active = false;
   let controller;
   let closed = false;
+  let last;
+  let keyStatus;
+  const update = installSidebar(context, vscode, async () => {
+    keyStatus ??= secrets.get(secretName).then(Boolean, () => false);
+    return {
+      hasKey: await keyStatus, busy: active, running: !!controller,
+      recent: last ? { title: last.title, meta: last.meta } : null,
+    };
+  }, action => guarded(async () => {
+    if (action.type === 'run') return review(action.task, action);
+    if (action.type === 'cancel') return controller?.abort();
+    if (action.type === 'guide') return env.openExternal(Uri.parse(setupGuide));
+    // actionFor in sidebar.js limits this to the fixed set of UI actions.
+    await commands.executeCommand('cascadeAi.' + action.type);
+  }));
+  subscriptions.push(secrets.onDidChange(event => {
+    if (event.key === secretName) {
+      keyStatus = undefined;
+      update();
+    }
+  }));
   subscriptions.push({ dispose() { closed = true; controller?.abort(); } });
 
+  async function guarded(action) {
+    if (!workspace.isTrusted) {
+      await window.showWarningMessage('Use Cascade AI in a trusted workspace.');
+      return;
+    }
+    try {
+      await action();
+    } catch (err) {
+      if (closed) return;
+      const message = err instanceof CascadeError ? err.message : 'Could not complete this action. Check your network connection and VS Code settings.';
+      const choice = await window.showErrorMessage(message, 'Setup guide');
+      if (choice === 'Setup guide') await env.openExternal(Uri.parse(setupGuide));
+    }
+  }
+
   function command(name, action) {
-    subscriptions.push(commands.registerCommand('cascadeAi.' + name, async () => {
-      if (!workspace.isTrusted) {
-        await window.showWarningMessage('Use Cascade AI in a trusted workspace.');
-        return;
-      }
-      try {
-        await action();
-      } catch (err) {
-        if (closed) return;
-        const message = err instanceof CascadeError ? err.message : 'Could not complete this action. Check your network connection and VS Code settings.';
-        const choice = await window.showErrorMessage(message, 'Setup guide');
-        if (choice === 'Setup guide') await env.openExternal(Uri.parse(setupGuide));
-      }
-    }));
+    subscriptions.push(commands.registerCommand('cascadeAi.' + name, () => guarded(action)));
   }
 
   async function setKey() {
@@ -60,14 +84,19 @@ function register(context, vscode, send = fetch) {
   }
 
   function show(result) {
-    const title = result.offline ? 'Cascade AI · Demo' : result.question ? 'Cascade AI · Answer' : 'Cascade AI · Review';
+    const label = result.offline ? 'Demo' : tasks[result.task].label;
+    const title = 'Cascade AI · ' + label;
+    const meta = result.offline ? 'Offline demo · No charge' :
+      [result.source.name, result.source.detail, costText(result.info.cost_usd)].join(' · ');
+    last = { title: label, meta, result };
+    update();
     const panel = window.createWebviewPanel('cascadeAi.report', title, vscode.ViewColumn.Beside, {
       enableScripts: false, enableCommandUris: false, localResourceRoots: [],
     });
     panel.webview.html = report(result);
   }
 
-  async function review(ask) {
+  async function review(task, draft) {
     if (active) {
       await window.showInformationMessage('Finish or cancel your current Cascade request first.');
       return;
@@ -80,25 +109,27 @@ function register(context, vscode, send = fetch) {
     const version = document.version;
     const language = document.languageId;
     validateSelection(code);
+    const source = selectionInfo(editor);
     active = true;
+    update();
     try {
-      let question;
-      if (ask) {
+      let question = draft?.question;
+      if (task === 'ask' && !question) {
         question = (await window.showInputBox({
           title: 'Ask Cascade AI about this selection', placeHolder: 'Which edge cases should I test?',
           validateInput: q => q.length > 2000 ? 'Use up to 2,000 characters.' : undefined,
         }))?.trim();
         if (!question) return;
-        validateSelection(question);
       }
+      if (question) validateSelection(question);
       const key = await getKey();
       if (!key) return;
-      const route = await window.showQuickPick(modes, { title: 'Cascade AI · Choose a route', placeHolder: 'How should Cascade handle this request?' });
+      const route = modes.find(m => m.id === draft?.mode) || await window.showQuickPick(modes, { title: 'Cascade AI · Choose a route', placeHolder: 'How should Cascade handle this request?' });
       if (!route) return;
       const confirmed = await window.showWarningMessage(
         'Send this selection to cascadeai.in?',
-        { modal: true, detail: language + ' · ' + code.length.toLocaleString() + ' characters · ' + route.label +
-          '\n\nThe selected text, language and ' + (ask ? 'your question' : 'a review prompt') +
+        { modal: true, detail: tasks[task].label + ' · ' + route.label + '\n' + source.name + ' · ' + source.detail + ' · ' + code.length.toLocaleString() + ' characters' +
+          '\n\nThe selected text, language and ' + (question ? 'your prompt' : 'a task prompt') +
           ' go to Cascade and its model providers. The request can appear in your Cascade history and incur charges. Check for secrets before sending.' },
         'Send selection');
       if (confirmed !== 'Send selection' || closed) return;
@@ -106,11 +137,12 @@ function register(context, vscode, send = fetch) {
           editor.selections.length !== 1 || !editor.selection.isEqual(selection)) {
         throw new CascadeError('Your selection changed. Select the code and try again.');
       }
-      const input = { code, question, language, mode: route.id };
+      const input = { task, code, question, language, mode: route.id };
       const result = await window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Cascade AI · ' + route.label, cancellable: true,
       }, async (_progress, token) => {
         const run = controller = new AbortController();
+        update();
         let timeout = false;
         const timer = setTimeout(() => { timeout = true; run.abort(); }, 180000);
         const listener = token.onCancellationRequested(() => run.abort());
@@ -127,9 +159,10 @@ function register(context, vscode, send = fetch) {
           controller = undefined;
         }
       });
-      if (result && !closed) show({ ...input, ...result });
+      if (result && !closed) show({ ...input, ...result, source });
     } finally {
       active = false;
+      update();
     }
   }
 
@@ -162,8 +195,7 @@ function register(context, vscode, send = fetch) {
     }
   }
 
-  command('review', () => review(false));
-  command('ask', () => review(true));
+  for (const task of Object.keys(tasks)) command(task, () => review(task));
   command('demo', () => show(demo));
   command('dashboard', openTree);
   command('setKey', async () => {
@@ -174,16 +206,20 @@ function register(context, vscode, send = fetch) {
     await window.showInformationMessage('Cascade AI removed the local key. Revoke it in Connected apps to invalidate it on the server.');
   });
 
-  const actions = require('./package.json').contributes.commands.map(({ title, icon, command }) => {
-    const item = new vscode.TreeItem(title);
-    item.iconPath = new vscode.ThemeIcon(icon.slice(2, -1));
-    item.command = { command, title };
-    return item;
+  command('latest', () => {
+    if (last) show(last.result);
+    else return window.showInformationMessage('There is no recent answer in this window.');
   });
-  subscriptions.push(window.registerTreeDataProvider('cascadeAi.actions', {
-    getTreeItem: item => item,
-    getChildren: item => item ? [] : actions,
-  }));
+  command('copy', async () => {
+    if (!last) return window.showInformationMessage('There is no answer to copy.');
+    await env.clipboard.writeText(last.result.answer);
+    window.setStatusBarMessage('Cascade AI · Answer copied', 2500);
+  });
+  command('clear', () => {
+    last = undefined;
+    update();
+    window.setStatusBarMessage('Cascade AI · Last answer cleared. Open tabs stay visible.', 3000);
+  });
 }
 
 module.exports = { activate, register };
