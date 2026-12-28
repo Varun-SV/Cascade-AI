@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- **VS Code preview.** Review selected code, ask a question and see the reported model and cost beside the editor. Open the local agent tree or try the [offline demo](vscode/README.md) without a key.
+
 ### Fixed
 - **A finished answer no longer flashes on the web.** At the end of every answer, your question and the answer stood there two or three times for a moment, and the page jumped. They now stay where they are, from the first word on.
 - **A corrected answer takes the place of the first one.** When the check of an answer found something, the corrected answer was written a second time below it, and at the end the first one vanished. The first one now stays while it is corrected, with a line that says so, and then the corrected one stands in its place. The same goes for what a model says on the way ("I'll look that up"): the answer takes its place. On the web, in the desktop app and in the terminal.

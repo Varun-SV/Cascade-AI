@@ -90,17 +90,15 @@ prior related work so earlier intent isn't lost between sessions. Design:
   cross-agent session search beyond our own store. Soft dependency, feature
   detection, never required.
 
-## VSCode / JetBrains extensions
+## VS Code and JetBrains extensions
 
-**Today:** no extension code exists, but everything an IDE side-panel needs is
-already served: the `web/` dashboard SPA (ReactFlow agent graph, session list,
-log viewer) and the dashboard server's REST + socket surface (`/api/runtime`,
-`runtime:update`, `tier:status`, JWT auth).
+The [VS Code preview](../vscode/README.md) opens the local dashboard in VS Code's
+built-in browser so it can reuse the existing agent graph and dashboard login.
+It also lets developers send an explicit selection to Cascade Cloud for review
+and see the reported cost in the editor.
 
-**Plan:** a thin `cascade-vscode` extension hosting the existing web dashboard
-in a WebviewPanel, pointed at the local dashboard port with the stored token —
-the Live Agent Tree in the editor without duplicating any UI. JetBrains follows
-with the same embedded-web approach (JCEF).
+Test setup and repeat use before expanding the integration. A JetBrains plugin
+using the same dashboard remains a possible follow-up.
 
 ## Multi-plan branching
 

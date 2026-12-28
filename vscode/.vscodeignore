@@ -1,0 +1,7 @@
+.vscode/**
+.vscodeignore
+*.vsix
+test/**
+sample/**
+.gitignore
+PILOT.md
