@@ -36,7 +36,8 @@ import { WorkspaceConsentModal } from './components/WorkspaceConsentModal.js';
 import { WorkspaceServingBanner } from './components/WorkspaceServingBanner.js';
 import { WhyPanel } from './components/WhyPanel.js';
 import { CommandPalette } from './components/CommandPalette.js';
-import { ChangesModal } from './components/ChangesModal.js';
+import { useChanges } from './lib/changes.js';
+import { labelOf } from './lib/asked.js';
 import { ContinueModal } from './components/ContinueModal.js';
 import { useThemeSync } from './theme/useTheme.js';
 import { runOver, runWasOver, type RunEnd } from './utils/sessionLoad.js';
@@ -300,6 +301,7 @@ export function App() {
   const { backendPort, authToken, helpContext, showSettings, onboardingDone, backendError, view, sessionId, runSessionId, activeSessionId, sessionSidebarCollapsed, beside, agents, crews, runActive, dismissedNodeIds } = useAppSelector((s) => s.app);
   const here = activeSessionId ?? sessionId;
   const crew = crews[here ?? ''];
+  useChanges();
   // Beside code, and where the window has no room for it and the agents, the sidebar is a slim one.
   const narrow = useNarrow(1120);
   const mustRail = view === 'code' || (narrow && view === 'chat' && beside !== 'wide' && isBeside(beside, agentsOf(agents, here, crew, dismissedNodeIds).length, runActive && runSessionId === here ? crew?.before : 0));
@@ -401,7 +403,7 @@ export function App() {
     const nodeOf = (data: TierStatus): AgentNode => ({
       id: data.tierId,
       tier: data.role as 'T1' | 'T2' | 'T3',
-      label: data.label,
+      label: data.label && labelOf(data.label),
       status: data.status as never,
       progressPct: data.progressPct,
       currentAction: data.currentAction,
@@ -680,7 +682,6 @@ export function App() {
       <RelayRunBanner />
       <WorkspaceConsentModal />
       <WorkspaceServingBanner />
-      <ChangesModal />
       <ContinueModal />
       <CommandPalette socket={socketRef.current} />
       <QuestionInCorner socket={socketRef.current} />

@@ -1,11 +1,11 @@
 import type { Socket } from 'socket.io-client';
 import { Folder, Network, TerminalSquare } from 'lucide-react';
-import { AgentsPanel } from '../components/AgentsPanel.js';
+import { BesidePanel } from '../components/BesidePanel.js';
 import { ChatPanel } from '../components/ChatPanel.js';
 import { HelpButton } from '../help/HelpButton.js';
 import { folderName } from '../lib/projects.js';
 import { agentsOf, isBeside, money, tokens } from '../lib/run-facts.js';
-import { useAppDispatch, useAppSelector, setBeside, setShowWhyPanel, toggleTerminal } from '../store/index.js';
+import { useAppDispatch, useAppSelector, setBeside, setBesideTab, setShowWhyPanel, toggleTerminal } from '../store/index.js';
 
 /** The chat, with those who work on it beside it. */
 export function ChatView({ socket }: { socket: Socket | null }) {
@@ -44,7 +44,7 @@ export function ChatView({ socket }: { socket: Socket | null }) {
               </button>
             )}
             <button type="button" className="cx-icon" aria-label="Terminal" aria-pressed={terminalVisible} title="Terminal (Ctrl `)" onClick={() => dispatch(toggleTerminal())}><TerminalSquare size={16} /></button>
-            <button type="button" className="cx-icon" aria-label="Agents" aria-pressed={open} title={open ? 'Hide the agents' : 'Show the agents'} onClick={() => dispatch(setBeside(open ? 'closed' : 'open'))}>
+            <button type="button" className="cx-icon" aria-label="Agents" aria-pressed={open} title={open ? 'Hide the agents' : 'Show the agents'} onClick={() => { if (!open) dispatch(setBesideTab('agents')); dispatch(setBeside(open ? 'closed' : 'open')); }}>
               <Network size={16} />{agents.length > 0 && (working ? `${working}/${agents.length}` : agents.length)}
             </button>
             <HelpButton context="chat" />
@@ -52,7 +52,7 @@ export function ChatView({ socket }: { socket: Socket | null }) {
           <div style={{ flex: 1, minHeight: 0 }}><ChatPanel socket={socket} /></div>
         </div>
       )}
-      {open && <AgentsPanel agents={agents} sessionId={here} />}
+      {open && <BesidePanel agents={agents} sessionId={here} />}
     </div>
   );
 }

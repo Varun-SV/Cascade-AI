@@ -6,11 +6,12 @@ import { FileTree } from '../components/FileTree.js';
 import { MonacoEditor } from '../components/MonacoEditor.js';
 import { FilePreview } from '../components/FilePreview.js';
 import { fileKind, type FileKind } from '../lib/file-kind.js';
+import { asOnDisk, filesAtHand, withRead } from '../lib/files-at-hand.js';
 import { ChatPanel } from '../components/ChatPanel.js';
 import { foldersOpened } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
 import { HelpButton } from '../help/HelpButton.js';
-import { useAppSelector, useAppDispatch, toggleCodeChat } from '../store/index.js';
+import { useAppSelector, useAppDispatch, openedInCode, toggleCodeChat } from '../store/index.js';
 
 // Non-text files (kind !== 'text') keep content === saved === '': never dirty, never saved.
 interface OpenFile { path: string; content: string; saved: string; language: string; kind: FileKind; mime: string | null; size: number }
@@ -33,8 +34,16 @@ export function CodeView({ socket }: { socket: Socket | null }) {
   const workspacePath = useAppSelector((s) => s.app.workspacePath);
   const codeChatVisible = useAppSelector((s) => s.app.codeChatVisible);
   const dispatch = useAppDispatch();
-  const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
-  const [activeIdx, setActiveIdx] = useState(-1);
+  // There again with their edits after the chat, say, had this place.
+  const [openFiles, setOpenFiles] = useState<OpenFile[]>(() => filesAtHand.take<OpenFile>().files);
+  const [activeIdx, setActiveIdx] = useState(() => filesAtHand.take().shown);
+  useEffect(() => { filesAtHand.keep(openFiles, activeIdx); }, [openFiles, activeIdx]);
+  useEffect(() => {
+    const read = window.cascade?.fs.readFile;
+    if (!read) return;
+    const text = filesAtHand.take<OpenFile>().files.filter((f) => f.kind === 'text');
+    void asOnDisk(text, read).then((now) => setOpenFiles((prev) => withRead(prev, text, now)));
+  }, []);
   const [reloadToken, setReloadToken] = useState(0);
   const [mode, setMode] = useState<'files' | 'search'>('files');
   const [query, setQuery] = useState('');
@@ -84,8 +93,8 @@ export function CodeView({ socket }: { socket: Socket | null }) {
     }
   }, [openFiles]);
   useEffect(() => () => {
-    // Leaving the Code view (for the chat, say) drops its tabs: release every
-    // model it kept, after the editor itself has gone (next tick).
+    // Leaving the Code view (for the chat, say): release every model it kept, after the editor itself
+    // has gone (next tick). What is in its tabs stays (filesAtHand).
     const monaco = monacoRef.current;
     const paths = [...keptModels.current];
     keptModels.current.clear();
@@ -106,6 +115,14 @@ export function CodeView({ socket }: { socket: Socket | null }) {
       setOpenFiles((prev) => { setActiveIdx(prev.length); return [...prev, file]; });
     } catch { /* unreadable — ignore */ }
   };
+
+  const wanted = useAppSelector((s) => s.app.codeFile);
+  useEffect(() => {
+    if (!wanted) return;
+    dispatch(openedInCode());
+    void openFile(wanted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
 
   const closeTab = (idx: number, e?: MouseEvent) => {
     e?.stopPropagation();

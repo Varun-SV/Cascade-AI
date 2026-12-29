@@ -19,6 +19,7 @@ import type { EscalationContext,
   StreamChunk,
   TaskComplexity,
   TierRole,
+  T2Result,
   T3Result
 } from '../types.js';
 import { CascadeRouter } from './router/index.js';
@@ -2752,6 +2753,8 @@ ${prompt}`
     const runBreaker = new RunBreaker(this.config.budget?.failureThreshold, this.config.keysPlace);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let t2Results: any[] = [];
+    /** Of those who work in no section: a lone worker, and a second look. */
+    const wrote = new Set<string>();
     let runError: unknown = null;
 
     // ── Fetch Identity System Prompt ────────────
@@ -2837,6 +2840,7 @@ ${prompt}`
         ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router, this.toolRegistry) }),
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
+      for (const file of result.wrote ?? []) wrote.add(file);
       const said = typeof result.output === 'string' ? result.output.trim() : '';
       const through = lookedThrough(result, theWork(taskId, this.router, this.toolRegistry));
       return `${answer}\n\n---\n\n${said && through ? said : unfinishedNote([result])}`;
@@ -2873,6 +2877,7 @@ ${prompt}`
       };
       steering?.attach(t3);
       const t3Result = await t3.execute(assignment, taskId, options.signal);
+      for (const file of t3Result.wrote ?? []) wrote.add(file);
       finalOutput = typeof t3Result.output === 'string' ? t3Result.output : JSON.stringify(t3Result.output);
       // Also, and most of all, when its own check still had doubts.
       if (forceTier !== 'T3' && t3Result.status !== 'FAILED') finalOutput = await lookAgain(finalOutput);
@@ -3191,6 +3196,8 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results,
+      wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote, ...this.filesOfRun().wrote])],
+      took: this.filesOfRun().took,
       durationMs,
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,
@@ -3361,6 +3368,11 @@ ${prompt}`
       costByFeature: stats.costByFeature,
       costPercentByTier: this.router.getTierCostPercentages(stats),
     };
+  }
+
+  /** What the last run, or the one going on, has done to files so far: of one that failed there is no result to say so. */
+  filesOfRun(): { wrote: string[]; took: string[] } {
+    return this.router.peekRunMemory?.()?.filesOfRun?.() ?? { wrote: [], took: [] };
   }
 
   /**

@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import {
   useAppDispatch, useAppSelector, setShowPalette, setView, setShowSettings,
-  toggleTerminal, openBottomTab, setShowWhyPanel, setChangesSessionId,
+  toggleTerminal, openBottomTab, setShowWhyPanel, setBesideTab,
   setShowContinue, setBeside,
 } from '../store/index.js';
 import { useChats } from '../lib/useChats.js';
@@ -62,7 +62,7 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
       { id: 'view-chat',     title: 'Go to Chat',     keywords: 'conversation messages', icon: MessageSquare, run: () => { dispatch(setView('chat')); } },
       { id: 'view-code',     title: 'Go to Code',     keywords: 'editor files monaco', icon: Code2,         run: () => { dispatch(setView('code')); } },
       { id: 'view-browser',  title: 'Go to Browser',  hint: 'built-in browser', keywords: 'web internet url address bar', icon: Globe, run: () => { dispatch(setView('browser')); } },
-      { id: 'agents',        title: 'Show the agents', hint: 'who works on this chat', keywords: 'cockpit mission control graph tiers workers', icon: Network, run: () => { dispatch(setView('chat')); dispatch(setBeside('open')); } },
+      { id: 'agents',        title: 'Show the agents', hint: 'who works on this chat', keywords: 'cockpit mission control graph tiers workers', icon: Network, run: () => { dispatch(setView('chat')); dispatch(setBesideTab('agents')); dispatch(setBeside('open')); } },
       { id: 'view-insights', title: 'Go to Insights', hint: 'costs · schedules · audit', keywords: 'analytics costs spend audit schedules cron', icon: BarChart3, run: () => { dispatch(setView('insights')); } },
       { id: 'new-chat',      title: 'New chat',       keywords: 'start fresh session', icon: Plus, run: newChat },
       { id: 'settings',      title: 'Open Settings',  keywords: 'preferences providers models keys theme', icon: Settings, run: () => { dispatch(setShowSettings(true)); } },
@@ -74,11 +74,11 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
     if (currentSessionId) {
       actions.push({
         id: 'changes',
-        title: 'Review file changes',
-        hint: 'diffs of this session',
-        keywords: 'diff revert rollback files',
+        title: 'Review the changed files',
+        hint: 'keep or undo what this chat changed',
+        keywords: 'diff revert rollback undo keep file changes',
         icon: GitCompareArrows,
-        run: () => { dispatch(setChangesSessionId(currentSessionId)); },
+        run: () => { dispatch(setView('chat')); dispatch(setBesideTab('changes')); dispatch(setBeside('open')); },
       });
     }
     const sessionItems: PaletteItem[] = [...sessions]

@@ -3,10 +3,12 @@
 // ─────────────────────────────────────────────
 
 import { openSqlite, type SqliteDatabase } from '../utils/sqlite.js';
+import { stateOf } from '../tools/utils/before.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type {
+  FileBefore,
   AuditEntry,
   MessageAttachmentRef,
   NewMessageAttachment,
@@ -20,6 +22,9 @@ import type {
   Session,
   StoredMessage,
 } from '../types.js';
+
+/** A file that a run changed, or took away, without keeping what was in it. */
+export interface Besides { file: string; gone?: true }
 
 export class MemoryStore {
   private db: SqliteDatabase;
@@ -113,6 +118,8 @@ export class MemoryStore {
 
   deleteAllSessions(): void {
     this.db.prepare('DELETE FROM file_snapshots').run();
+    this.db.prepare('DELETE FROM chat_runs').run();
+    this.db.prepare('DELETE FROM files_left').run();
     this.db.prepare('DELETE FROM message_attachments').run();
     this.db.prepare('DELETE FROM messages').run();
     this.db.prepare('DELETE FROM sessions').run();
@@ -160,11 +167,11 @@ export class MemoryStore {
 
     const snapshots = this.db.prepare('SELECT * FROM file_snapshots WHERE session_id = ?').all(originalId) as DbFileSnapshot[];
     const snapStmt = this.db.prepare(`
-      INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind, real_path, mode, linked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const snap of snapshots) {
-      snapStmt.run(randomUUID(), newId, snap.file_path, snap.content, snap.timestamp);
+      snapStmt.run(randomUUID(), newId, snap.file_path, snap.content, snap.timestamp, snap.kind, snap.real_path, snap.mode, snap.linked);
     }
   }
 
@@ -637,16 +644,137 @@ export class MemoryStore {
 
   // ── File Snapshots ────────────────────────────
 
-  addFileSnapshot(sessionId: string, filePath: string, content: string): void {
+  /** Whether files are kept as they were before a run changes them: asked for by who shows them (the desktop's server), or they would be for nobody. */
+  keepsFiles = false;
+
+  /** From here on they are, for a week. */
+  keepFiles(): void {
+    this.keepsFiles = true;
+    this.dropOldFiles();
+  }
+
+  /** When a run was begun that is a week old now. */
+  private weekAgo(): string { return new Date(Date.now() - 7 * 86_400_000).toISOString(); }
+
+  /** A run's files go all at once, a week after it was begun; what has no run to it, a week after it was kept. */
+  dropOldFiles(): void {
+    const old = this.weekAgo();
+    this.db.prepare(`
+      DELETE FROM file_snapshots WHERE session_id IN (SELECT run_id FROM chat_runs WHERE at < ?)
+        OR (timestamp < ? AND session_id NOT IN (SELECT run_id FROM chat_runs))
+    `).run(old, old);
+    this.db.prepare('DELETE FROM chat_runs WHERE at < ?').run(old);
+    this.db.prepare('DELETE FROM files_left WHERE run_id NOT IN (SELECT session_id FROM file_snapshots) AND run_id NOT IN (SELECT run_id FROM chat_runs)').run();
+  }
+
+  /** What a file was before a run changed it. Bytes that are no text are kept as base64, a file that was not there as such (`kind`). */
+  addFileSnapshot(sessionId: string, filePath: string, before: FileBefore): void {
+    const mark = stateOf(before);
+    const { content: was, real, mode = null, lost, linked } = before;
+    const [kind, content] = lost ? ['lost', lost] : was === null ? ['none', ''] : typeof was === 'string' ? [null, was] : ['bytes', Buffer.from(was).toString('base64')];
     this.enqueueWrite(() => {
+      this.noteMixed(sessionId, filePath, mark);
       this.db.prepare(`
-        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(randomUUID(), sessionId, filePath, content, new Date().toISOString());
+        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind, real_path, mode, linked)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(randomUUID(), sessionId, filePath, content, new Date().toISOString(), kind, real, mode, linked ? 1 : 0);
     });
   }
 
-  getLatestFileSnapshots(sessionId: string): Array<{ filePath: string; content: string }> {
+  /**
+   * A file as the run comes back to it. Where that is not how it left it, somebody else wrote it in between,
+   * and what the run makes of it now has their work in it. It stays that way, however often the run writes it.
+   */
+  fileFound(runId: string, filePath: string, mark: string): void {
+    this.enqueueWrite(() => this.noteMixed(runId, filePath, mark));
+  }
+
+  private noteMixed(runId: string, filePath: string, mark: string): void {
+    this.db.prepare('UPDATE files_left SET mixed = 1 WHERE run_id = ? AND file_path = ? AND mark <> ?').run(runId, filePath, mark);
+  }
+
+  /** Those of a run, or of one of its files, are not needed any more. */
+  forgetFileSnapshots(sessionId: string, filePath?: string): void {
+    if (filePath === undefined) {
+      this.db.prepare('DELETE FROM file_snapshots WHERE session_id = ?').run(sessionId);
+      this.db.prepare('DELETE FROM files_left WHERE run_id = ?').run(sessionId);
+    } else {
+      this.db.prepare('DELETE FROM file_snapshots WHERE session_id = ? AND file_path = ?').run(sessionId, filePath);
+      this.db.prepare('DELETE FROM files_left WHERE run_id = ? AND file_path = ?').run(sessionId, filePath);
+    }
+  }
+
+  /** A run of a chat, in a folder: those of its files that were kept are the run's (file_snapshots). */
+  addChatRun(chatId: string, runId: string, folder: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO chat_runs (run_id, chat_id, folder, at) VALUES (?, ?, ?, ?)').run(runId, chatId, folder, new Date().toISOString());
+  }
+
+  /** As a run has just written a file, by a mark of it (tools/utils/before.ts). Of files it kept only. That ends a doubt about just that (fileUnsure). */
+  fileLeft(runId: string, filePath: string, mark: string): void {
+    this.enqueueWrite(() => {
+      this.db.prepare(`
+        INSERT INTO files_left (run_id, file_path, mark)
+        SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM file_snapshots WHERE session_id = ? AND file_path = ?)
+        ON CONFLICT(run_id, file_path) DO UPDATE SET mark = excluded.mark, mixed = CASE WHEN mixed = 2 AND mark = excluded.mark THEN 0 ELSE mixed END
+      `).run(runId, filePath, mark, runId, filePath);
+    });
+  }
+
+  /**
+   * The files that were kept as they were by a run (`own`), or by an earlier one of its chat, and where
+   * each really was when it first was.
+   */
+  filesKept(runId: string): Map<string, { real: string; own: boolean }> {
+    const rows = this.db.prepare(`
+      SELECT file_path, real_path, session_id = ? AS own FROM file_snapshots
+      WHERE session_id = ? OR session_id IN (SELECT run_id FROM chat_runs WHERE at >= ? AND chat_id = (SELECT chat_id FROM chat_runs WHERE run_id = ?))
+      ORDER BY timestamp DESC, rowid DESC
+    `).all(runId, runId, this.weekAgo(), runId) as Array<{ file_path: string; real_path: string | null; own: number }>;
+    const kept = new Map<string, { real: string; own: boolean }>(); // the first one of each comes last, and stays
+    for (const r of rows) kept.set(r.file_path, { real: r.real_path ?? r.file_path, own: !!r.own || (kept.get(r.file_path)?.own ?? false) });
+    return kept;
+  }
+
+  /** A run changed a file that an earlier one of its chat had kept, without keeping it itself: how it found it first, and has left it. */
+  fileChanged(runId: string, filePath: string, found: string, mark: string): void {
+    this.enqueueWrite(() => {
+      this.db.prepare('INSERT INTO files_left (run_id, file_path, mark, found) VALUES (?, ?, ?, ?) ON CONFLICT(run_id, file_path) DO UPDATE SET mark = excluded.mark').run(runId, filePath, mark, found);
+    });
+  }
+
+  /**
+   * One changed while a command of the run was at work that says nothing of it: by the command, or by
+   * somebody else meanwhile. `found`: as with fileChanged, where the run has not kept it itself.
+   */
+  fileUnsure(runId: string, filePath: string, found: string | null, mark: string): void {
+    this.enqueueWrite(() => {
+      this.db.prepare('INSERT INTO files_left (run_id, file_path, mark, found, mixed) VALUES (?, ?, ?, ?, 2) ON CONFLICT(run_id, file_path) DO UPDATE SET mark = excluded.mark, mixed = CASE mixed WHEN 1 THEN 1 ELSE 2 END').run(runId, filePath, mark, found);
+    });
+  }
+
+  /**
+   * How a run left its files. No `mark` where somebody else's work is in one: it is not the run's alone.
+   * `unsure`: the same mark, where there may be. `found`: see fileChanged.
+   */
+  filesLeft(runId: string): Map<string, { mark?: string; unsure?: string; found?: string }> {
+    const rows = this.db.prepare('SELECT file_path, mark, mixed, found FROM files_left WHERE run_id = ?').all(runId) as Array<{ file_path: string; mark: string; mixed: number; found: string | null }>;
+    return new Map(rows.map((r) => [r.file_path, { ...(r.mixed === 0 ? { mark: r.mark } : r.mixed === 2 ? { unsure: r.mark } : {}), ...(r.found === null ? {} : { found: r.found }) }]));
+  }
+
+  /** Files a run changed, or took away, that nothing was kept of. */
+  noteBesides(runId: string, files: Besides[]): void {
+    this.db.prepare('UPDATE chat_runs SET besides = ? WHERE run_id = ?').run(JSON.stringify(files), runId);
+  }
+
+  /** The runs of a chat in the last week, in the order they were begun. */
+  chatRuns(chatId: string): Array<{ runId: string; folder: string; besides: Besides[] }> {
+    const rows = this.db.prepare('SELECT run_id, folder, besides FROM chat_runs WHERE chat_id = ? AND at >= ? ORDER BY rowid').all(chatId, this.weekAgo()) as Array<{ run_id: string; folder: string; besides: string | null }>;
+    return rows.map((r) => ({ runId: r.run_id, folder: r.folder, besides: r.besides === null ? [] : JSON.parse(r.besides) as Besides[] }));
+  }
+
+  forgetChatRuns(chatId: string): void { this.db.prepare('DELETE FROM chat_runs WHERE chat_id = ?').run(chatId); }
+
+  getLatestFileSnapshots(sessionId: string): Array<{ filePath: string } & FileBefore> {
     // Return the earliest snapshot per file — the "before" state used by
     // /rollback. ISO timestamps have millisecond resolution, so two rapid
     // calls can share a timestamp. The inner query picks a single winning
@@ -654,7 +782,7 @@ export class MemoryStore {
     // query dedups to that row — avoiding the duplicate-row bug that
     // returned every snapshot for files written in the same millisecond.
     const rows = this.db.prepare(`
-      SELECT fs.file_path, fs.content
+      SELECT fs.file_path, fs.content, fs.kind, fs.real_path, fs.mode, fs.linked
       FROM file_snapshots fs
       WHERE fs.session_id = ?
         AND fs.rowid = (
@@ -665,9 +793,16 @@ export class MemoryStore {
           ORDER BY fs2.timestamp ASC, fs2.rowid ASC
           LIMIT 1
         )
-    `).all(sessionId) as Array<{ file_path: string; content: string }>;
+    `).all(sessionId) as DbFileSnapshot[];
 
-    return rows.map((r) => ({ filePath: r.file_path, content: r.content }));
+    return rows.map((r) => ({
+      filePath: r.file_path,
+      content: r.kind === 'none' ? null : r.kind === 'lost' ? '' : r.kind === 'bytes' ? new Uint8Array(Buffer.from(r.content, 'base64')) : r.content,
+      real: r.real_path ?? r.file_path,
+      ...(r.mode === null ? {} : { mode: r.mode }),
+      ...(r.kind === 'lost' ? { lost: r.content } : {}),
+      ...(r.linked ? { linked: true as const } : {}),
+    }));
   }
 
   // ── Model Cache ───────────────────────────────
@@ -969,11 +1104,42 @@ export class MemoryStore {
         file_path TEXT NOT NULL,
         content TEXT NOT NULL,
         timestamp TEXT NOT NULL,
-        FOREIGN KEY (session_id) REFERENCES sessions(id)
+        kind TEXT,
+        real_path TEXT,
+        mode INTEGER,
+        linked INTEGER
       );
 
-      CREATE INDEX IF NOT EXISTS idx_file_snapshots_session ON file_snapshots(session_id);
+      CREATE TABLE IF NOT EXISTS chat_runs (
+        run_id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        at TEXT NOT NULL,
+        besides TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS files_left (
+        run_id TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        mark TEXT NOT NULL,
+        mixed INTEGER NOT NULL DEFAULT 0,
+        found TEXT,
+        PRIMARY KEY (run_id, file_path)
+      );
     `);
+    // They are a run's, not a chat's, and a table that asked for a chat of that id took none of them.
+    const files = this.db.prepare("SELECT sql FROM sqlite_master WHERE name = 'file_snapshots'").get() as { sql: string };
+    if (files.sql.includes('FOREIGN KEY')) {
+      this.db.exec(`
+        BEGIN IMMEDIATE;
+        ALTER TABLE file_snapshots RENAME TO file_snapshots_former;
+        CREATE TABLE file_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, file_path TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL, kind TEXT, real_path TEXT, mode INTEGER, linked INTEGER);
+        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp) SELECT id, session_id, file_path, content, timestamp FROM file_snapshots_former;
+        DROP TABLE file_snapshots_former;
+        COMMIT;
+      `);
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_file_snapshots_session ON file_snapshots(session_id)');
 
     // Auto-migrate: Add 'output' column if missing
     try { this.db.exec('ALTER TABLE runtime_nodes ADD COLUMN output TEXT'); } catch { /* ignore */ }
@@ -1058,7 +1224,7 @@ interface DbScheduledTask {
   created_at: string; last_run: string | null; next_run: string | null; enabled: number;
 }
 interface DbAudit { id: string; session_id: string; timestamp: string; tier_id: string; action: string; details: string; }
-interface DbFileSnapshot { id: string; session_id: string; file_path: string; content: string; timestamp: string; }
+interface DbFileSnapshot { id: string; session_id: string; file_path: string; content: string; timestamp: string; kind: string | null; real_path: string | null; mode: number | null; linked: number | null }
 interface DbRuntimeSession {
   session_id: string; title: string; workspace_path: string; status: string;
   started_at: string; updated_at: string; latest_prompt: string | null; is_global: number;

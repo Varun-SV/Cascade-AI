@@ -9,7 +9,8 @@ import { Message, type RunFacts } from './Message.js';
 import { Composer } from './Composer.js';
 import { StartPage } from './StartPage.js';
 import { QuestionInChat } from './Questions.js';
-import { useAppDispatch, useAppSelector, clearComposerDraft, setBeside, setShowWhyPanel } from '../store/index.js';
+import { ChangesCard } from './ChangesPanel.js';
+import { useAppDispatch, useAppSelector, clearComposerDraft, setBeside, setBesideTab, setShowWhyPanel } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
 import { SaidInChat, UpNextList } from './SaidList.js';
 import { unsent, useUnsent, writtenIn } from '../lib/unsent.js';
@@ -124,7 +125,7 @@ export function ChatPanel({ socket, compact }: Props) {
     ? {
       line: runLine(here.length, report, done?.costUnknown),
       parts: done?.parts ?? null,
-      ...(here.length && !compact ? { onAgents: () => dispatch(setBeside('open')) } : {}),
+      ...(here.length && !compact ? { onAgents: () => { dispatch(setBesideTab('agents')); dispatch(setBeside('open')); } } : {}),
       onWhy: () => dispatch(setShowWhyPanel(true)),
     }
     : undefined;
@@ -182,6 +183,7 @@ export function ChatPanel({ socket, compact }: Props) {
               {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
             </Message>
           ))}
+          {!streaming && messages.length > 0 && currentSessionId && <ChangesCard sessionId={currentSessionId} />}
           <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />
         </div>
       </div>

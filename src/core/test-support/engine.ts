@@ -45,9 +45,9 @@ export function gate<T = void>() {
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
-export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-steer-'));
-  dirs.push(dir);
+export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean; /** One that is there already, for a next run in it. */ dir?: string } = {}) {
+  const dir = more.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-steer-'));
+  if (!more.dir) dirs.push(dir);
   const cascade = new Cascade({
     version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, routing: { forceTier }, impliedRequirements: false, acceptanceChecks: false,
     tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools: [] },

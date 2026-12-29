@@ -29,6 +29,7 @@ import { withAdded } from '../core/steering/changes.js';
 import { tookIn } from '../core/steering/standing.js';
 import type { SteerUpdate } from '../core/steering/steering.js';
 import { RunProgress } from '../core/run-progress.js';
+import { Changes } from './changes.js';
 import { authMiddleware, createToken } from './auth.js';
 import { DEFAULT_DASHBOARD_PORT } from '../constants.js';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -170,6 +171,8 @@ export function redactProviderSecrets(config: CascadeConfig): CascadeConfig {
   return safe;
 }
 
+const BUSY_FILES = 'Cascade is still working. Stop the run first, or wait until it is done.';
+
 export class DashboardServer {
   private app: express.Application;
   private httpServer: ReturnType<typeof createServer>;
@@ -179,6 +182,7 @@ export class DashboardServer {
   private store: MemoryStore;
   private globalStore: MemoryStore | null = null;
   private broadcastTimer: NodeJS.Timeout | null = null;
+  private oldFilesTimer: NodeJS.Timeout | null = null;
   private activeSessions = new Map<string, import('../core/cascade.js').Cascade>();
   /** Said to a run still getting ready (its checkpoint is being made), by session: handed over as it begins. */
   private readonly saidEarly = new Map<string, SaidToRun[]>();
@@ -231,6 +235,10 @@ export class DashboardServer {
    * of runs the session performed in this server's lifetime.
    */
   private sessionTaskIds = new Map<string, string[]>();
+  /** Chats whose last request has begun no run yet. It may fail before it does, and the last of those above is then the run before. */
+  private readonly notBegun = new Set<string>();
+  /** What the runs of each chat did to the files. */
+  private readonly changes = new Changes(() => this.store, (sessionId) => this.isBusy(sessionId));
   /**
    * Tool-approval requests awaiting a user decision from a connected client,
    * keyed by the request's uuid. The desktop shows a modal on
@@ -402,7 +410,8 @@ export class DashboardServer {
       if (forceTier) cfg = { ...cfg, routing: { ...cfg.routing, forceTier: forceTier as 'T1' | 'T2' | 'T3' } };
       // The run's thinking level, from the composer.
       if (thinking) cfg = { ...cfg, thinking };
-      const cascade = this.cascadeFor(cfg, this.workspacePath, sessionId);
+      const folder = this.workspacePath;
+      const cascade = this.cascadeFor(cfg, folder, sessionId);
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
       const progress = new RunProgress();
@@ -461,10 +470,11 @@ export class DashboardServer {
       // and nothing at all on the first one.
       cascade.on('run:started', (e: unknown) => {
         const id = (e as { taskId?: string }).taskId;
-        if (id) this.recordSessionTask(sessionId, id);
+        if (id) this.recordSessionTask(sessionId, id, folder);
       });
 
-      const checkpoint = await this.beginCheckpoint(cfg, this.workspacePath, prompt);
+      await this.undoing;
+      const checkpoint = await this.beginCheckpoint(cfg, folder, prompt);
       try {
         const running = cascade.run({
           prompt: runPrompt,
@@ -496,7 +506,7 @@ export class DashboardServer {
         });
         this.throttledBroadcast('workspace');
       } catch (err) {
-        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
         this.captureWhy(sessionId, cascade);
         this.noteEnd(sessionId, 'failed');
         this.emitToSessionClients(socketId, sessionId, 'session:error', {
@@ -630,6 +640,10 @@ export class DashboardServer {
   }
 
   async start(): Promise<void> {
+    this.store.keepFiles();
+    // A week is a week also where Cascade is never closed.
+    this.oldFilesTimer = setInterval(() => { try { this.store.dropOldFiles(); } catch (err) { console.warn('[dashboard] old files could not be dropped:', err); } }, 60 * 60 * 1000);
+    this.oldFilesTimer.unref();
     const isLoopback = this.host === '127.0.0.1' || this.host === '::1' || this.host === 'localhost';
     if (!isLoopback) {
       console.warn(
@@ -664,6 +678,7 @@ export class DashboardServer {
       clearTimeout(this.broadcastTimer);
       this.broadcastTimer = null;
     }
+    if (this.oldFilesTimer) { clearInterval(this.oldFilesTimer); this.oldFilesTimer = null; }
     try { this.scheduler.stop(); } catch { /* ignore */ }
     this.socket.close();
     // Release the lazily-opened global runtime DB handle so the caller can
@@ -703,6 +718,24 @@ export class DashboardServer {
     this.folderStore = kept ?? store;
     this.folderStores.set(folder, this.folderStore);
   }
+
+  /** Files being put back: a run that is asked for meanwhile begins once that is done. */
+  private undoing: Promise<unknown> | null = null;
+
+  /**
+   * Does something with the files that no run may be at work on. Any run: one of another chat works in the
+   * same folder, or in one that holds it. Null while there is one, or another such thing going on.
+   */
+  private async aloneWithFiles<T>(work: () => Promise<T>): Promise<T | null> {
+    if (this.isWorking() || this.undoing) return null;
+    const doing = work();
+    const over = doing.then(() => undefined, () => undefined).then(() => { this.undoing = null; });
+    this.undoing = over;
+    try { return await doing; } finally { await over; }
+  }
+
+  /** Whether a run of this chat is at work. */
+  private isBusy(sessionId: string): boolean { return this.activeSessions.has(sessionId) || this.activeControllers.has(sessionId); }
 
   /** Whether a run is going on, or getting ready to. */
   isWorking(): boolean {
@@ -849,6 +882,7 @@ export class DashboardServer {
 
   /** Record run start: session row (if new), the user message, and an ACTIVE runtime row. Returns the session title. */
   private persistRunStart(sessionId: string, prompt: string, attachmentIds: string[] = []): string {
+    this.notBegun.add(sessionId);
     const now = new Date().toISOString();
     let title = prompt.replace(/\s+/g, ' ').trim().slice(0, 40);
     try {
@@ -873,14 +907,15 @@ export class DashboardServer {
     return title;
   }
 
-  /** Record run end: the assistant reply (when there is one) and the runtime row's final status. */
-  private persistRunEnd(sessionId: string, title: string, latestPrompt: string, reply: string | undefined, status: 'COMPLETED' | 'FAILED', result?: CascadeRunResult): void {
+  /** Record run end: the assistant reply (when there is one) and the runtime row's final status. `files`: what one without a result had done to them. */
+  private persistRunEnd(sessionId: string, title: string, latestPrompt: string, reply: string | undefined, status: 'COMPLETED' | 'FAILED', result?: CascadeRunResult, files?: Pick<CascadeRunResult, 'wrote' | 'took'>): void {
     // Every run-completion path lands here, so this is the one place that
     // reliably means "this run is over".
     // `result` is absent on the failure paths, so fall back to the last task
-    // recorded for this chat session — the run that just ended.
-    const endedTaskId = result?.taskId ?? this.sessionTaskIds.get(sessionId)?.at(-1);
+    // recorded for this chat session — the run that just ended, if this request began one.
+    const endedTaskId = result?.taskId ?? (this.notBegun.has(sessionId) ? undefined : this.sessionTaskIds.get(sessionId)?.at(-1));
     this.runEndedHook?.({ sessionId, ...(endedTaskId ? { taskId: endedTaskId } : {}) });
+    if (endedTaskId && this.sessionTaskIds.has(sessionId)) this.changes.ended(sessionId, endedTaskId, result ?? files);
     try {
       // What the user asked for meanwhile stands between the request and the answer it went into.
       const added = (result?.steered ?? []).filter(tookIn).map((s) => ({ role: 'user' as const, content: s.text, added: true }));
@@ -1126,7 +1161,9 @@ export class DashboardServer {
     for (const said of early) this.steerSessions(said);
   }
 
-  private recordSessionTask(sessionId: string, taskId: string): void {
+  private recordSessionTask(sessionId: string, taskId: string, folder: string): void {
+    this.notBegun.delete(sessionId);
+    this.changes.began(sessionId, taskId, folder);
     const list = this.sessionTaskIds.get(sessionId) ?? [];
     list.push(taskId);
     this.sessionTaskIds.set(sessionId, list);
@@ -1194,10 +1231,11 @@ export class DashboardServer {
     // nameable by the cleanup that runs after it.
     cascade.on('run:started', (e: unknown) => {
       const id = (e as { taskId?: string }).taskId;
-      if (id) this.recordSessionTask(sessionId, id);
+      if (id) this.recordSessionTask(sessionId, id, folder);
     });
 
     try {
+      await this.undoing;
       const result = await cascade.run({
         prompt,
         sessionId,
@@ -1219,7 +1257,7 @@ export class DashboardServer {
       });
       this.throttledBroadcast('workspace');
     } catch (err) {
-      this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+      this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
       this.captureWhy(sessionId, cascade);
       this.socket.broadcast('session:error', {
         sessionId,
@@ -1537,6 +1575,8 @@ export class DashboardServer {
       legacyHeaders: false,
       message: { error: 'Too many requests on this endpoint.' },
     });
+    /** Files are gone through one by one, each kept or undone: that is quickly more than ten a minute. */
+    const reviewLimiter = rateLimit({ windowMs: 60 * 1000, limit: 240, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many requests on this endpoint.' } });
 
     // ── Auth ────────────────────────────────────
     this.app.post('/api/auth/login', loginLimiter, (req: Request, res: Response) => {
@@ -1626,6 +1666,7 @@ export class DashboardServer {
 
     this.app.delete('/api/sessions/:id', auth, (req, res) => {
       const sessionId = req.params.id as string;
+      this.changes.keep(sessionId);
       this.store.deleteSession(sessionId);
       this.store.deleteRuntimeSession(sessionId);
 
@@ -1745,31 +1786,17 @@ export class DashboardServer {
       }
     });
 
-    // Restore every file this session's runs touched to its pre-run state
-    // (the same snapshots the CLI's /rollback uses). Snapshots are keyed by
-    // run taskId, tracked per session in sessionTaskIds for this app run.
-    this.app.post('/api/sessions/:id/rollback', auth, mutationLimiter, async (req: Request, res: Response) => {
+    // Puts back every file this chat's runs changed (changes.ts).
+    this.app.post('/api/sessions/:id/rollback', auth, reviewLimiter, async (req: Request, res: Response) => {
       const sessionId = req.params.id as string;
-      const taskIds = this.sessionTaskIds.get(sessionId) ?? [];
-      if (!taskIds.length) {
-        res.json({ ok: true, restored: 0, message: 'No file snapshots recorded for this session in the current app run.' });
-        return;
-      }
-      // Runs in chronological order; the FIRST snapshot seen per file is the
-      // oldest "before" state, which is what a session-wide rollback restores.
-      const toRestore = new Map<string, string>();
-      for (const taskId of taskIds) {
-        for (const { filePath, content } of this.store.getLatestFileSnapshots(taskId)) {
-          if (!toRestore.has(filePath)) toRestore.set(filePath, content);
-        }
-      }
-      const { writeFile } = await import('node:fs/promises');
-      let restored = 0;
-      for (const [filePath, content] of toRestore) {
-        try { await writeFile(filePath, content, 'utf-8'); restored++; }
-        catch (err) { console.warn(`[dashboard] rollback restore failed: ${filePath}`, err); }
-      }
-      res.json({ ok: true, restored });
+      const undone = await this.aloneWithFiles(() => this.changes.undo(sessionId, { force: (req.body as { force?: unknown } | undefined)?.force === true }));
+      if (!undone) { res.status(409).json({ error: BUSY_FILES, message: BUSY_FILES }); return; }
+      const { restored, failed, edited } = undone;
+      const left = [
+        ...(edited.length ? [`Left, as you may have changed ${edited.length === 1 ? 'it' : 'them'} since: ${edited.map((f) => path.basename(f)).join(', ')}.`] : []),
+        ...(failed.length ? [`Could not be put back: ${failed.map((f) => path.basename(f)).join(', ')}.`] : []),
+      ];
+      res.json({ ok: true, restored, failed, edited, message: [`${restored || 'No'} file${restored === 1 ? '' : 's'} put back.`, ...left].join(' ') });
     });
 
     this.app.delete('/api/sessions', auth, (req: Request, res: Response) => {
@@ -1781,6 +1808,7 @@ export class DashboardServer {
         const globalStore = new MemoryStore(globalDbPath);
         try {
           for (const id of body.ids) {
+            this.changes.keep(id);
             this.store.deleteSession(id);
             this.store.deleteRuntimeSession(id);
             globalStore.deleteRuntimeSession(id);
@@ -1978,7 +2006,8 @@ export class DashboardServer {
       const title = this.persistRunStart(sessionId, prompt, attachmentIds);
 
       void (async () => {
-        const cascade = this.cascadeFor(this.config, this.workspacePath, sessionId);
+        const folder = this.workspacePath;
+        const cascade = this.cascadeFor(this.config, folder, sessionId);
         this.activeSessions.set(sessionId, cascade);
         this.saidEarly.set(sessionId, []);
         const progress = new RunProgress();
@@ -2038,10 +2067,11 @@ export class DashboardServer {
 
         cascade.on('run:started', (e: unknown) => {
           const id = (e as { taskId?: string }).taskId;
-          if (id) this.recordSessionTask(sessionId, id);
+          if (id) this.recordSessionTask(sessionId, id, folder);
         });
 
-        const checkpoint = await this.beginCheckpoint(this.config, this.workspacePath, prompt);
+        await this.undoing;
+        const checkpoint = await this.beginCheckpoint(this.config, folder, prompt);
         try {
           const running = cascade.run({
             prompt: runPrompt,
@@ -2070,7 +2100,7 @@ export class DashboardServer {
             { prompt, output: result.output ?? '', outcome: 'answered', durationMs: result.durationMs, copyTurn: false });
           this.throttledBroadcast('workspace');
         } catch (err) {
-          this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+          this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
           this.captureWhy(sessionId, cascade);
           this.noteEnd(sessionId, 'failed');
           this.socket.broadcastToRoom(`session:${sessionId}`, 'session:error', {
@@ -2116,61 +2146,39 @@ export class DashboardServer {
     });
 
     // ── File changes (diff review) ──────────────
-    // Every file this session's runs snapshotted, as before/after pairs:
-    // "before" is the oldest pre-run snapshot (same source /rollback uses),
-    // "after" is the file's current content on disk.
+    // What this chat's runs changed, line by line, as it stands now (changes.ts).
     this.app.get('/api/sessions/:id/changes', auth, async (req: Request, res: Response) => {
       const sessionId = req.params.id as string;
-      const taskIds = this.sessionTaskIds.get(sessionId) ?? [];
-      const before = new Map<string, string>();
-      for (const taskId of taskIds) {
-        for (const { filePath, content } of this.store.getLatestFileSnapshots(taskId)) {
-          if (!before.has(filePath)) before.set(filePath, content);
-        }
-      }
-      const { readFile } = await import('node:fs/promises');
-      const MAX_DIFF_BYTES = 2 * 1024 * 1024;
-      const changes = await Promise.all([...before.entries()].map(async ([filePath, beforeContent]) => {
-        let after = '';
-        let missing = false;
-        try {
-          const buf = await readFile(filePath);
-          after = buf.length > MAX_DIFF_BYTES ? `[file too large to diff — ${buf.length} bytes]` : buf.toString('utf-8');
-        } catch {
-          missing = true; // deleted (or unreadable) since the run
-        }
-        return { filePath, before: beforeContent, after, missing, changed: missing || after !== beforeContent };
-      }));
-      res.json({ sessionId, changes: changes.filter((c) => c.changed) });
+      res.json({ sessionId, ...(await this.changes.list(sessionId)) });
     });
 
-    // Restore ONE file to its pre-run snapshot (finer-grained than the
-    // session-wide /rollback). Only paths the session actually snapshotted
-    // are restorable — this is not a general file-write endpoint.
-    this.app.post('/api/sessions/:id/revert-file', auth, mutationLimiter, async (req: Request, res: Response) => {
+    // Puts back one of them. No other: this is not a general file-write endpoint.
+    this.app.post('/api/sessions/:id/revert-file', auth, reviewLimiter, async (req: Request, res: Response) => {
       const sessionId = req.params.id as string;
-      const body = req.body as { filePath?: string };
+      const body = req.body as { filePath?: string; force?: unknown };
       if (!body.filePath || typeof body.filePath !== 'string') {
         res.status(400).json({ error: 'filePath is required' });
         return;
       }
-      const taskIds = this.sessionTaskIds.get(sessionId) ?? [];
-      let content: string | undefined;
-      for (const taskId of taskIds) {
-        const snap = this.store.getLatestFileSnapshots(taskId).find((s) => s.filePath === body.filePath);
-        if (snap) { content = snap.content; break; }
-      }
-      if (content === undefined) {
+      if (!this.changes.has(sessionId, body.filePath)) {
         res.status(404).json({ error: 'No snapshot recorded for that file in this session.' });
         return;
       }
-      try {
-        const { writeFile } = await import('node:fs/promises');
-        await writeFile(body.filePath, content, 'utf-8');
-        res.json({ ok: true, filePath: body.filePath });
-      } catch (err) {
-        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
-      }
+      const undone = await this.aloneWithFiles(() => this.changes.undo(sessionId, { only: body.filePath, force: body.force === true }));
+      if (!undone) { res.status(409).json({ error: BUSY_FILES }); return; }
+      const { failed, edited } = undone;
+      if (edited.length) res.status(409).json({ error: 'This file was changed since, or while a command was running. Undoing it would take that away too.', edited });
+      else if (failed.length) res.status(500).json({ error: 'The file could not be put back.' });
+      else res.json({ ok: true, filePath: body.filePath });
+    });
+
+    // They are right as they are: all of them, or one. From here on they count as unchanged.
+    this.app.post('/api/sessions/:id/keep-changes', auth, reviewLimiter, (req: Request, res: Response) => {
+      const { filePath } = (req.body ?? {}) as { filePath?: unknown };
+      if (filePath !== undefined && typeof filePath !== 'string') { res.status(400).json({ error: 'filePath must be a text' }); return; }
+      if (this.isBusy(req.params.id as string) || this.undoing) { res.status(409).json({ error: BUSY_FILES }); return; }
+      this.changes.keep(req.params.id as string, filePath);
+      res.json({ ok: true });
     });
 
     // ── Cost analytics ──────────────────────────

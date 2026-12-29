@@ -552,6 +552,12 @@ export class RunMemory {
   private authors = new Map<string, { writers: Set<string>; createdBy?: string }>();
   private elsewhere = new Map<string, { chars: number; whole: boolean }>();
   private longestScript = 0;
+  /** The files that were there before the run's first command that can write some, but for its own; without those that are gone since. */
+  private there?: Set<string>;
+  private commandsOpen = 0;
+  /** Those of them that went while such a command ran. */
+  private readonly took = new Set<string>();
+  private readonly wrote = new Set<string>();
   /** When commands ran that can write files. */
   private readonly commandSpans: Array<{ from: number; to: number }> = [];
   /**
@@ -937,8 +943,13 @@ export class RunMemory {
     // The files that are known are looked at one by one: the walk through the folder may end before
     // it comes to them, leaves some folders out, and goes by a date that a file can bring along.
     const known = this.watchKnown(closely);
+    if (!this.there) this.there = new Set([...this.filesThere(), ...this.settingsAtTop()].filter((abs) => !this.authors.get(abs)?.createdBy));
+    else if (!this.commandsOpen) this.goneSince(); // somebody else's doing
+    this.commandsOpen++;
     return () => {
       span.to = Date.now() + 10;
+      this.commandsOpen--;
+      for (const abs of this.goneSince()) this.took.add(abs);
       // What a file tool has written, or a command that was over before, right before it: not its doing.
       const others = (abs: string) => {
         const had = this.accounted.get(abs);
@@ -951,16 +962,37 @@ export class RunMemory {
     };
   }
 
+  /** What the run's workers wrote by their own account (T3Result.wrote), whatever became of them. By its path in the project. */
+  noteWrote(file: string): void { this.wrote.add(file); }
+
+  /** The files a run changed, as far as it is known by now. */
+  filesOfRun(): { wrote: string[]; took: string[] } { return { wrote: [...this.wrote], took: this.tookAway() }; }
+
+  private goneSince(): string[] {
+    const gone = [...(this.there ?? [])].filter((abs) => !fs.existsSync(abs));
+    for (const abs of gone) this.there!.delete(abs);
+    return gone;
+  }
+
+  private settingsAtTop(): string[] {
+    try { return fs.readdirSync(this.root).filter(isSetting).map((name) => path.join(this.root, name)); } catch { return []; }
+  }
+
+  /** The files that were there before the run, and that its commands took away, by their path in the project. */
+  tookAway(): string[] {
+    const rules = this.privacy();
+    return [...this.took]
+      .filter((abs) => !fs.existsSync(abs) && !(rules?.hasPolicies() && rules.coversFile(abs, this.root)))
+      .map((abs) => path.relative(this.root, abs).split(path.sep).join('/'));
+  }
+
   /**
    * The files this run is known to have made or changed, and the project's settings at its top, as
    * they are now; `closely`, all of the project, as far as it is gone through. To be called again
    * later: that gives those that have changed meanwhile or are gone, whatever did it.
    */
   watchKnown(closely = false): () => string[] {
-    const settings = (): string[] => {
-      const all = closely ? [...this.filesThere()] : [];
-      try { return [...all, ...fs.readdirSync(this.root).filter(isSetting).map((name) => path.join(this.root, name))]; } catch { return all; }
-    };
+    const settings = (): string[] => [...(closely ? this.filesThere() : []), ...this.settingsAtTop()];
     const known = new Map([...this.authors.keys(), ...this.accounted.keys(), ...settings()].map((abs) => [abs, snapshot(abs)] as const));
     // Of the run's own files the worker keeps count itself: one that is gone may have been a scratch file.
     const own = new Set([...this.authors.keys(), ...this.accounted.keys()]);
