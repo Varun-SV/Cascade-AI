@@ -2,6 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
 const { checkConnection, dashboardUrl, requestBody, validateSelection } = require('../cascade');
 const { complete } = require('../stream');
 const { report, demo } = require('../report');
@@ -96,14 +100,14 @@ test('only a valid loopback port can select the local dashboard', () => {
 });
 
 // A small in-memory VS Code host. Every network call is captured here.
-function host() {
+function host(more) {
   const handlers = new Map(), saved = new Map(), calls = [], panels = [], notices = [], commands = [];
   const subscriptions = [];
   const selection = { start: { line: 1 }, end: { line: 4, character: 0 }, isEmpty: false, isEqual: other => selection === other };
   const doc = { fileName: '/project/average.js', getText: range => { assert.equal(range, selection); return input.code; }, languageId: input.language, version: 1 };
   const disposable = { dispose() {} };
   const ctx = {
-    subscriptions, secrets: { onDidChange: () => disposable,
+    ...more, subscriptions, secrets: { onDidChange: () => disposable,
       store: async (k, v) => saved.set(k, v), get: async k => saved.get(k), delete: async k => saved.delete(k),
     },
   };
@@ -192,6 +196,29 @@ test('an account or a trust that changes while it asks sends nothing, and what i
   asks(() => h.saved.set(sessionName, session('renewed')));
   await h.run('review');
   assert.deepEqual(h.calls.map(c => c.opts.headers.Authorization), ['Bearer renewed']);
+});
+
+test('a review that takes CASCADE.md along has no web, and one without it has what the settings say', async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'cascade-review-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'CASCADE.md'), 'Prices are in rupees.');
+  for (const [on, settings, web] of [[true, {}, false], [true, { webSearchWithProject: true }, false], [false, {}, undefined], [false, { webSearch: false }, false]]) {
+    const kept = new Map();
+    const h = host({ workspaceState: { get: k => kept.get(k), update: async (k, v) => void kept.set(k, v) } });
+    h.saved.set(keyName, key);
+    h.api.workspace.workspaceFolders = [{ name: 'shop', uri: { scheme: 'file', fsPath: root } }];
+    h.api.workspace.getConfiguration = () => ({ get: (name, other) => settings[name] ?? other });
+    const owner = createHash('sha256').update(key).digest('hex');
+    kept.set('cascadeAi.projectAccess.v1', { on, owner, folders: [root] });
+    let asked;
+    h.ui.showWarningMessage = async (_, options) => { asked = options.detail; return 'Send selection'; };
+    await h.run('review');
+    const body = JSON.parse(h.calls[0].opts.body);
+    assert.equal(body.cascade.web_search, web, JSON.stringify([on, settings]));
+    assert.equal(body.cascade.workspace, undefined, 'nobody here could answer what a run looks up');
+    assert.equal(/rupees/.test(h.calls[0].opts.body), on);
+    assert.equal(/With your notes: CASCADE\.md/.test(asked), on);
+  }
 });
 
 test('untrusted workspaces, missing code and multiple ranges never access an app key', async () => {

@@ -135,7 +135,7 @@ function activityPanel(turn) {
     looked.hidden = !names.length;
     lookedCount.textContent = names.length === 1 ? 'Looked into 1 file' : 'Looked into ' + (names.length >= 200 ? '200 files or more' : names.length + ' files');
     if (files.children.length !== names.length) files.replaceChildren(...names.map(name => node('div', name, 'path')));
-    const details = metadata(current);
+    const details = [current.notes?.length ? 'Kept in mind: ' + current.notes.join(', ') : '', metadata(current)].filter(Boolean).join('\n');
     facts.textContent = details;
     facts.hidden = !details;
     panel.tick();

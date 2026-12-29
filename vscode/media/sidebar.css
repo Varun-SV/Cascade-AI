@@ -228,7 +228,11 @@ option { background: var(--vscode-dropdown-background, var(--bg)) }
 .notes > div > div { color: var(--fg); white-space: pre-wrap; margin-top: 2px; line-height: 1.55 }
 .files > .path { margin-top: 2px; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); font-size: .92em }
 .notes strong { color: var(--quiet); font-size: .91em }
-.activity-facts { padding: 8px 10px; border-top: 1px solid var(--line) }
+/* What a message asked for lastingly, offered to be kept. */
+.keep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--tint); font-size: .94em }
+.keep span { flex: 1 1 60%; overflow-wrap: anywhere }
+.keep svg { color: var(--link) }
+.activity-facts { white-space: pre-wrap; padding: 8px 10px; border-top: 1px solid var(--line) }
 .no-events { margin: 6px 0 }
 @container (max-width: 260px) {
   .agent { margin-left: calc(var(--level) * 10px); grid-template-columns: 15px 1fr auto }

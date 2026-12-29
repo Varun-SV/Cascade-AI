@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Answers show tables and rules, and links with their address.
   - A model's thinking never stands in the answer, also where a model on a server of your own doesn't mark where it begins.
   - A selection goes only to the account that was signed in when you agreed to send it.
+- **VS Code preview 0.7.0: it keeps things in mind.** For all your projects, for one project and everyone in it, or for one project and only you.
+  - Write `/remember` and a note, or say something lasting ("from now on, answer in German") and choose where to keep it. Nothing is noted without your click.
+  - The notes are plain files that you can open and change under **Memory**. Those for everyone are in the project's `CASCADE.md`, which Cascade in the terminal reads, too. The others stay on your computer, outside the project.
+  - They go along with each message, and a reply says which ones it had. A setting turns them off.
 - **VS Code preview 0.6.0: the agents read your project.** Ask about the whole project without attaching files. The agents search it, list its folders and read what the question needs, and each reply says which files they looked into.
   - You allow it once for each project, and the folder button under your message turns it off. They cannot change or run anything. Fast doesn't read the project.
   - Hidden files, what `.gitignore` lists and files that usually hold secrets stay on your computer, and text that looks like a key is replaced before it is sent. While the agents can read a project, the web is off for them. A setting allows searching, and says that a search can contain words from your code.

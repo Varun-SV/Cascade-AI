@@ -106,6 +106,10 @@ test('settings go out as Cascade takes them, and what is no value of theirs does
   assert.equal(project({ webSearchWithProject: true }).web_search, true);
   assert.equal(project({ webSearchWithProject: true, webSearch: false }).web_search, false);
   assert.equal(of({ webSearchWithProject: true }).web_search, undefined);
+  // A file of the project that only goes along: no web, whatever the settings say, and no project that could be asked.
+  const carried = values => runOptions(config({ ...usual, ...values }), 10, false, true);
+  assert.deepEqual(carried({}), { web_search: false, extended_context: true });
+  assert.deepEqual(carried({ webSearchWithProject: true }), { web_search: false, extended_context: true });
   assert.deepEqual(of({ thinking: 'lots', webSearch: 'no' }), { web_search: false, extended_context: true });
   assert.deepEqual(runOptions(config({}), 0), { extended_context: true });
   // Leaving out a limit that Cascade cannot keep would spend more than was allowed.

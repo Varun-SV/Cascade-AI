@@ -404,6 +404,14 @@ function look(folders, roots) {
       return { output: rows.join('\n'), seen: at.name };
     },
 
+    /** One file as it is, for the extension itself. No tool of a run: see access.js. */
+    async text(input, drafts) {
+      const at = await find(input.path, 'file');
+      const all = await content(at.real, drafts, limits.searchBytes);
+      if (typeof all !== 'string') throw new ProjectError(at.name + (all === null ? ' is too large.' : ' is no text file.'));
+      return { output: all };
+    },
+
     async glob(input) {
       if (typeof input.pattern !== 'string' || !input.pattern.trim()) throw new ProjectError('Give a pattern, like **/*.js.');
       const { all, more } = await within(input.path);
@@ -490,7 +498,7 @@ function look(folders, roots) {
 
   /** What a call finds: `output`, and in `seen` the files whose text it holds. */
   return async (tool, input, drafts) => {
-    if (!Object.hasOwn(actions, tool)) throw new ProjectError('This project can only be read: ' + Object.keys(actions).join(', ') + '.');
+    if (!Object.hasOwn(actions, tool)) throw new ProjectError('This project can only be read: ' + tools.map(one => one.name).join(', ') + '.');
     try {
       return await actions[tool](input && typeof input === 'object' ? input : {}, drafts);
     } catch (err) {

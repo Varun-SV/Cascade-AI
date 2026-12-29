@@ -30,6 +30,7 @@ const paths = {
   exit: 'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
   pulse: 'M2 12h5l3-8 4 16 3-8h5',
   key: 'M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0M11.7 11.7 21 21m-4-4 3-3m-6 0 2-2',
+  note: 'M5 3h14v18H5zM9 8h6M9 12h6M9 16h3',
   gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M18 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
   chevron: 'm6 9 6 6 6-6',
   copy: 'M8 8h12v13H8zM4 16V3h11',
@@ -188,6 +189,28 @@ function metadata({ info, tokens }) {
   const cost = info?.cost_usd;
   const price = Number.isFinite(cost) ? cost > 0 && cost < .0001 ? '<$0.0001' : '$' + cost.toFixed(4) : '';
   return [info?.model || info?.tier, tokens && tokens.toLocaleString() + ' tokens', price].filter(Boolean).join(' · ');
+}
+
+// What a message asked for lastingly, under its reply. Older replies can have one, too, which goes when it is answered.
+function renderOffer(article, turn) {
+  const shown = article.querySelector('.keep');
+  if ((shown?.dataset.note || '') === (turn.keep || '')) {
+    for (const button of article.querySelectorAll('.keep button')) button.disabled = busy();
+    return;
+  }
+  if (shown?.contains(document.activeElement)) question.focus({ preventScroll: true });
+  shown?.remove();
+  if (!turn.keep) return;
+  const offer = node('div', '', 'keep');
+  offer.dataset.note = turn.keep;
+  offer.append(icon('note'), node('span', 'Keep this in mind? “' + turn.keep + '”'));
+  for (const [label, type] of [['Keep…', 'keep'], ['No', 'dismiss']]) {
+    const button = node('button', label, 'link');
+    button.disabled = busy();
+    button.onclick = () => post(type, { id: turn.id });
+    offer.append(button);
+  }
+  article.append(offer);
 }
 
 function renderTurn(turn) {
@@ -408,6 +431,7 @@ function render(next) {
     } else if (chat.running) {
       updateReply(last);
     }
+    [...$('#turns').children].forEach((article, n) => chat.turns[n] && renderOffer(article, chat.turns[n]));
     renderPins();
     renderProject();
     if (!drawer.hidden && !$('#historyPage').hidden) renderHistory();
