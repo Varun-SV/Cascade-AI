@@ -608,11 +608,31 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
   });
 
+  it('has for the run\'s own what git made of its file from the folder that is in', async () => {
+    store.keepFiles();
+    let folder = '';
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: folder });
+    const { cascade, dir: at } = await start('T3', { work: (a) => {
+      if (a.nth === 1) return { toolCalls: [{ id: '1', name: 'file_edit', input: { path: 'src/a.txt', old_string: 'second', new_string: 'edited' } }] };
+      return a.nth === 2 ? { toolCalls: [{ id: '2', name: 'git', input: { operation: 'checkout', cwd: 'src', args: ['HEAD~1', '--', 'a.txt'] } }] } : 'Done.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    git('init', '-q');
+    await fs.mkdir(path.join(folder, 'src'));
+    for (const words of ['first\n', 'second\n']) { await fs.writeFile(path.join(folder, 'src', 'a.txt'), words); git('add', '.'); git('commit', '-q', '-m', words.trim()); }
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    await cascade.run({ prompt: 'Bring back the first a.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+    expect(await listed()).toEqual([['a.txt', { added: 1, removed: 1, lines: '-second +first' }]]);
+  });
+
   it.each([
     ['git add of everything', { name: 'git', input: { operation: 'add', args: ['.'] } }],
     ['git add of that file', { name: 'git', input: { operation: 'add', args: ['src/a.txt'] } }],
     ['git checkout of its folder', { name: 'git', input: { operation: 'checkout', args: ['--', 'src'] } }],
+    ['git checkout of one with that name in another folder', { name: 'git', input: { operation: 'checkout', cwd: 'other', args: ['--', 'src/a.txt'] } }],
     ['a command that names its folder', { name: 'shell', input: { command: 'mkdir -p src' } }],
+    ['a command for one with that name in another folder', { name: 'shell', input: { command: 'touch src/a.txt', cwd: 'other' } }],
   ])('asks before it undoes what somebody saved in a file of the run while it did something else: %s', async (_, call) => {
     store.keepFiles();
     let folder = '';
@@ -622,8 +642,10 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
       return w.nth === 2 ? { toolCalls: [{ id: '2', ...call }] } : 'Done.';
     } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
     folder = at;
-    await fs.mkdir(path.join(folder, 'src'));
-    await fs.writeFile(a(), 'one\n');
+    for (const at of ['src', 'other/src']) {
+      await fs.mkdir(path.join(folder, at), { recursive: true });
+      await fs.writeFile(path.join(folder, at, 'a.txt'), 'one\n');
+    }
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: folder });
     git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'one');
     const tools = (cascade as unknown as { toolRegistry: { execute(name: string, ...of: unknown[]): Promise<unknown> } }).toolRegistry;
