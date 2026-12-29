@@ -60,6 +60,18 @@ const INSIGHTS: Record<string, { some: unknown; none: unknown }> = {
 export interface Told { event: string; data: Record<string, unknown> }
 export interface Window extends Page { problems: string[] }
 
+/** Plays the Python sandbox's page: it starts, runs what it is told by saying so, and has a file. */
+const RUNNER = `<!doctype html><script>addEventListener('message', (e) => {
+  const port = e.ports[0]; if (!port) return;
+  port.onmessage = ({ data: m }) => {
+    if (m.type === 'boot') setTimeout(() => port.postMessage({ type: 'booted', packages: [] }), 400);
+    if (m.type === 'call') port.postMessage({ type: 'result', id: m.id, json: JSON.stringify({ ok: true, output: 'ran ' + m.input }) });
+    if (m.type === 'files') port.postMessage({ type: 'files', id: m.id, json: '[{"path":"out/sum.csv","size":11}]' });
+    if (m.type === 'read') port.postMessage({ type: 'read', id: m.id, bytes: new TextEncoder().encode('total\\n1234\\n') });
+  };
+  port.postMessage({ type: 'ready', protocol: 1 });
+});</script>`;
+
 export async function startWindow(dist: string, browser: Browser) {
   /** What the window told the backend. */
   const told: Told[] = [];
@@ -78,6 +90,7 @@ export async function startWindow(dist: string, browser: Browser) {
       req.on('data', (part: Buffer) => { body += part.toString(); }).on('end', () => { told.push({ event: `${req.method} ${pathname}`, data: JSON.parse(body || '{}') as Record<string, unknown> }); res.end('{"ok":true}'); });
       return;
     }
+    if (pathname === '/python/runner.html') { res.setHeader('Content-Type', 'text/html'); res.end(RUNNER); return; }
     if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS })); return; }
     const [, id, what] = /^\/api\/sessions\/([^/]+)\/(changes|revert-file|keep-changes|rollback)$/.exec(pathname) ?? [];
     if (id && what === 'changes') { res.end(JSON.stringify({ folder: '/home/v/cascade', changes: changed.get(id) ?? [] })); return; }
@@ -109,7 +122,7 @@ export async function startWindow(dist: string, browser: Browser) {
   const { port } = server.address() as AddressInfo;
 
   /** `refuses`: a folder that cannot be opened. `slow`: how long opening one takes. */
-  const open = async ({ width = 1440, height = 900, theme = 'light', refuses = '', slow = 0, user = null }: { user?: { id: string; name: string | null; email: string | null; plan?: string } | null; width?: number; height?: number; theme?: 'light' | 'dark' | 'midnight'; refuses?: string; slow?: number } = {}): Promise<Window> => {
+  const open = async ({ width = 1440, height = 900, theme = 'light', refuses = '', slow = 0, user = null, python = false }: { python?: boolean; user?: { id: string; name: string | null; email: string | null; plan?: string } | null; width?: number; height?: number; theme?: 'light' | 'dark' | 'midnight'; refuses?: string; slow?: number } = {}): Promise<Window> => {
     const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
     const page = (await context.newPage()) as Window;
     page.setDefaultTimeout(8_000);
@@ -129,6 +142,7 @@ export async function startWindow(dist: string, browser: Browser) {
           getConfig: async () => ({ provider: 'anthropic', hasCredential: true, workspace: '/home/v/cascade', onboardingDone: true }),
           getSettings: async () => ({ providersWithKey: ['anthropic'] }),
           listModels: async () => ({ models: [] }),
+          sandbox: { python: async () => set.python },
           cloud: { status: async () => ({ signedIn: !!set.user, user: set.user, serverUrl: 'https://cascadeai.in', storage: 'keychain' }), logout: async () => { set.user = null; return { ok: true }; }, syncPush: async () => ({ ok: true }), syncPull: async () => ({ ok: true }) },
           selectDirectory: async () => '/home/v/notes',
           // A folder of its own, that a test can look into and write to.
@@ -153,7 +167,7 @@ export async function startWindow(dist: string, browser: Browser) {
           theme: { get: async () => ({ preference: set.theme, shouldUseDark: set.theme !== 'light' }), set: async () => ({}), onChanged: () => {} },
         },
       });
-    }, { port, theme, refuses, slow, user });
+    }, { port, theme, refuses, slow, user, python: python ? `http://127.0.0.1:${port}/python` : null });
     await page.goto(`http://localhost:${port}/`);
     await page.getByText('On this computer').waitFor({ state: 'attached' });
     return page;
@@ -166,6 +180,12 @@ export async function startWindow(dist: string, browser: Browser) {
   const holdChats = (): (() => void) => { let go = () => {}; chats = new Promise((done) => { go = done; }); return go; };
   /** A chat that can't be read. */
   const lose = (id: string): void => { lost = id; };
+
+  /** Asks the window for its Python sandbox, as a run does. Returns the way to call a tool of it. */
+  const opensSandbox = (chat: string) => {
+    io.emit('sandbox:open', { key: 'sb:1', runtime: 'python', chat });
+    return (tool: string, input: object) => io.emit('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'c1', tool, input }) });
+  };
 
   /** A run in a chat, as the backend tells of it. */
   const run = (sessionId: string) => {
@@ -209,5 +229,5 @@ export async function startWindow(dist: string, browser: Browser) {
     };
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
-  return { open, run, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
+  return { open, run, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
 }

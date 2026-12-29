@@ -9,6 +9,7 @@ import { DictationButton, DictationStatus, type DictationControl } from './Dicta
 import { useOpened } from './Menu.js';
 import { AttachmentChip } from './Message.js';
 import { ModelPicker } from './ModelPicker.js';
+import { PlacePicker } from './PlacePicker.js';
 
 interface Props {
   boxRef: RefObject<HTMLTextAreaElement | null>;
@@ -69,6 +70,7 @@ export function Composer({ boxRef, text, onText, files, onAddFiles, onRemoveFile
         <input ref={fileInput} type="file" accept={IMAGE_TYPES.join(',')} multiple hidden onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ''; onAddFiles(list); }} />
         <button type="button" className="cx-icon" aria-label="Add pictures" title="Add pictures" disabled={uploading || files.length >= MAX_FILES} onClick={() => fileInput.current?.click()}><Plus size={17} /></button>
         <ModelPicker value={model} onChange={(id) => dispatch(setActiveModelChat(id))} />
+        <PlacePicker compact={compact} />
         <Options compact={compact} />
         {!compact && <ChatGptPlanBadge model={model} />}
         <span className="is-last" />

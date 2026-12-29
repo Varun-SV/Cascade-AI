@@ -15,9 +15,10 @@
       "@cascade/follow": ["../src/core/markdown/browser/follow.ts"],
       "@cascade/speech": ["../src/core/speech/browser/index.ts"],
       "@cascade/key-pages": ["../src/providers/key-pages.ts"],
+      "@cascade/sandbox/*": ["../cloud/web/src/sandbox/*"],
       "@cascade/steering": ["../src/core/steering/standing.ts"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "../cloud/web/src/sandbox/*.d.ts"],
   "exclude": ["node_modules", "dist", "dist-electron", "dist-app", "electron"]
 }

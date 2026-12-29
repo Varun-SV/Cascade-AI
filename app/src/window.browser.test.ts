@@ -616,6 +616,34 @@ describe('the desktop window', () => {
     await expect.poll(wide).toBe(256);
   }, 30_000);
 
+  it('works in the Python sandbox where that is chosen, says that it starts, and has its files to be saved', async () => {
+    const w = await open({ python: true });
+    await openChat(w);
+    await w.getByRole('button', { name: 'Works in: This computer' }).click();
+    await w.getByRole('dialog', { name: 'Where it works' }).getByRole('button', { name: /^Python sandbox/ }).click();
+    await send(w, 'Add them up');
+    expect(backend.wasTold('cascade:run')).toMatchObject([{ prompt: 'Add them up', sandbox: 'python' }]);
+    const call = backend.opensSandbox('fix');
+    await w.getByText('Starting the Python sandbox').waitFor();
+    await expect.poll(() => backend.wasTold('sandbox:frame').map((f) => JSON.parse(f['frame'] as string))).toMatchObject([{ t: 'ready', label: 'Python sandbox in the Cascade app' }]);
+    expect(await w.getByText('Starting the Python sandbox').count()).toBe(0);
+    call('shell', { command: 'ls' });
+    await expect.poll(() => JSON.parse(backend.wasTold('sandbox:frame').at(-1)!['frame'] as string)).toMatchObject({ t: 'result', ok: true, output: 'ran {"command":"ls"}' });
+    backend.run('fix').ends('It is 1234, in `out/sum.csv`.', {}, false);
+    const files = w.getByRole('region', { name: 'Files in the Python sandbox' });
+    const [saved] = await Promise.all([w.waitForEvent('download'), files.getByRole('button', { name: 'Save out/sum.csv' }).click()]);
+    expect([saved.suggestedFilename(), fs.readFileSync(await saved.path(), 'utf8')]).toEqual(['sum.csv', 'total\n1234\n']);
+    // They are the files of that chat, and no other one's.
+    await openChat(w, 'Write release notes');
+    expect(await files.count()).toBe(0);
+    // Back on this computer, nothing is said of a sandbox.
+    await w.getByRole('button', { name: 'Works in: Python sandbox' }).click();
+    await w.getByRole('dialog', { name: 'Where it works' }).getByRole('button', { name: /^This computer/ }).click();
+    backend.forget();
+    await send(w, 'And now here');
+    expect(backend.wasTold('cascade:run')[0]).not.toHaveProperty('sandbox');
+  }, 30_000);
+
   it('gives every section of the settings all the height there is', async () => {
     const w = await open();
     await w.getByRole('button', { name: 'Settings', exact: true }).click();

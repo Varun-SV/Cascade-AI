@@ -51,13 +51,15 @@ const linuxWorker = (): WorkerLike => new Worker(new URL('./linuxWorker.ts', imp
  */
 export function createPythonSandbox(opts: {
   runnerOrigin: string;
+  /** What the place is called in its label. */
+  where?: string;
   makeWorker?: () => WorkerLike;
   callLimitMs?: number;
   bootLimitMs?: number;
 }): BrowserSandbox {
   return createWorkerSandbox({
     runtime: 'python',
-    label: 'Python sandbox in this browser',
+    label: `Python sandbox in ${opts.where ?? 'this browser'}`,
     tools: PYTHON_SANDBOX_TOOLS,
     makeWorker: opts.makeWorker ?? (() => makeRunnerWorker(opts.runnerOrigin)),
     bootMessage: { type: 'boot' },
@@ -74,10 +76,10 @@ export const LINUX_VM_MEMORY_MB = 512;
 export const LINUX_BOOT_LIMIT_MS = 300_000;
 
 /** A Linux VM in the tab: v86 running a small Alpine with bash, coreutils and Python 3 (linuxWorker.ts). */
-export function createLinuxSandbox(opts: { image: LinuxVmImage; makeWorker?: () => WorkerLike; callLimitMs?: number; bootLimitMs?: number }): BrowserSandbox {
+export function createLinuxSandbox(opts: { image: LinuxVmImage; where?: string; makeWorker?: () => WorkerLike; callLimitMs?: number; bootLimitMs?: number }): BrowserSandbox {
   return createWorkerSandbox({
     runtime: 'linux',
-    label: 'Linux VM in this browser',
+    label: `Linux VM in ${opts.where ?? 'this browser'}`,
     tools: LINUX_SANDBOX_TOOLS,
     makeWorker: opts.makeWorker ?? linuxWorker,
     bootMessage: { type: 'boot', image: opts.image, memoryMB: LINUX_VM_MEMORY_MB },

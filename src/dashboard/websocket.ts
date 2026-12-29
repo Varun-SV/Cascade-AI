@@ -16,6 +16,8 @@ import type {
   ThinkingLevel,
 } from '../types.js';
 import { thinkingLevelFrom } from '../providers/thinking.js';
+import { sandboxFrom } from './run-sandbox.js';
+import type { SandboxRuntime, SandboxTransport } from '../workspace/page-sandbox.js';
 import { verifyToken } from './auth.js';
 import type { SettingsPayload, SettingsSnapshot } from '../config/settings-payload.js';
 import {
@@ -341,23 +343,29 @@ export class DashboardSocket {
     this.io.sockets.sockets.get(socketId)?.emit(event, data);
   }
 
+  /** The connection of the window that started a run, for the sandbox in it. */
+  transportOf(socketId: string): SandboxTransport | undefined { return this.io.sockets.sockets.get(socketId); }
+
   onConfigGet(callback: (socketId: string) => void): void {
     this.io.on('connection', (socket) => {
       socket.on('config:get', () => callback(socket.id));
     });
   }
 
-  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel, waited?: string) => void): void {
+  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel, waited?: string, sandbox?: SandboxRuntime) => void): void {
     this.io.on('connection', (socket) => {
-      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown; waited?: unknown }) => {
+      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown; waited?: unknown; sandbox?: unknown }) => {
         if (typeof payload?.prompt === 'string' && payload.prompt.trim()) {
           const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim()
             ? payload.sessionId.trim()
             : undefined;
+          let sandbox: SandboxRuntime | undefined;
+          try { sandbox = sandboxFrom(payload.sandbox); } catch (err) { socket.emit('session:error', { sessionId, error: (err as Error).message }); return; }
           const forceTier = ['T1', 'T2', 'T3'].includes(payload.forceTier as string) ? payload.forceTier : undefined;
           // The run's thinking level; anything else (or 'auto') leaves the models at their defaults.
           callback(payload.prompt.trim(), payload.model ?? 'auto', socket.id, sessionId, forceTier, attachmentIdsFrom(payload.attachmentIds), thinkingLevelFrom(payload.thinking),
-            typeof payload.waited === 'string' && payload.waited.length <= 100 ? payload.waited : undefined);
+            typeof payload.waited === 'string' && payload.waited.length <= 100 ? payload.waited : undefined,
+            sandbox);
         }
       });
     });

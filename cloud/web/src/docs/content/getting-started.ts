@@ -115,7 +115,15 @@ export const GETTING_STARTED: DocPage[] = [
         'Ask for something, and watch the tiers work on it.',
       ),
       p('To use your paid ChatGPT plan instead of an API key, open Settings, then Providers, then **Continue with ChatGPT**. Your browser opens to approve it. The app then shows **Using ChatGPT plan** with a **Manage usage** link by the model picker, and a clear message with **Manage usage** if you reach a limit. See [ChatGPT plan](/docs/providers-and-keys#chatgpt-plan).'),
-      note('The app keeps settings in tabs: Providers, Models, Budget, Connectors, Cloud runs, Workspaces, Advanced, Data, Appearance and Updates.', 'Settings'),
+      note('The app keeps settings in tabs: Providers, Models, Budget, Connectors, Cloud runs, Workspaces, Advanced, Data, Appearance, Updates and Account. A click on your name opens Account.', 'Settings'),
+      h2('Where the work is done'),
+      p('Beside the model in the message box you choose where your next message works:'),
+      ul(
+        '**This computer:** in the open folder, with its files and your programs. You are asked before anything risky.',
+        '**Python sandbox:** Python 3 and a small shell inside the app, for calculations, data and charts. numpy, pandas, matplotlib and a few more are there.',
+        '**Linux VM:** a small Linux inside the app, with bash and Python. It needs about half a minute to start, and 600 MB of memory.',
+      ),
+      p('A sandbox has no internet and can\'t reach your files, so its commands run without asking. The agents can still search the web, but they have no tool for this computer: no files, no terminal, no connectors, no built-in browser. **Files in the sandbox** under the answer lists what was made there, with a button to save each file. They are gone when you close the app. More on what each can do in [Python sandbox](/docs/python-sandbox).'),
       h2('Cloud runs and Workspaces'),
       p('Two settings let the desktop app serve your Cascade Cloud account. Both are off until you turn them on and both use one pairing of this computer to your account:'),
       ul(

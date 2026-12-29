@@ -24,6 +24,9 @@ import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { globalDir, statePath, STATE } from '../config/project-state.js';
 import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
+import { DELIVERY_IN_APP, forSandbox, sandboxFolder } from './run-sandbox.js';
+import { IN_THE_APP, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
+import { remoteWorkspaceMedia } from '../workspace/remote-media.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
 import { withAdded } from '../core/steering/changes.js';
 import { tookIn } from '../core/steering/standing.js';
@@ -391,7 +394,7 @@ export class DashboardServer {
       return { refused, snapshot: settingsSnapshot(this.config) };
     });
 
-    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking, waited) => {
+    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking, waited, sandbox) => {
       const sessionId = requestedSessionId ?? randomUUID();
       if (!this.admit(sessionId, waited, socketId)) return;
       const abortController = new AbortController();
@@ -410,15 +413,17 @@ export class DashboardServer {
       if (forceTier) cfg = { ...cfg, routing: { ...cfg.routing, forceTier: forceTier as 'T1' | 'T2' | 'T3' } };
       // The run's thinking level, from the composer.
       if (thinking) cfg = { ...cfg, thinking };
-      const folder = this.workspacePath;
+      // In a sandbox nothing of this computer is there for the run, the open folder and its settings' tools included.
+      const folder = sandbox ? sandboxFolder(sessionId) : this.workspacePath;
+      if (sandbox) cfg = forSandbox(cfg);
       const cascade = this.cascadeFor(cfg, folder, sessionId);
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
       const progress = new RunProgress();
       this.progress.set(sessionId, progress);
       for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
-      if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
-      if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
+      if (this.currentPageProvider && !sandbox) cascade.setCurrentPageProvider(this.currentPageProvider);
+      if (this.browserController && !sandbox) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
       // Addressed by session, not by the socket that started the run: a
       // reconnect gives the same client a NEW socket id, and events aimed at
@@ -474,10 +479,18 @@ export class DashboardServer {
       });
 
       await this.undoing;
-      const checkpoint = await this.beginCheckpoint(cfg, folder, prompt);
+      const checkpoint = sandbox ? { options: {}, end: () => undefined } : await this.beginCheckpoint(cfg, folder, prompt);
+      let place: Awaited<ReturnType<typeof openPageSandbox>> | undefined;
       try {
+        if (sandbox) {
+          const window = this.socket.transportOf(socketId);
+          if (!window) throw new Error('The window closed before the sandbox could start, so nothing was run.');
+          place = await openPageSandbox(window, sandbox, { chat: sessionId, signal: abortController.signal, place: IN_THE_APP });
+          cascade.addRemoteTools(place.remote.tools);
+          cascade.setRemoteWorkspaceMedia(remoteWorkspaceMedia(place.remote));
+        }
         const running = cascade.run({
-          prompt: runPrompt,
+          prompt: place && sandbox ? `${sandboxGuidance(place.remote, sandbox, DELIVERY_IN_APP, [], IN_THE_APP.inside)}\n\n---\n\n${runPrompt}` : runPrompt,
           shownPrompt: prompt,
           sessionId,
           ...(files.images.length ? { images: files.images } : {}),
@@ -518,6 +531,7 @@ export class DashboardServer {
         void this.emitRunAccounting((e, p) => this.emitToSessionClients(socketId, sessionId, e, p), sessionId, cascade,
           { prompt, output: '', outcome: abortController.signal.aborted ? 'stopped' : 'failed', durationMs: 0, copyTurn: true });
       } finally {
+        place?.release('the run is over');
         checkpoint.end();
         this.activeSessions.delete(sessionId);
         this.progress.delete(sessionId);

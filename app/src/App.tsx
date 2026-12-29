@@ -42,6 +42,7 @@ import { ContinueModal } from './components/ContinueModal.js';
 import { useThemeSync } from './theme/useTheme.js';
 import { runOver, runWasOver, type RunEnd } from './utils/sessionLoad.js';
 import { goesNow } from './lib/goes-now.js';
+import { servePlaces } from './lib/places.js';
 import { cloudBridge, cloudMirror, migrateSyncOptOut, mirrorAndConfirm, storedSyncOptOut, type AccountedRun } from './lib/cloud-mirror.js';
 
 /** A message on a cloud conversation's active path (with branching data). */
@@ -226,6 +227,8 @@ declare global {
         onCallAskClosed(cb: (a: { id: number }) => void): void;
         onStatus(cb: (s: WorkspaceStatus) => void): void;
       };
+      /** Where the Python sandbox runs (electron/python-runner.ts), or null where the build has none. */
+      sandbox?: { python: () => Promise<string | null> };
       cloud?: {
         status(): Promise<{ signedIn: boolean; user: CloudUser | null; serverUrl: string; storage: 'keychain' | 'encrypted-file' }>;
         login(provider: 'google' | 'github'): Promise<{ ok: boolean; error?: string; signedIn?: boolean; user?: CloudUser | null; storage?: 'keychain' | 'encrypted-file' }>;
@@ -366,6 +369,7 @@ export function App() {
       parser,
     });
     socketRef.current = socket;
+    const leavePlaces = servePlaces(socket);
 
     // Populate the session list immediately on connect (and whenever the
     // backend signals a refresh) — the server only broadcasts full sessions
@@ -606,7 +610,7 @@ export function App() {
       }));
     });
 
-    return () => { socket.disconnect(); };
+    return () => { leavePlaces(); socket.disconnect(); };
   }, [backendPort, authToken, dispatch]);
 
   // What the user said to go next goes by itself once its run is over, whichever view is open.

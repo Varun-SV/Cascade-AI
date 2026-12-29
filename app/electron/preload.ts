@@ -263,6 +263,8 @@ contextBridge.exposeInMainWorld('cascade', {
 
   // Cascade Cloud account: optional sign-in (loopback OAuth, tokens encrypted at
   // rest in the main process) + browsing the chats you started on the web.
+  /** Where the Python sandbox runs, or null where this build has none. */
+  sandbox: { python: () => ipcRenderer.invoke('sandbox:python') as Promise<string | null> },
   cloud: {
     status: () => ipcRenderer.invoke('cloud:status') as Promise<{
       signedIn: boolean;

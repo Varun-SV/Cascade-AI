@@ -19,6 +19,8 @@ import { MAX_FILES, readImageFile, uploadAttachment } from '../lib/attachments.j
 import { agentsOf, doingNow, runLine } from '../lib/run-facts.js';
 import { folderName, sameFolder } from '../lib/projects.js';
 import { isOpening } from '../lib/goes-now.js';
+import { useStarting } from '../lib/places.js';
+import { SandboxFiles } from './SandboxFiles.js';
 import { useChats } from '../lib/useChats.js';
 
 interface Props {
@@ -120,6 +122,7 @@ export function ChatPanel({ socket, compact }: Props) {
   const currentSessionId = activeSessionId ?? sessionId ?? '';
 
   const here = agentsOf(agents, currentSessionId, crews[currentSessionId]);
+  const starting = useStarting(currentSessionId);
   const own = sessions.find((s) => s.sessionId === currentSessionId)?.workspacePath;
   const last = messages.at(-1);
   const asked = [...messages].reverse().find((m) => m.role === 'user');
@@ -183,13 +186,14 @@ export function ChatPanel({ socket, compact }: Props) {
             <Message
               key={msg.id} message={msg} compact={compact}
               facts={msg === last ? facts : undefined}
-              doing={msg === last && msg.streaming ? doingNow(here, !!msg.content.trim()) : undefined}
+              doing={msg === last && msg.streaming ? starting ?? doingNow(here, !!msg.content.trim()) : undefined}
             >
               {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
             </Message>
           ))}
           {!streaming && currentSessionId && <StoppedCard sessionId={currentSessionId} onAgain={asked && !opening ? () => ask(asked.content, { files: asked.attachments ?? [] }) : undefined} />}
           {!streaming && messages.length > 0 && currentSessionId && <ChangesCard sessionId={currentSessionId} />}
+          {!streaming && messages.length > 0 && <SandboxFiles key={`${currentSessionId} ${messages.length}`} chat={currentSessionId} />}
           <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />
         </div>
       </div>

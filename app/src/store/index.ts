@@ -1,3 +1,4 @@
+import type { Place } from '../lib/places.js';
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
 import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
@@ -136,6 +137,8 @@ export interface AppState {
   peerEdges: PeerEdge[];
   /** Manual routing override — pins the run's root tier (Auto = classifier decides). */
   forceTier: 'auto' | 'T1' | 'T2' | 'T3';
+  /** Where the next message works: the open folder, or a sandbox in this window. */
+  place: Place;
   /**
    * A run is in flight. Store-level (NOT component state) so the Stop control
    * survives view switches — views are conditionally mounted, so any useState
@@ -310,6 +313,7 @@ const initialState: AppState = {
   selectedNodeId: null,
   peerEdges: [],
   forceTier: 'auto',
+  place: 'here',
   opening: false,
   runActive: false,
   runSessionId: null,
@@ -455,6 +459,9 @@ const appSlice = createSlice({
     },
     expirePeerEdges(state, action: PayloadAction<number>) {
       state.peerEdges = state.peerEdges.filter((e) => e.at > action.payload);
+    },
+    setPlace(state, action: PayloadAction<Place>) {
+      state.place = action.payload;
     },
     setForceTier(state, action: PayloadAction<'auto' | 'T1' | 'T2' | 'T3'>) {
       state.forceTier = action.payload;
@@ -680,7 +687,7 @@ export const {
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearQuestions,
-  appendAgentStream, mergeAgentThinking, runFinished, runStopped, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
+  appendAgentStream, mergeAgentThinking, runFinished, runStopped, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, setPlace, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,

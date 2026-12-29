@@ -38,10 +38,17 @@ export function setPythonRunnerOrigin(origin: string | null | undefined): void {
   pythonRunner = runnerOrigin(origin, globalThis.location?.origin ?? 'http://localhost');
 }
 
+let where = 'this browser';
+/** The desktop app's window: Python's address is one the app itself serves, on a scheme of its own (app/electron/python-runner.ts). */
+export function sandboxesInApp(python: string | null): void {
+  pythonRunner = python;
+  where = 'the Cascade app';
+}
+
 function defaultMake(runtime: SandboxRuntime): BrowserSandbox | null {
-  if (runtime === 'python') return pythonRunner ? createPythonSandbox({ runnerOrigin: pythonRunner }) : null;
+  if (runtime === 'python') return pythonRunner ? createPythonSandbox({ runnerOrigin: pythonRunner, where }) : null;
   const image = linuxVmImage();
-  return image ? createLinuxSandbox({ image }) : null;
+  return image ? createLinuxSandbox({ image, where }) : null;
 }
 
 /** Who a sandbox is for: its chat, or, before the chat has an id, the run that will create it. */
