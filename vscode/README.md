@@ -13,12 +13,13 @@ Ask about your code, and watch a team of AI agents work on the answer. One plans
 - **Review a selection.** Right-click some code and choose **Cascade AI → Review Selection**, **Explain Selection**, **Suggest Tests** or **Ask About Selection**.
 - **Choose how much effort goes in.** **Fast** uses one model. **Balanced** lets Cascade decide. **Quality** can spend more for a more thorough result.
 - **See what it cost,** below each answer, when the model reports it.
+- **Set it up in VS Code:** your provider keys, a spending limit for each request, how much the models think, and whether they may search the web.
 
 ## Get started
 
 1. Open a project you trust, and click the Cascade icon in the bar at the side.
 2. Sign in with **Cascade**, **Google** or **GitHub**. Your browser opens for that.
-3. Cascade works with your own AI providers. On [cascadeai.in](https://cascadeai.in) add a provider under **Settings → API keys**, then choose **Settings → Connected apps → Save keys from this browser**, so that the extension can use it. The [guide](https://cascadeai.in/docs/other-apps) shows how.
+3. Cascade works with your own AI providers. Click the account icon, then **Provider keys**, and add a key of Anthropic, OpenAI, Google Gemini, OpenRouter or another service that works like OpenAI.
 4. Ask something.
 
 Want a look first? The account icon has **Preview agent activity** and an offline demo. Neither needs an account.
@@ -28,7 +29,8 @@ Want a look first? The account icon has **Preview agent activity** and an offlin
 - Nothing is sent until you do. You choose what to attach, and are asked before attached code goes out. There is no indexing in the background, and the extension collects no usage data.
 - Your message, what you attached and the recent messages of that chat go to cascadeai.in and to the AI providers you use there. They can charge you for it.
 - The extension reads what you attach. It does not change files or run commands.
-- Sign-ins are kept in VS Code's secret storage, and chats in this workspace. You can clear them at any time under **Chat history**.
+- Sign-ins and provider keys are kept in VS Code's secret storage. The keys go to cascadeai.in with each request, are used for that run and are not saved there. Signing out leaves them in VS Code: remove them under **Provider keys**.
+- Chats are kept in this workspace. You can clear them at any time under **Chat history**.
 - Some files that usually hold secrets, and text that looks like a key, are refused. That cannot catch everything, so check what you attach.
 
 ## Good to know
@@ -36,12 +38,14 @@ Want a look first? The account icon has **Preview agent activity** and an offlin
 - An answer is written while you watch. With OpenRouter, Ollama and OpenAI-compatible services it usually appears once it is complete.
 - A run may take as long as its agents are at work, and you can stop it at any time. Work that is done already may still be billed.
 - It needs a desktop version of VS Code, 1.95 or newer. It has been tested on Linux. Windows and macOS are not confirmed yet.
-- You can attach up to six items to a message, with 24,000 characters each and 48,000 together.
+- You can attach up to 20 items to a message, with 400,000 characters each and 1,000,000 together. That is about 10,000 lines of code in one file. What is too long for the model is shortened first.
+- A request stops at 50 cents, unless you set another **spending limit** in the settings. A big file can need more.
 
 ## If something does not work
 
 - **The browser does not come back to VS Code.** Use the browser on the same computer, and allow it to open the local address. Then cancel and sign in again.
-- **You are signed in, but a chat fails.** Check on [cascadeai.in](https://cascadeai.in) that a provider is saved under **Connected apps**, and that it has credit left.
+- **You are signed in, but a chat fails.** Open **Provider keys**, choose the key and then **Check**. See on the provider's website that it has credit left.
+- **You saved keys on the website for your apps.** Cascade uses those as long as there are none in VS Code.
 - **You had a test version before.** That one was named `cascade-ai-local.cascade-ai-vscode`. Uninstall it, or you see Cascade twice. You sign in once more, and its chats stay behind.
 
 Cascade also runs [on the web](https://cascadeai.in), on the desktop and in the terminal. It is [open source](https://github.com/Varun-SV/Cascade-AI) under the MIT licence.

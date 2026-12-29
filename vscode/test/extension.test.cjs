@@ -41,11 +41,11 @@ test('the request uses a supported route and sends only selection context', () =
 });
 
 test('empty, oversized and apparent private keys are rejected before transmission', () => {
-  for (const s of ['', '    ', 'a'.repeat(24001), 'csk_' + 'z'.repeat(43), '-----BEGIN PRIVATE KEY-----']) {
+  for (const s of ['', '    ', 'a'.repeat(400001), 'csk_' + 'z'.repeat(43), '-----BEGIN PRIVATE KEY-----']) {
     assert.throws(() => validateSelection(s));
   }
   assert.throws(() => requestBody({ ...input, question: 'csk_' + 'z'.repeat(43) }));
-  validateSelection('a'.repeat(24000));
+  validateSelection('a'.repeat(400000));
 });
 
 test('the answer to a review preserves cost, model, tier and token count', async () => {
@@ -66,7 +66,7 @@ test('the answer to a review preserves cost, model, tier and token count', async
 
 test('HTTP and malformed responses never echo provider messages', async () => {
   for (const [status, code, expected] of [
-    [401, 'invalid_api_key', 'Set API Key'], [400, 'no_provider_keys', 'Connected apps'],
+    [401, 'invalid_api_key', 'Set API Key'], [400, 'no_provider_keys', 'Provider Keys'],
     [429, '', 'limit'], [502, '', 'HTTP 502'],
   ]) {
     await assert.rejects(complete(input, key, new AbortController().signal, async () => reply({ error: { message: key, code } }, status)),

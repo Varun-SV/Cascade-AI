@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { CascadeError, validateSelection } = require('./cascade');
+const { CascadeError, maxQuestion, validateSelection } = require('./cascade');
 const { chooseContext, addParts } = require('./context');
 const { patience, streamChat } = require('./stream');
 const { recordActivity, finishActivity } = require('./activity');
@@ -12,7 +12,7 @@ const titleOf = text => text.trim().replace(/\s+/g, ' ').slice(0, 72);
 
 // Only prompts, answers, context labels and run facts are persisted. Pinned
 // file content lives in the extension host while this thread is open.
-function chatSession({ context, vscode, account, send, update, push }) {
+function chatSession({ context, vscode, account, send, update, push, settings }) {
   const { window, workspace } = vscode;
   const storage = context.workspaceState;
   const saved = storage?.get(storageKey);
@@ -59,6 +59,7 @@ function chatSession({ context, vscode, account, send, update, push }) {
   async function run({ question, mode }) {
     const text = question.trim();
     if (!text) throw new CascadeError('Type a message first.');
+    if (text.length > maxQuestion) throw new CascadeError('Keep your message under 100,000 characters, and attach the rest.');
     validateSelection(text);
     const saved = await account.current();
     if (!saved) throw new CascadeError('Sign in to Cascade or add an app key before sending.');
@@ -67,6 +68,7 @@ function chatSession({ context, vscode, account, send, update, push }) {
       const detail = [
         changed ? 'This chat used a different sign-in. Continuing shares recent messages with the current account.' : '',
         ...pins.map(p => `${p.name} · ${p.text.length.toLocaleString()} characters`),
+        pins.reduce((n, p) => n + p.text.length, 0) > 100000 ? 'That is a lot of text. Every agent that reads it costs money, so this can take longer and cost more.' : '',
         'Cascade and your providers receive these snapshots, your message and recent conversation. Check for secrets. Provider charges may apply.',
       ].filter(Boolean).join('\n');
       if (!await confirm('Send this context to Cascade?', 'Send message', detail)) return;
@@ -77,11 +79,13 @@ function chatSession({ context, vscode, account, send, update, push }) {
     if (closed) return;
     if (signedIn?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
 
+    const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0));
+    if (closed) return;
     const turn = {
       id: randomUUID(), question: text, mode, status: 'streaming', answer: '', startedAt: Date.now(),
       attachments: pins.map(p => p.name),
     };
-    const input = { mode, question: text, turns: current.turns.slice(), context: pins };
+    const input = { mode, question: text, turns: current.turns.slice(), context: pins, extra };
     if (!current.turns.length) current.title = titleOf(text);
     current.owner = saved.id;
     current.turns.push(turn);

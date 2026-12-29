@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Answers show tables and rules, and links with their address.
   - A model's thinking never stands in the answer, also where a model on a server of your own doesn't mark where it begins.
   - A selection goes only to the account that was signed in when you agreed to send it.
+- **VS Code preview 0.5.0: set up in VS Code, and big files.**
+  - Your provider keys can be added, checked and removed in VS Code. They are kept in its secret storage, go with each request, and are not saved by Cascade. Nobody has to save keys on the website for it any more.
+  - Settings for a spending limit, how much the models think, web search and long inputs.
+  - A file can have 400,000 characters, 24,000 before, and a message 1,000,000 with all that is attached. What is too long for the model is shortened.
+- **`/v1` takes Cascade's own settings for a run** in `cascade`: `thinking`, `max_cost_usd`, `max_tokens_per_run`, `web_search` and `extended_context`. With keys a user saved for apps, an app can only spend less than the limit.
 - **The `/v1` stream shows a sign of life** every 15 seconds while agents are at work and there is nothing to say yet, so that no proxy or app takes a long run for a dead connection. It is a comment, which readers of such streams leave out.
 
 ### Fixed

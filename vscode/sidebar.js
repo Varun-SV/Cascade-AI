@@ -1,6 +1,6 @@
 'use strict';
 
-const { modes, tasks } = require('./cascade');
+const { maxQuestion, modes, tasks } = require('./cascade');
 
 function selectionInfo(editor) {
   if (!editor || editor.selection.isEmpty) return { name: 'Select code in the editor', detail: 'Choose a snippet to get started.' };
@@ -19,7 +19,7 @@ function actionFor(message) {
   if (!message || typeof message.type !== 'string') return;
   if (message.type === 'send') {
     if (!modes.some(m => m.id === message.mode) || typeof message.question !== 'string' ||
-        !message.question.trim() || message.question.length > 12000) return;
+        !message.question.trim() || message.question.length > maxQuestion) return;
     return { type: 'send', mode: message.mode, question: message.question };
   }
   if (message.type === 'attach' && ['file', 'files', 'selection', 'outline'].includes(message.kind)) {
@@ -37,7 +37,7 @@ function actionFor(message) {
     if (message.task === 'ask' && !message.question.trim()) return;
     return { type: 'run', task: message.task, mode: message.mode, question: message.question.trim() };
   }
-  if (['ready', 'new', 'clearHistory', 'stop', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
+  if (['ready', 'new', 'clearHistory', 'stop', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'keys', 'settings', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
     return { type: message.type };
   }
 }
