@@ -7,7 +7,7 @@
 
 import { useEffect, useRef } from 'react';
 
-interface Step { close: () => void }
+interface Step { close: () => void; level: number }
 const steps: Step[] = [];
 let on = false;
 /** We are going back ourselves, for something that was closed by its own button. */
@@ -46,26 +46,35 @@ function onBack(): void {
   soon(); // one that did not close has its step again
 }
 
+/** What lies over what, where that is not the order in which things were opened: a screen that turns makes its pages while a window is open. */
+export const LEVEL = { page: 0, chat: 1, window: 2 } as const;
+
 /** While `open`, Back calls `close`. */
-export function useBackStep(open: boolean, close: () => void): void {
+export function useBackStep(open: boolean, close: () => void, level: number = LEVEL.window): void {
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
     if (!open) return;
-    const step: Step = { close: () => latest.current() };
-    steps.push(step);
+    const step: Step = { close: () => latest.current(), level };
+    let at = steps.length;
+    while (at > 0 && steps[at - 1]!.level > level) at--;
+    steps.splice(at, 0, step);
     forward();
     soon();
     return () => { steps.splice(steps.indexOf(step), 1); soon(); };
-  }, [open]);
+  }, [open, level]);
 }
+
+let listening = false;
 
 /** Where Back works like that: on a phone. On a wide screen everything is beside everything else. */
 export function useBackButton(enabled: boolean): void {
   useEffect(() => {
+    // For good: when the chat app goes (somebody signs out), its steps still have to be gone back.
+    if (!listening) window.addEventListener('popstate', onBack);
+    listening = true;
     on = enabled;
     soon();
-    window.addEventListener('popstate', onBack);
-    return () => { on = false; window.removeEventListener('popstate', onBack); };
+    return () => { on = false; soon(); };
   }, [enabled]);
 }

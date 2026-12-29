@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { useState } from 'react';
-import { useBackButton, useBackStep } from './back.js';
+import { LEVEL, useBackButton, useBackStep } from './back.js';
 
 /** What is open, by name, and a way to open and close it from outside. */
 let set: (name: string, open: boolean) => void;
 let open: string[] = [];
 const stays = new Set<string>();
 
-function Thing({ name, close }: { name: string; close: () => void }) { useBackStep(true, close); return null; }
+function Thing({ name, close }: { name: string; close: () => void }) { useBackStep(true, close, name === 'chat' ? LEVEL.chat : undefined); return null; }
 function Page({ phone = true }: { phone?: boolean }) {
   const [names, setNames] = useState<string[]>([]);
   open = names;
@@ -58,6 +58,16 @@ describe('the Back button of a phone', () => {
     act(() => { set('sheet', true); });
     expect(steps()).toBe(2);
     await back(); expect([open, steps()]).toEqual([['chat'], 1]);
+  });
+
+  it('closes a window before the chat below it, also where the chat came after it', async () => {
+    render(<Page />);
+    act(() => { set('window', true); }); await settled();
+    act(() => { set('chat', true); }); await settled();
+    act(() => { set('sheet', true); }); await settled();
+    await back(); expect([open, steps()]).toEqual([['window', 'chat'], 2]);
+    await back(); expect([open, steps()]).toEqual([['chat'], 1]);
+    await back(); expect([open, steps()]).toEqual([[], 0]);
   });
 
   it('keeps the step of something that does not close', async () => {

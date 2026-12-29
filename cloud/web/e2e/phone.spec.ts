@@ -280,6 +280,30 @@ test('a question about a very long text waits with its chat, and Back leads to t
   }
 });
 
+test('when the screen turns, the chat stays, and Back closes the window over it first', async ({ page }) => {
+  const model = await startModel();
+  try {
+    await signIn(page, model.url);
+    await page.setViewportSize({ width: 1024, height: 740 });
+    await page.getByLabel('Message Cascade').fill('Half a thought');
+    await page.getByRole('button', { name: 'Account' }).click();
+    await page.getByRole('menuitem', { name: 'Settings' }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await expect(settings).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect(page.getByRole('navigation', { name: 'Pages' })).toBeAttached();
+    await page.goBack();
+    await expect(settings).toHaveCount(0);
+    await expect(page.getByLabel('Message Cascade')).toBeInViewport();
+    await expect(page.getByLabel('Message Cascade')).toHaveValue('Half a thought');
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeInViewport();
+    await expect(page.getByLabel('Message Cascade')).not.toBeInViewport();
+  } finally {
+    await model.close();
+  }
+});
+
 test('no page is wider than the phone, and each can be installed', async ({ page, request }) => {
   const model = await startModel();
   try {

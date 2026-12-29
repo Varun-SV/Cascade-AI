@@ -37,7 +37,7 @@ import Toaster from './components/Toaster.js';
 import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
 import { usePageVisible } from './lib/usePageVisible.js';
-import { useBackButton, useBackStep } from './lib/back.js';
+import { LEVEL, useBackButton, useBackStep } from './lib/back.js';
 import { InOrder } from './lib/inOrder.js';
 import { keepPhoneScreen, phoneScreen, type PhoneTab } from './lib/phoneScreen.js';
 import { hasPendingPrompt } from './lib/pendingPrompt.js';
@@ -125,8 +125,10 @@ export default function App({ user, config, onSignedOut }: Props) {
   const cameNow = useRef(phoneScreen() === null);
   useEffect(() => { if (!desktop) keepPhoneScreen({ tab, chat: chatOver }); }, [desktop, tab, chatOver]);
   useBackButton(!desktop);
-  useBackStep(!desktop && tab !== 'runs', () => setTab('runs'));
-  useBackStep(!desktop && chatOver, () => setChatOver(false));
+  useBackStep(!desktop && tab !== 'runs', () => setTab('runs'), LEVEL.page);
+  useBackStep(!desktop && chatOver, () => setChatOver(false), LEVEL.chat);
+  // Beside a sidebar the chat is always in sight. It stays so when the screen turns.
+  useEffect(() => { if (desktop) setChatOver(true); }, [desktop]);
   const chatPane = useRef<HTMLElement>(null);
   // Out of sight, its microphone is off.
   useEffect(() => { if (!desktop && !chatOver) pageDictation().leave(); }, [desktop, chatOver]);
