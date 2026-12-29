@@ -2,16 +2,24 @@
  * The skills a run may choose from by itself: for each section and each piece of work the one
  * that fits, or none.
  *
- * Whoever plans the work is shown a few of them, by name and what they are for, and names one
- * where it clearly fits. Only an agent that was given one reads its instructions. So the
- * number of skills a person has changes neither what a run costs nor how hard the choice is:
- * the few that are shown are picked here, by their words, without a model.
+ * Whoever plans the work is shown them, by name and what they are for, and names one where it
+ * clearly fits. Only an agent that was given one reads its instructions, so the number of skills
+ * a person has changes little about what a run costs. Of very many, those with the most words
+ * in common with the request are shown.
  */
 import type { SkillOffer } from '../../types.js';
 import { partialTagTail, splitReasoning } from '../../utils/reasoning.js';
 
-/** More than a handful, and models choose worse. */
-export const SKILLS_SHOWN = 5;
+/**
+ * A line each. Five were shown at first, picked by their words, then thirty. Measured with 14 and
+ * with 40 skills and real models: the model took the right one nearly every time it was in the
+ * list, and where none was taken though one would have fitted, the list had mostly left it out.
+ * "Is this function all right to go live?" shares no word with "Reviews code for bugs".
+ */
+export const SKILLS_SHOWN = 60;
+
+/** So many a single worker may work by, each in its own part. */
+export const SKILLS_AT_ONCE = 3;
 
 /** What a plan says of work that needs none though its section has one. */
 const NONE = 'none';
@@ -19,10 +27,13 @@ const NONE = 'none';
 const COMMON = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'are', 'was', 'you', 'your', 'our', 'can', 'please', 'make', 'use', 'when', 'what', 'how', 'any', 'all', 'one', 'its', 'has', 'have', 'not', 'but', 'about', 'skill',
   'in', 'on', 'of', 'to', 'is', 'it', 'be', 'as', 'at', 'by', 'or', 'an', 'do', 'if', 'me', 'my', 'we', 'us', 'so', 'no', 'up']);
 
-/** The words of a text, alike for one and many: "reports" is "report". */
+/** One form for several: "queries" and "query", "notes" and "note", "writing" and "write". */
+const stem = (w: string): string => (w.length < 4 ? w
+  : w.replace(/ies$/, 'y').replace(/(?<=s|x|z|ch|sh)es$/, '').replace(/(?<=[^s])s$/, '').replace(/ing$/, '').replace(/e$/, ''));
+
 function words(text: string): Set<string> {
   const found = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map((w) => (w.length > 3 ? w.replace(/(?:ing|es|s)$/, '') : w)));
+  return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map(stem));
 }
 
 export interface ShownSkill { key: string; skill: SkillOffer }
@@ -107,23 +118,25 @@ ${list}
 }
 
 /** The instructions, for the agent that works by them. */
-export function skillBlock(skill: SkillOffer | undefined): string {
-  if (!skill) return '';
-  return `
-How the user wants work of this kind done (their skill "${line(skill.name, 80)}"). Follow it in how you do the work and how you write it down. It adds no work of its own, and what the request asks for wins wherever the two differ:
+export function skillBlock(...skills: Array<SkillOffer | undefined>): string {
+  return skills.flatMap((skill) => (skill ? [`
+How the user wants work of this kind done (their skill "${line(skill.name, 80)}"). Follow it in how you do the part of the work it is for, and how you write that part down. Whatever else is asked for, do that as well, in full, as you would without it: where the skill says "only" or "nothing else", it speaks of its own part. It adds no work of its own, and what the request asks for wins wherever the two differ:
 <skill>
 ${skill.instructions.trim()}
 </skill>
-`;
+That was for its own part. Whatever else was asked for is still to be done, in full.
+`] : [])).join('');
 }
 
 /** For whoever checks one agent's work: what was done as told is not a fault. */
-export function skillForCheck(skill: SkillOffer | undefined): string {
-  return skill ? `How it was to be done, by the user's skill "${line(skill.name, 80)}". Form, length, language and tone are right where they follow it:
-<skill>
+export function skillForCheck(...skills: SkillOffer[]): string {
+  if (!skills.length) return '';
+  const one = (skill: SkillOffer) => `<skill name="${line(skill.name, 80).replaceAll('"', "'")}">
 ${skill.instructions.trim()}
 </skill>
-` : '';
+`;
+  return `How it was to be done, by ${skills.length > 1 ? 'these skills' : 'this skill'} of the user's. In the part of the work that a skill is for, form, length, language and tone are right where they follow it. Anything else the assignment asks for has to be there all the same: left out because a skill says "only" or "nothing else", it fails "completeness".
+${skills.map(one).join('')}`;
 }
 
 /** For whoever writes the whole from parts done by different skills, before such a part. By name: the instructions would be taken for all of it. */
@@ -144,7 +157,7 @@ export function followsNote(skills: ReadonlyArray<SkillOffer | undefined>): stri
 export function offerToWorker(choice: SkillChoice | undefined, tool: string | undefined): string {
   const list = tool && choice?.block();
   return list ? `
-SKILLS the user has, each a way of doing some kind of work. If one clearly fits what is asked, call ${tool} with its key before you start, and follow what it says. Most work needs none: when in doubt, go on without, and say nothing about them.
+SKILLS the user has, each a way of doing some kind of work. If one clearly fits what is asked, or a part of it, call ${tool} with its key before you start, and follow what it says there. Where several parts have one each, call it for each. Most work needs none: when in doubt, go on without, and say nothing about them.
 ${list}
 ` : '';
 }
@@ -235,7 +248,7 @@ export function useSkillTool(keys: readonly string[], taken: ReadonlySet<string>
   while (taken.has(name)) name = `cascade_${name}`;
   return {
     name,
-    description: 'Read the instructions of one of the user\'s skills listed in your first message, to do this work the way it says. Only when one clearly fits what is asked; call it before you start, and at most once.',
+    description: 'Read the instructions of one of the user\'s skills listed in your first message, to do this work the way it says. Only when one clearly fits what is asked, or a part of it. Call it before you start, once for each skill you need.',
     inputSchema: { type: 'object', properties: { skill: { type: 'string', enum: [...keys], description: 'The key of the skill, as listed.' } }, required: ['skill'] },
   };
 }
