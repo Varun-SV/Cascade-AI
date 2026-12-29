@@ -27,7 +27,7 @@
 import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { putBackInto, ReasoningStream, withoutReasoning } from '#cascade-ai';
 import { RunActivity } from './run-activity.js';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
@@ -156,6 +156,37 @@ export interface ParsedCompletionRequest {
   maxTokens?: number;
   /** Caller-supplied provider credentials (`extra_body`), when present. */
   providers?: unknown;
+  /** Cascade's own settings for this run. */
+  settings?: RunSettings;
+}
+
+/**
+ * Cascade's own settings for one run: `cascade` in the body (the OpenAI SDK's
+ * `extra_body`). They are the website's, within the same bounds. A name that is
+ * not known here is refused: nobody should believe in a limit that is not there.
+ */
+const RunSettingsSchema = z.object({
+  thinking: z.enum(['auto', 'off', 'low', 'medium', 'high']),
+  max_cost_usd: z.number().min(0.05).max(25),
+  max_tokens_per_run: z.number().int().min(1_000).max(2_000_000),
+  web_search: z.boolean(),
+  /** An input over the model's window is shortened to fit, where it would fail. */
+  extended_context: z.boolean(),
+}).partial().strict();
+
+type RunSettings = z.infer<typeof RunSettingsSchema>;
+
+/** In a run's own terms. `ownKeys`: whoever asks pays with keys of their own, sent along. */
+export function runSettings(settings: RunSettings, ownKeys: boolean, defaultCostUsd: number): Partial<ChatRunPayload> {
+  const { thinking, max_cost_usd: cost, max_tokens_per_run: tokens, web_search: web, extended_context: extended } = settings;
+  return {
+    ...(thinking ? { thinking } : {}),
+    // Keys that somebody keeps here for apps: an app can spend less with them than the limit, not more.
+    ...(cost !== undefined ? { maxCostPerRunUsd: ownKeys ? cost : Math.min(cost, defaultCostUsd) } : {}),
+    ...(tokens !== undefined ? { maxTokensPerRun: tokens } : {}),
+    ...(web !== undefined ? { webSearch: web } : {}),
+    ...(extended ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}),
+  };
 }
 
 /** Flattens OpenAI's string-or-parts `content` into plain text. */
@@ -291,6 +322,11 @@ export function parseCompletionRequest(
     includeUsage = flag === true;
   }
 
+  const settings = RunSettingsSchema.optional().safeParse(body['cascade'] ?? undefined);
+  if (!settings.success) {
+    return { ok: false, status: 400, body: openAiError(`cascade: ${formatZodError(settings.error)}`, 'invalid_request_error', 'cascade') };
+  }
+
   return {
     ok: true,
     value: {
@@ -303,6 +339,7 @@ export function parseCompletionRequest(
       ...(temperature !== undefined ? { temperature } : {}),
       ...(maxTokens !== undefined ? { maxTokens } : {}),
       ...(body['providers'] !== undefined ? { providers: body['providers'] } : {}),
+      ...(settings.data ? { settings: settings.data } : {}),
     },
   };
 }
@@ -669,6 +706,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
         // reading of a stateless protocol.
         ...(request.history.length ? { seedHistory: request.history } : {}),
         ...runControlsForModel(request.model),
+        ...(request.settings ? runSettings(request.settings, request.providers !== undefined, env.MAX_COST_PER_RUN_USD) : {}),
         ...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}),
         // temperature/max_tokens have an honest home: the per-tier generation
         // knobs. Applied uniformly across tiers, since one OpenAI-shaped value
