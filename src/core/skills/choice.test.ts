@@ -278,10 +278,21 @@ describe('a run that may choose skills', () => {
     // Begins alike, and is an answer.
     expect(shown('[[', '1, 2], [3, 4]]')).toEqual({ now: ['', '[[1, 2], [3, 4]]'], end: '' });
     expect(shown('[[')).toEqual({ now: [''], end: '[[' });
-    // What it thinks before it asks is not shown as an answer; before an answer, it comes with it.
-    expect(shown('<th', 'ink>', 'Biology fits.', '</think>', '[[skill:k1]]').now.join('')).toBe('');
-    expect(shown('<think>', 'Hm.', '</think>\n', 'Plants').now).toEqual(['', '', '', '<think>Hm.</think>\nPlants']);
-    expect([askedFor('[[skill: K1 ]]'), askedFor('<think>x</think>\n[[skill:k2]]'), askedFor('Use [[skill:k2]]'), askedFor('')]).toEqual(['K1', 'k2', undefined, undefined]);
+    // What it thinks is shown as it comes, and nothing of the asking after it: also where the model's own template opened the thinking.
+    expect(shown('<th', 'ink>', 'Biology fits.', '</think>', '[[skill:k1]]').now.join('')).toBe('<think>Biology fits.</think>');
+    expect(shown('Biology fits.\n', '</think>\n', '[[skill:k1]]').now.join('')).toBe('Biology fits.\n</think>');
+    expect(shown('That is one for the teacher: ', '[[sk', 'ill:k1]]').now.join('')).toBe('That is one for the teacher:');
+    // Named in what it thought, and not asked for.
+    const thought = ['<think>Not [[skill:', 'k1]] here.', '</think>', 'Plants'];
+    expect(shown(...thought)).toEqual({ now: ['<think>Not', '', ' [[skill:k1]] here.</think>', 'Plants'], end: '' });
+    // Nothing of an answer is lost.
+    const odd = 'A list `[[` of [[s]] and\n\n  "[[skills" **[**. ';
+    for (const size of [1, 2, 3, 7]) {
+      const { now, end } = shown(...(odd.match(new RegExp(`[^]{1,${size}}`, 'g')) ?? []));
+      expect(now.join('') + end, String(size)).toBe(odd);
+    }
+    expect([askedFor('[[skill: K1 ]]'), askedFor('<think>x</think>\n[[skill:k2]]'), askedFor('x\n</think>\n[[skill:k2]]'), askedFor('Use [[skill:k2]]'), askedFor('<think>[[skill:k2]]</think>Plants'), askedFor('')])
+      .toEqual(['K1', 'k2', 'k2', 'k2', undefined, undefined]);
   });
 
   it('asks for nothing of the kind where there are none', async () => {

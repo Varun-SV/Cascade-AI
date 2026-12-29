@@ -8,7 +8,7 @@
  * the few that are shown are picked here, by their words, without a model.
  */
 import type { SkillOffer } from '../../types.js';
-import { splitReasoning } from '../../utils/reasoning.js';
+import { partialTagTail, splitReasoning } from '../../utils/reasoning.js';
 
 /** More than a handful, and models choose worse. */
 export const SKILLS_SHOWN = 5;
@@ -151,8 +151,9 @@ ${list}
 
 /** A quick answer is one call without tools. It asks for a skill by saying this in the place of an answer, and is asked again. */
 const ASK = '[[skill:';
-/** What may stand around it. */
-const DRESS = /^[\s`*"']+/;
+/** What may stand around it: a space, or the marks of code, bold and a quotation. */
+const AROUND = ' \n\r\t`*"\'';
+const THOUGHT = '</think>';
 
 /** What a quick answer is told of them. */
 export function offerToQuickAnswer(choice: SkillChoice | undefined): string {
@@ -163,28 +164,64 @@ SKILLS the user has, each a way of doing some kind of work. If one clearly fits 
 ${list}` : '';
 }
 
-/** The skill that a reply asks for, as it names it. */
+/** The skill that a reply asks for, as it names it. One it only thought about is not asked for. */
 export function askedFor(reply: string): string | undefined {
-  return /^\[\[skill:([^\]\n]*)\]\]/i.exec(splitReasoning(reply).answer.replace(DRESS, ''))?.[1]!.trim();
+  return /\[\[skill:([^\]\n]*)\]\]/i.exec(splitReasoning(reply).answer)?.[1]!.trim();
 }
 
-/** A quick answer as it comes in, held back for as long as it may be asking for a skill. */
+/**
+ * A quick answer as it comes in, without the asking for a skill: whatever may be the beginning
+ * of that is held back, wherever it stands. What was shown can't be taken back from a caller of the SDK.
+ */
 export class HeldReply {
   private held = '';
-  private begun = false;
 
   /** What can be shown now. */
   push(text: string): string {
-    if (this.begun) return text;
     this.held += text;
-    const answer = splitReasoning(this.held).answer.replace(DRESS, '').toLowerCase();
-    const open = !answer || answer.startsWith(ASK) || [ASK, '<think>', '<thinking>', '<reasoning>'].some((o) => o.startsWith(answer));
-    return open ? '' : this.rest();
+    const low = this.held.toLowerCase();
+    let at = low.indexOf(ASK);
+    // Named in what it thought.
+    for (let end = low.indexOf(THOUGHT, at); at >= 0 && end >= 0; end = low.indexOf(THOUGHT, at)) at = low.indexOf(ASK, end);
+    let cut = at >= 0 ? at : low.length - partialTagTail(low, ASK);
+    while (cut > 0 && AROUND.includes(low[cut - 1]!)) cut--;
+    const now = this.held.slice(0, cut);
+    this.held = this.held.slice(cut);
+    return now;
   }
 
   /** What is left of it, when it was an answer after all. */
   rest(): string {
-    this.begun = true;
+    const all = this.held;
+    this.held = '';
+    return all;
+  }
+}
+
+/**
+ * The second reply, after what was shown of the first. A model whose template opens its thinking
+ * closes it again: of two such closes the first would be taken for the end of all of it, and the
+ * second thinking for the answer. So that one is left out.
+ */
+export class SecondReply {
+  private held = '';
+  private waits: boolean;
+
+  constructor(shown: string) {
+    this.waits = shown.toLowerCase().includes(THOUGHT) && !shown.toLowerCase().includes('<think>');
+  }
+
+  push(text: string): string {
+    if (!this.waits) return text;
+    this.held += text;
+    const end = this.held.toLowerCase().indexOf(THOUGHT);
+    if (end < 0) return '';
+    this.waits = false;
+    this.held = this.held.slice(end + THOUGHT.length);
+    return this.rest();
+  }
+
+  rest(): string {
     const all = this.held;
     this.held = '';
     return all;

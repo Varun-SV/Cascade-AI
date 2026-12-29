@@ -110,7 +110,7 @@ import {
 import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
 import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
-import { askedFor, HeldReply, offerToQuickAnswer, SkillChoice, skillBlock } from './skills/choice.js';
+import { askedFor, HeldReply, offerToQuickAnswer, SecondReply, SkillChoice, skillBlock } from './skills/choice.js';
 import { withoutReasoning } from '../utils/reasoning.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
@@ -3330,7 +3330,7 @@ ${prompt}`
       this.emit('stream:token', { tierId: 'fast', text, primary: true });
       options.streamCallback?.({ text, finishReason: null });
     };
-    const ask = (rules: string, held?: HeldReply) => this.router.generate(
+    const ask = (rules: string, held?: { push(text: string): string }) => this.router.generate(
       tier,
       { messages, systemPrompt: systemPrompt + rules, maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
       (chunk) => show(held ? held.push(chunk.text) : chunk.text),
@@ -3353,9 +3353,11 @@ ${prompt}`
         spent = result.usage;
         const before = streamed;
         streamed = '';
-        result = await ask(skillBlock(skill));
-        // Thinking that a model's own template opened looks like an answer until it closes.
-        if (before) this.emit('stream:replace', { tierId: 'fast', text: withoutReasoning(result.content || streamed), primary: true });
+        const second = new SecondReply(before);
+        result = await ask(skillBlock(skill), second);
+        show(second.rest());
+        // It said something before it asked: only the answer is the answer.
+        if (withoutReasoning(before).trim()) this.emit('stream:replace', { tierId: 'fast', text: withoutReasoning(result.content || streamed), primary: true });
       }
     } catch (err) {
       // Mirror the orchestrated path: a cancel resolves (with whatever streamed)
