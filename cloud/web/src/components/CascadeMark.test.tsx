@@ -22,9 +22,9 @@ const opacities = (name: string): number[] => {
   expect(start, name).toBeGreaterThanOrEqual(0);
   return [...block(start).matchAll(/opacity:\s*([\d.]+)/g)].map((m) => Number(m[1]));
 };
-/** Every rule for the lit arcs: its selector and its body. */
+/** Every rule for the arcs of the lit mark: its selector and its body. */
 const litRules = (): Array<{ selector: string; body: string }> =>
-  [...css.matchAll(/([^{}]*\.cascade-mark-lit > path\[data-on='1'\][^{}]*)\{([^}]*)\}/g)].map((m) => ({ selector: m[1]!.trim(), body: m[2]! }));
+  [...css.matchAll(/([^{}]*\.cascade-mark-lit > path[^{}]*)\{([^}]*)\}/g)].map((m) => ({ selector: m[1]!.trim(), body: m[2]! }));
 
 afterEach(cleanup);
 
@@ -36,7 +36,17 @@ describe('the status mark, lit by the tiers working now', () => {
     expect([...svg.querySelectorAll('path')].map((p) => p.getAttribute('data-on'))).toEqual(['0', '0', '1']);
   });
 
-  // The report: one tier working for minutes, and the mark looked frozen. A lit
+  // The report: with only the planner at work, the lower two arcs stayed pale for as long as it
+  // took, and the mark looked broken. All three light up; who is at work shows by the glow.
+  it('lights all three arcs, and lets the ones at work glow', () => {
+    const moving = litRules().filter((r) => /animation(-name)?\s*:/.test(r.body));
+    expect(moving.length).toBeGreaterThanOrEqual(3);
+    for (const r of moving) expect(r.selector).toMatch(/\.cascade-mark-lit > path$/);
+    for (const r of litRules().filter((x) => x.selector.includes('data-on'))) expect(r.body, r.selector).not.toMatch(/opacity|animation/);
+    expect(litRules().find((r) => r.selector.endsWith("path[data-on='1']"))?.body).toMatch(/drop-shadow/);
+  });
+
+  // An earlier report: one tier working for minutes, and the mark looked frozen. A lit
   // arc breathed from 0.75 to 1, too shallow to read as moving.
   it('a lit arc pulses deep enough to be seen moving', () => {
     const steps = opacities('cascadeLit');
@@ -46,10 +56,10 @@ describe('the status mark, lit by the tiers working now', () => {
   // With less motion asked for (the OS setting, or Settings → Reduce motion),
   // the lit arcs used to stop altogether: a busy run showed a still mark.
   it('with less motion asked for, it still pulses, without the travel', () => {
-    const reduced = litRules().filter((r) => /animation\s*:/.test(r.body));
+    const reduced = litRules().filter((r) => /animation(-name)?\s*:/.test(r.body));
     expect(reduced.length).toBeGreaterThanOrEqual(3);
     for (const r of reduced) expect(r.body, r.selector).not.toMatch(/animation\s*:\s*none/);
-    expect(css).not.toMatch(/\.cascade-mark-lit > path\[data-on='1'\],[^{]*\{\s*animation:\s*none/);
+    expect(css).not.toMatch(/\.cascade-mark-lit > path,[^{]*\{\s*animation:\s*none/);
     const still = opacities('cascadeLitStill');
     expect(Math.max(...still) - Math.min(...still)).toBeGreaterThanOrEqual(0.5);
     expect(block(css.indexOf('@keyframes cascadeLitStill'))).not.toMatch(/transform/);
@@ -61,14 +71,14 @@ describe('the status mark, lit by the tiers working now', () => {
   it("the app's Reduce motion setting doesn't cut the pulse to a single frame", () => {
     const global = block(css.indexOf(':root[data-reduce-motion="1"] *,'));
     expect(global).toMatch(/animation-duration:\s*0\.001ms !important/);
-    const keep = /:root\[data-reduce-motion="1"\] \.cascade-mark-lit > path\[data-on='1'\] \{([^}]*)\}/.exec(css);
+    const keep = /:root\[data-reduce-motion="1"\] \.cascade-mark-lit > path \{([^}]*)\}/.exec(css);
     expect(keep, 'an override for the lit arcs').not.toBeNull();
     expect(keep![1]).toMatch(/animation-duration:\s*[1-9][\d.]*s !important/);
     expect(keep![1]).toMatch(/animation-iteration-count:\s*infinite !important/);
   });
 
-  it('several lit arcs light in tier order, top down', () => {
-    expect(css).toMatch(/\.cascade-mark-lit > path:nth-child\(2\)\[data-on='1'\] \{ animation-delay: 0\.18s; \}/);
-    expect(css).toMatch(/\.cascade-mark-lit > path:nth-child\(3\)\[data-on='1'\] \{ animation-delay: 0\.36s; \}/);
+  it('the arcs light in tier order, top down', () => {
+    expect(css).toMatch(/\.cascade-mark-lit > path:nth-child\(2\) \{ animation-delay: 0\.18s; \}/);
+    expect(css).toMatch(/\.cascade-mark-lit > path:nth-child\(3\) \{ animation-delay: 0\.36s; \}/);
   });
 });
