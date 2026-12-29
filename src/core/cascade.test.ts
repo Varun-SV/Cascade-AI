@@ -3,8 +3,6 @@ import { Cascade, buildContextualPrompt, secretValuesIn } from './cascade.js';
 import type { CascadeConfig, ConversationMessage } from '../types.js';
 import { ACTING_INTEGRITY_RULE } from './tiers/integrity.js';
 import { SkillChoice } from './skills/choice.js';
-import { CascadeCancelledError } from '../utils/retry.js';
-import { withoutReasoning } from '../utils/reasoning.js';
 
 const baseConfig: CascadeConfig = {
   version: '1.0',
@@ -720,53 +718,22 @@ describe('Fast answer (direct single-model path)', () => {
     expect((cascade as any).decisionLog?.some((d: { detail: string }) => /Fast answer/.test(d.detail))).toBe(true);
   });
 
-  /** A quick answer with a skill to take up: what the caller of the SDK is streamed, call by call as the model writes it. */
-  const withSkill = async (...calls: Array<string[] | Error>) => {
+  it('streams the answer only, and nothing of how its skill was decided', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
-    const generate = vi.fn(async (_tier: string, _opts: any, onChunk?: (c: { text: string }) => void) => {
-      const call = calls[generate.mock.calls.length - 1]!;
-      const pieces = call instanceof Error ? ['Pla'] : call;
+    const generate = vi.fn(async (tier: string, _opts: any, onChunk?: (c: { text: string }) => void) => {
+      const pieces = tier === 'T3' ? ['{"skills":', '["k1"]}'] : ['Plants eat ', 'light.'];
       for (const text of pieces) onChunk?.({ text });
-      if (call instanceof Error) throw call;
       return { content: pieces.join(''), usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8, estimatedCostUsd: 0.0001 }, finishReason: 'stop' };
     });
     const skills = new SkillChoice([{ id: 'b', name: 'Biology teacher', description: 'Teaches biology', instructions: 'HOW TO' }], 'What is photosynthesis?');
-    (cascade as any).router = { ...mockRouter(generate), getSkills: () => skills };
+    (cascade as any).router = { ...mockRouter(generate), getSkills: () => skills, quickTier: () => 'T3', getTierModel: () => midModel, isPrivateModel: () => false };
     let given = '';
     let page = '';
     cascade.on('stream:token', (e: { text: string }) => { page += e.text; });
-    cascade.on('stream:replace', (e: { text: string }) => { page = e.text; });
-    const result = await (cascade as any).runFastAnswer({ prompt: 'What is photosynthesis?', streamCallback: (c: { text: string }) => { given += c.text; } }, Date.now(), 'task-fast');
-    return { given, page, output: result.output as string, calls: generate.mock.calls.length };
-  };
-
-  it('never streams the asking for a skill, also after thinking that its template opened', async () => {
-    const thinks = ['Biology fits.\n', '</think>\n', '[[skill:k1]]'];
-    for (const [first, second] of [
-      [thinks, ['Plants eat ', 'light.']],
-      [thinks, ['Simple words.\n', '</think>\n', 'Plants eat ', 'light.']],
-      [['<think>Biology fits.', '</think>', '[[skill:k1]]'], ['<think>Simple words.', '</think>', 'Plants eat ', 'light.']],
-      [['[[sk', 'ill:k1]]'], ['Plants eat ', 'light.']],
-    ] as const) {
-      const r = await withSkill([...first], [...second]);
-      expect(r.given).not.toMatch(/skill/);
-      expect(r.page).not.toMatch(/skill/);
-      // All that came, thinking apart, is the one answer.
-      expect(withoutReasoning(r.given).trim()).toBe('Plants eat light.');
-      expect(withoutReasoning(r.page).trim()).toBe('Plants eat light.');
-      expect(r.calls).toBe(2);
-    }
-    // Said something before it asked: the page has the answer in its place.
-    expect((await withSkill(['One for the teacher: ', '[[skill:k1]]'], ['Plants eat light.'])).page).toBe('Plants eat light.');
-    // A second reply that never closes its thinking is shown at its end.
-    expect((await withSkill(thinks, ['Plants.'])).given).toBe('Biology fits.\n</think>Plants.');
-  });
-
-  it('leaves nothing of it behind either when the second call is stopped', async () => {
-    for (const first of [['Biology fits.\n', '</think>\n', '[[skill:k1]]'], ['[[skill:k1]]']]) {
-      const r = await withSkill(first, new CascadeCancelledError('Stopped'));
-      expect(`${r.given}|${r.page}|${r.output}`).not.toMatch(/skill/);
-    }
+    const { output } = await (cascade as any).runFastAnswer({ prompt: 'What is photosynthesis?', streamCallback: (c: { text: string }) => { given += c.text; } }, Date.now(), 'task-fast');
+    expect([given, page, output]).toEqual(Array(3).fill('Plants eat light.'));
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(generate.mock.calls[1]![1].systemPrompt).toContain('HOW TO');
   });
 
   it('marks what a provider gives out as a summary of its thinking, and nothing else', async () => {

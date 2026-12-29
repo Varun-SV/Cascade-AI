@@ -12,6 +12,7 @@ import type { EscalationContext,
   CascadeRunOptions,
   CascadeRunResult,
   ConversationMessage,
+  ModelInfo,
   ImageAttachment,
   PermissionRequest,
   ProviderType,
@@ -110,8 +111,8 @@ import {
 import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
 import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
-import { askedFor, HeldReply, offerToQuickAnswer, SecondReply, SkillChoice, skillBlock } from './skills/choice.js';
-import { withoutReasoning } from '../utils/reasoning.js';
+import { SkillChoice, skillBlock } from './skills/choice.js';
+import { workspaceNeed, workspaceQuestion, type WorkspaceNeed } from './workspace-offer.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -161,6 +162,12 @@ ${prompt}`;
 
 /** How long the small model has to say what a message sent mid-run is, before the next one is asked. */
 const SORT_TIMEOUT_MS = 15_000;
+
+/** How long a small question about a request may take: which skills it calls for, whether it needs something to be run. */
+const QUESTION_TIMEOUT_MS = 20_000;
+
+/** Who is asked such a question: the tier, or this very model. */
+interface AskedBy { tier: TierRole; model?: ModelInfo }
 
 export class Cascade extends EventEmitter {
   private router: CascadeRouter;
@@ -1092,8 +1099,9 @@ export class Cascade extends EventEmitter {
    * + map-reduce — confirm-gated) so the run fits the model's window. Returns a
    * new options object with the compacted prompt/history; a no-op when disabled,
    * when nothing overflows, or when the model window isn't known yet.
+   * `part`: a run does the two apart, the input only once it is known what goes in it.
    */
-  private async applyExtendedContext(options: CascadeRunOptions): Promise<CascadeRunOptions> {
+  private async applyExtendedContext(options: CascadeRunOptions, part?: 'history' | 'input'): Promise<CascadeRunOptions> {
     const ec = this.config.extendedContext;
     if (!ec?.enabled) return options;
     const windowTokens = this.router.getReferenceContextWindow();
@@ -1118,7 +1126,7 @@ export class Cascade extends EventEmitter {
     let prompt = options.prompt;
 
     // 1. History overflow → rolling summary (automatic; one cheap call).
-    if (history.length > 4 && needsCompaction(messagesTokens(history), windowTokens, reserve)) {
+    if (part !== 'input' && history.length > 4 && needsCompaction(messagesTokens(history), windowTokens, reserve)) {
       try {
         const before = history.length;
         history = await rollingSummary(history, { summarize, keepRecent: 4, targetTokens: budget });
@@ -1131,7 +1139,7 @@ export class Cascade extends EventEmitter {
 
     // 2. Single oversized input → chunk + map-reduce (confirm-gated; expensive).
     const inputTokens = estimateTokens(prompt);
-    if (inputTokens > windowTokens) {
+    if (part !== 'history' && inputTokens > windowTokens) {
       const chunkTokens = Math.max(256, Math.floor(budget / 3));
       const estChunks = Math.ceil(inputTokens / chunkTokens);
       const approved = await this.requestContextApproval({ inputTokens, windowTokens, multiplier, estChunks });
@@ -2483,14 +2491,88 @@ ${prompt}`
   private skillsFor(options: CascadeRunOptions): SkillChoice | undefined {
     if (!options.skills?.length) return undefined;
     const said = new Set<string>();
-    // "And now the same for March": what it is about was said before.
-    const before = (options.conversationHistory ?? []).filter((m) => m.role === 'user' && typeof m.content === 'string').slice(-2).map((m) => m.content as string);
-    return new SkillChoice(options.skills, [...before, options.shownPrompt ?? options.routingPrompt ?? options.prompt].join('\n'), (skill, title) => {
+    return new SkillChoice(options.skills, options.shownPrompt ?? options.routingPrompt ?? options.prompt, this.saidBefore(options), (skill, title) => {
       this.recordDecision('skill', `“${skill.name}” for “${isInternalTaskLabel(title) ? 'Your request' : title}”`);
       if (said.has(skill.id)) return;
       said.add(skill.id);
       this.emit('skill:used', { id: skill.id, name: skill.name });
     });
+  }
+
+  /** The last two things the person said. "And now the same for March": what it is about was said before. */
+  private saidBefore(options: CascadeRunOptions): string[] {
+    return (options.conversationHistory ?? []).filter((m) => m.role === 'user' && typeof m.content === 'string').slice(-2).map((m) => m.content as string);
+  }
+
+  /**
+   * One small question about the request, asked before the work begins. What it is for goes on without
+   * an answer: that is no reason to stop.
+   * `by`: who is asked, where the run does not ask the model that also judges the size of a request. What the user
+   * gave to a model of their own is not shown to another one for this, also when theirs does not answer.
+   */
+  private async askAside(rules: string, what: string, limit: AbortSignal, signal: AbortSignal | undefined, by: AskedBy): Promise<{ content: string; usage: TokenUsage }> {
+    const model = by.model ?? this.router.getTierModel(by.tier);
+    return this.router.generate(by.tier, {
+      ...(by.model ? { model: by.model } : {}),
+      ...(model && this.router.isPrivateModel(model) ? { forceLocal: true } : {}),
+      messages: [{ role: 'user', content: what }],
+      systemPrompt: rules,
+      // It thinks for a moment, unlike the size check: measured, a small model that answered at once
+      // took a wrong skill for 29 % of the requests that call for none, and for none of them when it
+      // thought first. That took 0.3 s more.
+      thinking: 'low',
+      maxTokens: 2_000,
+      temperature: 0,
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+    });
+  }
+
+  /** Why such a question has no answer, or undefined when the run was stopped: the next call says so. */
+  private noAnswer(err: unknown, limit: AbortSignal, signal?: AbortSignal): string | undefined {
+    if (signal?.aborted) return undefined;
+    return limit.aborted ? 'it took too long' : err instanceof Error ? err.message : String(err);
+  }
+
+  /** Which of the skills the request calls for. */
+  private async decideSkills(signal?: AbortSignal, by: AskedBy = { tier: this.router.quickTier() }): Promise<TokenUsage | undefined> {
+    const skills = this.router.getSkills();
+    let spent: TokenUsage | undefined;
+    if (!skills) return undefined;
+    const limit = AbortSignal.timeout(QUESTION_TIMEOUT_MS);
+    try {
+      await skills.decide(async (rules, what) => {
+        const { content, usage } = await this.askAside(rules, what, limit, signal, by);
+        spent = usage;
+        return content;
+      });
+    } catch (err) {
+      const why = this.noAnswer(err, limit, signal);
+      if (why) this.recordDecision('skill', `None: which skills fit could not be decided (${why})`);
+    }
+    return spent;
+  }
+
+  /** Whether the request needs something to be run, where the host has a place for that to offer. */
+  private async decideWorkspace(options: CascadeRunOptions, by: AskedBy = { tier: this.router.quickTier() }): Promise<WorkspaceNeed | undefined> {
+    const offer = options.workspaceOffer;
+    if (!offer?.kinds.length) return undefined;
+    const limit = AbortSignal.timeout(QUESTION_TIMEOUT_MS);
+    try {
+      const { rules, what } = workspaceQuestion(offer, options.shownPrompt ?? options.routingPrompt ?? options.prompt, this.saidBefore(options));
+      return workspaceNeed(offer, (await this.askAside(rules, what, limit, options.signal, by)).content);
+    } catch (err) {
+      const why = this.noAnswer(err, limit, options.signal);
+      if (why) this.recordDecision('context', `Nothing to run things in: whether the request needs it could not be decided (${why})`);
+      return undefined;
+    }
+  }
+
+  /** The host asks the user and opens it. Whatever goes wrong there, the run goes on without. */
+  private async openWorkspace(options: CascadeRunOptions, need: WorkspaceNeed): Promise<CascadeRunOptions> {
+    let given: { prompt?: string } | null = null;
+    try { given = await options.workspaceOffer!.open(need.kind, need.why); } catch { /* the host has told them why */ }
+    this.recordDecision('context', `${given ? 'Turned on' : 'Not turned on'}: ${need.kind}${need.why ? `, ${need.why}` : ''}`);
+    return given?.prompt !== undefined ? { ...options, prompt: given.prompt } : options;
   }
 
   private async runWithHooks(options: CascadeRunOptions): Promise<CascadeRunResult> {
@@ -2592,9 +2674,10 @@ ${prompt}`
       }
     }
 
-    // Extended context: compact an over-budget history/input to fit the model
-    // window before any tier sees it (no-op unless enabled + something overflows).
-    options = await this.applyExtendedContext(options);
+    // Extended context: compact an over-budget history to fit the model window
+    // before any tier sees it (no-op unless enabled + something overflows). The
+    // input follows below, once it is known whether the host gives it a new one.
+    options = await this.applyExtendedContext(options, 'history');
 
     // Create a fresh permission escalator for this task run
     const escalator = new PermissionEscalator(this.config.approvalTimeoutMs ?? 600_000, this.config.autonomy === 'auto', this.config.approvalAdvice === true, options.undoable === true);
@@ -2634,17 +2717,25 @@ ${prompt}`
     const forced: TaskComplexity | undefined =
       forceTier === 'T1' ? 'Complex' : forceTier === 'T2' ? 'Moderate' : forceTier === 'T3' ? 'Simple' : undefined;
     let complexity: TaskComplexity;
+    let need: WorkspaceNeed | undefined;
     if (forced) {
       complexity = forced;
       this.recordDecision('complexity', `${forced} — depth set to ${depthLabel(depthForTier(forceTier))} (routing.forceTier=${forceTier})`);
+      // Without the size check nothing has gone to the strongest model yet, and a run of this depth may never ask it.
+      const quick = this.router.quickTier();
+      const by = { tier: quick === 'T1' && forceTier !== 'auto' && forceTier ? forceTier : quick };
+      [need] = await Promise.all([this.decideWorkspace(options, by), this.decideSkills(options.signal, by)]);
     } else {
-      complexity = await this.determineComplexity(
-        routingPrompt,
-        options.workspacePath || process.cwd(),
-        options.conversationHistory,
-        options.complexityHint,
-      );
+      // All at once: none needs the other's answer.
+      [complexity, need] = await Promise.all([
+        this.determineComplexity(routingPrompt, options.workspacePath || process.cwd(), options.conversationHistory, options.complexityHint),
+        this.decideWorkspace(options),
+        this.decideSkills(options.signal),
+      ]);
     }
+    // Before anything is planned: whoever plans has to know what there is to work with.
+    if (need && !options.signal?.aborted) options = await this.openWorkspace(options, need);
+    if (!options.signal?.aborted) options = await this.applyExtendedContext(options, 'input');
 
     this.telemetry.capture('cascade:session_start', {
       complexity,
@@ -3330,35 +3421,21 @@ ${prompt}`
       this.emit('stream:token', { tierId: 'fast', text, primary: true, ...(summary ? { summaryDelta: text } : {}) });
       options.streamCallback?.({ text, finishReason: null });
     };
-    const ask = (rules: string, held?: { push(text: string): string }) => this.router.generate(
-      tier,
-      { messages, systemPrompt: systemPrompt + rules, maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
-      (chunk) => show(held ? held.push(chunk.text) : chunk.text, chunk.isThinkingSummary),
-      requireVision,
-    );
-    const skills = smallTalk ? undefined : this.router.getSkills();
-    const offer = offerToQuickAnswer(skills);
-    let skill: SkillOffer | undefined;
-    /** Of a first call that only asked for a skill. */
+    let skills: SkillOffer[] = [];
     let spent: TokenUsage | undefined;
-    const by = () => (skill ? { skill: skill.name } : {});
+    const by = () => (skills.length ? { skill: skills.map((s) => s.name).join(', ') } : {});
     try {
-      const held = offer ? new HeldReply() : undefined;
-      result = await ask(offer, held);
-      const wanted = held ? askedFor(result.content) : undefined;
-      if (wanted === undefined) show(held?.rest() ?? '');
-      else {
-        skill = skills?.use(skills.key(wanted), 'Direct Request');
-        this.emit('tier:status', { tierId: 'fast', role: tier, status: 'ACTIVE', model: servedLabel(result), ...by() });
-        spent = result.usage;
-        const before = streamed;
-        streamed = '';
-        const second = new SecondReply(before);
-        result = await ask(skillBlock(skill), second);
-        show(second.rest());
-        // It said something before it asked: only the answer is the answer.
-        if (withoutReasoning(before).trim()) this.emit('stream:replace', { tierId: 'fast', text: withoutReasoning(result.content || streamed), primary: true });
-      }
+      const choice = smallTalk ? undefined : this.router.getSkills();
+      // By the model the user named for quick answers, or one of their own. Otherwise by the small one.
+      if (choice) spent = await this.decideSkills(options.signal, options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier, model } : undefined);
+      skills = choice?.use(choice.every(), 'Direct Request') ?? [];
+      if (skills.length) this.emit('tier:status', { tierId: 'fast', role: tier, status: 'ACTIVE', model: servedLabel(result), ...by() });
+      result = await this.router.generate(
+        tier,
+        { messages, systemPrompt: systemPrompt + skillBlock(skills), maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
+        (chunk) => show(chunk.text, chunk.isThinkingSummary),
+        requireVision,
+      );
     } catch (err) {
       // Mirror the orchestrated path: a cancel resolves (with whatever streamed)
       // rather than rejecting, so the host can flag the turn cancelled.

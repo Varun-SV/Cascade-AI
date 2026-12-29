@@ -49,7 +49,7 @@ import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { SECOND_LOOK_SECTION_ID, isLeftBehind, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, theWork, triedIt, unfinishedNote, workTouched } from './second-look.js';
-import { KEEP_PARTS, choiceRule, followsNote, partNote, sharedSkill, skillBlock } from '../skills/choice.js';
+import { KEEP_PARTS, choiceRule, followsNote, partNote, sharedSkills, skillBlock } from '../skills/choice.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -957,7 +957,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
         // Without one the user has taken back since the section was handed in.
         const changeNotes = (r.changes ?? []).filter((c) => !steering || steering.stands(c.id)).map((c) => `\n[While the work was going on the user asked for: "${c.text}". ${c.in
           ? 'This section has worked it in.' : 'Whether it is in this section could not be confirmed: look for it.'}]`).join('');
-        return `**${r.sectionTitle}**\n<work>\n${work[i] || 'Nothing was made.'}\n</work>${followsNote(this.t2Managers.get(r.sectionId)?.follows() ?? [])}${skipNote}${notStarted}${changeNotes}`;
+        return `**${r.sectionTitle}**\n<work>\n${work[i] || 'Nothing was made.'}\n</work>${followsNote(this.t2Managers.get(r.sectionId)?.follows().flat() ?? [])}${skipNote}${notStarted}${changeNotes}`;
       })
       .join('\n\n');
 
@@ -1361,7 +1361,8 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
       // A review that answered neither APPROVED nor a usable plan keeps the
       // draft, which is a real plan, rather than the one-section fallback.
       if (opts?.draft) return opts.draft;
-      // Fallback: single section, single T3
+      // Fallback: single section, single T3. It does all of it, by all the skills that it calls for.
+      const skill = this.router.getSkills?.()?.every();
       return {
         complexity: 'Simple',
         reasoning: FALLBACK_PLAN_REASONING,
@@ -1382,6 +1383,7 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
           }],
           executionMode: 'parallel',
           peerT2Ids: [],
+          ...(skill ? { skill } : {}),
         }],
       };
     }
@@ -1435,6 +1437,9 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
         subtask.skill = skills?.key(subtask.skill);
       }
     }
+    // One worker does the whole request, so all the skills that it calls for are for that one.
+    const [only] = plan.sections;
+    if (plan.sections.length === 1 && only?.t3Subtasks?.length === 1) only.skill ??= only.t3Subtasks[0]!.skill ?? skills?.every();
     // The section count is a signal about the COMPLEXITY LABEL, not something to
     // correct. This branch used to read `if (sections.length < min) {}` with an
     // empty body and a comment proposing to "auto-expand by duplicating" — so an
@@ -1890,12 +1895,12 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
     }
 
     // One skill for all of it is the whole's, too. Of different ones, or where some has none, each part keeps to its own.
-    const followed = completedSections.map((r) => this.t2Managers.get(r.sectionId)?.follows() ?? []);
-    const shared = sharedSkill(followed);
-    const mixed = !shared && followed.flat().some(Boolean);
+    const followed = completedSections.flatMap((r) => this.t2Managers.get(r.sectionId)?.follows() ?? []);
+    const shared = sharedSkills(followed);
+    const mixed = !shared.length && followed.some((s) => s.length);
     const sectionsText = completedSections
       // The same work the review read.
-      .map((r) => `**${r.sectionTitle}**\n${r.sectionSummary}\n\nOutputs:\n${piecesOf(r, (t) => (mixed ? partNote(this.t2Managers.get(r.sectionId)?.follows([t.subtaskId])[0]) : '')).map((t) => `• ${t}`).join('\n')}`)
+      .map((r) => `**${r.sectionTitle}**\n${r.sectionSummary}\n\nOutputs:\n${piecesOf(r, (t) => (mixed ? partNote(this.t2Managers.get(r.sectionId)?.follows([t.subtaskId])[0] ?? []) : '')).map((t) => `• ${t}`).join('\n')}`)
       .join('\n\n---\n\n');
 
     const openIssues = t2Results.flatMap((r) => r.issues).filter(Boolean);

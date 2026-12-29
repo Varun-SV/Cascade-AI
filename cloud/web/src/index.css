@@ -424,12 +424,16 @@ body {
   30%      { opacity: 1;    transform: translateY(0.6px); }
   60%      { opacity: 0.35; transform: translateY(0); }
 }
-.cascade-mark > * {
-  animation: cascadeFlow 1.5s ease-in-out infinite;
+/* `backwards`: the two that wait for their turn wait dim. Without it they stood
+   at full brightness until then, and the light seemed to start in the middle.
+   The status mark (.cascade-mark-lit) has this same animation, so that it goes
+   on without a restart when a tier begins or ends its work. */
+.cascade-mark > *, .cascade-mark-lit > path {
+  animation: cascadeFlow 1.5s ease-in-out infinite backwards;
   transform-origin: center;
 }
-.cascade-mark > *:nth-child(2) { animation-delay: 0.18s; }
-.cascade-mark > *:nth-child(3) { animation-delay: 0.36s; }
+.cascade-mark > *:nth-child(2), .cascade-mark-lit > path:nth-child(2) { animation-delay: 0.18s; }
+.cascade-mark > *:nth-child(3), .cascade-mark-lit > path:nth-child(3) { animation-delay: 0.36s; }
 /* Someone who has asked for less motion still needs to see it is busy — keep
    the pulse, drop the travel. */
 @media (prefers-reduced-motion: reduce) {
@@ -498,15 +502,8 @@ body {
    besides. The others used to stay pale at 0.22: with only the planner at work,
    for minutes, that looked like a mark with two broken arcs. The pulse is deep
    enough to read as busy: from 0.75 to 1 it had looked frozen. */
-.cascade-mark-lit > path { animation: cascadeLit 1.5s ease-in-out infinite; transition: filter 0.4s ease; transform-origin: center; }
-.cascade-mark-lit > path:nth-child(2) { animation-delay: 0.18s; }
-.cascade-mark-lit > path:nth-child(3) { animation-delay: 0.36s; }
+.cascade-mark-lit > path { transition: filter 0.4s ease; }
 .cascade-mark-lit > path[data-on='1'] { filter: drop-shadow(0 0 2.5px currentColor); }
-@keyframes cascadeLit {
-  0%, 100% { opacity: 0.4; transform: translateY(0); }
-  35%      { opacity: 1;   transform: translateY(0.6px); }
-  65%      { opacity: 0.55; transform: translateY(0); }
-}
 /* With less motion asked for, the busy signal stays (as the plain mark's does):
    the pulse without the travel. */
 @keyframes cascadeLitStill { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }

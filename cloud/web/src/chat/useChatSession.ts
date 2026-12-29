@@ -3093,7 +3093,7 @@ export function useChatSession(
       // The conversation's environment as chosen: a computer's id, or a sandbox in this tab.
       const environment = workspaceDeviceGetterRef.current?.() || undefined;
       const projectId = conversationIdRef.current ? undefined : projectGetterRef.current?.();
-      const { workspaceDeviceId, sandbox } = environmentForRun(environment);
+      const { workspaceDeviceId, sandbox, sandboxCan } = environmentForRun(environment);
       // Only a first turn takes the slot: a send in a chat with an id must not wipe the record
       // of a first turn still waiting to be named in another chat.
       if (awaitingFirstTurnRef.current) firstTurnRunRef.current = { runId: thisRunId, workspaceDeviceId: environment };
@@ -3193,7 +3193,8 @@ export function useChatSession(
             // the choice the composer shows.
             workspaceDeviceId,
             // Work in a sandbox in this browser tab: the tab answers the run's tool calls.
-            sandbox,
+            // On Auto the run asks for one when the request needs it. A fast answer runs nothing.
+            ...(fast && sandbox === 'auto' ? {} : { sandbox, sandboxCan }),
             fastAnswerModel: fast ? (fastAnswerModel() || undefined) : undefined,
             // Advanced per-tier generation params (omitted when none are set,
             // and moot for a fast answer, which is a single direct call).

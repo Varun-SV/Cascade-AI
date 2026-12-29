@@ -11,6 +11,7 @@ import type { CloudEnv } from './env.js';
 import { createSessionToken, SESSION_COOKIE_NAME } from './auth/session.js';
 import { startStubOpenAIServer, type StubOpenAIServer } from './test-support/stub-openai-server.js';
 import { parseChatRunPayload, runChatTurn } from './runs.js';
+import { offerSandbox } from './sandbox-offer.js';
 
 describe('attachSocket', () => {
   let dir: string;
@@ -1650,6 +1651,36 @@ describe('rememberForReplay / replaySupervision — what a reload gets back', ()
     expect(ids).toHaveLength(500);
     expect(ids[0]).toBe('k100');
     expect(ids.at(-1)).toBe('k599');
+  });
+
+  it('gives back the question whether to turn a sandbox on, until it is answered', () => {
+    const run = freshRun();
+    const offer = { conversationId: 'c1', runId: 'r1', requestId: 'q1', runtime: 'python', why: 'to draw the chart' };
+    rememberForReplay(run, 'sandbox:offer', offer);
+    const first = recorder();
+    replaySupervision(run, first.socket);
+    expect(first.emitted).toEqual([{ event: 'sandbox:offer', payload: offer }]);
+    // How it ended, too: a page that was gone just then still shows the question.
+    const closed = { ...offer, outcome: 'on' };
+    const failed = { conversationId: 'c1', runId: 'r1', runtime: 'python', why: 'to draw the chart', error: 'No room.' };
+    rememberForReplay(run, 'sandbox:offer-closed', closed);
+    rememberForReplay(run, 'sandbox:not-started', failed);
+    const second = recorder();
+    replaySupervision(run, second.socket);
+    expect(second.emitted).toEqual([{ event: 'sandbox:offer-closed', payload: closed }, { event: 'sandbox:not-started', payload: failed }]);
+  });
+
+  it('takes the question back from a page that lost its connection while the time for an answer ran out', async () => {
+    const run = freshRun();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const transport = new RebindableTransport({ emit: () => true, on: () => undefined, off: () => undefined } as any, (event, payload) => rememberForReplay(run, event, payload));
+    const about = { conversationId: 'c1', runId: 'r1', runtime: 'python' as const, why: 'to draw the chart' };
+    const waiting = offerSandbox(transport, about, { limitMs: 20 });
+    transport.rebind(null);
+    await expect(waiting).resolves.toBe('timeout');
+    const { emitted, socket } = recorder();
+    replaySupervision(run, socket);
+    expect(emitted).toMatchObject([{ event: 'sandbox:offer-closed', payload: { ...about, outcome: 'timeout' } }]);
   });
 
   it('replays a browser refusal the reconnecting page missed', () => {

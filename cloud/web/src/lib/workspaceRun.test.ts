@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CLI_OFFLINE_HINT, CLOUD_ENV, OFFLINE_HINT, LINUX_LABEL, SANDBOX_LINUX, SANDBOX_PYTHON, applyWorkspaceEvent, changedSinceReadFiles, chosenDeviceName, clearWaiting, collectChangedFiles, editDiff, environmentForRun, parseWorkspaceEvent, pickerOptions, type WorkspaceEvent, type WorkspaceRunView, workspaceDeviceForRun } from './workspaceRun.js';
+import { AUTO_ENV, CLI_OFFLINE_HINT, CLOUD_ENV, OFFLINE_HINT, LINUX_LABEL, SANDBOX_LINUX, SANDBOX_PYTHON, applyWorkspaceEvent, changedSinceReadFiles, chosenDeviceName, clearWaiting, collectChangedFiles, editDiff, environmentForRun, parseWorkspaceEvent, pickerOptions, type WorkspaceEvent, type WorkspaceRunView, workspaceDeviceForRun, applyOfferEvent, autoEnvironment, isComputer, isPlace, sandboxesHere } from './workspaceRun.js';
 
 const devices = [{ id: 'd1', name: 'Work PC', online: true }, { id: 'd2', name: 'Home PC', online: false }];
 
@@ -149,10 +149,10 @@ describe('editDiff', () => {
 });
 
 describe('the sandbox in this browser, as an environment', () => {
-  it('is offered after Cloud when the server allows it, and not otherwise', () => {
-    expect(pickerOptions([], undefined, { sandbox: true }).map((o) => o.value)).toEqual([CLOUD_ENV, SANDBOX_PYTHON]);
+  it('is offered after Auto and Cloud when the server allows it, and not otherwise', () => {
+    expect(pickerOptions([], undefined, { sandbox: true }).map((o) => o.value)).toEqual([AUTO_ENV, CLOUD_ENV, SANDBOX_PYTHON]);
     expect(pickerOptions([], undefined).map((o) => o.value)).toEqual([CLOUD_ENV]);
-    expect(pickerOptions([], undefined, { sandbox: true })[1]).toMatchObject({ label: 'Python sandbox (this browser)', disabled: false });
+    expect(pickerOptions([], undefined, { sandbox: true })[2]).toMatchObject({ label: 'Python sandbox (this browser)', disabled: false });
   });
 
   it('goes in the payload as `sandbox`, never as a computer', () => {
@@ -166,16 +166,16 @@ describe('the sandbox in this browser, as an environment', () => {
 
 describe('the Linux VM choice', () => {
   it('shows each sandbox only when the server offers it: Python and the Linux VM are off alone', () => {
-    expect(pickerOptions([], undefined, { sandbox: true, python: false, linux: true }).map((o) => o.value)).toEqual([CLOUD_ENV, SANDBOX_LINUX]);
-    expect(pickerOptions([], undefined, { sandbox: true, python: true, linux: false }).map((o) => o.value)).toEqual([CLOUD_ENV, SANDBOX_PYTHON]);
+    expect(pickerOptions([], undefined, { sandbox: true, python: false, linux: true }).map((o) => o.value)).toEqual([AUTO_ENV, CLOUD_ENV, SANDBOX_LINUX]);
+    expect(pickerOptions([], undefined, { sandbox: true, python: true, linux: false }).map((o) => o.value)).toEqual([AUTO_ENV, CLOUD_ENV, SANDBOX_PYTHON]);
     expect(pickerOptions([], undefined, { sandbox: false, python: true, linux: true }).map((o) => o.value)).toEqual([CLOUD_ENV]);
   });
 
   it('is offered after the Python sandbox when this build has the VM, and maps to sandbox: linux', () => {
     const rows = pickerOptions([], undefined, { sandbox: true, linux: true });
-    expect(rows.map((r) => r.value)).toEqual([CLOUD_ENV, SANDBOX_PYTHON, SANDBOX_LINUX]);
-    expect(rows[2]).toMatchObject({ label: LINUX_LABEL, disabled: false });
-    expect(rows[2]!.sub).toMatch(/600 MB of memory/);
+    expect(rows.map((r) => r.value)).toEqual([AUTO_ENV, CLOUD_ENV, SANDBOX_PYTHON, SANDBOX_LINUX]);
+    expect(rows[3]).toMatchObject({ label: LINUX_LABEL, disabled: false });
+    expect(rows[3]!.sub).toMatch(/600 MB of memory/);
     expect(environmentForRun(SANDBOX_LINUX)).toEqual({ sandbox: 'linux' });
     expect(chosenDeviceName([], SANDBOX_LINUX)).toBe('Linux VM');
   });
@@ -189,5 +189,42 @@ describe('the Linux VM choice', () => {
     expect(row.sub).toMatch(/at least 4 GB/);
     expect(pickerOptions([], SANDBOX_LINUX, { sandbox: true, linux: true, deviceMemoryGB: 2 }).find((r) => r.value === SANDBOX_LINUX)!.disabled).toBe(false);
     expect(pickerOptions([], undefined, { sandbox: true, linux: true, deviceMemoryGB: 8 }).find((r) => r.value === SANDBOX_LINUX)!.disabled).toBe(false);
+  });
+});
+
+describe('Auto: a sandbox only when a request needs one', () => {
+  it('is there with a sandbox to offer, as this device allows', () => {
+    expect(sandboxesHere({ sandbox: true, python: true, linux: true })).toEqual(['python', 'linux']);
+    expect(sandboxesHere({ sandbox: true, python: true, linux: true, deviceMemoryGB: 2 })).toEqual(['python']);
+    expect(sandboxesHere({ sandbox: true, python: false, linux: true, deviceMemoryGB: 2 })).toEqual([]);
+    expect(sandboxesHere({ sandbox: false, python: true, linux: true })).toEqual([]);
+    expect(pickerOptions([], undefined, { sandbox: true, python: false, linux: true, deviceMemoryGB: 2 }).map((o) => o.value)).not.toContain(AUTO_ENV);
+  });
+
+  it('tells the run what this tab can start, and is no place of its own', () => {
+    expect(environmentForRun(autoEnvironment(['python', 'linux']))).toEqual({ sandbox: 'auto', sandboxCan: ['python', 'linux'] });
+    expect(environmentForRun(autoEnvironment([]))).toEqual({});
+    expect(environmentForRun(CLOUD_ENV)).toEqual({});
+    for (const none of [undefined, CLOUD_ENV, AUTO_ENV, autoEnvironment(['python'])]) {
+      expect([isPlace(none), isComputer(none), chosenDeviceName([], none), workspaceDeviceForRun(none)]).toEqual([false, false, null, undefined]);
+    }
+    expect([isPlace(SANDBOX_PYTHON), isComputer(SANDBOX_PYTHON), isPlace('d1'), isComputer('d1')]).toEqual([true, false, true, true]);
+  });
+
+  it('follows what becomes of the question', () => {
+    const asked = applyOfferEvent(null, 'offer', { requestId: 'r1', runtime: 'python', why: 'to draw the chart' })!;
+    expect(asked).toEqual({ requestId: 'r1', runtime: 'python', why: 'to draw the chart', state: 'asking' });
+    expect(applyOfferEvent(asked, 'offer-closed', { requestId: 'r1', outcome: 'on' })).toMatchObject({ state: 'starting' });
+    expect(applyOfferEvent(asked, 'offer-closed', { requestId: 'r1', outcome: 'timeout' })).toMatchObject({ state: 'late' });
+    for (const outcome of ['off', 'stopped']) expect(applyOfferEvent(asked, 'offer-closed', { requestId: 'r1', outcome })).toBeNull();
+    expect(applyOfferEvent(asked, 'offer-closed', { requestId: 'another', outcome: 'off' })).toBe(asked);
+    expect(applyOfferEvent(asked, 'not-started', { error: 'No room.' })).toMatchObject({ state: 'failed', error: 'No room.' });
+    // A page that has reloaded meanwhile never saw the question.
+    const about = { requestId: 'r1', runtime: 'python', why: 'to draw the chart' };
+    expect(applyOfferEvent(null, 'offer-closed', { ...about, outcome: 'timeout' })).toMatchObject({ runtime: 'python', state: 'late' });
+    expect(applyOfferEvent(null, 'not-started', { ...about, error: 'No room.' })).toMatchObject({ runtime: 'python', state: 'failed' });
+    expect(applyOfferEvent(null, 'offer-closed', { ...about, outcome: 'off' })).toBeNull();
+    expect(applyOfferEvent(null, 'offer-closed', {})).toBeNull();
+    for (const bad of [null, 'x', {}, { requestId: 'r2' }, { requestId: 'r2', runtime: 'windows' }]) expect(applyOfferEvent(asked, 'offer', bad)).toBe(asked);
   });
 });

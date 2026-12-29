@@ -14,11 +14,12 @@ import {
   distillSessionFacts, buildSessionTranscript, sessionWorthRemembering,
   azureModelForDeployment, DEFAULT_CONTEXT_LIMIT, MODELS, remoteWorkspaceMedia, tookIn, withAdded,
 } from '#cascade-ai';
-import type { Cascade, CascadeConfig, ConversationMessage, ImageAttachment, ApprovalRequest, ProviderConfig, BrowserAllowance, BrowserInput } from '#cascade-ai';
+import type { Cascade, CascadeConfig, ConversationMessage, ImageAttachment, ApprovalRequest, ProviderConfig, BrowserAllowance, BrowserInput, WorkspaceOffer } from '#cascade-ai';
 import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from './remote-browser.js';
 import type { BrowserRelay } from './browser-relay.js';
 import { observeWorkspaceTools } from './workspace-events.js';
-import { SandboxRunError, openSandboxForRun } from './browser-sandbox.js';
+import { SandboxRunError, openSandboxForRun, type SandboxRuntime } from './browser-sandbox.js';
+import { SANDBOX_CAN, offerSandbox, putDocuments, type AttachedDocument } from './sandbox-offer.js';
 import { sandboxRuntimes } from './sandbox-runtimes.js';
 import { WorkspaceRunError, openWorkspaceForRun, type RunWorkspace, type WorkspaceRelay } from './workspace-relay.js';
 import { decryptAtRest } from './secrets.js';
@@ -283,7 +284,10 @@ const ChatRunPayloadSchema = z.object({
   // no fallback: a device that is offline or says no ends the run's start with a reason.
   workspaceDeviceId: z.string().min(1).max(64).optional(),
   // Work in a sandbox in the user's own browser tab (browser-sandbox.ts). Not with a computer.
-  sandbox: z.enum(['python', 'linux']).optional(),
+  // 'auto': none, until the request turns out to need one and the user turns it on (sandbox-offer.ts).
+  sandbox: z.enum(['python', 'linux', 'auto']).optional(),
+  /** With 'auto': the ones this tab can start. */
+  sandboxCan: z.array(z.enum(['python', 'linux'])).max(2).optional(),
   // Optional web-search backend the user configured (browser-held, like keys).
   // Whichever field is set is used — SearXNG → Brave → Tavily priority in the
   // tool. Absent → the tool's keyless Open Web fallback.
@@ -1204,6 +1208,17 @@ export function describeRunFailure(err: unknown): string {
   return `${err.name}: ${err.message.slice(0, 300)}${frames ? `\n${frames}` : ''}`;
 }
 
+/** What a run is told of the place it works in. `documents`: where those the user attached were put. */
+export function workspaceGuidance({ remote }: Pick<RunWorkspace, 'remote'>, runtime: SandboxRuntime | undefined, documents: readonly string[] = []): string {
+  const files = 'Pictures the user attached are in it at the paths the request names. '
+    + (documents.length ? `The documents they attached are in it, those that are no text files as the text in them: ${documents.map((d) => `\`${d}\``).join(', ')}. ` : '')
+    + 'Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs. '
+    + SANDBOX_FILE_DELIVERY;
+  if (runtime === 'linux') return `You have a Linux virtual machine in the user's browser ("${remote.label}"): ${remote.tools.map((t) => t.name).join(', ')} run there, on files under /home/sandbox in that VM. It is a small Alpine Linux with bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3 (standard library only: no numpy or Pillow). It cannot reach the user's computer and has no network, so nothing can be installed. Use it whenever running a command, a script, or checking a result would make the answer better: do the work rather than describe it. ${files}`;
+  if (runtime === 'python') return `You have a sandbox in the user's browser ("${remote.label}"): ${remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, scipy, matplotlib, Pillow and scikit-learn load when imported. It cannot reach the user's computer and has no internet: no other package can be installed, so use those or the standard library. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. ${files}`;
+  return `You are working in a folder on the user's own computer ("${remote.label}"): ${remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no. Change or create only the files the request calls for.`;
+}
+
 /**
  * How a file made in the browser sandbox reaches the user: the web lists every file there
  * under the reply, with a download button. A markdown link to one (`[stories](stories.pdf)`)
@@ -2065,6 +2080,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // just above is removed again, so a refused start still saves nothing.
   // The device asks its user, so only for a run someone is watching.
   let workspace: RunWorkspace | null = null;
+  const runtime: SandboxRuntime | undefined = payload.sandbox === 'auto' ? undefined : payload.sandbox;
   try {
     if (payload.workspaceDeviceId) {
       if (!deps.workspaceRelay) throw new Error('Working in a folder on your computer is not turned on for this server, so this run was not started.');
@@ -2083,17 +2099,17 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
 
     // A sandbox in the tab that started this run: its tools answer from there. Asked for
     // here like a computer's folder, and a refusal ends the start the same way.
-    if (payload.sandbox) {
+    if (runtime) {
       if (payload.workspaceDeviceId) throw new Error('Choose either a computer or the sandbox in this browser for a run, not both.');
       if (!interactive) throw new Error('The sandbox runs in your browser tab, so it can only be used in a run you start there.');
       if (payload.fastAnswer) throw new Error('A fast answer uses no tools, so it cannot work in the sandbox. Turn one of them off.');
       if (env.BROWSER_SANDBOX === false) throw new Error('The sandbox in the browser is turned off on this server, so this run was not started.');
       const runtimes = sandboxRuntimes(env);
-      if (payload.sandbox === 'python' && !runtimes.python) throw new Error('The Python sandbox is turned off on this server, so this run was not started. Choose the Linux VM or the Cloud instead.');
-      if (payload.sandbox === 'linux' && !runtimes.linux) throw new Error('The Linux VM is turned off on this server, so this run was not started. Choose the Cloud instead.');
+      if (runtime === 'python' && !runtimes.python) throw new Error('The Python sandbox is turned off on this server, so this run was not started. Choose the Linux VM or the Cloud instead.');
+      if (runtime === 'linux' && !runtimes.linux) throw new Error('The Linux VM is turned off on this server, so this run was not started. Choose the Cloud instead.');
       try {
         // The chat exists now, first turn or not: the tab keeps the sandbox under it.
-        workspace = await openSandboxForRun(socket, payload.sandbox, { ...(signal ? { signal } : {}), chat: conversation.id });
+        workspace = await openSandboxForRun(socket, runtime, { ...(signal ? { signal } : {}), chat: conversation.id });
       } catch (e) {
         throw e instanceof SandboxRunError ? e : new Error('The sandbox in this browser could not be opened, so this run was not started.');
       }
@@ -2149,6 +2165,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // at upload time and get injected into the prompt below.
   const images: ImageAttachment[] = [];
   const docSources: Array<{ sourceId: string; filename: string; text: string }> = [];
+  /** The same, as files for a sandbox. */
+  const docFiles: AttachedDocument[] = [];
   const loadedAttachments: CloudAttachment[] = [];
   for (const id of payload.attachmentIds ?? []) {
     const att = store.getOwnedAttachment(id, userId);
@@ -2165,6 +2183,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       const text = store.getOwnedAttachmentText(att.id, userId);
       if (text && text.trim()) {
         docSources.push({ sourceId: att.id, filename: att.filename || 'document', text });
+        docFiles.push({ filename: att.filename || 'document', mime: att.mime, path: att.path, text });
         loadedAttachments.push(att);
       }
     }
@@ -2229,20 +2248,14 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // how to hand it over, where the request itself did not say it.
   const skills = payload.skillId === AUTO_SKILL
     ? skillOffers(accountContext ? store.listUserSkills(userId) : []).map((s) => (!workspace && !fileGuidance && wantsFileDelivery('', s.instructions)
-      ? { ...s, instructions: `${s.instructions}\n\n${FILE_DELIVERY_GUIDANCE}` } : s))
+      ? { ...s, instructions: `${s.instructions}\n\n${payload.sandbox === 'auto' ? 'Unless you were given a sandbox to work in: ' : ''}${FILE_DELIVERY_GUIDANCE}` } : s))
     : undefined;
-  const sandboxPrefix = 'Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs. '
-    + SANDBOX_FILE_DELIVERY;
-  const workspaceGuidance = !workspace ? undefined : payload.sandbox === 'linux'
-    ? `You have a Linux virtual machine in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files under /home/sandbox in that VM. It is a small Alpine Linux with bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3 (standard library only: no numpy or Pillow). It cannot reach the user's computer and has no network, so nothing can be installed. Use it whenever running a command, a script, or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
-    : payload.sandbox
-    ? `You have a sandbox in the user's browser ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there, on files that live in that sandbox. It is real Python 3 with a small shell (run \`help\` for its commands); numpy, pandas, scipy, matplotlib, Pillow and scikit-learn load when imported. It cannot reach the user's computer and has no internet: no other package can be installed, so use those or the standard library. Use it whenever running code, transforming a file or checking a result would make the answer better: do the work rather than describe it. ${sandboxPrefix}`
-    : `You are working in a folder on the user's own computer ("${workspace.remote.label}"): ${workspace.remote.tools.map((t) => t.name).join(', ')} run there. Paths are relative to that folder. Some actions ask the user on that computer first, and they may say no. Change or create only the files the request calls for.`;
   // The project's before the skill's: a skill picked for this message is the nearer word.
   // Not for an outside app, like the rest of what the account holds.
   const project = accountContext && conversation.projectId ? store.projects.get(conversation.projectId, userId) : null;
-  const systemGuidance = [fileGuidance, workspaceGuidance, projectGuidance(project), skillSystemPrompt].filter(Boolean).join('\n\n');
-  const runPrompt = buildRunPrompt(asked, systemGuidance, memories, documents);
+  const promptWith = (guidance: string | undefined) =>
+    buildRunPrompt(asked, [guidance, projectGuidance(project), skillSystemPrompt].filter(Boolean).join('\n\n'), memories, documents);
+  const runPrompt = promptWith(workspace ? workspaceGuidance(workspace, runtime, runtime ? await putDocuments(workspace.remote, docFiles, signal) : []) : fileGuidance);
 
   const scratchDir = tenantScratchDir(env, userId);
   // Shared learning pool: one anonymous model-outcome dataset on the same
@@ -2327,21 +2340,47 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // The workspace's tools register outside the `enabledTools` allowlist: that list limits
   // what THIS machine runs, and these never run here. What the machine allowed is exactly
   // what is offered. Nothing about the calls or their results is logged here.
-  if (workspace) {
-    const ws = workspace;
+  const attach = (ws: RunWorkspace, inSandbox: boolean) => {
     const where = { conversationId: conversation.id, runId: payload.runId, label: ws.remote.label, device: ws.device };
     // Watched before they are registered, so every way a call reaches them is seen.
     observeWorkspaceTools(ws.remote.tools, (event, ev) => socket.emit(event, { conversationId: conversation.id, runId: payload.runId, ...ev }));
     cascade.addRemoteTools(ws.remote.tools);
     // A sandbox's files are in the user's tab: pictures the run makes are copied there for
     // its code, and view_image asks the tab to show a file there (a PDF page included).
-    if (payload.sandbox) cascade.setRemoteWorkspaceMedia(remoteWorkspaceMedia(ws.remote));
+    if (inSandbox) cascade.setRemoteWorkspaceMedia(remoteWorkspaceMedia(ws.remote));
     ws.remote.onWaiting((call) => socket.emit('workspace:waiting', { conversationId: conversation.id, runId: payload.runId, tool: call.tool, ...(call.worker ? { worker: call.worker } : {}), label: ws.remote.label, device: ws.device }));
     socket.emit('workspace:attached', { ...where, tools: ws.remote.tools.map((t) => t.name) });
     // Gone mid-run: the calls in flight and every later one fail with that reason, which
     // the model reads, and the web app is told. The run never waits on a connection that is over.
     void ws.remote.closed.then((reason) => socket.emit('workspace:detached', { ...where, reason }));
-  }
+  };
+  if (workspace) attach(workspace, runtime !== undefined);
+
+  // "Auto": none yet. The run says whether the request needs one, and the user turns it on, in the
+  // tab that started it. Only for a run someone is watching, and only what this server and this tab have.
+  const runtimes = payload.sandbox === 'auto' && !workspace && interactive && env.BROWSER_SANDBOX !== false ? sandboxRuntimes(env) : null;
+  const canTurnOn = (['python', 'linux'] as const).filter((r) => runtimes?.[r] && payload.sandboxCan?.includes(r));
+  const workspaceOffer: WorkspaceOffer | undefined = canTurnOn.length ? {
+    kinds: canTurnOn.map((r) => ({ key: r, can: SANDBOX_CAN[r] })),
+    files: loadedAttachments.map((att) => att.filename || (att.kind === 'image' ? 'a picture' : 'a document')),
+    open: async (kind, why) => {
+      const wanted = canTurnOn.find((r) => r === kind);
+      if (!wanted) return null;
+      const about = { conversationId: conversation.id, runId: payload.runId };
+      if (await offerSandbox(socket, { ...about, runtime: wanted, why }, signal ? { signal } : {}) !== 'on') return null;
+      let opened: RunWorkspace;
+      try {
+        opened = await openSandboxForRun(socket, wanted, { ...(signal ? { signal } : {}), chat: conversation.id });
+      } catch (e) {
+        // Said where it was turned on. The answer comes without it, unlike for a run that was started in it.
+        socket.emit('sandbox:not-started', { ...about, runtime: wanted, why, error: e instanceof SandboxRunError ? e.reason : 'The sandbox in this browser could not be opened.' });
+        return null;
+      }
+      holds.push(() => opened.release('the run is over'));
+      attach(opened, true);
+      return { prompt: promptWith(workspaceGuidance(opened, wanted, await putDocuments(opened.remote, docFiles, signal))) };
+    },
+  } : undefined;
 
   // A hosted run has no browser of its own. This attaches one from whatever
   // provider the operator configured, and returns null when they configured
@@ -2771,6 +2810,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       images: images.length ? images : undefined,
       conversationHistory,
       ...(skills ? { skills } : {}),
+      ...(workspaceOffer ? { workspaceOffer } : {}),
       workspacePath: scratchDir,
       // On-device complexity verdict (opt-in browser model). Lets the
       // orchestrator skip its own classifier LLM call; a pinned tier overrides

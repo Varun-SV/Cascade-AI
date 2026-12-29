@@ -34,3 +34,37 @@ for (const how of ['as usual', 'with less motion, set in the system', 'with less
     expect(arcs.map((a) => a.glows)).toEqual([true, false, false]);
   });
 }
+
+// "The middle arch lights up first, then the bottom and the top one." The two that wait for their turn stood at
+// full brightness until it came, and the mark began anew whenever a level began or ended its work.
+test('the light falls from the top at the very start, and goes on when a level begins its work', async ({ page }) => {
+  await page.goto('/');
+  const { first, peaks, went } = await page.evaluate(async () => {
+    const box = document.createElement('div');
+    box.innerHTML = '<svg class="cascade-mark" viewBox="0 0 24 24"><path/><path/><path/></svg>';
+    document.body.append(box);
+    const paths = [...box.querySelectorAll('path')];
+    // The pulses only: the glow fades in and out by a transition of its own.
+    const pulses = () => box.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation);
+    await Promise.all(pulses().map((a) => a.ready));
+    const before = pulses().map((a) => a.startTime);
+    box.firstElementChild!.setAttribute('class', 'cascade-mark-lit');
+    paths.forEach((p, i) => p.setAttribute('data-on', i === 1 ? '1' : '0'));
+    await new Promise(requestAnimationFrame);
+    const went = { before, after: pulses().map((a) => a.startTime) };
+    // Set to each moment, not waited for: a busy computer leaves out frames, and then two arcs seemed brightest at once.
+    const at = (ms: number) => {
+      for (const a of pulses()) { a.pause(); a.currentTime = ms; }
+      return paths.map((p) => Number(getComputedStyle(p).opacity));
+    };
+    const first = at(0);
+    const seen = Array.from({ length: 61 }, (_, i) => [i * 20, at(i * 20)] as const);
+    const peaks = paths.map((_, i) => seen.reduce((best, s) => (s[1][i]! > best[1][i]! ? s : best))[0]);
+    return { first, peaks, went };
+  });
+  for (const opacity of first) expect(opacity).toBeLessThan(0.5);
+  expect(peaks[0]).toBeLessThan(peaks[1]!);
+  expect(peaks[1]).toBeLessThan(peaks[2]!);
+  expect(went.before).toHaveLength(3);
+  expect(went.after).toEqual(went.before);
+});

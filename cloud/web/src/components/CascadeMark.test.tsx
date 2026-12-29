@@ -42,6 +42,8 @@ describe('the status mark, lit by the tiers working now', () => {
     const moving = litRules().filter((r) => /animation(-name)?\s*:/.test(r.body));
     expect(moving.length).toBeGreaterThanOrEqual(3);
     for (const r of moving) expect(r.selector).toMatch(/\.cascade-mark-lit > path$/);
+    // The two that wait for their turn wait dim, and are not at full brightness until then.
+    expect(moving.find((r) => r.selector.includes('.cascade-mark > *'))?.body).toMatch(/\bbackwards\b/);
     for (const r of litRules().filter((x) => x.selector.includes('data-on'))) expect(r.body, r.selector).not.toMatch(/opacity|animation/);
     expect(litRules().find((r) => r.selector.endsWith("path[data-on='1']"))?.body).toMatch(/drop-shadow/);
   });
@@ -49,7 +51,7 @@ describe('the status mark, lit by the tiers working now', () => {
   // An earlier report: one tier working for minutes, and the mark looked frozen. A lit
   // arc breathed from 0.75 to 1, too shallow to read as moving.
   it('a lit arc pulses deep enough to be seen moving', () => {
-    const steps = opacities('cascadeLit');
+    const steps = opacities('cascadeFlow');
     expect(Math.max(...steps) - Math.min(...steps)).toBeGreaterThanOrEqual(0.5);
   });
 

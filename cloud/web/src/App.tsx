@@ -21,6 +21,7 @@ import ChatPanel from './chat/ChatPanel.js';
 import ChatTopBar from './chat/ChatTopBar.js';
 import ContinueModal from './chat/ContinueModal.js';
 import { useDesktopHandoff } from './chat/useDesktopHandoff.js';
+import { DEFAULT_SKILL, NO_SKILL } from './lib/skillChoice.js';
 import { desktopHandoffNotice, handoffFileName } from './lib/desktopHandoff.js';
 import { chatLeft, pageDictation } from '@cascade/speech';
 import ProjectDialog from './components/ProjectDialog.js';
@@ -47,6 +48,8 @@ import { titleOf } from './lib/conversations.js';
 import { keepOpenChat } from './lib/openChat.js';
 import { leaveRunBehind } from './lib/client-id.js';
 import { useWorkspaceRun } from './chat/useWorkspaceRun.js';
+import { sandboxOffered } from './chat/Composer.js';
+import { sandboxesHere } from './lib/workspaceRun.js';
 import { useChatSession, toChatMessage } from './chat/useChatSession.js';
 import { useAutoTitler } from './chat/useAutoTitler.js';
 import { useOpenChat } from './chat/useOpenChat.js';
@@ -69,7 +72,6 @@ import { closeSocket, getSocket } from './lib/socket.js';
 import type { CloudConversation, CloudUser, ProviderConfig, Skill } from './lib/types.js';
 
 const SIDEBAR_OPEN_KEY = 'cascade-cloud-sidebar-open';
-const DEFAULT_SKILL = 'general';
 
 interface Props {
   user: CloudUser;
@@ -226,7 +228,9 @@ export default function App({ user, config, onSignedOut }: Props) {
     if (!user) { setRunLimit(null); return; }
     fetchUsage().then((u) => setRunLimit(u.maxConcurrentRuns), () => setRunLimit(null));
   }, [user, chat.busy]);
-  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, config?.browserSandbox === true && browserCanSandbox(), { lastStart: chat.lastStart, busyHere: chat.busyHere });
+  const sandboxHere = config?.browserSandbox === true && browserCanSandbox();
+  const sandboxHas = { sandbox: sandboxHere, python: config?.sandboxRuntimes?.python ?? false, linux: config?.sandboxRuntimes?.linux ?? config?.browserSandbox === true };
+  const workspace = useWorkspaceRun(socket, config?.workspaceRelay === true, chat.activeConversation, chat.busy, sandboxHere, { lastStart: chat.lastStart, busyHere: chat.busyHere }, sandboxesHere(sandboxOffered(sandboxHas)));
   workspaceDeviceRef.current = workspace.environment;
   // The sandbox answers runs that ask for it, on this tab's socket (sandbox/bridge.ts).
   // One sandbox per chat: a run opens its chat's, or, for a first turn, one kept under the run
@@ -338,7 +342,7 @@ export default function App({ user, config, onSignedOut }: Props) {
       pageDictation().leave(); // the message box is the same one in every chat
       setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
       chat.setConversationId(id);
-      if (conversation?.skillId) setSkillId(conversation.skillId);
+      if (conversation) setSkillId(conversation.skillId ?? NO_SKILL); // a chat keeps what it has
       chat.loadMessages(messages.map(toChatMessage), asked);
     },
     gone: () => toast('That chat is not there any more.'),
@@ -442,6 +446,7 @@ export default function App({ user, config, onSignedOut }: Props) {
     chatLeft();
     pageDictation().leave();
     setOpened(null);
+    setSkillId(DEFAULT_SKILL); // not the one of the chat just left
     chat.setConversationId(undefined);
     chat.loadMessages([]);
   }
@@ -608,7 +613,7 @@ export default function App({ user, config, onSignedOut }: Props) {
             onTab={setTab}
             chats={listed ? conversations : null}
             projects={projects}
-            news={newsOf(conversations, chat.going)}
+            news={newsOf(conversations, chat.going.map((g) => (workspace.asksForSandbox(g.id) ? { ...g, asks: 'It asks whether to turn a sandbox on.' } : g)))}
             chatsPage={sidebar}
             usageRefreshSignal={chat.busy}
             onOpenChat={(id) => void openChat(id)}
@@ -670,7 +675,7 @@ export default function App({ user, config, onSignedOut }: Props) {
             // Other chats may run alongside, up to the plan's limit: at the limit, this one waits.
             elsewhereBusy={waitsForOthers}
             error={chat.error}
-            status={chat.status}
+            status={workspace.offer?.state === 'asking' ? 'Waiting for your answer' : chat.status}
             hasProviders={runProviders.length > 0}
             thinkingUnavailable={runProviders.length > 0 && runProviders.every((p) => p.type === 'azure')}
             thinking={chat.thinking}
@@ -680,15 +685,13 @@ export default function App({ user, config, onSignedOut }: Props) {
             workspace={workspace.enabled ? {
               devices: workspace.devices, known: workspace.devicesKnown, loading: workspace.loading, failed: workspace.failed,
               selected: workspace.selected, onSelect: workspace.select, onOpen: workspace.refresh,
-              sandbox: workspace.sandbox, relay: config?.workspaceRelay === true,
-              python: config?.sandboxRuntimes?.python ?? false,
-              linux: config?.sandboxRuntimes?.linux ?? config?.browserSandbox === true,
+              ...sandboxHas, relay: config?.workspaceRelay === true,
             } : config ? {
               devices: [], known: true, loading: false, selected: undefined, onSelect: () => {}, onOpen: () => {}, unavailable: true,
             } : undefined}
             openLocalFile={workspace.enabled ? (path: string) => openSandboxFile((['python', 'linux'] as const).map((rt) => ownedSandbox(rt, { chat: chat.activeConversation, run: workspace.view?.runId }, false)), path, saveBytes) : undefined}
             listLocalFiles={workspace.enabled ? listLocalFiles : undefined}
-            workspaceRun={workspace.enabled ? { view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName, sandboxFor: (runId: string, runtime: SandboxRuntime) => ownedSandbox(runtime, { chat: chat.activeConversation, run: runId }, false) } : undefined}
+            workspaceRun={workspace.enabled ? { ...(workspace.offer ? { offer: workspace.offer, onAnswerOffer: workspace.answerOffer } : {}), view: workspace.view, awaitingConsent: workspace.awaitingConsent, awaitingDeviceName: workspace.awaitingDeviceName, sandboxFor: (runId: string, runtime: SandboxRuntime) => ownedSandbox(runtime, { chat: chat.activeConversation, run: runId }, false) } : undefined}
             skills={skills}
             skillId={skillId}
             onSkillChange={setSkillId}

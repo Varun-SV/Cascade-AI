@@ -387,7 +387,7 @@ The web app keeps **memories about you** and brings them into every chat. Open t
 
 ### Skills
 
-A skill is a reusable set of instructions (a persona or way of working) you pick per chat, or let Cascade choose: with **Automatic skill** each manager and worker gets the one that fits its part of the work, or none, and the agents view shows who used which. The web app ships a few presets (such as Code reviewer and Research analyst), and you can create, edit and delete your own. With your own model's help, in the Skills panel:
+A skill is a reusable set of instructions (a persona or way of working) for a chat. A new chat starts with **Automatic skill**: one small call decides which of them a request calls for, often none, and each goes to the agent whose part of the work it is for. The agents view shows who used which, and you can pick one yourself for the whole chat. The web app ships a few presets (such as Code reviewer and Research analyst), and you can create, edit and delete your own. With your own model's help, in the Skills panel:
 
 - **Write it with AI:** describe what it is for and the name, description and instructions are drafted for you to edit.
 - **Improve with AI:** say what should change; the proposal appears beside the current text and nothing changes until you accept.
@@ -459,7 +459,7 @@ By default a hosted run has no shell and no files. The [Python sandbox](#python-
 1. Self-hosters: set `WORKSPACE_RELAY=true` on the server. Without it none of the workspace endpoints exist.
 2. In the desktop app, sign in to Cascade Cloud and turn on **Settings → Workspaces** (off by default; it uses the same pairing as Cloud runs).
    Or, from a terminal: `cascade login`, `cascade relay pair` once, then `cascade workspace serve [folder]` (see below).
-3. In the web app, use the **Environment** button next to the tools in the message box. It lists "Cloud (no files)" (the default) and each of your computers, with a dot for whether it is serving. The choice is remembered per chat.
+3. In the web app, use the **Environment** button next to the tools in the message box. It lists "Auto" (the default, which offers you a [sandbox](#python-sandbox-in-your-browser) when a request needs one), "Cloud (no files)" and each of your computers, with a dot for whether it is serving. The choice is remembered per chat.
 
 **What you control, on your computer**
 
@@ -489,11 +489,11 @@ More: [docs/design/workspace-env.md](docs/design/workspace-env.md) · [Docs: wor
 
 ### Python sandbox in your browser
 
-Choose **Python sandbox (this browser)** under **Environment** in the web app, and a run gets a terminal of its own: real Python 3 (Pyodide, in WebAssembly) and a small shell (`ls`, `cat`, `grep`, `find`, pipes, `>` and `>>`, `&&`, `pip`), running inside your browser tab. The run computes, transforms files and checks its answers rather than guessing. numpy, pandas, scipy, matplotlib, Pillow and scikit-learn load when a script imports them; nothing else can be installed.
+In the web app a chat starts on **Auto**: when a request needs something to be run, Cascade says what for and gives you a button to turn a sandbox on. You can also choose **Python sandbox (this browser)** under **Environment** yourself. The run then has a terminal of its own: real Python 3 (Pyodide, in WebAssembly) and a small shell (`ls`, `cat`, `grep`, `find`, pipes, `>` and `>>`, `&&`, `pip`), running inside your browser tab. The run computes, transforms files and checks its answers rather than guessing. numpy, pandas, scipy, matplotlib, Pillow and scikit-learn load when a script imports them; nothing else can be installed.
 
 - **Nothing of yours is reachable.** The sandbox has its own files, kept in the tab; it cannot see your computer's files, and has no network. So its commands run without asking first.
 - **It runs on a site of its own.** Python runs in a hidden frame of a runner page served on a separate site (`PYTHON_SANDBOX_ORIGIN`), never on the app's origin, so code there has no access to your sign-in or the app's API. The app and the runner exchange only run commands, output and the files you download, over a checked message channel. Pyodide and its packages are served by the runner itself, each package checked against the sha256 in Pyodide's lock when the runner is built.
-- **Images you attach are in it,** at the path the request names, so Python can open them.
+- **What you attach is in it,** so Python can open it: images at the path the request names, documents under `attached/` (a PDF or a Word file as the text in it).
 - **Files in the sandbox** under the reply lists what is there, each with a download button. The files stay while the tab is open, so a follow-up message finds them.
 - **Limits.** The first use downloads Python (about 13 MB, then cached). A call that runs past five minutes is stopped and the sandbox restarts empty.
 - **Self-hosters:** set `PYTHON_SANDBOX_ORIGIN` to a second host name for this same server, on a different site from `WEB_ORIGIN` (for example a second `*.up.railway.app` domain, not a subdomain of your app's domain). Requests for that host get only the runner page and its files. Without it Python is off; there is no same-origin fallback. `PYTHON_SANDBOX=off` turns Python off alone, `BROWSER_SANDBOX=off` turns every browser sandbox off. Nothing runs on the server. The web build downloads the packages from jsDelivr (`CASCADE_PYODIDE_PACKAGES_DIR` for an offline build, `CASCADE_PYODIDE_PACKAGES=off` for Python with no packages).

@@ -62,8 +62,8 @@ export interface StuckWork {
   tools: string[];
   /** What it was handed to build on, as far as its answer uses it. */
   given?: string;
-  /** The skill it was done by. */
-  skill?: SkillOffer;
+  /** The skills it was done by. */
+  skills?: readonly SkillOffer[];
 }
 
 export function reviewPrompt(request: string, stuck: readonly StuckWork[]): string {
@@ -72,9 +72,9 @@ export function reviewPrompt(request: string, stuck: readonly StuckWork[]): stri
 THE REQUEST THIS IS PART OF:
 ${cut(request.trim(), MAX_REQUEST_CHARS)}
 
-${stuck.map(({ assignment: a, result: r, work, tools, given, skill }) => `=== PIECE ${a.subtaskId} ===
+${stuck.map(({ assignment: a, result: r, work, tools, given, skills = [] }) => `=== PIECE ${a.subtaskId} ===
 Asked for: ${a.description}
-Expected: ${a.expectedOutput}${a.changes?.length ? `\nChanged since by the user, which wins where it differs: ${a.changes.map((c) => `"${c.text}"${c.means ? ` (${c.means})` : ''}`).join('; ')}` : ''}${a.acceptance?.length ? `\nDone when:\n${a.acceptance.map((c) => `- ${c}`).join('\n')}` : ''}${a.constraints.length ? `\nConstraints: ${a.constraints.join('; ')}` : ''}${followsNote([skill])}
+Expected: ${a.expectedOutput}${a.changes?.length ? `\nChanged since by the user, which wins where it differs: ${a.changes.map((c) => `"${c.text}"${c.means ? ` (${c.means})` : ''}`).join('; ')}` : ''}${a.acceptance?.length ? `\nDone when:\n${a.acceptance.map((c) => `- ${c}`).join('\n')}` : ''}${a.constraints.length ? `\nConstraints: ${a.constraints.join('; ')}` : ''}${followsNote(skills)}
 Tools it has: ${tools.join(', ') || 'none'}
 What the check found:
 ${r.issues.map((i) => `- ${i}`).join('\n') || '- nothing recorded'}

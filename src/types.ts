@@ -569,7 +569,7 @@ export interface T1ToT2Assignment {
   impliedRequirements?: string[];
   /** The work it builds on, done by now. */
   handover?: Handover[];
-  /** The skill it is done by, as the plan names it (core/skills/choice.ts). Its workers follow it too, unless they have their own. */
+  /** The skill it is done by, as the plan names it, or more than one (core/skills/choice.ts). Its workers follow it too, unless they have their own. */
   skill?: string;
 }
 
@@ -1541,11 +1541,28 @@ export interface SkillOffer {
   instructions: string;
 }
 
+/** A place to run things that a host can give a run once it turns out to need one. */
+export interface WorkspaceOffer {
+  /** What there is, and what each can do, in a line for the model that decides. */
+  kinds: ReadonlyArray<{ key: string; can: string }>;
+  /** The names of the files the user attached: what is to be done with one often decides it. */
+  files?: readonly string[];
+  /**
+   * The request needs this one, and `why`, in words for the user. The host asks them, opens it and
+   * registers its tools (`addRemoteTools`) before it answers. `prompt` takes the place of the run's.
+   * Null: not turned on, and the run goes on without.
+   */
+  open(kind: string, why: string): Promise<{ prompt?: string } | null>;
+}
+
 export interface CascadeRunOptions {
   prompt: string;
+  /** Asked for only when the request needs something to be run. Never for a greeting, a short question or a fast answer. */
+  workspaceOffer?: WorkspaceOffer;
   /**
-   * Skills to choose from, the most used first. Whoever plans the work gives a section or a
-   * subtask the one that fits it, or none. `skill:used` says which were used.
+   * Skills to choose from, the most used first. One small call decides which of them the request
+   * calls for, often none; each goes to the part of the work it is for. `skill:used` says which
+   * were used.
    */
   skills?: SkillOffer[];
   images?: ImageAttachment[];

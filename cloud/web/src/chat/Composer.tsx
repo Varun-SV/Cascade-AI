@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { DEFAULT_SKILL, isPickedSkill } from '../lib/skillChoice.js';
 import { messageSent, pageDictation } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from './Dictation.js';
 import { browserChip, CHECKING, type BrowserAllowanceView } from './browserAllowance.js';
@@ -13,7 +14,7 @@ import { useMediaQuery } from '../lib/useMediaQuery.js';
 import { fetchMcpServers, setMcpServerEnabled, uploadImage, uploadDocument, uploadUrl, type McpServer } from '../lib/api.js';
 import type { Skill } from '../lib/types.js';
 import { THINKING_LEVELS, type ThinkingLevel } from '../lib/prefs.js';
-import { CLOUD_ENV, NO_DEVICES_HINT, chosenDeviceName, pickerOptions, type WorkspaceDevice } from '../lib/workspaceRun.js';
+import { AUTO_ENV, CLOUD_ENV, NO_DEVICES_HINT, chosenDeviceName, isPlace, pickerOptions, sandboxesHere, type WorkspaceDevice } from '../lib/workspaceRun.js';
 import { linuxVmImage } from '../sandbox/tab.js';
 import type { ChatAttachment, ForceTier, RoutingMode, SendInput } from './useChatSession.js';
 
@@ -112,6 +113,18 @@ export interface WorkspacePicker {
   relay?: boolean;
 }
 
+/** What this server and this device have to offer in this tab. */
+export function sandboxOffered(w: Pick<WorkspacePicker, 'sandbox' | 'python' | 'linux'>): { sandbox: boolean; python: boolean; linux: boolean; deviceMemoryGB?: number } {
+  const deviceMemoryGB = (navigator as { deviceMemory?: number }).deviceMemory;
+  return {
+    sandbox: w.sandbox === true,
+    python: w.python === true,
+    // The Linux VM ships only in builds that downloaded its image (vite.config.ts).
+    linux: w.linux === true && linuxVmImage() !== null,
+    ...(typeof deviceMemoryGB === 'number' ? { deviceMemoryGB } : {}),
+  };
+}
+
 interface Props {
   workspace?: WorkspacePicker;
   skills: Skill[];
@@ -185,8 +198,11 @@ export default function Composer({
   const [fastNext, setFastNext] = useState(false);
   // A workspace run uses tools on the user's computer, and a fast answer uses none: the two
   // cannot be asked for together, so choosing a computer turns Fast answer off and holds it off.
-  const workspaceChosen = workspace?.selected !== undefined;
+  const workspaceChosen = isPlace(workspace?.selected);
   useEffect(() => { if (workspaceChosen) setFastNext(false); }, [workspaceChosen]);
+  /** What a chat has without a choice, and what it is called when no place is chosen. */
+  const envDefault = workspace && !workspace.unavailable && sandboxesHere(sandboxOffered(workspace)).length ? AUTO_ENV : CLOUD_ENV;
+  const envPlain = envDefault === AUTO_ENV && workspace?.selected === undefined ? 'Auto' : 'Cloud';
   const chooseThinking = (level: ThinkingLevel) => onThinkingChange?.(level);
   const [menu, setMenu] = useState<{ key: MenuKey; anchor: HTMLElement } | null>(null);
   // A phone: one row (attach, an options chip, send), and the options in a bottom sheet.
@@ -345,30 +361,23 @@ export default function Composer({
       ];
     }
     if (key === 'env' && workspace) {
-      const deviceMemoryGB = (navigator as { deviceMemory?: number }).deviceMemory;
-      const opts = pickerOptions(workspace.devices, workspace.selected, {
-        sandbox: workspace.sandbox === true,
-        python: workspace.python === true,
-        // The Linux VM ships only in builds that downloaded its image (vite.config.ts).
-        linux: workspace.linux === true && linuxVmImage() !== null,
-        ...(typeof deviceMemoryGB === 'number' ? { deviceMemoryGB } : {}),
-      });
+      const opts = pickerOptions(workspace.devices, workspace.selected, sandboxOffered(workspace));
       const items: MenuItem[] = [{ kind: 'label', label: 'Where this chat works' }];
       for (const o of opts) {
-        const isCloud = o.value === CLOUD_ENV;
+        const isDefault = o.value === envDefault;
         items.push({
           kind: 'radio', label: o.label, ...(o.sub ? { sub: o.sub } : {}),
-          checked: isCloud ? workspace.selected === undefined : workspace.selected === o.value,
+          checked: workspace.selected === undefined ? isDefault : workspace.selected === o.value,
           disabled: o.disabled,
           ...(o.online !== undefined ? { dot: o.online ? 'on' as const : 'off' as const } : {}),
           ...(o.disabled ? { title: o.sub ?? '' } : {}),
-          onSelect: () => { workspace.onSelect(isCloud ? undefined : o.value); setMenu(null); },
+          onSelect: () => { workspace.onSelect(isDefault ? undefined : o.value); setMenu(null); },
         });
       }
       if (workspace.loading && !workspace.known) items.push({ kind: 'custom', key: 'env-loading', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">Looking for your computers…</p> });
       else if (workspace.failed && !workspace.known) items.push({ kind: 'custom', key: 'env-failed', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">Could not load your computers. Try again.</p> });
       else if (workspace.relay !== false && workspace.known && workspace.devices.length === 0) items.push({ kind: 'custom', key: 'env-none', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">{NO_DEVICES_HINT}</p> });
-      if (workspace.selected !== undefined) items.push({ kind: 'custom', key: 'env-fast', render: <p className="m-0 px-[9px] py-1 text-[12px] text-ink-500">Fast answer is off while a computer or the sandbox is chosen: it uses no tools, so it cannot work there.</p> });
+      if (workspaceChosen) items.push({ kind: 'custom', key: 'env-fast', render: <p className="m-0 px-[9px] py-1 text-[12px] text-ink-500">Fast answer is off while a computer or the sandbox is chosen: it uses no tools, so it cannot work there.</p> });
       return items;
     }
     if (key === 'thinking') {
@@ -453,7 +462,7 @@ export default function Composer({
   if (browserMode) tokens.push({ key: 'browser', icon: <MonitorPlay size={14} />, label: 'Browser', off: () => onBrowserModeChange(false) });
   const envName = workspace ? chosenDeviceName(workspace.devices, workspace.selected) : null;
   if (envName) tokens.push({ key: 'env', icon: <Laptop size={14} />, label: envName, off: () => workspace?.onSelect(undefined) });
-  if (skillId && skillId !== 'general' && skillName) tokens.push({ key: 'skill', icon: <Sparkles size={14} />, label: skillName, off: () => onSkillChange('general') });
+  if (isPickedSkill(skillId) && skillName) tokens.push({ key: 'skill', icon: <Sparkles size={14} />, label: skillName, off: () => onSkillChange(DEFAULT_SKILL) });
 
   // The thinking button names the level when it is not Auto, so it needs no chip of its own.
   const thinkingShown = thinkingUnavailable ? 'auto' : thinking;
@@ -464,12 +473,12 @@ export default function Composer({
 
   // The phone's options chip names what is set, in place of the desktop's row of chips.
   const summary = [
-    ...(workspace ? [envName ?? 'Cloud'] : []),
+    ...(workspace && envPlain !== 'Auto' ? [envName ?? 'Cloud'] : envName ? [envName] : []), // the routing says Auto already
     ...(webSearch ? ['Web'] : []),
     ...(browserMode ? ['Browser'] : []),
     ...(fastNext ? ['Fast'] : []),
     ...(thinkingShown !== 'auto' ? [`Thinking ${THINKING_OPTIONS[thinkingShown].label}`] : []),
-    ...(skillId && skillId !== 'general' && skillName ? [skillName] : []),
+    ...(isPickedSkill(skillId) && skillName ? [skillName] : []),
     routeLabel + (forceTier !== 'auto' ? ` ${DEPTHS.find((d) => d.value === forceTier)?.label ?? ''}`.trimEnd() : ''),
   ];
   // The phone's options, as a summary first: each row names what is set and opens just
@@ -482,12 +491,12 @@ export default function Composer({
     ...(connectorsOn > 0 ? [`${connectorsOn} connector${connectorsOn === 1 ? '' : 's'}`] : []),
   ].join(', ') || 'Off';
   const views: Array<{ view: Exclude<SheetView, 'home'>; label: string; icon: ReactNode; value: string }> = [
-    ...(workspace ? [{ view: 'env' as const, label: 'Where it works', icon: workspace.selected !== undefined ? <Laptop size={17} /> : <Cloud size={17} />, value: envName ?? 'Cloud' }] : []),
+    ...(workspace ? [{ view: 'env' as const, label: 'Where it works', icon: workspaceChosen ? <Laptop size={17} /> : <Cloud size={17} />, value: envName ?? envPlain }] : []),
     { view: 'tools', label: 'Tools', icon: <Wrench size={17} />, value: toolsShown },
     { view: 'routing', label: 'Routing', icon: <Shuffle size={17} />, value: routeLabel },
     { view: 'depth', label: 'Depth', icon: <Layers size={17} />, value: DEPTHS.find((d) => d.value === forceTier)?.label ?? 'Auto' },
     { view: 'thinking', label: 'Thinking', icon: <Brain size={17} />, value: THINKING_OPTIONS[thinkingShown].label },
-    { view: 'skill', label: 'Skill', icon: <Sparkles size={17} />, value: skillName ?? 'General assistant' },
+    { view: 'skill', label: 'Skill', icon: <Sparkles size={17} />, value: skillName ?? 'Automatic skill' },
   ];
   const viewTitle: Record<SheetView, string> = {
     home: 'Options for this chat', env: 'Where this chat works', tools: 'Tools', routing: 'Routing', depth: 'Depth', thinking: 'Thinking', skill: 'Skill',
@@ -617,7 +626,7 @@ export default function Composer({
             className="inline-flex h-[34px] min-w-0 items-center gap-1.5 rounded-full px-3 text-[13.5px] text-ink-200 disabled:opacity-60"
             style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.17)' }}
           >
-            {workspace && workspace.selected !== undefined ? <Laptop size={15} className="shrink-0 text-accent-500" /> : <SlidersHorizontal size={15} className="shrink-0" />}
+            {workspaceChosen ? <Laptop size={15} className="shrink-0 text-accent-500" /> : <SlidersHorizontal size={15} className="shrink-0" />}
             <span className="truncate" data-testid="options-summary">{summary.join(' · ')}</span>
             <ChevronDown size={14} className="shrink-0 text-ink-400" />
           </button>
@@ -667,7 +676,7 @@ export default function Composer({
                 openMenu('env')(e);
               }}
               disabled={busy}
-              className={clsx('cz-ib', workspace.selected !== undefined && 'text-accent-500')}
+              className={clsx('cz-ib', workspaceChosen && 'text-accent-500')}
             >
               <Laptop size={17} />
             </button>

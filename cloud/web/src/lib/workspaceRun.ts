@@ -7,8 +7,13 @@
 
 export interface WorkspaceDevice { id: string; name: string; online: boolean; kind?: 'extension' | 'cli' | 'desktop' }
 
-/** The picker's one default: today's behaviour, no files. */
+/** No files, and nothing to run things in. What a chat has where this tab has no sandbox to offer. */
 export const CLOUD_ENV = 'cloud';
+/**
+ * What a chat has unless something else is chosen, where this tab can start a sandbox: none, until a
+ * request needs one and the user turns it on with a button (cloud/server/src/sandbox-offer.ts).
+ */
+export const AUTO_ENV = 'auto';
 /** The picker's sandbox choices: a terminal for the run in this browser tab. */
 export const SANDBOX_PREFIX = 'sandbox:';
 export const SANDBOX_PYTHON = 'sandbox:python';
@@ -18,6 +23,24 @@ export const SANDBOX_LINUX = 'sandbox:linux';
 export const LINUX_LABEL = 'Linux VM (this browser)';
 /** Below this much device memory (navigator.deviceMemory, GB) the Linux VM is offered but not choosable. */
 export const LINUX_MIN_MEMORY_GB = 4;
+
+export type SandboxKind = 'python' | 'linux';
+
+/** The sandboxes this tab can start, as the server offers them and the device allows. */
+export function sandboxesHere(opts: { sandbox?: boolean; python?: boolean; linux?: boolean; deviceMemoryGB?: number }): SandboxKind[] {
+  if (!opts.sandbox) return [];
+  return [...(opts.python !== false ? ['python' as const] : []), ...(opts.linux && !tooSmall(opts.deviceMemoryGB) ? ['linux' as const] : [])];
+}
+// navigator.deviceMemory: rounded, capped at 8, and absent in some browsers. Unknown is allowed.
+const tooSmall = (gb: number | undefined): boolean => gb !== undefined && gb < LINUX_MIN_MEMORY_GB;
+
+/** Auto as a run is started with it: with what this tab can start. */
+export const autoEnvironment = (can: readonly SandboxKind[]): string => `${AUTO_ENV}:${can.join(',')}`;
+const isAuto = (value: string): boolean => value === AUTO_ENV || value.startsWith(`${AUTO_ENV}:`);
+/** A place of its own was chosen: a computer or a sandbox, not Auto and not the Cloud. */
+export const isPlace = (value: string | undefined): value is string => !!value && value !== CLOUD_ENV && !isAuto(value);
+/** One of the user's computers. */
+export const isComputer = (value: string | undefined): value is string => isPlace(value) && !isSandboxChoice(value);
 
 export const OFFLINE_HINT = 'Open the Cascade desktop app on it and turn workspace serving on';
 export const CLI_OFFLINE_HINT = 'Run `cascade workspace serve` in the folder on it';
@@ -32,15 +55,15 @@ export interface PickerOption {
   disabled: boolean;
 }
 
-/** The environment picker's rows: Cloud first, then one per desktop, offline ones disabled. */
+/** The environment picker's rows: Auto where there is a sandbox to offer, Cloud, then one per desktop, offline ones disabled. */
 export function pickerOptions(
   devices: readonly WorkspaceDevice[],
   selected: string | undefined,
   opts: { sandbox?: boolean; python?: boolean; linux?: boolean; deviceMemoryGB?: number } = {},
 ): PickerOption[] {
-  // navigator.deviceMemory: rounded, capped at 8, and absent in some browsers. Unknown is allowed.
-  const tooLittle = opts.deviceMemoryGB !== undefined && opts.deviceMemoryGB < LINUX_MIN_MEMORY_GB;
+  const tooLittle = tooSmall(opts.deviceMemoryGB);
   return [
+    ...(sandboxesHere(opts).length ? [{ value: AUTO_ENV, label: 'Auto', sub: 'Offers you a sandbox when a request needs one to run something. You turn it on with a button.', disabled: false }] : []),
     { value: CLOUD_ENV, label: 'Cloud (no files)', sub: 'Runs here with no access to your files', disabled: false },
     ...(opts.sandbox && opts.python !== false ? [{
       value: SANDBOX_PYTHON, label: SANDBOX_LABEL,
@@ -63,9 +86,9 @@ export function pickerOptions(
   ];
 }
 
-/** The chosen device's name for a chip, or null for Cloud. An unknown id reads as a device that is gone. */
+/** The chosen device's name for a chip, or null for Auto and Cloud. An unknown id reads as a device that is gone. */
 export function chosenDeviceName(devices: readonly WorkspaceDevice[], selected: string | undefined): string | null {
-  if (!selected) return null;
+  if (!isPlace(selected)) return null;
   if (selected === SANDBOX_LINUX) return 'Linux VM';
   if (isSandboxChoice(selected)) return 'Python sandbox';
   return devices.find((d) => d.id === selected)?.name ?? 'Unknown computer';
@@ -73,15 +96,44 @@ export function chosenDeviceName(devices: readonly WorkspaceDevice[], selected: 
 
 /** `workspaceDeviceId` for a run's payload: only a real choice is sent. */
 export function workspaceDeviceForRun(selected: string | undefined): string | undefined {
-  return selected && selected !== CLOUD_ENV && !isSandboxChoice(selected) ? selected : undefined;
+  return isComputer(selected) ? selected : undefined;
 }
 
 /** A conversation's choice, as a run's payload carries it: a computer, or a sandbox in this tab. */
-export function environmentForRun(selected: string | undefined): { workspaceDeviceId?: string; sandbox?: 'python' | 'linux' } {
+export function environmentForRun(selected: string | undefined): { workspaceDeviceId?: string; sandbox?: SandboxKind | 'auto'; sandboxCan?: SandboxKind[] } {
+  if (selected && isAuto(selected)) {
+    const can = (['python', 'linux'] as const).filter((k) => selected.slice(AUTO_ENV.length + 1).split(',').includes(k));
+    return can.length ? { sandbox: 'auto', sandboxCan: can } : {};
+  }
   if (selected === SANDBOX_PYTHON) return { sandbox: 'python' };
   if (selected === SANDBOX_LINUX) return { sandbox: 'linux' };
   const workspaceDeviceId = workspaceDeviceForRun(selected);
   return workspaceDeviceId ? { workspaceDeviceId } : {};
+}
+
+/** A sandbox that a run asked for, and what became of it. */
+export interface SandboxOffer {
+  requestId: string;
+  runtime: SandboxKind;
+  /** What the request needs it for, in the user's language. */
+  why: string;
+  /** `late`: nobody answered, and the run went on. `failed`: turned on, and it did not start. */
+  state: 'asking' | 'starting' | 'late' | 'failed';
+  error?: string;
+}
+
+/** The offer a server's event makes of the one there is. Null: there is none any more. A malformed event changes nothing. */
+export function applyOfferEvent(offer: SandboxOffer | null, event: 'offer' | 'offer-closed' | 'not-started', raw: unknown): SandboxOffer | null {
+  if (!isObj(raw)) return offer;
+  const runtime = raw['runtime'] === 'python' || raw['runtime'] === 'linux' ? raw['runtime'] : undefined;
+  const requestId = str(raw['requestId'], 100);
+  if (event === 'offer') return requestId && runtime ? { requestId, runtime, why: str(raw['why'], 300) ?? '', state: 'asking' } : offer;
+  // A page that has reloaded never saw the question: the event says what it was about.
+  const about = offer ?? (runtime ? { requestId: requestId ?? '', runtime, why: str(raw['why'], 300) ?? '', state: 'asking' as const } : null);
+  if (!about) return null;
+  if (event === 'not-started') return { ...about, state: 'failed', error: str(raw['error'], 400) ?? '' };
+  if (requestId !== about.requestId) return offer;
+  return raw['outcome'] === 'on' ? { ...about, state: 'starting' } : raw['outcome'] === 'timeout' ? { ...about, state: 'late' } : null;
 }
 
 // ── a run's view ────────────────────────────────────────────────────────
