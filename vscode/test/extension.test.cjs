@@ -132,7 +132,7 @@ function host() {
   };
   const api = {
     Uri: { joinPath: (base, file) => ({ fsPath: require('node:path').join(base?.fsPath || require('node:path').dirname(__dirname), file) }) },
-    window: ui, workspace: { isTrusted: true, getConfiguration: () => ({ get: () => 4891 }) },
+    window: ui, workspace: { isTrusted: true, getConfiguration: () => ({ get: (name, other) => name === 'dashboardPort' ? 4891 : other }) },
     ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 },
     env: { clipboard: { writeText: async text => { ui.copied = text; } } },
     commands: {

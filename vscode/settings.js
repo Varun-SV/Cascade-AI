@@ -38,16 +38,19 @@ function serviceAddress(value) {
 const thinkingLevels = ['auto', 'off', 'low', 'medium', 'high'];
 const tokensOf = characters => Math.ceil(characters / 3.5);
 
-/** The settings as a request takes them. Whatever is not one of the values offered is left out. */
+/** The settings as a request takes them. A limit that Cascade cannot keep is said, not left out: it would cost more than was allowed. */
 function runOptions(config, characters = 0) {
   const thinking = config.get('thinking');
-  const limit = config.get('spendingLimit');
+  const limit = config.get('spendingLimit') ?? 0;
+  if (limit !== 0 && !(typeof limit === 'number' && limit >= 0.05 && limit <= 25)) {
+    throw new CascadeError('Your spending limit has to be between 0.05 and 25 US dollars, or 0 for Cascade’s usual one. Change it in the Cascade AI settings.');
+  }
   // Several agents read what is attached. The usual 200,000 tokens of a run are gone at once with a big file.
   const tokens = Math.min(2_000_000, tokensOf(characters) * 8);
   return {
     ...(thinking !== 'auto' && thinkingLevels.includes(thinking) ? { thinking } : {}),
-    ...(Number.isFinite(limit) && limit >= 0.05 && limit <= 25 ? { max_cost_usd: limit } : {}),
-    ...(config.get('webSearch') === false ? { web_search: false } : {}),
+    ...(limit ? { max_cost_usd: limit } : {}),
+    ...(config.get('webSearch') ?? true) === true ? {} : { web_search: false },
     ...(config.get('extendedContext') === false ? {} : { extended_context: true }),
     ...(tokens > 200_000 ? { max_tokens_per_run: tokens } : {}),
   };

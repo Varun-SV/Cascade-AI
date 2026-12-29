@@ -100,7 +100,11 @@ test('settings go out as Cascade takes them, and what is no value of theirs does
   const of = (values, size) => runOptions(config({ ...usual, ...values }), size);
   assert.deepEqual(of({}), { extended_context: true });
   assert.deepEqual(of({ thinking: 'high', spendingLimit: 2.5, webSearch: false, extendedContext: false }), { thinking: 'high', max_cost_usd: 2.5, web_search: false });
-  assert.deepEqual(of({ thinking: 'lots', spendingLimit: 400, webSearch: 'no' }), { extended_context: true });
+  assert.deepEqual(of({ thinking: 'lots', webSearch: 'no' }), { web_search: false, extended_context: true });
+  assert.deepEqual(runOptions(config({}), 0), { extended_context: true });
+  // Leaving out a limit that Cascade cannot keep would spend more than was allowed.
+  for (const spendingLimit of [0.01, 400, -1, '1', NaN]) assert.throws(() => of({ spendingLimit }), /between 0.05 and 25/, String(spendingLimit));
+  assert.equal(of({ spendingLimit: 0.05 }).max_cost_usd, 0.05);
   // Room for the agents that read a big file: the usual 200,000 tokens of a run are gone with one of these.
   assert.equal(of({}, 50_000).max_tokens_per_run, undefined);
   assert.equal(of({}, 350_000).max_tokens_per_run, 800_000);
@@ -131,6 +135,11 @@ test('a chat sends the keys and settings of that moment, and keeps none of them'
   assert.deepEqual([sent[0].model, sent[0].stream], ['cascade', true]);
   assert.equal(session.state().turns[0].status, 'complete');
   assert.doesNotMatch(JSON.stringify([stored, pushed, session.state(), sent[0].messages]), /sk-secret/);
+});
+
+test('the box takes as long a message as is sent', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../media/sidebar.html'), 'utf8');
+  assert.equal(Number(/id="question"[^>]*maxlength="(\d+)"/.exec(html)[1]), require('../cascade').maxQuestion);
 });
 
 test('what is over the server\'s bound is said before anything is sent', async () => {

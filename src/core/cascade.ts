@@ -166,6 +166,9 @@ const SORT_TIMEOUT_MS = 15_000;
 /** How long a small question about a request may take: which skills it calls for, whether it needs something to be run. */
 const QUESTION_TIMEOUT_MS = 20_000;
 
+/** What a quick answer needs of the model's window beside the conversation: its rules, a skill or two, and itself. */
+const QUICK_ANSWER_ROOM = 6_000;
+
 /** Who is asked such a question: the tier, or this very model. */
 interface AskedBy { tier: TierRole; model?: ModelInfo }
 
@@ -1100,12 +1103,18 @@ export class Cascade extends EventEmitter {
    * new options object with the compacted prompt/history; a no-op when disabled,
    * when nothing overflows, or when the model window isn't known yet.
    * `part`: a run does the two apart, the input only once it is known what goes in it.
+   * `by`: who shortens it, for an answer by one model with `room` for so much. What the user gave to a model of
+   * their own is not shown to another one for this.
    */
-  private async applyExtendedContext(options: CascadeRunOptions, part?: 'history' | 'input'): Promise<CascadeRunOptions> {
+  private async applyExtendedContext(
+    options: CascadeRunOptions, part?: 'history' | 'input', by: AskedBy & { room?: number } = { tier: 'T3' },
+  ): Promise<CascadeRunOptions> {
     const ec = this.config.extendedContext;
     if (!ec?.enabled) return options;
-    const windowTokens = this.router.getReferenceContextWindow();
-    if (!windowTokens) return options;
+    // What whoever shortens it can read at once, and what the answer has room for.
+    const reads = by.model?.contextWindow || this.router.getReferenceContextWindow();
+    const windowTokens = by.room ?? reads;
+    if (!windowTokens || !reads) return options;
 
     const reserve = 0.2;
     const budget = Math.floor(windowTokens * (1 - reserve));
@@ -1114,7 +1123,9 @@ export class Cascade extends EventEmitter {
 
     // Summarize with the cheapest tier so compaction stays inexpensive.
     const summarize: Summarize = async (input, instruction) => {
-      const res = await this.router.generate('T3', {
+      const res = await this.router.generate(by.tier, {
+        ...(by.model ? { model: by.model } : {}),
+        ...(by.model && this.router.isPrivateModel(by.model) ? { forceLocal: true } : {}),
         messages: [{ role: 'user', content: `${instruction}\n\n${input}` }],
         maxTokens: 1024,
         temperature: 0,
@@ -1140,7 +1151,7 @@ export class Cascade extends EventEmitter {
     // 2. Single oversized input → chunk + map-reduce (confirm-gated; expensive).
     const inputTokens = estimateTokens(prompt);
     if (part !== 'history' && inputTokens > windowTokens) {
-      const chunkTokens = Math.max(256, Math.floor(budget / 3));
+      const chunkTokens = Math.max(256, Math.floor(Math.min(budget, reads * (1 - reserve)) / 3));
       const estChunks = Math.ceil(inputTokens / chunkTokens);
       const approved = await this.requestContextApproval({ inputTokens, windowTokens, multiplier, estChunks });
       if (approved) {
@@ -3395,6 +3406,12 @@ ${prompt}`
       if (identity?.systemPrompt) identityPrompt = identity.systemPrompt + '\n\n';
     }
 
+    if (this.config.extendedContext?.enabled) {
+      const by: AskedBy = options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier, model } : { tier: 'T3' };
+      options = await this.applyExtendedContext({ ...options, conversationHistory: (options.conversationHistory ?? []).slice(-10) }, 'history', { ...by, room: model.contextWindow });
+      const room = model.contextWindow - messagesTokens(options.conversationHistory ?? []) - QUICK_ANSWER_ROOM;
+      options = await this.applyExtendedContext(options, 'input', { ...by, room: Math.max(1_000, room) });
+    }
     const history = (options.conversationHistory ?? []).slice(-10);
     const userContent: ConversationMessage['content'] = options.images?.length
       ? [

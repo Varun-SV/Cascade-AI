@@ -857,6 +857,10 @@ describe('/v1 routes', () => {
       const usual = makeEnv().MAX_COST_PER_RUN_USD;
       expect([await limit(0.1), await limit(20)]).toEqual([0.1, usual]);
       expect(await limit(20, { providers: [{ type: 'openai', apiKey: 'sk-own' }] })).toBe(20);
+      // No keys of its own: this runs on the saved ones, by their limit.
+      expect(await limit(20, { providers: null })).toBe(usual);
+      expect(h.providers.at(-1)).toEqual([expect.objectContaining({ apiKey: 'sk-saved-for-apps-1234' })]);
+      expect((await ask(appKey, { cascade: { max_cost_usd: 20 }, providers: [] })).status).toBe(400);
     });
 
     it('never lends saved keys to a signed-in token\'s call', async () => {

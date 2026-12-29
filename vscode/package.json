@@ -233,7 +233,7 @@
           "maximum": 25,
           "scope": "application",
           "order": 1,
-          "markdownDescription": "The most one request may cost, in US dollars. A run that reaches it stops with what it has. **0** keeps Cascade’s usual limit. With provider keys you saved on the website you can only go below that, not above it."
+          "markdownDescription": "The most one request may cost, in US dollars. A run that reaches it stops with what it has. From 0.05 to 25, or **0** for Cascade’s usual limit. With provider keys you saved on the website you can only go below that, not above it."
         },
         "cascadeAi.thinking": {
           "type": "string",

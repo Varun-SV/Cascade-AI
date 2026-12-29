@@ -338,7 +338,8 @@ export function parseCompletionRequest(
       includeUsage,
       ...(temperature !== undefined ? { temperature } : {}),
       ...(maxTokens !== undefined ? { maxTokens } : {}),
-      ...(body['providers'] !== undefined ? { providers: body['providers'] } : {}),
+      // `null`, as some clients fill in what they have no value for, is none.
+      ...(body['providers'] !== undefined && body['providers'] !== null ? { providers: body['providers'] } : {}),
       ...(settings.data ? { settings: settings.data } : {}),
     },
   };
