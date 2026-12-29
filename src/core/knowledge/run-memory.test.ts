@@ -1076,7 +1076,8 @@ describe('the files a run made', () => {
         write('tool.py', `x = ${i}`);
         const over = mem.noteCommandRan();
         write('beside.py', `y = ${i}`);
-        fs.writeFileSync(path.join(dir, 'made.csv'), `n\n${i}`);
+        // Longer each time: written twice within one tick of the disk's clock, a file of the same size looks untouched.
+        fs.writeFileSync(path.join(dir, 'made.csv'), 'n'.repeat(i + 1));
         expect(over()).toEqual(['made.csv']);
       }
       // Two commands at once: what was written while both ran may be the work of either.
