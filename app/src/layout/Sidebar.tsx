@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import {
-  BarChart3, ChevronDown, ChevronRight, Code2, Download, Ellipsis, Folder, FolderOpen, FolderPlus, GitCompareArrows, Globe,
+  BarChart3, BookOpen, ChevronDown, ChevronRight, Code2, Download, Ellipsis, Folder, FolderOpen, FolderPlus, GitCompareArrows, Globe,
   MonitorSmartphone, Plus, RotateCcw, Search, Settings, Square, SquarePen, Trash2,
 } from 'lucide-react';
 import {
-  useAppDispatch, useAppSelector, removeSession, setBeside, setBesideTab, setShowContinue, setShowPalette, setShowSettings, setView,
+  useAppDispatch, useAppSelector, openSettingsAt, removeSession, setBeside, setBesideTab, setShowContinue, setShowPalette, setShowSettings, setView,
   type RuntimeSession, type ViewMode,
 } from '../store/index.js';
 import type { CloudUser } from '../App.js';
@@ -14,6 +14,7 @@ import { Menu, useOpened } from '../components/Menu.js';
 import { PromptDialog } from '../components/PromptDialog.js';
 import { askedNow } from '../components/Questions.js';
 import { undoAll } from '../lib/changes.js';
+import { openDocs } from '../lib/docs.js';
 import { ago, foldersOpened, projectsOf, type Project } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
 
@@ -33,7 +34,9 @@ const key = (k: string): string => ((window.cascade?.platform ?? 'darwin') === '
 export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean }) {
   const dispatch = useAppDispatch();
   const { sessions, activeSessionId, sessionId, workspacePath, view, backendPort, authToken } = useAppSelector((s) => s.app);
-  const { openChat, newChat, newChatIn, chooseFolder } = useChats(socket);
+  const { openChat: open, emptyChat, newChat, newChatIn, chooseFolder } = useChats(socket);
+  /** From here a chat opens in the chat view, from beside the code too: that is the way back to it. */
+  const openChat = (chat: RuntimeSession) => { dispatch(setView('chat')); return open(chat); };
   const here = activeSessionId ?? sessionId;
   const [ask, setAsk] = useState<{ what: 'undo' | 'delete'; chat: RuntimeSession } | null>(null);
   const [note, setNote] = useState('');
@@ -49,7 +52,7 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
   const remove = async (chat: RuntimeSession) => {
     try { await api(`/sessions/${chat.sessionId}`, { method: 'DELETE' }); } catch { /* not connected: gone from the list only */ }
     dispatch(removeSession(chat.sessionId));
-    if (chat.sessionId === here) newChat();
+    if (chat.sessionId === here) emptyChat();
   };
   const save = async (chat: RuntimeSession) => {
     try {
@@ -103,7 +106,7 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
             onNew={() => void newChatIn(p.folder)}
             onOpen={(chat) => void openChat(chat)}
             choices={(chat) => [
-              { label: 'Review changes', icon: <GitCompareArrows size={15} />, run: () => void openChat(chat).then(() => { dispatch(setView('chat')); dispatch(setBesideTab('changes')); dispatch(setBeside('open')); }) },
+              { label: 'Review changes', icon: <GitCompareArrows size={15} />, run: () => void openChat(chat).then(() => { dispatch(setBesideTab('changes')); dispatch(setBeside('open')); }) },
               { label: 'Undo its file changes', icon: <RotateCcw size={15} />, run: () => setAsk({ what: 'undo', chat }) },
               { label: 'Export', icon: <Download size={15} />, run: () => void save(chat) },
               { label: 'Delete', icon: <Trash2 size={15} />, run: () => setAsk({ what: 'delete', chat }), bad: true, apart: true },
@@ -193,11 +196,11 @@ function Foot({ socket, rail = false }: { socket: Socket | null; rail?: boolean 
   const asking = useAppSelector((s) => askedNow(s.app) !== null);
   const { openChat } = useChats(socket);
   const [user, setUser] = useState<CloudUser | null>(null);
-  const showContinue = useAppSelector((s) => s.app.showContinue);
+  const elsewhere = useAppSelector((s) => s.app.showContinue || s.app.showSettings);
   useEffect(() => {
-    // Signing in and out is done in that window: read again when it closes.
-    if (!showContinue) void window.cascade?.cloud?.status().then((s) => setUser(s.signedIn ? s.user : null)).catch(() => {});
-  }, [showContinue]);
+    // Signing in and out is done in those windows: read again when they close.
+    if (!elsewhere) void window.cascade?.cloud?.status().then((s) => setUser(s.signedIn ? s.user : null)).catch(() => {});
+  }, [elsewhere]);
 
   const busy = agents.filter((a) => a.sessionId === runSessionId && a.status === 'ACTIVE').length;
   const chat = sessions.find((s) => s.sessionId === runSessionId);
@@ -206,6 +209,8 @@ function Foot({ socket, rail = false }: { socket: Socket | null; rail?: boolean 
     ? { dot: 'is-well', says: 'On this computer' }
     : reconnecting ? { dot: 'is-asking', says: 'Connecting…' } : { dot: 'is-off', says: 'Not connected' };
   const name = user?.name || user?.email || 'Not signed in';
+  const toAccount = () => dispatch(openSettingsAt('account'));
+  const face = <span className="cx-face" aria-hidden>{user ? name.split(/[\s@.]+/).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') : <CascadeMark size={15} animate={false} mono />}</span>;
 
   if (rail) {
     return (
@@ -213,6 +218,7 @@ function Foot({ socket, rail = false }: { socket: Socket | null; rail?: boolean 
         {runActive && <button type="button" className="cx-icon" aria-label="Stop the run" title="Stop the run" style={{ color: 'var(--danger)' }} onClick={stop}><Square size={14} fill="currentColor" /></button>}
         {!connected && <button type="button" className="cx-icon" aria-label={`${link.says}. Try again`} title={backendError ?? link.says} onClick={() => void window.cascade?.restartBackend?.()}><span className={`cx-dot ${link.dot}`} /></button>}
         <button type="button" className="cx-icon" aria-label="Settings" title="Settings" onClick={() => dispatch(setShowSettings(true))}><Settings size={17} /></button>
+        <button type="button" className="cx-icon" aria-label={`Account: ${name}`} title={name} onClick={toAccount}>{face}</button>
       </div>
     );
   }
@@ -227,15 +233,14 @@ function Foot({ socket, rail = false }: { socket: Socket | null; rail?: boolean 
           <button type="button" className="cx-icon" onClick={stop} title="Stop the run"><Square size={10} fill="currentColor" /> Stop</button>
         </div>
       )}
+      <button type="button" className="cx-row" title="Opens on the website" onClick={openDocs}><BookOpen size={16} /> Documentation</button>
       <button type="button" className="cx-row" onClick={() => dispatch(setShowSettings(true))}><Settings size={16} /> Settings</button>
+      {!connected && !reconnecting && <button type="button" className="cx-row" title={backendError ?? undefined} style={{ color: 'var(--accent)' }} onClick={() => void window.cascade?.restartBackend?.()}><span className={`cx-dot ${link.dot}`} />Not connected. Try again</button>}
       <div className="cx-who">
-        <span className="cx-face" aria-hidden>{user ? name.split(/[\s@.]+/).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') : <CascadeMark size={15} animate={false} mono />}</span>
-        <span className="cx-name" style={{ fontSize: 13, fontWeight: 550 }}>
-          {name}
-          {connected || reconnecting
-            ? <small><span className={`cx-dot ${link.dot}`} />{link.says}</small>
-            : <button type="button" className="cx-row" title={backendError ?? undefined} style={{ minHeight: 0, padding: 0, gap: 6, color: 'var(--accent)', fontSize: 11.5 }} onClick={() => void window.cascade?.restartBackend?.()}><span className={`cx-dot ${link.dot}`} />Not connected. Try again</button>}
-        </span>
+        <button type="button" className="cx-row" aria-label={`Account: ${name}`} title={user ? 'Your account' : 'Sign in to Cascade'} onClick={toAccount}>
+          {face}
+          <span className="cx-name">{name}{(connected || reconnecting) && <small><span className={`cx-dot ${link.dot}`} />{link.says}</small>}</span>
+        </button>
         <button type="button" className="cx-icon" aria-label="Continue on another device" title="Continue on another device, or bring a chat here" onClick={() => dispatch(setShowContinue(true))}><MonitorSmartphone size={16} /></button>
       </div>
     </div>

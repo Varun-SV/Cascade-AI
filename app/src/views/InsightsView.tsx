@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import type { Socket } from 'socket.io-client';
 import { Brain, CalendarClock, ChevronDown, ChevronRight, History, Pause, Pencil, Play, Plus, RefreshCcw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import { openSettingsAt, useAppDispatch, useAppSelector } from '../store/index.js';
-import { HelpButton } from '../help/HelpButton.js';
 import { DAILY, DAYS, inWords, toCron, whenOf, type Every, type When } from '../lib/schedule.js';
 import { useChats } from '../lib/useChats.js';
 
@@ -65,7 +64,6 @@ export function InsightsView({ socket }: { socket: Socket | null }) {
         <header>
           <h1>Insights</h1>
           <button type="button" className="cx-icon" aria-label="Refresh" title="Refresh" onClick={() => setTurn(turn + 1)}><RefreshCcw size={15} /></button>
-          <HelpButton context="cost-analytics" />
         </header>
         <div className="cx-pills" role="tablist" aria-label="Insights" onKeyDown={step}>
           {TABS.map(([id, label]) => <button key={id} type="button" role="tab" data-tab={id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{label}</button>)}

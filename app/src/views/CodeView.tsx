@@ -9,7 +9,6 @@ import { ChatPanel } from '../components/ChatPanel.js';
 import { nameOf, pathIn } from '../lib/changes.js';
 import { foldersOpened } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
-import { HelpButton } from '../help/HelpButton.js';
 import { useAppSelector, useAppDispatch, openedInCode, toggleCodeChat } from '../store/index.js';
 
 /** Read in only where there is something to edit: it is larger than the rest of the app. */
@@ -164,7 +163,6 @@ export function CodeView({ socket }: { socket: Socket | null }) {
         )}
         <div style={{ flex: 1 }} />
         {iconBtn(MessageSquare, 'Toggle chat panel', () => dispatch(toggleCodeChat()), codeChatVisible)}
-        <HelpButton context="code" />
       </div>
 
       {/* Split: explorer/search + editor + chat */}

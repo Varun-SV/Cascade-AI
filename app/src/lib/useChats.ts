@@ -48,8 +48,10 @@ export function useChats(socket: Socket | null) {
     dispatch(loadTranscript({ sessionId, messages }));
     intoView();
   };
-  /** An empty chat under a new id, which the first message saves. */
-  const newChat = (): void => show(crypto.randomUUID(), []);
+  /** An empty chat under a new id, which the first message saves: where the chat on screen is. */
+  const emptyChat = (): void => show(crypto.randomUUID(), []);
+  /** The same, as it is asked for by name: in the chat view, whatever is on screen. An empty chat beside code looks as if nothing had happened. */
+  const newChat = (): void => { dispatch(setView('chat')); emptyChat(); };
 
   /**
    * A chat of another project works in that one's folder: opened first, or the next message would go to
@@ -80,5 +82,5 @@ export function useChats(socket: Socket | null) {
     if (folder) await newChatIn(folder);
   };
 
-  return { openChat, show, newChat, newChatIn, goToFolder, chooseFolder };
+  return { openChat, show, emptyChat, newChat, newChatIn, goToFolder, chooseFolder };
 }

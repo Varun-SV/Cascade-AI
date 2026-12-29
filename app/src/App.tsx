@@ -14,7 +14,6 @@ import { agentsOf, isBeside, isSomeone } from './lib/run-facts.js';
 import { TitleBar } from './layout/TitleBar.js';
 import { MainContent } from './layout/MainContent.js';
 import { BottomPanel } from './layout/BottomPanel.js';
-import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
@@ -299,14 +298,14 @@ export interface CloudUser { id: string; email: string | null; name: string | nu
 
 export function App() {
   const dispatch = useAppDispatch();
-  const { backendPort, authToken, helpContext, showSettings, onboardingDone, backendError, view, sessionId, runSessionId, activeSessionId, sessionSidebarCollapsed, beside, agents, crews, runActive, dismissedNodeIds } = useAppSelector((s) => s.app);
+  const { backendPort, authToken, showSettings, onboardingDone, backendError, view, sessionId, runSessionId, activeSessionId, sessionSidebarCollapsed, beside, codeChatVisible, agents, crews, runActive, dismissedNodeIds } = useAppSelector((s) => s.app);
   const here = activeSessionId ?? sessionId;
   const crew = crews[here ?? ''];
   useChanges();
   useEffect(() => guardEdits(), []);
-  // Beside code, and where the window has no room for it and the agents, the sidebar is a slim one.
+  // The sidebar is as the person left it; a slim one only where the window has no room for it beside the agents, or beside code and its chat.
   const narrow = useNarrow(1120);
-  const mustRail = view === 'code' || (narrow && view === 'chat' && beside !== 'wide' && isBeside(beside, agentsOf(agents, here, crew, dismissedNodeIds).length, runActive && runSessionId === here ? crew?.before : 0));
+  const mustRail = narrow && ((view === 'code' && codeChatVisible) || (view === 'chat' && beside !== 'wide' && isBeside(beside, agentsOf(agents, here, crew, dismissedNodeIds).length, runActive && runSessionId === here ? crew?.before : 0)));
   // Local, not redux: read once at startup and shown on exactly one screen.
   const [migrationNotice, setMigrationNotice] = useState<string | undefined>();
   // The workspace this install already had. Only onboarding consumes it, to
@@ -668,7 +667,7 @@ export function App() {
             style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: 15, lineHeight: 1, padding: 0 }}>×</button>
         </div>
       )}
-      {/* position: relative anchors the absolutely-positioned HelpPanel to the
+      {/* position: relative anchors the absolutely-positioned Why panel to the
           content area (below the title bar) so its close button is never hidden
           under the draggable title strip / native window controls. */}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden', position: 'relative' }}>
@@ -677,8 +676,6 @@ export function App() {
           <MainContent socket={socketRef.current} />
           <BottomPanel />
         </div>
-        {helpContext && <HelpPanel />}
-        {/* Why panel anchors to the content area, like HelpPanel. */}
         <WhyPanel />
       </div>
       {showSettings && <SettingsView socket={socketRef.current} />}

@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import Fuse from 'fuse.js';
 import {
-  Network, MessageSquare, Code2, BarChart3, Globe, Settings, TerminalSquare, Radio,
+  BookOpen, UserRound, Network, MessageSquare, Code2, BarChart3, Globe, Settings, TerminalSquare, Radio,
   HelpCircle, GitCompareArrows, Plus, Search, CornerDownLeft, MonitorSmartphone,
 } from 'lucide-react';
 import {
-  useAppDispatch, useAppSelector, setShowPalette, setView, setShowSettings,
+  useAppDispatch, useAppSelector, openSettingsAt, setShowPalette, setView, setShowSettings,
   toggleTerminal, openBottomTab, setShowWhyPanel, setBesideTab,
   setShowContinue, setBeside,
 } from '../store/index.js';
+import { openDocs } from '../lib/docs.js';
 import { useChats } from '../lib/useChats.js';
 import { folderName } from '../lib/projects.js';
 
@@ -24,21 +25,12 @@ interface PaletteItem {
 
 /**
  * Ctrl/Cmd+K command palette: fuzzy jump to any view, action, or past session.
- * Mounted once in App so the shortcut works everywhere; chats open exactly as
- * from the sidebar.
+ * Mounted once in App so the shortcut works everywhere. A chat found here opens
+ * beside the code where the chat has its place there, else in the chat view.
  */
 export function CommandPalette({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
   const open = useAppSelector((s) => s.app.showPalette);
-  const { sessions, activeSessionId, sessionId } = useAppSelector((s) => s.app);
-  const [query, setQuery] = useState('');
-  const [cursor, setCursor] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  const currentSessionId = activeSessionId ?? sessionId;
-  const { openChat, newChat } = useChats(socket);
-
   // Ctrl/Cmd+K opens and closes it, Escape closes it, wherever the cursor is: a question in the corner may have it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -50,10 +42,23 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [dispatch, open]);
+  // Made anew each time, so it is empty from its first moment. Emptied after it was shown, it took
+  // the words of somebody who types right on with it.
+  return open ? <Palette socket={socket} /> : null;
+}
 
-  useEffect(() => {
-    if (open) { setQuery(''); setCursor(0); inputRef.current?.focus(); }
-  }, [open]);
+function Palette({ socket }: { socket: Socket | null }) {
+  const dispatch = useAppDispatch();
+  const { sessions, activeSessionId, sessionId } = useAppSelector((s) => s.app);
+  const [query, setQuery] = useState('');
+  const [cursor, setCursor] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const currentSessionId = activeSessionId ?? sessionId;
+  const { openChat, newChat } = useChats(socket);
+
+  useLayoutEffect(() => { inputRef.current?.focus(); }, []);
 
   const close = () => dispatch(setShowPalette(false));
 
@@ -66,6 +71,8 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
       { id: 'view-insights', title: 'Go to Insights', hint: 'costs · schedules · audit', keywords: 'analytics costs spend audit schedules cron', icon: BarChart3, run: () => { dispatch(setView('insights')); } },
       { id: 'new-chat',      title: 'New chat',       keywords: 'start fresh session', icon: Plus, run: newChat },
       { id: 'settings',      title: 'Open Settings',  keywords: 'preferences providers models keys theme', icon: Settings, run: () => { dispatch(setShowSettings(true)); } },
+      { id: 'account',       title: 'Your account',   hint: 'sign in, plan, sync', keywords: 'profile login logout cascade cloud', icon: UserRound, run: () => { dispatch(openSettingsAt('account')); } },
+      { id: 'docs',          title: 'Documentation',  hint: 'on the website', keywords: 'help guide manual how to', icon: BookOpen, run: openDocs },
       { id: 'terminal',      title: 'Toggle Terminal', hint: 'Ctrl+`', keywords: 'shell console pty', icon: TerminalSquare, run: () => { dispatch(toggleTerminal()); } },
       { id: 'comms',         title: 'Open Comms feed', hint: 'agent-to-agent chatter', keywords: 'peer messages broadcast radio', icon: Radio, run: () => { dispatch(openBottomTab('comms')); } },
       { id: 'why',           title: 'Why? — explain the last run', hint: 'routing · models · savings', keywords: 'decision trail complexity failover savings inspector', icon: HelpCircle, run: () => { dispatch(setShowWhyPanel(true)); } },
@@ -106,8 +113,6 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
   useEffect(() => {
     listRef.current?.children[cursor]?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
-
-  if (!open) return null;
 
   const runItem = (item: PaletteItem) => { close(); void item.run(); };
 

@@ -52,9 +52,9 @@ export function ChatPanel({ socket, compact }: Props) {
 
   // Compact mode (Code view's docked panel): a small picker replaces the full
   // session sidebar — select a past session to load and continue it in place.
-  const { openChat, newChat } = useChats(socket);
+  const { openChat, emptyChat } = useChats(socket);
   const pickSession = async (id: string) => {
-    if (!id) { newChat(); return; }
+    if (!id) { emptyChat(); return; }
     const chosen = sessions.find((s) => s.sessionId === id);
     if (chosen) await openChat(chosen);
   };
@@ -72,6 +72,9 @@ export function ChatPanel({ socket, compact }: Props) {
   // Words appear where the cursor is as they are spoken, to be edited before sending. The
   // recording belongs to this chat: opening another one drops it.
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  // A new chat is ready to be written in, also where the one on screen was new and empty already.
+  const fresh = !compact && messages.length === 0;
+  useEffect(() => { if (fresh) boxRef.current?.focus(); }, [fresh, currentChat]);
   // A box that comes back with a message in it is gone on with at its end.
   useEffect(() => { const end = unsent.of(chat).text.length; boxRef.current?.setSelectionRange(end, end); }, [chat]);
   const dictation = useDictation(input, setInput, boxRef, currentChat);
@@ -157,7 +160,7 @@ export function ChatPanel({ socket, compact }: Props) {
 
   return (
     <div className={`cx-column${compact ? ' is-compact' : ''}`} style={{ height: '100%' }}>
-      {/* Beside the code there is no sidebar: another chat is picked here. */}
+      {/* Beside the code another chat is picked here; what is picked in the sidebar opens in the chat view. */}
       {compact && (
         <div style={{ padding: 8, borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
           <select

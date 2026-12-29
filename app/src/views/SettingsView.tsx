@@ -3,9 +3,10 @@ import type { Socket } from 'socket.io-client';
 import { addressableEndpoints, endpointAfterSnapshot } from '../lib/endpoints';
 import { fieldFromSnapshot, numberFieldFromSnapshot } from '../lib/snapshot-apply';
 import { canHydrate, canSerialize, type SettingsSection } from '../lib/form-state';
-import { Boxes, Cloud, Database, Download, FolderOpen, KeyRound, List, Monitor, Moon, Palette, Plug, RefreshCw, SlidersHorizontal, Sparkles, Sun, Wallet, X } from 'lucide-react';
+import { Boxes, Cloud, Database, Download, FolderOpen, KeyRound, List, Monitor, Moon, Palette, Plug, RefreshCw, SlidersHorizontal, Sparkles, Sun, UserRound, Wallet, X } from 'lucide-react';
 import { useAppDispatch, useAppSelector, type ThemePref } from '../store/index.js';
 import { setShowSettings } from '../store/index.js';
+import { AccountPanel } from '../components/Account.js';
 import { ReadAloudRow } from '../components/ReadAloud.js';
 import { MODEL_SIZE, hasModelFiles, isModelDownloaded, pageDictation } from '@cascade/speech';
 import { setThemePreference } from '../theme/useTheme.js';
@@ -20,15 +21,18 @@ import { refreshOnPlanChange } from '../lib/chatgpt-plan.js';
 import { COMMANDS_HINT, COMMANDS_LABELS, COMMANDS_OPTIONS } from '../lib/commands-setting.js';
 import { DEPTHS, DEPTH_HINT, DEPTH_LABELS } from '../lib/depth.js';
 
-type Tab = 'keys' | 'models' | 'budget' | 'connectors' | 'cloudRuns' | 'workspaces' | 'advanced' | 'data' | 'appearance' | 'updates';
+type Tab = 'keys' | 'models' | 'budget' | 'connectors' | 'cloudRuns' | 'workspaces' | 'advanced' | 'data' | 'appearance' | 'updates' | 'account';
 type Bias = 'balanced' | 'quality' | 'cost';
 
 const SECTIONS: ReadonlyArray<{ id: Tab; label: string; icon: typeof X }> = [
   { id: 'keys', label: 'Providers', icon: KeyRound }, { id: 'models', label: 'Models', icon: Boxes }, { id: 'budget', label: 'Budget', icon: Wallet },
   { id: 'appearance', label: 'Appearance', icon: Palette }, { id: 'connectors', label: 'Connectors', icon: Plug }, { id: 'cloudRuns', label: 'Cloud runs', icon: Cloud },
   { id: 'workspaces', label: 'Workspaces', icon: FolderOpen }, { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal }, { id: 'data', label: 'Data', icon: Database },
-  { id: 'updates', label: 'Updates', icon: Download },
+  { id: 'updates', label: 'Updates', icon: Download }, { id: 'account', label: 'Account', icon: UserRound },
 ];
+
+/** What is changed in these waits for Save; all else is done as it is chosen. */
+const SAVED: ReadonlySet<Tab> = new Set(['keys', 'models', 'budget', 'advanced']);
 
 /** Advanced config knobs surfaced 1:1 from the core schema. */
 interface AdvancedSettings {
@@ -141,7 +145,9 @@ interface Props { socket: Socket | null }
 export function SettingsView({ socket }: Props) {
   const dispatch = useAppDispatch();
   const at = useAppSelector((s) => s.app.settingsAt);
-  const [tab, setTab] = useState<Tab>(SECTIONS.find(({ id }) => id === at)?.id ?? 'keys');
+  const [tab, setTab] = useState<Tab>('keys');
+  // Also while they are open. What was typed stays, whichever section is in sight.
+  useEffect(() => { const to = SECTIONS.find(({ id }) => id === at?.section); if (to) setTab(to.id); }, [at]);
   /** Something was typed or chosen since it was last saved. */
   const [touched, setTouched] = useState(false);
   const themePref = useAppSelector((s) => s.app.themePref);
@@ -404,9 +410,24 @@ export function SettingsView({ socket }: Props) {
 
   // Pre-load via the Electron IPC bridge first — this works even when the
   // Socket.IO backend never started, so the panel always reflects reality.
-  useEffect(() => {
-    window.cascade?.getSettings?.().then(applyConfig).catch(() => { /* no backend yet */ });
-  }, []);
+  /** Which reading of the settings counts: one begun before a pull must not come after it with the old ones. */
+  const reading = useRef(0);
+  const readSaved = () => {
+    const mine = ++reading.current;
+    return window.cascade?.getSettings?.().then((cfg) => { if (mine === reading.current) applyConfig(cfg); }).catch(() => { /* no backend yet */ });
+  };
+  useEffect(() => { void readSaved(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Settings came from the account: what the forms hold is the old ones, which a save must not write over them.
+  // Nor what was typed into them and not saved: a section is saved whole, with the old values beside it.
+  // Keys are never read back, so one that was typed would stay, and be saved over the one just brought here.
+  const broughtHere = () => {
+    for (const forget of [setAnthropicKey, setOpenaiKey, setGeminiKey, setOcKey, setBraveKey, setTavilyKey, setProxyPass]) forget('');
+    setTouched(false);
+    commitSections();
+    hydratedSections.current.clear();
+    void readSaved();
+    void fetchModels();
+  };
 
   // Pull the user's REAL available models from their configured endpoints. This
   // runs a fresh discovery over the saved config (no backend restart needed), so
@@ -839,6 +860,7 @@ export function SettingsView({ socket }: Props) {
           {tab === 'workspaces' && <WorkspaceSettingsPanel onPair={() => setTab('cloudRuns')} />}
 
           {tab === 'updates' && <UpdatesPanel />}
+          {tab === 'account' && <AccountPanel onPulled={broughtHere} />}
 
           {tab === 'appearance' && (
             <>
@@ -911,7 +933,7 @@ export function SettingsView({ socket }: Props) {
           )}
 
           {tab === 'advanced' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 340, overflowY: 'auto', paddingRight: 4 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
                 Power knobs, written to the same project config the CLI uses. Hover a label for what it does.
               </p>
@@ -1034,11 +1056,13 @@ export function SettingsView({ socket }: Props) {
           )}
         </div>
 
-        <div className="cx-settings-foot">
-          {saveError && <span role="alert" style={{ flex: 1, color: 'var(--danger)', fontSize: 12.5, lineHeight: 1.4 }}>{saveError}</span>}
-          <button type="button" className="cx-btn" onClick={() => dispatch(setShowSettings(false))}>Cancel</button>
-          <button type="button" className="cx-btn is-main" onClick={save}>{saved ? '✓ Saved' : 'Save'}</button>
-        </div>
+        {(SAVED.has(tab) || touched || saveError) && (
+          <div className="cx-settings-foot">
+            {saveError && <span role="alert" style={{ flex: 1, color: 'var(--danger)', fontSize: 12.5, lineHeight: 1.4 }}>{saveError}</span>}
+            <button type="button" className="cx-btn" onClick={() => dispatch(setShowSettings(false))}>Cancel</button>
+            <button type="button" className="cx-btn is-main" onClick={save}>{saved ? '✓ Saved' : 'Save'}</button>
+          </div>
+        )}
       </div>
     </div>
   );

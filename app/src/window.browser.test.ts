@@ -577,7 +577,7 @@ describe('the desktop window', () => {
     const code = () => w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
     const find = async (what: string) => { await w.keyboard.press('Control+k'); const search = w.getByPlaceholder(/search/i); await search.fill(what); await search.press('Enter'); };
     await code();
-    await w.getByRole('navigation').getByRole('button', { name: 'New chat' }).click();
+    await w.getByRole('navigation').getByRole('button', { name: 'New chat', exact: true }).click();
     await w.getByRole('heading', { name: 'What are we building in cascade?' }).waitFor();
     await code();
     await find('Write release notes');
@@ -588,6 +588,154 @@ describe('the desktop window', () => {
     await find('Fix session refresh');
     await expect.poll(() => w.getByRole('combobox', { name: 'Chat' }).inputValue()).toBe('fix');
     await box(w).waitFor();
+    // From the sidebar, a new one and another one are shown in the chat view: beside the code, an empty chat looks as if nothing had happened.
+    await w.getByRole('navigation').getByRole('button', { name: 'New chat', exact: true }).click();
+    await w.getByRole('heading', { name: 'What are we building in cascade?' }).waitFor();
+    // It can be written in at once, also where it was asked for once more.
+    await w.getByRole('navigation').getByRole('button', { name: 'New chat', exact: true }).click();
+    await expect.poll(() => box(w).evaluate((e) => e === document.activeElement)).toBe(true);
+    await code();
+    await w.getByRole('navigation').getByRole('button', { name: 'Write release notes', exact: true }).click();
+    await w.locator('.cx-crumbs strong', { hasText: 'Write release notes' }).waitFor();
+  }, 30_000);
+
+  it('keeps the sidebar beside the code as the person left it, and makes room only in a small window', async () => {
+    const w = await open();
+    const side = w.getByRole('navigation', { name: 'Cascade' });
+    const wide = async () => (await side.boundingBox())!.width;
+    const code = () => side.getByRole('button', { name: 'Code' }).click();
+    await code();
+    await w.getByTitle('Toggle chat panel').click();
+    expect(await wide()).toBe(256);
+    await w.getByRole('button', { name: 'Hide the sidebar' }).click();
+    expect(await wide()).toBe(52);
+    await w.getByRole('button', { name: 'Show the sidebar' }).click();
+    await w.setViewportSize({ width: 1000, height: 700 });
+    await expect.poll(wide).toBe(52);
+    await w.getByTitle('Toggle chat panel').click();
+    await expect.poll(wide).toBe(256);
+  }, 30_000);
+
+  it('gives every section of the settings all the height there is', async () => {
+    const w = await open();
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    for (const name of await settings.getByRole('navigation').getByRole('button').allInnerTexts()) {
+      await settings.getByRole('navigation').getByRole('button', { name: name.trim(), exact: true }).click();
+      // Only the section as a whole scrolls: nothing in it is cut off at a height of its own.
+      expect([name.trim(), await settings.locator('.cx-settings-body').evaluate((body) => [...body.querySelectorAll('div')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY)).length)]).toEqual([name.trim(), 0]);
+      // Save stands only where something waits for it.
+      expect([name.trim(), await settings.getByRole('button', { name: 'Save' }).count()]).toEqual([name.trim(), ['Providers', 'Models', 'Budget', 'Advanced'].includes(name.trim()) ? 1 : 0]);
+    }
+  }, 30_000);
+
+  it('opens the account by a click on the name, and the documentation on the website', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada Lovelace', email: 'ada@example.com', plan: 'pro' } });
+    const side = w.getByRole('navigation', { name: 'Cascade' });
+    await side.getByRole('button', { name: 'Account: Ada Lovelace' }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('heading', { name: 'Account' }).waitFor();
+    for (const text of ['ada@example.com', 'Open Cascade on the web', 'Continue a chat on another device']) await settings.getByText(text).waitFor();
+    // The account's own server, which need not be ours.
+    await settings.getByRole('button', { name: 'Open Cascade on the web' }).click();
+    const opens = () => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.filter(([name]) => name === 'browser.openExternal').map(([, url]) => url));
+    expect(await opens()).toEqual(['https://cascade.example.org']);
+    await settings.getByRole('button', { name: 'Sign out' }).click();
+    await settings.getByText('Sign in to Cascade Cloud').waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
+    await side.getByRole('button', { name: 'Account: Not signed in' }).waitFor();
+    await side.getByRole('button', { name: 'Documentation' }).click();
+    expect(await opens()).toEqual(['https://cascade.example.org', 'https://cascadeai.in/docs']);
+    expect(await w.getByRole('button', { name: 'Help' }).count()).toBe(0);
+  }, 30_000);
+
+  it('shows the account also where another section of the settings is open, each time it is asked for', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    for (const from of ['Budget', 'Data']) {
+      await settings.getByRole('navigation').getByRole('button', { name: from }).click();
+      await w.keyboard.press('Control+k');
+      const search = w.getByPlaceholder(/search/i);
+      await search.fill('Your account');
+      await search.press('Enter');
+      await settings.getByRole('heading', { name: 'Account' }).waitFor();
+    }
+  }, 30_000);
+
+  it('has the settings that were brought from the account in its forms, and does not save the old ones over them', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    const to = (name: string) => settings.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('1');
+    await to('Account');
+    await settings.getByRole('button', { name: /^Sync your keys/ }).click();
+    await settings.getByPlaceholder('Passphrase').fill('a passphrase');
+    await settings.getByRole('button', { name: 'Pull' }).click();
+    await settings.getByText('Applied your synced settings here.').waitFor();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+    await settings.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.find(([name]) => name === 'updateSettings')?.[1])).toMatchObject({ maxCostPerRun: 7 });
+  }, 30_000);
+
+  it('brings the settings of the account in place of what was typed and not saved, which would undo them', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    const to = (name: string) => settings.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('1');
+    await settings.getByLabel('For a day', { exact: true }).fill('3');
+    // A key as well: it is never read back, so nothing else would take it out of its field.
+    await to('Providers');
+    await settings.getByPlaceholder('sk-…').fill('sk-abandoned');
+    await to('Account');
+    await settings.getByRole('button', { name: /^Sync your keys/ }).click();
+    await settings.getByPlaceholder('Passphrase').fill('a passphrase');
+    await settings.getByRole('button', { name: 'Pull' }).click();
+    await settings.getByText('Applied your synced settings here. What you had typed and not saved is replaced.').waitFor();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+    expect(await settings.getByLabel('For a day', { exact: true }).inputValue()).toBe('');
+    await settings.getByRole('button', { name: 'Save' }).click();
+    const saved = () => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.find(([name]) => name === 'updateSettings'));
+    await expect.poll(saved).toMatchObject(['updateSettings', { maxCostPerRun: 7 }, {}]);
+    expect(JSON.stringify(await saved())).not.toContain('sk-abandoned');
+  }, 30_000);
+
+  it('does not take an older reading of the settings for the newer one, because it came later', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.evaluate(() => { (window as unknown as { slowReads: number[] }).slowReads.push(1_500); }); // the one when the settings open
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    const to = (name: string) => settings.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    await to('Account');
+    await settings.getByRole('button', { name: /^Sync your keys/ }).click();
+    await settings.getByPlaceholder('Passphrase').fill('a passphrase');
+    await settings.getByRole('button', { name: 'Pull' }).click();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+    await w.waitForTimeout(1_800);
+    expect(await settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+  }, 30_000);
+
+  it('opens the search empty at once, so that nothing typed into it is lost', async () => {
+    const w = await open();
+    const search = w.getByPlaceholder(/search/i);
+    await w.keyboard.press('Control+k');
+    await search.fill('Your account');
+    await search.press('Escape');
+    await expect.poll(() => search.count()).toBe(0);
+    // Looked at right after the key, before anything that comes later could have run.
+    expect(await w.evaluate(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      const box = document.querySelector<HTMLInputElement>('input[placeholder^="Search"]');
+      return [box?.value, box === document.activeElement];
+    })).toEqual(['', true]);
   }, 30_000);
 
   it('starts the new chat asked for beside the code, though another one was still being opened there', async () => {
