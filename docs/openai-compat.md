@@ -155,9 +155,10 @@ place of what streamed, and then the terminal `stop` frame.
 
 Such a client is also not sent a model's thinking as if it were the answer. The
 `<think>` block that a reply opens with is left out, in each reply of a run. A model
-on a server of your own can begin inside its thinking, with only the closing tag to
-show for it. As long as Cascade has not seen a whole reply of that model, its text is
-held back until it is clear which it is; an answer then comes in one piece.
+on a server of your own, or behind a gateway (`openai-compatible`, `ollama`,
+`openrouter`), can begin inside its thinking, with only the closing tag to show for
+it. Its text is held back until it is clear which it is. An answer that never shows
+it comes in one piece at the end.
 
 While the agents are at work and there is nothing to say yet, a comment (`: working`)
 goes out every 15 seconds, so that nothing on the way takes the run for a dead

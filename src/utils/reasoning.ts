@@ -96,25 +96,21 @@ export function withoutReasoning(text: string): string {
   return splitReasoning(text).answer;
 }
 
-/** Whether this reply's thinking began before it did: all it has of the block is the closing tag. */
-export function beganThinking(text: string): boolean {
-  return (thoughtEnd(text, true) ?? -1) >= 0;
-}
-
 /**
  * Where thinking ends that began before the reply did, by `splitReasoning`'s
  * rule. -1: the reply opens with its answer. Undefined: that shows only with
  * more of it.
  */
-function thoughtEnd(text: string, whole = false): number | undefined {
+function thoughtEnd(text: string): number | undefined {
   const start = text.trimStart().toLowerCase();
-  if (!whole && '</think>'.startsWith(start)) return undefined;
+  if ('</think>'.startsWith(start)) return undefined;
   if (/^[{[<`]/.test(start) && !start.startsWith('</think>')) return -1;
   const close = CLOSE.exec(text);
   const open = OPEN.exec(text);
   if (open && (!close || open.index < close.index)) return -1;
-  if (!close) return whole ? -1 : undefined;
-  if (!whole && !/\n[ \t]*$/.test(text.slice(0, close.index)) && !/\S|\n/.test(text.slice(close.index + close[0].length))) return undefined;
+  if (!close) return undefined;
+  // The line break that tells may still come after the tag.
+  if (!/\n[ \t]*$/.test(text.slice(0, close.index)) && !/\S|\n/.test(text.slice(close.index + close[0].length))) return undefined;
   return templateClose(text, close) ? close.index : -1;
 }
 
