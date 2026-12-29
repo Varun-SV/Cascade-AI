@@ -2545,22 +2545,19 @@ ${prompt}`
   }
 
   /** Which of the skills the request calls for. */
-  private async decideSkills(signal?: AbortSignal, by: AskedBy = { tier: this.router.quickTier() }): Promise<TokenUsage | undefined> {
+  private async decideSkills(signal?: AbortSignal, by: AskedBy = { tier: this.router.quickTier() }): Promise<void> {
     const skills = this.router.getSkills();
-    let spent: TokenUsage | undefined;
-    if (!skills) return undefined;
+    if (!skills) return;
     const limit = AbortSignal.timeout(QUESTION_TIMEOUT_MS);
     try {
       await skills.decide(async (rules, what) => {
-        const { content, usage } = await this.askAside(rules, what, limit, signal, by);
-        spent = usage;
+        const { content } = await this.askAside(rules, what, limit, signal, by);
         return content;
       });
     } catch (err) {
       const why = this.noAnswer(err, limit, signal);
       if (why) this.recordDecision('skill', `None: which skills fit could not be decided (${why})`);
     }
-    return spent;
   }
 
   /** Whether the request needs something to be run, where the host has a place for that to offer. */
@@ -3439,12 +3436,11 @@ ${prompt}`
       options.streamCallback?.({ text, finishReason: null });
     };
     let skills: SkillOffer[] = [];
-    let spent: TokenUsage | undefined;
     const by = () => (skills.length ? { skill: skills.map((s) => s.name).join(', ') } : {});
     try {
       const choice = smallTalk ? undefined : this.router.getSkills();
       // By the model the user named for quick answers, or one of their own. Otherwise by the small one.
-      if (choice) spent = await this.decideSkills(options.signal, options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier, model } : undefined);
+      if (choice) await this.decideSkills(options.signal, options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier, model } : undefined);
       skills = choice?.use(choice.every(), 'Direct Request') ?? [];
       if (skills.length) this.emit('tier:status', { tierId: 'fast', role: tier, status: 'ACTIVE', model: servedLabel(result), ...by() });
       result = await this.router.generate(
@@ -3498,8 +3494,9 @@ ${prompt}`
       sessionId: options.sessionId ?? '',
       taskId,
       usage: {
-        inputTokens: (spent?.inputTokens ?? 0) + (result.usage?.inputTokens ?? 0),
-        outputTokens: (spent?.outputTokens ?? 0) + (result.usage?.outputTokens ?? 0),
+        // Of every call: the choice of a skill and the shortening of a long input beside the answer itself.
+        inputTokens: sumTiers(stats.inputTokensByTier),
+        outputTokens: sumTiers(stats.outputTokensByTier),
         totalTokens: stats.totalTokens,
         estimatedCostUsd: stats.totalCostUsd,
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),

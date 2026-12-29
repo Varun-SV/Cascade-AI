@@ -750,14 +750,15 @@ describe('Fast answer (direct single-model path)', () => {
       });
       (cascade as any).router = {
         ...mockRouter(generate), isPrivateModel: () => own, getReferenceContextWindow: () => 128_000,
+        getRunStats: () => ({ totalTokens: 8 * calls.length, totalCostUsd: 0, inputTokensByTier: { T3: 5 * (calls.length - 1), T2: 5 }, outputTokensByTier: { T3: 3 * (calls.length - 1), T2: 3 } }),
         getSelector: () => ({ getCandidatesForTier: () => [small], selectForTier: () => small }),
       };
-      await (cascade as any).runFastAnswer({ prompt: LONG, ...over }, Date.now(), 'task-fast');
-      return { shortening: calls.slice(0, -1), last: calls.at(-1)!, small };
+      const { usage } = await (cascade as any).runFastAnswer({ prompt: LONG, ...over }, Date.now(), 'task-fast');
+      return { shortening: calls.slice(0, -1), last: calls.at(-1)!, small, usage };
     };
 
     it('shortens it first, in pieces that can be read, so that it fits', async () => {
-      const { shortening, last, small } = await answer({});
+      const { shortening, last, small, usage } = await answer({});
       expect(shortening.length).toBeGreaterThan(3);
       for (const { tier, opts } of shortening) {
         expect(tier).toBe('T3');
@@ -766,6 +767,8 @@ describe('Fast answer (direct single-model path)', () => {
       }
       expect(sizeOf(last.opts)).toBeLessThan(small.contextWindow - 2_048);
       expect(last.opts.model).toBe(small);
+      // What the shortening took is counted with the answer.
+      expect(usage).toMatchObject({ inputTokens: 5 * (shortening.length + 1), outputTokens: 3 * (shortening.length + 1), totalTokens: 8 * (shortening.length + 1) });
     });
 
     it('counts the conversation before it, too', async () => {
