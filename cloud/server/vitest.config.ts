@@ -5,6 +5,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    setupFiles: ['./vitest.setup.ts'],
     // Test against the live core source instead of the built dist/index.js
     // that the "#cascade-ai" imports-field entry (package.json) points at —
     // that entry only reflects dist/'s state as of the last `npm run build`,

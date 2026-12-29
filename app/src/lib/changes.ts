@@ -17,6 +17,7 @@ export interface FileChange {
   unsure?: boolean;
   lost?: boolean;
   moved?: boolean;
+  linked?: boolean;
   mode?: [string, string];
 }
 
@@ -37,7 +38,7 @@ export function kindOf(c: FileChange): string | null {
   return c.made ? 'new' : null;
 }
 /** Whether it can be put back as it was, and why not. */
-export const canUndo = (c: FileChange): boolean => !c.byCommand && !c.lost && !c.moved;
+export const canUndo = (c: FileChange): boolean => !c.byCommand && !c.lost && !c.moved && !c.linked;
 export function whyNot(c: FileChange): string | null {
   if (c.byCommand) return `A command ${c.gone ? 'deleted' : 'changed'} this file. Cascade did not keep what was in it before, so it can’t be shown or undone here.`;
   if (c.moved) return 'This file’s place leads somewhere else now, over a link that was not there before. It is neither read nor undone there.';

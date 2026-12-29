@@ -61,6 +61,7 @@ export function ChangesPanel({ sessionId }: { sessionId: string | null }) {
         {canUndo(shown) && <button type="button" className="cx-icon" aria-label="Undo this file" title={runActive ? 'Not while Cascade is at work' : 'Undo this file'} disabled={busy || runActive} onClick={() => setAsking({ only: shown })}><Undo2 size={15} /></button>}
       </div>
       <div className="cx-diff" key={shown.filePath} tabIndex={0} aria-label={`What changed in ${nameOf(shown.filePath)}`}>
+        {shown.linked && <p>This file has a second name (a hard link), which changed with it. Undoing would put only this one back, so it can’t be undone here.</p>}
         {whyNot(shown)
           ? <p>{whyNot(shown)}</p>
           : shown.parts.map((part, i) => (

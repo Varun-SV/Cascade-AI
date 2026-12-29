@@ -664,6 +664,23 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await fs.readFile(a(), 'utf-8')).toBe(now);
   });
 
+  it('leaves a file alone that has a second name, whoever asks: that one would keep what the run wrote', async () => {
+    await fs.link(file('a.ts'), file('twin.ts'));
+    const one = begin('t1');
+    await one.edit('a.ts', 'one', 'two');
+    await one.write('new.ts', 'made\n');
+    await fs.link(file('new.ts'), file('copy.ts'));
+    await settle();
+    expect((await listed())[0]).toEqual(['a.ts', { added: 1, removed: 1, lines: '-one +two', linked: true }]);
+    // What a run made can still be taken away: there was nothing of that name.
+    expect(await changes.undo('chat', { force: true })).toEqual({ restored: 1, failed: [file('a.ts')], edited: [] });
+    expect(await Promise.all(['a.ts', 'twin.ts', 'copy.ts'].map((name) => fs.readFile(file(name), 'utf-8')))).toEqual(['two\n', 'two\n', 'made\n']);
+    // With one name again it is as any other.
+    await fs.rm(file('twin.ts'));
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
+    expect(await fs.readFile(file('a.ts'), 'utf-8')).toBe('one\n');
+  });
+
   it('takes back a folder that the run removed', async () => {
     store.keepFiles();
     let folder = '';
