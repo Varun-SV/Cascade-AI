@@ -51,7 +51,7 @@ export function useOpenChat<T>({ ready, here, ranOn, ...given }: {
     if (!ready || begun.current || !first.id) return;
     begun.current = true;
     if (first.linked) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
       openFromOutside(first.id);
     } else {
       open(first.id).catch(() => {}).finally(() => setComingBack(false));

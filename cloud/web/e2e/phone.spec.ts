@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -280,6 +280,67 @@ test('a question about a very long text waits with its chat, and Back leads to t
   }
 });
 
+test('a chat opened by a link is left by one Back, and the page by the next', async ({ page }) => {
+  const model = await startModel();
+  try {
+    model.finish();
+    await signIn(page, model.url);
+    await page.getByRole('button', { name: 'Ask Cascade anything' }).click();
+    await page.getByLabel('Message Cascade').fill('Trams of Lisbon');
+    await page.getByLabel('Send').click();
+    await expect(page.getByRole('button', { name: 'Chat options' })).toBeVisible({ timeout: 20_000 });
+    const id = await page.evaluate(async () => ((await (await fetch('/api/conversations')).json()) as { conversations: Array<{ id: string }> }).conversations[0]!.id);
+    // As a notification does it, with no page open.
+    const linked = await page.context().newPage();
+    await linked.goto('/docs');
+    await linked.goto(`/?chat=${id}`);
+    await expect(linked.locator('[data-role="assistant"]')).toBeInViewport({ timeout: 15_000 });
+    await linked.goBack();
+    await expect(linked.getByRole('heading', { name: 'Runs', exact: true })).toBeInViewport();
+    expect(new URL(linked.url()).search).toBe('');
+    await linked.goBack();
+    await expect(linked).toHaveURL(/\/docs/);
+  } finally {
+    await model.close();
+  }
+});
+
+test('a page that lost its connection for a while has the answers that came meanwhile', async ({ page }) => {
+  const model = await startModel();
+  try {
+    await signIn(page, model.url);
+    const other = await page.context().newPage();
+    let cut = false;
+    const open = new Set<WebSocketRoute>();
+    await other.routeWebSocket(/socket\.io/, (ws) => {
+      if (cut) { void ws.close(); return; }
+      ws.connectToServer();
+      open.add(ws);
+    });
+    await other.route(/socket\.io.*transport=polling/, (route) => (cut ? route.abort() : route.continue()));
+    await other.goto('/');
+    await other.getByRole('button', { name: 'Back' }).click(); // there is no chat yet, so it begins in one
+    await pages(other).getByRole('button', { name: 'Inbox' }).click();
+    await expect(other.getByText('Nothing new')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Ask Cascade anything' }).click();
+    await page.getByLabel('Message Cascade').fill('Trams of Lisbon');
+    await page.getByLabel('Send').click();
+    await expect(page.getByLabel('Stop')).toBeVisible();
+    await page.goBack();
+    cut = true;
+    for (const ws of open) ws.close().catch(() => {}); // one that is closed already never says so
+    model.finish();
+    await expect(pages(page).getByRole('button', { name: 'Inbox, 1 new' })).toBeVisible({ timeout: 20_000 });
+    await expect(other.getByText('Nothing new')).toBeVisible();
+    cut = false;
+    await expect(pages(other).getByRole('button', { name: 'Inbox, 1 new' })).toBeVisible({ timeout: 15_000 });
+  } finally {
+    model.finish();
+    await model.close();
+  }
+});
+
 test('when the screen turns, the chat stays, and Back closes the window over it first', async ({ page }) => {
   const model = await startModel();
   try {
@@ -293,7 +354,8 @@ test('when the screen turns, the chat stays, and Back closes the window over it 
     const settings = page.getByRole('dialog', { name: 'Settings' });
     await expect(settings).toBeVisible();
     await page.setViewportSize({ width: 360, height: 740 });
-    await expect(page.getByRole('navigation', { name: 'Pages' })).toBeAttached();
+    // The chat and the window over it.
+    await expect.poll(() => page.evaluate(() => (history.state as { steps?: number } | null)?.steps)).toBe(2);
     await page.goBack();
     await expect(settings).toHaveCount(0);
     await expect(page.getByLabel('Message Cascade')).toBeInViewport();

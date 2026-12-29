@@ -387,7 +387,9 @@ export default function App({ user, config, onSignedOut }: Props) {
   useEffect(() => {
     if (!socket) return;
     socket.on('chats:changed', refreshConversations);
-    return () => { socket.off('chats:changed', refreshConversations); };
+    // Of what changed while there was no connection, nobody told this page.
+    socket.on('connect', refreshConversations);
+    return () => { socket.off('chats:changed', refreshConversations); socket.off('connect', refreshConversations); };
   }, [socket, refreshConversations]);
   useEffect(() => {
     if (!chat.busy) return;

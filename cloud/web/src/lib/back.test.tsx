@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LEVEL, useBackButton, useBackStep } from './back.js';
 
 /** What is open, by name, and a way to open and close it from outside. */
@@ -75,6 +75,22 @@ describe('the Back button of a phone', () => {
     render(<Page />);
     act(() => { set('question', true); }); await settled();
     await back(); expect([open, steps()]).toEqual([['question'], 1]);
+  });
+
+  it('begins once the page has tidied its address, so that this is not behind the first step', async () => {
+    window.history.pushState(null, '', '/?chat=A');
+    const before = window.history.length;
+    const Linked = () => {
+      useBackButton(true);
+      useBackStep(true, () => {});
+      useEffect(() => { window.history.replaceState(window.history.state, '', '/'); }, []);
+      return null;
+    };
+    render(<Linked />); await settled();
+    expect([steps(), window.history.length - before]).toEqual([1, 1]);
+    act(() => { window.history.back(); });
+    await new Promise((r) => { setTimeout(r, 5); });
+    expect(window.location.search).toBe('');
   });
 
   it('is left alone on a wide screen', async () => {

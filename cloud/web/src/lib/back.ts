@@ -69,12 +69,16 @@ let listening = false;
 
 /** Where Back works like that: on a phone. On a wide screen everything is beside everything else. */
 export function useBackButton(enabled: boolean): void {
+  const opened = useRef(false);
   useEffect(() => {
     // For good: when the chat app goes (somebody signs out), its steps still have to be gone back.
     if (!listening) window.addEventListener('popstate', onBack);
     listening = true;
-    on = enabled;
-    soon();
-    return () => { on = false; soon(); };
+    let begin: ReturnType<typeof setTimeout> | undefined;
+    const start = (): void => { opened.current = true; on = enabled; forward(); soon(); };
+    // As the page opens, not before it has tidied its address (a link to a chat, the way back from a sign-in):
+    // that belongs to the place before the first step, or Back would lead to it.
+    if (opened.current) start(); else begin = setTimeout(start, 0);
+    return () => { clearTimeout(begin); on = false; soon(); };
   }, [enabled]);
 }
