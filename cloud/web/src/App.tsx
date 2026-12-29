@@ -127,6 +127,8 @@ export default function App({ user, config, onSignedOut }: Props) {
   useBackStep(!desktop && tab !== 'runs', () => setTab('runs'));
   useBackStep(!desktop && chatOver, () => setChatOver(false));
   const chatPane = useRef<HTMLElement>(null);
+  // Out of sight, its microphone is off.
+  useEffect(() => { if (!desktop && !chatOver) pageDictation().leave(); }, [desktop, chatOver]);
   // Bumped to open the sidebar's chat search (⌘K / Ctrl+K), and to open /why
   // on a reply from the top bar's saved figure.
   const [searchRequest, setSearchRequest] = useState(0);
@@ -343,7 +345,9 @@ export default function App({ user, config, onSignedOut }: Props) {
   // one may have come, or a chat been made or named: a run began or ended here, or on another device of theirs,
   // or the person is back at this page.
   const visible = usePageVisible();
-  const inFront = visible && (desktop || chatOver) ? chat.conversationId ?? chat.activeConversation : undefined;
+  const current = chat.conversationId ?? chat.activeConversation;
+  // Not the one that was there before, while the one that was chosen is still being read.
+  const inFront = visible && (desktop || chatOver) && (!opening || opening === current) ? current : undefined;
   // One that is too old for the list may be new all the same (a scheduled task's).
   const newInFront = !!inFront && !chat.busyHere && listed && (conversations.find((c) => c.id === inFront) ?? { unseen: inFront === chat.conversationId }).unseen === true;
   const seen = useCallback((id?: string) => {
@@ -755,7 +759,7 @@ export default function App({ user, config, onSignedOut }: Props) {
         {/* A parked run waiting on a decision. Rendered ahead of the other
             modals because the run is blocked until it is answered — everything
             else can wait, this cannot. */}
-        {chat.escalations.length > 0 && (desktop || chatOver) && (
+        {chat.escalations.length > 0 && (desktop || (chatOver && !waitsFor)) && (
           <EscalationModal
             requests={chat.escalations}
             onResolve={chat.resolveEscalation}

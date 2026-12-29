@@ -44,6 +44,17 @@ describe('which chat a tab shows', () => {
     expect(t.now().opening).toBeNull();
   });
 
+  it('says that one could not be opened, but not of one that something else was asked for after', async () => {
+    const t = tab();
+    const failed: string[] = [];
+    const open = (id: string) => { t.now().open(id).catch(() => { failed.push(id); }); };
+    act(() => { open('B'); open('C'); });
+    await t.settle('B', false);
+    expect([failed, t.now().opening]).toEqual([[], 'C']);
+    await t.settle('C', false);
+    expect([failed, t.now().opening]).toEqual([['C'], null]);
+  });
+
   it('is the one it had, after a refresh', async () => {
     sessionStorage.setItem('cascade.openChat', 'B');
     const t = tab({ ranOn: 'A' });

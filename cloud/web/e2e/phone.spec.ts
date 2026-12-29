@@ -35,10 +35,13 @@ test('on a phone the text box has its own line above the controls, and no sidewa
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
 
-/** A model on this computer. It answers once `finish` is called, or at once after that. */
-function startModel(): Promise<{ url: string; finish: () => void; close: () => Promise<void> }> {
-  let finish = (): void => {};
-  const done = new Promise<void>((r) => { finish = r; });
+/** A model on this computer. It answers once `finish` is called, and at once after that, until told to `hold` again. */
+function startModel(): Promise<{ url: string; finish: () => void; hold: () => void; close: () => Promise<void> }> {
+  let release = (): void => {};
+  let done = Promise.resolve();
+  const hold = (): void => { done = new Promise((r) => { release = r; }); };
+  const finish = (): void => release();
+  hold();
   const server = http.createServer((req, res) => {
     if (req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'stub-model' }] })); return; }
     let body = '';
@@ -52,7 +55,7 @@ function startModel(): Promise<{ url: string; finish: () => void; close: () => P
     });
   });
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, finish, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) }));
+    server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, finish, hold, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) }));
   });
 }
 
@@ -114,6 +117,45 @@ test('a run goes on while one looks elsewhere, its answer is new until it is rea
     await page.getByRole('button', { name: 'Chat options' }).click();
     await page.getByRole('menuitem', { name: 'Delete chat' }).click();
     await expect(page.getByText('What Cascade does for you shows here.')).toBeInViewport();
+  } finally {
+    model.finish();
+    await model.close();
+  }
+});
+
+test('an answer stays new while another chat is being opened', async ({ page }) => {
+  const model = await startModel();
+  try {
+    model.finish();
+    await signIn(page, model.url);
+    const ask = async (what: string) => {
+      await page.getByRole('button', { name: 'Ask Cascade anything' }).click();
+      await page.getByLabel('Message Cascade').fill(what);
+      await page.getByLabel('Send').click();
+    };
+    await ask('Trams of Porto');
+    await expect(page.locator('[data-role="assistant"]')).toContainText('before the trams fill up', { timeout: 20_000 });
+    await page.goBack();
+    model.hold();
+    await ask('Trams of Lisbon');
+    await expect(page.getByLabel('Stop')).toBeVisible();
+    await page.goBack();
+    model.finish();
+    const inbox = pages(page).getByRole('button', { name: 'Inbox, 1 new' });
+    await expect(inbox).toBeVisible({ timeout: 20_000 });
+
+    // The other one takes a moment to come; the one that was open before is behind it all the while.
+    let arrive = (): void => {};
+    const slow = new Promise<void>((r) => { arrive = r; });
+    await page.route('**/api/conversations/*/messages*', async (route) => { await slow; await route.continue(); });
+    await page.getByRole('button', { name: /^Trams of Porto/ }).click();
+    await expect(page.getByText('Loading…')).toBeInViewport();
+    await page.waitForTimeout(300);
+    arrive();
+    await expect(page.locator('[data-role="user"]').filter({ hasText: 'Trams of Porto' })).toBeInViewport();
+    await page.goBack();
+    await expect(inbox).toBeVisible();
+    await expect(page.getByRole('article', { name: 'Trams of Lisbon' })).toContainText('New answer');
   } finally {
     model.finish();
     await model.close();

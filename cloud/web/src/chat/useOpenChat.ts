@@ -28,6 +28,9 @@ export function useOpenChat<T>({ ready, here, ranOn, ...given }: {
     try {
       const chat = await app.current.read(id);
       if (mine === asked.current) app.current.show(id, chat);
+    } catch (e) {
+      // Of one that nobody waits for any more, nobody needs to hear.
+      if (mine === asked.current) throw e;
     } finally {
       if (mine === asked.current) setOpening(null);
     }
