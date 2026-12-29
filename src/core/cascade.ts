@@ -12,6 +12,7 @@ import type { EscalationContext,
   CascadeRunOptions,
   CascadeRunResult,
   ConversationMessage,
+  ModelInfo,
   ImageAttachment,
   PermissionRequest,
   ProviderType,
@@ -2495,15 +2496,23 @@ ${prompt}`
     });
   }
 
-  /** Which of them the request calls for, by one small call. If it fails, the work is done without one: that is no reason to stop. */
-  private async decideSkills(signal?: AbortSignal): Promise<TokenUsage | undefined> {
+  /**
+   * Which of them the request calls for, by one small call. If it fails, the work is done without one: that is no reason to stop.
+   * `by`: who is asked, where the run does not ask the model that also judges the size of a request. What the user
+   * gave to a model of their own is not shown to another one for this, also when theirs does not answer.
+   */
+  private async decideSkills(signal?: AbortSignal, by: { tier: TierRole; model?: ModelInfo } = { tier: this.router.quickTier() }): Promise<TokenUsage | undefined> {
     const skills = this.router.getSkills();
     let spent: TokenUsage | undefined;
     if (!skills) return undefined;
     const limit = AbortSignal.timeout(SKILLS_TIMEOUT_MS);
+    const model = by.model ?? this.router.getTierModel(by.tier);
+    const own = !!model && this.router.isPrivateModel(model);
     try {
       await skills.decide(async (rules, what) => {
-        const { content, usage } = await this.router.generate(this.router.quickTier(), {
+        const { content, usage } = await this.router.generate(by.tier, {
+          ...(by.model ? { model: by.model } : {}),
+          ...(own ? { forceLocal: true } : {}),
           messages: [{ role: 'user', content: what }],
           systemPrompt: rules,
           // It thinks for a moment, unlike the size check: measured, a small model that answered at once
@@ -2668,7 +2677,9 @@ ${prompt}`
     if (forced) {
       complexity = forced;
       this.recordDecision('complexity', `${forced} — depth set to ${depthLabel(depthForTier(forceTier))} (routing.forceTier=${forceTier})`);
-      await this.decideSkills(options.signal);
+      // Without the size check nothing has gone to the strongest model yet, and a run of this depth may never ask it.
+      const quick = this.router.quickTier();
+      await this.decideSkills(options.signal, { tier: quick === 'T1' && forceTier !== 'auto' && forceTier ? forceTier : quick });
     } else {
       // Both at once: neither needs the other's answer.
       [complexity] = await Promise.all([
@@ -3366,7 +3377,8 @@ ${prompt}`
     const by = () => (skills.length ? { skill: skills.map((s) => s.name).join(', ') } : {});
     try {
       const choice = smallTalk ? undefined : this.router.getSkills();
-      if (choice) spent = await this.decideSkills(options.signal);
+      // By the model the user named for quick answers, or one of their own. Otherwise by the small one.
+      if (choice) spent = await this.decideSkills(options.signal, options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier, model } : undefined);
       skills = choice?.use(choice.every(), 'Direct Request') ?? [];
       if (skills.length) this.emit('tier:status', { tierId: 'fast', role: tier, status: 'ACTIVE', model: servedLabel(result), ...by() });
       result = await this.router.generate(

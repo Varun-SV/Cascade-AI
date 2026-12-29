@@ -873,6 +873,9 @@ Return ONLY the JSON array.`;
     });
     const steering = this.router.getSteering?.();
     const result = await (steering ? steering.planWith(asked.map((c) => c.id), divide) : divide());
+    const skills = this.router.getSkills?.();
+    // The whole request done by one worker is done by all that it calls for.
+    const forAll = this.isPresenter ? skills?.every() : undefined;
 
     try {
       const parsed = parseModelJson<T2ToT3Assignment[]>(result.content, 'array');
@@ -881,9 +884,7 @@ Return ONLY the JSON array.`;
       // Same class of bug as T1's plan (see T1Administrator.validatePlan):
       // the LLM's JSON doesn't honor `constraints: string[]` being required,
       // and every T3 prompt builder calls `.join`/`.map` on it unguarded.
-      const skills = this.router.getSkills?.();
-      const whole = parsed.length === 1 && this.isPresenter; // One piece of work: all that the request calls for is for it.
-      return parsed.map((a) => ({ ...a, sectionTitle: assignment.sectionTitle, constraints: a.constraints ?? [], skill: skills?.key(a.skill) ?? (whole ? skills?.every() : undefined) }));
+      return parsed.map((a) => ({ ...a, sectionTitle: assignment.sectionTitle, constraints: a.constraints ?? [], skill: skills?.key(a.skill) ?? (parsed.length === 1 ? forAll : undefined) }));
     } catch {
       // Fallback: single subtask = the whole section
       return [{
@@ -897,6 +898,7 @@ Return ONLY the JSON array.`;
         sectionTitle: assignment.sectionTitle,
         dependsOn: [],
         executionMode: 'parallel',
+        ...(forAll ? { skill: forAll } : {}),
       }];
     }
   }

@@ -726,7 +726,7 @@ describe('Fast answer (direct single-model path)', () => {
       return { content: pieces.join(''), usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8, estimatedCostUsd: 0.0001 }, finishReason: 'stop' };
     });
     const skills = new SkillChoice([{ id: 'b', name: 'Biology teacher', description: 'Teaches biology', instructions: 'HOW TO' }], 'What is photosynthesis?');
-    (cascade as any).router = { ...mockRouter(generate), getSkills: () => skills, quickTier: () => 'T3' };
+    (cascade as any).router = { ...mockRouter(generate), getSkills: () => skills, quickTier: () => 'T3', getTierModel: () => midModel, isPrivateModel: () => false };
     let given = '';
     let page = '';
     cascade.on('stream:token', (e: { text: string }) => { page += e.text; });

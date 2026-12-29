@@ -202,6 +202,49 @@ describe('a run that may choose skills', () => {
     expect(both.of('work', about('Do two'))[0]!.all).not.toContain('HOW TO');
   });
 
+  it('loses none of them when the plan cannot be read, and one worker does it all', async () => {
+    const all = /HOW TO: Weekly report[^]*HOW TO: Go services/;
+    const unread = 'I would do it in two steps.';
+    const one = plan([section('all', 'All of it')]);
+    for (const [depth, more] of [['T2', { split: () => unread }], ['T1', { plan: () => unread }], ['T1', { plan: () => one }]] as const) {
+      const r = await start(depth, { ...fits('k1', 'k2'), ...more }, { skills });
+      await r.run;
+      expect(r.of('work'), depth).toHaveLength(1);
+      expect(r.of('work')[0]!.all, depth).toMatch(all);
+      expect(r.of('check')[0]!.all, depth).toMatch(all);
+    }
+    // A section of a larger plan has its own, or none.
+    const parts = await start('T1', { ...fits('k1', 'k2'), plan: () => plan([section('api', 'Backend', [], { skill: 'k2' }), section('docs', 'Docs', [])]), split: () => unread }, { skills });
+    await parts.run;
+    const [api, docs] = [parts.of('work', about('Do the Backend'))[0]!.all, parts.of('work', about('Do the Docs'))[0]!.all];
+    expect(api).toContain('HOW TO: Go services');
+    expect(api).not.toContain('HOW TO: Weekly report');
+    expect(docs).not.toContain('HOW TO');
+  });
+
+  it('shows what is meant for the user\'s own model to no other, also when that one does not answer', async () => {
+    const own = { ...model('own'), isLocal: true };
+    for (const says of [() => fit('k1'), () => { throw new Error('connect ECONNREFUSED 127.0.0.1:11434'); }]) {
+      // Named for quick answers, beside a cloud model for everything else.
+      const fast = await quick(() => 'Plants eat light.', says, true);
+      fast.router['getSelector'] = () => ({ getCandidatesForTier: () => [model('middle')], selectForTier: (_: string, id?: string) => (id === 'own' ? own : model('middle')) });
+      expect((await fast.cascade.run({ prompt: 'What is photosynthesis?', fastAnswer: true, fastAnswerModel: 'own', skills })).output).toBe('Plants eat light.');
+      // The one worker of a run whose depth was set by hand.
+      const worker = await start('T3', { skills: says, work: () => 'THE ANSWER' }, { hold: true, local: true });
+      (worker.router['tierModels'] as Map<string, unknown>).set('T3', own);
+      expect((await worker.cascade.run({ prompt: LONG, skills })).output).toBe('THE ANSWER');
+      for (const r of [fast, worker]) {
+        expect(r.of('skills').length).toBeGreaterThan(0);
+        expect([...new Set(r.asked.map((a) => a.model))]).toEqual(['own']);
+      }
+    }
+    // One named in the cloud is asked, too: not somebody else.
+    const named = await quick(() => 'Plants eat light.', () => fit('k1'));
+    named.router['getSelector'] = () => ({ getCandidatesForTier: () => [model('middle')], selectForTier: (_: string, id?: string) => model(id ?? 'middle') });
+    await named.cascade.run({ prompt: 'What is photosynthesis?', fastAnswer: true, fastAnswerModel: 'other', skills });
+    expect(named.asked.map((a) => a.model)).toEqual(['other', 'other']);
+  });
+
   it('goes on without one when that could not be decided, and says so', async () => {
     const broken = async (says: Script['skills'], reason: RegExp) => {
       const r = await start('T3', { skills: says, work: () => 'THE ANSWER' }, { skills });
@@ -308,8 +351,8 @@ describe('a run that may choose skills', () => {
   });
 
   /** One whose depth is not set: a short question gets a quick answer. */
-  const quick = async (work: Script['work'], says?: Script['skills']) => {
-    const r = await start('T3', { work, ...(says ? { skills: says } : {}) }, { hold: true, config: { routing: {} } });
+  const quick = async (work: Script['work'], says?: Script['skills'], local = false) => {
+    const r = await start('T3', { work, ...(says ? { skills: says } : {}) }, { hold: true, local, config: { routing: {} } });
     r.router['getSelector'] = () => ({ getCandidatesForTier: () => [model('middle')], selectForTier: () => model('middle') });
     r.router['ensureProvider'] = () => {};
     return r;

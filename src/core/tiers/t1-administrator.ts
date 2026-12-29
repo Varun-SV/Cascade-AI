@@ -1361,7 +1361,8 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
       // A review that answered neither APPROVED nor a usable plan keeps the
       // draft, which is a real plan, rather than the one-section fallback.
       if (opts?.draft) return opts.draft;
-      // Fallback: single section, single T3
+      // Fallback: single section, single T3. It does all of it, by all the skills that it calls for.
+      const skill = this.router.getSkills?.()?.every();
       return {
         complexity: 'Simple',
         reasoning: FALLBACK_PLAN_REASONING,
@@ -1382,6 +1383,7 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
           }],
           executionMode: 'parallel',
           peerT2Ids: [],
+          ...(skill ? { skill } : {}),
         }],
       };
     }
@@ -1435,6 +1437,9 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
         subtask.skill = skills?.key(subtask.skill);
       }
     }
+    // One worker does the whole request, so all the skills that it calls for are for that one.
+    const [only] = plan.sections;
+    if (plan.sections.length === 1 && only?.t3Subtasks?.length === 1) only.skill ??= only.t3Subtasks[0]!.skill ?? skills?.every();
     // The section count is a signal about the COMPLEXITY LABEL, not something to
     // correct. This branch used to read `if (sections.length < min) {}` with an
     // empty body and a comment proposing to "auto-expand by duplicating" — so an

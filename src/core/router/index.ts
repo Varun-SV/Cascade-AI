@@ -2310,7 +2310,7 @@ export class CascadeRouter extends EventEmitter {
    * as llama.cpp, vLLM or LM Studio — is loopback or a private range. A cloud
    * endpoint does NOT qualify, however its pricing is configured.
    */
-  private isPrivateModel(model: ModelInfo): boolean {
+  isPrivateModel(model: ModelInfo): boolean {
     return isPrivateEndpoint(model, this.config?.providers ?? []);
   }
 
