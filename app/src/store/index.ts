@@ -96,6 +96,8 @@ export interface AppState {
   reconnecting: boolean;
   backendError: string | null;
   showSettings: boolean;
+  /** The section it opens at, where something leads there. */
+  settingsAt: string | null;
   backendPort: number;
   authToken: string;
   sessionId: string | null;
@@ -166,6 +168,8 @@ export interface AppState {
   whyBySession: Record<string, WhyReport>;
   /** What its last run cost by its parts, and whether that is all of it: by chat, as the report is. Not there while one goes on. */
   finished: Record<string, { parts: Record<string, number> | null; costUnknown: boolean }>;
+  /** By chat: why its last run has no answer, or only part of one. Not there while one goes on. */
+  stops: Record<string, { of: 'failed' | 'run' | 'day' | 'chat' | 'tokens'; why: string }>;
   /** The Why panel (run inspector) slide-over is open. */
   showWhyPanel: boolean;
   /** Ring buffer of agent-to-agent comms for the bottom-panel feed. */
@@ -279,6 +283,7 @@ const initialState: AppState = {
   reconnecting: false,
   backendError: null,
   showSettings: false,
+  settingsAt: null,
   backendPort: 0,
   authToken: '',
   sessionId: null,
@@ -316,6 +321,7 @@ const initialState: AppState = {
   pendingEscalations: [],
   whyBySession: {},
   finished: {},
+  stops: {},
   showWhyPanel: false,
   commsEvents: [],
   bottomTab: 'terminal',
@@ -369,8 +375,13 @@ const appSlice = createSlice({
     setBackendError(state, action: PayloadAction<string | null>) {
       state.backendError = action.payload;
     },
+    openSettingsAt(state, action: PayloadAction<string>) {
+      state.showSettings = true;
+      state.settingsAt = action.payload;
+    },
     setShowSettings(state, action: PayloadAction<boolean>) {
       state.showSettings = action.payload;
+      state.settingsAt = null;
     },
     setMeta(state, action: PayloadAction<{ port: number; token: string }>) {
       state.backendPort = action.payload.port;
@@ -397,6 +408,10 @@ const appSlice = createSlice({
     runFinished(state, action: PayloadAction<{ sessionId: string; parts?: Record<string, number>; costUnknown?: boolean }>) {
       const { sessionId, parts = null, costUnknown = false } = action.payload;
       state.finished[sessionId] = { parts, costUnknown };
+    },
+    runStopped(state, action: PayloadAction<{ sessionId: string; of: AppState['stops'][string]['of']; why?: string }>) {
+      const { sessionId, of, why = '' } = action.payload;
+      state.stops[sessionId] = { of, why };
     },
     setOpening(state, action: PayloadAction<boolean>) {
       state.opening = action.payload;
@@ -451,6 +466,7 @@ const appSlice = createSlice({
       const last = state.crews[sessionId]?.ids ?? state.agents.filter((a) => a.sessionId === sessionId);
       state.crews[sessionId] = { ids: [], before: last.length };
       delete state.finished[sessionId];
+      delete state.stops[sessionId];
       state.runActive = true;
       state.runSessionId = sessionId;
       state.answerSoFar = '';
@@ -661,13 +677,13 @@ const appSlice = createSlice({
 });
 
 export const {
-  setView, setConnected, setReconnecting, setBackendError, setShowSettings, setMeta, setSessionId,
+  setView, setConnected, setReconnecting, setBackendError, setShowSettings, openSettingsAt, setMeta, setSessionId,
   saveComposerDraft, clearComposerDraft,
   setAgents, upsertAgent, appendMessage, finalizeLastMessage, loadTranscript,
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearQuestions,
-  appendAgentStream, mergeAgentThinking, runFinished, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
+  appendAgentStream, mergeAgentThinking, runFinished, runStopped, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,

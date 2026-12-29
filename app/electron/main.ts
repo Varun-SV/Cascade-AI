@@ -1075,6 +1075,14 @@ function createWindow(): void {
   // Only this window's closing clears it: an older one closing later never forgets a newer one.
   const win = mainWindow;
   win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
+  // The page holds on to edits that are not saved (lib/open-files.ts). Electron would then not close, and not say why.
+  win.webContents.on('will-prevent-unload', (event) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'question', message: 'There are changes in the editor that are not saved', detail: 'They are lost when Cascade is closed now.',
+      buttons: ['Stay', 'Close without saving'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (choice === 1) event.preventDefault();
+  });
 }
 
 // Title-bar overlay (Windows/Linux native window controls) colors for the

@@ -1610,6 +1610,8 @@ export interface CascadeRunResult {
   t2Results: T2Result[];
   /** The files its agents made or changed, whoever of them, by their tools or while a command of theirs ran. By their path in the project. */
   wrote?: string[];
+  /** The limit that stopped the run, or had it write its answer from what was done. */
+  limit?: 'run' | 'day' | 'chat' | 'tokens';
   durationMs: number;
   /** Per-tier cost breakdown (USD). Available when the router tracked stats. */
   costByTier?: Record<string, number>;

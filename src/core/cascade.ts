@@ -3196,6 +3196,7 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results,
+      ...(this.router.limitHit() ? { limit: this.router.limitHit() } : {}),
       wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote])],
       durationMs,
       costByTier: stats.costByTier,

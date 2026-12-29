@@ -368,6 +368,51 @@ describe('the desktop window', () => {
     expect(await w.locator('.cx-files').count()).toBe(0);
   }, 30_000);
 
+  it('keeps the files in the editor while something else has its place, and no edit is lost without a question', async () => {
+    const w = await open();
+    const disk = (write?: [string, string]) => w.evaluate((to) => { const { disk } = window as unknown as { disk: Record<string, string> }; if (to) disk[to[0]] = to[1]; return disk; }, write);
+    const [a, b] = ['/home/v/cascade/a.ts', '/home/v/cascade/b.ts'];
+    const SLOW = { timeout: 8_000 }; // the editor is read in when it is first needed
+    const outside: string[] = [];
+    w.on('request', (r) => { if (!r.url().startsWith('http://localhost') && !/^(data|blob):/.test(r.url())) outside.push(r.url()); });
+    const go = (name: string) => w.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    const text = () => w.locator('.view-lines').innerText().then((t) => t.replace(/\u00a0/g, ' ').trim());
+    const type = async (words: string) => { await w.locator('.view-lines').click(); await w.keyboard.press('Control+Home'); await w.keyboard.type(words); };
+    await go('Code');
+    await w.getByText('a.ts', { exact: true }).click();
+    await expect.poll(text, SLOW).toBe('export const a = 1;');
+    await type('// mine ');
+    await go('Insights');
+    await go('Code');
+    await w.getByRole('tab', { name: 'a.ts, not saved' }).waitFor();
+    await expect.poll(text, SLOW).toBe('// mine export const a = 1;');
+
+    // A run writes the same file: it is neither shown over the edits nor written over by them.
+    await disk([a!, 'export const a = 3;\n']);
+    await w.locator('.view-lines').click();
+    await w.keyboard.press('Control+s');
+    await w.getByRole('alert').getByText('a.ts was changed by something else while you were editing it.').waitFor();
+    expect((await disk())[a!]).toBe('export const a = 3;\n');
+    await w.getByRole('button', { name: 'Take that version' }).click();
+    await expect.poll(text, SLOW).toBe('export const a = 3;');
+
+    // A tab is not closed over edits, either.
+    await type('// more ');
+    await w.getByRole('button', { name: 'Close a.ts' }).click();
+    await w.getByRole('alertdialog').getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => w.getByRole('tab').count()).toBe(0);
+    expect((await disk())[a!]).toBe('// more export const a = 3;\n');
+
+    // One without edits shows what a run made of it.
+    await w.locator('main').getByText('b.ts', { exact: true }).click();
+    await expect.poll(text, SLOW).toBe('export const b = 2;');
+    await go('Insights');
+    await disk([b!, 'export const b = 4;\n']);
+    await go('Code');
+    await expect.poll(text, SLOW).toBe('export const b = 4;');
+    expect(outside).toEqual([]);
+  }, 45_000);
+
   it('keeps what is written, and a picture on its way, with the chat it is for', async () => {
     const w = await open();
     await openChat(w);
@@ -599,9 +644,45 @@ describe('the desktop window', () => {
     await openChat(w, 'Write release notes');
     await send(w, 'Go on');
     backend.run('docs').fails('The key was refused');
-    await w.getByRole('alert').getByText('Run failed: The key was refused').waitFor();
+    const told = w.getByRole('alert');
+    await told.getByText('The key was refused').waitFor();
     await w.getByRole('button', { name: 'Send' }).waitFor();
     expect(await w.locator('.cx-facts').count()).toBe(0);
+
+    // In its own chat, and in no other.
+    await openChat(w);
+    expect(await told.count()).toBe(0);
+    await openChat(w, 'Write release notes');
+    await told.getByRole('button', { name: 'Look at the providers' }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('heading', { name: 'Providers' }).waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
+
+    // Again, as it was sent, and gone while that goes on.
+    backend.forget();
+    await told.getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(() => backend.wasTold('cascade:run').length).toBe(1);
+    expect(backend.wasTold('cascade:run')).toMatchObject([{ prompt: 'Fix the sign-in loop', sessionId: 'docs' }]);
+    expect(await told.count()).toBe(0);
+  }, 30_000);
+
+  it('says which limit stopped a run, and leads to it', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Rewrite everything');
+    backend.run('fix').reaches('day', 'Today\'s limit of $5.00 is used up ($5.10 spent).');
+    const told = w.getByRole('status').filter({ hasText: 'Today’s limit is used up' });
+    await told.getByRole('button', { name: 'Change the limit' }).click();
+    await w.getByRole('dialog', { name: 'Settings' }).getByRole('heading', { name: 'Budget' }).waitFor();
+  }, 30_000);
+
+  it('says that only this computer can answer while there is no internet', async () => {
+    const w = await open();
+    expect(await w.getByText('You are offline.').count()).toBe(0);
+    await w.context().setOffline(true);
+    await w.getByText('You are offline. Only models on this computer can answer.').waitFor();
+    await w.context().setOffline(false);
+    await w.getByText('You are offline.').waitFor({ state: 'detached' });
   }, 30_000);
 
   it('stops a run from any view', async () => {
@@ -636,6 +717,119 @@ describe('the desktop window', () => {
     await w.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect.poll(() => backend.wasTold('DELETE')).toEqual([{ pathname: '/api/sessions/docs' }]);
     await expect.poll(() => w.getByRole('navigation').getByRole('button', { name: 'Write release notes', exact: true }).count()).toBe(0);
+  }, 30_000);
+
+  it('shows what was spent, and leads to the chat it was spent in and to the limit', async () => {
+    const w = await open();
+    const go = () => w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await go();
+    await w.getByRole('heading', { name: 'Spent in the last 30 days' }).waitFor();
+    await w.getByText('$1.90 of $5.00').waitFor();
+    expect(await w.getByRole('meter').getAttribute('aria-valuenow')).toBe('38');
+    await w.getByRole('button', { name: 'Table', exact: true }).click();
+    expect(await w.locator('.cx-table tbody tr').count()).toBe(30);
+    expect(await w.locator('.cx-table tbody tr').first().innerText()).toContain('$1.90');
+    await w.getByRole('button', { name: 'Change the limit' }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('heading', { name: 'Budget' }).waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
+    // One that is not there any more can't be opened.
+    await w.getByText('A chat that was deleted').waitFor();
+    expect(await w.getByRole('button', { name: /A chat that was deleted/ }).count()).toBe(0);
+    await w.locator('main').getByRole('button', { name: /Write release notes/ }).click();
+    await w.locator('.cx-crumbs').getByText('Write release notes').waitFor();
+    // Settings opened by hand opens where it always does.
+    await w.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+    await settings.getByRole('heading', { name: 'Providers' }).waitFor();
+  }, 30_000);
+
+  it('has a task done by itself when it is told in words, changed the same way, and deleted only when it is meant', async () => {
+    const w = await open();
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await w.getByRole('tab', { name: 'Costs' }).press('ArrowRight');
+    const [first, other] = [w.getByRole('region', { name: 'Commits of yesterday' }), w.getByRole('region', { name: 'Check the links' })];
+    await first.getByText('Monday to Friday at 08:30').waitFor();
+    await other.getByText('Paused. At 0 9 1 * * (cron)').waitFor();
+
+    await w.getByRole('button', { name: 'New scheduled task' }).click();
+    const form = w.getByRole('form');
+    expect(await form.getByRole('button', { name: 'Schedule it' }).isDisabled()).toBe(true);
+    await form.getByLabel('What it should do').fill('Look for old branches');
+    await form.getByLabel('Name').fill('Branches');
+    await form.getByLabel('How often').selectOption('Every week');
+    await form.getByRole('combobox', { name: 'On', exact: true }).selectOption('Friday');
+    await form.getByLabel('At', { exact: true }).fill('17:45');
+    await form.getByRole('button', { name: 'Schedule it' }).click();
+    await form.waitFor({ state: 'detached' });
+    expect(backend.wasTold('POST /api/schedules')).toEqual([{ name: 'Branches', cronExpression: '45 17 * * 5', prompt: 'Look for old branches' }]);
+
+    await first.getByRole('button', { name: 'Change' }).click();
+    expect(await form.getByLabel('At', { exact: true }).inputValue()).toBe('08:30');
+    // What words can't say is not lost on the way.
+    await form.getByLabel('How often').selectOption('Something else (cron)');
+    expect(await form.getByLabel('Cron expression').inputValue()).toBe('30 8 * * 1-5');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await form.waitFor({ state: 'detached' });
+    expect(backend.wasTold('PUT /api/schedules/s1')).toMatchObject([{ cronExpression: '30 8 * * 1-5', name: 'Commits of yesterday' }]);
+
+    await other.getByRole('button', { name: 'Delete' }).click();
+    await other.getByRole('button', { name: 'Keep' }).click();
+    expect(backend.wasTold('DELETE /api/schedules/s2')).toEqual([]);
+    await other.getByRole('button', { name: 'Delete' }).click();
+    await other.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await expect.poll(() => backend.wasTold('DELETE /api/schedules/s2').length).toBe(1);
+  }, 30_000);
+
+  it('has the browser beside the rest: an address to go to, a page to ask about, and a way to take it over', async () => {
+    const w = await open();
+    const calls = () => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.filter(([name]) => String(name).startsWith('browser.') && name !== 'browser.setBounds').map((c) => c.join(' ').trim()));
+    const says = (s: object) => w.evaluate((to) => { (window as unknown as { browserSays(s: object): void }).browserSays(to); }, s);
+    const address = w.getByLabel('Address');
+    await w.getByRole('navigation').getByRole('button', { name: 'Browser' }).click();
+    await expect.poll(() => address.inputValue()).toBe('https://example.com/prices');
+    expect(await w.getByRole('button', { name: 'Forward' }).isDisabled()).toBe(true);
+    await address.fill('docs.example.com');
+    // Halfway through typing, the page goes on by itself: what is typed stays.
+    await says({ title: 'Prices, later' });
+    expect(await address.inputValue()).toBe('docs.example.com');
+    await address.press('Enter');
+    await expect.poll(calls).toContain('browser.navigate docs.example.com');
+
+    await says({ agentDriving: true, agentQueueDepth: 2 });
+    await w.getByText('Cascade is using this browser. 2 more steps are waiting for it.').waitFor();
+    await w.getByRole('button', { name: 'Take over' }).click();
+    await expect.poll(calls).toContain('browser.stopAgent');
+    await says({ agentDriving: false, agentQueueDepth: 0 });
+
+    // The page lies above everything else: it makes way for whatever is to be seen over it.
+    await w.keyboard.press('Control+k');
+    await expect.poll(calls).toContain('browser.hide modal');
+    await w.keyboard.press('Escape');
+    await says({ error: 'The server took too long.' });
+    await w.getByRole('alert').getByText('The server took too long.').waitFor();
+    expect(await w.getByRole('button', { name: 'Ask about it' }).isDisabled()).toBe(true);
+    await says({ error: undefined });
+
+    await w.getByRole('button', { name: 'Ask about it' }).click();
+    await expect.poll(() => box(w).inputValue()).toBe('About this page: ');
+    await expect.poll(() => box(w).evaluate((el) => el === document.activeElement)).toBe(true);
+    await w.keyboard.type('which plan is the cheapest?');
+    expect(await box(w).inputValue()).toBe('About this page: which plan is the cheapest?');
+    // What is written already is not taken away.
+    await w.getByRole('navigation').getByRole('button', { name: 'Browser' }).click();
+    await w.getByRole('button', { name: 'Ask about it' }).click();
+    await expect.poll(() => box(w).inputValue()).toBe('About this page: which plan is the cheapest?');
+  }, 30_000);
+
+  it('says what will be there, where nothing is yet', async () => {
+    backend.unused();
+    const w = await open();
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await w.getByRole('button', { name: 'Set a daily limit' }).waitFor();
+    for (const [tab, says] of [['Schedules', 'Nothing is scheduled'], ['Audit log', 'Nothing has been done yet'], ['Knowledge', 'Nothing is known of this project yet']] as const) {
+      await w.getByRole('tab', { name: tab }).click();
+      await w.getByRole('heading', { name: says }).waitFor();
+    }
   }, 30_000);
 
   it.each(['light', 'dark', 'midnight'] as const)('can be read, in its smallest window and in the %s one', async (theme) => {
@@ -678,11 +872,11 @@ describe('the desktop window', () => {
         const on = ground(el);
         if (!on) continue;
         read++;
-        const [a, b] = [light(channels(getComputedStyle(el).color)), light(on)].sort((x, y) => y - x) as [number, number];
+        const [a, b] = [light(channels(el instanceof SVGElement ? getComputedStyle(el).fill : getComputedStyle(el).color)), light(on)].sort((x, y) => y - x) as [number, number];
         const ratio = (a + 0.05) / (b + 0.05);
         if (ratio < 4.5) faint.push(`${says.slice(0, 30)}: ${ratio.toFixed(2)}`);
       }
-      return { read, faint, sideways: document.documentElement.scrollWidth > window.innerWidth, room: document.querySelector('.cx-column')!.getBoundingClientRect().width };
+      return { read, faint, sideways: document.documentElement.scrollWidth > window.innerWidth, room: document.querySelector('.cx-column, .cx-page')!.getBoundingClientRect().width };
     });
     const check = async () => {
       const found = await look();
@@ -699,5 +893,23 @@ describe('the desktop window', () => {
     await w.getByRole('tab', { name: /Agents/ }).click();
     await w.getByRole('button', { name: /^Do the work \(Tests\)/ }).click();
     await check();
-  }, 30_000);
+
+    await w.getByRole('navigation').getByRole('button', { name: 'Insights' }).click();
+    await w.getByRole('meter').waitFor();
+    await check();
+    await w.getByRole('tab', { name: 'Schedules' }).click();
+    await w.getByRole('button', { name: 'New scheduled task' }).click();
+    await check();
+    await w.getByRole('tab', { name: 'Audit log' }).click();
+    await w.getByRole('button', { name: 'Check it' }).click();
+    await w.getByRole('button', { name: /tool call/ }).click();
+    await check();
+    await w.getByRole('tab', { name: 'Knowledge' }).click();
+    await w.getByRole('button', { name: 'What was known before of tests' }).click();
+    await w.getByText('yarn test').waitFor();
+    await check();
+    await w.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    for (const section of await settings.getByRole('navigation').getByRole('button').all()) { await section.click(); await w.waitForTimeout(60); await check(); }
+  }, 45_000);
 });

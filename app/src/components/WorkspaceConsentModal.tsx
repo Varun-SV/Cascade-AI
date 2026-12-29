@@ -4,7 +4,7 @@ import { ALL_TOOLS, PRESETS, TOOL_NOTES, folderName, minutesLeft, presetOfSelect
 
 const btn = (primary: boolean, danger = false): React.CSSProperties => ({
   padding: '7px 14px', fontSize: 13, borderRadius: 6, cursor: 'pointer',
-  background: primary ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)',
+  background: primary ? 'var(--cta)' : 'var(--bg-raised)',
   color: primary ? '#fff' : danger ? 'var(--danger, #e5484d)' : 'var(--text)', border: primary ? 'none' : '1px solid var(--border)',
 });
 const card: React.CSSProperties = {

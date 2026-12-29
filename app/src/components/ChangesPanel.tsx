@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Code2, Undo2 } from 'lucide-react';
 import { useAppDispatch, useAppSelector, openInCode, pickChange, setBeside, setBesideTab, setView } from '../store/index.js';
 import { canUndo, keepChanges, kindOf, nameOf, numbered, pathIn, sumOf, undoAll, undoFile, whyNot, type FileChange } from '../lib/changes.js';
-import { unsent } from '../lib/unsent.js';
+import { beginMessage } from '../lib/begin-message.js';
 
 const Lines = ({ of }: { of: Pick<FileChange, 'added' | 'removed'> }) => (
   <span className="cx-lines"><span className="is-added" aria-label={`${of.added} lines added`}>+{of.added}</span> <span className="is-removed" aria-label={`${of.removed} lines removed`}>−{of.removed}</span></span>
@@ -39,15 +39,7 @@ export function ChangesPanel({ sessionId }: { sessionId: string | null }) {
   const running = runActive && runSessionId === sessionId;
   const undoable = list.filter(canUndo);
   const act = async (what: () => Promise<string>) => { setBusy(true); setAsking(null); setSaid(''); setSaid(await what()); setBusy(false); };
-  const askForMore = () => {
-    if (beside === 'wide') dispatch(setBeside('open'));
-    if (!unsent.of(sessionId).text.trim()) unsent.set(sessionId, { text: `In ${pathIn(changes!.folder, shown.filePath)}: ` });
-    requestAnimationFrame(() => {
-      const box = document.querySelector<HTMLTextAreaElement>('.cx-column textarea');
-      box?.focus();
-      box?.setSelectionRange(box.value.length, box.value.length);
-    });
-  };
+  const askForMore = () => beginMessage(`In ${pathIn(changes!.folder, shown.filePath)}: `);
   const still = running ? 'Cascade is still working on these files' : undefined;
 
   return (

@@ -1,833 +1,389 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  BarChart3, CalendarClock, ShieldCheck, RefreshCcw, Plus, Trash2, Play, Pause,
-  Coins, Cpu, MessageSquare, ListChecks, Table2, ShieldAlert, ChevronDown, ChevronRight,
-  Brain, Search, X, History, RotateCcw,
-} from 'lucide-react';
-import { useAppSelector } from '../store/index.js';
+// What was spent, what runs by itself, what was done, and what is remembered of the project.
+
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import type { Socket } from 'socket.io-client';
+import { Brain, CalendarClock, ChevronDown, ChevronRight, History, Pause, Pencil, Play, Plus, RefreshCcw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { openSettingsAt, useAppDispatch, useAppSelector } from '../store/index.js';
 import { HelpButton } from '../help/HelpButton.js';
+import { DAILY, DAYS, inWords, toCron, whenOf, type Every, type When } from '../lib/schedule.js';
+import { useChats } from '../lib/useChats.js';
 
-// ─── Shared fetch helper ──────────────────────────────────────────────────────
+type Api = (path: string, init?: RequestInit) => Promise<unknown>;
 
-function useApi() {
+function useApi(): Api {
   const { backendPort, authToken } = useAppSelector((s) => s.app);
-  return useCallback(async (path: string, init?: RequestInit) => {
+  return useCallback(async (path, init) => {
     const res = await fetch(`http://localhost:${backendPort}${path}`, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${authToken}`,
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-        ...init?.headers,
-      },
+      ...init, headers: { Authorization: `Bearer ${authToken}`, ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
     });
-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!res.ok) throw new Error((body?.['error'] as string) ?? `HTTP ${res.status}`);
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
     return body;
   }, [backendPort, authToken]);
 }
 
-const fmtUsd = (v: number) => (v >= 100 ? `$${v.toFixed(0)}` : v >= 1 ? `$${v.toFixed(2)}` : `$${v.toFixed(4)}`);
-const fmtCompact = (v: number) => (v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1000 ? `${(v / 1000).toFixed(1)}K` : String(v));
+const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-// ─── View shell with sub-tabs ─────────────────────────────────────────────────
+/** What the server has at a path, read again with each `turn` while what is there stays in sight. */
+function useLoaded<T>(path: string, turn: number) {
+  const api = useApi();
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try { setData((await api(path)) as T); setError(null); } catch (e) { setError(reason(e)); }
+  }, [api, path]);
+  useEffect(() => { void load(); }, [load, turn]);
+  /** Something is done, then all is read again. */
+  const act = async (work: () => Promise<unknown>): Promise<boolean> => {
+    try { await work(); await load(); return true; } catch (e) { setError(reason(e)); return false; }
+  };
+  return { api, data, setData, error, load, act };
+}
 
-type InsightsTab = 'costs' | 'schedules' | 'audit' | 'knowledge';
+const usd = (v: number): string => (v === 0 ? '$0' : v < 0.01 ? `$${v.toFixed(4)}` : v < 1000 ? `$${v.toFixed(2)}` : `$${Math.round(v).toLocaleString('en-US')}`);
+const short = (v: number): string => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v));
+const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+/** A day as it is kept (YYYY-MM-DD), as people write it. */
+const dayName = (date: string): string => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 
-export function InsightsView() {
-  const [tab, setTab] = useState<InsightsTab>('costs');
+const TABS = [['costs', 'Costs'], ['schedules', 'Schedules'], ['audit', 'Audit log'], ['knowledge', 'Knowledge']] as const;
+type Tab = (typeof TABS)[number][0];
 
-  const tabBtn = (id: InsightsTab, label: string, Icon: typeof BarChart3) => (
-    <button
-      onClick={() => setTab(id)}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 6, height: '100%', padding: '0 4px',
-        background: 'none', border: 'none', cursor: 'pointer',
-        fontSize: 11.5, fontWeight: 600,
-        color: tab === id ? 'var(--text)' : 'var(--text-dim)',
-        borderBottom: `2px solid ${tab === id ? 'var(--accent)' : 'transparent'}`,
-      }}
-    >
-      <Icon size={13} /> {label}
-    </button>
-  );
-
+export function InsightsView({ socket }: { socket: Socket | null }) {
+  const [tab, setTab] = useState<Tab>('costs');
+  const [turn, setTurn] = useState(0);
+  const step = (e: KeyboardEvent<HTMLElement>): void => {
+    const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!by) return;
+    const next = TABS[(TABS.findIndex(([id]) => id === tab) + by + TABS.length) % TABS.length]![0];
+    setTab(next);
+    e.currentTarget.querySelector<HTMLElement>(`[data-tab='${next}']`)?.focus();
+  };
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{
-        height: 35, padding: '0 16px', borderBottom: '1px solid var(--border)',
-        background: 'var(--bg-surface)', display: 'flex', alignItems: 'center', gap: 16, flexShrink: 0,
-      }}>
-        <BarChart3 size={14} style={{ color: 'var(--accent)' }} />
-        <span style={{ fontWeight: 700, fontSize: 12, letterSpacing: '-0.1px' }}>Insights</span>
-        <div style={{ display: 'flex', gap: 14, height: '100%', marginLeft: 8 }}>
-          {tabBtn('costs', 'Costs', Coins)}
-          {tabBtn('schedules', 'Schedules', CalendarClock)}
-          {tabBtn('audit', 'Audit log', ShieldCheck)}
-          {tabBtn('knowledge', 'Knowledge', Brain)}
+    <div className="cx-page">
+      <div className="cx-page-in">
+        <header>
+          <h1>Insights</h1>
+          <button type="button" className="cx-icon" aria-label="Refresh" title="Refresh" onClick={() => setTurn(turn + 1)}><RefreshCcw size={15} /></button>
+          <HelpButton context="cost-analytics" />
+        </header>
+        <div className="cx-pills" role="tablist" aria-label="Insights" onKeyDown={step}>
+          {TABS.map(([id, label]) => <button key={id} type="button" role="tab" data-tab={id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{label}</button>)}
         </div>
-        <div style={{ flex: 1 }} />
-        <HelpButton context="cost-analytics" />
-      </div>
-      <div style={{ flex: 1, overflowY: 'auto' }}>
-        {tab === 'costs' && <CostsTab />}
-        {tab === 'schedules' && <SchedulesTab />}
-        {tab === 'audit' && <AuditTab />}
-        {tab === 'knowledge' && <KnowledgeTab />}
+        <div role="tabpanel" aria-label={TABS.find(([id]) => id === tab)![1]}>
+          {tab === 'costs' && <Costs turn={turn} socket={socket} />}
+          {tab === 'schedules' && <Schedules turn={turn} />}
+          {tab === 'audit' && <Audit turn={turn} />}
+          {tab === 'knowledge' && <Knowledge turn={turn} />}
+        </div>
       </div>
     </div>
   );
 }
 
-// ─── Costs ────────────────────────────────────────────────────────────────────
+function Waiting({ error, what, retry }: { error: string | null; what: string; retry: () => void }) {
+  return error
+    ? <div className="cx-empty" role="alert">{what} can’t be read just now: {error}<button type="button" className="cx-btn" onClick={retry}>Try again</button></div>
+    : <div className="cx-empty" role="status">Reading…</div>;
+}
+const Failed = ({ error }: { error: string | null }) => (error ? <p className="cx-error" role="alert">{error}</p> : null);
+function Nothing({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return <div className="cx-empty">{icon}<h2>{title}</h2><span>{children}</span></div>;
+}
 
+// ── Costs ──
+
+interface Day { date: string; costUsd: number; tokens: number; runs: number }
 interface CostData {
-  totalCostUsd: number;
-  totalTokens: number;
-  totalSessions: number;
-  totalRuns: number;
-  perDay: Array<{ date: string; costUsd: number; tokens: number; runs: number }>;
-  topSessions: Array<{ sessionId: string; title: string; costUsd: number; tokens: number; runs: number; updatedAt: string }>;
-  budget?: { dailyBudgetUsd?: number; sessionBudgetUsd?: number; maxCostPerRunUsd?: number };
+  totalCostUsd: number; totalTokens: number; totalSessions: number; totalRuns: number;
+  perDay: Day[];
+  topSessions: Array<{ sessionId: string; title: string; costUsd: number }>;
+  budget?: { dailyBudgetUsd?: number };
 }
 
-function StatTile({ label, value, icon: Icon }: { label: string; value: string; icon: typeof Coins }) {
-  return (
-    <div style={{ flex: 1, minWidth: 120, background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
-        <Icon size={12} style={{ color: 'var(--text-dim)' }} /> {label}
-      </div>
-      <div style={{ fontSize: 22, fontWeight: 600, color: 'var(--text)', letterSpacing: '-0.3px' }}>{value}</div>
-    </div>
-  );
+/** The next of 1, 2, 5, 10, 20… at or above it. */
+function roundUp(v: number): number {
+  const ten = 10 ** Math.floor(Math.log10(v));
+  return ([1, 2, 5].find((n) => v <= n * ten) ?? 10) * ten;
 }
 
-/** Round a max value up to a clean axis ceiling (1/2/5 × 10^n). */
-function niceCeil(v: number): number {
-  if (v <= 0) return 1;
-  const pow = Math.pow(10, Math.floor(Math.log10(v)));
-  const unit = v / pow;
-  const nice = unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10;
-  return nice * pow;
-}
-
-/**
- * Spend-per-day column chart. Single series → single hue (the app accent),
- * no legend; thin columns with rounded data-ends and a square baseline;
- * hairline gridlines on clean ticks; per-column hover tooltip; a table
- * toggle carries the exact values.
- */
-function DailySpendChart({ perDay }: { perDay: CostData['perDay'] }) {
-  const [hover, setHover] = useState<number | null>(null);
+/** One column a day, in one colour. What it says exactly is in the table, one click away. */
+function PerDay({ days }: { days: Day[] }) {
+  const [over, setOver] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
+  // Drawn at the width it has, so that its words keep their size.
+  const [width, setWidth] = useState(760);
+  const watching = useRef<ResizeObserver>(undefined);
+  const box = useCallback((el: HTMLDivElement | null) => {
+    watching.current?.disconnect();
+    if (!el) return;
+    watching.current = new ResizeObserver(([entry]) => { if (entry) setWidth(Math.max(280, Math.round(entry.contentRect.width))); });
+    watching.current.observe(el);
+  }, []);
 
-  const W = 760, H = 200, PAD_L = 46, PAD_R = 8, PAD_T = 14, PAD_B = 22;
-  const plotW = W - PAD_L - PAD_R;
-  const plotH = H - PAD_T - PAD_B;
-  const maxVal = niceCeil(Math.max(...perDay.map((d) => d.costUsd), 0.000001));
-  const ticks = [0, maxVal / 2, maxVal];
-  const band = plotW / perDay.length;
-  const barW = Math.min(24, Math.max(3, band - 2)); // ≤24px thick, 2px surface gap
-
-  const label = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
-
-  if (asTable) {
-    return (
-      <div>
-        <ChartHeader title="Spend per day — last 30 days" asTable={asTable} onToggle={() => setAsTable(false)} />
-        <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-            <thead>
-              <tr style={{ position: 'sticky', top: 0, background: 'var(--bg-surface)' }}>
-                {['Day', 'Spend', 'Tokens', 'Runs'].map((h) => (
-                  <th key={h} style={{ textAlign: h === 'Day' ? 'left' : 'right', padding: '6px 10px', color: 'var(--text-muted)', fontWeight: 600, borderBottom: '1px solid var(--border)' }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {[...perDay].reverse().map((d) => (
-                <tr key={d.date}>
-                  <td style={{ padding: '4px 10px', color: 'var(--text)', borderBottom: '1px solid var(--border)' }}>{d.date}</td>
-                  <td style={{ padding: '4px 10px', textAlign: 'right', color: 'var(--text)', borderBottom: '1px solid var(--border)', fontVariantNumeric: 'tabular-nums' }}>{fmtUsd(d.costUsd)}</td>
-                  <td style={{ padding: '4px 10px', textAlign: 'right', color: 'var(--text-muted)', borderBottom: '1px solid var(--border)', fontVariantNumeric: 'tabular-nums' }}>{fmtCompact(d.tokens)}</td>
-                  <td style={{ padding: '4px 10px', textAlign: 'right', color: 'var(--text-muted)', borderBottom: '1px solid var(--border)', fontVariantNumeric: 'tabular-nums' }}>{d.runs}</td>
-                </tr>
-              ))}
-            </tbody>
+  const [left, top, bottom, height] = [52, 10, 26, 210];
+  const plot = height - top - bottom;
+  const most = roundUp(Math.max(...days.map((d) => d.costUsd)) || 1);
+  const band = (width - left) / days.length;
+  const bar = Math.min(24, Math.max(3, band - 3));
+  const sum = days.reduce((n, d) => n + d.costUsd, 0);
+  const shown = over === null ? undefined : days[over];
+  return (
+    <section className="cx-card">
+      <div className="cx-card-head">
+        <h2>Spent in the last {days.length} days</h2><strong>{usd(sum)}</strong>
+        <button type="button" className="cx-link" onClick={() => setAsTable(!asTable)}>{asTable ? 'Chart' : 'Table'}</button>
+      </div>
+      {asTable ? (
+        <div className="cx-tall">
+          <table className="cx-table">
+            <thead><tr><th>Day</th><th>Spent</th><th>Tokens</th><th>Runs</th></tr></thead>
+            <tbody>{[...days].reverse().map((d) => <tr key={d.date}><td>{dayName(d.date)}</td><td>{usd(d.costUsd)}</td><td>{short(d.tokens)}</td><td>{d.runs}</td></tr>)}</tbody>
           </table>
         </div>
-      </div>
-    );
-  }
-
-  const hovered = hover != null ? perDay[hover] : null;
-
-  return (
-    <div>
-      <ChartHeader title="Spend per day — last 30 days" asTable={asTable} onToggle={() => setAsTable(true)} />
-      <div style={{ position: 'relative' }}>
-        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} onMouseLeave={() => setHover(null)}>
-          {/* gridlines + ticks (hairline, recessive) */}
-          {ticks.map((t) => {
-            const y = PAD_T + plotH - (t / maxVal) * plotH;
-            return (
-              <g key={t}>
-                <line x1={PAD_L} x2={W - PAD_R} y1={y} y2={y} stroke="var(--border)" strokeWidth={1} />
-                <text x={PAD_L - 6} y={y + 3.5} textAnchor="end" fontSize={9.5} fill="var(--text-dim)">{fmtUsd(t)}</text>
-              </g>
-            );
-          })}
-          {/* columns — grow from the baseline, rounded cap at the data end only */}
-          {perDay.map((d, i) => {
-            const h = maxVal > 0 ? (d.costUsd / maxVal) * plotH : 0;
-            const x = PAD_L + i * band + (band - barW) / 2;
-            const y = PAD_T + plotH - h;
-            const r = Math.min(4, barW / 2, h);
-            const isHover = hover === i;
-            return (
-              <g key={d.date}>
-                {/* invisible full-height hit target — bigger than the mark */}
-                <rect x={PAD_L + i * band} y={PAD_T} width={band} height={plotH} fill="transparent"
-                  onMouseEnter={() => setHover(i)} />
-                {h > 0 && (
-                  <path
-                    d={`M ${x} ${PAD_T + plotH} V ${y + r} Q ${x} ${y} ${x + r} ${y} H ${x + barW - r} Q ${x + barW} ${y} ${x + barW} ${y + r} V ${PAD_T + plotH} Z`}
-                    fill="var(--accent)" opacity={hover == null || isHover ? 1 : 0.45}
-                    style={{ pointerEvents: 'none', transition: 'opacity 0.1s' }}
-                  />
-                )}
-              </g>
-            );
-          })}
-          {/* x labels: first, middle, last */}
-          {[0, Math.floor(perDay.length / 2), perDay.length - 1].map((i) => perDay[i] && (
-            <text key={i} x={PAD_L + i * band + band / 2} y={H - 7} textAnchor="middle" fontSize={9.5} fill="var(--text-dim)">
-              {label(perDay[i]!.date)}
-            </text>
-          ))}
-          {/* baseline */}
-          <line x1={PAD_L} x2={W - PAD_R} y1={PAD_T + plotH} y2={PAD_T + plotH} stroke="var(--border-strong)" strokeWidth={1} />
-        </svg>
-        {hovered && hover != null && (
-          <div style={{
-            position: 'absolute',
-            left: `${((PAD_L + hover * band + band / 2) / W) * 100}%`,
-            top: 0, transform: 'translateX(-50%)',
-            background: 'var(--bg-overlay)', border: '1px solid var(--border-strong)', borderRadius: 6,
-            padding: '5px 9px', fontSize: 10.5, color: 'var(--text)', pointerEvents: 'none', whiteSpace: 'nowrap',
-            boxShadow: 'var(--shadow-2)', zIndex: 2,
-          }}>
-            <b>{hovered.date}</b> · {fmtUsd(hovered.costUsd)} · {fmtCompact(hovered.tokens)} tok · {hovered.runs} run{hovered.runs !== 1 ? 's' : ''}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ChartHeader({ title, asTable, onToggle }: { title: string; asTable: boolean; onToggle: () => void }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>{title}</span>
-      <div style={{ flex: 1 }} />
-      <button
-        onClick={onToggle}
-        title={asTable ? 'Show as chart' : 'Show as table'}
-        style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text-dim)', fontSize: 10, padding: '2px 7px', cursor: 'pointer' }}
-      >
-        {asTable ? <BarChart3 size={10} /> : <Table2 size={10} />} {asTable ? 'chart' : 'table'}
-      </button>
-    </div>
-  );
-}
-
-function CostsTab() {
-  const api = useApi();
-  const [data, setData] = useState<CostData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    api('/api/costs')
-      .then((d) => { setData(d as unknown as CostData); setError(null); })
-      .catch((e: Error) => setError(e.message));
-  }, [api]);
-
-  useEffect(() => { load(); }, [load]);
-
-  if (error) return <PanelMessage text={`Couldn't load cost analytics: ${error}`} onRetry={load} />;
-  if (!data) return <PanelMessage text="Loading cost analytics…" />;
-
-  const today = data.perDay[data.perDay.length - 1];
-  const dailyBudget = data.budget?.dailyBudgetUsd;
-  const budgetPct = dailyBudget && dailyBudget > 0 && today ? Math.min(100, (today.costUsd / dailyBudget) * 100) : null;
-  const maxTop = Math.max(...data.topSessions.map((s) => s.costUsd), 0.000001);
-
-  return (
-    <div style={{ padding: 18, maxWidth: 860, margin: '0 auto' }}>
-      {/* KPI row */}
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
-        <StatTile label="Total spend" value={fmtUsd(data.totalCostUsd)} icon={Coins} />
-        <StatTile label="Tokens" value={fmtCompact(data.totalTokens)} icon={Cpu} />
-        <StatTile label="Sessions" value={String(data.totalSessions)} icon={MessageSquare} />
-        <StatTile label="Runs" value={String(data.totalRuns)} icon={ListChecks} />
-      </div>
-
-      {/* Budget meter — only when a daily budget is configured */}
-      {budgetPct != null && today && (
-        <div style={{ marginBottom: 18, background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 14px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
-            <span>Today vs daily budget</span>
-            <span style={{ color: 'var(--text)' }}>{fmtUsd(today.costUsd)} of {fmtUsd(dailyBudget!)}</span>
-          </div>
-          <div style={{ height: 8, borderRadius: 4, background: 'color-mix(in srgb, var(--accent) 15%, transparent)', overflow: 'hidden' }}>
-            <div style={{
-              width: `${budgetPct}%`, height: '100%', borderRadius: 4,
-              background: budgetPct >= 100 ? 'var(--danger)' : budgetPct >= 80 ? 'var(--warn)' : 'var(--accent)',
-            }} />
-          </div>
-        </div>
-      )}
-
-      {/* Daily spend */}
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px', marginBottom: 18 }}>
-        <DailySpendChart perDay={data.perDay} />
-      </div>
-
-      {/* Top sessions — horizontal bar list, single hue, value at the tip */}
-      <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px', marginBottom: 18 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 10 }}>Most expensive sessions</div>
-        {data.topSessions.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>No spend recorded yet — run a task and it appears here.</div>
-        ) : (
-          data.topSessions.map((s) => (
-            <div key={s.sessionId} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 7 }}>
-              <span title={s.title} style={{ width: 180, fontSize: 11.5, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                {s.title || 'Untitled session'}
-              </span>
-              <div style={{ flex: 1, height: 12, display: 'flex', alignItems: 'center' }}>
-                <div style={{
-                  width: `${Math.max(1.5, (s.costUsd / maxTop) * 100)}%`, height: 12,
-                  background: 'var(--accent)', borderRadius: '0 4px 4px 0',
-                }} />
-              </div>
-              <span style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', color: 'var(--text-muted)', flexShrink: 0, minWidth: 62, textAlign: 'right' }}>
-                {fmtUsd(s.costUsd)}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-
-      <button onClick={load} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 11, padding: '5px 10px', cursor: 'pointer' }}>
-        <RefreshCcw size={11} /> Refresh
-      </button>
-    </div>
-  );
-}
-
-// ─── Schedules ────────────────────────────────────────────────────────────────
-
-interface Schedule {
-  id: string;
-  name: string;
-  cronExpression: string;
-  prompt: string;
-  enabled: boolean;
-  lastRun?: string;
-  armed?: boolean;
-}
-
-const CRON_PRESETS: Array<{ label: string; expr: string }> = [
-  { label: 'Every hour', expr: '0 * * * *' },
-  { label: 'Daily at 09:00', expr: '0 9 * * *' },
-  { label: 'Weekdays at 09:00', expr: '0 9 * * 1-5' },
-  { label: 'Weekly (Mon 09:00)', expr: '0 9 * * 1' },
-];
-
-function SchedulesTab() {
-  const api = useApi();
-  const [schedules, setSchedules] = useState<Schedule[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [showForm, setShowForm] = useState(false);
-  const [name, setName] = useState('');
-  const [cron, setCron] = useState('0 9 * * *');
-  const [prompt, setPrompt] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(() => {
-    api('/api/schedules')
-      .then((d) => { setSchedules(d as unknown as Schedule[]); setError(null); })
-      .catch((e: Error) => setError(e.message));
-  }, [api]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const create = async () => {
-    if (!name.trim() || !cron.trim() || !prompt.trim()) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await api('/api/schedules', { method: 'POST', body: JSON.stringify({ name, cronExpression: cron, prompt }) });
-      setName(''); setPrompt(''); setShowForm(false);
-      load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const toggle = async (s: Schedule) => {
-    try {
-      await api(`/api/schedules/${s.id}`, { method: 'PUT', body: JSON.stringify({ enabled: !s.enabled }) });
-      load();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  };
-
-  const remove = async (s: Schedule) => {
-    try {
-      await api(`/api/schedules/${s.id}`, { method: 'DELETE' });
-      load();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  };
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%', boxSizing: 'border-box', background: 'var(--bg-base)', border: '1px solid var(--border)',
-    borderRadius: 7, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none',
-  };
-
-  return (
-    <div style={{ padding: 18, maxWidth: 860, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Scheduled tasks</span>
-        <div style={{ flex: 1 }} />
-        <button
-          onClick={() => setShowForm((v) => !v)}
-          style={{ display: 'flex', alignItems: 'center', gap: 6, background: showForm ? 'var(--bg-raised)' : 'linear-gradient(135deg, var(--accent), var(--accent-2))', color: showForm ? 'var(--text-muted)' : '#fff', border: 'none', borderRadius: 7, padding: '6px 12px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
-        >
-          <Plus size={13} /> {showForm ? 'Cancel' : 'New schedule'}
-        </button>
-      </div>
-      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 14, lineHeight: 1.5 }}>
-        Cron-timed prompts that run while the app is open. Scheduled runs execute headless — dangerous tools are auto-approved, so scope prompts accordingly.
-      </div>
-
-      {error && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginBottom: 10 }}>{error}</div>}
-
-      {showForm && (
-        <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 14, marginBottom: 16 }}>
-          <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
-            <div style={{ flex: 1 }}>
-              <label style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Name</label>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nightly repo summary" style={inputStyle} />
-            </div>
-            <div style={{ width: 200 }}>
-              <label style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Cron expression</label>
-              <input value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * *" style={{ ...inputStyle, fontFamily: 'var(--font-mono)' }} />
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-            {CRON_PRESETS.map((p) => (
-              <button key={p.expr} onClick={() => setCron(p.expr)} style={{
-                background: cron === p.expr ? 'var(--accent-soft)' : 'var(--bg-raised)',
-                border: `1px solid ${cron === p.expr ? 'var(--accent)' : 'var(--border)'}`,
-                borderRadius: 5, color: cron === p.expr ? 'var(--accent)' : 'var(--text-muted)', fontSize: 10.5, padding: '3px 8px', cursor: 'pointer',
-              }}>{p.label}</button>
+      ) : (
+        <div ref={box} className="cx-chart" onMouseLeave={() => setOver(null)}>
+          <svg width={width} height={height} role="img" aria-label={`Spent per day in the last ${days.length} days, ${usd(sum)} in all. The table has each day.`}>
+            {[0, most / 2, most].map((v) => {
+              const y = top + plot - (v / most) * plot;
+              return <g key={v}><line x1={left} x2={width} y1={y} y2={y} /><text x={left - 8} y={y + 4} textAnchor="end">{usd(v)}</text></g>;
+            })}
+            {days.map((d, i) => {
+              const h = (d.costUsd / most) * plot;
+              const [x, y, r, floor] = [left + i * band + (band - bar) / 2, top + plot - h, Math.min(4, bar / 2, h), top + plot];
+              return (
+                <g key={d.date} onMouseEnter={() => setOver(i)}>
+                  <rect x={left + i * band} y={top} width={band} height={plot} fill="transparent" />
+                  {h > 0 && <path className={over !== null && over !== i ? 'is-back' : undefined} d={`M${x} ${floor}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + bar - r}Q${x + bar} ${y} ${x + bar} ${y + r}V${floor}Z`} />}
+                </g>
+              );
+            })}
+            {[0, Math.floor(days.length / 2), days.length - 1].map((i, n) => days[i] && (
+              <text key={i} x={n === 2 ? width : left + i * band + (n ? band / 2 : 0)} y={height - 6} textAnchor={n === 0 ? 'start' : n === 1 ? 'middle' : 'end'}>{n === 2 ? 'Today' : dayName(days[i].date)}</text>
             ))}
-          </div>
-          <label style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Prompt</label>
-          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} placeholder="Summarize yesterday's commits and flag anything risky…" style={{ ...inputStyle, resize: 'vertical', fontFamily: 'inherit', marginBottom: 10 }} />
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button
-              onClick={() => void create()}
-              disabled={saving || !name.trim() || !cron.trim() || !prompt.trim()}
-              style={{
-                background: 'linear-gradient(135deg, var(--accent), var(--accent-2))', color: '#fff', border: 'none',
-                borderRadius: 7, padding: '7px 16px', fontSize: 12, fontWeight: 600,
-                cursor: saving ? 'wait' : 'pointer', opacity: !name.trim() || !cron.trim() || !prompt.trim() ? 0.5 : 1,
-              }}
-            >{saving ? 'Creating…' : 'Create schedule'}</button>
-          </div>
+          </svg>
+          {shown && <div className="cx-tip" style={{ left: Math.min(width - 90, Math.max(90, left + over! * band + band / 2)) }}><b>{usd(shown.costUsd)}</b> {dayName(shown.date)} · {plural(shown.runs, 'run')} · {short(shown.tokens)} tokens</div>}
         </div>
       )}
-
-      {!schedules ? (
-        <PanelMessage text="Loading schedules…" />
-      ) : schedules.length === 0 ? (
-        <div style={{ padding: '32px 0', textAlign: 'center', color: 'var(--text-dim)', fontSize: 12.5 }}>
-          <CalendarClock size={24} style={{ opacity: 0.4, marginBottom: 8 }} />
-          <div>No scheduled tasks yet.</div>
-        </div>
-      ) : (
-        schedules.map((s) => (
-          <div key={s.id} style={{
-            display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', marginBottom: 8,
-            background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10,
-            opacity: s.enabled ? 1 : 0.6,
-          }}>
-            <span style={{
-              width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
-              background: s.enabled ? 'var(--success)' : 'var(--text-dim)',
-              boxShadow: s.enabled ? '0 0 5px var(--success)' : 'none',
-            }} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)' }}>{s.name}</div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.prompt}</div>
-              <div style={{ fontSize: 10, color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                {s.cronExpression}{s.lastRun ? ` · last ran ${new Date(s.lastRun).toLocaleString()}` : ' · never ran'}
-              </div>
-            </div>
-            <button onClick={() => void toggle(s)} title={s.enabled ? 'Pause' : 'Resume'} style={{ background: 'none', border: 'none', cursor: 'pointer', color: s.enabled ? 'var(--warn)' : 'var(--success)', padding: 4, display: 'flex' }}>
-              {s.enabled ? <Pause size={14} /> : <Play size={14} />}
-            </button>
-            <button onClick={() => void remove(s)} title="Delete schedule" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-dim)', padding: 4, display: 'flex' }}>
-              <Trash2 size={14} />
-            </button>
-          </div>
-        ))
-      )}
-    </div>
+    </section>
   );
 }
 
-// ─── Audit log ────────────────────────────────────────────────────────────────
-
-interface AuditEntry {
-  id: string;
-  timestamp: string;
-  eventType: string;
-  tierId: string;
-  payload: string;
-}
-
-function AuditTab() {
-  const api = useApi();
-  const [entries, setEntries] = useState<AuditEntry[] | null>(null);
-  const [total, setTotal] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [verify, setVerify] = useState<{ ok: boolean; entries: number; firstBadRow?: number } | 'checking' | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    api('/api/audit-chain?limit=200')
-      .then((d) => {
-        const body = d as unknown as { total: number; entries: AuditEntry[] };
-        setEntries(body.entries); setTotal(body.total); setError(null);
-      })
-      .catch((e: Error) => setError(e.message));
-  }, [api]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const runVerify = async () => {
-    setVerify('checking');
-    try {
-      const res = await api('/api/audit/verify');
-      setVerify(res as unknown as { ok: boolean; entries: number; firstBadRow?: number });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setVerify(null);
-    }
-  };
-
-  const prettyPayload = (payload: string): string => {
-    try { return JSON.stringify(JSON.parse(payload), null, 2); } catch { return payload; }
-  };
-
+function Costs({ turn, socket }: { turn: number; socket: Socket | null }) {
+  const dispatch = useAppDispatch();
+  const { openChat } = useChats(socket);
+  const chats = useAppSelector((s) => s.app.sessions);
+  const { data, error, load } = useLoaded<CostData>('/api/costs', turn);
+  if (!data) return <Waiting error={error} what="What was spent" retry={() => void load()} />;
+  const today = data.perDay.at(-1)?.costUsd ?? 0;
+  const limit = data.budget?.dailyBudgetUsd;
+  const part = limit ? Math.min(100, (today / limit) * 100) : 0;
+  const most = Math.max(...data.topSessions.map((s) => s.costUsd), 0);
   return (
-    <div style={{ padding: 18, maxWidth: 860, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Tamper-evident audit log</span>
-        {total > 0 && <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{total} entries</span>}
-        <div style={{ flex: 1 }} />
-        <button onClick={load} title="Refresh" style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-          <RefreshCcw size={11} /> Refresh
-        </button>
-        <button
-          onClick={() => void runVerify()}
-          disabled={verify === 'checking'}
-          style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'linear-gradient(135deg, var(--accent), var(--accent-2))', color: '#fff', border: 'none', borderRadius: 7, padding: '6px 12px', fontSize: 11.5, fontWeight: 600, cursor: verify === 'checking' ? 'wait' : 'pointer' }}
-        >
-          <ShieldCheck size={13} /> {verify === 'checking' ? 'Verifying…' : 'Verify integrity'}
-        </button>
-      </div>
-      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
-        Every orchestration event is encrypted and hash-chained to its predecessor — any edit, delete, or reorder breaks the chain from that point on.
-      </div>
-
-      {verify && verify !== 'checking' && (
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 9, padding: '9px 13px', marginBottom: 12, borderRadius: 9, fontSize: 12,
-          background: verify.ok ? 'color-mix(in srgb, var(--success) 9%, transparent)' : 'color-mix(in srgb, var(--danger) 9%, transparent)',
-          border: `1px solid ${verify.ok ? 'color-mix(in srgb, var(--success) 40%, transparent)' : 'color-mix(in srgb, var(--danger) 40%, transparent)'}`,
-          color: verify.ok ? 'var(--success)' : 'var(--danger)', fontWeight: 600,
-        }}>
-          {verify.ok ? <ShieldCheck size={15} /> : <ShieldAlert size={15} />}
-          {verify.ok
-            ? `Chain intact — all ${verify.entries} entries verify.`
-            : `Chain BROKEN at row ${verify.firstBadRow} of ${verify.entries} — history was modified after the fact.`}
+    <>
+      <Failed error={error} />
+      <PerDay days={data.perDay} />
+      <section className="cx-card">
+        <div className="cx-card-head">
+          <h2>Today</h2><strong>{limit ? `${usd(today)} of ${usd(limit)}` : usd(today)}</strong>
+          <button type="button" className="cx-link" onClick={() => dispatch(openSettingsAt('budget'))}>{limit ? 'Change the limit' : 'Set a daily limit'}</button>
         </div>
-      )}
-
-      {error && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginBottom: 10 }}>{error}</div>}
-
-      {!entries ? (
-        <PanelMessage text="Loading audit log…" />
-      ) : entries.length === 0 ? (
-        <div style={{ padding: '32px 0', textAlign: 'center', color: 'var(--text-dim)', fontSize: 12.5 }}>
-          <ShieldCheck size={24} style={{ opacity: 0.4, marginBottom: 8 }} />
-          <div>No audit entries yet — they accumulate as runs execute.</div>
-        </div>
-      ) : (
-        <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-          {entries.map((e) => {
-            const isOpen = expanded === e.id;
-            return (
-              <div key={e.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                <div
-                  onClick={() => setExpanded(isOpen ? null : e.id)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px', cursor: 'pointer', background: isOpen ? 'var(--bg-raised)' : 'var(--bg-surface)', fontSize: 11.5 }}
-                >
-                  {isOpen ? <ChevronDown size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} /> : <ChevronRight size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} />}
-                  <span style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: 10.5, flexShrink: 0 }}>
-                    {new Date(e.timestamp).toLocaleString()}
-                  </span>
-                  <span style={{
-                    fontSize: 9.5, fontWeight: 700, letterSpacing: 0.5, textTransform: 'uppercase', flexShrink: 0,
-                    color: 'var(--accent)', background: 'var(--accent-soft)', borderRadius: 4, padding: '1px 7px',
-                  }}>{e.eventType}</span>
-                  <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.tierId}</span>
-                </div>
-                {isOpen && (
-                  <pre style={{
-                    margin: 0, padding: '10px 14px 12px 34px', background: 'var(--bg-base)',
-                    fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)',
-                    whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 260, overflowY: 'auto',
-                  }}>{prettyPayload(e.payload)}</pre>
-                )}
-              </div>
-            );
+        {!!limit && <div className={`cx-meter${part >= 100 ? ' is-full' : part >= 80 ? ' is-near' : ''}`} role="meter" aria-label="Used of today’s limit" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(part)}><div style={{ width: `${part}%` }} /></div>}
+      </section>
+      <dl className="cx-stats">
+        {([['Spent in all', usd(data.totalCostUsd)], ['Tokens', short(data.totalTokens)], ['Chats', data.totalSessions.toLocaleString('en-US')], ['Runs', data.totalRuns.toLocaleString('en-US')]] as const)
+          .map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {data.topSessions.length > 0 && (
+        <section className="cx-card">
+          <div className="cx-card-head"><h2>What cost most</h2></div>
+          {data.topSessions.map((s) => {
+            const chat = chats.find((c) => c.sessionId === s.sessionId);
+            const inside = <><span className="cx-name">{s.title || 'Chat without a name'}</span><span className="cx-share"><i style={{ width: `${Math.max(1.5, (s.costUsd / most) * 100)}%` }} /></span><span className="cx-sum">{usd(s.costUsd)}</span></>;
+            return chat ? <button key={s.sessionId} type="button" className="cx-row" title="Open this chat" onClick={() => void openChat(chat)}>{inside}</button> : <div key={s.sessionId} className="cx-row is-still">{inside}</div>;
           })}
-        </div>
+        </section>
       )}
-    </div>
+    </>
   );
 }
 
-// ─── Knowledge graph ──────────────────────────────────────────────────────────
+// ── Schedules ──
 
-interface WorldFact {
-  entity: string;
-  relation: string;
-  value: string;
-  sourceWorker: string;
-  timestamp: string;
+interface Schedule { id: string; name: string; cronExpression: string; prompt: string; enabled: boolean; lastRun?: string }
+const EVERY: ReadonlyArray<[Every, string]> = [['hour', 'Every hour'], ['day', 'Every day'], ['weekdays', 'Monday to Friday'], ['week', 'Every week'], ['other', 'Something else (cron)']];
+
+function ScheduleForm({ of, save, close }: { of?: Schedule; save: (task: { name: string; cronExpression: string; prompt: string }) => Promise<boolean>; close: () => void }) {
+  const [name, setName] = useState(of?.name ?? '');
+  const [prompt, setPrompt] = useState(of?.prompt ?? '');
+  const [when, setWhen] = useState<When>(of ? whenOf(of.cronExpression) : DAILY);
+  const [saving, setSaving] = useState(false);
+  const cronExpression = toCron(when);
+  const ready = !!(name.trim() && prompt.trim() && cronExpression) && !saving;
+  const submit = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!ready) return;
+    setSaving(true);
+    if (await save({ name: name.trim(), cronExpression, prompt: prompt.trim() })) close(); else setSaving(false);
+  };
+  return (
+    <form className="cx-card cx-form" aria-label={of ? `Change ${of.name}` : 'New scheduled task'} onSubmit={(e) => void submit(e)}>
+      <label>What it should do<textarea autoFocus rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Sum up yesterday’s commits, and say what looks risky." /></label>
+      <div>
+        <label>Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Commits of yesterday" /></label>
+        <label>How often<select value={when.every} onChange={(e) => setWhen({ ...when, every: e.target.value as Every, cron: cronExpression })}>{EVERY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+        {when.every === 'week' && <label>On<select value={when.day} onChange={(e) => setWhen({ ...when, day: Number(e.target.value) })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label>}
+        {['day', 'weekdays', 'week'].includes(when.every) && <label>At<input type="time" required value={when.at} onChange={(e) => { if (e.target.value) setWhen({ ...when, at: e.target.value }); }} /></label>}
+        {when.every === 'other' && <label>Cron expression<input className="is-mono" value={when.cron} onChange={(e) => setWhen({ ...when, cron: e.target.value })} placeholder="0 9 1 * *" /></label>}
+      </div>
+      <p>It runs by this computer’s clock, while Cascade is open. Nobody is there to ask then, so it may use every tool, commands included: say exactly what it should do.</p>
+      <footer><button type="button" className="cx-btn" onClick={close}>Cancel</button><button type="submit" className="cx-btn is-main" disabled={!ready}>{saving ? 'Saving…' : of ? 'Save' : 'Schedule it'}</button></footer>
+    </form>
+  );
 }
 
-/**
- * The project knowledge graph — the facts the planner has learned about this
- * workspace (world-state v2), which silently shape every plan T1 produces.
- * Shown so users can see and PRUNE what the AI remembers: per-fact delete and
- * a confirm-gated clear-all.
- */
-function KnowledgeTab() {
-  const api = useApi();
-  const [facts, setFacts] = useState<WorldFact[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+function Schedules({ turn }: { turn: number }) {
+  const { api, data, error, load, act } = useLoaded<Schedule[]>('/api/schedules', turn);
+  /** The one being changed, or a new one. */
+  const [open, setOpen] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  if (!data) return <Waiting error={error} what="The scheduled tasks" retry={() => void load()} />;
+  const put = (id: string, body: object) => act(() => api(`/api/schedules/${id}`, { method: 'PUT', body: JSON.stringify(body) }));
+  const add = <button type="button" className="cx-btn is-main" onClick={() => setOpen('new')}><Plus size={15} /> New scheduled task</button>;
+  return (
+    <>
+      <Failed error={error} />
+      {open === 'new' && <ScheduleForm save={(task) => act(() => api('/api/schedules', { method: 'POST', body: JSON.stringify(task) }))} close={() => setOpen(null)} />}
+      {data.length === 0 && open !== 'new' && <div className="cx-empty"><CalendarClock size={26} /><h2>Nothing is scheduled</h2><span>Cascade can do something every hour, day or week by itself, while it is open.</span>{add}</div>}
+      {data.length > 0 && open !== 'new' && <div className="cx-page-bar"><p>These run by themselves, by this computer’s clock, while Cascade is open.</p>{add}</div>}
+      {data.map((s) => (open === s.id ? <ScheduleForm key={s.id} of={s} save={(task) => put(s.id, task)} close={() => setOpen(null)} /> : (
+        <section key={s.id} className={`cx-card cx-task${s.enabled ? '' : ' is-paused'}`} aria-label={s.name}>
+          <div>
+            <h2>{s.name}</h2>
+            <p className="cx-name">{s.prompt}</p>
+            <small>{s.enabled ? inWords(s.cronExpression) : `Paused. ${inWords(s.cronExpression)}`}{s.lastRun ? ` · last ran ${new Date(s.lastRun).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ' · not run yet'}</small>
+          </div>
+          {asking === s.id ? (
+            <span className="cx-sure" role="alertdialog" aria-label={`Delete ${s.name}?`}>Delete it?
+              <button type="button" className="cx-btn is-no" autoFocus onClick={() => { setAsking(null); void act(() => api(`/api/schedules/${s.id}`, { method: 'DELETE' })); }}>Delete</button>
+              <button type="button" className="cx-btn" onClick={() => setAsking(null)}>Keep</button>
+            </span>
+          ) : (
+            <span>
+              <button type="button" className="cx-icon" aria-label={s.enabled ? 'Pause' : 'Go on'} title={s.enabled ? 'Pause' : 'Go on'} onClick={() => void put(s.id, { enabled: !s.enabled })}>{s.enabled ? <Pause size={15} /> : <Play size={15} />}</button>
+              <button type="button" className="cx-icon" aria-label="Change" title="Change" onClick={() => setOpen(s.id)}><Pencil size={15} /></button>
+              <button type="button" className="cx-icon" aria-label="Delete" title="Delete" onClick={() => setAsking(s.id)}><Trash2 size={15} /></button>
+            </span>
+          )}
+        </section>
+      )))}
+    </>
+  );
+}
+
+// ── Audit log ──
+
+interface AuditEntry { id: string; timestamp: string; eventType: string; tierId: string; payload: string }
+interface Checked { ok: boolean; entries: number; firstBadRow?: number }
+const pretty = (payload: string): string => { try { return JSON.stringify(JSON.parse(payload), null, 2); } catch { return payload; } };
+
+function Audit({ turn }: { turn: number }) {
+  const { api, data, error, load, act } = useLoaded<{ total: number; entries: AuditEntry[] }>('/api/audit-chain?limit=200', turn);
+  const [open, setOpen] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Checked | 'busy' | null>(null);
+  if (!data) return <Waiting error={error} what="The audit log" retry={() => void load()} />;
+  if (!data.entries.length) return <Nothing icon={<ShieldCheck size={26} />} title="Nothing has been done yet">What the agents do is written down here, step by step.</Nothing>;
+  const check = async (): Promise<void> => {
+    setChecked('busy');
+    let found: Checked | null = null;
+    await act(async () => { found = (await api('/api/audit/verify')) as Checked; });
+    setChecked(found);
+  };
+  return (
+    <>
+      <Failed error={error} />
+      <div className="cx-page-bar">
+        <p>Every step of every run. Each entry is sealed with the one before it, so a change to any of them can be found.</p>
+        <button type="button" className="cx-btn" disabled={checked === 'busy'} onClick={() => void check()}><ShieldCheck size={15} /> {checked === 'busy' ? 'Checking…' : 'Check it'}</button>
+      </div>
+      {checked && checked !== 'busy' && (
+        <p className={`cx-verdict${checked.ok ? '' : ' is-bad'}`} role="status">{checked.ok ? <ShieldCheck size={16} /> : <ShieldAlert size={16} />}
+          {checked.ok ? `Nothing was changed: all ${plural(checked.entries, 'entry', 'entries')} are as they were written.` : `Entry ${checked.firstBadRow} of ${checked.entries} is not as it was written. It, or one before it, was changed or removed.`}</p>
+      )}
+      <section className="cx-card cx-list">
+        {data.entries.map((e) => (
+          <div key={e.id}>
+            <button type="button" aria-expanded={open === e.id} onClick={() => setOpen(open === e.id ? null : e.id)}>
+              {open === e.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <time dateTime={e.timestamp}>{new Date(e.timestamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })}</time>
+              <b>{e.eventType.replace(/[_:]/g, ' ')}</b><span className="cx-name">{e.tierId}</span>
+            </button>
+            {open === e.id && <pre>{pretty(e.payload)}</pre>}
+          </div>
+        ))}
+      </section>
+      {data.total > data.entries.length && <p className="cx-quiet">The last {data.entries.length} of {plural(data.total, 'entry', 'entries')}.</p>}
+    </>
+  );
+}
+
+// ── Knowledge ──
+
+interface Fact { entity: string; relation: string; value: string; sourceWorker: string; timestamp: string }
+interface Before { value: string; validFrom: string; validTo: string; change: string }
+const keyOf = (f: Fact): string => `${f.entity}|${f.relation}`;
+
+/** What the runs have learned of the project. The planner reads it, so what is wrong here goes into every plan. */
+function Knowledge({ turn }: { turn: number }) {
+  const { api, data, error, load, act } = useLoaded<{ facts: Fact[] }>('/api/knowledge', turn);
   const [query, setQuery] = useState('');
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [historyKey, setHistoryKey] = useState<string | null>(null);
-  const [history, setHistory] = useState<Array<{ value: string; sourceWorker: string; validFrom: string; validTo: string; change: string }>>([]);
-
-  const load = useCallback(() => {
-    api('/api/knowledge')
-      .then((d) => { setFacts((d as unknown as { facts: WorldFact[] }).facts); setError(null); })
-      .catch((e: Error) => setError(e.message));
-  }, [api]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const removeFact = async (f: WorldFact) => {
-    setBusyKey(`${f.entity}|${f.relation}`);
-    try {
-      await api('/api/knowledge/fact', { method: 'DELETE', body: JSON.stringify({ entity: f.entity, relation: f.relation }) });
-      setFacts((prev) => prev?.filter((x) => !(x.entity === f.entity && x.relation === f.relation)) ?? null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusyKey(null);
-    }
+  const [asking, setAsking] = useState(false);
+  const [past, setPast] = useState<{ of: string; list: Before[] } | null>(null);
+  if (!data) return <Waiting error={error} what="What Cascade knows of this project" retry={() => void load()} />;
+  if (!data.facts.length) return <><Failed error={error} /><Nothing icon={<Brain size={26} />} title="Nothing is known of this project yet">What the agents find out while they work is kept here, and used in later plans.</Nothing></>;
+  const wanted = query.trim().toLowerCase();
+  const shown = data.facts.filter((f) => !wanted || `${f.entity} ${f.relation} ${f.value}`.toLowerCase().includes(wanted));
+  const send = (path: string, method: string, body: object) => act(() => api(path, { method, body: JSON.stringify(body) }));
+  const look = async (f: Fact): Promise<void> => {
+    if (past?.of === keyOf(f)) { setPast(null); return; }
+    await act(async () => {
+      const { history } = (await api(`/api/knowledge/fact/history?entity=${encodeURIComponent(f.entity)}&relation=${encodeURIComponent(f.relation)}`)) as { history?: Before[] };
+      setPast({ of: keyOf(f), list: history ?? [] });
+    });
   };
-
-  const clearAll = async () => {
-    setConfirmClear(false);
-    try {
-      await api('/api/knowledge', { method: 'DELETE', body: JSON.stringify({}) });
-      setFacts([]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const toggleHistory = async (f: WorldFact) => {
-    const key = `${f.entity}|${f.relation}`;
-    if (historyKey === key) { setHistoryKey(null); setHistory([]); return; }
-    try {
-      const d = await api(`/api/knowledge/fact/history?entity=${encodeURIComponent(f.entity)}&relation=${encodeURIComponent(f.relation)}`);
-      setHistory((d as unknown as { history: typeof history }).history ?? []);
-      setHistoryKey(key);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const restore = async (f: WorldFact, validFrom: string) => {
-    setBusyKey(`${f.entity}|${f.relation}`);
-    try {
-      await api('/api/knowledge/fact/restore', { method: 'POST', body: JSON.stringify({ entity: f.entity, relation: f.relation, validFrom }) });
-      setHistoryKey(null); setHistory([]);
-      load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const q = query.trim().toLowerCase();
-  const visible = (facts ?? []).filter((f) =>
-    !q || `${f.entity} ${f.relation} ${f.value} ${f.sourceWorker}`.toLowerCase().includes(q));
-
   return (
-    <div style={{ padding: 18, maxWidth: 860, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Project knowledge</span>
-        {facts && <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{facts.length} fact{facts.length !== 1 ? 's' : ''}</span>}
-        <div style={{ flex: 1 }} />
-        <button onClick={load} title="Refresh" style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-          <RefreshCcw size={11} /> Refresh
-        </button>
-        {facts && facts.length > 0 && (
-          <button
-            onClick={() => setConfirmClear(true)}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: '1px solid color-mix(in srgb, var(--danger) 45%, transparent)', color: 'var(--danger)', borderRadius: 7, padding: '5px 11px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
-          >
-            <Trash2 size={12} /> Clear all
-          </button>
-        )}
+    <>
+      <Failed error={error} />
+      <div className="cx-page-bar">
+        <p>What the agents found out about this project. It is used in every plan, so take out what is wrong.</p>
+        {asking ? (
+          <span className="cx-sure" role="alertdialog" aria-label="Forget everything?">Forget all {data.facts.length}?
+            <button type="button" className="cx-btn is-no" autoFocus onClick={() => { setAsking(false); void send('/api/knowledge', 'DELETE', {}); }}>Forget</button>
+            <button type="button" className="cx-btn" onClick={() => setAsking(false)}>Keep</button>
+          </span>
+        ) : <button type="button" className="cx-btn" onClick={() => setAsking(true)}>Forget all…</button>}
       </div>
-      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>
-        What Cascade has learned about this workspace — these facts feed directly into T1's planning. Delete anything wrong or stale; workers will re-learn from fresh runs.
-      </div>
-
-      {confirmClear && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 13px', marginBottom: 12, borderRadius: 9, fontSize: 12, background: 'color-mix(in srgb, var(--danger) 9%, transparent)', border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)', color: 'var(--text)' }}>
-          <span style={{ flex: 1 }}>Delete all {facts?.length ?? 0} facts? The planner starts from a blank memory of this project.</span>
-          <button onClick={() => void clearAll()} style={{ background: 'var(--danger)', border: 'none', color: '#fff', borderRadius: 6, padding: '5px 12px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>Delete all</button>
-          <button onClick={() => setConfirmClear(false)} style={{ background: 'none', border: '1px solid var(--border)', color: 'var(--text-muted)', borderRadius: 6, padding: '5px 10px', fontSize: 11.5, cursor: 'pointer' }}>Cancel</button>
-        </div>
-      )}
-
-      {error && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginBottom: 10 }}>{error}</div>}
-
-      {facts && facts.length > 0 && (
-        <div style={{ position: 'relative', marginBottom: 12 }}>
-          <Search size={12} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter facts…"
-            style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', padding: '7px 10px 7px 30px', fontSize: 12, outline: 'none' }}
-          />
-        </div>
-      )}
-
-      {!facts ? (
-        <PanelMessage text="Loading project knowledge…" />
-      ) : facts.length === 0 ? (
-        <div style={{ padding: '32px 0', textAlign: 'center', color: 'var(--text-dim)', fontSize: 12.5 }}>
-          <Brain size={24} style={{ opacity: 0.4, marginBottom: 8 }} />
-          <div>No facts yet — the knowledge graph fills in as workers complete tasks.</div>
-        </div>
-      ) : visible.length === 0 ? (
-        <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-dim)', fontSize: 12.5 }}>No facts match “{query}”.</div>
-      ) : (
-        <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-          {visible.map((f) => {
-            const key = `${f.entity}|${f.relation}`;
-            const open = historyKey === key;
-            return (
-              <div key={key} style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg-surface)' }}>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '8px 12px', fontSize: 12 }}>
-                  <span style={{ fontWeight: 600, color: 'var(--t1)', flexShrink: 0, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.entity}>{f.entity}</span>
-                  <span style={{ color: 'var(--text-dim)', flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.relation}>{f.relation}</span>
-                  <span style={{ color: 'var(--text)', flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{f.value}</span>
-                  <span style={{ color: 'var(--text-dim)', fontSize: 10, flexShrink: 0 }} title={`${f.sourceWorker} · ${new Date(f.timestamp).toLocaleString()}`}>
-                    {new Date(f.timestamp).toLocaleDateString()}
-                  </span>
-                  <button
-                    onClick={() => void toggleHistory(f)}
-                    title="View change history / restore a prior value"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: open ? 'var(--accent)' : 'var(--text-dim)', padding: 2, display: 'flex', flexShrink: 0, alignSelf: 'center' }}
-                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = 'var(--accent)'; }}
-                    onMouseLeave={(e) => { if (!open) (e.currentTarget as HTMLElement).style.color = 'var(--text-dim)'; }}
-                  >
-                    <History size={12} />
-                  </button>
-                  <button
-                    onClick={() => void removeFact(f)}
-                    disabled={busyKey === key}
-                    title="Delete this fact"
-                    style={{ background: 'none', border: 'none', cursor: busyKey === key ? 'wait' : 'pointer', color: 'var(--text-dim)', padding: 2, display: 'flex', flexShrink: 0, alignSelf: 'center' }}
-                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = 'var(--danger)'; }}
-                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = 'var(--text-dim)'; }}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-                {open && (
-                  <div style={{ padding: '4px 12px 10px 20px', background: 'var(--bg)', fontSize: 11 }}>
-                    {history.length === 0 ? (
-                      <div style={{ color: 'var(--text-dim)', padding: '4px 0' }}>No prior values — this fact has never changed.</div>
-                    ) : history.map((h, i) => (
-                      <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', borderBottom: i < history.length - 1 ? '1px solid var(--border)' : 'none' }}>
-                        <span style={{ color: 'var(--text-dim)', fontSize: 9.5, width: 46, flexShrink: 0, textTransform: 'uppercase' }}>{h.change}</span>
-                        <span style={{ color: 'var(--text-muted)', flex: 1, minWidth: 0, wordBreak: 'break-word', textDecoration: 'line-through' }}>{h.value}</span>
-                        <span style={{ color: 'var(--text-dim)', fontSize: 9.5, flexShrink: 0 }} title={`until ${new Date(h.validTo).toLocaleString()}`}>{new Date(h.validTo).toLocaleDateString()}</span>
-                        <button
-                          onClick={() => void restore(f, h.validFrom)}
-                          disabled={busyKey === key}
-                          title="Restore this value as the current fact"
-                          style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text-muted)', padding: '2px 7px', fontSize: 10, cursor: busyKey === key ? 'wait' : 'pointer', flexShrink: 0 }}
-                          onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = 'var(--accent)'; }}
-                          onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = 'var(--text-muted)'; }}
-                        >
-                          <RotateCcw size={10} /> Restore
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+      <input className="cx-search" type="search" aria-label="Search what is known" placeholder={`Search ${plural(data.facts.length, 'fact')}`} value={query} onChange={(e) => setQuery(e.target.value)} />
+      {shown.length === 0 ? <p className="cx-quiet">Nothing with “{query}” in it.</p> : (
+        <section className="cx-card cx-list">
+          {shown.map((f) => (
+            <div key={keyOf(f)}>
+              <div className="cx-fact">
+                <p><b>{f.entity}</b> <span>{f.relation}</span> {f.value}</p>
+                <time dateTime={f.timestamp} title={new Date(f.timestamp).toLocaleString()}>{new Date(f.timestamp).toLocaleDateString()}</time>
+                <button type="button" className="cx-icon" aria-label={`What was known before of ${f.entity}`} title="What was known before" aria-expanded={past?.of === keyOf(f)} onClick={() => void look(f)}><History size={14} /></button>
+                <button type="button" className="cx-icon" aria-label={`Forget this of ${f.entity}`} title="Forget this" onClick={() => void send('/api/knowledge/fact', 'DELETE', { entity: f.entity, relation: f.relation })}><Trash2 size={14} /></button>
               </div>
-            );
-          })}
-        </div>
+              {past?.of === keyOf(f) && (past.list.length === 0 ? <p className="cx-quiet">It has never been anything else.</p> : past.list.map((h) => (
+                <div key={h.validFrom} className="cx-fact is-past">
+                  <p>{h.value}</p><time dateTime={h.validTo}>until {new Date(h.validTo).toLocaleDateString()}</time>
+                  <button type="button" className="cx-btn" onClick={() => { setPast(null); void send('/api/knowledge/fact/restore', 'POST', { entity: f.entity, relation: f.relation, validFrom: h.validFrom }); }}>Take this again</button>
+                </div>
+              )))}
+            </div>
+          ))}
+        </section>
       )}
-    </div>
-  );
-}
-
-// ─── Shared bits ──────────────────────────────────────────────────────────────
-
-function PanelMessage({ text, onRetry }: { text: string; onRetry?: () => void }) {
-  return (
-    <div style={{ padding: '40px 18px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
-      {text}
-      {onRetry && (
-        <div style={{ marginTop: 10 }}>
-          <button onClick={onRetry} style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 11, padding: '5px 12px', cursor: 'pointer' }}>Retry</button>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

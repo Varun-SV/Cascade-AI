@@ -631,6 +631,7 @@ export class CascadeRouter extends EventEmitter {
   // start of every `cascade run`, independent of the session-wide budget.
   private runTokens = 0;
   private runCostUsd = 0;
+  private runLimitHit: CostCap['of'] | 'tokens' | undefined;
   /** Where what is spent is noted, and what was spent besides this router's run. */
   private spending: Spending | undefined;
   private lastBesides: Besides = { todayUsd: 0, heldTodayUsd: 0, ownEarlierUsd: 0 };
@@ -703,6 +704,9 @@ export class CascadeRouter extends EventEmitter {
    * router's own state directly after a tier returns, regardless of how that
    * tier chose to report the error internally.
    */
+  /** The limit that stopped this run, or had it write its answer early. */
+  limitHit(): CostCap['of'] | 'tokens' | undefined { return this.runLimitHit; }
+
   budgetExceededInfo(): { reason: string } | null {
     if (this.runBudgetExceeded) return { reason: this.runBudgetExceededReason ?? 'Per-task budget exceeded.' };
     if (this.budgetState === 'exceeded') return { reason: this.budgetExceededReason ?? 'Session budget exceeded.' };
@@ -3161,6 +3165,7 @@ export class CascadeRouter extends EventEmitter {
     this.runGeneration++;
     this.runBudgetExceeded = false;
     this.runBudgetExceededReason = undefined;
+    this.runLimitHit = undefined;
     this.runWrappingUp = false;
     this.runWrapUpReason = undefined;
     this.runWorkNotStarted = 0;
@@ -3233,6 +3238,7 @@ export class CascadeRouter extends EventEmitter {
           + `${Math.max(0, remaining).toLocaleString()} of the per-task cap of `
           + `${maxTokens.toLocaleString()} remain. Shorten the input, or raise `
           + 'budget.maxTokensPerRun.',
+          'tokens',
         );
       }
     }
@@ -3253,6 +3259,7 @@ export class CascadeRouter extends EventEmitter {
             + `$${estimatedUsd.toFixed(4)} in input alone (~${inputTokens.toLocaleString()} tokens), `
             + `and only $${Math.max(0, remaining).toFixed(4)} of ${nameOfCap(cap)} remains. `
             + `Shorten the input, choose a cheaper model, or ${wayPast(cap)}.`,
+            cap.of,
           );
         }
       }
@@ -3463,7 +3470,7 @@ export class CascadeRouter extends EventEmitter {
       if (!unknown) outputUsd = (outputTokens / 1000) * output;
       const held = this.runCostUsd + this.reservedCostUsd + this.reservedWorkUsd;
       if (held + outputUsd > workUsd(cap!)) {
-        this.startWrapUp(this.costWrapUpReason(cap!));
+        this.startWrapUp(this.costWrapUpReason(cap!), cap!.of);
         this.runWorkNotStarted++;
         throw new CascadeRouter.BudgetWrapUpError(this.runWrapUpReason ?? WRAP_UP_MESSAGE);
       }
@@ -3471,7 +3478,7 @@ export class CascadeRouter extends EventEmitter {
     if (capTokens != null) {
       const held = this.runTokens + this.reservedTokens + this.reservedWorkTokens;
       if (held + outputTokens > workShare(capTokens)) {
-        this.startWrapUp(this.tokenWrapUpReason(capTokens));
+        this.startWrapUp(this.tokenWrapUpReason(capTokens), 'tokens');
         this.runWorkNotStarted++;
         throw new CascadeRouter.BudgetWrapUpError(this.runWrapUpReason ?? WRAP_UP_MESSAGE);
       }
@@ -3532,14 +3539,15 @@ export class CascadeRouter extends EventEmitter {
     const capTokens = this.config?.budget?.maxTokensPerRun;
     // A run that has cost nothing is not over: its models are free, whatever is left of a limit.
     if (cap && this.runCostUsd > 0 && this.runCostUsd >= workUsd(cap)) {
-      this.startWrapUp(this.costWrapUpReason(cap));
+      this.startWrapUp(this.costWrapUpReason(cap), cap.of);
     } else if (capTokens != null && this.runTokens >= workShare(capTokens)) {
-      this.startWrapUp(this.tokenWrapUpReason(capTokens));
+      this.startWrapUp(this.tokenWrapUpReason(capTokens), 'tokens');
     }
   }
 
-  private startWrapUp(reason: string): void {
+  private startWrapUp(reason: string, of: CostCap['of'] | 'tokens'): void {
     if (this.runWrappingUp) return;
+    this.runLimitHit = of;
     this.runWrappingUp = true;
     this.runWrapUpReason = reason;
     const capUsd = this.costCap()?.usd;
@@ -3646,7 +3654,7 @@ export class CascadeRouter extends EventEmitter {
     const cap = this.costCap();
     if (!cap || cap.usd > this.runCostUsd) return;
     const { input, output, unknown } = resolveModelPricing(model, { inputTokens: this.estimateInputTokens(options, model) });
-    if (!unknown && (input > 0 || output > 0)) this.failPreflight(this.usedUp(cap));
+    if (!unknown && (input > 0 || output > 0)) this.failPreflight(this.usedUp(cap), cap.of);
   }
 
   /** As it is, or was when it could last be told: nothing is let through where it can't (admitCall). */
@@ -3673,7 +3681,8 @@ export class CascadeRouter extends EventEmitter {
       + 'so no more work was started and the rest pays for writing the answer from what is done.';
   }
 
-  private failPreflight(reason: string): never {
+  private failPreflight(reason: string, of?: CostCap['of'] | 'tokens'): never {
+    this.runLimitHit = of ?? this.runLimitHit;
     this.runBudgetExceeded = true;
     this.runBudgetExceededReason = reason;
     this.runAbort.abort(new CascadeRouter.BudgetExceededError(reason));
@@ -3693,6 +3702,7 @@ export class CascadeRouter extends EventEmitter {
     const overTokens = maxTokens != null && this.runTokens >= maxTokens;
     const overCost = cap !== undefined && this.runCostUsd > 0 && this.runCostUsd >= cap.usd;
     if (!overTokens && !overCost) return;
+    this.runLimitHit = overTokens ? 'tokens' : cap!.of;
 
     const reason = overTokens
       ? `Per-task token cap of ${maxTokens!.toLocaleString()} reached (used ${this.runTokens.toLocaleString()}). Stopping this run to avoid runaway cost — raise budget.maxTokensPerRun for larger jobs.`

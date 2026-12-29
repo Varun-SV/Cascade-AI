@@ -1,3 +1,4 @@
+import { CascadeMark } from '../components/CascadeMark.js';
 import { useEffect, useRef, useState } from 'react';
 import { Play, Pause, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { TourStep } from './types.js';
@@ -72,13 +73,7 @@ export function AnimatedTour({ steps, title }: Props) {
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18,
       }}>
         {/* Brand mark */}
-        <div style={{
-          width: 44, height: 44, borderRadius: 12,
-          background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 22, color: '#fff', boxShadow: 'var(--glow-accent)',
-          animation: 'tourFloat 4s ease-in-out infinite',
-        }}>◈</div>
+        <div style={{ display: 'flex', justifyContent: 'center' }}><CascadeMark size={44} animate={false} /></div>
 
         {/* Tier chips lighting up in sequence */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -154,7 +149,7 @@ function IconBtn({ children, onClick, title, accent }: { children: React.ReactNo
         width: accent ? 36 : 30, height: accent ? 36 : 30, borderRadius: '50%',
         display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
         color: accent ? '#fff' : 'var(--text-muted)',
-        background: accent ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)',
+        background: accent ? 'var(--cta)' : 'var(--bg-raised)',
         border: accent ? 'none' : '1px solid var(--border)',
         boxShadow: accent ? 'var(--shadow-1)' : 'none',
         transition: 'color var(--dur), transform var(--dur)',

@@ -1,29 +1,20 @@
+import { useSyncExternalStore } from 'react';
 import { useAppSelector } from '../store/index.js';
 
+const online = (tell: () => void) => {
+  window.addEventListener('online', tell); window.addEventListener('offline', tell);
+  return () => { window.removeEventListener('online', tell); window.removeEventListener('offline', tell); };
+};
+
+/** What keeps anything from being answered just now: the app's own engine is away, or the internet is. */
 export function ReconnectBanner() {
   const reconnecting = useAppSelector((s) => s.app.reconnecting);
-  if (!reconnecting) return null;
-
+  const offline = !useSyncExternalStore(online, () => navigator.onLine);
+  if (!reconnecting && !offline) return null;
   return (
-    <div style={{
-      background: 'var(--warn-soft)',
-      borderBottom: '1px solid var(--warn)',
-      color: 'var(--warn)',
-      fontSize: 11,
-      fontWeight: 600,
-      padding: '6px 12px',
-      display: 'flex',
-      alignItems: 'center',
-      gap: 8,
-      flexShrink: 0,
-    }}>
-      <span style={{
-        display: 'inline-block',
-        width: 8, height: 8, borderRadius: '50%',
-        background: 'var(--warn)',
-        animation: 'pulse 1.2s ease-in-out infinite',
-      }} />
-      Reconnecting to Cascade backend…
+    <div role="status" className="cx-notice">
+      <i className={`cx-dot is-asking${reconnecting ? ' is-on' : ''}`} />
+      <span>{reconnecting ? 'Cascade is starting again. What you write is kept.' : 'You are offline. Only models on this computer can answer.'}</span>
     </div>
   );
 }

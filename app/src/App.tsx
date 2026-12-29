@@ -18,7 +18,7 @@ import { HelpPanel } from './help/HelpPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, upsertAgent, answerGrew, answerReplaced, runShown, runFinished,
+  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, upsertAgent, answerGrew, answerReplaced, runShown, runFinished, runStopped,
   setSessions, removeSession, setOnboardingDone,
   enqueueApproval, clearQuestions, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, appendCommsEvent,
@@ -37,6 +37,7 @@ import { WorkspaceServingBanner } from './components/WorkspaceServingBanner.js';
 import { WhyPanel } from './components/WhyPanel.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { useChanges } from './lib/changes.js';
+import { guardEdits } from './lib/open-files.js';
 import { labelOf } from './lib/asked.js';
 import { ContinueModal } from './components/ContinueModal.js';
 import { useThemeSync } from './theme/useTheme.js';
@@ -302,6 +303,7 @@ export function App() {
   const here = activeSessionId ?? sessionId;
   const crew = crews[here ?? ''];
   useChanges();
+  useEffect(() => guardEdits(), []);
   // Beside code, and where the window has no room for it and the agents, the sidebar is a slim one.
   const narrow = useNarrow(1120);
   const mustRail = view === 'code' || (narrow && view === 'chat' && beside !== 'wide' && isBeside(beside, agentsOf(agents, here, crew, dismissedNodeIds).length, runActive && runSessionId === here ? crew?.before : 0));
@@ -556,7 +558,9 @@ export function App() {
     socket.on('session:error', (data: { sessionId?: string; error?: string }) => {
       // The plan's own limit: say so with Manage usage first, besides the run's error line.
       if (isUsageLimitMessage(data?.error)) window.dispatchEvent(new CustomEvent('cascade:chatgpt-usage-limit'));
-      dispatch(setBackendError(data?.error ? `Run failed: ${data.error}` : 'Run failed — check your model/key and try again.'));
+      // Told in its chat. One without is told above everything.
+      if (data?.sessionId) dispatch(runStopped({ sessionId: data.sessionId, of: 'failed', why: data.error }));
+      else dispatch(setBackendError(data?.error ? `Run failed: ${data.error}` : 'Run failed — check your model/key and try again.'));
       dispatch(clearQuestions(data?.sessionId));
       // Only end/finalize if this event belongs to the run/session actually
       // being tracked right now — otherwise a background session finishing
@@ -568,7 +572,7 @@ export function App() {
       if (data?.sessionId) runOver(socket, data.sessionId);
       tellIfAway('A run stopped with a problem.');
     });
-    socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string; steered?: Said[]; costByFeature?: Record<string, number>; usage?: { costUnknown?: boolean } }; stopped?: boolean } | undefined) => {
+    socket.on('session:complete', (data: { sessionId?: string; result?: { output?: string; steered?: Said[]; costByFeature?: Record<string, number>; usage?: { costUnknown?: boolean }; limit?: 'run' | 'day' | 'chat' | 'tokens' }; stopped?: boolean } | undefined) => {
       dispatch(setBackendError(null));
       // Only for the session that finished. A background session completing
       // used to wipe the prompt belonging to a DIFFERENT run that was still
@@ -576,6 +580,7 @@ export function App() {
       // waited out its full timeout and failed.
       dispatch(clearQuestions(data?.sessionId));
       if (data?.sessionId) dispatch(runFinished({ sessionId: data.sessionId, parts: data.result?.costByFeature, costUnknown: data.result?.usage?.costUnknown }));
+      if (data?.sessionId && data.result?.limit) dispatch(runStopped({ sessionId: data.sessionId, of: data.result.limit }));
       if (!data?.sessionId || data.sessionId === runSessionIdRef.current) dispatch(runEnded());
       if (!data?.sessionId || data.sessionId === sessionIdRef.current) {
         dispatch(finalizeLastMessage({ finalOutput: data?.result?.output, stopped: data?.stopped }));

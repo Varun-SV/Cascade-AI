@@ -97,7 +97,7 @@ export function UpdatesPanel() {
 
 const primaryBtn: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 8,
-  background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
+  background: 'var(--cta)',
   border: 'none', borderRadius: 'var(--radius-md)', color: '#fff', fontWeight: 600,
   padding: '8px 16px', fontSize: 12, cursor: 'pointer', boxShadow: 'var(--shadow-1)',
 };

@@ -30,6 +30,33 @@ export const CHANGES: FileChange[] = [
   { filePath: '/home/v/cascade/docs/flow.png', added: 0, removed: 0, noText: true, parts: [] },
 ];
 
+/** What Insights is told, of an app that was used and of one that was not. */
+const day = (n: number): string => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const INSIGHTS: Record<string, { some: unknown; none: unknown }> = {
+  '/api/costs': {
+    some: {
+      totalCostUsd: 12.84, totalTokens: 4_210_000, totalSessions: 31, totalRuns: 96, budget: { dailyBudgetUsd: 5 },
+      perDay: Array.from({ length: 30 }, (_, i) => ({ date: day(29 - i), costUsd: i === 29 ? 1.9 : i % 7 > 4 ? 0 : Math.round(Math.abs(Math.sin(i * 1.7)) * 140) / 100, tokens: 1000 * i, runs: i % 7 > 4 ? 0 : 1 + (i % 4) })),
+      topSessions: [{ sessionId: 'fix', title: 'Fix session refresh', costUsd: 2.31 }, { sessionId: 'docs', title: 'Write release notes', costUsd: 0.84 }, { sessionId: 'gone', title: 'A chat that was deleted', costUsd: 0.006 }],
+    },
+    none: { totalCostUsd: 0, totalTokens: 0, totalSessions: 0, totalRuns: 0, budget: {}, perDay: Array.from({ length: 30 }, (_, i) => ({ date: day(29 - i), costUsd: 0, tokens: 0, runs: 0 })), topSessions: [] },
+  },
+  '/api/schedules': {
+    some: [{ id: 's1', name: 'Commits of yesterday', cronExpression: '30 8 * * 1-5', prompt: 'Sum up yesterday’s commits, and say what looks risky.', enabled: true, lastRun: ago(20) }, { id: 's2', name: 'Check the links', cronExpression: '0 9 1 * *', prompt: 'Open every link in the docs.', enabled: false }],
+    none: [],
+  },
+  '/api/audit-chain': {
+    some: { total: 412, entries: [{ id: 'e1', timestamp: ago(0.2), eventType: 'tool_call', tierId: 'T3_a', payload: '{"tool":"file_edit","path":"src/auth/session.ts"}' }, { id: 'e2', timestamp: ago(0.3), eventType: 'run_started', tierId: 'root', payload: '{}' }] },
+    none: { total: 0, entries: [] },
+  },
+  '/api/audit/verify': { some: { ok: true, entries: 412 }, none: { ok: true, entries: 0 } },
+  '/api/knowledge': {
+    some: { facts: [{ entity: 'session.ts', relation: 'exports', value: 'refreshSession, which shares one refresh between callers', sourceWorker: 'T3_a', timestamp: ago(2) }, { entity: 'tests', relation: 'run with', value: 'npm test', sourceWorker: 'T3_b', timestamp: ago(30) }] },
+    none: { facts: [] },
+  },
+  '/api/knowledge/fact/history': { some: { history: [{ value: 'yarn test', validFrom: ago(90), validTo: ago(30), change: 'updated' }] }, none: { history: [] } },
+};
+
 export interface Told { event: string; data: Record<string, unknown> }
 export interface Window extends Page { problems: string[] }
 
@@ -41,8 +68,16 @@ export async function startWindow(dist: string, browser: Browser) {
   const changed = new Map<string, FileChange[]>();
   let chats: Promise<void> = Promise.resolve();
   let lost = '';
+  let insights: 'some' | 'none' = 'some';
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
+    const insight = INSIGHTS[pathname];
+    if (insight && req.method === 'GET') { res.end(JSON.stringify(insights === 'none' ? insight.none : insight.some)); return; }
+    if (/^\/api\/(schedules|knowledge)/.test(pathname)) {
+      let body = '';
+      req.on('data', (part: Buffer) => { body += part.toString(); }).on('end', () => { told.push({ event: `${req.method} ${pathname}`, data: JSON.parse(body || '{}') as Record<string, unknown> }); res.end('{"ok":true}'); });
+      return;
+    }
     if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS })); return; }
     const [, id, what] = /^\/api\/sessions\/([^/]+)\/(changes|revert-file|keep-changes|rollback)$/.exec(pathname) ?? [];
     if (id && what === 'changes') { res.end(JSON.stringify({ folder: '/home/v/cascade', changes: changed.get(id) ?? [] })); return; }
@@ -102,6 +137,18 @@ export async function startWindow(dist: string, browser: Browser) {
             fileInfo: async (p: string) => { if (!(p in disk)) throw new Error('gone'); const head = new TextEncoder().encode(disk[p]); return { size: head.length, head }; },
             writeFile: async (p: string, content: string) => { disk[p] = content; return { ok: true }; },
           },
+          // The page itself is a native view: here only what it is told, and what it says.
+          browser: (() => {
+            const asked = (name: string) => async (...of: unknown[]) => { calls.push([`browser.${name}`, ...of.filter((a) => typeof a === 'string')]); return { ok: true, state }; };
+            let state: object = { open: true, url: 'https://example.com/prices', title: 'Prices', loading: false, canGoBack: true, canGoForward: false };
+            let tell: (s: object) => void = () => {};
+            Object.assign(window, { browserSays: (s: object) => { state = { ...state, ...s }; tell(state); } });
+            return {
+              ...Object.fromEntries(['open', 'hide', 'close', 'setBounds', 'navigate', 'back', 'forward', 'reload', 'stop', 'openExternal', 'stopAgent'].map((name) => [name, asked(name)])),
+              state: async () => state,
+              onState: (told: typeof tell) => { tell = told; return () => { tell = () => {}; }; },
+            };
+          })(),
           theme: { get: async () => ({ preference: set.theme, shouldUseDark: set.theme !== 'light' }), set: async () => ({}), onChanged: () => {} },
         },
       });
@@ -151,6 +198,8 @@ export async function startWindow(dist: string, browser: Browser) {
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0, totalTokens: 0, costByTier: {}, durationMs: 300 });
         io.emit('session:error', { sessionId, error });
       },
+      /** Stopped by one of the limits on what it may cost. */
+      reaches: (limit: string, output: string) => io.emit('session:complete', { sessionId, result: { output, limit } }),
       ends: (output: string, parts: Record<string, number> = { 'Fix the refresh': 0.021 }, costUnknown = false) => {
         io.emit('cost:update', { totalCostUsd: 0.0312, totalTokens: 4920 });
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0.0312, totalTokens: 4920, costByTier: {}, durationMs: 84_000 });
@@ -159,5 +208,5 @@ export async function startWindow(dist: string, browser: Browser) {
     };
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
-  return { open, run, holdUploads, holdChats, lose, changed, wasTold, forget: () => { told.length = 0; lost = ''; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
+  return { open, run, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
 }
