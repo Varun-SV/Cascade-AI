@@ -32,6 +32,8 @@ export interface FileChange {
   edited?: boolean;
   /** With `edited`: it changed while a command of the run went on that does not name it, so it may be the command's work, or the person's. */
   unsure?: boolean;
+  /** It has a second name, a hard link, under which it would stay as the run left it: not undone, whoever asks. */
+  linked?: boolean;
   /** Its place leads elsewhere now, over a link that was not there before: not read, and not undone, whoever asks. */
   moved?: boolean;
 }
@@ -145,7 +147,7 @@ export class Changes {
       this.compared.set(`${before} ${after}`, found);
       changes.push({
         filePath, ...found,
-        ...(was.content === null ? { made: true } : {}), ...(after === 'none' ? { gone: true } : {}), ...(was.lost ? { lost: true } : {}), ...(mode ? { mode } : {}),
+        ...(was.content === null ? { made: true } : {}), ...(after === 'none' ? { gone: true } : {}), ...(was.lost ? { lost: true } : {}), ...(mode ? { mode } : {}), ...(hasTwin(was, is) ? { linked: true } : {}),
         ...(was.left !== stateOf(is) && !this.isBusy(sessionId) ? { edited: true, ...(was.unsure === stateOf(is) ? { unsure: true } : {}) } : {}),
       });
     }
@@ -174,7 +176,7 @@ export class Changes {
       const is = await lookAt(was.real, { here: true });
       if ('other' in is) { failed.push(filePath); continue; }
       if (markOf(was) === markOf(is) && !modesOf(was, is)) continue;
-      if (was.lost) { failed.push(filePath); continue; }
+      if (was.lost || hasTwin(was, is)) { failed.push(filePath); continue; }
       if (!force && was.left !== stateOf(is)) { edited.push(filePath); continue; }
       try {
         if (!await this.isThere(filePath, was)) throw new Error('moved');
@@ -198,6 +200,9 @@ export class Changes {
     if (only === undefined) this.store().forgetChatRuns(sessionId);
   }
 }
+
+/** Whether what was in it is to go back into a file that has another name, too. Put in its place, this one alone would be as before. */
+const hasTwin = (was: Found, is: Found): boolean => 'content' in was && was.content !== null && 'linked' in is && is.linked === true;
 
 /** At its real place, and by taking the place of what is there: never through it, should it be a link by now. */
 async function putBack({ content, real, mode }: FileBefore, is: Found): Promise<void> {

@@ -8,7 +8,7 @@ import { realPathOf } from '../../utils/real-path.js';
 const MOST = 32 * 1024 * 1024;
 
 /** What is at a path: a file and what it is, one too large to read, nothing (`content: null`), or something that is no file. */
-export type Found = { content: FileContent; mode?: number; lost?: string } | { large: string; mode: number } | { other: true };
+export type Found = { content: FileContent; mode?: number; lost?: string; /** It has another name, too: a hard link. */ linked?: true } | { large: string; mode: number } | { other: true };
 
 /**
  * Reads a file as its text, or as its bytes where they are no text: a picture came back broken when it was
@@ -25,7 +25,7 @@ export async function lookAt(absPath: string, { here = false } = {}): Promise<Fo
     if (at.size > MOST) return { large: `${at.size} ${at.mtimeMs}`, mode: at.mode };
     const bytes = await file.readFile();
     const text = bytes.toString('utf-8');
-    return { content: Buffer.from(text, 'utf-8').equals(bytes) ? text : new Uint8Array(bytes), mode: at.mode };
+    return { content: Buffer.from(text, 'utf-8').equals(bytes) ? text : new Uint8Array(bytes), mode: at.mode, ...(at.nlink > 1 ? { linked: true as const } : {}) };
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { content: null } : { other: true };
   } finally { await file?.close(); }
