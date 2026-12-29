@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { privateFile } = require('../private');
-const { ignoreRules, masked, projectReader } = require('../project');
+const { ignoredBy, ignoreRules, masked, projectReader } = require('../project');
 const { openFolders, projectAccess, projectSession } = require('../access');
 
 const key = 'sk-ant-' + 'a1B2'.repeat(8);
@@ -148,7 +148,7 @@ test('.gitignore is read as git reads it', t => {
   execFileSync('git', ['init', '-q', root]);
   const all = Object.keys(files);
   const lists = ['*.log', 'foo', '/foo', 'foo/', 'top/*', 'top/*\n!top/foo', 'd/**/foo', '**/foo', 'd/foo/**', '**/efoo/foo', 'top/[ab]', 'top/[!ab]', 'top/[a-c].log', 'top/\\[x\\]',
-    'top/a\\ b', 'top/a b   ', '# foo', '\\#foo', 'd/*/foo', 'd/?', 'd/??o', 'top/f*o', 'd/foo\n!d/foo/efoo', '*\n!*/\n!*.txt', 'top/**', 'd/**', 'a.log/', 'top/[a', 'top/{a,b}', '/d/a/../foo', 'top/a.*', 'top/[[]x]', 'top/[]x]', '**', '!foo', 'd/**foo', 'top/é*', 'top/[^a]*'];
+    'top/a\\ b', 'top/a b   ', '# foo', '\\#foo', 'd/*/foo', 'd/?', 'd/??o', 'top/f*o', 'd/foo\n!d/foo/efoo', '*\n!*/\n!*.txt', 'top/**', 'd/**', 'a.log/', 'top/[a', 'top/{a,b}', '/d/a/../foo', 'top/a.*', 'top/[[]x]', 'top/[]x]', '**', '!foo', 'd/**foo', 'top/é*', 'top/[^a]*', 'd/x[[:alpha:]]o', 'top/[[:alpha:]]*', 'top/[![:upper:]]*', 'top/?.log', 'top/??.log', 'd/ef**/foo'];
   let hits = 0;
   for (const list of lists) {
     fs.writeFileSync(path.join(root, '.gitignore'), list + '\n');
@@ -159,9 +159,7 @@ test('.gitignore is read as git reads it', t => {
     const rules = ignoreRules(list);
     // Git doesn't look into a folder it ignores, nor do we.
     const ours = all.filter(name => name.split('/').some((_, i, parts) => {
-      const at = parts.slice(0, i + 1).join('/');
-      const rule = rules.findLast(r => (i < parts.length - 1 || !r.folder) && r.is.test(at));
-      return rule && !rule.not;
+      return ignoredBy(rules, parts.slice(0, i + 1).join('/'), i < parts.length - 1);
     }));
     assert.deepEqual(ours, all.filter(name => git.has(name)), JSON.stringify(list));
   }
@@ -199,6 +197,29 @@ test('a file that has become a link since it was listed is not searched', async 
   fs.rmSync(path.join(root, 'ok.txt'));
   fs.symlinkSync(path.join(root, 'secrets.json'), path.join(root, 'ok.txt'));
   assert.match((await read('grep', { pattern: 'words' })).output, /^Nothing matches/);
+});
+
+test('random rules mean the same as in Git', t => {
+  // Always the same ones. Each list stands in a folder of its own, so that Git is asked once for all.
+  let seed = 7;
+  const random = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  const bits = ['a', 'b', 'a', 'b', '1', '.', '.txt', '*', '*', '?', '/', '/', '**', '**/', '/**', '/**/', '[ab]', '[!a]', '[^b]', '[a-b]', '[]a]', '[a', ']', '\\', '\\*', '\\ ', ' ', '-', '!', '#',
+    '[[:digit:]]', '[[:alpha:]b]', '[![:alnum:]]', '[[:nope:]]', '[[:digit:]', '[a[:]', '[\\]]', '[a-]', '[b-a]', '[a\\-b]', 'é', '[é]', '{a,b}', '\t', '(a)', '$', '\r'];
+  const make = () => (random(6) ? '' : '!') + Array.from({ length: 1 + random(5) }, () => bits[random(bits.length)]).join('') + (random(6) ? '' : '/');
+  const lists = Array.from({ length: 600 }, () => Array.from({ length: random(4) ? 1 : 3 }, make).join('\n') + '\n');
+  const names = ['a', 'b', 'ab', 'a1', '1', 'a.txt', '.txt', 'a b', 'b ', '[a', ']', '[', '*', 'é', 'aé', '-', '!a', '#', '{a,b}', '(a)', '$', 'a\t', ':', '\\'];
+  const all = [...names, ...Array.from({ length: 120 }, () => Array.from({ length: 2 + random(3) }, () => names[random(names.length)]).join('/'))];
+  const root = folder(Object.fromEntries(lists.map((list, n) => ['r' + n + '/.gitignore', list])), t);
+  execFileSync('git', ['init', '-q', root]);
+  const asked = lists.flatMap((_, n) => all.map(name => 'r' + n + '/' + name));
+  const git = new Set(execFileSync('git', ['-c', 'core.excludesFile=', '-c', 'core.ignoreCase=' + ['win32', 'darwin'].includes(process.platform), 'check-ignore', '-z', '--no-index', '--stdin'],
+    { cwd: root, input: asked.join('\0'), stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1e8 }).toString().split('\0'));
+  assert.ok(git.size > 5000, 'Git ignored many of them: ' + git.size);
+  for (const [n, list] of lists.entries()) {
+    const rules = ignoreRules(list);
+    const ours = all.filter(name => name.split('/').some((_, i, parts) => ignoredBy(rules, parts.slice(0, i + 1).join('/'), i < parts.length - 1)));
+    assert.deepEqual(ours, all.filter(name => git.has('r' + n + '/' + name)), JSON.stringify(list));
+  }
 });
 
 test('a folder that has become a link is not listed, nor is a project that was replaced by one', async t => {

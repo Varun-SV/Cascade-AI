@@ -50,35 +50,75 @@ const tools = [
   },
 ];
 
+const posix = { alnum: '0-9A-Za-z', alpha: 'A-Za-z', blank: ' \\t', cntrl: '\\0-\\x1f\\x7f', digit: '0-9', graph: '!-~', lower: 'a-z', print: ' -~',
+  punct: '!-/:-@[-`{-~', space: ' \\t\\n\\r', upper: 'A-Z', xdigit: '0-9A-Fa-f' };
+
+/** A [set] of a pattern, from `at` on, read as Git's wildmatch.c does. Undefined: it isn't closed, or names no class, and then the pattern fits nothing. */
+function setSource(glob, at) {
+  const hex = c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0');
+  let i = at + 1, out = '', before = '';
+  const not = glob[i] === '!' || glob[i] === '^';
+  if (not) i++;
+  // The first one stands for itself, also when it is a closing bracket.
+  for (let first = true; first || glob[i] !== ']'; first = false, i++) {
+    let c = glob[i];
+    if (c === undefined) return undefined;
+    if (c === '-' && before && glob[i + 1] !== undefined && glob[i + 1] !== ']') {
+      c = glob[++i];
+      if (c === '\\') c = glob[++i];
+      if (c === undefined) return undefined;
+      if (before <= c) out += hex(before) + '-' + hex(c);
+      before = '';
+      continue;
+    }
+    if (c === '[' && glob[i + 1] === ':') {
+      const end = glob.indexOf(']', i + 2);
+      if (end < 0) return undefined;
+      if (end > i + 2 && glob[end - 1] === ':') {
+        const name = glob.slice(i + 2, end - 1);
+        if (!Object.hasOwn(posix, name)) return undefined;
+        out += posix[name];
+        i = end;
+        before = '';
+        continue;
+      }
+    } else if (c === '\\') {
+      c = glob[++i];
+      if (c === undefined) return undefined;
+    }
+    out += hex(c);
+    before = c;
+  }
+  return { source: '(?!/)[' + (not ? '^' : '') + out + ']', end: i };
+}
+
 /**
  * A glob pattern as a regular expression. `braces`: {a,b} is a choice, as in a search. In a
- * .gitignore those are ordinary characters.
+ * .gitignore those are ordinary characters. Undefined: it fits nothing.
  */
 function globSource(glob, braces) {
+  // Git compares up to the first special character by itself, and what follows is a beginning again.
+  const special = braces ? 0 : glob.search(/[*?[\\]/);
   let out = '', depth = 0;
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
-    if (c === '\\' && i + 1 < glob.length) out += escaped(glob[++i]);
-    else if (c === '*' && glob[i + 1] === '*') {
-      const starts = i === 0 || glob[i - 1] === '/';
+    if (c === '\\') {
+      if (i + 1 === glob.length) return undefined;
+      out += escaped(glob[++i]);
+    } else if (c === '*' && glob[i + 1] === '*') {
+      const starts = i === 0 || i === special || glob[i - 1] === '/';
       let end = i;
       while (glob[end + 1] === '*') end++;
-      if (starts && glob[end + 1] === '/') { out += '(?:[^/]+/)*'; i = end + 1; }
-      else if (starts && end === glob.length - 1) { out += '.+'; i = end; }
+      if (starts && glob[end + 1] === '/') { out += '(?:.*/)?'; i = end + 1; }
+      else if (starts && end === glob.length - 1) { out += '.*'; i = end; }
       else { out += '[^/]*'; i = end; }
     } else if (c === '*') out += '[^/]*';
     else if (c === '?') out += '[^/]';
     else if (c === '[') {
-      // A closing bracket right at the beginning stands for itself.
-      let end = i + 1;
-      if (glob[end] === '!' || glob[end] === '^') end++;
-      if (glob[end] === ']') end++;
-      while (end < glob.length && glob[end] !== ']') end += glob[end] === '\\' ? 2 : 1;
-      if (end >= glob.length) { out += '\\['; continue; }
-      const inner = glob.slice(i + 1, end);
-      const not = /^[!^]/.test(inner);
-      out += '(?!/)[' + (not ? '^' : '') + inner.slice(not ? 1 : 0).replace(/\\?([^])/g, (_, x) => x === '-' ? '-' : /[\]\\^[]/.test(x) ? '\\' + x : x) + ']';
-      i = end;
+      const set = setSource(glob, i);
+      if (!set) return undefined;
+      out += set.source;
+      i = set.end;
     } else if (braces && c === '{' && glob.indexOf('}', i) > 0) { out += '(?:'; depth++; }
     else if (depth && c === '}') { out += ')'; depth--; }
     else if (depth && c === ',') out += '|';
@@ -94,22 +134,33 @@ function pattern(source, flags) {
 
 const caseless = ['win32', 'darwin'].includes(process.platform) ? 'is' : 's';
 
+/** Git compares bytes: a "?" is one of the two that an "é" has. As a string with a character for each byte. */
+const bytes = text => Buffer.from(text, 'utf8').toString('latin1');
+
 /** The rules of one .gitignore, for paths from the folder it stands in. */
 function ignoreRules(content) {
   const rules = [];
-  for (let line of content.replace(/^\uFEFF/, '').split(/\r?\n/)) {
-    line = line.replace(/(\\ )?\s*$/, (_, kept) => kept || '');
-    if (!line || line.startsWith('#')) continue;
+  for (let line of bytes(content.replace(/^\uFEFF/, '')).split('\n')) {
+    if (line.startsWith('#')) continue;
+    // Spaces at the end don't count, but for one behind a backslash.
+    line = line.replace(/\r$/, '').replace(/^((?:\\[^]|[^\\ ]| +(?=[^ ]))*) *$/, '$1');
     const not = line.startsWith('!');
     if (not) line = line.slice(1);
     const folder = line.endsWith('/');
     if (folder) line = line.slice(0, -1);
     const fixed = line.includes('/');
     line = line.replace(/^\//, '');
-    if (!line) continue;
-    try { rules.push({ not, folder, is: new RegExp('^' + (fixed ? '' : '(?:.*/)?') + globSource(line, false) + '$', caseless) }); } catch { /* no rule git would take either */ }
+    const source = line && globSource(line, false);
+    if (source) rules.push({ not, folder, is: new RegExp('^' + (fixed ? '' : '(?:.*/)?') + source + '$', caseless) });
   }
   return rules;
+}
+
+/** What these rules say of a path: true, it is ignored. False, it is not. Undefined, nothing. The last one that fits counts. */
+function ignoredBy(rules, name, folder) {
+  const path = bytes(name);
+  const rule = rules.findLast(r => (folder || !r.folder) && r.is.test(path));
+  return rule && !rule.not;
 }
 
 /** No such file: no rules. One that is there and cannot be read may name anything, so nothing beside it is shown. */
@@ -198,9 +249,8 @@ function look(folders, roots) {
   /** Git's own order: a file further in counts more, and in one file the last rule that fits. */
   async function ignored(chain, full, folder) {
     for (const at of [...chain].reverse()) {
-      const name = slashes(path.relative(at, full));
-      const rule = (await rulesIn(at)).findLast(r => (folder || !r.folder) && r.is.test(name));
-      if (rule) return !rule.not;
+      const said = ignoredBy(await rulesIn(at), slashes(path.relative(at, full)), folder);
+      if (said !== undefined) return said;
     }
     return false;
   }
@@ -429,7 +479,9 @@ function look(folders, roots) {
   /** As people write them: a pattern without a slash fits in every folder. */
   function matcher(glob) {
     const clean = glob.trim().replaceAll('\\', '/').replace(/^(?:\.?\/)+/, '').slice(0, 1000);
-    const is = pattern('^' + (clean.includes('/') ? '' : '(?:.*/)?') + globSource(clean, true) + '$', 's');
+    const source = globSource(clean, true);
+    if (source === undefined) throw new ProjectError('That pattern is not valid. Write it more simply.');
+    const is = pattern('^' + (clean.includes('/') ? '' : '(?:.*/)?') + source + '$', 's');
     return name => is.test(name);
   }
 
@@ -445,4 +497,4 @@ function look(folders, roots) {
   };
 }
 
-module.exports = { ProjectError, ignoreRules, masked, projectReader, tools };
+module.exports = { ProjectError, ignoredBy, ignoreRules, masked, projectReader, tools };
