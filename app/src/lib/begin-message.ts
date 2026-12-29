@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { setBeside, setView, store } from '../store/index.js';
 import { unsent, writtenIn } from './unsent.js';
 
@@ -6,12 +7,12 @@ export function beginMessage(words: string): void {
   const { app } = store.getState();
   const chat = writtenIn(app);
   if (!unsent.of(chat).text.trim()) unsent.set(chat, { text: words });
-  store.dispatch(setView('chat'));
-  if (app.beside === 'wide') store.dispatch(setBeside('open'));
-  // It may only be there once the view has changed.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    const box = document.querySelector<HTMLTextAreaElement>('.cx-column textarea');
-    box?.focus();
-    box?.setSelectionRange(box.value.length, box.value.length);
-  }));
+  // At once, and the keyboard with it: what is typed right after the click is part of the message.
+  flushSync(() => {
+    store.dispatch(setView('chat'));
+    if (app.beside === 'wide') store.dispatch(setBeside('open'));
+  });
+  const box = document.querySelector<HTMLTextAreaElement>('.cx-column textarea');
+  box?.focus();
+  box?.setSelectionRange(box.value.length, box.value.length);
 }

@@ -251,7 +251,8 @@ describe('the desktop window', () => {
     await openChat(w);
     await w.getByRole('button', { name: 'Review changes' }).click();
     await w.getByRole('button', { name: 'Over the whole window' }).click();
-    await w.getByRole('button', { name: 'Ask for changes' }).click();
+    // The message box has the keyboard in that same moment, so that no letter typed after it is lost.
+    expect(await w.getByRole('button', { name: 'Ask for changes' }).evaluate((button: HTMLElement) => { button.click(); return document.activeElement?.tagName; })).toBe('TEXTAREA');
     await w.keyboard.type('use a lock');
     expect(await box(w).inputValue()).toBe('In src/auth/session.ts: use a lock');
     await box(w).press('Enter');
