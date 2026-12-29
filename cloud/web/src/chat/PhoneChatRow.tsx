@@ -21,14 +21,17 @@ interface Props {
   onDelete: () => void;
   /** The running dot or the finished check, shown at the row's end. */
   mark?: ReactNode;
+  /** A second line, and when it was last used. */
+  sub?: string | undefined;
+  when?: string | undefined;
 }
 
 /**
- * A chat in the phone sidebar. Tap opens it. Swipe it left to show Rename and Delete,
+ * A chat in the list on a phone. Tap opens it. Swipe it left to show Rename and Delete,
  * or press and hold it for the same choices in a sheet. Screen readers and keyboards
  * reach those choices from a "Chat options" button that is otherwise hidden.
  */
-export default function PhoneChatRow({ title, active, open, onOpenChange, onSelect, onRename, onDelete, mark }: Props) {
+export default function PhoneChatRow({ title, active, open, onOpenChange, onSelect, onRename, onDelete, mark, sub, when }: Props) {
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [sheet, setSheet] = useState<null | 'actions' | 'rename'>(null);
@@ -124,7 +127,7 @@ export default function PhoneChatRow({ title, active, open, onOpenChange, onSele
       )}
       <div
         className={clsx(
-          'relative flex min-h-[44px] items-center bg-side',
+          'relative flex min-h-[48px] items-center bg-paper',
           !dragging && 'transition-transform duration-200 ease-out',
         )}
         style={{ transform: offset ? `translateX(${offset}px)` : undefined, touchAction: 'pan-y' }}
@@ -139,13 +142,14 @@ export default function PhoneChatRow({ title, active, open, onOpenChange, onSele
           onClick={click}
           aria-current={active ? 'page' : undefined}
           className={clsx(
-            'min-h-[44px] min-w-0 flex-1 select-none truncate rounded-[10px] px-3 text-left text-[14.5px] [-webkit-touch-callout:none]',
-            active ? 'bg-card text-ink-50 shadow-[inset_0_0_0_1px_rgb(var(--c-elev)/0.14)]' : 'text-ink-200',
+            'min-h-[48px] min-w-0 flex-1 select-none rounded-[10px] px-3 py-1.5 text-left text-[15px] text-ink-50 [-webkit-touch-callout:none]',
           )}
         >
-          {title}
+          <span className="block truncate">{title}</span>
+          {sub && <span className="block truncate text-[13px] text-ink-400">{sub}</span>}
         </button>
         {mark}
+        {when && <span className="shrink-0 pl-1 pr-3 text-[12.5px] text-ink-500">{when}</span>}
         <button type="button" className="sr-only" onClick={() => setSheet('actions')}>
           Chat options
         </button>

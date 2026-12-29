@@ -27,6 +27,8 @@ let base: string;
 let model: StubOpenAIServer;
 let runner: ScheduleRunner;
 let outcomes: ScheduleOutcome[];
+/** Whose pages were told that their list of chats is another. */
+let told: string[];
 const env = (): CloudEnv => ({
   PORT: 0, SESSION_SECRET: SECRET, DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
   OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', CLOUD_DEV_BYPASS: false, MAX_COST_PER_RUN_USD: 1, RAZORPAY_PRICE_LABEL: 'n/a',
@@ -54,8 +56,9 @@ beforeEach(async () => {
   store = new CloudStore(path.join(dir, 'cloud.db'));
   model = await startStubOpenAIServer();
   outcomes = [];
+  told = [];
   runner = new ScheduleRunner(env(), store, (o) => outcomes.push(o));
-  server = http.createServer(createApp(env(), store, { scheduleRunner: runner }));
+  server = http.createServer(createApp(env(), store, { scheduleRunner: runner, chatsChanged: (userId) => { told.push(userId); } }));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -242,6 +245,22 @@ it('names a page\'s own inline scripts for its policy, and no other', () => {
   expect(inlineScriptHashes('')).toBe('');
 });
 
+it('lists a chat with something new, however many are newer', async () => {
+  const ann = user('ann');
+  const old = store.createConversation(ann.id, 'Old, and unread');
+  store.addMessage({ conversationId: old.id, role: 'assistant', content: 'Here it is.', parentId: null });
+  store.setUnseen(old.id, true);
+  const read = store.createConversation(ann.id, 'Old, and read');
+  for (let i = 0; i < 60; i++) store.createConversation(ann.id, `Newer ${i}`);
+  const listed = async () => (await call(ann, 'GET', '/api/conversations')).body.conversations as Array<{ id: string; title: string; said?: string; updatedAt: number }>;
+  const chats = await listed();
+  expect(chats.filter((c) => c.id === old.id)).toMatchObject([{ said: 'Here it is.' }]);
+  expect(chats.some((c) => c.id === read.id)).toBe(false);
+  expect(chats.map((c) => c.updatedAt)).toEqual(chats.map((c) => c.updatedAt).sort((a, b) => b - a));
+  await call(ann, 'GET', `/api/conversations/${old.id}/messages`);
+  expect((await listed()).some((c) => c.id === old.id)).toBe(false);
+});
+
 describe('scheduled tasks', () => {
   const daily = { name: 'Morning news', prompt: 'What happened overnight in space travel, with sources?', rule: { every: 'day', hour: 8, minute: 0 }, timeZone: 'Asia/Kolkata' };
   const make = async (who: User, over = {}) => (await call(who, 'POST', '/api/schedules', { ...daily, ...over })).body.schedule as { id: string; nextAt: number };
@@ -263,10 +282,31 @@ describe('scheduled tasks', () => {
     const after = store.schedules.get(s.id, ann.id)!;
     expect(after).toMatchObject({ lastStatus: 'done', conversationId, nextAt: s.nextAt + 86_400_000 });
 
+    // The website reads it also while nobody looks, and says when somebody does.
+    await call(ann, 'GET', `/api/conversations/${conversationId}/messages?seen=0`);
+    expect(store.getConversation(conversationId!, ann.id)!.unseen).toBe(true);
     await call(ann, 'GET', `/api/conversations/${conversationId}/messages`);
     expect(store.getConversation(conversationId!, ann.id)!.unseen).toBe(false);
     runner.look(after.nextAt);
     await runner.settled();
+    // The list has how it begins, and it can be marked as seen from there, one or all; not by somebody else.
+    const listed = async () => ((await call(ann, 'GET', '/api/conversations')).body.conversations as Array<{ unseen: boolean; said?: string; activeLeafId: string }>)[0]!;
+    const { activeLeafId: leaf } = await listed();
+    expect(await listed()).toMatchObject({ unseen: true, said: expect.any(String) });
+    const [question] = store.getMessages(conversationId!);
+    told = [];
+    for (const [who, chat, unseen] of [[user('bob'), { id: conversationId, leaf }, true], [ann, { id: 'another', leaf }, true], [ann, { id: conversationId, leaf: question!.id }, true], [ann, { id: conversationId, leaf }, false], [ann, { id: conversationId, leaf }, false]] as const) {
+      expect((await call(who, 'POST', '/api/conversations/seen', { chats: [chat] })).status).toBe(200);
+      expect((await listed()).unseen).toBe(unseen);
+    }
+    // Their other pages hear of it once, when it changed something.
+    expect(told).toEqual([ann.id]);
+    store.setUnseen(conversationId!, 'failed');
+    expect(await listed()).toMatchObject({ unseen: true, failed: true });
+    for (const body of [{}, { chats: [{ id: 7, leaf }] }, { chats: [{ id: conversationId }] }]) expect((await call(ann, 'POST', '/api/conversations/seen', body)).status).toBe(400);
+    await call(ann, 'GET', `/api/conversations/${conversationId}/messages`);
+    expect((await listed()).unseen).toBe(false);
+    expect(told).toEqual([ann.id, ann.id]);
     expect(outcomes[1]!.conversationId).toBe(conversationId);
     expect(store.getMessages(conversationId!).map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
   });

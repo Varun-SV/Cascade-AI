@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, X } from 'lucide-react';
+import { useBackStep } from '../lib/back.js';
 
 interface Props {
   /** The sheet's heading, and its accessible name. */
@@ -19,6 +20,8 @@ interface Props {
  */
 export default function Sheet({ title, onClose, onBack, children }: Props) {
   const panel = useRef<HTMLDivElement>(null);
+  useBackStep(true, onClose);
+  useBackStep(!!onBack, () => onBack?.());
 
   useEffect(() => {
     const prev = document.body.style.overflow;

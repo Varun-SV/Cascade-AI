@@ -304,6 +304,42 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     expect(theirs.gone).toEqual([]);
   }, 20_000);
 
+  it('counts an answer as new until somebody looks, and lets their other tabs know, but not a run that never began', async () => {
+    await start(5_000);
+    stub = await startStubOpenAIServer();
+    const broken = await startStubOpenAIServer({ failCompletion: true });
+    const [me, other] = ['me', 'other'].map((name) => store.upsertUser({ provider: 'dev', providerId: name, email: null, name, avatar: null }));
+    const chat = store.createConversation(me!.id, 'Guide').id;
+    const open = async (user: { id: string }, tab: string) => {
+      const c = connect(`${SESSION_COOKIE_NAME}=${createSessionToken({ userId: user.id }, env.SESSION_SECRET)}`, tab);
+      const heard = { changes: 0 };
+      c.on('chats:changed', () => { heard.changes += 1; });
+      await connected(c);
+      return { c, heard };
+    };
+    const [a, b, theirs] = [await open(me!, 'a'), await open(me!, 'b'), await open(other!, 'c')];
+    const run = (over: object) => a.c.timeout(10_000).emitWithAck('chat:run', { prompt: 'Hello there', fastAnswer: true, conversationId: chat, providers: [{ type: 'openai-compatible', baseUrl: stub!.url, apiKey: 'k', model: 'stub-model' }], ...over });
+    const listed = () => store.listConversations(me!.id)[0]!;
+
+    expect(await run({ prompt: '' })).toMatchObject({ error: expect.any(String) });
+    expect(listed()).toMatchObject({ unseen: false });
+    expect(await run({})).toMatchObject({ output: expect.stringContaining('Hello') });
+    expect(listed()).toMatchObject({ unseen: true, said: expect.stringContaining('Hello') });
+    expect(await until(() => b.heard.changes === 1, 3_000)).toBe(true);
+    const { activeLeafId } = listed();
+    // Not theirs, and one that somebody looked at before this answer came.
+    expect([store.setSeen(other!.id, [{ id: chat, leaf: activeLeafId }]), store.setSeen(me!.id, [{ id: chat, leaf: store.getMessages(chat)[0]!.id }])]).toEqual([false, false]);
+    expect(listed().unseen).toBe(true);
+    expect([1, 2].map(() => store.setSeen(me!.id, [{ id: chat, leaf: activeLeafId }]))).toEqual([true, false]);
+    expect(listed()).toMatchObject({ unseen: false });
+    expect(listed().said).toBeUndefined();
+
+    expect(await run({ providers: [{ type: 'openai-compatible', baseUrl: broken.url, apiKey: 'k', model: 'stub-model' }] })).toMatchObject({ error: expect.any(String) });
+    expect(listed()).toMatchObject({ unseen: true, failed: true });
+    expect([a.heard.changes, theirs.heard.changes]).toEqual([0, 0]);
+    await broken.close();
+  }, 30_000);
+
   it('does not tell of a quick answer, nor of a run the person stopped', async () => {
     const notify = vi.fn(async () => {});
     await start(5_000, { notifier: { notify }, worthTellingMs: 200 });

@@ -1056,6 +1056,14 @@ export function attachSocket(
         const chat = run.conversationId ? store.getConversation(run.conversationId, userId) : null;
         void options.notifier?.notify(userId, { title: chat?.title ?? 'Cascade', body, conversationId: chat?.id });
       };
+      // Until somebody looks: the page it was asked on says so when its answer is in sight there.
+      const news = (how: true | 'failed') => {
+        try {
+          if (!run.conversationId || !store.getConversation(run.conversationId, userId)) return;
+          store.setUnseen(run.conversationId, how);
+          socket.to(userRoom(userId)).emit('chats:changed');
+        } catch { /* the server is stopping, and its database is closed */ }
+      };
       try {
         const parsed = parseChatRunPayload(payload);
         // THE CLIENT'S NAME FOR THIS RUN, when it sent one.
@@ -1081,10 +1089,13 @@ export function attachSocket(
           ...(options.workspaceRelay ? { workspaceRelay: options.workspaceRelay } : {}),
         });
         run.conversationId = result.conversationId;
+        if (!result.cancelled) news(true);
         ack?.(result);
         if (!result.cancelled) tell('Your answer is ready.');
       } catch (err) {
         const message = err instanceof ZodError ? formatZodError(err) : err instanceof Error ? err.message : String(err);
+        // Not for one refused before it began: there is nothing new in the chat.
+        if (run.terminal && !run.controller.signal.aborted) news('failed');
         ack?.({ error: message });
         // Refused before it began: nothing else says so, and the page may not be the one that asked.
         if (!run.terminal) run.transport.emit('session:error', { conversationId: run.conversationId, error: message });

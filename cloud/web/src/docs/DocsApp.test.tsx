@@ -113,9 +113,9 @@ describe('sidebar navigation', () => {
   it('links to the previous and next page at the bottom', async () => {
     await open('/docs/quick-start');
     expect(screen.getByTestId('docs-prev')).toHaveAttribute('href', '/docs/overview');
-    expect(screen.getByTestId('docs-next')).toHaveAttribute('href', '/docs/desktop-app');
+    expect(screen.getByTestId('docs-next')).toHaveAttribute('href', '/docs/on-your-phone');
     fireEvent.click(screen.getByTestId('docs-next'));
-    await waitFor(() => expect(h1()).toHaveTextContent('Desktop app'));
+    await waitFor(() => expect(h1()).toHaveTextContent('On your phone'));
   });
 
   it('lets a modified click through, so a link can open in a new tab', async () => {
@@ -136,7 +136,7 @@ describe('sidebar navigation', () => {
     fireEvent.click(next);
     document.removeEventListener('click', after);
     expect(leftToBrowser).toBe(false);
-    await waitFor(() => expect(h1()).toHaveTextContent('Desktop app'));
+    await waitFor(() => expect(h1()).toHaveTextContent('On your phone'));
   });
 
   it('turns the sidebar into a drawer on a phone', async () => {

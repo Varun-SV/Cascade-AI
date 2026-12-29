@@ -239,7 +239,8 @@ export function searchConversations(
 export function getMessages(
   conversationId: string,
 ): Promise<{ conversation?: { id: string; title: string | null; skillId: string | null; projectId?: string | null }; messages: CloudMessage[] }> {
-  return json(fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, { credentials: 'include' }));
+  // Not yet looked at by being read: `markSeen` says that.
+  return json(fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages?seen=0`, { credentials: 'include' }));
 }
 
 /** Branching: switch the active path to a chosen sibling; returns the new path. */
@@ -857,6 +858,8 @@ export const moveToProject = (conversationId: string, projectId: string | null):
 
 export interface Share { token: string; conversationId: string; title: string | null; receipts: boolean; messages: number; createdAt: number; updatedAt: number }
 
+/** Looked at, each as far as the message `leaf`: what came after that stays new. */
+export const markSeen = (chats: ReadonlyArray<{ id: string; leaf: string | null }>): Promise<{ ok: boolean }> => json(fetch('/api/conversations/seen', send('POST', { chats })));
 export const fetchShare = (conversationId: string): Promise<{ share: Share | null }> => json(fetch(`/api/conversations/${at(conversationId)}/share`, { credentials: 'include' }));
 export const fetchShares = (): Promise<{ shares: Share[] }> => json(fetch('/api/shares', { credentials: 'include' }));
 /** Shares the chat as it is now, behind the link it has or a new one. */

@@ -26,7 +26,7 @@ import {
 import { providerIsUsable, providerRationsSessions } from './remote-browser.js';
 import { formatZodError, remoteBrowserControls } from './runs.js';
 import { acceptMemories, buildChatRows } from './memory-build.js';
-import { ZodError } from 'zod';
+import { ZodError, z } from 'zod';
 import { NativeAuthStore, isLoopbackRedirect, hashRefreshToken } from './native-auth.js';
 import { githubAuthUrl, exchangeGithubCode, googleAuthUrl, exchangeGoogleCode, type OAuthProfile } from './auth/oauth.js';
 import { limitsForPlan, ORPHAN_UPLOAD_TTL_MS, todayKey, checkStorageQuota } from './entitlements.js';
@@ -174,6 +174,8 @@ export interface CreateAppOptions {
   /** Runs scheduled tasks and sends notifications; the server's own, so there is one of each. */
   scheduleRunner?: ScheduleRunner;
   notifier?: Notifier;
+  /** Tells every page this person has open that their list of chats is another. */
+  chatsChanged?: (userId: string) => void;
 }
 
 const readIfThere = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
@@ -615,9 +617,11 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       const userId = req.session!.userId;
       const newest = store.listConversations(userId);
       // Chats in projects are listed there: however many are newer, the others still fill the
-      // sidebar. The ones added are all older than the newest page, so the order holds.
-      const have = new Set(newest.map((c) => c.id));
-      const others = store.listConversations(userId, undefined, null).filter((c) => !have.has(c.id));
+      // sidebar. And what nobody has looked at yet is in the list, however old.
+      const more = [...store.listConversations(userId, undefined, null), ...store.listUnseen(userId)];
+      const all = new Map([...newest, ...more].map((c) => [c.id, c]));
+      // The ones added are all older than the newest page, so the order of that holds.
+      const others = [...all.values()].slice(newest.length).sort((a, b) => b.updatedAt - a.updatedAt);
       res.json({ conversations: [...newest, ...others], projects: store.projects.list(userId) });
       return;
     }
@@ -746,12 +750,22 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       })),
     }));
 
+  // Looked at, each chat as far as the message named. Only what changes something is told on, or two pages
+  // that tell each other would never stop.
+  app.post('/api/conversations/seen', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
+    const parsed = z.object({ chats: z.array(z.object({ id: z.string().min(1).max(100), leaf: z.string().max(100).nullable() })).max(200) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Invalid list of chats' }); return; }
+    if (store.setSeen(req.session!.userId, parsed.data.chats)) options.chatsChanged?.(req.session!.userId);
+    res.json({ ok: true });
+  });
+
   app.get('/api/conversations/:id/messages', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
     const id = req.params['id'];
     if (typeof id !== 'string') { res.status(400).json({ error: 'Invalid conversation id' }); return; }
     const conversation = store.getConversation(id, req.session!.userId);
     if (!conversation) { res.status(404).json({ error: 'Not found' }); return; }
-    if (conversation.unseen) store.setUnseen(conversation.id, false);
+    // The website reads a chat also while nobody looks at it (its run ended), and says itself when somebody does.
+    if (req.query['seen'] !== '0' && store.setSeen(req.session!.userId, [{ id: conversation.id, leaf: conversation.activeLeafId }])) options.chatsChanged?.(req.session!.userId);
     res.json({
       conversation: { id: conversation.id, title: conversation.title, skillId: conversation.skillId, projectId: conversation.projectId },
       messages: serializeActivePath(conversation.id),
@@ -1840,8 +1854,9 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       // no error and no visible sign anything is wrong.
       index: false,
       setHeaders: (res, filePath) => {
-        // The notification worker keeps one name for good, so the browser must ask for it afresh.
-        if (path.basename(filePath) === 'notifications-worker.js') {
+        // These keep one name for good, so the browser must ask for them afresh: the notification worker, and what
+        // the site looks like on a home screen.
+        if (path.basename(filePath) === 'notifications-worker.js' || path.basename(filePath) === 'manifest.webmanifest' || path.basename(path.dirname(filePath)) === 'icons') {
           res.setHeader('Cache-Control', 'no-cache');
         } else if (path.basename(filePath) !== 'index.html') {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
