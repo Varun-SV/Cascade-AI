@@ -158,15 +158,15 @@ async function stream(body, access, signal, onText, send = fetch, onActivity, on
       const text = visible(delta);
       if (text) {
         answer += text;
-        onText(answer);
+        // A server that tells of its agents has set thinking apart. From an older one it can stand
+        // here, which only the whole reply shows: none of it is shown, or kept, before that.
+        if (current) onText(answer);
       }
     }
     if (choice?.finish_reason) {
       if (choice.finish_reason !== 'stop') throw new CascadeError(incomplete);
       finished = true;
-      // A server that tells of its agents has set thinking apart: such a tag is the answer's own there.
-      const clean = current ? answer : withoutLead(answer);
-      if (clean !== answer) onText(answer = clean);
+      if (!current && answer) onText(answer = withoutLead(answer));
     }
     if (frame.cascade?.cancelled) throw new CascadeError(incomplete);
     if (frame.cascade?.activity) {

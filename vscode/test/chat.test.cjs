@@ -18,6 +18,9 @@ const finish = frame({
   choices: [{ delta: {}, finish_reason: 'stop' }], cascade: { model: 'test', tier: 'fast', cost_usd: 0.0003 },
 });
 const usage = frame({ choices: [], usage: { total_tokens: 23 } });
+const activity = update => frame({ choices: [{ delta: {}, finish_reason: null }], cascade: { activity: update } });
+// The first a server sends that tells of its agents. Older ones don't.
+const atWork = activity({ id: 1, role: 'Fast', status: 'ACTIVE', thinking: false });
 const done = 'data: [DONE]\n\n';
 const response = body => new Response(body, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
 const success = () => response(delta('Yes') + finish + usage + done);
@@ -32,7 +35,7 @@ test('real SSE boundaries, UTF-8, keepalives, terminal metadata and usage', asyn
     assert.ok(payload.stream && payload.stream_options.include_usage);
     assert.equal(payload.model, input.mode);
     assert.equal(payload.messages.length, 2);
-    const bytes = new TextEncoder().encode(': ready\r\n\r\n' + delta('One ') + delta('🍉') + finish + usage + done);
+    const bytes = new TextEncoder().encode(': ready\r\n\r\n' + atWork + delta('One ') + delta('🍉') + finish + usage + done);
     return response(new ReadableStream({
       start(c) {
         for (const n of bytes) c.enqueue(Uint8Array.of(n));
@@ -47,7 +50,7 @@ test('real SSE boundaries, UTF-8, keepalives, terminal metadata and usage', asyn
 test('a corrected answer takes the place of what streamed', async () => {
   const shown = [];
   const result = await streamChat(input, 'key', signal, text => shown.push(text), () => response(
-    delta('The first try') + frame({ choices: [{ delta: {}, finish_reason: null }], cascade: { replace: 'The right answer' } }) + finish + usage + done));
+    atWork + delta('The first try') + frame({ choices: [{ delta: {}, finish_reason: null }], cascade: { replace: 'The right answer' } }) + finish + usage + done));
   assert.deepEqual(shown, ['The first try', 'The right answer']);
   assert.equal(result.answer, 'The right answer');
   await assert.rejects(streamChat(input, 'key', signal, () => {}, () => response(
@@ -211,7 +214,7 @@ test('a stopped stream retains the partial reply, blocks duplicate submissions a
       return success();
     }
     return response(new ReadableStream({ start(controller) {
-      controller.enqueue(new TextEncoder().encode(delta('Part')));
+      controller.enqueue(new TextEncoder().encode(atWork + delta('Part')));
       opts.signal.addEventListener('abort', () => controller.error(opts.signal.reason));
     } }));
   });
@@ -219,7 +222,7 @@ test('a stopped stream retains the partial reply, blocks duplicate submissions a
   const running = handle(ask('Begin'));
   await handle(ask('Duplicate'));
   for (let i = 0; i < 100 && !f.notices.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(f.notices[0]?.answer, 'Part');
+  assert.equal(f.notices.at(-1)?.answer, 'Part');
   assert.ok(state().running);
   await handle({ type: 'stop' });
   await running;
@@ -281,8 +284,6 @@ test('selection and project filters agree on sensitive file names and compound e
   assert.equal(eligible('src/secretariat.js'), true);
   assert.equal(eligible('src/credentialHelpers.ts'), true);
 });
-const activity = update => frame({ choices: [{ delta: {}, finish_reason: null }], cascade: { activity: update } });
-
 test('the extension opts into activity without mixing agent summaries into answer, history prompts or usage', async () => {
   const f = fixture((_, opts) => {
     assert.equal(opts.headers['X-Cascade-Activity'], '1');
@@ -360,7 +361,7 @@ test('legacy streams cannot put leading reasoning tags into the chat, clipboard 
   const blocks = [' <th', 'ink>hidden', ' data</th', 'ink>', '\n<reason', 'ing>also hidden</reasoning>\n', 'Keep ', '`<think>`'];
   const result = await streamChat(input, 'test', signal, text => chunks.push(text),
     () => response(blocks.map(delta).join('') + finish + done));
-  assert.deepEqual(chunks, ['Keep ', 'Keep `<think>`']);
+  assert.deepEqual(chunks, ['Keep `<think>`']);
   assert.equal(result.answer, 'Keep `<think>`');
 });
 
@@ -375,5 +376,39 @@ test('thinking that only shows by its closing tag is not kept, and such a tag in
   for (const text of ['Use </think> to end a block.', '`</think>`\nis the tag', 'Write <think> and then\n</think>\nlast.']) assert.equal(await read(text), text);
   // From a server that sets thinking apart itself, all of it is the answer.
   const text = 'It ends with\n</think>\non a line of its own.';
-  assert.equal(await read(text, activity({ id: 1, role: 'Fast', status: 'ACTIVE' })), text);
+  assert.equal(await read(text, atWork), text);
+});
+
+test('nothing of an unfinished reply is shown or kept from a server that may have thinking in it', async () => {
+  for (const stop of [true, false]) {
+    let stream;
+    const f = fixture((_, opts) => {
+      opts.signal.addEventListener('abort', () => stream.error(opts.signal.reason));
+      return response(new ReadableStream({ start(c) { stream = c; } }));
+    });
+    const run = f.session.handle(ask('Hello'));
+    while (!stream) await new Promise(setImmediate);
+    stream.enqueue(new TextEncoder().encode(delta('deliberation\n</think>\nFinal') + delta(' answer')));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (stop) await f.session.handle({ type: 'stop' }); else stream.close();
+    await run;
+    const [turn] = f.reload().state().turns;
+    assert.equal(turn.status, stop ? 'stopped' : 'error');
+    assert.equal(turn.answer, '');
+    assert.doesNotMatch(JSON.stringify([f.saved(), f.notices]), /deliberation/);
+  }
+});
+
+test('a chat is sent with the sign-in of the moment after its question', async () => {
+  const sent = [];
+  const f = fixture((_, opts) => { sent.push(opts.headers.Authorization); return success(); });
+  await f.session.handle({ type: 'attach', kind: 'selection' });
+  let id = 'account1', access = 'old';
+  f.account.current = async () => ({ id, access });
+  f.window.showWarningMessage = async (_, __, label) => { access = 'renewed'; return label; };
+  await f.session.handle(ask('Explain'));
+  assert.deepEqual(sent, ['Bearer renewed']);
+  f.window.showWarningMessage = async (_, __, label) => { id = 'account2'; return label; };
+  await assert.rejects(f.session.handle(ask('Again')), /account changed/);
+  assert.equal(sent.length, 1);
 });

@@ -72,7 +72,10 @@ function chatSession({ context, vscode, account, send, update, push }) {
       if (!await confirm('Send this context to Cascade?', 'Send message', detail)) return;
     }
     if (closed || !workspace.isTrusted) return;
-    if ((await account.read())?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
+    // The question can stay open for longer than an access token lasts, and another window can change the account meanwhile.
+    const signedIn = await account.current();
+    if (closed) return;
+    if (signedIn?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
 
     const turn = {
       id: randomUUID(), question: text, mode, status: 'streaming', answer: '', startedAt: Date.now(),
@@ -100,7 +103,7 @@ function chatSession({ context, vscode, account, send, update, push }) {
       }, 60);
     }
     try {
-      const result = await streamChat(input, saved.access, request.signal, answer => {
+      const result = await streamChat(input, signedIn.access, request.signal, answer => {
         turn.answer = answer;
         schedule();
       }, send, frame => {

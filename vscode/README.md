@@ -54,7 +54,7 @@ Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to dele
 5. A run may take as long as its agents are at work. The server shows a sign of life every few seconds, and the extension gives up only once nothing has arrived for five minutes. Reviews of a selection work the same way, and tell in their notification how many agents are at work. You can stop either at any time.
 6. When Cascade corrects its answer after checking it, the corrected answer takes the place of the text that streamed.
 
-**Server compatibility.** The extension requests activity with the `X-Cascade-Activity: 1` header on streaming chat requests. Live agent details require the server update in [PR #526](https://github.com/Varun-SV/Cascade-AI/pull/526). An older server still streams the answer. You'll see elapsed time and reported usage with no agent tree, a long silent run may be cut off, and an answer that was corrected at the end is reported as incomplete. An extension upgrade preserves sign-in and existing history. Earlier replies can't acquire activity retroactively.
+**Server compatibility.** The extension requests activity with the `X-Cascade-Activity: 1` header on streaming chat requests. Live agent details require the server update in [PR #526](https://github.com/Varun-SV/Cascade-AI/pull/526). An older server still answers. You'll see the answer once it is complete, with elapsed time and reported usage and no agent tree, a long silent run may be cut off, and an answer that was corrected at the end is reported as incomplete. An extension upgrade preserves sign-in and existing history. Earlier replies can't acquire activity retroactively.
 
 ### Data and limits
 
