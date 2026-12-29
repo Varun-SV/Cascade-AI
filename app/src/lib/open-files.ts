@@ -12,6 +12,10 @@ export interface OpenFile {
   /** As it was on disk when it was last read or written here. */
   saved: string;
   language: string;
+  /** Only looked at: the next file looked at takes its tab. One at most. It is kept once it is asked for twice, or edited. */
+  passing?: boolean;
+  /** Markdown that is shown as its text, not as the page it makes. */
+  asText?: boolean;
   kind: FileKind;
   mime: string | null;
   size: number;
@@ -42,18 +46,35 @@ export const useOpenFiles = (): Open => useSyncExternalStore((tell) => { watchin
 export const isEdited = (f: OpenFile): boolean => f.content !== f.saved;
 
 export const showFile = (path: string): void => set({ active: path });
-export const editFile = (path: string, content: string): void => change(path, { content });
+export const editFile = (path: string, content: string): void => change(path, { content, ...(find(path)?.content !== content ? { passing: undefined } : {}) });
+/** Its tab stays, whatever is looked at next. */
+export const keepFile = (path: string): void => { if (find(path)?.passing) change(path, { passing: undefined }); };
+export const showAsText = (path: string, asText: boolean): void => change(path, { asText });
 
-export async function openFile(path: string): Promise<void> {
+/** Which file was asked for last: one that takes longer to read does not come over it. */
+let asked = 0;
+/** Opens a file in a tab of its own, or, only to be looked at (`passing`), in the one that is there for that. */
+export async function openFile(path: string, how: { passing?: boolean; asText?: boolean } = {}): Promise<void> {
   if (!window.cascade) return;
-  if (find(path)) { showFile(path); await refreshFiles(); return; }
+  const mine = ++asked;
+  const had = (): boolean => {
+    if (!find(path)) return false;
+    if (!how.passing) keepFile(path);
+    if (how.asText) showAsText(path, true);
+    if (mine === asked) showFile(path);
+    return true;
+  };
+  if (had()) { await refreshFiles(); return; }
   try {
     const info = await window.cascade.fs.fileInfo(path);
     const { kind, mime } = fileKind(nameOf(path), info.head);
     // Only text ever reaches the editor; everything else is previewed or shown as a placeholder.
     const content = kind === 'text' ? await inTurn(path, () => window.cascade!.fs.readFile(path)) : '';
-    if (!find(path)) set({ files: [...now.files, { path, content, saved: content, language: languageOf(path), kind, mime, size: info.size }] });
-    showFile(path);
+    if (had()) return; // asked for twice, as with a double click
+    if (how.passing && mine !== asked) return; // passed over meanwhile
+    const file: OpenFile = { path, content, saved: content, language: languageOf(path), kind, mime, size: info.size, ...(how.passing ? { passing: true } : {}), ...(how.asText ? { asText: true } : {}) };
+    const place = how.passing ? now.files.findIndex((f) => f.passing) : -1;
+    set({ files: place < 0 ? [...now.files, file] : now.files.map((f, i) => (i === place ? file : f)), ...(mine === asked ? { active: path } : {}) });
   } catch { /* unreadable: nothing to show */ }
 }
 

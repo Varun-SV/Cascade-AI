@@ -14,6 +14,7 @@ describe('assessShell: what only reads', () => {
     'ls -la && ls -la src 2>/dev/null || true', 'cat package.json | jq .version', 'git status', 'git log --oneline -5',
     'git diff HEAD~1', 'grep -rn TODO src', 'pwd', 'echo hi', 'Get-ChildItem -Recurse', 'dir /s', 'find . -name "*.ts"',
     'npm ls', 'pip list', 'curl -s https://example.com/api', 'gh pr view 12', 'kubectl get pods', 'docker ps', 'tree src',
+    'npm --version', 'yarn -v', 'pnpm --help',
   ])('%s', (c) => expect(sh(c).level).toBe('safe'));
 });
 
@@ -23,6 +24,7 @@ describe('assessShell: what a checkpoint can undo', () => {
     'cp a.txt b.txt', 'mv old.ts new.ts', "sed -i 's/a/b/' src/x.ts", 'echo hi > notes.txt', 'git add -A', 'git commit -m "x"',
     'git checkout -b feature', 'git stash', 'tsc -p .', 'cargo build', 'go test ./...', 'make', 'npx tsc --noEmit',
     'curl -o data.json https://example.com/data.json', 'docker build -t app .',
+    'xcopy a b /E /I /Y', 'robocopy a b /E', 'copy /Y a.txt b.txt',
   ])('%s', (c) => expect(sh(c).level).toBe('recoverable'));
 });
 
@@ -59,6 +61,28 @@ describe('assessShell: what asks, by kind', () => {
     const r = sh(c);
     expect(r.level).toBe('risky');
     expect(r.category).toBe(category);
+  });
+
+  it('names the log an option of robocopy writes, and asks about an option it does not know', () => {
+    for (const c of ['robocopy a b /E /LOG:/var/log/x.txt', 'robocopy a b /unilog+:../x.txt', 'robocopy a b /SAVE:/tmp/job', 'robocopy a b /E /WHAT:x', 'copy a.txt /etc', 'move a.txt /tmp', 'xcopy a b /EXCLUDE:/x']) expect([c, sh(c).level]).toEqual([c, 'risky']);
+  });
+
+  it('names every place a copy writes, wherever its options stand', () => {
+    const writes = (c: string) => { const r = sh(c); return [r.level, ...(r.writes ?? []).map((p) => path.relative(root, p)).sort()]; };
+    // The checkpoint is asked about the copy and about the log.
+    for (const c of ['robocopy a b /E /R:3 /MT:8 /COPY:DAT /LOG+:logs/copy.txt', 'robocopy /LOG:logs/copy.txt a b /E', 'robocopy a b *.txt *.md /LOG:logs/copy.txt']) expect([c, writes(c)]).toEqual([c, ['recoverable', 'b', path.join('logs', 'copy.txt')]]);
+    for (const c of ['copy -Destination b.txt -Path a.txt', 'Copy-Item a.txt b.txt -Force', 'cp --target-directory=b.txt a.txt', 'cp -t b.txt a.txt', 'cp a.txt b.txt']) expect([c, writes(c)]).toEqual([c, ['recoverable', 'b.txt']]);
+    expect(writes('copy sub/a.txt')).toEqual(['recoverable', 'a.txt']);
+    for (const c of ['cp --target-directory=/etc a.txt', 'cp -t /etc a.txt', 'Copy-Item a.txt -Destination:/etc']) expect([c, sh(c).category]).toEqual([c, 'outside-project']);
+  });
+
+  it('asks about what no checkpoint takes back: the registry, attributes and who may open a file', () => {
+    for (const c of ['robocopy a b /REG /R:3', 'robocopy a b /SEC', 'robocopy a b /COPYALL', 'robocopy a b /COPY:DATSOU', 'robocopy a b /SECFIX', 'robocopy a b /A+:R', 'xcopy a b /O', 'xcopy a b /X']) expect([c, sh(c).level]).toEqual([c, 'risky']);
+    expect(sh('robocopy a b /REG').reason).toContain('robocopy /REG may change more');
+  });
+
+  it('options of cmd are no paths, but one that deletes asks, and so does a path that only looks like one', () => {
+    for (const c of ['robocopy a b /MIR', 'robocopy a b /purge', 'npm', 'yarn', 'copy a.txt /etc/passwd', 'cp a.txt /etc']) expect([c, sh(c).level]).toEqual([c, 'risky']);
   });
 
   it('reads through sh -c, cmd /c and passthroughs', () => {

@@ -6,7 +6,8 @@
 // sandbox's (runner/worker.ts), so sandbox.ts drives both.
 
 import { V86 } from 'v86';
-import { MAX_FRAME, frameOf, planWrite } from './linuxFrames.js';
+import { filesInVm, writeInPieces } from './linuxFiles.js';
+import { MAX_FRAME, frameOf } from './linuxFrames.js';
 
 interface VmImage { wasm: string; bios: string; vgaBios: string; bzimage: string; initrd: string }
 
@@ -42,6 +43,7 @@ function ask(tool: string, input: unknown): Promise<AgentReply> {
   });
 }
 
+const files = filesInVm(ask);
 
 /** base64 of UTF-8 text, both ways: the agent's lines are UTF-8 JSON. */
 function decodeLine(b64: string): AgentReply {
@@ -81,23 +83,6 @@ function boot(image: VmImage, memoryMB: number): Promise<void> {
   });
 }
 
-/**
- * A file_write too large for one line, sent as _write_chunk pieces that each fit
- * (linuxFrames.ts), with the answer file_write would give. Null when it fits as it is.
- */
-async function chunkedWrite(input: Record<string, unknown>): Promise<AgentReply | null> {
-  const plan = planWrite(input);
-  if (!plan) return null;
-  for (const piece of plan.pieces) {
-    const r = await ask('_write_chunk', { path: input['path'], data: piece.data, append: piece.append });
-    if (!r.ok) return r;
-  }
-  const content = typeof input['content'] === 'string' ? input['content'] : '';
-  // Characters as Python counts them (vm/agent.py says the same for a write in one line): code points.
-  const what = input['encoding'] === 'base64' ? `${plan.bytes.length} bytes` : `${[...content].length} characters`;
-  return { ok: true, output: `Wrote ${what} to ${String(input['path'])}` };
-}
-
 scope.onmessage = async (event: MessageEvent<Inbound>) => {
   const msg = event.data;
   try {
@@ -107,17 +92,14 @@ scope.onmessage = async (event: MessageEvent<Inbound>) => {
       return;
     }
     if (msg.type === 'call') {
+      files.forget();
       const input = JSON.parse(msg.input) as Record<string, unknown>;
-      const r = (msg.tool === 'file_write' ? await chunkedWrite(input) : null) ?? await ask(msg.tool, input);
+      const r = (msg.tool === 'file_write' ? await writeInPieces(ask, input) : null) ?? await ask(msg.tool, input);
       scope.postMessage({ type: 'result', id: msg.id, json: JSON.stringify(r.ok ? { ok: true, output: r.output ?? '' } : { ok: false, error: r.error ?? 'failed' }) });
     } else if (msg.type === 'files') {
-      const r = await ask('_files', {});
-      if (!r.ok) throw new Error(r.error ?? 'failed');
-      scope.postMessage({ type: 'files', id: msg.id, json: r.output ?? '[]' });
+      scope.postMessage({ type: 'files', id: msg.id, json: await files.list() });
     } else if (msg.type === 'read') {
-      const r = await ask('_read', { path: msg.path });
-      if (!r.ok) throw new Error(r.error ?? 'failed');
-      const bytes = Uint8Array.from(atob(r.output ?? ''), (c) => c.charCodeAt(0));
+      const bytes = await files.read(msg.path);
       scope.postMessage({ type: 'read', id: msg.id, bytes }, [bytes.buffer]);
     }
   } catch (err) {

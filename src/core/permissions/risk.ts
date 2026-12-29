@@ -232,6 +232,31 @@ const OPERAND_WRITERS = new Set([
   'new-item', 'ni', 'set-content', 'sc', 'add-content', 'ac', 'out-file', 'copy-item', 'cpi', 'move-item', 'mi', 'rename-item', 'rni',
 ]);
 
+/**
+ * The options of cmd's own copiers that change nothing by themselves: flags, and values that are a number, a date
+ * or letters for attributes. Those that copy who may open a file (/SEC, /COPYALL, /COPY with S, O or U, xcopy's /O
+ * and /X), set its attributes (/A+, /A-) or keep defaults in the registry (/REG) are not here: no checkpoint
+ * takes that back.
+ */
+const CMD_OPTIONS = new Map<string, RegExp>([
+  ['copy', /^\/(d|v|n|-?y|z|a|b|l)$/i],
+  ['move', /^\/-?y$/i],
+  ['xcopy', /^\/(a|m|p|s|e|v|w|c|-?i|q|f|l|g|h|r|t|u|k|n|-?y|z|b|j|compress|d(:\d+-\d+-\d+)?|sparse)$/i],
+  ['robocopy', /^\/(s|e|z|j|nocopy|timfix|create|fat|256|m|xj|xjd|xjf|xo|xc|xn|xx|xl|xct|is|it|im|fft|dst|sl|sj|l|x|v|ts|fp|bytes|ns|nc|nfl|ndl|np|eta|tee|njh|njs|unicode|tbd|pf|nooffload|compress|sparse|lfsm|(lev|mon|mot|ipg|r|w|mt|max|min|maxage|minage|maxlad|minlad|iorate|threshold):\d+[kmg]?|(copy|dcopy):[dat]+|(ia|xa):[a-z]+|rh:\d+-\d+)$/i],
+]);
+/** Where robocopy writes a log or its settings. */
+const LOGS = /^\/(?:(?:uni)?log\+?|save):(.+)$/i;
+
+/** The files and folders a command writes that an option of it names, whatever its operands are. */
+function namedOutputs(prog: string, args: string[]): string[] {
+  if (prog === 'robocopy') return args.flatMap((a) => LOGS.exec(a)?.[1] ?? []);
+  // PowerShell's: copy a -Destination b, in any order. A part of the name does.
+  const option = ['copy', 'copy-item', 'cpi', 'move', 'move-item', 'mi'].includes(prog) ? /^-des\w*(?::(.+))?$/i
+    : ['cp', 'mv', 'ln', 'install'].includes(prog) ? /^(?:-[a-zA-Z]*t|--target-directory(?:=(.+))?)$/ : null;
+  if (!option) return [];
+  return args.flatMap((a, i) => { const m = option.exec(a); return m ? [m[1] ?? args[i + 1] ?? []].flat() : []; });
+}
+
 const DANGEROUS_SQL = [
   /\bdrop\s+(table|database|schema|index|view|collection|user|role)\b/i,
   /\btruncate\s+(table\s+)?["`[\w]/i,
@@ -436,6 +461,7 @@ function assessSegment(segment: string, root: string, cwd: string): Risk {
     if (exec >= 0) return worst(assessShell(args.slice(exec + 1).filter((a) => a !== '{}' && a !== ';' && a !== '+' && a !== '\\;').join(' '), root, cwd), base);
     return has('-fprint', '-fprintf', '-fls') ? recoverable('find writes a list to a file') : base;
   }
+  if (prog === 'robocopy' && has('/mir', '/purge', '/mov', '/move')) return risky('delete', 'robocopy deletes what is not in the folder it copies from, or what it has moved');
   if (PROCESS_STOPPERS.has(prog)) return risky('processes', `stops processes: ${segment.slice(0, 80)}`);
   if (PERMISSIONS.has(prog)) return risky('permissions', `${prog} ${args.join(' ')}`.slice(0, 100));
   if (SYSTEM.has(prog)) return risky('install-system', `${prog} changes the system or runs with raised privileges`);
@@ -488,6 +514,8 @@ function assessSegment(segment: string, root: string, cwd: string): Risk {
       }
       return risky('install-system', `${prog} ${verb} installs or removes packages`);
     }
+    // `npm --version`, `yarn -v`: how one looks whether it is there. Without a word at all, some install.
+    if (args.length && args.every((a) => /^(--version|-v|-V|--help|-h)$/.test(a))) return base;
     if (!verb && (prog === 'npm' || prog === 'yarn' || prog === 'pnpm' || prog === 'bun')) return risky('install-system', `${prog} installs the project's dependencies`);
     // Listing and looking only read; test, run, build and start run the project's code.
     if (verb && PM_READS.test(verb) && !/^(test|run|start|build|exec)$/.test(verb)) return base;
@@ -512,7 +540,13 @@ function assessSegment(segment: string, root: string, cwd: string): Risk {
   if (WRITERS.has(prog)) {
     if (prog === 'rsync' && (has('--delete', '--del', '--delete-after', '--delete-before', '--remove-source-files'))) return risky('delete', 'rsync deletes files');
     if (prog === 'rsync' && args.some((a) => /^[\w.-]+@?[\w.-]*:/.test(a) && !/^[a-z]:[\\/]/i.test(a))) return risky('leaves-machine', 'rsync copies to another machine');
-    return worst(recoverable(`${prog} changes files (checkpointed)`), worst(base, pathsOutside(prog, operandsOf(prog, args), root, cwd, true)));
+    const odd = prog === 'robocopy' ? args.find((a) => /^\/[^/\\]+$/.test(a) && !CMD_OPTIONS.get(prog)!.test(a) && !LOGS.test(a)) : undefined;
+    if (odd) return risky('permissions', `robocopy ${odd} may change more than the files, which can't be undone`);
+    const named = namedOutputs(prog, args);
+    const operands = operandsOf(prog, args).filter((p) => !(named.includes(p) && prog !== 'robocopy'));
+    // With its destination named, all the others are what it copies.
+    const into = prog !== 'robocopy' && named[0] !== undefined ? [...operands, named[0]] : operands;
+    return worst(recoverable(`${prog} changes files (checkpointed)`), worst(worst(base, writesTo(named, root, cwd)), pathsOutside(prog, into, root, cwd, true)));
   }
   // Anything else runs the project's own code or a build tool: what it does
   // to the project's files the checkpoint covers.
@@ -544,6 +578,10 @@ function writesTo(targets: string[], root: string, cwd: string): Risk {
  * every operand but the script; for the rest, what looks like a path.
  */
 function operandsOf(prog: string, args: string[]): string[] {
+  // Those of cmd take their options with a slash. One that is known writes nothing; any other is
+  // left in, read as a path at the top of the disk, and so asks.
+  const known = CMD_OPTIONS.get(prog);
+  if (known) return args.filter((a) => !a.startsWith('-') && !(a.startsWith('/') && (known.test(a) || (prog === 'robocopy' && LOGS.test(a)))));
   if (OPERAND_WRITERS.has(prog)) return args.filter((a) => !a.startsWith('-'));
   if (prog === 'sed' || prog === 'perl') {
     const out: string[] = [];
@@ -569,7 +607,9 @@ function pathsOutside(prog: string, paths: string[], root: string, cwd: string, 
   }
   // What it writes, for the checkpoint to vouch for: a copy writes only
   // where it copies to; anything else (mv, tee, sed -i…) every path named.
-  const written = COPIES.has(prog) ? paths.slice(-1) : paths;
+  // (robocopy's third and later ones are the names of what it copies; one alone goes into the folder it is in.)
+  const alone = paths.length === 1 && ['copy', 'copy-item', 'cpi', 'xcopy'].includes(prog);
+  const written = prog === 'robocopy' ? paths.slice(1, 2) : alone ? [paths[0]!.split(/[\\/]/).pop()!] : COPIES.has(prog) ? paths.slice(-1) : paths;
   const pending = written.find(unresolved);
   if (pending) return unresolvedWrite(pending);
   const targets = written.map((p) => path.resolve(cwd, p));

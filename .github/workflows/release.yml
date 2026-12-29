@@ -194,7 +194,9 @@ jobs:
         run: npm run build:cli
 
       - name: Build desktop renderer + main
-        run: npm run build -w app
+        # The website's build leaves the Linux VM out where its image can't be fetched. A release must have it.
+        run: npm run build -w app && ls app/dist-renderer/vm/*/bzImage app/dist-runner/runner.html
+        shell: bash
 
       - name: Rebuild native modules for Electron
         working-directory: app

@@ -47,6 +47,101 @@ describe('Checkpoints', () => {
     expect((await cp.undo()).runs).toEqual([]);
   });
 
+  it('records the project though something in it can\'t be read, and never touches that itself', async () => {
+    // A repository somebody has just begun, without a commit: git can't take it in.
+    fs.mkdirSync(path.join(root, 'begun'));
+    execFileSync('git', ['init', '--quiet'], { cwd: path.join(root, 'begun') });
+    write('begun/draft.txt', 'mine');
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('x'))!;
+    expect(run).not.toBeNull();
+    expect(cp.problem).toBeUndefined();
+    expect([await cp.covers([path.join(root, 'a.txt')]), await cp.covers([path.join(root, 'begun/draft.txt')])]).toEqual([true, false]);
+    write('a.txt', 'changed');
+    write('begun/draft.txt', 'changed');
+    execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '--quiet', '--allow-empty', '-m', 'first'], { cwd: path.join(root, 'begun') });
+    await cp.end(run);
+    await cp.undo();
+    // It was there before the run, so it is not taken away as something the run made.
+    expect([read('a.txt'), read('begun/draft.txt')]).toEqual(['one', 'changed']);
+  });
+
+  // Root reads everything; Windows says no in other ways.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not take what a locked file held the last time for what is in it now', async () => {
+    write('in-use.db', 'old');
+    const cp = new Checkpoints(root, state);
+    await cp.end((await cp.begin('first'))!);
+    write('in-use.db', 'newer');
+    fs.chmodSync(path.join(root, 'in-use.db'), 0o000);
+    const run = (await cp.begin('second'))!;
+    expect(run).not.toBeNull();
+    expect(await cp.covers([path.join(root, 'in-use.db')])).toBe(false);
+    fs.chmodSync(path.join(root, 'in-use.db'), 0o600);
+    write('a.txt', 'changed');
+    await cp.end(run);
+    await cp.undo(1, true);
+    expect([read('a.txt'), read('in-use.db')]).toEqual(['one', 'newer']);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('never puts a file back over a change nobody can see, because the file can\'t be read just now', async () => {
+    const lock = (p: string, mode: number) => fs.chmodSync(path.join(root, p), mode);
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('x'))!;
+    write('a.txt', 'by the run');
+    write('src/b.ts', 'by the run');
+    await cp.end(run);
+    write('a.txt', 'by hand');
+    lock('a.txt', 0o000);
+    const first = await cp.undo();
+    lock('a.txt', 0o600);
+    expect([first.skipped, read('a.txt'), read('src/b.ts')]).toEqual([['a.txt'], 'by hand', 'two']);
+    // It can be read again, and was changed by hand: still left, until that is wanted.
+    expect((await cp.undo()).skipped).toContain('a.txt');
+    expect(read('a.txt')).toBe('by hand');
+    await cp.undo(1, true);
+    expect(read('a.txt')).toBe('one');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says of a file it wrote that it can\'t put it back, where that could not be read at the end', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('x'))!;
+    write('a.txt', 'by the run');
+    write('src/b.ts', 'by the run');
+    fs.chmodSync(path.join(root, 'a.txt'), 0o000);
+    await cp.end(run);
+    fs.chmodSync(path.join(root, 'a.txt'), 0o600);
+    const undone = await cp.undo();
+    expect([undone.skipped, undone.restored, read('a.txt')]).toEqual([['a.txt'], ['src/b.ts'], 'by the run']);
+    // Forced, it is put back, and that run is done with.
+    expect((await cp.undo(1, true)).restored).toContain('a.txt');
+    expect([read('a.txt'), cp.list().at(-1)!.undone]).toEqual(['one', true]);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('knows a folder it could not open, and never takes what is in it for made by the run', async () => {
+    write('closed/valuable.txt', 'mine');
+    const lock = (mode: number) => fs.chmodSync(path.join(root, 'closed'), mode);
+    const cp = new Checkpoints(root, state);
+    lock(0o000);
+    const run = (await cp.begin('x'))!;
+    lock(0o700);
+    expect(await cp.covers([path.join(root, 'closed/valuable.txt')])).toBe(false);
+    write('closed/valuable.txt', 'by the run');
+    write('a.txt', 'by the run');
+    await cp.end(run);
+    const undone = await cp.undo();
+    expect([undone.removed, read('closed/valuable.txt'), read('a.txt')]).toEqual([[], 'by the run', 'one']);
+    expect(undone.unrecorded).toEqual(['closed/valuable.txt']);
+  });
+
+  it('says why a folder can\'t be recorded', async () => {
+    const at = async (folder: string) => { const cp = new Checkpoints(folder, state); expect(await cp.begin('x')).toBeNull(); return cp.problem; };
+    expect(await at(os.homedir())).toMatch(/^it is your home folder/);
+    expect(await at(path.parse(root).root)).toMatch(/^it is a whole drive/);
+    const before = process.env['PATH'];
+    process.env['PATH'] = '';
+    try { expect(await at(root)).toMatch(/^Git was not found/); } finally { process.env['PATH'] = before; }
+  });
+
   it('leaves a file the person changed after the run alone, unless forced', async () => {
     const cp = new Checkpoints(root, state);
     const run = (await cp.begin('x'))!;

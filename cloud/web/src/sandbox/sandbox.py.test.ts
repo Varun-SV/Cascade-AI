@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 type Call = (tool: string, input: Record<string, unknown>) => Promise<{ ok: boolean; output?: string; error?: string }>;
 let call: Call;
 let setPackages: (names: string[]) => void;
+let listed: () => string[];
 
 beforeAll(async () => {
   const { loadPyodide } = await import('pyodide');
@@ -15,6 +16,7 @@ beforeAll(async () => {
   py.runPython(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sandbox.py'), 'utf8'));
   const fn = py.globals.get('call') as (tool: string, input: string) => Promise<string>;
   call = async (tool, input) => JSON.parse(await fn(tool, JSON.stringify(input)));
+  listed = () => (JSON.parse((py.globals.get('list_files') as () => string)()) as Array<{ path: string }>).map((f) => f.path);
   setPackages = (names) => py.globals.set('AVAILABLE_PACKAGES', py.toPy(names));
 }, 60_000);
 
@@ -35,6 +37,12 @@ describe('the sandbox shell', () => {
     await call('file_write', { path: 's.py', content: 'import sys\nprint(sys.argv[1:])\nsys.exit(3)\n' });
     expect(await sh('python s.py x y')).toBe("Exit 3:\n['x', 'y']\n");
     expect(await sh('echo 5 | python -c "import sys; print(int(sys.stdin.read())*2)"')).toBe('10\n');
+  });
+
+  it('lists the files there are, a link that leads nowhere or not', async () => {
+    await sh('mkdir links && echo x > links/real.txt');
+    await call('run_code', { code: "import os\nos.symlink('/nowhere', 'links/broken')" });
+    expect(listed().filter((f) => f.startsWith('links/'))).toEqual(['links/real.txt']);
   });
 
   it('writes a file from a here-document, even one full of > and quotes, and makes no other files', async () => {

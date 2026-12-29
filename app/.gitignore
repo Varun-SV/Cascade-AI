@@ -1,5 +1,6 @@
 # Build output
 dist-renderer/
+dist-runner/
 dist-electron/
 dist-app/
 node_modules/

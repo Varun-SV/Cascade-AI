@@ -28,8 +28,9 @@ import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { folderProblem, startingFolder } from './workspace-folder';
 import { createFolderSwitch, whyNotUnderATask } from './folder-switch';
+import { RUNNER_ORIGIN, RUNNER_SCHEME, hasRunner, leavesRunner, serveRunner } from './python-runner';
 import { appPage, keepOnPage } from './window-links';
-import { insideWorkspace, isRunnable } from './file-access';
+import { insideWorkspace, isRunnable, readPicture } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
 const isDev = process.env.ELECTRON_DEV === '1';
@@ -387,6 +388,15 @@ function setupAutoUpdate(): void {
 
 // ─── IPC handlers ─────────────────────────────────────────────────────────────
 function registerIPC(): void {
+  ipcMain.handle('sandbox:python', () => (hasRunner(RUNNER_DIR) ? RUNNER_ORIGIN : null));
+  // The app's own menu for the right button, in a field: as the keys for it do it.
+  ipcMain.handle('edit:do', (event, what: unknown) => {
+    if (what === 'cut') event.sender.cut();
+    else if (what === 'copy') event.sender.copy();
+    else if (what === 'paste') event.sender.paste();
+    else if (what === 'selectAll') event.sender.selectAll();
+  });
+
   // Appearance: read/write the System/Light/Dark preference. The renderer's
   // useTheme hook resolves this into a concrete `data-theme` on <html>.
   ipcMain.handle('theme:get', () => ({
@@ -528,6 +538,8 @@ function registerIPC(): void {
     const data: Buffer = await readFile(filePath);
     return { ok: true, url: `data:${mime};base64,${data.toString('base64')}` };
   });
+  // A picture a Markdown file names, shown with it (file-access.ts).
+  ipcMain.handle('fs:readPicture', (_e, filePath: unknown) => (typeof filePath === 'string' ? readPicture(getWorkspacePath(), filePath) : null));
   ipcMain.handle('fs:openPath', async (_e, filePath: string) => {
     if (!(await inWorkspace(filePath))) return { ok: false, error: 'Only files in the workspace can be opened from here.' };
     if (isRunnable(filePath)) return { ok: false, error: 'Programs and scripts are not opened from here. Use Show in folder.' };
@@ -1077,6 +1089,8 @@ function createWindow(): void {
     mainWindow.loadURL('app://./index.html');
   }
 
+  mainWindow.webContents.on('will-frame-navigate', (event) => { if (leavesRunner(event.frame?.url ?? '', event.url)) event.preventDefault(); });
+
   // Only this window's closing clears it: an older one closing later never forgets a newer one.
   const win = mainWindow;
   win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
@@ -1139,8 +1153,10 @@ function createTray(): void {
 }
 
 // ─── App lifecycle ─────────────────────────────────────────────────────────────
+const RUNNER_DIR = join(__dirname, '../dist-runner');
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { secure: true, standard: true, supportFetchAPI: true } },
+  { scheme: RUNNER_SCHEME, privileges: { secure: true, standard: true, supportFetchAPI: true } },
 ]);
 
 // Diagnostic: GET {baseUrl}/models via the core's nodeHttpFetch — the SAME path
@@ -1171,6 +1187,9 @@ app.whenReady().then(async () => {
     const filePath = join(__dirname, '../dist-renderer', url === '/' ? '/index.html' : url);
     return electronNet.fetch(pathToFileURL(filePath).toString());
   });
+
+  // The Python sandbox, on an origin of its own.
+  protocol.handle(RUNNER_SCHEME, (request) => serveRunner(request, RUNNER_DIR, isDev ? 'http://localhost:5173' : 'app://.'));
 
   // Apply the saved appearance preference before the first paint so native
   // chrome (title-bar overlay, scrollbars) opens in the right mode.

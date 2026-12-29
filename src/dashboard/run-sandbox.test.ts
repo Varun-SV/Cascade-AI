@@ -1,0 +1,206 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { io, type Socket } from 'socket.io-client';
+import parser from 'socket.io-msgpack-parser';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Cascade } from '../core/cascade.js';
+import { MemoryStore } from '../memory/store.js';
+import type { Checkpoints } from '../core/checkpoints.js';
+import type { ToolRegistry } from '../tools/registry.js';
+import type { CascadeConfig, CascadeRunOptions, CascadeRunResult, ToolExecuteOptions } from '../types.js';
+import { openSqlite } from '../utils/sqlite.js';
+import { dropSandboxFolder, forSandbox, sandboxFrom } from './run-sandbox.js';
+import { DashboardServer } from './server.js';
+
+const hasSqlite = (() => { try { openSqlite(':memory:').close(); return true; } catch { return false; } })();
+const config = {
+  version: '1.0', defaultIdentityId: 'default', providers: [], models: {},
+  tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: true },
+  hooks: {}, dashboard: { port: 0, auth: false, teamMode: 'single' }, telemetry: { enabled: false },
+  memory: { maxSessionMessages: 10, autoSummarizeAt: 1000, retentionDays: 1 }, theme: 'cascade', autonomy: 'auto',
+  workspace: { cascadeMdPath: 'CASCADE.md', configPath: '.cascade/config.json', keystorePath: '.cascade/keystore.enc', auditLogPath: '.cascade/audit.log' },
+} as unknown as CascadeConfig;
+
+describe('the settings of a run in a sandbox', () => {
+  it('leave out whatever would act on this computer', () => {
+    const own = { ...config, hooks: { beforeTool: [{ command: 'x' }] }, enableToolCreation: true,
+      tools: { ...config.tools, mcpServers: [{ name: 'files', command: 'x' }], plugins: ['./mine.js'], disabledTools: ['web_fetch'] } } as unknown as CascadeConfig;
+    expect(forSandbox(own)).toMatchObject({
+      hooks: {}, enableToolCreation: false,
+      tools: { enabledTools: ['web_search', 'web_fetch'], disabledTools: ['web_fetch', 'generate_document', 'generate_speech', 'generate_video', 'transcribe_audio'], mcpServers: [], plugins: [], browserEnabled: false },
+    });
+    // The person's own limits stay.
+    expect(forSandbox({ ...config, tools: { ...config.tools, enabledTools: ['shell', 'web_fetch'] } }).tools.enabledTools).toEqual(['web_fetch']);
+  });
+
+  it('keep the engine from the project\'s code index and from the person\'s plugins', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sandbox-engine-'));
+    try {
+      const at = path.join(dir, 'index.db');
+      const plugin = path.join(dir, 'plugin.mjs');
+      fs.writeFileSync(plugin, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(dir, 'ran'))}, ''); export default { name: 'p', tools: [] };`);
+      const own = { ...config, tools: { ...config.tools, browserEnabled: false }, providers: [{ type: 'openai', apiKey: 'sk-test' }], codeIndex: { enabled: true, dbPath: at }, plugins: [plugin] } as unknown as CascadeConfig;
+      const left = async (cfg: CascadeConfig) => {
+        await new Cascade(cfg, dir).init().catch(() => { /* there is no model here, which is not what this is about */ });
+        return ['index.db', 'ran'].filter((f) => fs.existsSync(path.join(dir, f)));
+      };
+      expect(await left(forSandbox(own))).toEqual([]);
+      // On this computer both are used: this test would notice them.
+      expect(await left(own)).toEqual(['index.db', 'ran']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('has a marked-up copy of a picture that came with the message in the sandbox as well', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sandbox-picture-'));
+    try {
+      // Without the web there is nothing to mark up until a picture comes with a message.
+      const engine = new Cascade(forSandbox({ ...config, tools: { ...config.tools, enabledTools: [] } }), dir);
+      const copied: string[] = [];
+      engine.setRemoteWorkspaceMedia({ mirror: async (a) => { copied.push(a.mimeType); return `images/${a.filename}`; } });
+      const inside = engine as unknown as { ensureImageViewingTools(): void; toolRegistry: ToolRegistry; imageAssets: { set(at: string, image: object): void } };
+      expect(inside.toolRegistry.hasTool('annotate_image')).toBe(false);
+      inside.ensureImageViewingTools();
+      const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+      inside.imageAssets.set('attached.png', { bytes: dot, mime: 'image/png', width: 1, height: 1 });
+      const out = String(await inside.toolRegistry.execute('annotate_image', { image: 'attached.png', marks: [{ shape: 'box', box: [0, 0, 1, 1] }] }, { tierId: 'w' } as ToolExecuteOptions));
+      expect([copied, out]).toEqual([['image/png'], expect.stringContaining('A copy is in the workspace at images/attached-marked-')]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('are never those of this computer for a place this version does not know', () => {
+    expect([sandboxFrom(undefined), sandboxFrom('python'), sandboxFrom('linux')]).toEqual([undefined, 'python', 'linux']);
+    for (const odd of ['windows', '', 1, {}]) expect(() => sandboxFrom(odd)).toThrow(/nothing was run/);
+  });
+});
+
+describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
+  let dir = '';
+  let server: DashboardServer;
+  let window: Socket;
+  const before = process.env['CASCADE_GLOBAL_DIR'];
+  /** What each run was, as the engine got it. */
+  let runs: Array<{ tools: string[]; prompt: string; asked?: string; folder: string }> = [];
+  let during: (tools: ToolRegistry) => Promise<string> = async () => 'done';
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sandbox-'));
+    process.env['CASCADE_GLOBAL_DIR'] = path.join(dir, 'global');
+    fs.mkdirSync(path.join(dir, 'project'));
+    runs = [];
+    during = async () => 'done';
+    vi.spyOn(Cascade.prototype, 'run').mockImplementation(async function (this: Cascade, options: CascadeRunOptions) {
+      const inside = this as unknown as { toolRegistry: ToolRegistry; workspacePath: string };
+      runs.push({ tools: inside.toolRegistry.getToolDefinitions().map((t) => t.name).sort(), prompt: options.prompt, ...(options.routingPrompt ? { asked: options.routingPrompt } : {}), folder: inside.workspacePath });
+      return { output: await during(inside.toolRegistry), taskId: 't', durationMs: 1, usage: { totalTokens: 1, estimatedCostUsd: 0 } } as unknown as CascadeRunResult;
+    });
+    const store = new MemoryStore(path.join(dir, 'memory.db'));
+    server = new DashboardServer(config, store, path.join(dir, 'project'));
+    Object.assign(server, { port: 0, globalStore: store });
+    await server.start();
+    const { port } = (server as unknown as { httpServer: { address(): { port: number } } }).httpServer.address();
+    window = io(`http://127.0.0.1:${port}`, { transports: ['websocket'], parser });
+    await new Promise<void>((r) => { window.on('connect', () => r()); });
+  });
+  afterEach(async () => {
+    // A run in auto mode on this computer is recorded once more after its answer went out, by git in the folder removed below.
+    await expect.poll(() => server.isWorking()).toBe(false);
+    const { checkpointEnds, checkpointsFor } = server as unknown as { checkpointEnds: Map<string, Promise<unknown>>; checkpointsFor: Map<string, Checkpoints> };
+    await Promise.all(checkpointEnds.values());
+    await Promise.all([...checkpointsFor.values()].map((c) => c.idle()));
+    window.disconnect();
+    await server.stop();
+    vi.restoreAllMocks();
+    if (before === undefined) delete process.env['CASCADE_GLOBAL_DIR']; else process.env['CASCADE_GLOBAL_DIR'] = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Sends a message, and waits for how it ends. */
+  const send = (sandbox?: string) => new Promise<{ output?: string; error?: string }>((done) => {
+    window.once('session:complete', (e: { result: { output: string } }) => done({ output: e.result.output }));
+    window.once('session:error', (e: { error: string }) => done({ error: e.error }));
+    window.emit('cascade:run', { prompt: 'Add these up', sessionId: 'chat', ...(sandbox ? { sandbox } : {}) });
+  });
+  /** A window with a sandbox in it, which says what it was asked to run. */
+  const serve = () => {
+    const ran: unknown[] = [];
+    const say = (key: string, frame: object) => window.emit('sandbox:frame', { key, frame: JSON.stringify({ v: 1, ...frame }) });
+    window.on('sandbox:open', ({ key, ...about }: { key: string }) => {
+      ran.push(about);
+      say(key, { t: 'ready', label: 'Python sandbox in the Cascade app', tools: [{ name: 'shell', description: 'run', inputSchema: { type: 'object', properties: { command: { type: 'string' } } } }] });
+    });
+    window.on('sandbox:frame', ({ key, frame }: { key: string; frame: string }) => {
+      const call = JSON.parse(frame) as { t: string; id: string; tool: string; input: unknown };
+      if (call.t !== 'call') return;
+      ran.push([call.tool, call.input]);
+      say(key, { t: 'result', id: call.id, ok: true, output: '6' });
+    });
+    window.on('sandbox:close', () => ran.push('closed'));
+    return ran;
+  };
+
+  it('has the sandbox\'s tools and the web, and nothing of this computer', async () => {
+    const ran = serve();
+    during = async (tools) => tools.execute('shell', { command: 'echo $((1+2+3))' }, { tierId: 'w' } as ToolExecuteOptions).then(String);
+    expect(await send('python')).toEqual({ output: '6' });
+    expect(ran.slice(0, 2)).toEqual([{ runtime: 'python', chat: 'chat' }, ['shell', { command: 'echo $((1+2+3))' }]]);
+    await expect.poll(() => ran.at(-1)).toBe('closed');
+    const [run] = runs;
+    for (const own of ['file_read', 'file_write', 'file_edit', 'file_delete', 'git', 'github', 'run_code', 'grep', 'glob', 'browser', 'browser_control', 'read_current_page', 'generate_document', 'pdf_create']) expect(run!.tools).not.toContain(own);
+    expect(run!.tools).toEqual(expect.arrayContaining(['shell', 'web_search', 'web_fetch']));
+    expect(path.dirname(run!.folder)).toBe(path.join(dir, 'global', 'sandbox'));
+    expect(path.basename(run!.folder)).toMatch(/^[0-9a-f]{32}$/);
+    expect(run!.prompt).toMatch(/^You have a sandbox in the Cascade app .*Add these up$/s);
+    // What kind of request it is, is judged by the request: "hi" is still small talk.
+    expect(run!.asked).toBe('Add these up');
+    // Nothing was put there, so nothing is left. What a run keeps there goes with its chat.
+    await expect.poll(() => fs.existsSync(run!.folder)).toBe(false);
+    during = async () => { fs.writeFileSync(path.join(run!.folder, 'made.png'), 'x'); return 'made'; };
+    await send('python');
+    expect(fs.existsSync(path.join(run!.folder, 'made.png'))).toBe(true);
+    dropSandboxFolder('another chat');
+    expect(fs.existsSync(run!.folder)).toBe(true);
+    dropSandboxFolder('chat');
+    expect(fs.existsSync(run!.folder)).toBe(false);
+    runs = [runs[0]!];
+    // The next message can work on this computer again.
+    during = async () => 'here';
+    await send();
+    expect(runs[1]).toMatchObject({ folder: path.join(dir, 'project'), prompt: expect.not.stringContaining('sandbox') as string });
+    expect(runs[1]!.tools).toEqual(expect.arrayContaining(['file_write', 'git']));
+  });
+
+  it('ends, and leaves nothing behind that looks like work, where its folder can\'t be made', async () => {
+    const ran = serve();
+    fs.mkdirSync(path.join(dir, 'global'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'global', 'sandbox'), 'a file where the folder would be');
+    expect((await send('python')).error).toMatch(/EEXIST|ENOTDIR/);
+    expect([ran, runs, server.isWorking()]).toEqual([[], [], false]);
+    // The next message works.
+    expect(await send()).toEqual({ output: 'done' });
+  });
+
+  it('opens nothing for a request that was stopped before its turn came, and is a stop, not a failure', async () => {
+    const ran = serve();
+    // The files of an earlier run are still being put back: a new one waits for that.
+    let undone!: () => void;
+    Object.assign(server, { undoing: new Promise<void>((r) => { undone = r; }) });
+    const ended = new Promise<Record<string, unknown>>((r) => { window.once('session:complete', r); window.once('session:error', r); });
+    window.emit('cascade:run', { prompt: 'Add these up', sessionId: 'chat', sandbox: 'linux' });
+    await expect.poll(() => server.isWorking()).toBe(true);
+    window.emit('session:halt', { sessionId: 'chat' });
+    await new Promise((r) => { setTimeout(r, 100); });
+    undone();
+    expect(await ended).toMatchObject({ sessionId: 'chat', stopped: true });
+    expect([ran, runs]).toEqual([[], []]);
+    await expect.poll(() => server.isWorking()).toBe(false);
+    expect((server as unknown as { store: MemoryStore }).store.listRuntimeSessions().map((s) => [s.sessionId, s.status])).toEqual([['chat', 'COMPLETED']]);
+  });
+
+  it('is not run at all where the sandbox can\'t start, or there is none of that name', async () => {
+    window.on('sandbox:open', ({ key }: { key: string }) => window.emit('sandbox:failed', { key, error: 'Its page could not be loaded' }));
+    expect((await send('linux')).error).toBe('Its page could not be loaded. This run was not started. Try again, or let it work on this computer.');
+    expect((await send('windows')).error).toMatch(/nothing was run/);
+    expect(runs).toEqual([]);
+  });
+});

@@ -24,6 +24,9 @@ import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { globalDir, statePath, STATE } from '../config/project-state.js';
 import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
+import { DELIVERY_IN_APP, dropSandboxFolder, forSandbox, sandboxFolder, tidySandboxFolder } from './run-sandbox.js';
+import { IN_THE_APP, SandboxRunError, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
+import { remoteWorkspaceMedia } from '../workspace/remote-media.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
 import { withAdded } from '../core/steering/changes.js';
 import { tookIn } from '../core/steering/standing.js';
@@ -172,6 +175,9 @@ export function redactProviderSecrets(config: CascadeConfig): CascadeConfig {
 }
 
 const BUSY_FILES = 'Cascade is still working. Stop the run first, or wait until it is done.';
+
+/** The same folder however it is written, as the desktop app groups chats by it (app/src/lib/projects.ts). */
+const folderKey = (folder: string): string => folder.replace(/[\\/]+/g, '/').replace(/(?<=.)\/$/, '');
 
 export class DashboardServer {
   private app: express.Application;
@@ -391,7 +397,7 @@ export class DashboardServer {
       return { refused, snapshot: settingsSnapshot(this.config) };
     });
 
-    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking, waited) => {
+    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking, waited, sandbox) => {
       const sessionId = requestedSessionId ?? randomUUID();
       if (!this.admit(sessionId, waited, socketId)) return;
       const abortController = new AbortController();
@@ -410,15 +416,28 @@ export class DashboardServer {
       if (forceTier) cfg = { ...cfg, routing: { ...cfg.routing, forceTier: forceTier as 'T1' | 'T2' | 'T3' } };
       // The run's thinking level, from the composer.
       if (thinking) cfg = { ...cfg, thinking };
-      const folder = this.workspacePath;
-      const cascade = this.cascadeFor(cfg, folder, sessionId);
+      let folder: string;
+      let cascade: Cascade;
+      try {
+        // In a sandbox nothing of this computer is there for the run, the open folder and its settings' tools included.
+        folder = sandbox ? sandboxFolder(sessionId) : this.workspacePath;
+        if (sandbox) cfg = forSandbox(cfg);
+        cascade = this.cascadeFor(cfg, folder, sessionId);
+      } catch (err) {
+        // It has not begun, a full disk say, but it is listed as at work since: that has to end, or no other folder could be opened.
+        this.activeControllers.delete(sessionId);
+        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+        this.noteEnd(sessionId, 'failed');
+        this.emitToSessionClients(socketId, sessionId, 'session:error', { sessionId, error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
       const progress = new RunProgress();
       this.progress.set(sessionId, progress);
       for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
-      if (this.currentPageProvider) cascade.setCurrentPageProvider(this.currentPageProvider);
-      if (this.browserController) cascade.setBrowserController(this.browserController, this.browserActorRelease);
+      if (this.currentPageProvider && !sandbox) cascade.setCurrentPageProvider(this.currentPageProvider);
+      if (this.browserController && !sandbox) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
       // Addressed by session, not by the socket that started the run: a
       // reconnect gives the same client a NEW socket id, and events aimed at
@@ -435,8 +454,10 @@ export class DashboardServer {
       cascade.on('tier:thinking', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'tier:thinking', { sessionId, ...(e as object) });
       });
+      let unrecorded: string | undefined;
       cascade.on('permission:user-required', (e: unknown) => {
-        this.emitToSessionClients(socketId, sessionId, 'permission:user-required', { sessionId, ...(e as object) });
+        // In auto mode without a checkpoint every change asks. Said with the question, or it looks as if auto mode did nothing.
+        this.emitToSessionClients(socketId, sessionId, 'permission:user-required', { sessionId, ...(e as object), ...(unrecorded ? { unrecorded } : {}) });
       });
       cascade.on('peer:message', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'peer:message', peerEventForSession(sessionId, e));
@@ -474,10 +495,21 @@ export class DashboardServer {
       });
 
       await this.undoing;
-      const checkpoint = await this.beginCheckpoint(cfg, folder, prompt);
+      const checkpoint: Awaited<ReturnType<DashboardServer['beginCheckpoint']>> = sandbox ? { options: {}, end: () => undefined } : await this.beginCheckpoint(cfg, folder, prompt);
+      unrecorded = checkpoint.problem;
+      let place: Awaited<ReturnType<typeof openPageSandbox>> | undefined;
       try {
+        if (sandbox) {
+          const window = this.socket.transportOf(socketId);
+          if (!window) throw new Error('The window closed before the sandbox could start, so nothing was run.');
+          place = await openPageSandbox(window, sandbox, { chat: sessionId, signal: abortController.signal, place: IN_THE_APP });
+          cascade.addRemoteTools(place.remote.tools);
+          cascade.setRemoteWorkspaceMedia(remoteWorkspaceMedia(place.remote));
+        }
         const running = cascade.run({
-          prompt: runPrompt,
+          prompt: place && sandbox ? `${sandboxGuidance(place.remote, sandbox, DELIVERY_IN_APP, [], IN_THE_APP.inside)}\n\n---\n\n${runPrompt}` : runPrompt,
+          // Judged by what was asked: with the words on the sandbox before it, "hi" would be taken for work.
+          ...(place ? { routingPrompt: runPrompt } : {}),
           shownPrompt: prompt,
           sessionId,
           ...(files.images.length ? { images: files.images } : {}),
@@ -506,10 +538,13 @@ export class DashboardServer {
         });
         this.throttledBroadcast('workspace');
       } catch (err) {
-        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
+        // Stopped while its sandbox was getting ready is a stop, not a failure, and is kept as other stops are.
+        const stopped = err instanceof SandboxRunError && abortController.signal.aborted;
+        this.persistRunEnd(sessionId, title, prompt, undefined, stopped ? 'COMPLETED' : 'FAILED', undefined, cascade.filesOfRun?.());
         this.captureWhy(sessionId, cascade);
-        this.noteEnd(sessionId, 'failed');
-        this.emitToSessionClients(socketId, sessionId, 'session:error', {
+        this.noteEnd(sessionId, stopped ? 'stopped' : 'failed');
+        if (stopped) this.emitToSessionClients(socketId, sessionId, 'session:complete', { sessionId, result: { output: '' }, stopped: true });
+        else this.emitToSessionClients(socketId, sessionId, 'session:error', {
           sessionId,
           error: err instanceof Error ? err.message : String(err),
         });
@@ -518,6 +553,8 @@ export class DashboardServer {
         void this.emitRunAccounting((e, p) => this.emitToSessionClients(socketId, sessionId, e, p), sessionId, cascade,
           { prompt, output: '', outcome: abortController.signal.aborted ? 'stopped' : 'failed', durationMs: 0, copyTurn: true });
       } finally {
+        place?.release('the run is over');
+        if (sandbox) tidySandboxFolder(sessionId);
         checkpoint.end();
         this.activeSessions.delete(sessionId);
         this.progress.delete(sessionId);
@@ -734,6 +771,59 @@ export class DashboardServer {
     try { return await doing; } finally { await over; }
   }
 
+  /** Deletes these chats, here and in this computer's own list, and tells every window. */
+  private deleteChats(ids: readonly string[], stores: readonly MemoryStore[] = [this.store]): void {
+    for (const id of ids) {
+      this.changes.keep(id);
+      for (const store of stores) {
+        store.deleteSession(id);
+        store.deleteRuntimeSession(id);
+      }
+      dropSandboxFolder(id);
+      this.getGlobalStore().deleteRuntimeSession(id);
+      this.socket.broadcast('session:deleted', { sessionId: id });
+    }
+  }
+
+  /**
+   * Deletes all chats of a project, and says which. Null where one of them is being worked on.
+   *
+   * Chats are kept with the folder the app was started in, so those of one project can be in several
+   * places: from an earlier start in that very folder, or in another one. All of them are in Cascade's own
+   * folder (config/project-state.ts), so no project's is touched, and one that is gone from the disk is found.
+   */
+  private deleteProject(folder: string): string[] | null {
+    const matches = (of: string) => folderKey(of) === folderKey(folder);
+    const opened: MemoryStore[] = [];
+    try {
+      const kept = path.join(globalDir(), 'projects');
+      const closed: string[] = [];
+      // Not those set aside, of an earlier folder in the same place.
+      for (const name of fs.existsSync(kept) ? fs.readdirSync(kept).filter((n) => /-[0-9a-f]{12}$/.test(n)) : []) {
+        const file = path.join(kept, name, STATE.memoryDb);
+        if (!fs.existsSync(file)) continue;
+        try { opened.push(new MemoryStore(file)); } catch {
+          let of = '';
+          try { of = (JSON.parse(fs.readFileSync(path.join(kept, name, 'project.json'), 'utf8')) as { path?: string }).path ?? ''; } catch { /* not known whose it is */ }
+          closed.push(of || name);
+        }
+      }
+      const stores = [...new Set([this.store, ...this.folderStores.values(), ...opened])];
+      const ids = [...new Set(stores.flatMap((store) => store.chatsIn(matches)))];
+      if (ids.some((id) => this.isBusy(id))) return null;
+      // One that can't be opened may hold chats of this project: its own does, and so does another where this
+      // computer's list knows of one that was not found. Nothing is deleted then, rather than taken off the list only.
+      const listed = this.getGlobalStore().chatsIn(matches);
+      if (closed.some(matches) || (closed.length > 0 && listed.some((id) => !ids.includes(id)))) {
+        throw new Error(`The chats kept with ${closed.join(', ')} could not be opened, and some of this project are there. Nothing was deleted.`);
+      }
+      this.deleteChats(ids, stores);
+      // What this computer's list still has of it, though the chat itself is gone.
+      for (const id of listed) this.getGlobalStore().deleteRuntimeSession(id);
+      return ids;
+    } finally { for (const store of opened) store.close(); }
+  }
+
   /** Whether a run of this chat is at work. */
   private isBusy(sessionId: string): boolean { return this.activeSessions.has(sessionId) || this.activeControllers.has(sessionId); }
 
@@ -760,6 +850,8 @@ export class DashboardServer {
   private async beginCheckpoint(cfg: CascadeConfig, workspacePath: string, label: string): Promise<{
     options: { undoable?: boolean; checkpointed?: (paths: string[]) => Promise<boolean> };
     end: () => void;
+    /** In auto mode, why the project could not be recorded. */
+    problem?: string;
   }> {
     const none = { options: {}, end: () => undefined };
     if (cfg.autonomy !== 'auto') return none;
@@ -774,7 +866,7 @@ export class DashboardServer {
     // /undo would take that run for one that never finished (as the CLI's checkpointEndRef).
     await this.checkpointEnds.get(workspacePath);
     const cp = await chosen.begin(label).catch(() => null);
-    if (!cp) return none;
+    if (!cp) return { ...none, problem: chosen.problem ?? 'something went wrong' };
     return {
       options: { undoable: true, checkpointed: (paths: string[]) => chosen.covers(paths) },
       end: () => { this.checkpointEnds.set(workspacePath, chosen.end(cp).catch(() => undefined)); },
@@ -1669,6 +1761,7 @@ export class DashboardServer {
       this.changes.keep(sessionId);
       this.store.deleteSession(sessionId);
       this.store.deleteRuntimeSession(sessionId);
+      dropSandboxFolder(sessionId);
 
       const globalDbPath = path.join(os.homedir(), GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE);
       const globalStore = new MemoryStore(globalDbPath);
@@ -1801,28 +1894,33 @@ export class DashboardServer {
 
     this.app.delete('/api/sessions', auth, (req: Request, res: Response) => {
       const body = req.body as { ids?: string[] } | undefined;
-      const globalDbPath = path.join(os.homedir(), GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE);
-
       if (body?.ids && Array.isArray(body.ids) && body.ids.length > 0) {
-        // Bulk delete specific sessions by IDs
-        const globalStore = new MemoryStore(globalDbPath);
-        try {
-          for (const id of body.ids) {
-            this.changes.keep(id);
-            this.store.deleteSession(id);
-            this.store.deleteRuntimeSession(id);
-            globalStore.deleteRuntimeSession(id);
-            this.socket.broadcast('session:deleted', { sessionId: id });
-          }
-        } finally {
-          globalStore.close();
-        }
+        this.deleteChats(body.ids);
         res.json({ ok: true, deleted: body.ids.length });
+      } else if (Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding']) {
+        // It says something, but not which: a list that is empty, or one that did not arrive as JSON. Never taken for "all".
+        res.status(400).json({ error: 'No chats were named, so none was deleted.' });
+        return;
       } else {
-        // Delete all sessions (original behavior)
         this.store.deleteAllSessions();
+        dropSandboxFolder();
         res.json({ ok: true });
       }
+      this.socket.broadcast('runtime:refresh', { scope: 'workspace' });
+      this.socket.broadcast('runtime:refresh', { scope: 'global' });
+    });
+
+    // A project: the chats of one folder, all of them. The folder itself is not touched.
+    this.app.delete('/api/projects', auth, (req: Request, res: Response) => {
+      const folder = (req.body as { folder?: unknown } | undefined)?.folder;
+      if (typeof folder !== 'string') { res.status(400).json({ error: 'No project was named, so nothing was deleted.' }); return; }
+      let ids: string[] | null;
+      try { ids = this.deleteProject(folder); } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      if (!ids) { res.status(409).json({ error: 'busy' }); return; }
+      res.json({ ok: true, ids });
       this.socket.broadcast('runtime:refresh', { scope: 'workspace' });
       this.socket.broadcast('runtime:refresh', { scope: 'global' });
     });

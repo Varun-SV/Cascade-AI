@@ -14,6 +14,7 @@ npmRebuild: false
 
 files:
   - dist-renderer/**
+  - dist-runner/**
   - dist-electron/**
   - assets/**
   # Ship every PRODUCTION dependency the main process requires at runtime

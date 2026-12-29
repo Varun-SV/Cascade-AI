@@ -92,7 +92,7 @@ function compressedCopies(fileName: string, source: Buffer | string): Array<{ fi
   ];
 }
 
-function pyodideRunnerFiles(): Plugin {
+function pyodideRunnerFiles(compress: boolean): Plugin {
   const base = `pyodide/v${pyodideVersion}/`;
   return {
     name: 'cascade-pyodide-runner-files',
@@ -100,7 +100,7 @@ function pyodideRunnerFiles(): Plugin {
     async generateBundle() {
       const emit = (fileName: string, source: Buffer | string) => {
         this.emitFile({ type: 'asset', fileName, source });
-        for (const c of compressedCopies(fileName, source)) this.emitFile({ type: 'asset', ...c });
+        if (compress) for (const c of compressedCopies(fileName, source)) this.emitFile({ type: 'asset', ...c });
       };
       for (const name of CORE_FILES) emit(`${base}${name}`, fs.readFileSync(path.join(pyodideDir, name)));
       const lock = JSON.parse(fs.readFileSync(path.join(pyodideDir, 'pyodide-lock.json'), 'utf8')) as Lock;
@@ -119,14 +119,15 @@ function pyodideRunnerFiles(): Plugin {
   };
 }
 
-export default defineConfig({
+/** The runner's build: the website serves compressed copies beside the files, the desktop app has them on disk. */
+export const runnerConfig = ({ outDir, compress }: { outDir: string; compress: boolean }) => defineConfig({
   root: path.join(here, 'runner'),
   base: '/',
   publicDir: false,
-  plugins: [pyodideRunnerFiles()],
+  plugins: [pyodideRunnerFiles(compress)],
   worker: { format: 'es' },
   build: {
-    outDir: path.join(here, 'dist-runner'),
+    outDir,
     emptyOutDir: true,
     target: 'es2022',
     // Nothing inlined as a data: URL: the runner's CSP allows its own files only.
@@ -135,3 +136,5 @@ export default defineConfig({
     rollupOptions: { input: path.join(here, 'runner/runner.html') },
   },
 });
+
+export default runnerConfig({ outDir: path.join(here, 'dist-runner'), compress: true });

@@ -59,6 +59,8 @@ export interface Checkpoint {
    * says either, so /undo leaves them unless forced, and says which.
    */
   ambiguous?: string[];
+  /** Files the run may have written that could not be read when it ended: /undo leaves them, and says so. */
+  unread?: string[];
 }
 
 export interface UndoResult {
@@ -68,7 +70,7 @@ export interface UndoResult {
   restored: string[];
   /** Files the runs made, now removed. */
   removed: string[];
-  /** Files changed since the run by someone else, left as they are. */
+  /** Files changed since the run by someone else, or that can't be read, so that nobody can tell: left as they are. */
   skipped: string[];
   /** Repositories nested in the project, which a checkpoint records only as a pointer: not touched. */
   nested?: string[];
@@ -125,6 +127,13 @@ export class Checkpoints {
     this.indexFile = path.join(dir, 'checkpoints.json');
   }
 
+  private whyNot?: string;
+  /**
+   * Why the last run could not be recorded, to be said after "Cascade could not record this
+   * folder:". Undefined where it was. Nobody can guess it from a run that asks about everything.
+   */
+  get problem(): string | undefined { return this.whyNot; }
+
   /** Every checkpoint, oldest first. */
   list(): Checkpoint[] {
     try {
@@ -141,12 +150,16 @@ export class Checkpoints {
     await this.upkeep;
     // Kept from before the snapshot: nothing the run writes can come before it.
     const rec = openAuthorship(this.root);
-    const before = await this.snapshot('before a run').catch(() => null);
+    const missed: string[] = [];
+    const before = await this.snapshot('before a run', missed, true).catch((e: unknown) => { this.whyNot = reasonOf(e); return null; });
     if (!before) { closeAuthorship(rec); return null; }
+    this.whyNot = undefined;
     const all = this.list();
     // What the snapshot left out, as the rules are now: folders collapsed.
     const ignored = (await this.git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']).catch(() => ''))
       .split('\0').filter(Boolean);
+    // What could not be read is not in it either: a write to it asks, and /undo leaves it be.
+    ignored.push(...missed.filter((p) => !ignored.includes(p)));
     const cp: Checkpoint = {
       n: (all.at(-1)?.n ?? 0) + 1, label: oneLine(label, 80), at: new Date().toISOString(), before,
       ...(ignored.length ? { ignored } : {}),
@@ -165,7 +178,8 @@ export class Checkpoints {
     const rec = this.authorship.get(cp.n);
     this.authorship.delete(cp.n);
     const authored = rec ? closeAuthorship(rec) : null;
-    const after = await this.snapshot('after a run').catch(() => null);
+    const missed: string[] = [];
+    const after = await this.snapshot('after a run', missed).catch(() => null);
     if (!after) return cp;
     // With the run's own writes known, it changed only those; the rest of the
     // difference is another program's — unless one of the run's own commands
@@ -195,7 +209,11 @@ export class Checkpoints {
     const counted = wrote ? new Set([...wrote, ...(ambiguous ?? [])]) : null;
     const changed = all.filter(([, p]) => !counted || counted.has(p)).length;
     await this.git(['update-ref', `refs/cascade/${cp.n}-after`, after]).catch(() => undefined);
-    const done: Checkpoint = { ...cp, after, changed, ...(wrote ? { wrote } : {}), ...(ambiguous?.length ? { ambiguous } : {}) };
+    // What the run may have written but can't be read now: the snapshot does not say what it left there, so
+    // /undo can't put it back by itself, and has to say that. Not a file it had nothing to do with.
+    const unread = missed.filter((p) => !(cp.ignored ?? []).includes(p)
+      && (!authored?.tracked || p in authored.states || changedDuringCommands(this.root, p, authored.commands)));
+    const done: Checkpoint = { ...cp, after, changed, ...(unread.length ? { unread } : {}), ...(wrote ? { wrote } : {}), ...(ambiguous?.length ? { ambiguous } : {}) };
     this.save(this.list().map((c) => (c.n === cp.n ? done : c)));
     return done;
   }
@@ -252,7 +270,7 @@ export class Checkpoints {
 
   /** The files a run changed, made or deleted: [status, path], status A (made), D (deleted) or M. */
   async changedBy(cp: Checkpoint): Promise<Array<[string, string]>> {
-    const after = cp.after ?? (await this.snapshot('now'));
+    const after = cp.after ?? (await this.snapshot('now', []));
     return this.diff(cp.before, after);
   }
 
@@ -272,7 +290,9 @@ export class Checkpoints {
     // by hand later, can't be told. Only when forced.
     const incomplete = runs.filter((r) => !r.after);
     if (incomplete.length && !force) return { runs: [], restored: [], removed: [], skipped: [], incomplete };
-    const now = await this.snapshot('before /undo');
+    // Files that can't be read now: whether somebody changed them since can't be told, so they are left as they are.
+    const locked: string[] = [];
+    const now = await this.snapshot('before /undo', locked);
     // Each path the runs touched: what it was before the FIRST of them that
     // changed it, and what the last of them left it as. A file made by hand
     // between two runs and then edited by the later one goes back to the
@@ -284,6 +304,7 @@ export class Checkpoints {
     const touched = new Map<string, { source: string; leftBy: string }>();
     const foreign = new Set<string>();
     const ambiguous = new Set<string>();
+    const left = new Set<string>();
     for (const run of [...runs].reverse()) {
       const own = run.wrote ? new Set(run.wrote) : null;
       // Only time says who wrote these: taken back when forced, else left and listed.
@@ -297,8 +318,19 @@ export class Checkpoints {
         ambiguous.delete(p);
         touched.set(p, { source: touched.get(p)?.source ?? run.before, leftBy: run.after ?? now });
       }
+      // What couldn't be read when the run ended: what the run left there, and what was changed since, can't be
+      // told apart. Left while it differs, and put back when forced, like any other file changed again since.
+      for (const u of run.unread ?? []) {
+        if (among(u, locked)) { left.add(u); continue; }
+        for (const [status, p] of await this.diff(run.before, now, [u])) {
+          // Made in a folder that was closed to us: by the run, or by anyone.
+          if (status === 'A' && u.endsWith('/')) foreign.add(p);
+          else if (!force) left.add(p);
+          else touched.set(p, { source: touched.get(p)?.source ?? run.before, leftBy: now });
+        }
+      }
     }
-    const skipped: string[] = [];
+    const skipped: string[] = [...left];
     const bySource = new Map<string, string[]>();
     const kept: Array<[string, string]> = [];
     // A nested repository is recorded as a pointer, not its files: putting
@@ -307,7 +339,8 @@ export class Checkpoints {
     for (const rev of [...runs.map((r) => r.before), now]) for (const l of await this.gitlinks(rev)) links.add(l);
     const nested = [...touched.keys()].filter((p) => links.has(p));
     for (const [p, { source, leftBy }] of touched) {
-      if (nested.includes(p)) continue;
+      if (nested.includes(p) || skipped.includes(p)) continue;
+      if (among(p, locked)) { skipped.push(p); continue; }
       if (!force && leftBy !== now && !(await this.same(leftBy, now, p))) { skipped.push(p); continue; }
       kept.push([p, source]);
     }
@@ -321,7 +354,7 @@ export class Checkpoints {
     const restored: string[] = [];
     const removed: string[] = [];
     const unrecorded: string[] = [];
-    const left = [...new Set(runs.flatMap((r) => r.ignored ?? []))];
+    const never = [...new Set(runs.flatMap((r) => r.ignored ?? []))];
     // A folder about to be replaced (by the file it was before, or removed as
     // made by the run) may hold files the checkpoint never recorded, made
     // since and left out by .gitignore: those would go with it. Left alone,
@@ -349,7 +382,7 @@ export class Checkpoints {
       for (const p of paths.filter((x) => status.get(x) === 'A')) {
         // Not in the snapshot only because the .gitignore left it out then:
         // it was there before the run, so it stays.
-        if (among(p, left)) { unrecorded.push(p); continue; }
+        if (among(p, never)) { unrecorded.push(p); continue; }
         this.removeFile(p);
         removed.push(p);
       }
@@ -378,7 +411,10 @@ export class Checkpoints {
       const root = path.resolve(this.root);
       // The home folder or a drive's root would take too long to record and
       // is rarely what a run works in: no checkpoints there.
-      if (root === home || root === path.parse(root).root) return false;
+      if (root === home || root === path.parse(root).root) {
+        this.whyNot = `it is ${root === home ? 'your home folder' : 'a whole drive'}, which is too large. Open the folder of your project instead`;
+        return false;
+      }
       try {
         fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
         if (!fs.existsSync(path.join(this.gitDir, 'HEAD'))) {
@@ -392,14 +428,35 @@ export class Checkpoints {
         fs.writeFileSync(path.join(this.gitDir, 'info', 'attributes'), '* -text -eol -filter -ident -working-tree-encoding\n');
         fs.writeFileSync(path.join(this.dir, 'gitconfig'), '');
         return true;
-      } catch { return false; }
+      } catch (e) { this.whyNot = reasonOf(e); return false; }
     })();
     return this.ready;
   }
 
-  /** A commit of the project as it is now. */
-  private async snapshot(message: string): Promise<string> {
-    await this.git(['add', '--all', '--ignore-errors', '.']);
+  /**
+   * A commit of the project as it is now. A file that can't be read (a database in use on
+   * Windows, a new repository without a commit) does not keep the others from being
+   * recorded: git goes on past it, and says so with exit code 1. Taken for a failure, that
+   * left the whole run without a checkpoint, and auto mode asked about everything.
+   *
+   * What was missed is added to `missed`, and every caller has to heed it: the commit holds
+   * such a file as it was the last time, which is not what is there. With `without`, it does
+   * not hold it at all.
+   */
+  private async snapshot(message: string, missed: string[], without = false): Promise<string> {
+    let whole = true;
+    let said = '';
+    await this.git(['add', '--all', '--ignore-errors', '.'], undefined, [0, 1], (code, err) => { whole = code === 0; said = err; });
+    // A folder that can't be opened is passed over with a warning alone, exit code 0 as well, and is in none
+    // of git's lists: what was in it before the run would be taken for made by it. (In English: see LC_ALL.)
+    const closed = [...said.matchAll(/could not open directory '(.+?)\/?':/g)].map((m) => `${m[1]}/`);
+    if (!whole || closed.length) {
+      const list = async (...what: string[]) => (await this.git(['ls-files', ...what, '-z'])).split('\0').filter(Boolean);
+      const stale = await list('--modified');
+      const never = await list('--others', '--exclude-standard');
+      if (without && stale.length) await this.git(['update-index', '--force-remove', '-z', '--stdin'], stale.join('\0'));
+      missed.push(...new Set([...closed, ...stale, ...never]));
+    }
     const tree = (await this.git(['write-tree'])).trim();
     return (await this.git(['commit-tree', tree, '-m', message])).trim();
   }
@@ -465,7 +522,7 @@ export class Checkpoints {
     fs.renameSync(tmp, this.indexFile);
   }
 
-  private git(args: string[], input?: string, okCodes: number[] = [0]): Promise<string> {
+  private git(args: string[], input?: string, okCodes: number[] = [0], ended?: (code: number, err: string) => void): Promise<string> {
     return new Promise((resolve, reject) => {
       const child = spawn('git', [
         '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'core.fsmonitor=false',
@@ -485,7 +542,7 @@ export class Checkpoints {
           GIT_CONFIG_GLOBAL: path.join(this.dir, 'gitconfig'),
           GIT_AUTHOR_NAME: 'Cascade', GIT_AUTHOR_EMAIL: 'checkpoints@cascade.local',
           GIT_COMMITTER_NAME: 'Cascade', GIT_COMMITTER_EMAIL: 'checkpoints@cascade.local',
-          GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
+          LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
           // A path is a path, never a pattern: a file named `*.ts` is that file.
           // Not for check-ignore, which refuses it and reads plain paths anyway.
           ...(args[0] === 'check-ignore' ? {} : { GIT_LITERAL_PATHSPECS: '1' }),
@@ -499,6 +556,7 @@ export class Checkpoints {
       child.on('error', (e) => { clearTimeout(timer); reject(e); });
       child.on('close', (code) => {
         clearTimeout(timer);
+        if (code !== null) ended?.(code, Buffer.concat(err).toString('utf8'));
         if (okCodes.includes(code ?? -1)) resolve(Buffer.concat(out).toString('utf8'));
         else reject(new Error(`git ${args[0]} failed: ${Buffer.concat(err).toString('utf8').trim().slice(0, 300)}`));
       });
@@ -508,6 +566,14 @@ export class Checkpoints {
       }
     });
   }
+}
+
+/** What kept git from recording, in words for the person. */
+function reasonOf(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  if ((e as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return 'Git was not found on this computer. Install it from git-scm.com and start Cascade again';
+  if (/took longer than/.test(text)) return 'it took longer than a minute. A .gitignore that leaves out large folders helps';
+  return oneLine(text, 200);
 }
 
 function isDir(p: string): boolean {

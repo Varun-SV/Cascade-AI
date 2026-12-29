@@ -7,7 +7,7 @@ import { loadThinkingLevel, thinkingField } from './thinking.js';
 
 export function useAsk(socket: Socket | null) {
   const dispatch = useAppDispatch();
-  const { sessionId, activeSessionId, runActive, runSessionId, forceTier, activeModel, said } = useAppSelector((s) => s.app);
+  const { sessionId, activeSessionId, runActive, runSessionId, forceTier, place, activeModel, said } = useAppSelector((s) => s.app);
   const here = activeSessionId ?? sessionId;
 
   /** A new run in the session on screen. The app names a new session, so a run can be stopped, and listed, from the start. */
@@ -20,6 +20,7 @@ export function useAsk(socket: Socket | null) {
     socket?.emit('cascade:run', {
       prompt, model, sessionId: sid,
       ...(forceTier !== 'auto' ? { forceTier } : {}),
+      ...(place !== 'here' ? { sandbox: place } : {}),
       ...thinkingField(loadThinkingLevel(), false), // Azure ignores it
       ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
       ...(waited ? { waited } : {}), // another window may have it on its list too

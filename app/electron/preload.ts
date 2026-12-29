@@ -263,6 +263,9 @@ contextBridge.exposeInMainWorld('cascade', {
 
   // Cascade Cloud account: optional sign-in (loopback OAuth, tokens encrypted at
   // rest in the main process) + browsing the chats you started on the web.
+  /** Where the Python sandbox runs, or null where this build has none. */
+  sandbox: { python: () => ipcRenderer.invoke('sandbox:python') as Promise<string | null> },
+  edit: (what: 'cut' | 'copy' | 'paste' | 'selectAll') => ipcRenderer.invoke('edit:do', what) as Promise<void>,
   cloud: {
     status: () => ipcRenderer.invoke('cloud:status') as Promise<{
       signedIn: boolean;
@@ -389,6 +392,7 @@ contextBridge.exposeInMainWorld('cascade', {
     delete: (targetPath: string) => ipcRenderer.invoke('fs:delete', targetPath) as Promise<{ ok: boolean }>,
     search: (root: string, query: string) => ipcRenderer.invoke('fs:search', root, query) as Promise<Array<{ file: string; line: number; text: string }>>,
     fileInfo: (filePath: string) => ipcRenderer.invoke('fs:fileInfo', filePath) as Promise<{ size: number; head: Uint8Array }>,
+    readPicture: (filePath: string) => ipcRenderer.invoke('fs:readPicture', filePath) as Promise<string | null>,
     readFileDataUrl: (filePath: string, mime: string) => ipcRenderer.invoke('fs:readFileDataUrl', filePath, mime) as Promise<{ ok: true; url: string } | { ok: false; error: string; limit?: number }>,
     openPath: (filePath: string) => ipcRenderer.invoke('fs:openPath', filePath) as Promise<{ ok: boolean; error?: string }>,
     showInFolder: (filePath: string) => ipcRenderer.invoke('fs:showInFolder', filePath) as Promise<{ ok: boolean; error?: string }>,

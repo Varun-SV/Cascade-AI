@@ -34,6 +34,7 @@ import { RelayRunBanner } from './components/RelayRunBanner.js';
 import { WorkspaceConsentModal } from './components/WorkspaceConsentModal.js';
 import { WorkspaceServingBanner } from './components/WorkspaceServingBanner.js';
 import { WhyPanel } from './components/WhyPanel.js';
+import { ContextMenu } from './components/ContextMenu.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { useChanges } from './lib/changes.js';
 import { guardEdits } from './lib/open-files.js';
@@ -42,6 +43,7 @@ import { ContinueModal } from './components/ContinueModal.js';
 import { useThemeSync } from './theme/useTheme.js';
 import { runOver, runWasOver, type RunEnd } from './utils/sessionLoad.js';
 import { goesNow } from './lib/goes-now.js';
+import { servePlaces } from './lib/places.js';
 import { cloudBridge, cloudMirror, migrateSyncOptOut, mirrorAndConfirm, storedSyncOptOut, type AccountedRun } from './lib/cloud-mirror.js';
 
 /** A message on a cloud conversation's active path (with branching data). */
@@ -164,6 +166,8 @@ declare global {
         delete(path: string): Promise<{ ok: boolean }>;
         search(root: string, query: string): Promise<Array<{ file: string; line: number; text: string }>>;
         fileInfo(path: string): Promise<{ size: number; head: Uint8Array }>;
+        /** A picture beside a Markdown file, from inside the workspace only: a data URL, or null. */
+        readPicture(path: string): Promise<string | null>;
         readFileDataUrl(path: string, mime: string): Promise<{ ok: true; url: string } | { ok: false; error: string; limit?: number }>;
         openPath(path: string): Promise<{ ok: boolean; error?: string }>;
         showInFolder(path: string): Promise<{ ok: boolean; error?: string }>;
@@ -226,6 +230,10 @@ declare global {
         onCallAskClosed(cb: (a: { id: number }) => void): void;
         onStatus(cb: (s: WorkspaceStatus) => void): void;
       };
+      /** Where the Python sandbox runs (electron/python-runner.ts), or null where the build has none. */
+      sandbox?: { python: () => Promise<string | null> };
+      /** Does it in the field that is typed in, as the keys for it do. */
+      edit?: (what: 'cut' | 'copy' | 'paste' | 'selectAll') => Promise<void>;
       cloud?: {
         status(): Promise<{ signedIn: boolean; user: CloudUser | null; serverUrl: string; storage: 'keychain' | 'encrypted-file' }>;
         login(provider: 'google' | 'github'): Promise<{ ok: boolean; error?: string; signedIn?: boolean; user?: CloudUser | null; storage?: 'keychain' | 'encrypted-file' }>;
@@ -366,6 +374,7 @@ export function App() {
       parser,
     });
     socketRef.current = socket;
+    const leavePlaces = servePlaces(socket);
 
     // Populate the session list immediately on connect (and whenever the
     // backend signals a refresh) — the server only broadcasts full sessions
@@ -596,6 +605,7 @@ export function App() {
       sessionId?: string; id: string; toolName: string; input?: Record<string, unknown>;
       requestedBy?: string; subtaskContext?: string; sectionContext?: string;
       trail?: Array<{ tier: 'T2' | 'T1'; verdict: 'approve' | 'deny' | 'unsure'; reason?: string }>;
+      risk?: { level: string; reason: string }; unrecorded?: string;
     }) => {
       if (!data?.id || !data?.toolName) return;
       tellIfAway('A run needs your approval to go on.');
@@ -603,10 +613,11 @@ export function App() {
         id: data.id, sessionId: data.sessionId, toolName: data.toolName, input: data.input,
         requestedBy: data.requestedBy, subtaskContext: data.subtaskContext,
         sectionContext: data.sectionContext, trail: data.trail,
+        ...(data.risk?.level === 'risky' ? { because: data.risk.reason } : {}), unrecorded: data.unrecorded,
       }));
     });
 
-    return () => { socket.disconnect(); };
+    return () => { leavePlaces(); socket.disconnect(); };
   }, [backendPort, authToken, dispatch]);
 
   // What the user said to go next goes by itself once its run is over, whichever view is open.
@@ -686,6 +697,7 @@ export function App() {
       <WorkspaceServingBanner />
       <ContinueModal />
       <CommandPalette socket={socketRef.current} />
+      <ContextMenu socket={socketRef.current} />
       <QuestionInCorner socket={socketRef.current} />
     </div>
   );
