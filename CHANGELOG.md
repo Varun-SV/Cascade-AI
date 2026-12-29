@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Deleting a chat asks first.** It was one click, without a way back.
 
 ### Fixed
+- **Asked what it can do, Cascade tells the truth.** Such a question gets one quick answer, written without tools, and that answer said that the whole chat had no web access and no tools. It knows now what is switched on.
 - **Opening a file in the light theme no longer breaks the desktop app.** On the Code page, a click on any text file left nothing but "Something went wrong" and a button to reload.
 - **Files stay open in the editor, with what you typed.** Going to another page closed them all, and dropped every change that was not saved. Closing a file or the app with such changes asks first now.
 - **The editor never writes over what an agent changed.** When a run, or another program, has changed a file you are editing, it says so and you choose. A file you have not touched shows what is there now.

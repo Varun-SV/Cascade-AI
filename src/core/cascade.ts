@@ -30,6 +30,7 @@ import { T1Administrator, type PlanApprovalDecision, type TaskPlan } from './tie
 import { T2Manager } from './tiers/t2-manager.js';
 import { reasonForPerson } from './tiers/recovery.js';
 import { composeRootSectionOutput, summaryLeadsRootAnswer } from './tiers/escalation-policy.js';
+import { quickAnswerRule } from './abilities.js';
 import { ACTING_INTEGRITY_RULE, REPORTING_INTEGRITY_RULE } from './tiers/integrity.js';
 import { BROWSER_ROUTING_RULE, BROWSER_TOOL } from './tiers/browser-planning.js';
 import { MultimodalRegistry } from './multimodal/registry.js';
@@ -3293,7 +3294,7 @@ ${prompt}`
     const systemPrompt =
       identityPrompt +
       'You are Cascade in fast mode. Answer the user directly, accurately and concisely. ' +
-      'You have no tools and cannot run code, browse, or create files — do not claim to.\n' +
+      quickAnswerRule(this.toolRegistry.getToolDefinitions(), !auto) +
       // "Do not claim to" did not stop a model from "simulating" the browse it
       // could not do and presenting the result. The shared rule names that.
       ACTING_INTEGRITY_RULE;

@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import type { CascadeConfig } from '../types.js';
+import { abilitiesOf, quickAnswerRule } from './abilities.js';
+import { model, start } from './test-support/engine.js';
+
+describe('what a chat can do', () => {
+  it('is told in words, from the tools that are there', () => {
+    const of = (...names: string[]) => abilitiesOf(names.map((name) => ({ name })));
+    expect(of('web_search', 'web_fetch')).toEqual(['search the web and read pages on it']);
+    expect(of('file_read', 'file_write', 'shell', 'run_code', 'git', 'browser_control', 'generate_document')).toEqual([
+      'work in a browser', 'read and change files in the folder', 'run commands and code', 'make documents', 'work with git',
+    ]);
+    expect(of('file_read', 'grep')).toEqual(['read files in the folder']);
+    expect(of('mcp__Gmail__search_threads', 'mcp__Gmail__send', 'mcp__My_Notes__find')).toEqual(['use what is connected (Gmail, My Notes)']);
+    // Between workers, or for a question back: nothing a person asks for.
+    expect(of('peer_message', 'ask_user')).toEqual([]);
+  });
+
+  /** What the one call of a quick answer is told, asked as a person asks it. */
+  const told = async (prompt: string, enabledTools: string[], more: object = {}) => {
+    const { cascade, router } = await start('T2', {}, { hold: true, config: { routing: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools } } as unknown as CascadeConfig });
+    const calls: string[] = [];
+    Object.assign(router, {
+      ensureProvider: () => {}, getSelector: () => ({ selectForTier: () => model('middle'), getCandidatesForTier: () => [model('middle')] }),
+      getProvider: () => ({ countTokens: async () => 10, generate: async ({ systemPrompt = '' }: { systemPrompt?: string }) => { calls.push(systemPrompt); return { content: 'ok', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, estimatedCostUsd: 0 } }; } }),
+    });
+    await cascade.run({ prompt, ...more });
+    expect(calls).toHaveLength(1);
+    return calls[0]!;
+  };
+
+  it.each(['What can you do', 'Do you have internet access?'])('is known to the quick answer to "%s": that one reply is without tools, not the chat', async (prompt) => {
+    const words = await told(prompt, ['web_search', 'web_fetch']);
+    expect(words).toContain('This one reply is made without tools');
+    expect(words).toContain('search the web and read pages on it');
+    expect(words).toMatch(/never say that (?:you|this chat)/);
+    expect(words).not.toContain('You have no tools');
+    expect(words).not.toContain('Fast answer');
+  });
+
+  it('is what is switched on, and says how to get at it where a quick answer was asked for', async () => {
+    const without = await told('Do you have internet access?', []);
+    expect(without).not.toContain('search the web');
+    expect(without).toContain('What is not in this list is not switched on here');
+    expect(quickAnswerRule([], false)).toContain('No tools are switched on in this chat');
+    expect(await told('What can you do', ['web_search', 'web_fetch'], { fastAnswer: true })).toContain('with Fast answer off');
+  });
+});
