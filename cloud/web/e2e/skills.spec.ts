@@ -65,9 +65,9 @@ test('a run chooses a skill for a part of its work, and says so', async ({ page 
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
     await page.getByRole('button', { name: 'Attach and skills' }).click();
-    await page.getByRole('menuitemradio', { name: 'Automatic skill' }).click();
+    // What a new chat has: nothing is to be picked for it.
+    await expect(page.getByRole('menuitemradio', { name: 'Automatic skill' })).toBeChecked();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Remove Automatic skill' })).toBeVisible();
     await page.getByRole('button', { name: /^Auto\b(?!matic)/ }).click();
     await page.getByRole('menuitemradio', { name: /^Standard/ }).click();
     await page.keyboard.press('Escape');
@@ -79,6 +79,16 @@ test('a run chooses a skill for a part of its work, and says so', async ({ page 
     await expect(page.getByTitle('Works by the skill “Weekly numbers”')).toHaveCount(1);
     // Only the one who was given it has read what it says.
     expect(model.told.filter((t) => t.includes('Three bullets, the best news first.')).map((t) => t.includes('Write the numbers up'))).toEqual([true]);
+
+    // One picked by hand is that chat's own, and not the next one's.
+    await page.getByRole('button', { name: 'Attach and skills' }).click();
+    await page.getByRole('menuitemradio', { name: 'Code reviewer' }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Remove Code reviewer' })).toBeVisible();
+    await page.getByRole('button', { name: /^New chat/ }).first().click();
+    await expect(page.getByRole('button', { name: 'Remove Code reviewer' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Attach and skills' }).click();
+    await expect(page.getByRole('menuitemradio', { name: 'Automatic skill' })).toBeChecked();
   } finally {
     await model.close();
   }

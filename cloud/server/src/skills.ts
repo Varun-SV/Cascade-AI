@@ -22,15 +22,15 @@ export const AUTO_SKILL = 'auto';
 
 export const SKILLS: Skill[] = [
   {
-    id: 'general',
-    name: 'General assistant',
-    description: 'Balanced, helpful default. No special persona.',
+    id: AUTO_SKILL,
+    name: 'Automatic skill',
+    description: 'Picks the skills that fit each request, often none. What a new chat starts with.',
     systemPrompt: '',
   },
   {
-    id: AUTO_SKILL,
-    name: 'Automatic skill',
-    description: 'Gives each agent the skill that fits its part of the work, or none.',
+    id: 'general',
+    name: 'General assistant',
+    description: 'Balanced and helpful. No skill at all.',
     systemPrompt: '',
   },
   {
