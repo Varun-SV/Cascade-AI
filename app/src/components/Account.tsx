@@ -160,7 +160,7 @@ function SyncBlock({ onPulled }: { onPulled?: () => void }) {
         // cleanly over a credential it discarded.
         if (skipped?.unusableCredentials) parts.push('discarded a synced gateway token that named no gateway URL');
         if (skipped?.clearedPins.length) parts.push(`reset ${skipped.clearedPins.map((t) => t.toUpperCase()).join('/')} to Auto`);
-        setStatus(parts.length ? `Applied your synced settings here — ${parts.join('; ')}.` : 'Applied your synced settings here.');
+        setStatus(`Applied your synced settings here${parts.length ? ` — ${parts.join('; ')}` : ''}.${onPulled ? ' What you had typed and not saved is replaced.' : ''}`);
       }
     } catch (e) {
       setStatus(e instanceof Error ? e.message : 'Sync failed.');

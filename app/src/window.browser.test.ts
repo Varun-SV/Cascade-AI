@@ -681,6 +681,40 @@ describe('the desktop window', () => {
     await expect.poll(() => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.find(([name]) => name === 'updateSettings')?.[1])).toMatchObject({ maxCostPerRun: 7 });
   }, 30_000);
 
+  it('brings the settings of the account in place of what was typed and not saved, which would undo them', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    const to = (name: string) => settings.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('1');
+    await settings.getByLabel('For a day', { exact: true }).fill('3');
+    await to('Account');
+    await settings.getByRole('button', { name: /^Sync your keys/ }).click();
+    await settings.getByPlaceholder('Passphrase').fill('a passphrase');
+    await settings.getByRole('button', { name: 'Pull' }).click();
+    await settings.getByText('Applied your synced settings here. What you had typed and not saved is replaced.').waitFor();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+    expect(await settings.getByLabel('For a day', { exact: true }).inputValue()).toBe('');
+  }, 30_000);
+
+  it('opens the search empty at once, so that nothing typed into it is lost', async () => {
+    const w = await open();
+    const search = w.getByPlaceholder(/search/i);
+    await w.keyboard.press('Control+k');
+    await search.fill('Your account');
+    await search.press('Escape');
+    await expect.poll(() => search.count()).toBe(0);
+    // Looked at right after the key, before anything that comes later could have run.
+    expect(await w.evaluate(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      const box = document.querySelector<HTMLInputElement>('input[placeholder^="Search"]');
+      return [box?.value, box === document.activeElement];
+    })).toEqual(['', true]);
+  }, 30_000);
+
   it('starts the new chat asked for beside the code, though another one was still being opened there', async () => {
     const w = await open({ slow: 300 });
     await openChat(w);
