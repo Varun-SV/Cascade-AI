@@ -5,3 +5,5 @@ test/**
 sample/**
 .gitignore
 PILOT.md
+TESTING.md
+media/screenshots/**

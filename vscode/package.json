@@ -1,9 +1,9 @@
 {
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
-  "description": "Chat with Cascade AI, follow live agent activity, and share selected workspace context from VS Code.",
-  "version": "0.4.0",
-  "publisher": "cascade-ai-local",
+  "description": "Ask about your code and watch a team of AI agents plan, do the work and check the answer. Works with your own AI providers.",
+  "version": "0.4.1",
+  "publisher": "varunsv",
   "preview": true,
   "license": "MIT",
   "engines": {
@@ -21,6 +21,9 @@
     "workspace"
   ],
   "homepage": "https://cascadeai.in",
+  "bugs": {
+    "url": "https://github.com/Varun-SV/Cascade-AI/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/Varun-SV/Cascade-AI.git",

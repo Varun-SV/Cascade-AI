@@ -2,7 +2,7 @@ name: VS Code preview
 
 on:
   push:
-    branches: [codex/vscode-pilot]
+    branches: [main]
     paths: ['vscode/**', '.github/workflows/vscode-preview.yml']
   pull_request:
     paths: ['vscode/**', '.github/workflows/vscode-preview.yml']
@@ -45,8 +45,8 @@ jobs:
             code="$root/editor/bin/code"
             profile=(--user-data-dir="$root/profile" --extensions-dir="$root/extensions")
             "$code" "${profile[@]}" --install-extension "$PWD"/cascade-ai-vscode-*.vsix --force
-            "$code" "${profile[@]}" --list-extensions | grep -Fx 'cascade-ai-local.cascade-ai-vscode'
-            installed=$(find "$root/extensions" -maxdepth 1 -type d -name 'cascade-ai-local.cascade-ai-vscode-*' -print -quit)
+            "$code" "${profile[@]}" --list-extensions | grep -Fx 'varunsv.cascade-ai-vscode'
+            installed=$(find "$root/extensions" -maxdepth 1 -type d -name 'varunsv.cascade-ai-vscode-*' -print -quit)
             test -f "$installed/package.json"
             # Only this disposable CI profile runs in test mode.
             timeout 120s xvfb-run -a "$root/editor/code" --disable-gpu --no-sandbox \
