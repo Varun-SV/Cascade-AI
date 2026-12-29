@@ -516,7 +516,7 @@ export class OpenAIProvider extends BaseProvider {
             onChunk({ text: '<think>\n', finishReason: null });
           }
           fullContent += event.delta;
-          onChunk({ text: event.delta, finishReason: null });
+          onChunk({ text: event.delta, finishReason: null, isThinkingSummary: true });
           break;
         }
         case 'response.output_text.delta': {

@@ -1,0 +1,240 @@
+{
+  "name": "cascade-ai-vscode",
+  "displayName": "Cascade AI",
+  "description": "Chat with Cascade AI, follow live agent activity, and share selected workspace context from VS Code.",
+  "version": "0.4.0",
+  "publisher": "cascade-ai-local",
+  "preview": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "cascade",
+    "chat",
+    "agents",
+    "review",
+    "workspace"
+  ],
+  "homepage": "https://cascadeai.in",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Varun-SV/Cascade-AI.git",
+    "directory": "vscode"
+  },
+  "main": "./extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Chat, workspace context and the local dashboard require a trusted workspace."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "cascadeAi.review",
+        "category": "Cascade AI",
+        "title": "Review Selection",
+        "icon": "$(code-review)"
+      },
+      {
+        "command": "cascadeAi.ask",
+        "category": "Cascade AI",
+        "title": "Ask About Selection",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "cascadeAi.dashboard",
+        "category": "Cascade AI",
+        "title": "Open Live Agent Tree",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "cascadeAi.demo",
+        "category": "Cascade AI",
+        "title": "Run Offline Demo",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "cascadeAi.setKey",
+        "category": "Cascade AI",
+        "title": "Set API Key",
+        "icon": "$(key)"
+      },
+      {
+        "command": "cascadeAi.forgetKey",
+        "category": "Cascade AI",
+        "title": "Forget API Key",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "cascadeAi.explain",
+        "category": "Cascade AI",
+        "title": "Explain Selection",
+        "icon": "$(book)"
+      },
+      {
+        "command": "cascadeAi.tests",
+        "category": "Cascade AI",
+        "title": "Suggest Tests",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "cascadeAi.latest",
+        "category": "Cascade AI",
+        "title": "Reopen Last Answer",
+        "icon": "$(history)"
+      },
+      {
+        "command": "cascadeAi.copy",
+        "category": "Cascade AI",
+        "title": "Copy Last Answer",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "cascadeAi.clear",
+        "category": "Cascade AI",
+        "title": "Clear Last Answer",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "cascadeAi.check",
+        "category": "Cascade AI",
+        "title": "Check Connection",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "cascadeAi.openChat",
+        "category": "Cascade AI",
+        "title": "Open Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "cascadeAi.newChat",
+        "category": "Cascade AI",
+        "title": "New Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "cascadeAi.history",
+        "category": "Cascade AI",
+        "title": "Chat History",
+        "icon": "$(history)"
+      },
+      {
+        "command": "cascadeAi.attach",
+        "category": "Cascade AI",
+        "title": "Add Selection to Chat",
+        "icon": "$(attach)"
+      },
+      {
+        "command": "cascadeAi.signIn",
+        "category": "Cascade AI",
+        "title": "Sign In with Cascade",
+        "icon": "$(account)"
+      },
+      {
+        "command": "cascadeAi.google",
+        "category": "Cascade AI",
+        "title": "Sign In with Google",
+        "icon": "$(account)"
+      },
+      {
+        "command": "cascadeAi.github",
+        "category": "Cascade AI",
+        "title": "Sign In with GitHub",
+        "icon": "$(github)"
+      },
+      {
+        "command": "cascadeAi.signOut",
+        "category": "Cascade AI",
+        "title": "Sign Out",
+        "icon": "$(sign-out)"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "submenu": "cascadeAi.selection",
+          "when": "editorHasSelection && isWorkspaceTrusted",
+          "group": "navigation@90"
+        }
+      ],
+      "cascadeAi.selection": [
+        {
+          "command": "cascadeAi.attach",
+          "group": "1_selection@0"
+        },
+        {
+          "command": "cascadeAi.review",
+          "group": "1_selection@1"
+        },
+        {
+          "command": "cascadeAi.explain",
+          "group": "1_selection@2"
+        },
+        {
+          "command": "cascadeAi.tests",
+          "group": "1_selection@3"
+        },
+        {
+          "command": "cascadeAi.ask",
+          "group": "1_selection@4"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cascadeAi",
+          "title": "Cascade AI",
+          "icon": "media/cascade.svg"
+        }
+      ]
+    },
+    "views": {
+      "cascadeAi": [
+        {
+          "id": "cascadeAi.actions",
+          "name": "Chat",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Cascade AI",
+      "properties": {
+        "cascadeAi.dashboardPort": {
+          "type": "integer",
+          "default": 4891,
+          "minimum": 1,
+          "maximum": 65535,
+          "scope": "application",
+          "description": "Local port used by cascade dashboard. Only the IPv4 loopback address is supported."
+        }
+      }
+    },
+    "submenus": [
+      {
+        "id": "cascadeAi.selection",
+        "label": "Cascade AI"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs",
+    "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
+  },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0c0c0f",
+    "theme": "dark"
+  }
+}

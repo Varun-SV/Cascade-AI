@@ -1,0 +1,62 @@
+name: VS Code preview
+
+on:
+  push:
+    branches: [codex/vscode-pilot]
+    paths: ['vscode/**', '.github/workflows/vscode-preview.yml']
+  pull_request:
+    paths: ['vscode/**', '.github/workflows/vscode-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.2'
+      - name: Run offline tests
+        run: npm test
+      - name: Check sidebar interactions and layout in Chrome
+        run: |
+          npm install --no-save --ignore-scripts --prefix "$RUNNER_TEMP/checks" playwright-core@1.60.0
+          NODE_PATH="$RUNNER_TEMP/checks/node_modules" node test/webview.cjs
+      - name: Package the extension
+        run: npm run package
+      - name: Test the installed VSIX on minimum and stable VS Code
+        run: |
+          set -euo pipefail
+          export VSCODE_DISABLE_TELEMETRY=1
+          for version in latest 1.95.0; do
+            root="$RUNNER_TEMP/vscode-$version"
+            mkdir -p "$root/editor"
+            curl -fsSL --retry 3 "https://update.code.visualstudio.com/$version/linux-x64/stable" |
+              tar -xz -C "$root/editor" --strip-components=1
+            code="$root/editor/bin/code"
+            profile=(--user-data-dir="$root/profile" --extensions-dir="$root/extensions")
+            "$code" "${profile[@]}" --install-extension "$PWD"/cascade-ai-vscode-*.vsix --force
+            "$code" "${profile[@]}" --list-extensions | grep -Fx 'cascade-ai-local.cascade-ai-vscode'
+            installed=$(find "$root/extensions" -maxdepth 1 -type d -name 'cascade-ai-local.cascade-ai-vscode-*' -print -quit)
+            test -f "$installed/package.json"
+            # Only this disposable CI profile runs in test mode.
+            timeout 120s xvfb-run -a "$root/editor/code" --disable-gpu --no-sandbox \
+              --disable-extensions --disable-workspace-trust --skip-welcome --skip-release-notes \
+              --user-data-dir="$root/test-profile" --extensions-dir="$root/test-extensions" \
+              --extensionDevelopmentPath="$installed" --extensionTestsPath="$PWD/test/host.cjs" "$PWD/sample"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cascade-ai-vscode
+          path: vscode/*.vsix
+          if-no-files-found: error
+          retention-days: 14

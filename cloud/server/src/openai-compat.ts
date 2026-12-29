@@ -28,7 +28,8 @@ import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
-import { putBackInto } from '#cascade-ai';
+import { putBackInto, ReasoningStream, withoutReasoning } from '#cascade-ai';
+import { RunActivity } from './run-activity.js';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
@@ -481,9 +482,10 @@ export class HttpRunSink implements RunSocket {
   /** The run's real token counts, captured from `session:complete`. */
   usage: TokenUsage | null = null;
 
-  constructor(private readonly onToken: (text: string) => void) {}
+  constructor(private readonly onToken: (text: string) => void, private readonly activity?: RunActivity) {}
 
   emit(event: string, payload: unknown): unknown {
+    this.activity?.take(event, payload);
     if (event === 'stream:token') {
       const e = payload as { text?: unknown; primary?: unknown };
       // Only the presenter tier's stream is the answer; background workers
@@ -544,6 +546,9 @@ export function cascadeExtra(result: ChatRunResult) {
  * there is an opaque 413 from a middleware the caller never asked for.
  */
 export const OPENAI_COMPAT_JSON_ROUTES = ['/v1/chat/completions'];
+
+/** How often a stream that has nothing to say shows that it is alive: agents can be at work for minutes. */
+const SIGN_OF_LIFE_MS = 15_000;
 
 export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: CloudStore): void {
   console.log(describeProviderPolicy(env, store));
@@ -716,12 +721,36 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       'X-Accel-Buffering': 'no',
     });
     res.write(streamChunk(id, created, request.model, { role: 'assistant', content: '' }));
+    // A comment, which every reader of an event stream leaves out. Without it, proxies and clients
+    // take a run whose agents are thinking for a dead connection, and the work done is lost.
+    const alive = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) res.write(': working\n\n');
+    }, SIGN_OF_LIFE_MS);
 
+    // Opt-in only. Keep a normal empty delta on progress frames so a client
+    // can still concatenate content without mixing in agent metadata.
+    const activity = req.get('X-Cascade-Activity') === '1'
+      ? new RunActivity(frame => {
+          if (!res.destroyed && !res.writableEnded) {
+            res.write(streamChunk(id, created, request.model, {}, null, { cascade: { activity: frame } }));
+          }
+        })
+      : undefined;
+    const visible = activity ? new ReasoningStream() : undefined;
     let streamed = '';
+    let skippingThought = false;
     const sink = new HttpRunSink((text) => {
+      // The presenter may wrap reasoning in split <think> blocks. Keep
+      // those separate even if the tier also emits a public summary.
+      if (visible) {
+        const part = visible.push(text);
+        if (part.reasoning) skippingThought = true;
+        text = skippingThought && !streamed ? part.answer.trimStart() : part.answer;
+        if (!text) return;
+      }
       streamed += text;
       res.write(streamChunk(id, created, request.model, { content: text }));
-    });
+    }, activity);
 
     try {
       const result = await runChatTurn(payload, {
@@ -729,8 +758,9 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
           // An outside app reaches /v1 only: no memories, connectors or own skills.
           accountContext: !isOutsideApp(caller),
       });
-      const reconciled = reconcileStream(streamed, result.output);
-      if (reconciled.kind === 'diverged') {
+      const output = visible ? withoutReasoning(result.output) : result.output;
+      const reconciled = reconcileStream(streamed, output);
+      if (reconciled.kind === 'diverged' && !activity) {
         // Bytes are already on the wire and SSE cannot retract them, so the
         // only honest ending is a failure. Appending from the common prefix
         // and then sending `stop` would hand the client a corrupted answer
@@ -747,6 +777,10 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       } else {
         if (reconciled.kind === 'append') {
           res.write(streamChunk(id, created, request.model, { content: reconciled.text }));
+        } else if (reconciled.kind === 'diverged') {
+          // Corrected after its check. This client has said that it reads such frames: the whole
+          // answer, to be put in the place of what streamed.
+          res.write(streamChunk(id, created, request.model, {}, null, { cascade: { replace: output } }));
         }
         // The `cascade` block rides the terminal frame, which still has a
         // choices[0] — so what the run cost is available on EVERY stream…
@@ -761,6 +795,8 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       // Headers are long gone, so the failure has to travel IN the stream.
       // OpenAI does the same: an error event, then the terminator.
       res.write(errorFrame(runFailure(err).body));
+    } finally {
+      clearInterval(alive);
     }
     res.write('data: [DONE]\n\n');
     res.end();

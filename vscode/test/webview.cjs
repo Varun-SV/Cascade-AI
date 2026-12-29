@@ -1,0 +1,212 @@
+'use strict';
+
+// Browser checks use the real packaged markup and scripts with a simulated
+// VS Code message channel. No workspace code or credentials leave this test.
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { report, demo } = require('../report');
+
+async function main() {
+  const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(30000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    const root = 'https://view.test';
+    const assets = {
+      '/': { contentType: 'text/html', body: readFileSync('media/sidebar.html', 'utf8')
+        .replaceAll('{{nonce}}', 'aabbccdd').replace('{{origin}}', root)
+        .replace('{{style}}', root + '/sidebar.css').replace('{{activity}}', root + '/activity.js')
+        .replace('{{script}}', root + '/sidebar.js') },
+      '/sidebar.css': { contentType: 'text/css', body: ':root{--vscode-font-size:13px;--vscode-font-family:Arial;--vscode-panel-border:#555;--vscode-foreground:#ddd;--vscode-sideBar-background:#181818;--vscode-button-background:#2271cd;--vscode-button-foreground:white}\n' + readFileSync('media/sidebar.css', 'utf8') },
+      '/sidebar.js': { contentType: 'text/javascript', body: readFileSync('media/sidebar.js', 'utf8') },
+      '/activity.js': { contentType: 'text/javascript', body: readFileSync('media/activity.js', 'utf8') },
+      '/report': { contentType: 'text/html', body: report(demo).replace('<style>', '<style>:root{--vscode-font-family:Arial;--vscode-font-size:13px;--vscode-editor-font-family:monospace;--vscode-editor-font-size:14px}') },
+    };
+    await page.route('**/*', route => {
+      const u = new URL(route.request().url());
+      if (u.pathname === '/favicon.ico') return route.fulfill({ status: 204 });
+      if (u.origin !== root || !assets[u.pathname]) {
+        errors.push('Unexpected resource ' + u.href);
+        return route.abort();
+      }
+      return route.fulfill(assets[u.pathname]);
+    });
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.acquireVsCodeApi = () => ({
+        getState() {}, setState() {}, postMessage: msg => window.sent.push(msg),
+      });
+    });
+    const widthCheck = async width => {
+      await page.setViewportSize({ width, height: 850 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(overflow <= 1, 'Horizontal overflow at ' + width + 'px by ' + overflow + 'px');
+    };
+const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] };
+    const state = { chat, account: 'oauth' };
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const last = () => page.evaluate(() => window.sent.at(-1));
+    const click = selector => page.locator(selector).click();
+    // A panel fills its rows once it has opened, which is a moment after the click.
+    const counts = async (locator, expected) => {
+      if (expected) await locator.nth(expected - 1).waitFor({ state: 'attached' });
+      assert.equal(await locator.count(), expected);
+    };
+    const capture = async name => {
+      if (!process.env.CAPTURE_DIR) return;
+      await page.setViewportSize({ width: 329, height: 699 });
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: process.env.CAPTURE_DIR + '/' + name + '.png' });
+    };
+    await page.goto(root);
+    assert.equal((await last()).type, 'ready');
+    await post({ chat });
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await capture('welcome');
+    await click('#account');
+    await click('#previewActivity');
+    await counts(page.locator('#example .agent'), 4);
+    assert.match(await page.locator('#example .notes').textContent(), /empty array/);
+    await capture('example');
+    await click('#replay');
+    await page.locator('#example .activity[data-status=ACTIVE]').waitFor();
+    await page.locator('#example .activity[data-status=COMPLETED]').waitFor();
+    await counts(page.locator('#example .agent'), 4);
+    assert.equal((await last()).type, 'ready', 'Preview stays in the sidebar');
+    await click('#back');
+    for (const action of ['demo', 'signIn', 'google', 'github', 'setKey', 'guide']) {
+      await click('#welcome [data-action=' + action + ']');
+      assert.equal((await last()).type, action);
+    }
+    await post({ chat, loginPending: true });
+    await click('[data-action=cancelLogin]');
+    assert.equal((await last()).type, 'cancelLogin');
+    await post(state);
+    assert.ok(await page.locator('#send').isDisabled());
+    await capture('chat');
+    const question = page.locator('#question');
+    await click('[data-start=selection]');
+    assert.deepEqual(await last(), { type: 'attach', kind: 'selection' });
+    assert.match(await question.inputValue(), /Explain/);
+    await question.fill('What about an empty input?');
+    await page.locator('#mode').selectOption('cascade-quality');
+    await question.press('Shift+Enter');
+    assert.equal(await question.inputValue(), 'What about an empty input?\n');
+    await question.press('Enter');
+    assert.deepEqual(await last(), { type: 'send', mode: 'cascade-quality', question: 'What about an empty input?\n' });
+    const turn = { id: 'a', startedAt: Date.now() - 10000, status: 'streaming', question: 'What about an empty input?', answer: '', mode: 'cascade-quality', attachments: ['src/average.js:1–5'] };
+    const thread = { ...chat, title: turn.question, turns: [turn], history: [{ id: 'local', title: turn.question, updated: Date.now() }] };
+    await post({ ...state, chat: { ...thread, busy: true, running: true } });
+    assert.equal(await question.inputValue(), '');
+    const agents = [
+      { id: 1, role: 'T1', model: 'example:planner', status: 'ACTIVE', started: 0, steps: [{ phase: 'delegating' }] },
+      { id: 2, role: 'T2', parent: 1, model: 'example:manager', status: 'ACTIVE', started: 1500, steps: [{ phase: 'checking' }] },
+      { id: 3, role: 'T3', parent: 2, status: 'COMPLETED', started: 3000, ended: 7300, steps: [{ phase: 'testing' }] },
+      { id: 4, role: 'T3', parent: 2, status: 'ACTIVE', started: 3700, steps: [], thinking: true, summary: 'Checking how an empty array affects the result.' },
+    ];
+    await post({ type: 'partial', id: 'a', agents, answer: '' });
+    const panel = page.locator('#turns .activity');
+    assert.equal(await panel.getAttribute('open'), null);
+    await click('#turns .activity > summary');
+    await click('#turns .thinking > summary');
+    await counts(panel.locator('.child'), 3);
+    await capture('active');
+    agents[3].summary += ' <img src=x> [test](command:hello)';
+    await post({ type: 'partial', id: 'a', agents, answer: '' });
+    assert.ok(await panel.locator('.notes').isVisible());
+    assert.equal(await panel.locator('img, a').count(), 0);
+    assert.match(await panel.locator('.notes').textContent(), /command:hello/);
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await post({ type: 'partial', id: 'a', answer: '<img src="https://attacker.invalid/">partial' });
+    assert.match(await page.locator('.answer').textContent(), /partial/);
+    assert.equal(await page.locator('img').count(), 0);
+    await click('#stop');
+    assert.equal((await last()).type, 'stop');
+    await post({ ...state, chat: { ...thread, turns: [{ ...turn, durationMs: 10100, status: 'stopped', error: 'Stopped' }] } });
+    await post({ type: 'partial', id: 'a', answer: 'Late answer' });
+    assert.doesNotMatch(await page.locator('#turns').textContent(), /Late answer/);
+    await click('.info .link');
+    assert.equal(await question.inputValue(), turn.question);
+    await question.fill('');
+    const attached = { ...thread, pins: [{ id: 'f', name: 'src/average.js:1–5', size: 183 }],
+      turns: [{ ...turn, status: 'complete', durationMs: 12700, agents: agents.map(a => ({ ...a, thinking: false, ended: a.ended ?? 12000, status: 'COMPLETED' })), tokens: 112, info: { model: 'Cascade', cost_usd: .0016 },
+        answer: 'An empty array returns **NaN** because `0 / 0` is undefined.\n\nGuard against empty input before dividing.\n```js\nif (!values.length) return 0;\n```\n- Test the empty array.\n- Keep a case with one value.' }] };
+    await post({ ...state, chat: attached });
+    assert.equal(await panel.getAttribute('open'), null);
+    assert.match(await panel.locator('summary').first().textContent(), /Completed.*4 agents.*12s/);
+    await capture('answer');
+    assert.equal(await page.locator('pre').first().textContent(), 'if (!values.length) return 0;');
+    // Tables, rules and links of an answer. An address is shown to be read, and opens nothing.
+    const tabled = { ...attached, turns: [{ ...attached.turns[0], answer: 'Compared:\n\n| Input | `average` | Note |\n|:--|---:|---|\n| `[]` | NaN | wrong \\| odd |\n| `[2]` | 2 |\n\nA | b is no table.\n\n---\n\nSee [the docs](https://example.com/a_(b)) and [this](command:hello).' }] };
+    await post({ ...state, chat: { ...tabled, id: 'other' } });
+    assert.deepEqual(await page.locator('.answer th').allTextContents(), ['Input', 'average', 'Note']);
+    assert.deepEqual(await page.locator('.answer td').allTextContents(), ['[]', 'NaN', 'wrong | odd', '[2]', '2', '']);
+    assert.equal(await page.locator('.answer table').count(), 1);
+    assert.equal(await page.locator('.answer hr').count(), 1);
+    assert.match(await page.locator('.answer').textContent(), /A \| b is no table\..*See the docs \(https:\/\/example\.com\/a_\(b\)\) and \[this\]\(command:hello\)\./s);
+    assert.equal(await page.locator('.answer a').count(), 0);
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await capture('table');
+    await post({ ...state, chat: attached });
+    await click('.fence button');
+    assert.deepEqual(await last(), { type: 'copyText', text: 'if (!values.length) return 0;' });
+    await click('.pin button:first-child');
+    assert.deepEqual(await last(), { type: 'preview', id: 'f' });
+    await post({ type: 'snapshot', name: 'test.js', text: '<script>throw 1</script>' });
+    assert.equal(await page.locator('#snapshotPage pre').textContent(), '<script>throw 1</script>');
+    await page.keyboard.press('Escape');
+    await click('.pin button:last-child');
+    assert.deepEqual(await last(), { type: 'unpin', id: 'f' });
+    for (const kind of ['file', 'files', 'selection', 'outline']) {
+      await click('#attach');
+      await click('[data-kind=' + kind + ']');
+      assert.deepEqual(await last(), { type: 'attach', kind });
+    }
+    await question.fill('Draft');
+    await click('#send');
+    await post({ ...state, chat: { ...attached, busy: true } });
+    await post({ ...state, chat: attached });
+    assert.equal(await question.inputValue(), 'Draft', 'Keep drafts after cancelled confirmation');
+    await click('#history');
+    await page.locator('#search').fill('unknown');
+    assert.match(await page.locator('#threads').textContent(), /No matching/);
+    await page.locator('#search').fill('Empty');
+    for (const [label, type] of [['Rename chat', 'rename'], ['Delete chat', 'delete']]) {
+      await click('[aria-label="' + label + '"]');
+      assert.deepEqual(await last(), { type, id: 'local' });
+    }
+    await click('.thread button:first-child');
+    assert.deepEqual(await last(), { type: 'open', id: 'local' });
+    await page.evaluate(() => {
+      document.body.classList.add('vscode-light');
+      for (const [key, value] of Object.entries({ foreground: '#202124', 'sideBar-background': '#f6f7f8', 'textLink-foreground': '#005bad', 'input-background': 'white' })) {
+        document.documentElement.style.setProperty('--vscode-' + key, value);
+      }
+    });
+    await click('#turns .activity > summary');
+    await capture('light');
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await post({ ...state, chat: attached, recent: { title: 'demo' } });
+    for (const type of ['latest', 'copy', 'clear', 'dashboard', 'check', 'signOut']) {
+      if (!await page.locator('#drawer').isVisible()) await click('#account');
+      await click('#accountPage [data-action=' + type + ']');
+      assert.equal((await last()).type, type);
+    }
+    await post({ chat });
+    assert.equal(await page.locator('#turns').textContent(), '');
+    await page.goto(root + '/report');
+    for (const width of [240, 420, 900]) await widthCheck(width);
+    assert.ok(await page.locator('article').isVisible());
+    assert.deepEqual(errors, []);
+    console.log('Sign-in, chat, activity, summaries, context, history, streaming, cancellation and report checks passed.');
+  } finally {
+    await browser.close();
+  }
+}
+main().catch(err => { console.error(err); process.exitCode = 1; });

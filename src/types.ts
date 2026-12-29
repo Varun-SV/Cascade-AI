@@ -124,6 +124,8 @@ export interface ProviderConfig {
 
 export interface StreamChunk {
   text: string;
+  /** Only for a provider's explicit, user-facing summary delta. Never infer this from text or tags. */
+  isThinkingSummary?: true;
   finishReason?: 'stop' | 'length' | 'tool_use' | null;
   usage?: TokenUsage;
 }

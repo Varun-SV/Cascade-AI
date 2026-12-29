@@ -3415,10 +3415,10 @@ ${prompt}`
     // With an image, let the router pick a vision-capable model instead of pinning.
     const requireVision = !!options.images?.length;
     let result: Awaited<ReturnType<CascadeRouter['generate']>> | undefined;
-    const show = (text: string): void => {
+    const show = (text: string, summary = false): void => {
       if (!text) return;
       streamed += text;
-      this.emit('stream:token', { tierId: 'fast', text, primary: true });
+      this.emit('stream:token', { tierId: 'fast', text, primary: true, ...(summary ? { summaryDelta: text } : {}) });
       options.streamCallback?.({ text, finishReason: null });
     };
     let skills: SkillOffer[] = [];
@@ -3433,7 +3433,7 @@ ${prompt}`
       result = await this.router.generate(
         tier,
         { messages, systemPrompt: systemPrompt + skillBlock(skills), maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
-        (chunk) => show(chunk.text),
+        (chunk) => show(chunk.text, chunk.isThinkingSummary),
         requireVision,
       );
     } catch (err) {

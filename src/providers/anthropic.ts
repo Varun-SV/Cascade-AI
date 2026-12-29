@@ -249,7 +249,8 @@ export class AnthropicProvider extends BaseProvider {
           }
           const text = (event.delta as any).thinking;
           fullContent += text;
-          onChunk({ text, finishReason: null });
+          const summarized = thinkParams.thinking?.type === 'adaptive' && thinkParams.thinking.display === 'summarized';
+          onChunk({ text, finishReason: null, ...(summarized ? { isThinkingSummary: true as const } : {}) });
         } else if (event.delta.type === 'text_delta') {
           if (isThinking) {
             isThinking = false;

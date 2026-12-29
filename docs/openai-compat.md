@@ -149,7 +149,13 @@ server logs it. Callers who need a guaranteed answer retry without `stream`.
 
 An answer that was corrected after its check is such a case: Cascade's own clients
 are told with `stream:replace` what takes the place of the text on screen, and an
-SSE client can't be.
+ordinary SSE client can't be. One that sends `X-Cascade-Activity: 1` can: it gets a
+frame with an empty delta and `cascade.replace`, the whole answer to put in the
+place of what streamed, and then the terminal `stop` frame.
+
+While the agents are at work and there is nothing to say yet, a comment (`: working`)
+goes out every 15 seconds, so that nothing on the way takes the run for a dead
+connection. Readers of event streams leave comments out.
 
 The choices-less **usage frame is opt-in**, gated on
 `stream_options.include_usage === true`, exactly as the streaming shape defines

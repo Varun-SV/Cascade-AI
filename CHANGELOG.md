@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - It is decided while Cascade judges how big the request is, so nothing takes longer. A greeting or a short question isn't checked at all.
   - **Attached documents are in the sandbox, too,** under `attached/`: a CSV as it is, a PDF or a Word file as the text in it. Only pictures were, though the agents were told that every file is.
   - In the SDK: `run({ workspaceOffer })`, for a host with a place to run things that it opens only when needed.
+- **VS Code preview 0.4.0.** Sign in through Cascade, Google or GitHub. Attach code in chat and expand a reply to follow its agents, timings and available model summaries. Reopen past runs in the same workspace or try the [offline preview](vscode/README.md). Other streaming clients keep their current behavior unless they opt into activity.
+  - A run may take as long as its agents are at work. It was cut off after five minutes in the chat, and after three in a review.
+  - An answer that Cascade corrects after checking it takes the place of the first one, where it used to end as an error.
+  - Answers show tables and rules, and links with their address.
+- **The `/v1` stream shows a sign of life** every 15 seconds while agents are at work and there is nothing to say yet, so that no proxy or app takes a long run for a dead connection. It is a comment, which readers of such streams leave out.
 
 ### Fixed
 - **All three arches of the logo light up while a run works,** one after the other. On the website only the one of the level at work did, and the other two stayed pale for as long as that took. The level at work still glows. The light begins at the top, also at the very start, and goes on when the next level takes over. In the desktop app, too, it used to begin in the middle.

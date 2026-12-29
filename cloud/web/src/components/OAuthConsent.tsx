@@ -55,7 +55,11 @@ export default function OAuthConsent({
       if (!live) return;
       if (!user) {
         saveOAuthReturn(`/oauth/authorize${search}`);
-        go('/');
+        // A desktop client can offer the same two buttons as the landing page.
+        // Only fixed, same-origin sign-in routes are allowed. Both still come
+        // back here for the user's explicit consent.
+        const provider = new URLSearchParams(search).get('provider');
+        go(provider === 'github' || provider === 'google' ? `/auth/${provider}` : '/');
         return;
       }
       try {
