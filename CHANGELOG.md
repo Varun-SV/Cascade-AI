@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - What you ask for wins over a skill. A skill you pick by hand still applies to the whole chat, and General assistant stays the default.
   - In the SDK: `run({ skills })`, and `skill:used` says which were.
 
+### Fixed
+- **All three arches of the logo light up while a run works,** one after the other. On the website only the one of the level at work did, and the other two stayed pale for as long as that took. The level at work still glows.
+
 ## 1.6.0 - 2026-12-29
 
 ### The website on a phone
