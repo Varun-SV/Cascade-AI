@@ -59,6 +59,7 @@ import {
 import { handoverBlock } from './handover.js';
 import { ACTING_INTEGRITY_RULE, appendToolRecord, describeHandedWork, describeToolRecord, recordToolCall, type HandedWork, type ToolRecordEntry } from './integrity.js';
 import { originalRequestBlock } from './original-request.js';
+import { offerToWorker, skillBlock, skillForCheck, USE_SKILL, useSkillTool } from '../skills/choice.js';
 import { changeMessage, changesBlock, changesForCheck } from '../steering/changes.js';
 import { WHOLE_RUN, type Steerable, type WorkPart } from '../steering/steering.js';
 import { fitToolsToSubtask } from './worker-tools.js';
@@ -810,6 +811,8 @@ export class T3Worker extends BaseTier implements Steerable {
     this.changesRead = 0;
     if (this.earlyChanges.length) (assignment.changes ??= []).push(...this.earlyChanges.splice(0));
     this.setLabel(assignment.subtaskTitle);
+    const skills = this.router.getSkills?.();
+    this.skill = skills?.use(assignment.skill, assignment.subtaskTitle);
     this.setStatus('ACTIVE');
 
     // ── Per-path privacy tier ──────────────────
@@ -852,6 +855,9 @@ export class T3Worker extends BaseTier implements Steerable {
         },
       }];
     }
+
+    // The only worker of a run has nobody to choose a skill for it: it is shown the list, and takes one up itself.
+    if (this.isPresenter && skills?.block()) this.tools = [...this.tools, useSkillTool(skills.fitting().map((s) => s.key))];
 
     // ── Step 0: What it builds on ──────────────
     // From other sections, done before this one began.
@@ -2060,6 +2066,12 @@ export class T3Worker extends BaseTier implements Steerable {
       return msg;
     }
 
+    if (tc.name === USE_SKILL) {
+      const msg = this.takeUpSkill(tc.input);
+      this.emit('tool:result', { id: tc.id, tierId: this.id, toolName: tc.name, output: msg, durationMs: 0 });
+      return msg;
+    }
+
     // A registered tool this worker was not offered (worker-tools.ts left it
     // out as not needed): offered now, from this call on. A group the fitting
     // missed costs this one turn, never the subtask.
@@ -3100,7 +3112,7 @@ ${current}`,
 Assignment: ${assignment.checkAs ?? assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
+${skillForCheck(this.skill)}${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
 ${acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}${this.acceptedLimits.length ? `Already accepted as not possible with the tools here. An output that says so plainly does NOT fail "completeness" for it:
 ${this.acceptedLimits.map((l) => `- ${l}`).join('\n')}
@@ -3291,7 +3303,7 @@ ${assignment.acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}
 Constraints:
 ${assignment.constraints.map((c) => `- ${c}`).join('\n')}
-${this.needsVision() ? `
+${skillBlock(this.skill)}${this.isPresenter ? offerToWorker(this.router.getSkills?.()) : ''}${this.needsVision() ? `
 ${IMAGE_WORK_RULE}
 ` : ''}${advice.length ? `
 Where work of this kind has fallen short before, so take care here:
@@ -3300,6 +3312,17 @@ ${advice.map((a) => `- ${a}`).join('\n')}
 ${changeMessage(changes)}
 ` : ''}
 Begin execution now.`;
+  }
+
+  /** What the only worker of a run gets when it asks for a skill. Its check goes by that one from then on. */
+  private takeUpSkill(input: Record<string, unknown>): string {
+    const skills = this.isPresenter ? this.router.getSkills?.() : undefined;
+    const key = skills?.key(input['skill']);
+    if (!skills?.get(key)) return 'There is no such skill. Go on without one.';
+    if (this.skill && this.skill !== skills.get(key)) return 'You already work by another skill. Go on with that one.';
+    this.skill = skills.use(key, this.assignment?.subtaskTitle ?? '');
+    this.setStatus('ACTIVE');
+    return skillBlock(this.skill).trim();
   }
 
   /**

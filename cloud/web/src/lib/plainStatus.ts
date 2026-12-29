@@ -18,6 +18,7 @@ const TOOL_WORDS: Record<string, string> = {
   grep: 'Searching the files',
   code_search: 'Searching the code',
   web_search: 'Searching the web',
+  use_skill: 'Reading one of your skills',
   web_fetch: 'Reading a web page',
   browser: 'Browsing the web',
   browser_control: 'Browsing the web',

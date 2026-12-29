@@ -29,7 +29,7 @@ import { budgetNote, directAnswerPrompt, plannedCallUsd, T2_CALLS_PER_SECTION, T
 import { T1Administrator, type PlanApprovalDecision, type TaskPlan } from './tiers/t1-administrator.js';
 import { T2Manager } from './tiers/t2-manager.js';
 import { reasonForPerson } from './tiers/recovery.js';
-import { composeRootSectionOutput, summaryLeadsRootAnswer } from './tiers/escalation-policy.js';
+import { composeRootSectionOutput, isInternalTaskLabel, summaryLeadsRootAnswer } from './tiers/escalation-policy.js';
 import { quickAnswerRule } from './abilities.js';
 import { ACTING_INTEGRITY_RULE, REPORTING_INTEGRITY_RULE } from './tiers/integrity.js';
 import { BROWSER_ROUTING_RULE, BROWSER_TOOL } from './tiers/browser-planning.js';
@@ -108,6 +108,7 @@ import {
 import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
 import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
+import { SkillChoice } from './skills/choice.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -124,7 +125,7 @@ export interface DecisionLogEntry {
   // is a routing choice that worked; this is an account going out of service
   // for the rest of the run, and in the case that matters most — no other
   // provider could serve the tier — there was no failover at all to describe.
-  kind: 'complexity' | 'model' | 'failover' | 'escalation' | 'context' | 'provider-exhausted' | 'budget' | 'browser';
+  kind: 'complexity' | 'model' | 'failover' | 'escalation' | 'context' | 'provider-exhausted' | 'budget' | 'browser' | 'skill';
   detail: string;
 }
 
@@ -2460,6 +2461,8 @@ ${prompt}`
     const steering = new Steering(options.shownPrompt ?? options.routingPrompt ?? options.prompt, (prompt, strong) => this.sortMessage(prompt, strong, options.signal), (update) => this.emit('steer', update));
     this.steering = steering;
     this.router.setSteering(steering);
+    const skills = this.skillsFor(options);
+    this.router.setSkills(skills);
     try {
       const result = await this.runWithHooks(options);
       steering.close();
@@ -2469,7 +2472,22 @@ ${prompt}`
       steering.close();
       if (this.steering === steering) this.steering = undefined;
       if (this.router.getSteering() === steering) this.router.setSteering(undefined);
+      if (this.router.getSkills() === skills) this.router.setSkills(undefined);
     }
+  }
+
+  /** What this run may choose from, by the person's own words: in the prompt there is more, of the host's. */
+  private skillsFor(options: CascadeRunOptions): SkillChoice | undefined {
+    if (!options.skills?.length) return undefined;
+    const said = new Set<string>();
+    // "And now the same for March": what it is about was said before.
+    const before = (options.conversationHistory ?? []).filter((m) => m.role === 'user' && typeof m.content === 'string').slice(-2).map((m) => m.content as string);
+    return new SkillChoice(options.skills, [...before, options.shownPrompt ?? options.routingPrompt ?? options.prompt].join('\n'), (skill, title) => {
+      this.recordDecision('skill', `“${skill.name}” for “${isInternalTaskLabel(title) ? 'Your request' : title}”`);
+      if (said.has(skill.id)) return;
+      said.add(skill.id);
+      this.emit('skill:used', { id: skill.id, name: skill.name });
+    });
   }
 
   private async runWithHooks(options: CascadeRunOptions): Promise<CascadeRunResult> {

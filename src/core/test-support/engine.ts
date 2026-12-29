@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach } from 'vitest';
 import { Cascade } from '../cascade.js';
 import type { SteerUpdate } from '../steering/steering.js';
-import type { CascadeConfig, CascadeRunResult, ModelInfo, ToolCall } from '../../types.js';
+import type { CascadeConfig, CascadeRunResult, ModelInfo, SkillOffer, ToolCall } from '../../types.js';
 
 export const model = (id: string): ModelInfo => ({
   id, name: id, provider: 'openai', contextWindow: 200_000, maxOutputTokens: 8_000, inputCostPer1kTokens: 0.001,
@@ -45,7 +45,7 @@ export function gate<T = void>() {
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
-export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean; /** One that is there already, for a next run in it. */ dir?: string } = {}) {
+export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean; skills?: SkillOffer[]; /** One that is there already, for a next run in it. */ dir?: string } = {}) {
   const dir = more.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-steer-'));
   if (!more.dir) dirs.push(dir);
   const cascade = new Cascade({
@@ -78,7 +78,7 @@ export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more:
   cascade.on('steer', (u: SteerUpdate) => updates.push(u));
   const actions: string[] = [];
   cascade.on('tier:status', (e: { role?: string; currentAction?: string }) => { if (e.role === 'T1' && e.currentAction) actions.push(e.currentAction); });
-  const run: Promise<CascadeRunResult> = more.hold ? new Promise(() => {}) : cascade.run({ prompt: more.prompt ?? 'Build me a small web service in Go, with documentation', approvalCallback: async () => ({ approved: true, always: true }), ...(more.signal ? { signal: more.signal } : {}) });
+  const run: Promise<CascadeRunResult> = more.hold ? new Promise(() => {}) : cascade.run({ prompt: more.prompt ?? 'Build me a small web service in Go, with documentation', approvalCallback: async () => ({ approved: true, always: true }), ...(more.signal ? { signal: more.signal } : {}), ...(more.skills ? { skills: more.skills } : {}) });
   run.catch(() => undefined);
   return {
     cascade, dir, run, asked, updates, actions, router,

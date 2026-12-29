@@ -1,0 +1,143 @@
+/**
+ * The skills a run may choose from by itself: for each section and each piece of work the one
+ * that fits, or none.
+ *
+ * Whoever plans the work is shown a few of them, by name and what they are for, and names one
+ * where it clearly fits. Only an agent that was given one reads its instructions. So the
+ * number of skills a person has changes neither what a run costs nor how hard the choice is:
+ * the few that are shown are picked here, by their words, without a model.
+ */
+import type { SkillOffer } from '../../types.js';
+
+/** More than a handful, and models choose worse. */
+export const SKILLS_SHOWN = 5;
+
+/** What a plan says of work that needs none though its section has one. */
+const NONE = 'none';
+
+const COMMON = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'are', 'was', 'you', 'your', 'our', 'can', 'please', 'make', 'use', 'when', 'what', 'how', 'any', 'all', 'one', 'its', 'has', 'have', 'not', 'but', 'about', 'skill',
+  'in', 'on', 'of', 'to', 'is', 'it', 'be', 'as', 'at', 'by', 'or', 'an', 'do', 'if', 'me', 'my', 'we', 'us', 'so', 'no', 'up']);
+
+/** The words of a text, alike for one and many: "reports" is "report". */
+function words(text: string): Set<string> {
+  const found = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map((w) => (w.length > 3 ? w.replace(/(?:ing|es|s)$/, '') : w)));
+}
+
+export interface ShownSkill { key: string; skill: SkillOffer }
+
+export class SkillChoice {
+  private readonly all: Array<ShownSkill & { words: Set<string>; name: Set<string> }>;
+  private readonly noted = new Set<string>();
+
+  /** `skills`: the most used first. `asked`: the person's own words. `onUse` is told once for each piece of work done by one. */
+  constructor(skills: readonly SkillOffer[], private readonly asked = '', private readonly onUse: (skill: SkillOffer, title: string) => void = () => {}) {
+    this.all = skills.filter((s) => s.instructions.trim() && s.name.trim())
+      .map((skill, i) => ({ key: `k${i + 1}`, skill, words: words(`${skill.name} ${skill.description}`), name: words(skill.name) }));
+  }
+
+  /** The few to choose from, for all that was asked or this part of it. A word few skills have says more than one that many do. */
+  fitting(part = ''): ShownSkill[] {
+    const asked = words(`${this.asked}\n${part}`);
+    const weight = (w: string) => Math.log(1 + this.all.length / this.all.filter((s) => s.words.has(w)).length);
+    const score = (s: typeof this.all[number]) => [...s.words].reduce((sum, w) => (asked.has(w) ? sum + weight(w) * (s.name.has(w) ? 2 : 1) : sum), 0);
+    // Sorting keeps the order given among those alike, so the most used fill the rest.
+    return this.all.map((s) => ({ s, score: score(s) })).sort((a, b) => b.score - a.score).slice(0, SKILLS_SHOWN)
+      .map(({ s: { key, skill } }) => ({ key, skill }));
+  }
+
+  /** The list, for a prompt. Empty when there is nothing to choose from. */
+  block(part = ''): string {
+    return this.fitting(part).map(({ key, skill }) => `- ${key}: ${line(skill.name, 80)}${skill.description.trim() ? ` (${line(skill.description, 200)})` : ''}`).join('\n');
+  }
+
+  /** What a model wrote, as one of the keys or 'none', or undefined when it is neither. */
+  key(said: unknown): string | undefined {
+    if (typeof said !== 'string') return undefined;
+    const what = said.trim().toLowerCase();
+    if (what === NONE) return NONE;
+    return this.all.find((s) => s.key === what || s.skill.name.trim().toLowerCase() === what)?.key;
+  }
+
+  get(key: string | undefined): SkillOffer | undefined {
+    return this.all.find((s) => s.key === key)?.skill;
+  }
+
+  /** An agent works by this one from now on. */
+  use(key: string | undefined, title: string): SkillOffer | undefined {
+    const skill = this.get(key);
+    if (skill && !this.noted.has(`${key} ${title}`)) {
+      this.noted.add(`${key} ${title}`);
+      this.onUse(skill, title);
+    }
+    return skill;
+  }
+}
+
+/** The one all of the work was done by, if there is one: then whoever writes the whole keeps to it. */
+export function sharedSkill(parts: ReadonlyArray<ReadonlyArray<SkillOffer | undefined>>): SkillOffer | undefined {
+  const all = parts.flat();
+  return all.every((s) => s === all[0]) ? all[0] : undefined;
+}
+
+const line = (text: string, max: number): string => {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max).trimEnd()}…` : one;
+};
+
+/** How a planner is asked to choose, or '' without a choice. */
+export function choiceRule(choice: SkillChoice | undefined, forWhat: 'plan' | 'section', part = ''): string {
+  const list = choice?.block(part);
+  if (!list) return '';
+  return `
+SKILLS the user has, each a way of doing some kind of work. ${forWhat === 'plan'
+    ? 'Where one clearly fits a whole section, add "skill": "<key>" to that section: its manager and workers then follow it. Where one fits only one subtask, add it to that subtask instead; "skill": "none" on a subtask leaves it out of its section\'s.'
+    : 'Where one clearly fits a subtask, add "skill": "<key>" to it: its worker then follows it.'} Choose by what a skill is for. Most work needs none: leave the field out when in doubt, and never plan work because of a skill.
+${list}
+`;
+}
+
+/** The instructions, for the agent that works by them. */
+export function skillBlock(skill: SkillOffer | undefined): string {
+  if (!skill) return '';
+  return `
+How the user wants work of this kind done (their skill "${line(skill.name, 80)}"). Follow it in how you do the work and how you write it down. It adds no work of its own, and what the request asks for wins wherever the two differ:
+<skill>
+${skill.instructions.trim()}
+</skill>
+`;
+}
+
+/** For whoever checks one agent's work: what was done as told is not a fault. */
+export function skillForCheck(skill: SkillOffer | undefined): string {
+  return skill ? `How it was to be done, by the user's skill "${line(skill.name, 80)}". Form, length, language and tone are right where they follow it:
+<skill>
+${skill.instructions.trim()}
+</skill>
+` : '';
+}
+
+/** For whoever checks the whole: which skills a section was done by. */
+export function followsNote(skills: ReadonlyArray<SkillOffer | undefined>): string {
+  const names = [...new Set(skills.flatMap((s) => (s ? [`"${line(s.name, 80)}"${s.description.trim() ? ` (${line(s.description, 200)})` : ''}`] : [])))];
+  return names.length ? `\n[Done by the user's own way of doing such work: ${names.join(', ')}. Its form, length, language and tone follow that. They are no reason to reject.]` : '';
+}
+
+/** What the only worker of a run is told of them. */
+export function offerToWorker(choice: SkillChoice | undefined): string {
+  const list = choice?.block();
+  return list ? `
+SKILLS the user has, each a way of doing some kind of work. If one clearly fits what is asked, call ${USE_SKILL} with its key before you start, and follow what it says. Most work needs none: when in doubt, go on without, and say nothing about them.
+${list}
+` : '';
+}
+
+/** The only worker of a run has nobody to choose for it: it takes one up itself. */
+export const USE_SKILL = 'use_skill';
+export function useSkillTool(keys: readonly string[]) {
+  return {
+    name: USE_SKILL,
+    description: 'Read the instructions of one of the user\'s skills listed in your first message, to do this work the way it says. Only when one clearly fits what is asked; call it before you start, and at most once.',
+    inputSchema: { type: 'object', properties: { skill: { type: 'string', enum: [...keys], description: 'The key of the skill, as listed.' } }, required: ['skill'] },
+  };
+}

@@ -150,6 +150,8 @@ export interface TraceNode {
   label?: string;
   model?: string;
   status: string;
+  /** The skill it worked by, when it had one. */
+  skill?: string;
   /** What the agent's model thought. Absent when it didn't, and from older reports. */
   thinking?: string;
 }

@@ -2161,6 +2161,7 @@ const DECISION_KIND_LABEL: Record<DecisionLogEntry['kind'], string> = {
   'provider-exhausted': 'Provider out',
   budget: 'Budget',
   browser: 'Browser',
+  skill: 'Skills',
 };
 
 function formatPlanPreview(plan: { complexity: string; sections: Array<{ sectionTitle: string; t3Subtasks?: unknown[] }>; reasoning?: string }): string {

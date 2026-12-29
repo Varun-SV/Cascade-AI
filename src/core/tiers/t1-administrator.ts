@@ -49,6 +49,7 @@ import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { SECOND_LOOK_SECTION_ID, isLeftBehind, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, theWork, triedIt, unfinishedNote, workTouched } from './second-look.js';
+import { choiceRule, followsNote, sharedSkill, skillBlock } from '../skills/choice.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -955,7 +956,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
         // Without one the user has taken back since the section was handed in.
         const changeNotes = (r.changes ?? []).filter((c) => !steering || steering.stands(c.id)).map((c) => `\n[While the work was going on the user asked for: "${c.text}". ${c.in
           ? 'This section has worked it in.' : 'Whether it is in this section could not be confirmed: look for it.'}]`).join('');
-        return `**${r.sectionTitle}**\n<work>\n${work[i] || 'Nothing was made.'}\n</work>${skipNote}${notStarted}${changeNotes}`;
+        return `**${r.sectionTitle}**\n<work>\n${work[i] || 'Nothing was made.'}\n</work>${followsNote(this.t2Managers.get(r.sectionId)?.follows() ?? [])}${skipNote}${notStarted}${changeNotes}`;
       })
       .join('\n\n');
 
@@ -1327,7 +1328,7 @@ Return JSON where SECTIONS can declare dependencies on other SECTIONS:
 }
 Use dependsOn at the SECTION level when a whole T2 Manager needs the output of a previous T2 Manager. That manager and its workers are then given that output.
 Leave dependsOn empty for sections that can run immediately in parallel.
-
+${choiceRule(this.router.getSkills?.(), 'plan')}
 SPEC RULES — each subtask is a self-contained spec slice (workers execute from their slice ALONE):
 ${quotedFieldRules(spec)}
 - "contextBrief": 1-3 short sentences with the ONLY background the worker needs. It sees nothing else about the task, so make the brief self-sufficient — but never pad it.
@@ -1424,10 +1425,13 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
     // section at once, since each section's plan comes from this same call.
     // Normalize once here, at the trust boundary, instead of guarding every
     // call site.
+    const skills = this.router.getSkills?.();
     for (const section of plan.sections) {
       section.constraints ??= [];
+      section.skill = skills?.key(section.skill);
       for (const subtask of section.t3Subtasks ?? []) {
         subtask.constraints ??= [];
+        subtask.skill = skills?.key(subtask.skill);
       }
     }
     // The section count is a signal about the COMPLEXITY LABEL, not something to
@@ -1901,7 +1905,7 @@ ${sectionsText}
 ${openIssues.length ? `Open issues:\n${openIssues.map((i) => `- ${i}`).join('\n')}` : ''}
 
 ${written}
-
+${skillBlock(sharedSkill(completedSections.map((r) => this.t2Managers.get(r.sectionId)?.follows() ?? [])))}
 Instructions:
 - Write the complete final output in natural language
 - Integrate all section outputs coherently
