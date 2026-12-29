@@ -68,7 +68,7 @@ export function sourceHint(ext: string): string {
 async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
   if (!isOwnPicture(url, window.location.href)) return null;
   try {
-    const res = await fetch(url, { credentials: 'include' });
+    const res = await fetch(url, { credentials: 'include', redirect: 'error' });
     if (!res.ok) return null;
     return new Uint8Array(await res.arrayBuffer());
   } catch {

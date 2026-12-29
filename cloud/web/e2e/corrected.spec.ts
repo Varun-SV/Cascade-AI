@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 // half of the page vanished at the end, with the picture when the model had left it out the second time.
 
 const PARTS = [1, 2, 3].map((n) => `Chapter ${n} tells how it went, with the people who were there.`);
-const FIRST = ['# My life as an AI', PARTS[0], '![Me at my desk](/api/files/desk.png)', ...PARTS.slice(1)].join('\n\n');
+const FIRST = ['# My life as an AI', PARTS[0], '![Me at my desk](/api/files/desk)', ...PARTS.slice(1)].join('\n\n');
 const ANEW = ['# My life as an AI', 'I was first switched on in 2023.', ...PARTS].join('\n\n');
 const verdict = (completeness: string, notes: string) => JSON.stringify({ completeness, correctness: 'pass', compliance: 'pass', notes });
 
@@ -71,7 +71,7 @@ async function watchAnswer(page: Page) {
 test('a corrected answer takes the place of the first one, with its picture', async ({ page }) => {
   const model = await startModel();
   try {
-    await page.route('**/api/files/desk.png', (route) => route.fulfill({
+    await page.route('**/api/files/desk', (route) => route.fulfill({
       contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120"><rect width="300" height="120" fill="teal"/></svg>',
     }));
     await page.goto('/');
