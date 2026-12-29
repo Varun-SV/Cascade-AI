@@ -727,6 +727,22 @@ describe('the desktop window', () => {
     expect(await settings.getByLabel('For a day', { exact: true }).inputValue()).toBe('');
   }, 30_000);
 
+  it('does not take an older reading of the settings for the newer one, because it came later', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.evaluate(() => { (window as unknown as { slowReads: number[] }).slowReads.push(1_500); }); // the one when the settings open
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    const to = (name: string) => settings.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    await to('Account');
+    await settings.getByRole('button', { name: /^Sync your keys/ }).click();
+    await settings.getByPlaceholder('Passphrase').fill('a passphrase');
+    await settings.getByRole('button', { name: 'Pull' }).click();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+    await w.waitForTimeout(1_800);
+    expect(await settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+  }, 30_000);
+
   it('opens the search empty at once, so that nothing typed into it is lost', async () => {
     const w = await open();
     const search = w.getByPlaceholder(/search/i);
