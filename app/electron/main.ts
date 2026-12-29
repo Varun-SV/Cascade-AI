@@ -11,6 +11,7 @@ import {
   protocol,
   session,
   net as electronNet,
+  shell,
 } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,6 +28,7 @@ import { desktopNoticeStore } from './commands-notice';
 import { syncPlanRow, type PlanRowFn } from './chatgpt-plan';
 import { folderProblem, startingFolder } from './workspace-folder';
 import { createFolderSwitch, whyNotUnderATask } from './folder-switch';
+import { appPage, keepOnPage } from './window-links';
 import { insideWorkspace, isRunnable } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
@@ -1071,6 +1073,9 @@ function createWindow(): void {
       plugins: true, // Chromium's built-in PDF viewer (file previews in the Code view)
     },
   });
+
+  // Before anything is loaded: only the app's own page may be shown where its preload is.
+  keepOnPage(mainWindow.webContents, appPage(isDev), (url) => { void shell.openExternal(url); });
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
