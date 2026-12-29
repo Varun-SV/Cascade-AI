@@ -1610,6 +1610,8 @@ export interface CascadeRunResult {
   t2Results: T2Result[];
   /** The files its agents made or changed, whoever of them, by their tools or while a command of theirs ran. By their path in the project. */
   wrote?: string[];
+  /** The limit that stopped the run, or had it write its answer from what was done. */
+  limit?: 'run' | 'day' | 'chat' | 'tokens';
   /** The files that were there before it and went while a command of its agents ran. */
   took?: string[];
   durationMs: number;

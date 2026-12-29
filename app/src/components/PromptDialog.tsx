@@ -35,7 +35,7 @@ export function PromptDialog({ title, defaultValue = '', confirmOnly, confirmLab
 
   const btnStyle = (primary: boolean): React.CSSProperties => ({
     padding: '6px 14px', fontSize: 12, borderRadius: 6, cursor: 'pointer',
-    background: primary ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)',
+    background: primary ? 'var(--cta)' : 'var(--bg-raised)',
     color: primary ? '#fff' : 'var(--text)',
     border: primary ? 'none' : '1px solid var(--border)',
   });

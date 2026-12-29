@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { gate, start } from '../test-support/engine.js';
+import { gate, model, start } from '../test-support/engine.js';
 import { openSqlite } from '../../utils/sqlite.js';
 import type { CascadeConfig } from '../../types.js';
 import { SpendingUnknownError, SpendLog, type Spending } from './spending.js';
@@ -141,12 +141,12 @@ describe('the limits of a day and of a chat', () => {
     const warned: Array<{ limit?: string; spentUsd: number }> = [];
     cascade.on('budget:warning', (w: { limit?: string; spentUsd: number }) => warned.push(w));
     const result = await cascade.run({ prompt: 'Write four files', approvalCallback: async () => ({ approved: true, always: true }) });
-    return { said: result.output, spent: result.usage.estimatedCostUsd, files: fs.readdirSync(folder).filter((f) => /^f\d/.test(f)).length, warned };
+    return { said: result.output, limit: result.limit, spent: result.usage.estimatedCostUsd, files: fs.readdirSync(folder).filter((f) => /^f\d/.test(f)).length, warned };
   };
 
   it('let a run go on that is well within them', async () => {
-    const { said, files, warned } = await run({ dailyBudgetUsd: 100, sessionBudgetUsd: 100 }, new SpendLog(':memory:').for('chat'));
-    expect([said, files, warned]).toEqual(['Done.', FILES, []]);
+    const { said, files, warned, limit } = await run({ dailyBudgetUsd: 100, sessionBudgetUsd: 100 }, new SpendLog(':memory:').for('chat'));
+    expect([said, files, warned, limit]).toEqual(['Done.', FILES, [], undefined]);
   });
 
   it.each([
@@ -156,9 +156,38 @@ describe('the limits of a day and of a chat', () => {
     const log = new SpendLog(':memory:');
     // By another chat for the day's, by another run of this one for its own.
     log.for(of === 'day' ? 'other' : 'chat').add(1, 5.5, 1);
-    expect(await run(budget, log.for('chat'))).toMatchObject({ said: expect.stringContaining(words), spent: 0, files: 0 });
+    expect(await run(budget, log.for('chat'))).toMatchObject({ said: expect.stringContaining(words), limit: of, spent: 0, files: 0 });
     // The other one's is another matter.
     expect((await run(of === 'day' ? { sessionBudgetUsd: 5 } : { dailyBudgetUsd: 50 }, log.for('chat'))).said).toBe('Done.');
+  });
+
+  it.each([['asked for', true], ['chosen for a short question', undefined]])('are named by a quick answer that they cut short, one that was %s', async (_, fastAnswer) => {
+    const ask = async (dailyBudgetUsd: number) => {
+      const { cascade, router } = await start('T2', {}, { hold: true, config: { budget: { warnAtPct: 80, maxTokensPerRun: 1e12, dailyBudgetUsd }, routing: {} } as unknown as CascadeConfig });
+      const asked: number[] = [];
+      router['getProvider'] = () => ({ generate: async ({ maxTokens = 0 }: { maxTokens?: number }) => {
+        asked.push(maxTokens);
+        return { content: 'So far', toolCalls: [], finishReason: maxTokens < 2048 ? 'length' : 'stop', usage: { inputTokens: 1, outputTokens: maxTokens, totalTokens: maxTokens + 1, estimatedCostUsd: 0 } };
+      }, countTokens: async () => 10 }) as never;
+      router['ensureProvider'] = (() => {}) as never;
+      router['getSelector'] = () => ({ selectForTier: () => model('middle'), getCandidatesForTier: () => [model('middle')] }) as never;
+      router.setSpending(new SpendLog(':memory:').for('chat'));
+      const result = await cascade.run({ prompt: 'What is the capital of France?', ...(fastAnswer ? { fastAnswer } : {}) });
+      return { asked, said: result.output, limit: result.limit };
+    };
+    // It costs a tenth of a cent for a thousand tokens.
+    const cut = await ask(0.001);
+    expect(cut).toEqual({ asked: [expect.any(Number)], said: expect.stringContaining('So far'), limit: 'day' });
+    expect(cut.asked[0]).toBeLessThan(2048);
+    expect(await ask(100)).toEqual({ asked: [2048], said: 'So far', limit: undefined });
+  });
+
+  it('are not named by a run that comes near one, and does all it meant to', async () => {
+    const { said, files, spent, limit } = await run({ maxCostPerRunUsd: 0.72 }, undefined);
+    expect([said, files, limit]).toEqual(['Done.', FILES, undefined]);
+    // Past the four fifths that are for the work, with its last call.
+    expect(spent).toBeGreaterThan(0.72 * 0.8);
+    expect(spent).toBeLessThan(0.72);
   });
 
   it('stop a run that reaches them, and count what runs beside it, too', async () => {
@@ -167,7 +196,7 @@ describe('the limits of a day and of a chat', () => {
     const reached = await run({ dailyBudgetUsd: 5 }, log.for('chat'), 0.4);
     expect(reached.files).toBeLessThan(FILES);
     expect(4 + reached.spent).toBeLessThanOrEqual(5.4);
-    expect(reached.warned).toMatchObject([{ limit: 'day' }]);
+    expect([reached.warned, reached.limit]).toMatchObject([[{ limit: 'day' }], 'day']);
 
     const beside = new SpendLog(':memory:');
     const stopped = await run({ dailyBudgetUsd: 5 }, beside.for('chat'), 0.01, { before: () => beside.for('other').add(1, 6, 1) });

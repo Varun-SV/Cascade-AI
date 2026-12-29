@@ -3172,6 +3172,7 @@ ${prompt}`
 
     const stats = this.router.getRunStats();
     const durationMs = Date.now() - startMs;
+    const limit = this.router.limitHit();
     finalOutput = plainFileLinks(finalOutput);
 
     // Opt-in: distill this finished session into durable project knowledge so
@@ -3196,6 +3197,7 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results,
+      ...(limit ? { limit } : {}),
       wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote, ...this.filesOfRun().wrote])],
       took: this.filesOfRun().took,
       durationMs,
@@ -3349,6 +3351,7 @@ ${prompt}`
     // second one gave /why duplicate entries for a single switch and inflated
     // anything counting the trail.
 
+    const limit = this.router.limitHit(); // it may have cut the one call short
     const stats = this.router.getRunStats();
     return {
       output: result.content || streamed,
@@ -3362,6 +3365,7 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results: [],
+      ...(limit ? { limit } : {}),
       durationMs: Date.now() - startMs,
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,

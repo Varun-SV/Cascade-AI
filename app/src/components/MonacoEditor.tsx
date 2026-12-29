@@ -1,3 +1,4 @@
+import '../lib/monaco.js';
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
 import { editorColor } from '../lib/editor-color.js';
 import { useAppSelector } from '../store/index.js';

@@ -9,6 +9,7 @@ import { Message, type RunFacts } from './Message.js';
 import { Composer } from './Composer.js';
 import { StartPage } from './StartPage.js';
 import { QuestionInChat } from './Questions.js';
+import { StoppedCard } from './StoppedCard.js';
 import { ChangesCard } from './ChangesPanel.js';
 import { useAppDispatch, useAppSelector, clearComposerDraft, setBeside, setBesideTab, setShowWhyPanel } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
@@ -118,6 +119,7 @@ export function ChatPanel({ socket, compact }: Props) {
   const here = agentsOf(agents, currentSessionId, crews[currentSessionId]);
   const own = sessions.find((s) => s.sessionId === currentSessionId)?.workspacePath;
   const last = messages.at(-1);
+  const asked = [...messages].reverse().find((m) => m.role === 'user');
   // What the last run came to stands over its answer, once it is over and there is one.
   const report = whyBySession[currentSessionId];
   const done = finished[currentSessionId];
@@ -183,6 +185,7 @@ export function ChatPanel({ socket, compact }: Props) {
               {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
             </Message>
           ))}
+          {!streaming && currentSessionId && <StoppedCard sessionId={currentSessionId} onAgain={asked && !opening ? () => ask(asked.content, { files: asked.attachments ?? [] }) : undefined} />}
           {!streaming && messages.length > 0 && currentSessionId && <ChangesCard sessionId={currentSessionId} />}
           <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />
         </div>

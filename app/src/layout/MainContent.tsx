@@ -19,7 +19,7 @@ export function MainContent({ socket }: { socket: Socket | null }) {
             WebContentsView above the whole React tree, and would cover
             whatever view came next if anything else kept it. */}
         {view === 'browser'  && <BrowserView />}
-        {view === 'insights' && <InsightsView />}
+        {view === 'insights' && <InsightsView socket={socket} />}
       </div>
     </main>
   );

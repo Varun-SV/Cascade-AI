@@ -33,11 +33,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A picture or a Word file comes back whole, and a file that a run made is taken away again.
   - A file changed by a command, not by a file tool, is named, but can't be undone there.
 - **A large team is a list by section,** with what each one is doing. In the graph, more than a handful were too small to read. You can switch between the two.
+- **Insights** says what was spent, day by day, how much of today's limit is used, and which chats cost most: click one to open it.
+  - A scheduled task is set in words, "Monday to Friday at 08:30", and can be changed. It had to be a cron expression, and could only be deleted.
+- **The browser** has a way to ask about the page you see, and **Take over** where Cascade is using it.
+- **Settings** has its sections down the side, and one click beside it no longer throws away what you typed.
+- **The first start** begins with the ways that need no key: OpenRouter's free models, a plan you have, or models on your computer. The first choice there used to be one that setup could never finish with.
+- **Why there is no answer is told in the chat,** with what to do about it: try again, look at the providers, or change the limit that was reached. It was a red line above everything, whichever chat it was about. Without a network, it says that only models on this computer can answer.
 - **It looks like the website:** the same paper and midnight, the same type, answers set for reading. Small text is easier to read in every theme. System, light, dark and midnight are all still there.
 - **Deleting a chat asks first.** It was one click, without a way back.
 
 ### Fixed
 - **Opening a file in the light theme no longer breaks the desktop app.** On the Code page, a click on any text file left nothing but "Something went wrong" and a button to reload.
+- **Files stay open in the editor, with what you typed.** Going to another page closed them all, and dropped every change that was not saved. Closing a file or the app with such changes asks first now.
+- **The editor never writes over what an agent changed.** When a run, or another program, has changed a file you are editing, it says so and you choose. A file you have not touched shows what is there now.
+- **The editor is part of the app.** It was fetched from a public server at every start, so there was none without a network, and code from outside ran in a window that can read and write your files.
+- **Scheduled tasks of the desktop app run by your computer's clock.** "Daily at 09:00" was nine o'clock in Greenwich, and nothing said so. Those you have already run by your clock from now on as well: if you had set another time to make up for it, set it back.
 - **A chat of another project works in its own folder,** also when you go back and forth quickly, and what you were writing stays with the chat it is for.
 
 ## 1.5.1 - 2026-12-28

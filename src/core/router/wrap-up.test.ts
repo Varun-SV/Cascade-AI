@@ -148,6 +148,35 @@ describe('wrapping up a run', () => {
     expect(router.budgetExceededInfo()).toBeNull();
   });
 
+  it('names a limit only where it cut something short', async () => {
+    // The last of the work crosses the line, and the answer is written: nothing was left out.
+    const whole = await makeRouter({ maxCostPerRunUsd: 1 });
+    answering(whole, { inputTokens: 0, outputTokens: 3_000 });
+    (whole as unknown as Internals).runCostUsd = 0.77;
+    await whole.generate('T3', ask);
+    await whole.generate('T1', { ...ask, budgetClass: 'final' });
+    expect([whole.isWrappingUp(), whole.limitHit()]).toEqual([true, undefined]);
+    await expect(whole.generate('T3', ask)).rejects.toMatchObject({ name: 'BudgetWrapUpError' });
+    expect(whole.limitHit()).toBe('run');
+
+    // No room for the answer.
+    const none = await makeRouter({ maxCostPerRunUsd: 1 });
+    answering(none);
+    (none as unknown as Internals).runCostUsd = 0.999;
+    await expect(none.generate('T1', { ...ask, budgetClass: 'final' })).rejects.toMatchObject({ name: 'BudgetWrapUpError' });
+    expect(none.limitHit()).toBe('run');
+
+    // Room for less than was asked: only an answer that breaks off there lacks something.
+    for (const [finishReason, maxTokens, limit] of [['stop', 8_000, undefined], ['length', 8_000, 'tokens'], ['length', 500, undefined]] as const) {
+      const fitted = await makeRouter({ maxTokensPerRun: 10_000 });
+      answering(fitted);
+      (fitted as unknown as { getProvider: unknown }).getProvider = () => ({ generate: async () => ({ content: 'ok', usage: { inputTokens: 1, outputTokens: 1 }, finishReason }) });
+      (fitted as unknown as Internals).runTokens = 7_000;
+      await fitted.generate('T1', { ...ask, maxTokens, budgetClass: 'final' });
+      expect([finishReason, maxTokens, fitted.limitHit()]).toEqual([finishReason, maxTokens, limit]);
+    }
+  });
+
   it('keeps an answer that lands past the cap, then stops the run', async () => {
     const router = await makeRouter({ maxCostPerRunUsd: 1 });
     // The estimate allowed it; the model wrote more than expected.

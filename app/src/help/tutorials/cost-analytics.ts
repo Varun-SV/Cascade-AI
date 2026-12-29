@@ -19,17 +19,12 @@ The cost so far is at the top right of the chat, and the line above an answer sa
 that run took. Click that line for what each part of the work cost. Cascade counts both
 input and output tokens of every call.
 
-## Budget Limits
+## Limits
 
-Set \`maxCostUsd\` in your Cascade config to cap spending per session. When
-the limit is hit, Cascade pauses and escalates to you for approval before continuing.
-
-\`\`\`json
-{
-  "maxCostUsd": 2.00,
-  "cascadeAuto": true
-}
-\`\`\`
+Settings, Budget has three: for a run, for a chat and for a day. A run plans within the least of
+them. When most of it is used, no new work is begun, and the rest pays for writing the answer from
+what is done. What costs nothing, a model on your computer or a plan you pay for elsewhere, is not
+held up.
 
 ## Cascade Auto Cost Impact
 
@@ -46,7 +41,7 @@ models did it, and what each tier cost.
 ## Tips for Cost Control
 
 - Use **Cascade Auto** — it routes cheaper models to simple subtasks automatically.
-- Set a **budget limit** for exploratory or experimental tasks.
+- Set a **limit** in Settings, Budget before you let it try things out.
 - Use the **Code view** with Monaco to review agent-generated code before accepting it.
 - Prefer specific, scoped task prompts — vague prompts lead to more rounds of iteration.
 `;
