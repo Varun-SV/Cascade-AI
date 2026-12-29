@@ -6,7 +6,7 @@ import { FileTree } from '../components/FileTree.js';
 import { MonacoEditor } from '../components/MonacoEditor.js';
 import { FilePreview } from '../components/FilePreview.js';
 import { fileKind, type FileKind } from '../lib/file-kind.js';
-import { asOnDisk, filesAtHand } from '../lib/files-at-hand.js';
+import { asOnDisk, filesAtHand, withRead } from '../lib/files-at-hand.js';
 import { ChatPanel } from '../components/ChatPanel.js';
 import { foldersOpened } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
@@ -42,7 +42,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
     const read = window.cascade?.fs.readFile;
     if (!read) return;
     const text = filesAtHand.take<OpenFile>().files.filter((f) => f.kind === 'text');
-    void asOnDisk(text, read).then((now) => setOpenFiles((prev) => prev.map((f) => (now.has(f.path) && f.content === f.saved ? { ...f, content: now.get(f.path)!, saved: now.get(f.path)! } : f))));
+    void asOnDisk(text, read).then((now) => setOpenFiles((prev) => withRead(prev, text, now)));
   }, []);
   const [reloadToken, setReloadToken] = useState(0);
   const [mode, setMode] = useState<'files' | 'search'>('files');
