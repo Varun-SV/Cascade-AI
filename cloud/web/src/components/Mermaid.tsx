@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { diagramMayLoad } from '@cascade/markdown';
+import { HeldDiagram } from './Elsewhere.js';
 
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
 let seq = 0;
@@ -8,14 +10,18 @@ let seq = 0;
  * Lazily loads mermaid (it's ~1 MB, so it must not sit in the initial bundle)
  * and renders one diagram to inline SVG. On any parse/render error it falls
  * back to showing the raw source, so a malformed diagram never blanks the reply.
- * `securityLevel: 'strict'` disables mermaid's own HTML/script injection.
+ * `securityLevel: 'strict'` disables mermaid's own HTML/script injection. It does not keep a diagram
+ * from fetching pictures and styles while it is drawn, so one that might waits for the reader.
  */
 export default function Mermaid({ code }: { code: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [svg, setSvg] = useState<string>('');
+  const [asked, setAsked] = useState<string | null>(null);
+  const held = asked !== code && diagramMayLoad(code);
 
   useEffect(() => {
+    if (held) return;
     let cancelled = false;
     (async () => {
       const id = `mmd-${Date.now()}-${seq++}`;
@@ -39,8 +45,9 @@ export default function Mermaid({ code }: { code: string }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [code]);
+  }, [code, held]);
 
+  if (held) return <HeldDiagram code={code} onShow={() => setAsked(code)} />;
   if (error) {
     return (
       <div className="my-2 overflow-hidden rounded-xl border border-warning-500/30 bg-warning-500/[0.06]">

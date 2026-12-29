@@ -8,6 +8,7 @@ import { Copy, Check, Download } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { createMathNormalizer, rehypeFreshWords, usePacedText } from '@cascade/markdown';
 import Mermaid from './Mermaid.js';
+import { Picture } from './Elsewhere.js';
 import { LocalFileContext, localFilePath } from './localFileLinks.js';
 
 // Extract the plain-text content of a react-markdown code node, whatever the
@@ -72,6 +73,7 @@ export default function Markdown({ children, streaming = false }: { children: st
       components={{
         pre: PreBlock,
         a: Link,
+        img: Picture,
         // A framed, sideways-scrolling table, as in the calm-direction prototype.
         table: ({ children: rows }) => <div className="cz-tbl"><table>{rows}</table></div>,
       }}

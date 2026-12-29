@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { diagramMayLoad } from '@cascade/markdown';
 import { mermaidConfig, renderMermaid } from '../lib/mermaid-render';
+import { HeldDiagram } from './Elsewhere';
 
 let seq = 0;
 
@@ -20,8 +22,12 @@ export function MermaidBlock({ code, fallback }: { code: string; fallback: React
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  // Drawing it can fetch pictures and styles: one that might waits for the reader.
+  const [asked, setAsked] = useState<string | null>(null);
+  const held = asked !== code && diagramMayLoad(code);
 
   useEffect(() => {
+    if (held) return;
     let cancelled = false;
     setFailed(false);
     (async () => {
@@ -36,8 +42,9 @@ export function MermaidBlock({ code, fallback }: { code: string; fallback: React
       }
     })();
     return () => { cancelled = true; };
-  }, [code]);
+  }, [code, held]);
 
+  if (held) return <HeldDiagram source={fallback} onShow={() => setAsked(code)} />;
   if (failed || !svg) return <>{fallback}</>;
   return (
     <div

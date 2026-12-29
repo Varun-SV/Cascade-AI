@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `/v1` stream shows a sign of life** every 15 seconds while agents are at work and there is nothing to say yet, so that no proxy or app takes a long run for a dead connection. It is a comment, which readers of such streams leave out.
 
 ### Fixed
+- **Pictures from another site load only when you ask for them.** An answer shows a small card with the name of the site and a **Show picture** button. A model writes that address, and it could tell the site something from your chat. Pictures that Cascade made appear at once, as before. Diagrams that contain an address wait for a click, too, and a Word or PowerPoint download leaves pictures from other sites out. On the website, in shared chats and in the desktop app.
 - **Extended context keeps the question.** An input too long for the model is shortened, and what was asked in it could be shortened away. Its beginning and its end stay word for word now. A quick answer is shortened to fit its model, too, with the conversation before it.
 - **All three arches of the logo light up while a run works,** one after the other. On the website only the one of the level at work did, and the other two stayed pale for as long as that took. The level at work still glows. The light begins at the top, also at the very start, and goes on when the next level takes over. In the desktop app, too, it used to begin in the middle.
 
