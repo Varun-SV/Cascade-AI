@@ -167,11 +167,11 @@ export class MemoryStore {
 
     const snapshots = this.db.prepare('SELECT * FROM file_snapshots WHERE session_id = ?').all(originalId) as DbFileSnapshot[];
     const snapStmt = this.db.prepare(`
-      INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind, real_path, mode)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind, real_path, mode, linked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const snap of snapshots) {
-      snapStmt.run(randomUUID(), newId, snap.file_path, snap.content, snap.timestamp, snap.kind, snap.real_path, snap.mode);
+      snapStmt.run(randomUUID(), newId, snap.file_path, snap.content, snap.timestamp, snap.kind, snap.real_path, snap.mode, snap.linked);
     }
   }
 
@@ -670,14 +670,14 @@ export class MemoryStore {
   /** What a file was before a run changed it. Bytes that are no text are kept as base64, a file that was not there as such (`kind`). */
   addFileSnapshot(sessionId: string, filePath: string, before: FileBefore): void {
     const mark = stateOf(before);
-    const { content: was, real, mode = null, lost } = before;
+    const { content: was, real, mode = null, lost, linked } = before;
     const [kind, content] = lost ? ['lost', lost] : was === null ? ['none', ''] : typeof was === 'string' ? [null, was] : ['bytes', Buffer.from(was).toString('base64')];
     this.enqueueWrite(() => {
       this.noteMixed(sessionId, filePath, mark);
       this.db.prepare(`
-        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind, real_path, mode)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(randomUUID(), sessionId, filePath, content, new Date().toISOString(), kind, real, mode);
+        INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp, kind, real_path, mode, linked)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(randomUUID(), sessionId, filePath, content, new Date().toISOString(), kind, real, mode, linked ? 1 : 0);
     });
   }
 
@@ -782,7 +782,7 @@ export class MemoryStore {
     // query dedups to that row — avoiding the duplicate-row bug that
     // returned every snapshot for files written in the same millisecond.
     const rows = this.db.prepare(`
-      SELECT fs.file_path, fs.content, fs.kind, fs.real_path, fs.mode
+      SELECT fs.file_path, fs.content, fs.kind, fs.real_path, fs.mode, fs.linked
       FROM file_snapshots fs
       WHERE fs.session_id = ?
         AND fs.rowid = (
@@ -801,6 +801,7 @@ export class MemoryStore {
       real: r.real_path ?? r.file_path,
       ...(r.mode === null ? {} : { mode: r.mode }),
       ...(r.kind === 'lost' ? { lost: r.content } : {}),
+      ...(r.linked ? { linked: true as const } : {}),
     }));
   }
 
@@ -1105,7 +1106,8 @@ export class MemoryStore {
         timestamp TEXT NOT NULL,
         kind TEXT,
         real_path TEXT,
-        mode INTEGER
+        mode INTEGER,
+        linked INTEGER
       );
 
       CREATE TABLE IF NOT EXISTS chat_runs (
@@ -1131,7 +1133,7 @@ export class MemoryStore {
       this.db.exec(`
         BEGIN IMMEDIATE;
         ALTER TABLE file_snapshots RENAME TO file_snapshots_former;
-        CREATE TABLE file_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, file_path TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL, kind TEXT, real_path TEXT, mode INTEGER);
+        CREATE TABLE file_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, file_path TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL, kind TEXT, real_path TEXT, mode INTEGER, linked INTEGER);
         INSERT INTO file_snapshots (id, session_id, file_path, content, timestamp) SELECT id, session_id, file_path, content, timestamp FROM file_snapshots_former;
         DROP TABLE file_snapshots_former;
         COMMIT;
@@ -1222,7 +1224,7 @@ interface DbScheduledTask {
   created_at: string; last_run: string | null; next_run: string | null; enabled: number;
 }
 interface DbAudit { id: string; session_id: string; timestamp: string; tier_id: string; action: string; details: string; }
-interface DbFileSnapshot { id: string; session_id: string; file_path: string; content: string; timestamp: string; kind: string | null; real_path: string | null; mode: number | null }
+interface DbFileSnapshot { id: string; session_id: string; file_path: string; content: string; timestamp: string; kind: string | null; real_path: string | null; mode: number | null; linked: number | null }
 interface DbRuntimeSession {
   session_id: string; title: string; workspace_path: string; status: string;
   started_at: string; updated_at: string; latest_prompt: string | null; is_global: number;

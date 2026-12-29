@@ -704,7 +704,20 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     // What a run made can still be taken away: there was nothing of that name.
     expect(await changes.undo('chat', { force: true })).toEqual({ restored: 1, failed: [file('a.ts')], edited: [] });
     expect(await Promise.all(['a.ts', 'twin.ts', 'copy.ts'].map((name) => fs.readFile(file(name), 'utf-8')))).toEqual(['two\n', 'two\n', 'made\n']);
-    // With one name again it is as any other.
+    // Nor when its own name is gone, or stands for another file by now: the other one still has it.
+    await one.remove('a.ts');
+    expect((await listed())[0]).toEqual(['a.ts', { added: 0, removed: 1, lines: '-one', gone: true, linked: true }]);
+    for (const force of [false, true]) expect(await changes.undo('chat', { force })).toEqual({ restored: 0, failed: [file('a.ts')], edited: [] });
+    await fs.writeFile(file('a.ts'), 'another\n');
+    expect(await changes.undo('chat', { force: true })).toEqual({ restored: 0, failed: [file('a.ts')], edited: [] });
+    expect(await Promise.all(['a.ts', 'twin.ts'].map((name) => fs.readFile(file(name), 'utf-8')))).toEqual(['another\n', 'two\n']);
+  });
+
+  it('can be undone again once a second name that a file was given since is gone', async () => {
+    await begin('t1').edit('a.ts', 'one', 'two');
+    await fs.link(file('a.ts'), file('twin.ts'));
+    await settle();
+    expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [file('a.ts')], edited: [] });
     await fs.rm(file('twin.ts'));
     expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
     expect(await fs.readFile(file('a.ts'), 'utf-8')).toBe('one\n');

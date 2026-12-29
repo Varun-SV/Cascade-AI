@@ -33,7 +33,7 @@ export interface FileChange {
   edited?: boolean;
   /** With `edited`: it changed while a command of the run went on that does not name it, so it may be the command's work, or the person's. */
   unsure?: boolean;
-  /** It has a second name, a hard link, under which it would stay as the run left it: not undone, whoever asks. */
+  /** It has a second name, a hard link, or had one before the run: there it would stay as the run left it. Not undone, whoever asks. */
   linked?: boolean;
   /** Its place leads elsewhere now, over a link that was not there before: not read, and not undone, whoever asks. */
   moved?: boolean;
@@ -203,8 +203,8 @@ export class Changes {
   }
 }
 
-/** Whether what was in it is to go back into a file that has another name, too. Put in its place, this one alone would be as before. */
-const hasTwin = (was: Found, is: Found): boolean => 'content' in was && was.content !== null && 'linked' in is && is.linked === true;
+/** Whether what is to go back was, or is, in a file with another name, too. Put in its place, this one alone would be as before, also when it has none of its own left. */
+const hasTwin = (was: FileBefore, is: Found): boolean => was.content !== null && (was.linked === true || ('linked' in is && is.linked === true));
 
 /** At its real place, and by taking the place of what is there: never through it, should it be a link by now. */
 async function putBack({ content, real, mode }: FileBefore, is: Found): Promise<void> {
