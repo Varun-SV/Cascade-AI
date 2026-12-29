@@ -460,13 +460,13 @@ describe('the second look', () => {
     expect(result.output).toMatch(/---\n\n\*\*Gone over a second time\.\*\* Nobody can approve/);
   });
 
+  const skills = [{ id: 'g', name: 'Rapports', description: 'Everything in French', instructions: 'En français.' }, { id: 'x', name: 'Poems', description: 'Rhymes', instructions: 'x' }];
   it('knows by which skills it was done, so that it does not take that for a fault', async () => {
-    const skills = [{ id: 'g', name: 'Rapports', description: 'Everything in French', instructions: 'En français.' }, { id: 'x', name: 'Poems', description: 'Rhymes', instructions: 'x' }];
     for (const [depth, more] of [
       ['T2', { split: () => JSON.stringify([piece('all', { skill: 'k1' })]) }],
       ['T1', { plan: () => plan([section('api', 'Backend', [piece('api-work')], { skill: 'k1' })]) }],
     ] as const) {
-      const r = await start(depth, { ...script(), ...more }, { prompt: PROMPT, config: withTools(tools), skills });
+      const r = await start(depth, { ...script(), skills: () => '{"skills":["k1"]}', ...more }, { prompt: PROMPT, config: withTools(tools), skills });
       await r.run;
       expect(looks(r)[0]!.text, depth).toContain('"Rapports" (Everything in French)');
       expect(looks(r)[0]!.text, depth).not.toMatch(/Poems|En français/);
@@ -475,9 +475,12 @@ describe('the second look', () => {
 
   it('goes over what a single worker made, which Auto gave it all to', async () => {
     const one = script();
-    const r = await start('T3', { ...one, work: (a) => (a.text.includes('Respond with the verdict word') || !a.all.includes('Execute the following') ? 'Simple — one module' : one.work!({ ...a, nth: /\n---\n/.test(a.all) ? 2 : 1 })) }, { prompt: PROMPT, config: withTools(tools, { routing: {} }) });
+    const r = await start('T3', { ...one, skills: () => '{"skills":["k1"]}', work: (a) => (a.text.includes('Respond with the verdict word') || !a.all.includes('Execute the following') ? 'Simple — one module' : one.work!({ ...a, nth: /\n---\n/.test(a.all) ? 2 : 1 })) }, { prompt: PROMPT, skills, config: withTools(tools, { routing: {} }) });
     const result = await r.run;
     expect(looks(r).length).toBeGreaterThan(0);
+    // It is told by which skill that was made, and does not work by it itself.
+    expect(looks(r)[0]!.text).toContain('"Rapports" (Everything in French)');
+    expect(looks(r)[0]!.text).not.toMatch(/Poems|En français/);
     expect(result.output).toMatch(/^Built\.[\s\S]*---\n\n\*\*Gone over a second time/);
   });
 
