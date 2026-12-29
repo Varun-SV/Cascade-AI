@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Ask about your code and watch a team of AI agents plan, do the work and check the answer. Works with your own AI providers.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "varunsv",
   "preview": true,
   "license": "MIT",
@@ -289,7 +289,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",

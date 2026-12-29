@@ -168,6 +168,28 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
       await click('[data-kind=' + kind + ']');
       assert.deepEqual(await last(), { type: 'attach', kind });
     }
+    // The project: its button, what it says, and the files that were read.
+    const project = page.locator('#project');
+    assert.ok(await project.isHidden());
+    await post({ ...state, chat: { ...attached, project: 'ask' } });
+    assert.equal(await project.getAttribute('aria-pressed'), 'false');
+    await click('#project');
+    assert.equal((await last()).type, 'project');
+    await post({ ...state, chat: { ...attached, id: 'read', project: 'on', turns: [{ ...attached.turns[0], looked: ['src/cart.js', 'src/a/very/long/path/that/does/not/fit/into/a/narrow/sidebar/index.js', '<img src=x>'] }] } });
+    assert.equal(await project.getAttribute('aria-pressed'), 'true');
+    await page.locator('#mode').selectOption('cascade');
+    assert.match(await page.locator('#help').textContent(), /Agents can read this project/);
+    await page.locator('#mode').selectOption('cascade-fast');
+    assert.match(await page.locator('#help').textContent(), /^Sent to Cascade/);
+    await page.locator('#mode').selectOption('cascade-quality');
+    await click('#turns .activity > summary');
+    await page.locator('#turns .looked').waitFor();
+    assert.match(await page.locator('#turns .looked summary').textContent(), /Looked into 3 files/);
+    await click('#turns .looked summary');
+    assert.deepEqual(await page.locator('#turns .looked .path').allTextContents(), ['src/cart.js', 'src/a/very/long/path/that/does/not/fit/into/a/narrow/sidebar/index.js', '<img src=x>']);
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await capture('project');
+    await post({ ...state, chat: attached });
     await question.fill('Draft');
     await click('#send');
     await post({ ...state, chat: { ...attached, busy: true } });

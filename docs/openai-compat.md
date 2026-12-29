@@ -92,8 +92,34 @@ one run, each optional and within the website's bounds:
 | `max_tokens_per_run` | 1,000 to 2,000,000, over all agents |
 | `web_search` | `false` leaves the web out |
 | `extended_context` | `true` shortens an input that is over the model's window, where it would fail |
+| `workspace` | `true`: the app has a project open that the run may read (below) |
 
 An unknown field is a 400, not ignored: nobody should believe in a limit that is not there.
+
+### A project that the app has open
+
+With `cascade: { workspace: true }`, `stream: true` and the header `X-Cascade-Activity: 1`, the
+agents can look into a project that the app has open. The VS Code extension does this. What they
+ask goes out in the stream, and the app answers each with a request of its own:
+
+| direction | what |
+|---|---|
+| stream | `cascade: { workspace: { key, open: true } }`, once: the run is there |
+| `POST /v1/workspace` | `{ key, frame: { v: 1, t: "ready", label, tools } }` within 20 seconds, or the run ends with `workspace_unavailable` |
+| stream | `{ key, frame }`, with `frame` as text: `{ v: 1, t: "call", id, tool, input }`, or `t: "cancel"` with the `id` of a call |
+| `POST /v1/workspace` | `{ key, frame: { v: 1, t: "result", id, ok: true, output } }`, or `ok: false` with an `error` |
+| stream | `{ key, closed: true }`: the run needs it no more |
+
+The frames are those of `src/workspace/protocol.ts`. What holds here:
+
+- **Reading only:** `file_list`, `file_read`, `glob` and `grep`. Another tool that an app offers is left out.
+- An answer counts from the account and the app that started the run, for as long as that goes on. For
+  anybody else the key does not exist (404).
+- **The app decides what may be read, and has to ask its user first.** The server doesn't ask, and logs none of it.
+- The agents may search the web meanwhile, but `web_fetch`, the picture tools and connectors are off: an
+  instruction in a file could otherwise have them put the user's code into an address.
+- `cascade-fast` uses no tools, so it is refused together with `workspace`.
+- `/v1/workspace` has a rate limit of its own (1,200 a minute), as it starts nothing.
 
 ## 4. Provider credentials — the self-host gate
 

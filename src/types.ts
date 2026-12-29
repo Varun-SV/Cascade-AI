@@ -1632,6 +1632,11 @@ export interface CascadeRunOptions {
    */
   routingPrompt?: string;
   /**
+   * The person has a project open that the run can look into. A short question ("How does the
+   * sign-in work?") may well be about it, so none is answered from what a model knows alone.
+   */
+  projectOpen?: boolean;
+  /**
    * The person's own message, for a card that asks them something. Only shown, never routed by:
    * for a host whose `prompt` carries the conversation too. Defaults to `routingPrompt`, then `prompt`.
    */

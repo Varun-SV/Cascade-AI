@@ -74,6 +74,7 @@
               <option value="cascade-quality">Quality</option>
             </select><span data-icon="chevron"></span>
           </label>
+          <button type="button" class="icon" id="project" data-action="project" data-icon="folder" aria-pressed="false" aria-label="Let agents read this project"></button>
           <span id="count" class="small"></span>
           <button class="primary icon" id="send" aria-label="Send message" data-icon="send" disabled></button>
           <button type="button" class="primary icon" id="stop" data-action="stop" aria-label="Stop response" data-icon="stop" hidden></button>
@@ -86,7 +87,7 @@
           <div class="small">Snapshots stay attached until removed or you switch chats.</div>
         </div>
       </div>
-      <div class="small" id="help" title="Enter to send · Shift+Enter for a new line">Sent to Cascade · Provider charges may apply</div>
+      <div class="small" id="help" title="Enter to send · Shift+Enter for a new line"><span id="reach">Sent to Cascade</span> · Provider charges may apply</div>
     </form>
   </main>
   <section id="drawer" hidden>

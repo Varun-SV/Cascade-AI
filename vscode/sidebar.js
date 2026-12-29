@@ -37,7 +37,7 @@ function actionFor(message) {
     if (message.task === 'ask' && !message.question.trim()) return;
     return { type: 'run', task: message.task, mode: message.mode, question: message.question.trim() };
   }
-  if (['ready', 'new', 'clearHistory', 'stop', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'keys', 'settings', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
+  if (['ready', 'new', 'clearHistory', 'project', 'stop', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'keys', 'settings', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
     return { type: message.type };
   }
 }

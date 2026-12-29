@@ -34,6 +34,17 @@ describe('buildCloudConfig', () => {
     }
   });
 
+  it('a run that reads a project may search the web, and open no address of its own making', () => {
+    const { tools } = buildCloudConfig([], 0.5, { openAddresses: false });
+    const registry = new ToolRegistry(tools as ConstructorParameters<typeof ToolRegistry>[0], '/tmp');
+    expect(registry.hasTool('web_search')).toBe(true);
+    expect(registry.hasTool('web_fetch')).toBe(false);
+    // These take an address as well, and are registered outside the allowlist.
+    for (const name of ['find_image', 'view_image', 'annotate_image']) expect(tools!.disabledTools).toContain(name);
+    expect(buildCloudConfig([], 0.5).tools!.disabledTools).not.toContain('find_image');
+    expect(buildCloudConfig([], 0.5, { openAddresses: false, webSearch: false }).tools!.enabledTools).toEqual([]);
+  });
+
   it('drops the web tools in browser mode, so the page is the only way out', () => {
     // Reaching the internet is ONE decision with three outcomes, not two
     // toggles that can disagree. Turning the web off already unregisters both

@@ -2,6 +2,7 @@
 
 // The host is fixed. A repository setting must never redirect a key or a selection.
 const endpoint = 'https://cascadeai.in/v1/chat/completions';
+const workspaceEndpoint = 'https://cascadeai.in/v1/workspace';
 const modes = [
   { label: 'Balanced', id: 'cascade', description: 'Orchestrate for cost and quality' },
   { label: 'Fast', id: 'cascade-fast', description: 'Use one mid-tier model' },
@@ -75,4 +76,4 @@ async function checkConnection(key, send = fetch) {
   }
 }
 
-module.exports = { CascadeError, endpoint, responseError, checkConnection, dashboardUrl, modes, tasks, requestBody, validateSelection, maxSelection, maxQuestion };
+module.exports = { CascadeError, endpoint, workspaceEndpoint, responseError, checkConnection, dashboardUrl, modes, tasks, requestBody, validateSelection, maxSelection, maxQuestion };

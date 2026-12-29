@@ -1,0 +1,175 @@
+'use strict';
+
+const path = require('node:path');
+const { realpath } = require('node:fs/promises');
+const { Worker } = require('node:worker_threads');
+const { workspaceEndpoint } = require('./cascade');
+const { tools } = require('./project');
+
+const accessKey = 'cascadeAi.projectAccess.v1';
+const callLimit = 25000;
+
+/** The folders that are open, under names that differ. Only those on this computer. */
+function openFolders(workspace) {
+  const names = new Set();
+  return (workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => {
+    let name = f.name.replaceAll(/[\\/\r\n]/g, ' ').trim() || 'project';
+    for (let n = 2; names.has(name); n++) name = f.name + ' ' + n;
+    names.add(name);
+    return { name, path: f.uri.fsPath };
+  });
+}
+
+/** Whether the agents may read this project: asked once for each project and account, kept in this workspace. */
+function projectAccess({ workspaceState }, { workspace, window }) {
+  const same = (saved, owner) => saved?.owner === owner && JSON.stringify(saved.folders) === JSON.stringify(openFolders(workspace).map(f => f.path));
+
+  /** 'none' (no folder on this computer is open), 'ask', 'on' or 'off'. */
+  function state(owner) {
+    if (!openFolders(workspace).length || !workspace.isTrusted) return 'none';
+    const saved = workspaceState?.get(accessKey);
+    return same(saved, owner) ? saved.on ? 'on' : 'off' : 'ask';
+  }
+  const set = (on, owner) => workspaceState?.update(accessKey, { on, owner, folders: openFolders(workspace).map(f => f.path) });
+
+  /** Asks, and remembers the answer. Undefined: neither, so nothing is to be sent. */
+  async function ask(owner, other = 'Answer without it') {
+    const folders = openFolders(workspace);
+    const before = JSON.stringify(folders);
+    const choice = await window.showWarningMessage('Let Cascade’s agents read this project?', { modal: true, detail: [
+      folders.map(f => '“' + f.name + '”').join(', '),
+      '',
+      'They list folders, search, and read the files your questions need. What they read goes to Cascade and your AI providers, and can cost more.',
+      '',
+      'Left out: hidden files, what .gitignore lists, and files that usually hold secrets. Text that looks like a key is hidden. They cannot change or run anything.',
+      '',
+      'You are asked once for this project. The folder button under your message turns it off.',
+    ].join('\n') }, 'Allow', ...(other ? [other] : []));
+    if (!choice || before !== JSON.stringify(openFolders(workspace))) return undefined;
+    await set(choice === 'Allow', owner);
+    return choice === 'Allow';
+  }
+
+  return { state, ask, off: owner => set(false, owner) };
+}
+
+/**
+ * Answers what one run asks of the project. `account()` gives the sign-in of the run's owner, and
+ * `onSeen` hears which files were read. Nothing is answered once `signal` has fired.
+ */
+function projectSession({ workspace, account, owner, send, signal, onSeen = () => {}, limit = callLimit, file = 'project-worker.js' }) {
+  const folders = openFolders(workspace);
+  const calls = new Map();
+  let key, worker, over = false;
+
+  function start() {
+    const started = worker = new Worker(path.join(__dirname, file), { workerData: { folders }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+    started.on('message', ({ id, ok, output, error, seen }) => {
+      if (worker !== started || !calls.has(id)) return;
+      if (ok && seen?.length) onSeen([seen].flat());
+      settle(id, ok ? { ok, output } : { ok: false, error });
+    });
+    // One that broke, for want of memory perhaps: what it was asked last is the likely reason.
+    const gone = () => { if (worker === started) restart([...calls.keys()].at(0)); };
+    started.on('error', gone);
+    started.on('exit', gone);
+    for (const call of calls.values()) if (call.ready) post(call);
+  }
+  function restart(culprit) {
+    const old = worker;
+    worker = undefined;
+    void old?.terminate();
+    if (over) return;
+    if (culprit) settle(culprit, { ok: false, error: 'This took too long or needed too much memory. Search for something simpler, or in one folder.' });
+    if (calls.size) start();
+  }
+  function post(call) {
+    clearTimeout(call.timer);
+    call.timer = setTimeout(() => restart(call.message.id), limit);
+    worker.postMessage(call.message);
+  }
+  function settle(id, result) {
+    const call = calls.get(id);
+    if (!call) return;
+    clearTimeout(call.timer);
+    calls.delete(id);
+    if (!call.cancelled) void answer({ v: 1, t: 'result', id, ...result });
+  }
+
+  /** Files that are open and not saved, as they are in the editor. */
+  async function drafts() {
+    const all = {};
+    let left = 4_000_000;
+    for (const doc of workspace.textDocuments || []) {
+      if (!doc.isDirty || doc.uri.scheme !== 'file') continue;
+      const text = doc.getText();
+      if ((left -= text.length) < 0) break;
+      const full = await realpath(doc.uri.fsPath).catch(() => undefined);
+      if (full) all[full] = text;
+    }
+    return all;
+  }
+
+  async function answer(frame) {
+    const body = JSON.stringify({ key, frame });
+    for (let wait = 500; !over && !signal.aborted; wait *= 3) {
+      try {
+        // A run can outlast an access token. What was agreed to was for one account.
+        const saved = await account();
+        if (saved?.id !== owner || over || signal.aborted) return dispose();
+        const res = await send(workspaceEndpoint, {
+          method: 'POST', redirect: 'error', signal, body,
+          headers: { Authorization: 'Bearer ' + saved.access, 'Content-Type': 'application/json' },
+        });
+        await res.body?.cancel?.();
+        if (res.status === 404) return dispose();
+        if (res.status !== 429 && res.status < 500) return;
+      } catch { /* the network: once more, a little later */ }
+      if (wait > 5000) return;
+      await new Promise(resolve => setTimeout(resolve, wait));
+    }
+  }
+
+  async function take(message) {
+    if (over || !message || typeof message.key !== 'string') return;
+    if (message.open === true && !key) {
+      key = message.key;
+      return answer({ v: 1, t: 'ready', label: folders.map(f => f.name).join(', ').slice(0, 80), tools });
+    }
+    if (message.key !== key) return;
+    if (message.closed) return dispose();
+    let frame;
+    try { frame = JSON.parse(message.frame); } catch { return; }
+    if (frame?.v !== 1 || typeof frame.id !== 'string') return;
+    if (frame.t === 'cancel') {
+      // It keeps its time limit: a search that never ends still has to be stopped.
+      const call = calls.get(frame.id);
+      if (call) call.cancelled = true;
+      return;
+    }
+    if (frame.t !== 'call' || calls.has(frame.id) || calls.size >= 16) return;
+    const call = { message: { id: frame.id, tool: String(frame.tool), input: frame.input } };
+    calls.set(frame.id, call);
+    if (['file_read', 'grep'].includes(frame.tool)) call.message.drafts = await drafts();
+    if (over || calls.get(frame.id) !== call) return;
+    call.ready = true;
+    try {
+      if (worker) post(call); else start();
+    } catch {
+      settle(frame.id, { ok: false, error: 'The project could not be read.' });
+    }
+  }
+
+  function dispose() {
+    over = true;
+    for (const call of calls.values()) clearTimeout(call.timer);
+    calls.clear();
+    const old = worker;
+    worker = undefined;
+    void old?.terminate();
+  }
+
+  return { take: message => { void take(message).catch(() => {}); }, dispose };
+}
+
+module.exports = { openFolders, projectAccess, projectSession };

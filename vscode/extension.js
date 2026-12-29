@@ -35,7 +35,7 @@ function register(context, vscode, send = fetch) {
     const identity = await auth.read();
     return {
       account: identity?.kind, keys: await settings.count(), loginPending, busy: active, running: !!controller,
-      chat: identity ? chat.state() : { turns: [], history: [], pins: [] }, completed,
+      chat: identity ? chat.state(identity.id) : { turns: [], history: [], pins: [] }, completed,
       recent: last ? { title: last.title, meta: last.meta } : null,
     };
   }, action => guarded(async () => {
@@ -49,7 +49,7 @@ function register(context, vscode, send = fetch) {
     }
     if (active || loginPending || chat.busy) return;
     if (action.type === 'run') return review(action.task, action);
-    if (['send', 'attach', 'unpin', 'preview', 'new', 'open', 'delete', 'rename', 'clearHistory'].includes(action.type)) {
+    if (['send', 'attach', 'unpin', 'preview', 'new', 'open', 'delete', 'rename', 'clearHistory', 'project'].includes(action.type)) {
       return chat.handle(action);
     }
     await commands.executeCommand('cascadeAi.' + action.type);
@@ -57,6 +57,7 @@ function register(context, vscode, send = fetch) {
   subscriptions.push(secrets.onDidChange(event => {
     if ([secretName, sessionName, keysName].includes(event.key)) update();
   }));
+  if (workspace.onDidChangeWorkspaceFolders) subscriptions.push(workspace.onDidChangeWorkspaceFolders(() => update()));
   subscriptions.push({ dispose() {
     closed = true;
     controller?.abort();

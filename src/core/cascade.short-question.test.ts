@@ -67,6 +67,15 @@ describe('a short question is answered in one model call', () => {
     });
   }
 
+  it('with a project open it may be about that, so a worker looks; a greeting is still one call', async () => {
+    const { cascade, calls } = await counting();
+    await cascade.run({ prompt: 'How does the sign-in work?', workspacePath: process.cwd(), projectOpen: true });
+    expect(calls.length).toBeGreaterThan(1);
+    const again = await counting();
+    await again.cascade.run({ prompt: 'thanks!', workspacePath: process.cwd(), projectOpen: true });
+    expect(again.calls).toHaveLength(1);
+  });
+
   it('a greeting is one call too', async () => {
     const { cascade, calls } = await counting();
     await cascade.run({ prompt: 'thanks!', workspacePath: process.cwd() });

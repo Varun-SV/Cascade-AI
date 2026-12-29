@@ -1,0 +1,396 @@
+'use strict';
+
+// Reads the open project for the agents of a run: list, find, search, read. Nothing here writes
+// or starts anything. It runs in a thread of its own (project-worker.js), as patterns come from
+// a model and one can take forever.
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+const { binary, eligible, privateFile } = require('./private');
+
+const limits = { files: 40000, fileBytes: 8_000_000, searchBytes: 2_000_000, read: 100000, lines: 300, line: 400, out: 60000, paths: 400 };
+
+class ProjectError extends Error {}
+
+const text = (description, more) => ({ type: 'string', description, ...more });
+const tools = [
+  {
+    name: 'file_list',
+    description: 'List the files and folders in one folder of the user’s project. Hidden and ignored ones, and those that may hold secrets, are left out.',
+    inputSchema: { type: 'object', properties: { path: text('Folder, relative to the project. The project itself when left out.') }, required: [] },
+  },
+  {
+    name: 'file_read',
+    description: 'Read a text file of the user’s project, with line numbers. A long file comes in parts: the answer says with which offset to go on.',
+    inputSchema: { type: 'object', properties: {
+      path: text('Path of the file, relative to the project'),
+      offset: { type: 'number', description: 'Line to start at (from 1)' },
+      limit: { type: 'number', description: 'How many lines at most' },
+    }, required: ['path'] },
+  },
+  {
+    name: 'glob',
+    description: 'Find files of the user’s project by name. Returns paths relative to the project.',
+    inputSchema: { type: 'object', properties: {
+      pattern: text('Glob pattern, e.g. "**/*.ts" or "src/**/*.{js,jsx}". One without a slash matches in every folder.'),
+      path: text('Folder to look in. The whole project when left out.'),
+    }, required: ['pattern'] },
+  },
+  {
+    name: 'grep',
+    description: 'Search the text of the user’s project with a regular expression (JavaScript). Returns path:line:text.',
+    inputSchema: { type: 'object', properties: {
+      pattern: text('Regular expression'),
+      path: text('File or folder to search in. The whole project when left out.'),
+      glob: text('Only files that match this, e.g. "*.ts"'),
+      output_mode: text('"content" for the lines (default), "files_with_matches" for the paths, "count" for how many per file', { enum: ['content', 'files_with_matches', 'count'] }),
+      context: { type: 'number', description: 'Lines to show around each match, up to 10' },
+      case_insensitive: { type: 'boolean', description: 'Ignore upper and lower case' },
+    }, required: ['pattern'] },
+  },
+];
+
+/**
+ * A glob pattern as a regular expression. `braces`: {a,b} is a choice, as in a search. In a
+ * .gitignore those are ordinary characters.
+ */
+function globSource(glob, braces) {
+  let out = '', depth = 0;
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '\\' && i + 1 < glob.length) out += escaped(glob[++i]);
+    else if (c === '*' && glob[i + 1] === '*') {
+      const starts = i === 0 || glob[i - 1] === '/';
+      let end = i;
+      while (glob[end + 1] === '*') end++;
+      if (starts && glob[end + 1] === '/') { out += '(?:[^/]+/)*'; i = end + 1; }
+      else if (starts && end === glob.length - 1) { out += '.+'; i = end; }
+      else { out += '[^/]*'; i = end; }
+    } else if (c === '*') out += '[^/]*';
+    else if (c === '?') out += '[^/]';
+    else if (c === '[') {
+      // A closing bracket right at the beginning stands for itself.
+      let end = i + 1;
+      if (glob[end] === '!' || glob[end] === '^') end++;
+      if (glob[end] === ']') end++;
+      while (end < glob.length && glob[end] !== ']') end += glob[end] === '\\' ? 2 : 1;
+      if (end >= glob.length) { out += '\\['; continue; }
+      const inner = glob.slice(i + 1, end);
+      const not = /^[!^]/.test(inner);
+      out += '(?!/)[' + (not ? '^' : '') + inner.slice(not ? 1 : 0).replace(/\\?([^])/g, (_, x) => x === '-' ? '-' : /[\]\\^[]/.test(x) ? '\\' + x : x) + ']';
+      i = end;
+    } else if (braces && c === '{' && glob.indexOf('}', i) > 0) { out += '(?:'; depth++; }
+    else if (depth && c === '}') { out += ')'; depth--; }
+    else if (depth && c === ',') out += '|';
+    else out += escaped(c);
+  }
+  return out + ')'.repeat(depth);
+}
+const escaped = c => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+function pattern(source, flags) {
+  try { return new RegExp(source, flags); } catch { throw new ProjectError('That pattern is not valid. Write it more simply.'); }
+}
+
+const caseless = ['win32', 'darwin'].includes(process.platform) ? 'is' : 's';
+
+/** The rules of one .gitignore, for paths from the folder it stands in. */
+function ignoreRules(content) {
+  const rules = [];
+  for (let line of content.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    line = line.replace(/(\\ )?\s*$/, (_, kept) => kept || '');
+    if (!line || line.startsWith('#')) continue;
+    const not = line.startsWith('!');
+    if (not) line = line.slice(1);
+    const folder = line.endsWith('/');
+    if (folder) line = line.slice(0, -1);
+    const fixed = line.includes('/');
+    line = line.replace(/^\//, '');
+    if (!line) continue;
+    try { rules.push({ not, folder, is: new RegExp('^' + (fixed ? '' : '(?:.*/)?') + globSource(line, false) + '$', caseless) }); } catch { /* no rule git would take either */ }
+  }
+  return rules;
+}
+
+/** What looks like a key is not sent, wherever it stands. The lines stay where they are. */
+const keyLike = new RegExp([
+  /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----(?:[^]{0,20000}?-----END (?:[A-Z ]+ )?PRIVATE KEY-----|[A-Za-z0-9+/=\s\\"',:-]*)/,
+  // With a digit in it: sk-folding-cube-container is a name.
+  /\b(?:csk_|cat_|crt_|sk-|sk_live_|rk_live_|gh[opsur]_|github_pat_|glpat-|xox[abeoprs]-|AIza|pypi-)(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/,
+  /\b(?:npm|hf|gsk)_[A-Za-z0-9]{30,}/,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  // The password in an address: postgres://user:password@host
+  /(?<=\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@"'`]{0,80}:)[^\s/@"'`$<{]{3,200}(?=@)/,
+].map(r => r.source).join('|'), 'g');
+const hidden = '[hidden: looks like a key]';
+const masked = content => content.replace(keyLike, found => hidden + '\n'.repeat(found.split('\n').length - 1));
+
+const inside = way => way === '' || (!path.isAbsolute(way) && way !== '..' && !way.startsWith('..' + path.sep));
+const slashes = p => p.split(path.sep).join('/');
+const notShown = name => new ProjectError(name + ' is not shown: it is hidden or ignored by the project, or it may hold secrets. The user can add it to the message if it is needed.');
+
+/**
+ * `folders`: [{ name, path }], the folders of the project. With more than one, a path begins
+ * with the name of its folder. `drafts`: the text of files that are open and not saved.
+ */
+function projectReader(folders) {
+  const listed = new Map();
+  const rulesOf = new Map();
+  const roots = Promise.all(folders.map(async folder => ({ ...folder, real: await fs.realpath(folder.path) })));
+
+  async function rulesIn(folder) {
+    if (!rulesOf.has(folder)) {
+      // What only this copy of the repository ignores counts less than its .gitignore, so it comes first.
+      rulesOf.set(folder, Promise.all(['.git/info/exclude', '.gitignore'].map(name =>
+        fs.readFile(path.join(folder, name), 'utf8').then(ignoreRules, () => []))).then(lists => lists.flat()));
+    }
+    return rulesOf.get(folder);
+  }
+
+  /** The folders above the project whose .gitignore counts for it: up to the one with the repository. */
+  async function above(real) {
+    const up = [];
+    for (let at = real; ;) {
+      if (await fs.lstat(path.join(at, '.git')).then(() => true, () => false)) return up;
+      const next = path.dirname(at);
+      if (next === at) return [];
+      up.unshift(at = next);
+    }
+  }
+
+  /** Git's own order: a file further in counts more, and in one file the last rule that fits. */
+  async function ignored(chain, full, folder) {
+    for (const at of [...chain].reverse()) {
+      const name = slashes(path.relative(at, full));
+      const rule = (await rulesIn(at)).findLast(r => (folder || !r.folder) && r.is.test(name));
+      if (rule) return !rule.not;
+    }
+    return false;
+  }
+
+  /** Every file under `at` that may be shown, or of the whole project. What is ignored is not looked into. */
+  async function files(at) {
+    const key = at.root ? label(at.root, at.way) : '';
+    const known = listed.get(key);
+    if (known && Date.now() - known.at < 20000) return known;
+    const all = [];
+    let more = false;
+    const starts = at.root ? [at] : await Promise.all((await roots).map(async root => ({ root, way: '', chain: [...await above(root.real), root.real] })));
+    const todo = starts.slice();
+    // A folder after the other, from the top: in a project that is too large, what lies deepest is missing.
+    for (let n = 0; n < todo.length && !more; n++) {
+      const { root, way, chain } = todo[n];
+      const { list } = await shown(root, way, chain).catch(() => ({ list: [] }));
+      for (const entry of list) {
+        const next = way ? way + '/' + entry.name : entry.name;
+        const full = path.join(root.real, next);
+        if (entry.folder) todo.push({ root, way: next, chain: [...chain, full] });
+        else if (all.length < limits.files) all.push({ name: label(root, next), full });
+        else more = true;
+      }
+    }
+    all.sort((a, b) => a.name < b.name ? -1 : 1);
+    const found = { all, more, at: Date.now() };
+    listed.set(key, found);
+    return found;
+  }
+
+  async function shown(root, way, chain) {
+    const at = path.join(root.real, way);
+    const list = [];
+    let left = 0;
+    for (const entry of await fs.readdir(at, { withFileTypes: true })) {
+      const folder = entry.isDirectory();
+      const name = way ? way + '/' + entry.name : entry.name;
+      // A link can lead anywhere. One inside the project shows what it leads to under its own name.
+      if ((folder || entry.isFile()) && allowed(name, folder) && !await ignored(chain, path.join(at, entry.name), folder)) list.push({ name: entry.name, folder });
+      else left++;
+    }
+    return { list: list.sort((a, b) => a.name < b.name ? -1 : 1), left };
+  }
+
+  const allowed = (name, folder) => (folder ? eligible(name + '/') : eligible(name)) && !name.split('/').some(privateFile);
+  const label = (root, way) => folders.length > 1 ? root.name + (way && '/' + way) : way;
+
+  /** Where a path of a model leads: the folder of the project and the way in it, checked at every step. */
+  async function find(given, wanted) {
+    const name = String(given ?? '').trim().replaceAll('\\', '/').replace(/^(?:\.\/+)+/, '').replace(/\/+$/, '').replace(/^\.$/, '');
+    if (name.includes('\0') || name.length > 1000 || /^(?:\/|[A-Za-z]:|~)/.test(name) || name.split('/').includes('..') ||
+        (process.platform === 'win32' && name.includes(':'))) {
+      throw new ProjectError('Give a path in the project, relative to it.');
+    }
+    const all = await roots;
+    let root = all[0], way = name;
+    if (all.length > 1) {
+      if (!name) return {};
+      const [first, ...rest] = name.split('/');
+      root = all.find(r => r.name === first);
+      way = rest.join('/');
+      if (!root) throw new ProjectError('This project has several folders. Begin a path with the name of one: ' + all.map(r => r.name).join(', '));
+    }
+    const chain = [...await above(root.real), root.real];
+    if (!way) {
+      if (wanted === 'file') throw new ProjectError('Give the path of a file.');
+      return { root, way, chain, folder: true };
+    }
+    let real, stat;
+    try {
+      real = await fs.realpath(path.join(root.real, way));
+      stat = await fs.stat(real);
+    } catch (err) {
+      if (!allowed(way, false)) throw notShown(way);
+      throw new ProjectError(err.code === 'ENOENT' || err.code === 'ENOTDIR' ? 'There is no such file or folder: ' + name : name + ' cannot be read.');
+    }
+    const actual = path.relative(root.real, real);
+    if (!inside(actual)) throw new ProjectError(name + ' leads out of the project, so it is not shown.');
+    const folder = stat.isDirectory();
+    // By the name it was asked for and by the one it has: a link must not show what is left out.
+    for (const each of new Set([way, slashes(actual)])) {
+      if (binary.test(each) && !folder) throw new ProjectError(name + ' is no text file.');
+      if (each && !allowed(each, folder)) throw notShown(name);
+    }
+    const parts = slashes(actual).split('/').filter(Boolean);
+    for (let n = 1; n <= parts.length; n++) {
+      const full = path.join(root.real, ...parts.slice(0, n));
+      if (await ignored(chain, full, n < parts.length || folder)) throw notShown(name);
+      if (n < parts.length || folder) chain.push(full);
+    }
+    if (wanted === 'file' && !stat.isFile()) throw new ProjectError(name + ' is a folder. Use file_list.');
+    if (wanted === 'folder' && !folder) throw new ProjectError(name + ' is a file. Use file_read.');
+    return { root, way: slashes(actual), chain, folder, real, name: label(root, way) };
+  }
+
+  async function content(full, drafts, most) {
+    if (Object.hasOwn(drafts, full)) return drafts[full].length <= most ? masked(drafts[full]) : null;
+    const { size } = await fs.stat(full);
+    if (size > most) return null;
+    const raw = await fs.readFile(full);
+    if (raw.subarray(0, 8000).includes(0)) return undefined;
+    return masked(raw.toString('utf8').replace(/^\uFEFF/, ''));
+  }
+
+  const actions = {
+    async file_list(input) {
+      const at = await find(input.path, 'folder');
+      if (!at.root) return { output: (await roots).map(r => '[DIR] ' + r.name).join('\n') };
+      const { list, left } = await shown(at.root, at.way, at.chain);
+      const rows = list.slice(0, 1000).map(e => (e.folder ? '[DIR] ' : '      ') + e.name);
+      if (list.length > rows.length) rows.push(`(${list.length - rows.length} more. Use glob.)`);
+      if (left) rows.push(`(${left} not shown: hidden, ignored, a link, not text, or it may hold secrets.)`);
+      return { output: rows.join('\n') || '(empty folder)' };
+    },
+
+    async file_read(input, drafts) {
+      const at = await find(input.path, 'file');
+      const all = await content(at.real, drafts, limits.fileBytes);
+      if (all === null) throw new ProjectError(at.name + ' is too large to read. Use grep on it.');
+      if (all === undefined) throw new ProjectError(at.name + ' is no text file.');
+      const lines = all.split(/\r?\n/);
+      const from = Math.max(1, Math.floor(Number(input.offset)) || 1);
+      const most = Math.max(1, Math.floor(Number(input.limit)) || Infinity);
+      if (from > lines.length) throw new ProjectError(`${at.name} has ${lines.length} lines.`);
+      const rows = [];
+      let size = 0;
+      for (let n = from; n <= lines.length && rows.length < most; n++) {
+        let row = n + '\t' + lines[n - 1];
+        if (rows.length && size + row.length > limits.read) break;
+        if (row.length > limits.read) row = row.slice(0, limits.read) + '… (the line goes on)';
+        rows.push(row);
+        size += row.length + 1;
+      }
+      const to = from + rows.length - 1;
+      if (to < lines.length) rows.push(`\n(Lines ${from} to ${to} of ${lines.length}. Go on with offset ${to + 1}.)`);
+      return { output: rows.join('\n'), seen: at.name };
+    },
+
+    async glob(input) {
+      if (typeof input.pattern !== 'string' || !input.pattern.trim()) throw new ProjectError('Give a pattern, like **/*.js.');
+      const { all, more } = await within(input.path);
+      const wanted = matcher(input.pattern);
+      const found = all.filter(f => wanted(f.below));
+      const rows = found.slice(0, limits.paths).map(f => f.name);
+      if (!rows.length) return { output: 'No file matches ' + input.pattern + '.' };
+      if (found.length > rows.length) rows.push(`(${found.length - rows.length} more. Narrow it down.)`);
+      if (more) rows.push('(The project is very large. Not all of it was looked at: give a path.)');
+      return { output: rows.join('\n') };
+    },
+
+    async grep(input, drafts) {
+      if (typeof input.pattern !== 'string' || !input.pattern) throw new ProjectError('Give a pattern to search for.');
+      const is = pattern(input.pattern, input.case_insensitive === true ? 'i' : '');
+      const mode = ['files_with_matches', 'count'].includes(input.output_mode) ? input.output_mode : 'content';
+      const around = Math.min(10, Math.max(0, Math.floor(Number(input.context)) || 0));
+      const wanted = input.glob ? matcher(String(input.glob)) : () => true;
+      const { all, more } = await within(input.path, true);
+      const rows = [], seen = [];
+      let size = 0, skipped = 0, full = false, searched = 0;
+      const put = row => {
+        if (full) return;
+        if (size + row.length > limits.out || rows.length >= (mode === 'content' ? limits.lines * (1 + around) : limits.paths)) { full = true; return; }
+        rows.push(row);
+        size += row.length + 1;
+      };
+      for (const file of all) {
+        if (full) break;
+        if (!wanted(file.below)) continue;
+        const body = await content(file.full, drafts, limits.searchBytes).catch(() => undefined);
+        if (body === null) skipped++;
+        if (typeof body !== 'string') continue;
+        searched++;
+        const lines = body.split(/\r?\n/);
+        const hits = [];
+        for (let n = 0; n < lines.length; n++) if (is.test(lines[n])) hits.push(n);
+        if (!hits.length) continue;
+        seen.push(file.name);
+        if (mode !== 'content') { put(mode === 'count' ? file.name + ':' + hits.length : file.name); continue; }
+        const told = new Map();
+        for (const hit of hits) {
+          for (let n = Math.max(0, hit - around); n <= Math.min(lines.length - 1, hit + around); n++) if (!told.get(n)) told.set(n, n === hit);
+        }
+        let before = -1;
+        for (const [n, hit] of [...told].sort((a, b) => a[0] - b[0])) {
+          if (around && before >= 0 && n > before + 1) put('--');
+          before = n;
+          const at = hit ? Math.max(0, lines[n].search(is) - 100) : 0;
+          const line = lines[n].length > limits.line ? (at ? '…' : '') + lines[n].slice(at, at + limits.line) + '…' : lines[n];
+          put(file.name + (hit ? ':' : '-') + (n + 1) + (hit ? ':' : '-') + line);
+        }
+      }
+      if (!rows.length) rows.push(`Nothing matches ${input.pattern} in ${searched} files.`);
+      if (full) rows.push('(There is more. Narrow the search with path or glob.)');
+      if (skipped) rows.push(`(${skipped} very large files were not searched.)`);
+      if (more) rows.push('(The project is very large. Not all of it was searched: give a path.)');
+      return { output: rows.join('\n'), ...(mode === 'content' ? { seen } : {}) };
+    },
+  };
+
+  /** The files at or under a path, each with its path from there. */
+  async function within(given, fileToo) {
+    const at = await find(given, fileToo ? undefined : 'folder');
+    if (at.root && !at.folder) return { all: [{ name: at.name, full: at.real, below: path.posix.basename(at.way) }], more: false };
+    const { all, more } = await files(at);
+    const start = at.root ? label(at.root, at.way) : '';
+    return { all: all.map(f => ({ ...f, below: start ? f.name.slice(start.length + 1) : f.name })), more };
+  }
+
+  /** As people write them: a pattern without a slash fits in every folder. */
+  function matcher(glob) {
+    const clean = glob.trim().replaceAll('\\', '/').replace(/^(?:\.?\/)+/, '').slice(0, 1000);
+    const is = pattern('^' + (clean.includes('/') ? '' : '(?:.*/)?') + globSource(clean, true) + '$', 's');
+    return name => is.test(name);
+  }
+
+  /** What a call finds: `output`, and in `seen` the files whose text it holds. */
+  return async (tool, input, drafts = {}) => {
+    if (!Object.hasOwn(actions, tool)) throw new ProjectError('This project can only be read: ' + Object.keys(actions).join(', ') + '.');
+    try {
+      return await actions[tool](input && typeof input === 'object' ? input : {}, drafts);
+    } catch (err) {
+      // Never the message of the system: it names places on this computer.
+      throw err instanceof ProjectError ? err : new ProjectError('The project could not be read there.');
+    }
+  };
+}
+
+module.exports = { ProjectError, ignoreRules, masked, projectReader, tools };

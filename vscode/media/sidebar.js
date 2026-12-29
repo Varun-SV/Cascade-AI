@@ -221,6 +221,21 @@ function renderTurn(turn) {
   return article;
 }
 
+// Whether the agents can look into the project, and what the button does about it.
+function renderProject() {
+  const button = $('#project');
+  const project = state?.chat.project || 'none';
+  const fast = mode.value === 'cascade-fast';
+  const on = project === 'on';
+  button.hidden = project === 'none';
+  button.setAttribute('aria-pressed', String(on));
+  button.classList.toggle('off', fast);
+  const label = on ? fast ? 'Fast answers without your project. Balanced and Quality can read it.' : 'Agents can read this project. Click to turn it off.' : 'Let agents read this project';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  $('#reach').textContent = on && !fast ? 'Agents can read this project' : 'Sent to Cascade';
+}
+
 let state;
 let focusRequest;
 let pendingMessage;
@@ -394,6 +409,7 @@ function render(next) {
       updateReply(last);
     }
     renderPins();
+    renderProject();
     if (!drawer.hidden && !$('#historyPage').hidden) renderHistory();
     resize();
     if (scroll) scrollDown();
@@ -410,6 +426,7 @@ window.addEventListener('message', ({ data }) => {
       const scroll = atBottom();
       turn.answer = data.answer;
       if (data.agents) turn.agents = data.agents;
+      if (data.looked) turn.looked = data.looked;
       updateReply(turn);
       if (scroll) scrollDown();
     }
@@ -491,6 +508,9 @@ $('#composer').onsubmit = event => {
 };
 const savedMode = host.getState()?.mode;
 if ([...mode.options].some(option => option.value === savedMode)) mode.value = savedMode;
-mode.onchange = () => host.setState({ mode: mode.value });
+mode.onchange = () => {
+  host.setState({ mode: mode.value });
+  renderProject();
+};
 window.addEventListener('resize', resize);
 post('ready');
