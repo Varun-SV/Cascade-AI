@@ -292,6 +292,18 @@ describe('the desktop window', () => {
     await expect.poll(() => tab.count()).toBeGreaterThan(1);
   }, 30_000);
 
+  it('says that nobody can tell, where a file changed while a command was running', async () => {
+    const w = await open();
+    backend.changed.set('fix', [{ ...CHANGES[0]!, edited: true, unsure: true }]);
+    await openChat(w);
+    await w.getByRole('button', { name: 'Review changes' }).click();
+    const beside = w.getByRole('complementary', { name: 'Changes' });
+    await beside.getByRole('button', { name: 'Undo', exact: true }).click();
+    await beside.getByText('session.ts changed while a command was running, by it or by you. Undoing it takes that away too.').waitFor();
+    await beside.getByRole('alertdialog').getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => backend.wasTold('revert-file')).toMatchObject([{ filePath: CHANGES[0]!.filePath, force: true }]);
+  }, 30_000);
+
   it('leads from the card beside the code to the changes, and says of a file why it can\'t be undone', async () => {
     const w = await open();
     backend.changed.set('fix', [CHANGES[0]!, { filePath: '/home/v/cascade/big.bin', added: 0, removed: 0, parts: [], noText: true, lost: true }, { filePath: '/home/v/cascade/link.ts', added: 0, removed: 0, parts: [], noText: true, moved: true }, { filePath: '/home/v/cascade/run.sh', added: 0, removed: 0, parts: [], mode: ['644', '755'] }]);

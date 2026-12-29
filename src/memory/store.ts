@@ -739,10 +739,23 @@ export class MemoryStore {
     });
   }
 
-  /** How a run left its files. No `mark` where there is somebody else's work in one: it is not the run's alone. `found`: see fileChanged. */
-  filesLeft(runId: string): Map<string, { mark?: string; found?: string }> {
+  /**
+   * One changed while a command of the run was at work that says nothing of it: by the command, or by
+   * somebody else meanwhile. `found`: as with fileChanged, where the run has not kept it itself.
+   */
+  fileUnsure(runId: string, filePath: string, found: string | null, mark: string): void {
+    this.enqueueWrite(() => {
+      this.db.prepare('INSERT INTO files_left (run_id, file_path, mark, found, mixed) VALUES (?, ?, ?, ?, 2) ON CONFLICT(run_id, file_path) DO UPDATE SET mark = excluded.mark, mixed = CASE mixed WHEN 1 THEN 1 ELSE 2 END').run(runId, filePath, mark, found);
+    });
+  }
+
+  /**
+   * How a run left its files. No `mark` where somebody else's work is in one: it is not the run's alone.
+   * `unsure`: the same mark, where there may be. `found`: see fileChanged.
+   */
+  filesLeft(runId: string): Map<string, { mark?: string; unsure?: string; found?: string }> {
     const rows = this.db.prepare('SELECT file_path, mark, mixed, found FROM files_left WHERE run_id = ?').all(runId) as Array<{ file_path: string; mark: string; mixed: number; found: string | null }>;
-    return new Map(rows.map((r) => [r.file_path, { ...(r.mixed ? {} : { mark: r.mark }), ...(r.found === null ? {} : { found: r.found }) }]));
+    return new Map(rows.map((r) => [r.file_path, { ...(r.mixed === 0 ? { mark: r.mark } : r.mixed === 2 ? { unsure: r.mark } : {}), ...(r.found === null ? {} : { found: r.found }) }]));
   }
 
   /** Files a run changed that nothing was kept of. */

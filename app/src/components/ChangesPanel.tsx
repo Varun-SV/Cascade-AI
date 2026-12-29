@@ -88,8 +88,8 @@ export function ChangesPanel({ sessionId }: { sessionId: string | null }) {
           <div role="alertdialog" aria-label="Undo" style={{ display: 'contents' }}>
             <span style={{ flex: 1, minWidth: 180 }}>
               {asking.only
-                ? asking.only.edited ? `${nameOf(asking.only.filePath)} was changed since. Undoing it takes that away too.` : `Put ${nameOf(asking.only.filePath)} back as it was before?`
-                : `Put ${files(undoable.length)} back as they were before? Those changed since by you stay.`}
+                ? asking.only.edited ? `${nameOf(asking.only.filePath)} ${asking.only.unsure ? 'changed while a command was running, by it or by you' : 'was changed since'}. Undoing it takes that away too.` : `Put ${nameOf(asking.only.filePath)} back as it was before?`
+                : `Put ${files(undoable.length)} back as they were before? Those that you may have changed since stay.`}
             </span>
             <button type="button" className="cx-btn" onClick={() => setAsking(null)}>Cancel</button>
             <button type="button" className="cx-btn is-no" autoFocus onClick={() => void act(() => (asking.only ? undoFile(sessionId, asking.only.filePath, asking.only.edited) : undoAll(sessionId)))}>Undo</button>

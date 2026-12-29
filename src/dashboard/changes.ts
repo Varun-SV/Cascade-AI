@@ -30,6 +30,8 @@ export interface FileChange {
   lost?: boolean;
   /** Changed since the run by someone else, the person most likely: undoing it would take that away too. */
   edited?: boolean;
+  /** With `edited`: it changed while a command of the run went on that does not name it, so it may be the command's work, or the person's. */
+  unsure?: boolean;
   /** Its place leads elsewhere now, over a link that was not there before: not read, and not undone, whoever asks. */
   moved?: boolean;
 }
@@ -69,7 +71,7 @@ function compare(before: Found, after: Found): Compared {
 type Store = Pick<MemoryStore, 'getLatestFileSnapshots' | 'forgetFileSnapshots' | 'filesLeft' | 'addChatRun' | 'chatRuns' | 'noteBesides' | 'forgetChatRuns'>;
 
 /** A file as it is to go back to, as the runs left it (not known of one that was cut off), and the project it is in. */
-interface Kept extends FileBefore { left?: string; folder: string }
+interface Kept extends FileBefore { left?: string; /** Left so by the run, or by somebody else while a command of it went on. */ unsure?: string; folder: string }
 
 export class Changes {
   private readonly compared = new Map<string, Compared>();
@@ -96,17 +98,24 @@ export class Changes {
     const files = new Map<string, Kept>();
     for (const { runId, folder } of this.store().chatRuns(sessionId)) {
       const left = this.store().filesLeft(runId);
+      /** From how it was, on to how this run left it. A doubt about what is in it stays with it. */
+      const on = (filePath: string, from: Kept): void => {
+        const { mark, unsure } = left.get(filePath) ?? {};
+        const doubt = from.unsure !== undefined;
+        files.set(filePath, { ...from, left: doubt ? undefined : mark, unsure: doubt ? mark ?? unsure : unsure });
+      };
       for (const { filePath, ...before } of this.store().getLatestFileSnapshots(runId)) {
         const had = files.get(filePath);
         // Found by a command of the run before it was kept: from then on it is the run's.
-        const from = had && had.left === (left.get(filePath)?.found ?? stateOf(before)) && had.real === before.real ? had : { ...before, folder };
-        files.set(filePath, { ...from, left: left.get(filePath)?.mark });
+        const found = left.get(filePath)?.found ?? stateOf(before);
+        on(filePath, had && (had.left ?? had.unsure) === found && had.real === before.real ? had : { ...before, folder });
         left.delete(filePath);
       }
       // Changed by a command of it, and kept by a run before.
-      for (const [filePath, { mark, found }] of left) {
+      for (const [filePath, { found }] of [...left]) {
         const had = files.get(filePath);
-        if (had) files.set(filePath, { ...had, left: had.left === found ? mark : undefined });
+        if (had && (had.left ?? had.unsure) === found) on(filePath, had);
+        else if (had) files.set(filePath, { ...had, left: undefined, unsure: undefined });
       }
     }
     return files;
@@ -136,7 +145,7 @@ export class Changes {
       changes.push({
         filePath, ...found,
         ...(was.content === null ? { made: true } : {}), ...(after === 'none' ? { gone: true } : {}), ...(was.lost ? { lost: true } : {}), ...(mode ? { mode } : {}),
-        ...(was.left !== stateOf(is) && !this.isBusy(sessionId) ? { edited: true } : {}),
+        ...(was.left !== stateOf(is) && !this.isBusy(sessionId) ? { edited: true, ...(was.unsure === stateOf(is) ? { unsure: true } : {}) } : {}),
       });
     }
     for (const filePath of new Set(runs.flatMap((run) => run.besides))) {

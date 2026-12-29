@@ -401,7 +401,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
       expect(await ask('revert-file', { filePath: path.join(dir, 'memory.db') })).toMatchObject([404, {}]);
       await fs.appendFile(file('a.ts'), 'by hand\n');
       expect(await ask('revert-file', { filePath: file('a.ts') })).toMatchObject([409, { edited: [file('a.ts')] }]);
-      expect(await ask('rollback', {})).toMatchObject([200, { restored: 1, message: '1 file put back. Left as you changed them since: a.ts.' }]);
+      expect(await ask('rollback', {})).toMatchObject([200, { restored: 1, message: '1 file put back. Left, as you may have changed it since: a.ts.' }]);
       expect(await ask('keep-changes', { filePath: 3 })).toMatchObject([400, {}]);
       expect(await ask('keep-changes', { filePath: file('a.ts') })).toEqual([200, { ok: true }]);
       expect(await ask('changes')).toMatchObject([200, { changes: [] }]);
@@ -495,6 +495,36 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await cascade.run({ prompt: 'Write hello into made.txt', approvalCallback: async () => ({ approved: true, always: true }) });
     expect((await listed()).map(([name, c]) => [name, (c as { edited?: boolean }).edited])).toEqual([['made.txt', true]]);
     expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [made] });
+  });
+
+  it('is not sure of a file that changes while a command goes on that does not name it, and asks, also in later runs', async () => {
+    store.keepFiles();
+    let folder = '';
+    const next = async (tools: Array<{ name: string; input: Record<string, unknown> }>, meanwhile?: () => void) => {
+      const { cascade, dir: at } = await start('T3', { work: (a) => (tools[a.nth - 1] ? { toolCalls: [{ id: `${a.nth}`, ...tools[a.nth - 1]! }] } : 'Done.') }, { hold: true, ...(folder ? { dir: folder } : {}), config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+      if (!folder) { folder = at; await fs.writeFile(path.join(folder, 'a.txt'), 'one\n'); await fs.writeFile(path.join(folder, 'build.js'), 'require("fs").writeFileSync("out.js", "built");'); }
+      const tools_ = (cascade as unknown as { toolRegistry: { execute(name: string, ...of: unknown[]): Promise<unknown> } }).toolRegistry;
+      const execute = tools_.execute.bind(tools_);
+      tools_.execute = async (name, ...of) => { const said = await execute(name, ...of); if (name === 'shell') meanwhile?.(); return said; };
+      cascade.setStore(store);
+      cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+      const result = await cascade.run({ prompt: 'Change a.txt and build', approvalCallback: async () => ({ approved: true, always: true }) });
+      await settle();
+      changes.ended('chat', result.taskId, result);
+    };
+    const a = () => path.join(folder, 'a.txt');
+    const told = async () => Object.fromEntries((await listed()).map(([name, c]) => { const { edited, unsure } = c as { edited?: boolean; unsure?: boolean }; return [name, [edited, unsure]]; }));
+    await next([{ name: 'file_edit', input: { path: 'a.txt', old_string: 'one', new_string: 'two' } }, { name: 'shell', input: { command: 'node build.js' } }], () => appendFileSync(a(), 'by hand\n'));
+    expect(await told()).toEqual({ 'a.txt': [true, true], 'out.js': [undefined, undefined] });
+    expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [a()] });
+    expect(await fs.readFile(a(), 'utf-8')).toBe('two\nby hand\n');
+
+    // A later run goes on with it: the doubt stays, and so does the way back to the first state.
+    await next([{ name: 'file_edit', input: { path: 'a.txt', old_string: 'two', new_string: 'three' } }]);
+    expect((await told())['a.txt']).toEqual([true, true]);
+    expect(await changes.undo('chat')).toMatchObject({ restored: 0, edited: [a()] });
+    expect(await changes.undo('chat', { force: true })).toMatchObject({ restored: 1 });
+    expect(await fs.readFile(a(), 'utf-8')).toBe('one\n');
   });
 
   it('goes back to the first run where a later one changes the file by a command, and asks where somebody else did in between', async () => {

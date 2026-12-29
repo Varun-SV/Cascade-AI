@@ -1789,7 +1789,7 @@ export class DashboardServer {
       if (!undone) { res.status(409).json({ error: BUSY_FILES, message: BUSY_FILES }); return; }
       const { restored, failed, edited } = undone;
       const left = [
-        ...(edited.length ? [`Left as you changed them since: ${edited.map((f) => path.basename(f)).join(', ')}.`] : []),
+        ...(edited.length ? [`Left, as you may have changed ${edited.length === 1 ? 'it' : 'them'} since: ${edited.map((f) => path.basename(f)).join(', ')}.`] : []),
         ...(failed.length ? [`Could not be put back: ${failed.map((f) => path.basename(f)).join(', ')}.`] : []),
       ];
       res.json({ ok: true, restored, failed, edited, message: [`${restored || 'No'} file${restored === 1 ? '' : 's'} put back.`, ...left].join(' ') });
@@ -2163,7 +2163,7 @@ export class DashboardServer {
       const undone = await this.aloneWithFiles(() => this.changes.undo(sessionId, { only: body.filePath, force: body.force === true }));
       if (!undone) { res.status(409).json({ error: BUSY_FILES }); return; }
       const { failed, edited } = undone;
-      if (edited.length) res.status(409).json({ error: 'You changed this file since. Undoing it would take that away too.', edited });
+      if (edited.length) res.status(409).json({ error: 'This file was changed since, or while a command was running. Undoing it would take that away too.', edited });
       else if (failed.length) res.status(500).json({ error: 'The file could not be put back.' });
       else res.json({ ok: true, filePath: body.filePath });
     });

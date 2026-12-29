@@ -752,7 +752,7 @@ export class T3Worker extends BaseTier implements Steerable {
    * (by their path in the project).
    * What differs from that later is somebody else's doing, and is not undone with it.
    */
-  private async noteLeft(kept: readonly string[], changed: readonly string[], found?: ReadonlyMap<string, string>): Promise<void> {
+  private async noteLeft(kept: readonly string[], changed: readonly string[], found?: ReadonlyMap<string, string>, named: readonly string[] = []): Promise<void> {
     if (!this.store?.keepsFiles || !(kept.length || changed.length || found?.size)) return;
     const known = this.store.filesKept(this.taskId);
     const files = new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f)), ...(found?.keys() ?? [])]);
@@ -760,10 +760,12 @@ export class T3Worker extends BaseTier implements Steerable {
       const it = known.get(file);
       if (!it) continue;
       const mark = stateOf(await lookWhereKept(file, it.real));
-      // A command says nothing of what it wrote, or took away: what differs from before it is its doing.
       const before = found?.get(file);
       if (before === mark) continue;
-      if (it.own || before === undefined) this.store.fileLeft(this.taskId, file, mark);
+      // What a command names is its doing. The rest changed while it went on, and the person may have saved a file meanwhile.
+      const its = before === undefined || kept.includes(file) || named.some((at) => file === at || file.startsWith(at.endsWith(path.sep) ? at : at + path.sep));
+      if (!its) this.store.fileUnsure(this.taskId, file, it.own ? null : before, mark);
+      else if (it.own || before === undefined) this.store.fileLeft(this.taskId, file, mark);
       else this.store.fileChanged(this.taskId, file, before, mark);
     }
   }
@@ -2175,7 +2177,10 @@ export class T3Worker extends BaseTier implements Steerable {
     // change made meanwhile by someone else is never taken for the run's.
     const runsCommand = tc.name === 'shell' || tc.name === 'run_code';
     // Git, too, or a server's tool, says nothing of the files it writes. Cascade's own file tools do.
-    const mayWriteAny = !this.isFileOperation(tc.name) && !callReadsOnly(tc.name, tc.input) && (runsCommand || (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe');
+    const risk = touches ?? assessRisk(tc.name, tc.input, this.artifactRoot());
+    const mayWriteAny = !this.isFileOperation(tc.name) && !callReadsOnly(tc.name, tc.input) && (runsCommand || risk.level !== 'safe');
+    /** The files and folders it says it writes or takes away; git, by its arguments. */
+    const named = [...(risk.writes ?? []), ...(risk.deletes ?? []), ...(tc.name === 'git' && Array.isArray(tc.input['args']) ? (tc.input['args'] as unknown[]).map(String).filter((a) => a && !a.startsWith('-')).map((a) => path.resolve(this.artifactRoot(), a)) : [])];
     const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
       ? noteRunCommand()
       : undefined;
@@ -2222,7 +2227,7 @@ export class T3Worker extends BaseTier implements Steerable {
       });
       commandEnded?.();
       const changed = commandOver?.() ?? [];
-      await this.noteLeft(kept, runsCommand ? [] : changed, found);
+      await this.noteLeft(kept, runsCommand ? [] : changed, found, named);
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -2288,7 +2293,7 @@ export class T3Worker extends BaseTier implements Steerable {
     } catch (err) {
       commandEnded?.();
       const changed = commandOver?.() ?? watched?.();
-      await this.noteLeft(kept, runsCommand ? [] : changed ?? [], found);
+      await this.noteLeft(kept, runsCommand ? [] : changed ?? [], found, named);
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });

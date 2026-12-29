@@ -14,6 +14,7 @@ export interface FileChange {
   noText?: boolean;
   byCommand?: boolean;
   edited?: boolean;
+  unsure?: boolean;
   lost?: boolean;
   moved?: boolean;
   mode?: [string, string];
