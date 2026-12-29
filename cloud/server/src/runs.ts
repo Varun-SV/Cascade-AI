@@ -19,7 +19,7 @@ import { attachRemoteBrowser, providerRationsSessions, type RelayForRun } from '
 import type { BrowserRelay } from './browser-relay.js';
 import { observeWorkspaceTools } from './workspace-events.js';
 import { SandboxRunError, openSandboxForRun, type SandboxRuntime } from './browser-sandbox.js';
-import { SANDBOX_CAN, offerSandbox, putDocuments } from './sandbox-offer.js';
+import { SANDBOX_CAN, offerSandbox, putDocuments, type AttachedDocument } from './sandbox-offer.js';
 import { sandboxRuntimes } from './sandbox-runtimes.js';
 import { WorkspaceRunError, openWorkspaceForRun, type RunWorkspace, type WorkspaceRelay } from './workspace-relay.js';
 import { decryptAtRest } from './secrets.js';
@@ -1211,7 +1211,7 @@ export function describeRunFailure(err: unknown): string {
 /** What a run is told of the place it works in. `documents`: where those the user attached were put. */
 export function workspaceGuidance({ remote }: Pick<RunWorkspace, 'remote'>, runtime: SandboxRuntime | undefined, documents: readonly string[] = []): string {
   const files = 'Pictures the user attached are in it at the paths the request names. '
-    + (documents.length ? `The documents they attached are in it as text: ${documents.map((d) => `\`${d}\``).join(', ')}. ` : '')
+    + (documents.length ? `The documents they attached are in it, those that are no text files as the text in them: ${documents.map((d) => `\`${d}\``).join(', ')}. ` : '')
     + 'Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs. '
     + SANDBOX_FILE_DELIVERY;
   if (runtime === 'linux') return `You have a Linux virtual machine in the user's browser ("${remote.label}"): ${remote.tools.map((t) => t.name).join(', ')} run there, on files under /home/sandbox in that VM. It is a small Alpine Linux with bash, coreutils, grep, sed, awk, find, tar, jq, bc and Python 3 (standard library only: no numpy or Pillow). It cannot reach the user's computer and has no network, so nothing can be installed. Use it whenever running a command, a script, or checking a result would make the answer better: do the work rather than describe it. ${files}`;
@@ -2165,6 +2165,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // at upload time and get injected into the prompt below.
   const images: ImageAttachment[] = [];
   const docSources: Array<{ sourceId: string; filename: string; text: string }> = [];
+  /** The same, as files for a sandbox. */
+  const docFiles: AttachedDocument[] = [];
   const loadedAttachments: CloudAttachment[] = [];
   for (const id of payload.attachmentIds ?? []) {
     const att = store.getOwnedAttachment(id, userId);
@@ -2181,6 +2183,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       const text = store.getOwnedAttachmentText(att.id, userId);
       if (text && text.trim()) {
         docSources.push({ sourceId: att.id, filename: att.filename || 'document', text });
+        docFiles.push({ filename: att.filename || 'document', mime: att.mime, path: att.path, text });
         loadedAttachments.push(att);
       }
     }
@@ -2252,7 +2255,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const project = accountContext && conversation.projectId ? store.projects.get(conversation.projectId, userId) : null;
   const promptWith = (guidance: string | undefined) =>
     buildRunPrompt(asked, [guidance, projectGuidance(project), skillSystemPrompt].filter(Boolean).join('\n\n'), memories, documents);
-  const runPrompt = promptWith(workspace ? workspaceGuidance(workspace, runtime, runtime ? await putDocuments(workspace.remote, docSources) : []) : fileGuidance);
+  const runPrompt = promptWith(workspace ? workspaceGuidance(workspace, runtime, runtime ? await putDocuments(workspace.remote, docFiles, signal) : []) : fileGuidance);
 
   const scratchDir = tenantScratchDir(env, userId);
   // Shared learning pool: one anonymous model-outcome dataset on the same
@@ -2370,12 +2373,12 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
         opened = await openSandboxForRun(socket, wanted, { ...(signal ? { signal } : {}), chat: conversation.id });
       } catch (e) {
         // Said where it was turned on. The answer comes without it, unlike for a run that was started in it.
-        socket.emit('sandbox:not-started', { ...about, runtime: wanted, error: e instanceof SandboxRunError ? e.reason : 'The sandbox in this browser could not be opened.' });
+        socket.emit('sandbox:not-started', { ...about, runtime: wanted, why, error: e instanceof SandboxRunError ? e.reason : 'The sandbox in this browser could not be opened.' });
         return null;
       }
       holds.push(() => opened.release('the run is over'));
       attach(opened, true);
-      return { prompt: promptWith(workspaceGuidance(opened, wanted, await putDocuments(opened.remote, docSources))) };
+      return { prompt: promptWith(workspaceGuidance(opened, wanted, await putDocuments(opened.remote, docFiles, signal))) };
     },
   } : undefined;
 

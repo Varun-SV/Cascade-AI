@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Auto, for the sandbox in your browser.** On the website you no longer have to know beforehand that a request needs Python or Linux. A chat starts on Auto, without a sandbox. When a request needs something to be run, Cascade says what for and gives you a button to turn the Python sandbox or the Linux VM on. The chat then stays in it.
   - Nothing starts unasked. "Answer without it", or no answer for three minutes, and you get the answer that can be given without.
   - It is decided while Cascade judges how big the request is, so nothing takes longer. A greeting or a short question isn't checked at all.
-  - **Attached documents are in the sandbox, too,** as text under `attached/`: a CSV as it is, a PDF or a Word file as the text in it. Only pictures were, though the agents were told that every file is.
+  - **Attached documents are in the sandbox, too,** under `attached/`: a CSV as it is, a PDF or a Word file as the text in it. Only pictures were, though the agents were told that every file is.
   - In the SDK: `run({ workspaceOffer })`, for a host with a place to run things that it opens only when needed.
 
 ### Fixed

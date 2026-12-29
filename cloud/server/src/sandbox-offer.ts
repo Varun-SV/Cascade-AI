@@ -8,6 +8,8 @@
 //  a sandbox takes memory and a download, so it is never started unasked.
 
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import { isPlaintextMime } from './documents.js';
 import type { RunWorkspace } from './workspace-relay.js';
 import type { SandboxRuntime, SandboxTransport } from './browser-sandbox.js';
 
@@ -34,7 +36,8 @@ export function offerSandbox(
       clearTimeout(timer);
       transport.off('sandbox:answer', onAnswer);
       opts.signal?.removeEventListener('abort', onAbort);
-      transport.emit('sandbox:offer-closed', { conversationId: about.conversationId, runId: about.runId, requestId, outcome });
+      // With what it was about: a page that has reloaded meanwhile never saw the question.
+      transport.emit('sandbox:offer-closed', { ...about, requestId, outcome });
       resolve(outcome);
     };
     // By its id: one socket carries the answers for every run on it.
@@ -52,26 +55,53 @@ export function offerSandbox(
   });
 }
 
-/** Files whose text is the file. Of any other, what goes in the sandbox is the text that was read from it. */
-const TEXT_FILE = /\.(?:txt|md|markdown|csv|tsv|json|jsonl|ya?ml|xml|html?|css|log|ini|toml|sql|sh|py|js|jsx|ts|tsx|java|c|h|cpp|go|rs|rb|php|r)$/i;
-/** What one file_write takes, with room for the rest of the call (the workspace protocol's 2 MB). */
-const MAX_FILE_CHARS = 1_900_000;
+/** What one file_write takes, with room for the rest of the call (the workspace protocol's 2 MB): bytes go as base64. */
+const MAX_WRITE_CHARS = 1_900_000;
+/** What a sandbox says of a file that is not there. Anything else it says of a path means that the path is taken. */
+const NOT_THERE = /no such file|not found|does not exist|ENOENT|FileNotFoundError/i;
+/** So many files of one name are looked past before a document is left out. */
+const MAX_SAME_NAME = 50;
+
+/** A document as it was uploaded (`path`), and the text that was read from it. */
+export interface AttachedDocument { filename: string; mime: string; path: string; text: string }
 
 /**
  * Puts the documents the user attached where the code can open them, as `attached/<name>`, and
  * returns the paths. The request has their text already, but a run that is to work through a list
  * would have to type all of it out again. One that doesn't fit, or that the tab refuses, is left out.
+ *
+ * A text file is the file, byte by byte: what the request has of it is tidied up, and blank lines in a
+ * CSV can be part of a value. Of a PDF or a Word file it is the text that was read from it.
+ *
+ * Never over a file that is there: a chat keeps its sandbox, so last month's `sales.csv`, or what a run
+ * has made of it since, may still be in it. The new one is `sales (2).csv` then.
  */
-export async function putDocuments(remote: Pick<RunWorkspace['remote'], 'request'>, docs: ReadonlyArray<{ filename: string; text: string }>): Promise<string[]> {
+export async function putDocuments(remote: Pick<RunWorkspace['remote'], 'request'>, docs: readonly AttachedDocument[], signal?: AbortSignal): Promise<string[]> {
+  const isFree = async (path: string): Promise<boolean> => {
+    try {
+      await remote.request('file_read', { path, limit: 1 }, signal);
+      return false;
+    } catch (e) {
+      return NOT_THERE.test(e instanceof Error ? e.message : String(e));
+    }
+  };
   const put: string[] = [];
   for (const doc of docs) {
+    const plain = isPlaintextMime(doc.mime);
     const base = (doc.filename.split(/[\\/]/).pop() ?? '').replace(/[^\p{L}\p{N}._ -]+/gu, '-').replace(/^[-. ]+/, '').slice(0, 100) || 'document';
-    let name = TEXT_FILE.test(base) ? base : `${base}.txt`;
-    for (let n = 2; put.includes(`attached/${name}`); n++) name = name.replace(/(?: \(\d+\))?(\.[^.]+)$/, ` (${n})$1`);
-    if (Buffer.byteLength(doc.text) > MAX_FILE_CHARS) continue;
+    const [, stem, ext] = /^(.+?)(\.[^.]*)?$/.exec(plain && base.includes('.') ? base : `${base}.txt`)!;
     try {
-      await remote.request('file_write', { path: `attached/${name}`, content: doc.text });
-      put.push(`attached/${name}`);
+      const content = (plain ? await fs.readFile(doc.path) : Buffer.from(doc.text)).toString('base64');
+      if (content.length > MAX_WRITE_CHARS) continue;
+      let path: string | undefined;
+      for (let n = 1; n <= MAX_SAME_NAME && !path && !signal?.aborted; n++) {
+        const candidate = `attached/${stem}${n > 1 ? ` (${n})` : ''}${ext ?? ''}`;
+        if (await isFree(candidate)) path = candidate;
+      }
+      if (signal?.aborted) return put; // The run is over: nothing waits for a tab that may not answer.
+      if (!path) continue;
+      await remote.request('file_write', { path, content, encoding: 'base64' }, signal);
+      put.push(path);
     } catch { /* the run has the text in its request */ }
   }
   return put;

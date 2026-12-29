@@ -330,6 +330,12 @@ export interface LiveRun {
   /** The question whether to turn a sandbox on (sandbox-offer.ts), until it is closed: a page that reloads has to be able to answer it. */
   sandboxOffer?: Record<string, unknown>;
   /**
+   * How the last one ended, and that the sandbox did not start. An open question alone can put a card up and
+   * never take one down: a page that lost its connection while the question ran out kept a button that did nothing.
+   */
+  sandboxOfferClosed?: Record<string, unknown>;
+  sandboxNotStarted?: Record<string, unknown>;
+  /**
    * Or its ENDING, when that is the last thing that happened to it.
    *
    * A tombstone for the same reason the questionnaire gate has a set of them:
@@ -594,8 +600,9 @@ export function rememberForReplay(run: LiveRun, event: string, payload: unknown)
     run.contextApprovalClosed = p;
     return;
   }
-  if (event === 'sandbox:offer') { run.sandboxOffer = p; return; }
-  if (event === 'sandbox:offer-closed') { delete run.sandboxOffer; return; }
+  if (event === 'sandbox:offer') { run.sandboxOffer = p; delete run.sandboxOfferClosed; delete run.sandboxNotStarted; return; }
+  if (event === 'sandbox:offer-closed') { delete run.sandboxOffer; run.sandboxOfferClosed = p; return; }
+  if (event === 'sandbox:not-started') { run.sandboxNotStarted = p; return; }
   if (event === 'permission:user-required') {
     const id = p['id'] ?? p['requestId'];
     if (typeof id !== 'string') return;
@@ -714,6 +721,9 @@ function replayRunState(run: LiveRun, socket: Pick<Socket, 'emit'>): void {
   // taken down; a page that reloaded gets it put back.
   if (run.contextApprovalClosed) socket.emit('context:approval-closed', run.contextApprovalClosed);
   if (run.contextApproval) socket.emit('context:approval-required', run.contextApproval);
+  // The same order again, and before the workspace below, which ends the start it speaks of.
+  if (run.sandboxOfferClosed) socket.emit('sandbox:offer-closed', run.sandboxOfferClosed);
+  if (run.sandboxNotStarted) socket.emit('sandbox:not-started', run.sandboxNotStarted);
   if (run.sandboxOffer) socket.emit('sandbox:offer', run.sandboxOffer);
   // In the order they happened: a result after its call, a wait before what answered it.
   if (run.workspaceAttached) socket.emit('workspace:attached', run.workspaceAttached);

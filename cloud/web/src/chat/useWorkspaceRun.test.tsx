@@ -252,6 +252,23 @@ describe('a sandbox that a run asks for', () => {
     expect(result.current.offer?.state).toBe('late');
   });
 
+  it('takes the card down after a reconnect, when the time ran out meanwhile, also once the button was pressed', () => {
+    const { result, fire } = setup();
+    act(() => fire('sandbox:offer', offer));
+    act(() => result.current.answerOffer(true)); // it goes nowhere: the server listens no longer
+    expect(result.current.offer?.state).toBe('starting');
+    act(() => fire('sandbox:offer-closed', { ...offer, outcome: 'timeout' }));
+    expect(result.current.offer?.state).toBe('late');
+    act(() => result.current.answerOffer(true));
+    expect(result.current.offer?.state).toBe('late');
+  });
+
+  it('is in the sandbox that was turned on after a reload, when all of it is told at once', () => {
+    const { result, fire } = setup();
+    act(() => { fire('sandbox:offer-closed', { ...offer, outcome: 'on' }); fire('workspace:attached', attached); });
+    expect([result.current.offer, result.current.environment]).toEqual([undefined, 'sandbox:python']);
+  });
+
   it('asks nobody any more once the run is over, and nobody in another chat', () => {
     const { result, fire, rerender } = setup();
     act(() => fire('sandbox:offer', offer));

@@ -219,6 +219,12 @@ describe('Auto: a sandbox only when a request needs one', () => {
     for (const outcome of ['off', 'stopped']) expect(applyOfferEvent(asked, 'offer-closed', { requestId: 'r1', outcome })).toBeNull();
     expect(applyOfferEvent(asked, 'offer-closed', { requestId: 'another', outcome: 'off' })).toBe(asked);
     expect(applyOfferEvent(asked, 'not-started', { error: 'No room.' })).toMatchObject({ state: 'failed', error: 'No room.' });
+    // A page that has reloaded meanwhile never saw the question.
+    const about = { requestId: 'r1', runtime: 'python', why: 'to draw the chart' };
+    expect(applyOfferEvent(null, 'offer-closed', { ...about, outcome: 'timeout' })).toMatchObject({ runtime: 'python', state: 'late' });
+    expect(applyOfferEvent(null, 'not-started', { ...about, error: 'No room.' })).toMatchObject({ runtime: 'python', state: 'failed' });
+    expect(applyOfferEvent(null, 'offer-closed', { ...about, outcome: 'off' })).toBeNull();
+    expect(applyOfferEvent(null, 'offer-closed', {})).toBeNull();
     for (const bad of [null, 'x', {}, { requestId: 'r2' }, { requestId: 'r2', runtime: 'windows' }]) expect(applyOfferEvent(asked, 'offer', bad)).toBe(asked);
   });
 });

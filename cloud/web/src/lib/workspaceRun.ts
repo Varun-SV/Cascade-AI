@@ -128,10 +128,12 @@ export function applyOfferEvent(offer: SandboxOffer | null, event: 'offer' | 'of
   const runtime = raw['runtime'] === 'python' || raw['runtime'] === 'linux' ? raw['runtime'] : undefined;
   const requestId = str(raw['requestId'], 100);
   if (event === 'offer') return requestId && runtime ? { requestId, runtime, why: str(raw['why'], 300) ?? '', state: 'asking' } : offer;
-  if (!offer) return null;
-  if (event === 'not-started') return { ...offer, state: 'failed', error: str(raw['error'], 400) ?? '' };
-  if (requestId !== offer.requestId) return offer;
-  return raw['outcome'] === 'on' ? { ...offer, state: 'starting' } : raw['outcome'] === 'timeout' ? { ...offer, state: 'late' } : null;
+  // A page that has reloaded never saw the question: the event says what it was about.
+  const about = offer ?? (runtime ? { requestId: requestId ?? '', runtime, why: str(raw['why'], 300) ?? '', state: 'asking' as const } : null);
+  if (!about) return null;
+  if (event === 'not-started') return { ...about, state: 'failed', error: str(raw['error'], 400) ?? '' };
+  if (requestId !== about.requestId) return offer;
+  return raw['outcome'] === 'on' ? { ...about, state: 'starting' } : raw['outcome'] === 'timeout' ? { ...about, state: 'late' } : null;
 }
 
 // ── a run's view ────────────────────────────────────────────────────────

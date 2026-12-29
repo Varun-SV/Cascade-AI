@@ -124,7 +124,12 @@ async function start(opts: { off?: boolean; payload?: Record<string, unknown>; e
   const user = store.upsertUser({ provider: 'github', providerId: 'alice', email: 'a@example.com', name: 'Alice', avatar: null });
   const stub = await startStubOpenAIServer(opts.answer ? { answer: opts.answer } : {});
   cleanup.push(() => stub.close());
-  const attachmentIds = (opts.files ?? []).map((f) => store.addAttachment({ userId: user.id, messageId: null, kind: 'document', mime: 'text/csv', path: '', filename: f.filename, extractedText: f.text }).id);
+  const attach = (f: { filename: string; text: string }): string => {
+    const file = path.join(dir, `upload-${Math.random()}`);
+    fs.writeFileSync(file, f.text);
+    return store.addAttachment({ userId: user.id, messageId: null, kind: 'document', mime: 'text/csv', path: file, filename: f.filename, extractedText: f.text.trim() }).id;
+  };
+  const attachmentIds = (opts.files ?? []).map(attach);
   const env = loadEnv({
     PORT: '8787', SESSION_SECRET: 'x'.repeat(20), DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
     OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', MAX_COST_PER_RUN_USD: '1', ...(opts.off ? { BROWSER_SANDBOX: 'off' } : {}),
@@ -137,7 +142,12 @@ async function start(opts: { off?: boolean; payload?: Record<string, unknown>; e
     prompt: 'hello', runId: 'client-run-1', sandbox: 'python', ...(attachmentIds.length ? { attachmentIds } : {}), ...opts.payload,
     providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
   });
-  return { t, stub, store, userId: user.id, result: runChatTurn(payload, { env, store, userId: user.id, socket: transport, ...(opts.signal ? { signal: opts.signal } : {}) }) };
+  /** The next message in the same chat, in the same tab. */
+  const again = (more: Record<string, unknown>, files: Array<{ filename: string; text: string }> = []) => runChatTurn(parseChatRunPayload({
+    runId: 'client-run-2', forceTier: 'T3', attachmentIds: files.map(attach), ...more,
+    providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
+  }), { env, store, userId: user.id, socket: transport });
+  return { again, t, stub, store, userId: user.id, result: runChatTurn(payload, { env, store, userId: user.id, socket: transport, ...(opts.signal ? { signal: opts.signal } : {}) }) };
 }
 
 describe('a run started with sandbox: python', () => {
@@ -252,7 +262,7 @@ describe('Auto: a run that asks for a sandbox', () => {
   it('asks first, then opens it, puts the files in and works there', async () => {
     const wrote: Array<Record<string, unknown>> = [];
     const { seen, go } = pressing(true);
-    const { t, asked, output } = await go({ tab: { answer: (tool, input) => { if (tool === 'file_write') wrote.push(input); return { ok: true, output: 'ran' }; } } });
+    const { t, asked, output } = await go({ tab: { answer: (tool, input) => { if (tool === 'file_read') return { ok: false, error: 'No such file or directory' }; if (tool === 'file_write') wrote.push(input); return { ok: true, output: 'ran' }; } } });
     expect(output).toBe('THE ANSWER');
     expect(asked).toMatchObject({ runtime: 'python', why: 'to add the sales up', runId: 'client-run-1' });
     const order = t.emitted.map((e) => e.event);
@@ -260,7 +270,7 @@ describe('Auto: a run that asks for a sandbox', () => {
     expect(events(t, 'sandbox:offer-closed')).toMatchObject([{ requestId: asked['requestId'], outcome: 'on' }]);
     expect(events(t, 'sandbox:open')[0]).toMatchObject({ runtime: 'python', chat: asked['conversationId'] });
     expect(events(t, 'workspace:attached')).toHaveLength(1);
-    expect(wrote).toEqual([{ path: 'attached/sales.csv', content: 'shop,month,eur\nA,1,100\n' }]);
+    expect(wrote).toEqual([{ path: 'attached/sales.csv', content: Buffer.from('shop,month,eur\nA,1,100\n').toString('base64'), encoding: 'base64' }]);
     // The small model is told which files there are, and the work of the sandbox and what is in it.
     expect(seen.find((m) => m.startsWith('Does this request need'))).toContain('<attached_files>\n- sales.csv\n');
     const work = seen.find((m) => m.includes('Execute the following subtask'))!;
@@ -289,6 +299,27 @@ describe('Auto: a run that asks for a sandbox', () => {
     expect(events(t, 'workspace:attached')).toEqual([]);
   }, 30_000);
 
+  it('keeps the files of the messages before in the chat\'s sandbox, also under the same name', async () => {
+    const files = new Map<string, string>();
+    const run = disk(files);
+    const seen: string[] = [];
+    let output = Promise.resolve('');
+    const answer = (tool: string, input: Record<string, unknown>) => { // the tab's own files, which outlive a run
+      const path = String(input['path']);
+      if (tool === 'file_read' && !files.has(path)) return { ok: false, error: `No such file or directory: ${path}` };
+      output = run(tool, input);
+      return { ok: true, output: files.get(path) ?? 'ok' };
+    };
+    const first = await start({ answer: model('{"use":"none"}', seen), tab: { answer }, files: [{ filename: 'sales.csv', text: 'January' }], payload: { ...auto, sandbox: 'python' } });
+    const { conversationId } = await first.result;
+    await output;
+    files.set('attached/sales.csv', 'January, corrected'); // by the run, or by the next message
+    seen.length = 0;
+    await first.again({ conversationId, sandbox: 'python', prompt: 'Compare February with it, please, shop by shop' }, [{ filename: 'sales.csv', text: 'February' }]);
+    expect(Object.fromEntries(files)).toEqual({ 'attached/sales.csv': 'January, corrected', 'attached/sales (2).csv': 'February' });
+    expect(seen.find((m) => m.includes('Execute the following subtask'))).toContain('as the text in them: `attached/sales (2).csv`.');
+  }, 30_000);
+
   it('asks nobody where the request needs none, or where there is none to start', async () => {
     const seen: string[] = [];
     const none = await start({ answer: model('{"use":"none"}', seen), payload: auto });
@@ -311,6 +342,27 @@ describe('Auto: a run that asks for a sandbox', () => {
   }, 30_000);
 });
 
+/** The files of a sandbox, as its tools read and write them. It refuses one that is called so. */
+const disk = (files: Map<string, string>) => async (tool: string, input: Record<string, unknown>): Promise<string> => {
+  const path = String(input['path']);
+  if (path.includes('refused')) throw new Error('no');
+  if (tool === 'file_write') { files.set(path, Buffer.from(String(input['content']), 'base64').toString()); return 'ok'; }
+  if (!files.has(path)) throw new Error(`No such file or directory: ${path}`);
+  return files.get(path)!;
+};
+
+/** An uploaded text file; `text` is what was read from it. */
+const doc = (filename: string, content: string | Buffer) => {
+  const file = path.join(uploads(), `f-${Math.random()}`);
+  fs.writeFileSync(file, content);
+  return { filename, mime: 'text/csv', path: file, text: `the text of ${content.toString().slice(0, 20)}` };
+};
+const uploads = (): string => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sbx-files-'));
+  cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
 describe('the question in the tab', () => {
   const about = { conversationId: 'c1', runtime: 'linux' as const, why: 'to run your script' };
 
@@ -328,14 +380,45 @@ describe('the question in the tab', () => {
   });
 
   it('puts the documents in under names that fit, and leaves out what does not go in', async () => {
-    const wrote: string[] = [];
-    const request = async (_tool: string, input: Record<string, unknown>) => { if (String(input['path']).includes('refused')) throw new Error('no'); wrote.push(String(input['path'])); return 'ok'; };
+    const files = new Map<string, string>();
     const docs = [
-      { filename: 'sales.csv', text: 'a' }, { filename: 'sales.csv', text: 'b' }, { filename: 'C:\\old\\Bericht März.pdf', text: 'c' }, { filename: '../../.bashrc', text: 'd' },
-      { filename: 'refused.txt', text: 'e' }, { filename: 'huge.csv', text: 'x'.repeat(2_000_000) }, { filename: '', text: 'f' },
+      doc('sales.csv', 'a'), doc('sales.csv', 'b'), { ...doc('C:\\old\\Bericht März.pdf', 'c'), mime: 'application/pdf' }, doc('../../.bashrc.txt', 'd'),
+      doc('refused.txt', 'e'), doc('huge.csv', 'x'.repeat(2_000_000)), doc('', 'f'), { ...doc('gone.csv', 'g'), path: '/nowhere/at/all' },
     ];
-    const put = await putDocuments({ request } as never, docs);
+    const put = await putDocuments({ request: disk(files) } as never, docs);
     expect(put).toEqual(['attached/sales.csv', 'attached/sales (2).csv', 'attached/Bericht März.pdf.txt', 'attached/bashrc.txt', 'attached/document.txt']);
-    expect(wrote).toEqual(put);
+    expect(files.get('attached/Bericht März.pdf.txt')).toBe('the text of c');
+    expect([...files.keys()]).toEqual(put);
+  });
+
+  it('writes over nothing that is there: another file of that name, or what a run has made of the first one', async () => {
+    const files = new Map([['attached/sales.csv', 'January, corrected by hand'], ['attached/sales (2).csv', 'something else']]);
+    expect(await putDocuments({ request: disk(files) } as never, [doc('sales.csv', 'February')])).toEqual(['attached/sales (3).csv']);
+    expect([...files.values()]).toEqual(['January, corrected by hand', 'something else', 'February']);
+    // What cannot be looked at is taken for one that is there.
+    const locked = async (tool: string) => { if (tool === 'file_read') throw new Error('attached/sales.csv is a directory; use file_list'); throw new Error('must not write'); };
+    expect(await putDocuments({ request: locked } as never, [doc('sales.csv', 'February')])).toEqual([]);
+  });
+
+  it('copies a text file byte by byte, and not what was read from it', async () => {
+    const wrote: Array<Record<string, unknown>> = [];
+    const request = async (tool: string, input: Record<string, unknown>) => { if (tool === 'file_read') throw new Error('No such file or directory'); wrote.push(input); return 'ok'; };
+    // Blank lines inside a value, both kinds of line ends, a mark at the start, spaces at the end, and one letter that is not UTF-8.
+    const bytes = Buffer.concat([Buffer.from('\ufeffid,note\r\n1,"a\n\n\n\nb"\n2, x  \n\n'), Buffer.from([0xe4])]);
+    await putDocuments({ request } as never, [doc('notes.csv', bytes)]);
+    expect(wrote).toEqual([{ path: 'attached/notes.csv', content: bytes.toString('base64'), encoding: 'base64' }]);
+  });
+
+  it('ends with the run, also where the tab does not answer', async () => {
+    const stop = new AbortController();
+    const asked: string[] = [];
+    const request = (tool: string, input: Record<string, unknown>, signal?: AbortSignal) => new Promise<string>((resolve, reject) => {
+      asked.push(`${tool} ${String(input['path'])}`);
+      if (tool === 'file_read') { reject(new Error('No such file or directory')); return; }
+      signal?.addEventListener('abort', () => reject(new Error('stopped')), { once: true });
+      queueMicrotask(() => stop.abort());
+    });
+    await expect(putDocuments({ request } as never, [doc('a.csv', 'a'), doc('b.csv', 'b')], stop.signal)).resolves.toEqual([]);
+    expect(asked).toEqual(['file_read attached/a.csv', 'file_write attached/a.csv']);
   });
 });

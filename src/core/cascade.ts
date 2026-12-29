@@ -1099,8 +1099,9 @@ export class Cascade extends EventEmitter {
    * + map-reduce — confirm-gated) so the run fits the model's window. Returns a
    * new options object with the compacted prompt/history; a no-op when disabled,
    * when nothing overflows, or when the model window isn't known yet.
+   * `part`: a run does the two apart, the input only once it is known what goes in it.
    */
-  private async applyExtendedContext(options: CascadeRunOptions): Promise<CascadeRunOptions> {
+  private async applyExtendedContext(options: CascadeRunOptions, part?: 'history' | 'input'): Promise<CascadeRunOptions> {
     const ec = this.config.extendedContext;
     if (!ec?.enabled) return options;
     const windowTokens = this.router.getReferenceContextWindow();
@@ -1125,7 +1126,7 @@ export class Cascade extends EventEmitter {
     let prompt = options.prompt;
 
     // 1. History overflow → rolling summary (automatic; one cheap call).
-    if (history.length > 4 && needsCompaction(messagesTokens(history), windowTokens, reserve)) {
+    if (part !== 'input' && history.length > 4 && needsCompaction(messagesTokens(history), windowTokens, reserve)) {
       try {
         const before = history.length;
         history = await rollingSummary(history, { summarize, keepRecent: 4, targetTokens: budget });
@@ -1138,7 +1139,7 @@ export class Cascade extends EventEmitter {
 
     // 2. Single oversized input → chunk + map-reduce (confirm-gated; expensive).
     const inputTokens = estimateTokens(prompt);
-    if (inputTokens > windowTokens) {
+    if (part !== 'history' && inputTokens > windowTokens) {
       const chunkTokens = Math.max(256, Math.floor(budget / 3));
       const estChunks = Math.ceil(inputTokens / chunkTokens);
       const approved = await this.requestContextApproval({ inputTokens, windowTokens, multiplier, estChunks });
@@ -2673,9 +2674,10 @@ ${prompt}`
       }
     }
 
-    // Extended context: compact an over-budget history/input to fit the model
-    // window before any tier sees it (no-op unless enabled + something overflows).
-    options = await this.applyExtendedContext(options);
+    // Extended context: compact an over-budget history to fit the model window
+    // before any tier sees it (no-op unless enabled + something overflows). The
+    // input follows below, once it is known whether the host gives it a new one.
+    options = await this.applyExtendedContext(options, 'history');
 
     // Create a fresh permission escalator for this task run
     const escalator = new PermissionEscalator(this.config.approvalTimeoutMs ?? 600_000, this.config.autonomy === 'auto', this.config.approvalAdvice === true, options.undoable === true);
@@ -2733,6 +2735,7 @@ ${prompt}`
     }
     // Before anything is planned: whoever plans has to know what there is to work with.
     if (need && !options.signal?.aborted) options = await this.openWorkspace(options, need);
+    if (!options.signal?.aborted) options = await this.applyExtendedContext(options, 'input');
 
     this.telemetry.capture('cascade:session_start', {
       complexity,

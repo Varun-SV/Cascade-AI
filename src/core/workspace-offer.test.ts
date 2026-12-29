@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceOffer } from '../types.js';
 import { BaseTool } from '../tools/base.js';
+import type { Cascade } from './cascade.js';
 import { gate, model, piece, start, type Script } from './test-support/engine.js';
 import { workspaceNeed, workspaceQuestion } from './workspace-offer.js';
 
@@ -17,12 +18,13 @@ class There extends BaseTool {
 class Files extends There { override readonly name = 'file_write'; override readonly inputSchema = { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' }, encoding: { type: 'string', enum: ['base64'] } } } as never; }
 
 /** A run whose host has something to offer: what it was asked for, and what it does then. */
-async function offered(depth: 'T1' | 'T2' | 'T3', script: Script, open: WorkspaceOffer['open'], more: Record<string, unknown> = {}, config: Record<string, unknown> = {}) {
+async function offered(depth: 'T1' | 'T2' | 'T3', script: Script, open: WorkspaceOffer['open'], more: Record<string, unknown> = {}, config: Record<string, unknown> = {}, before: (cascade: Cascade, router: Record<string, unknown>) => void = () => {}) {
   // Without a depth set by hand, as most runs are.
-  const unset = 'routing' in config;
+  const unset = 'routing' in config && !(config['routing'] as { forceTier?: string }).forceTier;
   const asked: string[][] = [];
   const r = await start(depth, { work: () => 'THE ANSWER', ...script }, { hold: true, config });
   if (unset) Object.assign(r.router, { getSelector: () => ({ getCandidatesForTier: () => [model('middle')], selectForTier: () => model('middle') }), ensureProvider: () => {} });
+  before(r.cascade, r.router);
   const offer: WorkspaceOffer = { kinds: KINDS, files: ['sales.csv'], open: async (kind, why) => { asked.push([kind, why]); return open(kind, why); } };
   const run = r.cascade.run({ prompt: LONG, workspaceOffer: offer, approvalCallback: async () => ({ approved: true, always: true }), ...more });
   run.catch(() => undefined);
@@ -54,6 +56,8 @@ describe('the question', () => {
 });
 
 describe('a run that can be given something to run things in', () => {
+  const sizes: number[] = [];
+
   it('asks for it before the work begins, and works with it', async () => {
     for (const depth of ['T1', 'T2', 'T3'] as const) {
       const tool = new There();
@@ -120,6 +124,22 @@ describe('a run that can be given something to run things in', () => {
     const r = await offered('T3', { runs: () => need('python') }, async () => { stop.abort(); return null; }, { signal: stop.signal });
     await r.run.catch(() => undefined);
     expect(r.of('work')).toEqual([]);
+  });
+
+  it('shortens a very long input once, and what it then works from: with what the host has said of the place', async () => {
+    const long = 'north, 700, south, 534. '.repeat(1500);
+    const r = await offered('T3', {
+      runs: () => need('python'),
+      work: (a) => (a.all.includes('Execute the following subtask') ? 'THE ANSWER' : a.all.includes('YOU HAVE PYTHON') ? 'SHORT. YOU HAVE PYTHON' : 'SHORT.'),
+    }, async () => ({ prompt: `YOU HAVE PYTHON\n\n${LONG}\n\n${long}` }), { prompt: `${LONG}\n\n${long}`, routingPrompt: LONG }, { extendedContext: { enabled: true, maxMultiplier: 4 }, routing: { forceTier: 'T3' } }, (cascade, router) => {
+      router['getReferenceContextWindow'] = () => 2_000;
+      cascade.on('context:approval-required', () => { sizes.push(1); cascade.resolveContextApproval(true); });
+    });
+    await r.run;
+    const work = r.of('work').find((a) => a.all.includes('Execute the following subtask'))!;
+    expect(work.all).toContain('YOU HAVE PYTHON');
+    expect(work.all).not.toContain('north, 700');
+    expect(sizes).toHaveLength(1); // The user is asked about it once.
   });
 
   it('puts the pictures the user attached where the code can open them', async () => {

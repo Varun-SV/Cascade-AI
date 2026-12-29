@@ -48,9 +48,13 @@ export function useWorkspaceRun(
   const [runs, setRuns] = useState<Record<string, RunRecord>>({});
 
   /** What a chat's run asked to have turned on, by its chat. */
-  const [offers, setOffers] = useState<Record<string, SandboxOffer>>({});
+  const [offers, setShownOffers] = useState<Record<string, SandboxOffer>>({});
+  // Read by the next event at once: after a reconnect several come together, before the page has drawn any.
   const offersRef = useRef(offers);
-  offersRef.current = offers;
+  const setOffers = useCallback((change: (o: Record<string, SandboxOffer>) => Record<string, SandboxOffer>) => {
+    offersRef.current = change(offersRef.current);
+    setShownOffers(offersRef.current);
+  }, []);
 
   const keyRef = useRef(key);
   keyRef.current = key;
@@ -168,7 +172,7 @@ export function useWorkspaceRun(
     const all = [...handlers, ...(['offer', 'offer-closed', 'not-started'] as const).map((t) => [`sandbox:${t}`, onOffer(t)] as const)];
     for (const [name, fn] of all) socket.on(name, fn);
     return () => { for (const [name, fn] of all) socket.off(name, fn); };
-  }, [socket]);
+  }, [socket, setOffers]);
 
   const selected = enabled ? choices[key] : undefined;
   const select = useCallback((deviceId: string | undefined) => {
@@ -188,7 +192,7 @@ export function useWorkspaceRun(
     socket?.emit('sandbox:answer', { requestId: offer.requestId, conversationId: runKey, on });
     // At once, not when the server says so: the button was pressed.
     setOffers((o) => (on ? { ...o, [runKey]: { ...offer, state: 'starting' } } : without(o, runKey)));
-  }, [socket, offer, runKey]);
+  }, [socket, offer, runKey, setOffers]);
   const askedDevice = run?.deviceId;
   const deviceName = askedDevice ? devices?.find((d) => d.id === askedDevice)?.name : undefined;
   return {
