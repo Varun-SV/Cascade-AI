@@ -4,6 +4,7 @@ import { environmentForRun } from '../lib/workspaceRun.js';
 import { plainAction } from '../lib/plainStatus.js';
 import type { Socket } from 'socket.io-client';
 import type { ProviderConfig, WhyReport } from '../lib/types.js';
+import type { GoingChat } from '../phone/news.js';
 import { getMessages, selectBranch as apiSelectBranch, deleteMessage as apiDeleteMessage, fetchFeedback } from '../lib/api.js';
 import { withLatest } from '@cascade/steering';
 import { useSaid, type Said, type UpNext } from './useSaid.js';
@@ -3790,6 +3791,18 @@ export function useChatSession(
   const approval = approvalBy[hereKey] ?? null;
   const activity = activityBy[hereKey] ?? NO_ACTIVITY;
 
+  /** Every chat with a run of this page: what it is at, and what it waits for. For the list of chats. */
+  const going: GoingChat[] = (busy ? runningConversationIds : []).map((id) => {
+    const waits = (q: ReadonlyArray<{ conversationId?: string }>): boolean => q.some((x) => x.conversationId === id);
+    return {
+      id, status: statusBy[id] ?? null,
+      asks: waits(allToolApprovals) ? 'It wants your OK before it goes on.'
+        : waits(allClarifications) ? 'It has a question for you.'
+          : waits(allEscalations) ? 'A part of it needs your decision.'
+            : waits(allContextApprovals) ? 'It asks whether to go on with a very long text.' : null,
+    };
+  });
+
   const contextWindow = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i]!.role === 'assistant' && messages[i]!.model) return contextWindowFor(messages[i]!.model);
@@ -3799,7 +3812,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, runningConversationIds,
+    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, runningConversationIds, going,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,

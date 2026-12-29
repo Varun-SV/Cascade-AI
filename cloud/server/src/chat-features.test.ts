@@ -263,10 +263,25 @@ describe('scheduled tasks', () => {
     const after = store.schedules.get(s.id, ann.id)!;
     expect(after).toMatchObject({ lastStatus: 'done', conversationId, nextAt: s.nextAt + 86_400_000 });
 
+    // The website reads it also while nobody looks, and says when somebody does.
+    await call(ann, 'GET', `/api/conversations/${conversationId}/messages?seen=0`);
+    expect(store.getConversation(conversationId!, ann.id)!.unseen).toBe(true);
     await call(ann, 'GET', `/api/conversations/${conversationId}/messages`);
     expect(store.getConversation(conversationId!, ann.id)!.unseen).toBe(false);
     runner.look(after.nextAt);
     await runner.settled();
+    // The list has how it begins, and it can be marked as seen from there, one or all; not by somebody else.
+    const listed = async () => ((await call(ann, 'GET', '/api/conversations')).body.conversations as Array<{ unseen: boolean; said?: string }>)[0]!;
+    expect(await listed()).toMatchObject({ unseen: true, said: expect.any(String) });
+    for (const [who, body, unseen] of [[user('bob'), {}, true], [ann, { id: 'another' }, true], [ann, { id: conversationId }, false]] as const) {
+      expect((await call(who, 'POST', '/api/conversations/seen', body)).status).toBe(200);
+      expect((await listed()).unseen).toBe(unseen);
+    }
+    store.setUnseen(conversationId!, 'failed');
+    expect(await listed()).toMatchObject({ unseen: true, failed: true });
+    expect((await call(ann, 'POST', '/api/conversations/seen', { id: 7 })).status).toBe(400);
+    expect((await call(ann, 'POST', '/api/conversations/seen', {})).status).toBe(200);
+    expect((await listed()).unseen).toBe(false);
     expect(outcomes[1]!.conversationId).toBe(conversationId);
     expect(store.getMessages(conversationId!).map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
   });

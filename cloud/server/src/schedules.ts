@@ -275,7 +275,7 @@ export class ScheduleRunner {
     this.waits.delete(s.id);
     if (this.stopped) return;
     const paused = this.store.schedules.finish(s.id, error);
-    if (conversationId) this.store.setUnseen(conversationId, true);
+    if (conversationId) this.store.setUnseen(conversationId, error === null ? true : 'failed');
     this.onDone({ schedule: s, conversationId, error, paused });
   }
 }

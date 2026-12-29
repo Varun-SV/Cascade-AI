@@ -69,6 +69,31 @@ export const GETTING_STARTED: DocPage[] = [
     ],
   },
   {
+    slug: 'on-your-phone',
+    section: S,
+    title: 'On your phone',
+    summary: 'Put Cascade on your home screen, and be told when an answer is there.',
+    blocks: [
+      p('Open cascadeai.in in your phone\'s browser. It has the same account, chats and settings as on a computer, in four pages:'),
+      ul(
+        '**Runs:** what matters most right now, whether a run needs you, is working or has an answer for you, and what you did lately.',
+        '**Chats:** all of them, by project and by day, with search. Swipe one to the left to rename or delete it.',
+        '**Inbox:** answers that came while you were away and questions Cascade has for you. An answer stays there until you have opened it. [Scheduled tasks](/docs/scheduled-tasks) answer here, too.',
+        '**Devices:** this phone, and the computers your runs can work on. See [Workspaces](/docs/workspaces).',
+      ),
+      p('Everything else, from files and skills to API keys and settings, is under **All tools**, at the top.'),
+      h2('Put it on your home screen'),
+      p('It then opens like an app, without the address bar.'),
+      ul(
+        '**Android:** open **Devices** and press **Install**. If the button is not there, choose **Install** or **Add to home screen** in the browser\'s menu.',
+        '**iPhone and iPad:** in Safari, press **Share**, then **Add to Home Screen**.',
+      ),
+      h2('Be told when it is done'),
+      p('Turn on **Notifications** under **Inbox** or **Devices**. You can then put the phone away: a run goes on for up to 15 minutes, and the phone tells you when it is done or has a question. On an iPhone or iPad this needs Cascade on the home screen first. More in [Notifications](/docs/notifications).'),
+      note('A code editor and a terminal are not there on a phone. For those, use the [desktop app](/docs/desktop-app).', 'What stays on the computer'),
+    ],
+  },
+  {
     slug: 'desktop-app',
     section: S,
     title: 'Desktop app',

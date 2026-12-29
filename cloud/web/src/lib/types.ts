@@ -38,8 +38,11 @@ export interface CloudConversation {
   title: string | null;
   /** The project it is in, if any. */
   projectId?: string | null;
-  /** A scheduled task answered here and it was not opened since. */
+  /** A run ended here, and nobody has looked since; `failed`: it stopped with a problem. */
   unseen?: boolean;
+  failed?: boolean;
+  /** How its new answer begins. */
+  said?: string;
   createdAt: number;
   updatedAt: number;
 }

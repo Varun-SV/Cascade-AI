@@ -113,6 +113,9 @@ export function complimentaryProAccounts(value: string | undefined): Set<string>
   return out;
 }
 
+/** As much of a new answer as the list of chats has: a line or two, once its markup is gone. */
+const SAID_CHARS = 400;
+
 export interface CloudConversation {
   id: string;
   userId: string;
@@ -121,8 +124,12 @@ export interface CloudConversation {
   /** Branching: leaf of the currently-selected path (null for an empty chat). */
   activeLeafId: string | null;
   projectId: string | null;
-  /** Something was added while its owner was not there (a scheduled task), and it was not opened since. */
+  /** A run ended in it, and its owner has not looked since. */
   unseen: boolean;
+  /** That run stopped with a problem. */
+  failed?: boolean;
+  /** How its new answer begins, in the list of chats. */
+  said?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -1084,8 +1091,13 @@ export class CloudStore {
   }
 
   /** Marks a chat as having something its owner has not seen, or as seen. */
-  setUnseen(id: string, unseen: boolean): void {
-    this.db.prepare('UPDATE conversations SET unseen = ? WHERE id = ?').run(unseen ? 1 : 0, id);
+  setUnseen(id: string, unseen: boolean | 'failed'): void {
+    this.db.prepare('UPDATE conversations SET unseen = ? WHERE id = ?').run(unseen === 'failed' ? 2 : unseen ? 1 : 0, id);
+  }
+
+  /** The person has looked at one of their chats, or at all of them. */
+  setSeen(userId: string, id?: string): void {
+    this.db.prepare(`UPDATE conversations SET unseen = 0 WHERE user_id = ? AND unseen != 0 ${id ? 'AND id = ?' : ''}`).run(userId, ...(id ? [id] : []));
   }
 
   /** The most recent chats: all of them, or a project's. */
@@ -1097,7 +1109,11 @@ export class CloudStore {
     const rows = this.db
       .prepare(`SELECT * FROM conversations WHERE user_id = ? ${projectId ? 'AND project_id = ?' : projectId === null ? 'AND project_id IS NULL' : ''} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
       .all(userId, ...(projectId ? [projectId] : []), limit) as DbConversationRow[];
-    return rows.map((r) => this.deserializeConversation(r));
+    const answer = this.db.prepare(`SELECT substr(content, 1, ${SAID_CHARS}) AS said FROM messages WHERE id = ? AND role = 'assistant'`);
+    return rows.map((r) => {
+      const said = r.unseen === 1 && r.active_leaf_id ? (answer.get(r.active_leaf_id) as { said: string } | undefined)?.said : undefined;
+      return { ...this.deserializeConversation(r), ...(said ? { said } : {}) };
+    });
   }
 
   /**
@@ -2581,7 +2597,8 @@ export class CloudStore {
       skillId: row.skill_id ?? null,
       activeLeafId: row.active_leaf_id ?? null,
       projectId: row.project_id ?? null,
-      unseen: row.unseen === 1,
+      unseen: !!row.unseen,
+      ...(row.unseen === 2 ? { failed: true } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };

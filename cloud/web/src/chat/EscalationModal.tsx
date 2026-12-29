@@ -50,6 +50,7 @@ export default function EscalationModal({
     <Modal
       title={many ? `${requests.length} sections paused for your decision` : requests[0]!.question ? 'Cascade needs an answer from you' : 'Section paused for your decision'}
       onClose={onDismiss}
+      backCloses={false}
       zIndexClassName="z-[60]"
     >
       {/* Bounded and scrollable for the same reason the questionnaire list is:

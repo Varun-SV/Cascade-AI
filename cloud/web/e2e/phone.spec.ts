@@ -1,4 +1,6 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 test.use({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
 
@@ -28,5 +30,117 @@ test('on a phone the text box has its own line above the controls, and no sidewa
       <= el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   });
   expect(fits).toBe(true);
+  // An iPhone zooms into a box with smaller letters.
+  expect(await box.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+});
+
+/** A model on this computer. It answers once `finish` is called, or at once after that. */
+function startModel(): Promise<{ url: string; finish: () => void; close: () => Promise<void> }> {
+  let finish = (): void => {};
+  const done = new Promise<void>((r) => { finish = r; });
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'stub-model' }] })); return; }
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', async () => {
+      const checks = body.includes('Self-test this output');
+      if (!checks) await done;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const chunk = (delta: object, finish_reason: string | null = null) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'stub-model', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      res.end(`${chunk({ content: checks ? '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}' : '# Lisbon\n\nStart in **Alfama**, before the trams fill up.' })}${chunk({}, 'stop')}data: [DONE]\n\n`);
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, finish, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) }));
+  });
+}
+
+async function signIn(page: Page, model: string) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByPlaceholder('Your name').fill(`Phone ${Date.now()}`);
+  await page.getByText('Dev login').click();
+  // Somebody new is in an empty chat; the pages are behind it.
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'All tools' }).click();
+  await page.getByRole('button', { name: 'API keys' }).click();
+  await page.getByRole('radio', { name: /OpenAI-compatible/ }).check();
+  await page.getByLabel('Address (base URL)').fill(model);
+  await page.getByRole('button', { name: 'Save and start' }).click();
+  await expect(page.getByRole('dialog', { name: 'API keys' })).toHaveCount(0);
+}
+
+const pages = (page: Page) => page.getByRole('navigation', { name: 'Pages' });
+
+test('a run goes on while one looks elsewhere, its answer is new until it is read, and Back goes one step at a time', async ({ page }) => {
+  const model = await startModel();
+  try {
+    await signIn(page, model.url);
+    await page.getByRole('button', { name: 'Ask Cascade anything' }).click();
+    await expect(page.getByLabel('Message Cascade')).toBeFocused();
+    await page.getByLabel('Message Cascade').fill('Three days in Lisbon');
+    await page.getByLabel('Send').click();
+    await expect(page.getByLabel('Stop')).toBeVisible();
+
+    await page.goBack();
+    const card = page.getByRole('article', { name: 'Three days in Lisbon' });
+    await expect(card).toContainText('Working');
+    model.finish();
+    await expect(card).toContainText('Start in Alfama, before the trams fill up.', { timeout: 20_000 });
+    await expect(pages(page).getByRole('button', { name: 'Inbox, 1 new' })).toBeVisible();
+
+    // Also after a refresh, on the page one was on.
+    await pages(page).getByRole('button', { name: 'Inbox, 1 new' }).click();
+    await page.reload();
+    await card.getByRole('button', { name: 'Read it' }).click();
+    await expect(page.locator('[data-role="assistant"]')).toContainText('before the trams fill up');
+
+    // Back closes the sheet, then the chat, then leads to the first page; and what was read is not new any more.
+    await page.getByRole('button', { name: 'Chat options' }).click();
+    await expect(page.getByRole('dialog', { name: 'Three days in Lisbon' })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('[data-role="assistant"]')).toBeInViewport();
+    await page.goBack();
+    await expect(page.getByText('Nothing new')).toBeVisible();
+    await expect(pages(page).getByRole('button', { name: 'Inbox', exact: true })).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Three days in Lisbon/ })).toBeVisible();
+
+    // Deleted from within, it leaves the page it was opened from. Without a chat, too: that is no first visit.
+    await page.getByRole('button', { name: /^Three days in Lisbon/ }).click();
+    await page.getByRole('button', { name: 'Chat options' }).click();
+    await page.getByRole('menuitem', { name: 'Delete chat' }).click();
+    await expect(page.getByText('What Cascade does for you shows here.')).toBeInViewport();
+  } finally {
+    model.finish();
+    await model.close();
+  }
+});
+
+test('no page is wider than the phone, and each can be installed', async ({ page, request }) => {
+  const model = await startModel();
+  try {
+    await signIn(page, model.url);
+    for (const name of ['Runs', 'Chats', 'Inbox', 'Devices']) {
+      await pages(page).getByRole('button', { name }).click();
+      await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth || [...document.querySelectorAll('main')].some((m) => m.scrollWidth > m.clientWidth))).toBe(false);
+    }
+  } finally {
+    await model.close();
+  }
+  const manifest = await (await request.get('/manifest.webmanifest')).json() as { display: string; icons: Array<{ src: string; sizes: string }> };
+  expect(manifest.display).toBe('standalone');
+  for (const { src, sizes } of [...manifest.icons, { src: '/icons/apple-touch-icon.png', sizes: '180x180' }]) {
+    const res = await request.get(src);
+    expect([res.headers()['content-type'], res.headers()['cache-control']]).toEqual(['image/png', 'no-cache']);
+    const png = await res.body();
+    expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(sizes);
+  }
+  // What the browser itself says of it, but for the window of its own that every test has.
+  const { installabilityErrors } = await (await page.context().newCDPSession(page)).send('Page.getInstallabilityErrors');
+  expect(installabilityErrors.map((e) => e.errorId).filter((id) => id !== 'in-incognito')).toEqual([]);
 });

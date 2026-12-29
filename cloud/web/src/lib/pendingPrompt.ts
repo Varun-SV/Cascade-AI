@@ -18,6 +18,11 @@ export function savePendingPrompt(text: string, now = Date.now()): void {
   } catch { /* storage unavailable: the visitor just retypes it */ }
 }
 
+/** Whether one waits, without taking it. */
+export function hasPendingPrompt(): boolean {
+  try { return sessionStorage.getItem(KEY) !== null; } catch { return false; }
+}
+
 /** The pending prompt, if one is waiting and fresh. Always clears the entry. */
 export function takePendingPrompt(now = Date.now()): string | null {
   try {

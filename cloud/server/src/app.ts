@@ -746,12 +746,21 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       })),
     }));
 
+  // Looked at: a chat, or every one.
+  app.post('/api/conversations/seen', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
+    const id = (req.body as { id?: unknown } | undefined)?.id;
+    if (id !== undefined && (typeof id !== 'string' || !id)) { res.status(400).json({ error: 'Invalid conversation id' }); return; }
+    store.setSeen(req.session!.userId, id);
+    res.json({ ok: true });
+  });
+
   app.get('/api/conversations/:id/messages', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
     const id = req.params['id'];
     if (typeof id !== 'string') { res.status(400).json({ error: 'Invalid conversation id' }); return; }
     const conversation = store.getConversation(id, req.session!.userId);
     if (!conversation) { res.status(404).json({ error: 'Not found' }); return; }
-    if (conversation.unseen) store.setUnseen(conversation.id, false);
+    // The website reads a chat also while nobody looks at it (its run ended), and says itself when somebody does.
+    if (conversation.unseen && req.query['seen'] !== '0') store.setUnseen(conversation.id, false);
     res.json({
       conversation: { id: conversation.id, title: conversation.title, skillId: conversation.skillId, projectId: conversation.projectId },
       messages: serializeActivePath(conversation.id),
@@ -1840,8 +1849,9 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       // no error and no visible sign anything is wrong.
       index: false,
       setHeaders: (res, filePath) => {
-        // The notification worker keeps one name for good, so the browser must ask for it afresh.
-        if (path.basename(filePath) === 'notifications-worker.js') {
+        // These keep one name for good, so the browser must ask for them afresh: the notification worker, and what
+        // the site looks like on a home screen.
+        if (path.basename(filePath) === 'notifications-worker.js' || path.basename(filePath) === 'manifest.webmanifest' || path.basename(path.dirname(filePath)) === 'icons') {
           res.setHeader('Cache-Control', 'no-cache');
         } else if (path.basename(filePath) !== 'index.html') {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');

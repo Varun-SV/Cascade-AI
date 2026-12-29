@@ -5,6 +5,7 @@ import { adoptRunSandbox, browserCanSandbox, holdSandbox, ownedSandbox, setPytho
 import { listSandboxFiles, openSandboxFile } from './sandbox/openFile.js';
 import { saveBytes } from './chat/SandboxFiles.js';
 import clsx from 'clsx';
+import { flushSync } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { takeOAuthReturn } from './lib/oauthReturn.js';
 import Modal from './components/Modal.js';
@@ -35,6 +36,12 @@ import { takeOpenRouterReturn, withOpenRouterKey } from './lib/openrouter.js';
 import Toaster from './components/Toaster.js';
 import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
+import { usePageVisible } from './lib/usePageVisible.js';
+import { useBackButton, useBackStep } from './lib/back.js';
+import { keepPhoneScreen, phoneScreen, type PhoneTab } from './lib/phoneScreen.js';
+import { hasPendingPrompt } from './lib/pendingPrompt.js';
+import PhoneHome from './phone/PhoneHome.js';
+import { newsOf } from './phone/news.js';
 import { titleOf } from './lib/conversations.js';
 import { keepOpenChat } from './lib/openChat.js';
 import { leaveRunBehind } from './lib/client-id.js';
@@ -52,7 +59,7 @@ import {
 } from './lib/prefs.js';
 import { applyTheme, applyDensity } from './lib/theme.js';
 import {
-  deleteConversation, fetchSkills, fetchUsage, listConversations, logout, renameConversation,
+  deleteConversation, fetchSkills, fetchUsage, listConversations, logout, markSeen, renameConversation,
   type CloudConfig,
   fetchBrowserPrefs, setBrowserSource, type BrowserPrefs,
   fetchProjectChats, moveToProject, type Project,
@@ -72,6 +79,8 @@ interface Props {
 /** The chat app, for whoever is signed in (Start). */
 export default function App({ user, config, onSignedOut }: Props) {
   const [conversations, setConversations] = useState<CloudConversation[]>([]);
+  /** Whether the server has said what chats there are. */
+  const [listed, setListed] = useState(false);
   const [providers, setProviders] = useState<ProviderConfig[]>(() => loadKeys());
   const copilot = useCopilot(config?.copilot === true);
   /** What a run may use: the keys, and the person's own Copilot plan. */
@@ -107,10 +116,17 @@ export default function App({ user, config, onSignedOut }: Props) {
   const [theme, setTheme] = useState<ThemeMode>(() => themeMode());
   const [densityMode, setDensityMode] = useState<Density>(() => density());
   const [detail, setDetail] = useState(() => runDetail());
-  // One sidebar, in whichever container fits: flush beside the chat on a
-  // desktop, a drawer over it on a phone. Mounting both copies (one hidden by
-  // CSS) would duplicate its search box and account menu.
+  // Beside the chat on a wide screen is a sidebar. A phone has pages instead (phone/PhoneHome.tsx),
+  // the chats being one of them, and a chat lies over the page it was opened from.
   const desktop = useMediaQuery('(min-width: 768px)');
+  const [tab, setTab] = useState<PhoneTab>(() => phoneScreen()?.tab ?? 'runs');
+  const [chatOver, setChatOver] = useState(() => new URLSearchParams(window.location.search).has('chat') || hasPendingPrompt() || phoneScreen()?.chat === true);
+  const cameNow = useRef(phoneScreen() === null);
+  useEffect(() => { if (!desktop) keepPhoneScreen({ tab, chat: chatOver }); }, [desktop, tab, chatOver]);
+  useBackButton(!desktop);
+  useBackStep(!desktop && tab !== 'runs', () => setTab('runs'));
+  useBackStep(!desktop && chatOver, () => setChatOver(false));
+  const chatPane = useRef<HTMLElement>(null);
   // Bumped to open the sidebar's chat search (⌘K / Ctrl+K), and to open /why
   // on a reply from the top bar's saved figure.
   const [searchRequest, setSearchRequest] = useState(0);
@@ -118,13 +134,7 @@ export default function App({ user, config, onSignedOut }: Props) {
   // The chat last opened, as the server named it — the recent list may not
   // hold it (an older chat opened from search).
   const [opened, setOpened] = useState<{ id: string; title: string | null; projectId?: string | null } | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    const stored = localStorage.getItem(SIDEBAR_OPEN_KEY);
-    // No explicit preference yet: default open on desktop (today's always-visible
-    // sidebar), closed on narrow viewports (a drawer covering the whole screen
-    // on first mobile visit is a worse default than starting collapsed).
-    return stored !== null ? stored !== '0' : window.innerWidth >= 768;
-  });
+  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_OPEN_KEY) !== '0');
 
   function changeTheme(m: ThemeMode) { setTheme(m); setThemeMode(m); applyTheme(m); }
   function changeDensity(d: Density) { setDensityMode(d); setDensity(d); applyDensity(d); }
@@ -140,6 +150,8 @@ export default function App({ user, config, onSignedOut }: Props) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSidebar(true);
+        setTab('chats');
+        setChatOver(false);
         setSearchRequest((n) => n + 1);
       }
     };
@@ -158,7 +170,7 @@ export default function App({ user, config, onSignedOut }: Props) {
   }, []);
 
   const refreshConversations = useCallback(() => {
-    listConversations().then((r) => { setConversations(r.conversations); setProjects(r.projects ?? []); }).catch(() => {});
+    listConversations().then((r) => { setConversations(r.conversations); setProjects(r.projects ?? []); setListed(true); }).catch(() => {});
   }, []);
   // A project's chats, however old: the recent list may not hold them. Read again with it.
   useEffect(() => {
@@ -168,10 +180,7 @@ export default function App({ user, config, onSignedOut }: Props) {
     return () => { live = false; };
   }, [projectId, conversations]);
 
-  useEffect(() => {
-    refreshConversations();
-    refreshSkills();
-  }, [refreshConversations, refreshSkills]);
+  useEffect(() => { refreshSkills(); }, [refreshSkills]);
 
   const socket = getSocket();
   // Routing, web and browser are always a menu away now (there is no Simple
@@ -263,13 +272,6 @@ export default function App({ user, config, onSignedOut }: Props) {
   const browserAllowance = useBrowserAllowance(user?.id, hostedBrowser, chat.busy, chat.browserMode, chat.setBrowserMode);
   const [localModelOn, setLocalModelOn] = useState(() => localModelEnabled());
 
-  // A run may have created a new conversation or renamed one — refresh the
-  // sidebar once the run settles (covers the initial idle mount too, which
-  // is a harmless extra fetch).
-  useEffect(() => {
-    if (user && !chat.busy) refreshConversations();
-  }, [user, chat.busy, refreshConversations]);
-
   // Opt-in on-device titling: a chat started here is named while its first run works.
   useAutoTitler({
     enabled: localModelOn,
@@ -323,14 +325,39 @@ export default function App({ user, config, onSignedOut }: Props) {
       chatLeft();
       pageDictation().leave(); // the message box is the same one in every chat
       setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
-      setConversations((prev) => (prev.some((c) => c.id === id && c.unseen) ? prev.map((c) => (c.id === id ? { ...c, unseen: false } : c)) : prev));
       chat.setConversationId(id);
       if (conversation?.skillId) setSkillId(conversation.skillId);
       chat.loadMessages(messages.map(toChatMessage), asked);
     },
     gone: () => toast('That chat is not there any more.'),
   });
-  useEffect(() => onNotificationClick(openFromOutside), [openFromOutside]);
+  useEffect(() => onNotificationClick((id) => { setChatOver(true); openFromOutside(id); }), [openFromOutside]);
+  // Somebody new comes to an empty chat, not to pages with nothing on them.
+  useEffect(() => {
+    if (!listed || !cameNow.current) return;
+    cameNow.current = false;
+    if (!conversations.length) setChatOver(true);
+  }, [listed, conversations.length]);
+
+  // An answer is new until its chat was in front of somebody. The list is read as the page opens, and again when
+  // one may have come, or a chat been made or named: a run began or ended here, or on another device of theirs,
+  // or the person is back at this page.
+  const visible = usePageVisible();
+  const inFront = visible && (desktop || chatOver) ? chat.conversationId ?? chat.activeConversation : undefined;
+  // One that is too old for the list may be new all the same (a scheduled task's).
+  const newInFront = !!inFront && !chat.busyHere && listed && (conversations.find((c) => c.id === inFront) ?? { unseen: inFront === chat.conversationId }).unseen === true;
+  const seen = useCallback((id?: string) => {
+    setConversations((prev) => prev.map((c) => (c.unseen && (!id || c.id === id) ? { ...c, unseen: false } : c)));
+    markSeen(id).catch(() => { /* it shows as new again, the next time the list is read */ });
+  }, []);
+  useEffect(() => { if (newInFront) seen(inFront); }, [newInFront, inFront, seen]);
+  const goingOn = chat.runningConversationIds.length;
+  useEffect(() => { if (visible) refreshConversations(); }, [visible, goingOn, chat.busy, refreshConversations]);
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('chats:changed', refreshConversations);
+    return () => { socket.off('chats:changed', refreshConversations); };
+  }, [socket, refreshConversations]);
   useEffect(() => {
     if (!chat.busy) return;
     const leaving = () => { if (document.visibilityState === 'hidden') leaveRunBehind(); };
@@ -362,6 +389,21 @@ export default function App({ user, config, onSignedOut }: Props) {
     } catch { toast('Could not move that chat.'); }
   }
 
+  /** A chat of the list, on a phone over the page it is on. */
+  async function openChat(id: string) {
+    setChatOver(true);
+    try { await selectConversation(id); } catch {
+      setChatOver(false);
+      toast('Could not open that chat. Check your connection and try again.');
+    }
+  }
+
+  /** A new chat over the page, ready to be typed in: a phone shows its keyboard only within the press. */
+  function startChat() {
+    flushSync(() => { newChat(); setChatOver(true); });
+    chatPane.current?.querySelector('textarea')?.focus();
+  }
+
   function newChat() {
     leave();
     chatLeft();
@@ -377,7 +419,7 @@ export default function App({ user, config, onSignedOut }: Props) {
   async function handleRedeemed(conversationId: string) {
     setShowContinue(false);
     refreshConversations();
-    await selectConversation(conversationId);
+    await openChat(conversationId);
   }
 
   async function handleLogout() {
@@ -405,6 +447,8 @@ export default function App({ user, config, onSignedOut }: Props) {
 
   // A first turn's chat is known by its adopted id until the run ends.
   const activeId = chat.conversationId ?? chat.activeConversation;
+  /** On a phone a chat comes in as it is chosen: what was in its place before is not to be taken for it. */
+  const waitsFor = !desktop && opening && opening !== activeId ? opening : undefined;
   const activeProjectId = conversations.find((c) => c.id === activeId)?.projectId ?? (opened?.id === activeId ? opened?.projectId : null);
   const activeTitle = titleOf(chat.conversationId ?? chat.activeConversation, conversations, opened);
   // What delegation saved across this chat, from each reply's stored /why
@@ -414,11 +458,10 @@ export default function App({ user, config, onSignedOut }: Props) {
   const spentUsd = replies.reduce((sum, m) => sum + Math.max(0, m.costUsd ?? 0), 0);
   const savedReplies = replies.filter((m) => (m.why?.savedUsd ?? 0) > 0).length;
   const lastWithWhy = [...chat.messages].reverse().find((m) => m.role === 'assistant' && !m.streaming && m.why);
-  const narrow = () => !desktop;
 
   function removedConversation(id: string) {
     setConversations((prev) => prev.filter((c) => c.id !== id));
-    if (chat.conversationId === id) newChat();
+    if (chat.conversationId === id) { newChat(); setChatOver(false); }
     refreshConversations();
   }
 
@@ -463,18 +506,18 @@ export default function App({ user, config, onSignedOut }: Props) {
       lastTokens={chat.lastTokens}
       usageRefreshSignal={chat.busy}
       searchRequest={searchRequest}
-      onSelect={(id) => { void selectConversation(id); if (narrow()) setSidebarOpen(false); }}
-      onNewChat={() => { newChat(); if (narrow()) setSidebarOpen(false); }}
+      onSelect={(id) => void openChat(id)}
+      onNewChat={desktop ? newChat : startChat}
       onClose={() => setSidebar(false)}
       onOpenSettings={() => setShowSettings(true)}
-      onOpenFiles={() => { setShowFiles(true); if (narrow()) setSidebarOpen(false); }}
+      onOpenFiles={() => setShowFiles(true)}
       onOpenSkills={() => setShowSkills(true)}
       onOpenMemory={() => setShowMemory(true)}
       onOpenConnectors={() => setShowConnectors(true)}
       onOpenKeys={() => setShowVault(true)}
       onOpenContinue={() => setShowContinue(true)}
       onOpenUpgrade={() => setShowUpgrade(true)}
-      onOpenSpend={() => { setShowSpend(true); if (narrow()) setSidebarOpen(false); }}
+      onOpenSpend={() => setShowSpend(true)}
       onLogout={() => void handleLogout()}
       onDeleted={removedConversation}
       onImported={refreshConversations}
@@ -485,7 +528,7 @@ export default function App({ user, config, onSignedOut }: Props) {
       projectChats={projectChats?.id === projectId ? projectChats?.chats ?? null : null}
       onOpenProject={(id) => { setProjectId(id); newChat(); }}
       onEditProject={(p) => setEditingProject({ project: p })}
-      onOpenSchedules={() => { setShowSchedules(true); if (narrow()) setSidebarOpen(false); }}
+      onOpenSchedules={() => setShowSchedules(true)}
     />
   );
 
@@ -520,39 +563,52 @@ export default function App({ user, config, onSignedOut }: Props) {
         </div>
       )}
 
-      {/* Phone: the same sidebar over the chat, with a scrim */}
-      <AnimatePresence>
-        {!desktop && sidebarOpen && (
-          <>
-            <motion.div
-              key="scrim"
-              className="fixed inset-0 z-30 bg-black/60"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setSidebarOpen(false)}
-            />
-            <motion.div
-              key="drawer"
-              className="fixed inset-y-0 left-0 z-40 w-[min(85vw,330px)] overflow-hidden bg-side shadow-[var(--glass-shadow-strong)]"
-              initial={{ x: '-105%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-105%' }}
-              transition={{ duration: 0.22, ease: 'easeOut' }}
-            >
-              {sidebar}
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+      {/* A phone: the pages, with the chat over them */}
+      {!desktop && (
+        <div className="h-full w-full" inert={chatOver}>
+          <PhoneHome
+            user={user}
+            config={config}
+            tab={tab}
+            onTab={setTab}
+            chats={listed ? conversations : null}
+            projects={projects}
+            news={newsOf(conversations, chat.going)}
+            chatsPage={sidebar}
+            usageRefreshSignal={chat.busy}
+            onOpenChat={(id) => void openChat(id)}
+            onNewChat={startChat}
+            onSearch={() => { setTab('chats'); setSearchRequest((n) => n + 1); }}
+            onAllSeen={() => seen()}
+            onImported={refreshConversations}
+            onOpenFiles={() => setShowFiles(true)}
+            onOpenSkills={() => setShowSkills(true)}
+            onOpenSchedules={() => setShowSchedules(true)}
+            onOpenMemory={() => setShowMemory(true)}
+            onOpenConnectors={() => setShowConnectors(true)}
+            onOpenKeys={() => setShowVault(true)}
+            onOpenSpend={() => setShowSpend(true)}
+            onOpenSettings={() => setShowSettings(true)}
+            onOpenContinue={() => setShowContinue(true)}
+            onOpenUpgrade={() => setShowUpgrade(true)}
+            onLogout={() => void handleLogout()}
+          />
+        </div>
+      )}
 
       {/* Main chat panel */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <main
+        ref={chatPane}
+        inert={!desktop && !chatOver}
+        className={clsx('flex min-w-0 flex-1 flex-col overflow-hidden', !desktop && [
+          'cz-safe-x fixed inset-0 z-20 bg-paper transition-transform duration-200 ease-out motion-reduce:transition-none', !chatOver && 'translate-x-full',
+        ])}
+      >
         <ChatTopBar
-          title={activeTitle}
-          conversationId={chat.conversationId}
-          // On a phone the sidebar is an overlay, so the chat always needs a way to open it.
-          sidebarOpen={sidebarOpen && desktop}
+          {...(desktop ? {} : { onBack: () => setChatOver(false) })}
+          title={waitsFor ? titleOf(waitsFor, conversations, null) : activeTitle}
+          conversationId={waitsFor ? undefined : chat.conversationId}
+          sidebarOpen={sidebarOpen}
           onOpenSidebar={() => setSidebar(true)}
           savedUsd={savedUsd}
           spentUsd={spentUsd}
@@ -563,13 +619,14 @@ export default function App({ user, config, onSignedOut }: Props) {
           onContinueElsewhere={() => setShowContinue(true)}
           onOpenFiles={() => setShowFiles(true)}
           onDeleteChat={() => void deleteActive()}
-          onNewChat={newChat}
-          project={activeId ? projects.find((p) => p.id === activeProjectId) : undefined}
+          onNewChat={desktop ? newChat : startChat}
+          project={activeId && !waitsFor ? projects.find((p) => p.id === activeProjectId) : undefined}
           projects={projects}
           onMove={(to) => { if (chat.conversationId) void moveChat(chat.conversationId, to); }}
           onShare={() => setSharing(true)}
         />
-        <div className="min-h-0 flex-1">
+        {waitsFor && <div role="status" className="flex flex-1 items-center justify-center"><span className="shimmer-text text-sm font-medium">Loading…</span></div>}
+        <div className={clsx('min-h-0 flex-1', waitsFor && 'hidden')}>
           <ChatPanel
             chatId={chat.conversationId}
             messages={chat.messages}
@@ -692,13 +749,13 @@ export default function App({ user, config, onSignedOut }: Props) {
             onDensityChange={changeDensity}
             runDetail={detail}
             onRunDetailChange={changeDetail}
-            onChatsCleared={() => { setConversations([]); newChat(); refreshConversations(); }}
+            onChatsCleared={() => { setConversations([]); newChat(); setChatOver(false); refreshConversations(); }}
           />
         )}
         {/* A parked run waiting on a decision. Rendered ahead of the other
             modals because the run is blocked until it is answered — everything
             else can wait, this cannot. */}
-        {chat.escalations.length > 0 && (
+        {chat.escalations.length > 0 && (desktop || chatOver) && (
           <EscalationModal
             requests={chat.escalations}
             onResolve={chat.resolveEscalation}
@@ -741,7 +798,7 @@ export default function App({ user, config, onSignedOut }: Props) {
         {showSpend && (
           <SpendReport
             onClose={() => setShowSpend(false)}
-            onOpenChat={(id) => { setShowSpend(false); void selectConversation(id); }}
+            onOpenChat={(id) => { setShowSpend(false); void openChat(id); }}
           />
         )}
         {showFiles && <FilesPanel onClose={() => setShowFiles(false)} onUpgrade={() => { setShowFiles(false); setShowUpgrade(true); }} />}
@@ -781,7 +838,7 @@ export default function App({ user, config, onSignedOut }: Props) {
           <SchedulesModal
             providers={providers}
             refreshSignal={taskRan}
-            onOpenChat={(id) => { setShowSchedules(false); void selectConversation(id); }}
+            onOpenChat={(id) => { setShowSchedules(false); void openChat(id); }}
             onClose={() => setShowSchedules(false)}
           />
         )}
