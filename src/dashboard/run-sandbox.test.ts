@@ -53,6 +53,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     process.env['CASCADE_GLOBAL_DIR'] = path.join(dir, 'global');
     fs.mkdirSync(path.join(dir, 'project'));
     runs = [];
+    during = async () => 'done';
     vi.spyOn(Cascade.prototype, 'run').mockImplementation(async function (this: Cascade, options: CascadeRunOptions) {
       const inside = this as unknown as { toolRegistry: ToolRegistry; workspacePath: string };
       runs.push({ tools: inside.toolRegistry.getToolDefinitions().map((t) => t.name).sort(), prompt: options.prompt, folder: inside.workspacePath });
@@ -125,6 +126,32 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     await send();
     expect(runs[1]).toMatchObject({ folder: path.join(dir, 'project'), prompt: expect.not.stringContaining('sandbox') as string });
     expect(runs[1]!.tools).toEqual(expect.arrayContaining(['file_write', 'git']));
+  });
+
+  it('ends, and leaves nothing behind that looks like work, where its folder can\'t be made', async () => {
+    const ran = serve();
+    fs.mkdirSync(path.join(dir, 'global'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'global', 'sandbox'), 'a file where the folder would be');
+    expect((await send('python')).error).toMatch(/EEXIST|ENOTDIR/);
+    expect([ran, runs, server.isWorking()]).toEqual([[], [], false]);
+    // The next message works.
+    expect(await send()).toEqual({ output: 'done' });
+  });
+
+  it('opens nothing for a request that was stopped before its turn came, and is a stop, not a failure', async () => {
+    const ran = serve();
+    // The files of an earlier run are still being put back: a new one waits for that.
+    let undone!: () => void;
+    Object.assign(server, { undoing: new Promise<void>((r) => { undone = r; }) });
+    const ended = new Promise<Record<string, unknown>>((r) => { window.once('session:complete', r); window.once('session:error', r); });
+    window.emit('cascade:run', { prompt: 'Add these up', sessionId: 'chat', sandbox: 'linux' });
+    await expect.poll(() => server.isWorking()).toBe(true);
+    window.emit('session:halt', { sessionId: 'chat' });
+    await new Promise((r) => { setTimeout(r, 100); });
+    undone();
+    expect(await ended).toMatchObject({ sessionId: 'chat', stopped: true });
+    expect([ran, runs]).toEqual([[], []]);
+    await expect.poll(() => server.isWorking()).toBe(false);
   });
 
   it('is not run at all where the sandbox can\'t start, or there is none of that name', async () => {

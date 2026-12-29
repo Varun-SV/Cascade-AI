@@ -63,6 +63,13 @@ describe('assessShell: what asks, by kind', () => {
     expect(r.category).toBe(category);
   });
 
+  it('names the log an option of robocopy writes, and asks about an option it does not know', () => {
+    for (const c of ['robocopy a b /E /LOG:/var/log/x.txt', 'robocopy a b /unilog+:../x.txt', 'robocopy a b /SAVE:/tmp/job', 'robocopy a b /E /WHAT:x', 'copy a.txt /etc', 'move a.txt /tmp', 'xcopy a b /EXCLUDE:/x']) expect([c, sh(c).level]).toEqual([c, 'risky']);
+    // Inside the project it is a write like any other: the checkpoint is asked about it.
+    const log = sh('robocopy a b /E /R:3 /MT:8 /COPY:DAT /LOG+:logs/copy.txt');
+    expect([log.level, log.writes?.some((p) => p.endsWith(path.join('logs', 'copy.txt')))]).toEqual(['recoverable', true]);
+  });
+
   it('options of cmd are no paths, but one that deletes asks, and so does a path that only looks like one', () => {
     for (const c of ['robocopy a b /MIR', 'robocopy a b /purge', 'npm', 'yarn', 'copy a.txt /etc/passwd', 'cp a.txt /etc']) expect([c, sh(c).level]).toEqual([c, 'risky']);
   });

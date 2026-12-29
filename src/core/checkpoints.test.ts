@@ -114,6 +114,22 @@ describe('Checkpoints', () => {
     expect([undone.skipped, undone.restored, read('a.txt')]).toEqual([['a.txt'], ['src/b.ts'], 'by the run']);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('knows a folder it could not open, and never takes what is in it for made by the run', async () => {
+    write('closed/valuable.txt', 'mine');
+    const lock = (mode: number) => fs.chmodSync(path.join(root, 'closed'), mode);
+    const cp = new Checkpoints(root, state);
+    lock(0o000);
+    const run = (await cp.begin('x'))!;
+    lock(0o700);
+    expect(await cp.covers([path.join(root, 'closed/valuable.txt')])).toBe(false);
+    write('closed/valuable.txt', 'by the run');
+    write('a.txt', 'by the run');
+    await cp.end(run);
+    const undone = await cp.undo();
+    expect([undone.removed, read('closed/valuable.txt'), read('a.txt')]).toEqual([[], 'by the run', 'one']);
+    expect(undone.unrecorded).toEqual(['closed/valuable.txt']);
+  });
+
   it('says why a folder can\'t be recorded', async () => {
     const at = async (folder: string) => { const cp = new Checkpoints(folder, state); expect(await cp.begin('x')).toBeNull(); return cp.problem; };
     expect(await at(os.homedir())).toMatch(/^it is your home folder/);

@@ -232,7 +232,15 @@ const OPERAND_WRITERS = new Set([
   'new-item', 'ni', 'set-content', 'sc', 'add-content', 'ac', 'out-file', 'copy-item', 'cpi', 'move-item', 'mi', 'rename-item', 'rni',
 ]);
 
-const CMD_WRITERS = new Set(['copy', 'xcopy', 'robocopy', 'move', 'ren', 'rename']);
+/** The options of cmd's own copiers that write nothing by themselves: flags, and values that are a number, a date or letters for attributes. */
+const CMD_OPTIONS = new Map<string, RegExp>([
+  ['copy', /^\/(d|v|n|-?y|z|a|b|l)$/i],
+  ['move', /^\/-?y$/i],
+  ['xcopy', /^\/(a|m|p|s|e|v|w|c|-?i|q|f|l|g|h|r|t|u|k|n|o|x|-?y|z|b|j|compress|d(:\d+-\d+-\d+)?|sparse)$/i],
+  ['robocopy', /^\/(s|e|z|b|zb|j|efsraw|sec|copyall|nocopy|secfix|timfix|create|fat|256|m|xj|xjd|xjf|xo|xc|xn|xx|xl|xct|is|it|im|fft|dst|sl|sj|l|x|v|ts|fp|bytes|ns|nc|nfl|ndl|np|eta|tee|njh|njs|unicode|reg|tbd|pf|nooffload|compress|sparse|lfsm|(lev|mon|mot|ipg|r|w|mt|max|min|maxage|minage|maxlad|minlad|iorate|threshold):\d+[kmg]?|(copy|dcopy|a\+|a-|ia|xa):[a-z]+|rh:\d+-\d+)$/i],
+]);
+/** Where robocopy writes a log or its settings. */
+const LOGS = /^\/(?:(?:uni)?log\+?|save):(.+)$/i;
 
 const DANGEROUS_SQL = [
   /\bdrop\s+(table|database|schema|index|view|collection|user|role)\b/i,
@@ -549,8 +557,11 @@ function writesTo(targets: string[], root: string, cwd: string): Risk {
  * every operand but the script; for the rest, what looks like a path.
  */
 function operandsOf(prog: string, args: string[]): string[] {
-  // Those of cmd take their options with a slash (`xcopy a b /E /I`): letters alone, never a path.
-  if (OPERAND_WRITERS.has(prog)) return args.filter((a) => !a.startsWith('-') && !(CMD_WRITERS.has(prog) && /^\/[a-z]{1,5}(:\S*)?$/i.test(a)));
+  // Those of cmd take their options with a slash. One that is known writes nothing; any other is
+  // left in, read as a path at the top of the disk, and so asks.
+  const known = CMD_OPTIONS.get(prog);
+  if (known) return args.flatMap((a) => (a.startsWith('/') && known.test(a) ? [] : LOGS.exec(a)?.[1] ?? a));
+  if (OPERAND_WRITERS.has(prog)) return args.filter((a) => !a.startsWith('-'));
   if (prog === 'sed' || prog === 'perl') {
     const out: string[] = [];
     let scriptGiven = false;

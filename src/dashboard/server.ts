@@ -25,7 +25,7 @@ import { globalDir, statePath, STATE } from '../config/project-state.js';
 import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DELIVERY_IN_APP, dropSandboxFolder, forSandbox, sandboxFolder, tidySandboxFolder } from './run-sandbox.js';
-import { IN_THE_APP, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
+import { IN_THE_APP, SandboxRunError, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
 import { remoteWorkspaceMedia } from '../workspace/remote-media.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
 import { withAdded } from '../core/steering/changes.js';
@@ -416,10 +416,21 @@ export class DashboardServer {
       if (forceTier) cfg = { ...cfg, routing: { ...cfg.routing, forceTier: forceTier as 'T1' | 'T2' | 'T3' } };
       // The run's thinking level, from the composer.
       if (thinking) cfg = { ...cfg, thinking };
-      // In a sandbox nothing of this computer is there for the run, the open folder and its settings' tools included.
-      const folder = sandbox ? sandboxFolder(sessionId) : this.workspacePath;
-      if (sandbox) cfg = forSandbox(cfg);
-      const cascade = this.cascadeFor(cfg, folder, sessionId);
+      let folder: string;
+      let cascade: Cascade;
+      try {
+        // In a sandbox nothing of this computer is there for the run, the open folder and its settings' tools included.
+        folder = sandbox ? sandboxFolder(sessionId) : this.workspacePath;
+        if (sandbox) cfg = forSandbox(cfg);
+        cascade = this.cascadeFor(cfg, folder, sessionId);
+      } catch (err) {
+        // It has not begun, a full disk say, but it is listed as at work since: that has to end, or no other folder could be opened.
+        this.activeControllers.delete(sessionId);
+        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+        this.noteEnd(sessionId, 'failed');
+        this.emitToSessionClients(socketId, sessionId, 'session:error', { sessionId, error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
       const progress = new RunProgress();
@@ -527,8 +538,11 @@ export class DashboardServer {
       } catch (err) {
         this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
         this.captureWhy(sessionId, cascade);
-        this.noteEnd(sessionId, 'failed');
-        this.emitToSessionClients(socketId, sessionId, 'session:error', {
+        // Stopped while its sandbox was getting ready is a stop, not a failure.
+        const stopped = err instanceof SandboxRunError && abortController.signal.aborted;
+        this.noteEnd(sessionId, stopped ? 'stopped' : 'failed');
+        if (stopped) this.emitToSessionClients(socketId, sessionId, 'session:complete', { sessionId, result: { output: '' }, stopped: true });
+        else this.emitToSessionClients(socketId, sessionId, 'session:error', {
           sessionId,
           error: err instanceof Error ? err.message : String(err),
         });

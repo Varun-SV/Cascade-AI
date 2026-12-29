@@ -433,13 +433,17 @@ export class Checkpoints {
    */
   private async snapshot(message: string, missed: string[], without = false): Promise<string> {
     let whole = true;
-    await this.git(['add', '--all', '--ignore-errors', '.'], undefined, [0, 1], (code) => { whole = code === 0; });
-    if (!whole) {
+    let said = '';
+    await this.git(['add', '--all', '--ignore-errors', '.'], undefined, [0, 1], (code, err) => { whole = code === 0; said = err; });
+    // A folder that can't be opened is passed over with a warning alone, exit code 0 as well, and is in none
+    // of git's lists: what was in it before the run would be taken for made by it. (In English: see LC_ALL.)
+    const closed = [...said.matchAll(/could not open directory '(.+?)\/?':/g)].map((m) => `${m[1]}/`);
+    if (!whole || closed.length) {
       const list = async (...what: string[]) => (await this.git(['ls-files', ...what, '-z'])).split('\0').filter(Boolean);
       const stale = await list('--modified');
       const never = await list('--others', '--exclude-standard');
       if (without && stale.length) await this.git(['update-index', '--force-remove', '-z', '--stdin'], stale.join('\0'));
-      missed.push(...new Set([...stale, ...never]));
+      missed.push(...new Set([...closed, ...stale, ...never]));
     }
     const tree = (await this.git(['write-tree'])).trim();
     return (await this.git(['commit-tree', tree, '-m', message])).trim();
@@ -506,7 +510,7 @@ export class Checkpoints {
     fs.renameSync(tmp, this.indexFile);
   }
 
-  private git(args: string[], input?: string, okCodes: number[] = [0], ended?: (code: number) => void): Promise<string> {
+  private git(args: string[], input?: string, okCodes: number[] = [0], ended?: (code: number, err: string) => void): Promise<string> {
     return new Promise((resolve, reject) => {
       const child = spawn('git', [
         '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'core.fsmonitor=false',
@@ -526,7 +530,7 @@ export class Checkpoints {
           GIT_CONFIG_GLOBAL: path.join(this.dir, 'gitconfig'),
           GIT_AUTHOR_NAME: 'Cascade', GIT_AUTHOR_EMAIL: 'checkpoints@cascade.local',
           GIT_COMMITTER_NAME: 'Cascade', GIT_COMMITTER_EMAIL: 'checkpoints@cascade.local',
-          GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
+          LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
           // A path is a path, never a pattern: a file named `*.ts` is that file.
           // Not for check-ignore, which refuses it and reads plain paths anyway.
           ...(args[0] === 'check-ignore' ? {} : { GIT_LITERAL_PATHSPECS: '1' }),
@@ -540,7 +544,7 @@ export class Checkpoints {
       child.on('error', (e) => { clearTimeout(timer); reject(e); });
       child.on('close', (code) => {
         clearTimeout(timer);
-        if (code !== null) ended?.(code);
+        if (code !== null) ended?.(code, Buffer.concat(err).toString('utf8'));
         if (okCodes.includes(code ?? -1)) resolve(Buffer.concat(out).toString('utf8'));
         else reject(new Error(`git ${args[0]} failed: ${Buffer.concat(err).toString('utf8').trim().slice(0, 300)}`));
       });

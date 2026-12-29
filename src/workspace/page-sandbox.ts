@@ -114,6 +114,8 @@ export async function openPageSandbox(
   opts: { readyTimeoutMs?: number; callTimeoutMs?: number; signal?: AbortSignal; chat?: string; place?: SandboxPlace } = {},
 ): Promise<{ remote: RemoteWorkspace; release: (reason?: string) => void }> {
   const place = opts.place ?? IN_THE_TAB;
+  // Stopped before this came to its turn: nothing is opened, and nothing waited for.
+  if (opts.signal?.aborted) throw new SandboxRunError(`The run was stopped before the sandbox in ${place.here} was ready.`, '');
   const key = `sb:${randomUUID()}`;
   const socket = sandboxSocket(transport, key);
   const opening = openRemoteWorkspace(socket, {
