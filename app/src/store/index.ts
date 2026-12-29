@@ -110,7 +110,6 @@ export interface AppState {
   /** Directory the integrated terminal should open in (falls back to workspacePath). */
   terminalCwd: string | null;
   codeChatVisible: boolean;
-  helpContext: string | null;
   themePref: ThemePref;
   themeDark: boolean;
   // v0.12.0 additions
@@ -295,7 +294,6 @@ const initialState: AppState = {
   terminalVisible: false,
   terminalCwd: null,
   codeChatVisible: false,
-  helpContext: null,
   themePref: 'system',
   themeDark: true,
   sessions: [],
@@ -557,9 +555,6 @@ const appSlice = createSlice({
     toggleCodeChat(state) {
       state.codeChatVisible = !state.codeChatVisible;
     },
-    setHelpContext(state, action: PayloadAction<string | null>) {
-      state.helpContext = action.payload;
-    },
     setTheme(state, action: PayloadAction<{ preference: ThemePref; dark: boolean }>) {
       state.themePref = action.payload.preference;
       state.themeDark = action.payload.dark;
@@ -682,7 +677,7 @@ export const {
   setView, setConnected, setReconnecting, setBackendError, setShowSettings, openSettingsAt, setMeta, setSessionId,
   saveComposerDraft, clearComposerDraft,
   setAgents, upsertAgent, appendMessage, finalizeLastMessage, loadTranscript,
-  setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
+  setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearQuestions,
   appendAgentStream, mergeAgentThinking, runFinished, runStopped, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,

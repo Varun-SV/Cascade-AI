@@ -3,7 +3,7 @@ import { whoAsks, wishOf } from '../lib/asked.js';
 import type { Socket } from 'socket.io-client';
 import { ShieldAlert } from 'lucide-react';
 import {
-  useAppDispatch, useAppSelector, dequeueApproval, setBeside, setHelpContext, setShowContinue, setShowPalette, setShowWhyPanel, setView,
+  useAppDispatch, useAppSelector, dequeueApproval, setBeside, setShowContinue, setShowPalette, setShowWhyPanel, setView,
   type AppState,
 } from '../store/index.js';
 import { useChats } from '../lib/useChats.js';
@@ -25,7 +25,7 @@ export function askedNow(app: Pick<AppState, 'pendingEscalations' | 'pendingPlan
 /** The chat a question belongs to is on screen, with nothing over it: it is asked there. */
 export function askedInChat(app: AppState): boolean {
   const chat = (app.view === 'chat' && app.beside !== 'wide') || (app.view === 'code' && app.codeChatVisible);
-  return chat && !app.showSettings && !app.showPalette && !app.showContinue && !app.helpContext && !app.showWhyPanel;
+  return chat && !app.showSettings && !app.showPalette && !app.showContinue && !app.showWhyPanel;
 }
 
 /** `keys`: whether a key pressed anywhere is for this one. With two to be seen, it is for the one of the chat on screen. */
@@ -54,7 +54,7 @@ export function QuestionInCorner({ socket }: { socket: Socket | null }) {
   const elsewhere = asked.sessionId && asked.sessionId !== here;
   // To its chat, with nothing left over it.
   const goThere = () => {
-    dispatch(setShowPalette(false)); dispatch(setShowContinue(false)); dispatch(setShowWhyPanel(false)); dispatch(setHelpContext(null));
+    dispatch(setShowPalette(false)); dispatch(setShowContinue(false)); dispatch(setShowWhyPanel(false));
     dispatch(setView('chat'));
     if (app.beside === 'wide') dispatch(setBeside('open'));
     if (elsewhere) void (chat ? openChat(chat) : openSession(socket, asked.sessionId!));

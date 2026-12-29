@@ -49,7 +49,7 @@ export function UpdatesPanel() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div>
-        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Current version</div>
+        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 4 }}>Current version</div>
         <div style={{ fontSize: 18, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>
           {version ? `v${version}` : '—'}
         </div>
@@ -57,7 +57,7 @@ export function UpdatesPanel() {
 
       {label && (
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 8, fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5,
           color: status === 'error' ? 'var(--danger)' : status === 'not-available' || status === 'downloaded' ? 'var(--success)' : 'var(--text-muted)',
         }}>
           {status === 'not-available' && <CheckCircle2 size={14} />}
@@ -87,7 +87,7 @@ export function UpdatesPanel() {
         )}
       </div>
 
-      <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, lineHeight: 1.6 }}>
+      <p style={{ margin: 0 }}>
         Cascade checks for updates automatically on launch and downloads them in the
         background. Installed updates apply the next time you restart.
       </p>
@@ -99,5 +99,5 @@ const primaryBtn: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 8,
   background: 'var(--cta)',
   border: 'none', borderRadius: 'var(--radius-md)', color: '#fff', fontWeight: 600,
-  padding: '8px 16px', fontSize: 12, cursor: 'pointer', boxShadow: 'var(--shadow-1)',
+  padding: '8px 16px', fontSize: 13, cursor: 'pointer', boxShadow: 'var(--shadow-1)',
 };

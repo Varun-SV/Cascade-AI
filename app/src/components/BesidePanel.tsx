@@ -4,7 +4,6 @@ import { useAppDispatch, useAppSelector, dismissCompletedNodes, openBottomTab, s
 import { AgentGraph } from './AgentGraph.js';
 import { AgentList } from './AgentList.js';
 import { ChangesPanel } from './ChangesPanel.js';
-import { HelpButton } from '../help/HelpButton.js';
 import { NodeDetailPanel } from './NodeDetailPanel.js';
 
 const over = (a: AgentNode): boolean => a.status !== 'ACTIVE' && a.status !== 'IDLE';
@@ -55,7 +54,6 @@ function Agents({ agents, sessionId }: { agents: AgentNode[]; sessionId: string 
         {done > 0 && <button type="button" className="cx-icon" aria-label="Hide those that are done" title="Hide those that are done" onClick={() => sessionId && dispatch(dismissCompletedNodes(sessionId))}><Eraser size={15} /></button>}
         <button type="button" className="cx-icon" aria-label="What they tell each other" title="What they tell each other" onClick={() => dispatch(openBottomTab('comms'))}><Radio size={15} />{messages > 0 && messages}</button>
         {agents.length > 1 && <button type="button" className="cx-icon" aria-label={list ? 'Show as a graph' : 'Show as a list'} title={list ? 'Show as a graph' : 'Show as a list'} onClick={() => setAs(list ? 'graph' : 'list')}>{list ? <Network size={15} /> : <List size={15} />}</button>}
-        <HelpButton context="how-tiers-work" />
       </div>
       {list ? <AgentList agents={agents} /> : <div className="cx-graph agent-graph"><AgentGraph agents={agents} /></div>}
       <NodeDetailPanel />
