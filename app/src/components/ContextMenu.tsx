@@ -11,6 +11,10 @@ let asked: Asked | null = null;
 const watching = new Set<() => void>();
 const ask = (next: Asked | null): void => { asked = next; for (const tell of watching) tell(); };
 
+const watch = (tell: () => void): (() => void) => { watching.add(tell); return () => { watching.delete(tell); }; };
+/** Whether one is open: the page of the built-in browser lies over everything of the window, and has to make way. */
+export const useContextMenuOpen = (): boolean => useSyncExternalStore(watch, () => asked !== null);
+
 /** Opens a menu where the right button was pressed. */
 export function menuAt(e: { clientX: number; clientY: number; preventDefault(): void }, label: string, choices: Choice[]): void {
   e.preventDefault();
@@ -51,7 +55,7 @@ function choicesFor(at: Element, chosen: string, general: Choice[]): [string, Ch
 
 /** The app's own menu for the right button. Once in the window. */
 export function ContextMenu({ socket }: { socket: Socket | null }) {
-  const now = useSyncExternalStore((tell) => { watching.add(tell); return () => { watching.delete(tell); }; }, () => asked);
+  const now = useSyncExternalStore(watch, () => asked);
   const dispatch = useAppDispatch();
   const { newChat } = useChats(socket);
   const box = useRef<HTMLDivElement>(null);

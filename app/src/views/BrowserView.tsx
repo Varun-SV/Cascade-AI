@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useContextMenuOpen } from '../components/ContextMenu.js';
 import { useAppSelector } from '../store/index.js';
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, Home, MessageSquare, RotateCw, X } from 'lucide-react';
 import { CascadeMark } from '../components/CascadeMark.js';
@@ -39,7 +40,8 @@ export function BrowserView() {
   // slide-over in the same content area, reachable from the always-visible
   // chat's header and the command palette, and a React z-index cannot put it
   // above a native child view — it was simply invisible behind the page.
-  const blocked = useAppSelector((st) =>
+  const menuOpen = useContextMenuOpen();
+  const covered = useAppSelector((st) =>
     st.app.showSettings
     || st.app.showPalette
     || st.app.showContinue
@@ -48,6 +50,7 @@ export function BrowserView() {
     || st.app.pendingPlan !== null
     || st.app.pendingEscalations.length > 0,
   );
+  const blocked = covered || menuOpen;
   const [state, setState] = useState<BrowserState>(EMPTY);
   const [address, setAddress] = useState('');
   // True while the address bar has focus, so live navigation events don't

@@ -80,6 +80,17 @@ describe.skipIf(!hasSqlite)('deleting chats', () => {
     expect(left()).toEqual(['a2', 'b1', 'none']);
   });
 
+  it('takes a chat for that project it was last worked on in, not for the one it was begun in', async () => {
+    const time = new Date(9_000).toISOString();
+    store.upsertRuntimeSession({ sessionId: 'a1', title: 'a1', workspacePath: '/work/shop-old', status: 'COMPLETED', startedAt: time, updatedAt: time });
+    // One that is in no list any more is still found by where it was begun.
+    store.deleteRuntimeSession('a2');
+    await settle();
+    expect(await ask('/projects', JSON.stringify({ folder: '/work/shop' }))).toEqual([200, { ok: true, ids: ['a2'] }]);
+    expect(left()).toEqual(['a1', 'b1', 'none']);
+    expect(((await ask('/projects', JSON.stringify({ folder: '/work/shop-old' })))[1]['ids'] as string[]).sort()).toEqual(['a1', 'b1']);
+  });
+
   it('leaves a project alone that is being worked in, and takes the chats without a folder by themselves', async () => {
     (server as unknown as { activeSessions: Map<string, unknown> }).activeSessions.set('a2', {});
     expect((await ask('/projects', JSON.stringify({ folder: '/work/shop' })))[0]).toBe(409);

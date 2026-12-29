@@ -116,11 +116,17 @@ export class MemoryStore {
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
   }
 
-  /** Every chat that works in a folder `matches` says yes to, however old: those listed, and those that only have messages. */
+  /**
+   * Every chat that works in a folder `matches` says yes to, however old. A chat is where it was
+   * last worked on, as it is listed: one begun in one project and gone on with in another belongs
+   * to that one. Where it was begun counts only for a chat that is not listed at all.
+   */
   chatsIn(matches: (folder: string) => boolean): string[] {
-    const rows = this.db.prepare('SELECT session_id AS id, workspace_path AS folder FROM runtime_sessions UNION SELECT id, workspace_path AS folder FROM sessions')
-      .all() as Array<{ id: string; folder: string | null }>;
-    return [...new Set(rows.filter((r) => matches(r.folder ?? '')).map((r) => r.id))];
+    const rows = this.db.prepare(`
+      SELECT session_id AS id, workspace_path AS folder FROM runtime_sessions
+      UNION ALL SELECT id, workspace_path AS folder FROM sessions WHERE id NOT IN (SELECT session_id FROM runtime_sessions)
+    `).all() as Array<{ id: string; folder: string | null }>;
+    return rows.filter((r) => matches(r.folder ?? '')).map((r) => r.id);
   }
 
   deleteAllSessions(): void {

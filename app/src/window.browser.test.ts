@@ -1093,6 +1093,13 @@ describe('the desktop window', () => {
     await w.keyboard.press('Control+k');
     await expect.poll(calls).toContain('browser.hide modal');
     await w.keyboard.press('Escape');
+    // For the menu of the right button as well, which opens over it from the address.
+    const hidden = async () => (await calls()).filter((c) => c === 'browser.hide modal').length;
+    const before = await hidden();
+    await address.click({ button: 'right' });
+    await w.getByRole('menuitem', { name: 'Paste' }).waitFor();
+    await expect.poll(hidden).toBe(before + 1);
+    await w.keyboard.press('Escape');
     await says({ error: 'The server took too long.' });
     await w.getByRole('alert').getByText('The server took too long.').waitFor();
     expect(await w.getByRole('button', { name: 'Ask about it' }).isDisabled()).toBe(true);
