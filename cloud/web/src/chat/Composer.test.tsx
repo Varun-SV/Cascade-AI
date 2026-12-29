@@ -82,7 +82,7 @@ describe('the Browser chip with only the user’s own Chrome', () => {
 
 function renderComposer(over: Partial<React.ComponentProps<typeof Composer>> = {}) {
   const props = {
-    skills: [{ id: 'general', name: 'General assistant' }, { id: 'code-reviewer', name: 'Code reviewer' }] as never,
+    skills: [{ id: 'auto', name: 'Automatic skill' }, { id: 'general', name: 'General assistant' }, { id: 'code-reviewer', name: 'Code reviewer' }] as never,
     skillId: 'general',
     onSkillChange: vi.fn(),
     hasProviders: true,
@@ -127,13 +127,21 @@ describe('the composer menus', () => {
     expect(onBrowserModeChange).toHaveBeenCalledWith(false);
   });
 
-  it('picks a skill from the + menu, and the chip puts General back', () => {
+  it('picks a skill from the + menu, and the chip puts Automatic back', () => {
     const { onSkillChange } = renderComposer({ skillId: 'code-reviewer' });
     fireEvent.click(screen.getByRole('button', { name: 'Remove Code reviewer' }));
-    expect(onSkillChange).toHaveBeenLastCalledWith('general');
+    expect(onSkillChange).toHaveBeenLastCalledWith('auto');
     fireEvent.click(screen.getByRole('button', { name: 'Attach and skills' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'General assistant' }));
     expect(onSkillChange).toHaveBeenLastCalledWith('general');
+  });
+
+  it('has a chip for a skill that was picked, not for Automatic or General assistant', () => {
+    for (const [skillId, name] of [['auto', 'Automatic skill'], ['general', 'General assistant']] as const) {
+      renderComposer({ skillId });
+      expect(screen.queryByRole('button', { name: `Remove ${name}` }), name).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 
   it('locks the run’s options while it runs, since the run already took them', () => {

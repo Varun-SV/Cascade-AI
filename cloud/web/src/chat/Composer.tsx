@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { DEFAULT_SKILL, isPickedSkill } from '../lib/skillChoice.js';
 import { messageSent, pageDictation } from '@cascade/speech';
 import { DictationButton, DictationStatus, useDictation } from './Dictation.js';
 import { browserChip, CHECKING, type BrowserAllowanceView } from './browserAllowance.js';
@@ -453,7 +454,7 @@ export default function Composer({
   if (browserMode) tokens.push({ key: 'browser', icon: <MonitorPlay size={14} />, label: 'Browser', off: () => onBrowserModeChange(false) });
   const envName = workspace ? chosenDeviceName(workspace.devices, workspace.selected) : null;
   if (envName) tokens.push({ key: 'env', icon: <Laptop size={14} />, label: envName, off: () => workspace?.onSelect(undefined) });
-  if (skillId && skillId !== 'general' && skillName) tokens.push({ key: 'skill', icon: <Sparkles size={14} />, label: skillName, off: () => onSkillChange('general') });
+  if (isPickedSkill(skillId) && skillName) tokens.push({ key: 'skill', icon: <Sparkles size={14} />, label: skillName, off: () => onSkillChange(DEFAULT_SKILL) });
 
   // The thinking button names the level when it is not Auto, so it needs no chip of its own.
   const thinkingShown = thinkingUnavailable ? 'auto' : thinking;
@@ -469,7 +470,7 @@ export default function Composer({
     ...(browserMode ? ['Browser'] : []),
     ...(fastNext ? ['Fast'] : []),
     ...(thinkingShown !== 'auto' ? [`Thinking ${THINKING_OPTIONS[thinkingShown].label}`] : []),
-    ...(skillId && skillId !== 'general' && skillName ? [skillName] : []),
+    ...(isPickedSkill(skillId) && skillName ? [skillName] : []),
     routeLabel + (forceTier !== 'auto' ? ` ${DEPTHS.find((d) => d.value === forceTier)?.label ?? ''}`.trimEnd() : ''),
   ];
   // The phone's options, as a summary first: each row names what is set and opens just
@@ -487,7 +488,7 @@ export default function Composer({
     { view: 'routing', label: 'Routing', icon: <Shuffle size={17} />, value: routeLabel },
     { view: 'depth', label: 'Depth', icon: <Layers size={17} />, value: DEPTHS.find((d) => d.value === forceTier)?.label ?? 'Auto' },
     { view: 'thinking', label: 'Thinking', icon: <Brain size={17} />, value: THINKING_OPTIONS[thinkingShown].label },
-    { view: 'skill', label: 'Skill', icon: <Sparkles size={17} />, value: skillName ?? 'General assistant' },
+    { view: 'skill', label: 'Skill', icon: <Sparkles size={17} />, value: skillName ?? 'Automatic skill' },
   ];
   const viewTitle: Record<SheetView, string> = {
     home: 'Options for this chat', env: 'Where this chat works', tools: 'Tools', routing: 'Routing', depth: 'Depth', thinking: 'Thinking', skill: 'Skill',

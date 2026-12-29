@@ -21,6 +21,7 @@ import ChatPanel from './chat/ChatPanel.js';
 import ChatTopBar from './chat/ChatTopBar.js';
 import ContinueModal from './chat/ContinueModal.js';
 import { useDesktopHandoff } from './chat/useDesktopHandoff.js';
+import { DEFAULT_SKILL, NO_SKILL } from './lib/skillChoice.js';
 import { desktopHandoffNotice, handoffFileName } from './lib/desktopHandoff.js';
 import { chatLeft, pageDictation } from '@cascade/speech';
 import ProjectDialog from './components/ProjectDialog.js';
@@ -69,7 +70,6 @@ import { closeSocket, getSocket } from './lib/socket.js';
 import type { CloudConversation, CloudUser, ProviderConfig, Skill } from './lib/types.js';
 
 const SIDEBAR_OPEN_KEY = 'cascade-cloud-sidebar-open';
-const DEFAULT_SKILL = 'general';
 
 interface Props {
   user: CloudUser;
@@ -338,7 +338,7 @@ export default function App({ user, config, onSignedOut }: Props) {
       pageDictation().leave(); // the message box is the same one in every chat
       setOpened(conversation ? { id: conversation.id, title: conversation.title, projectId: conversation.projectId ?? null } : null);
       chat.setConversationId(id);
-      if (conversation?.skillId) setSkillId(conversation.skillId);
+      if (conversation) setSkillId(conversation.skillId ?? NO_SKILL); // a chat keeps what it has
       chat.loadMessages(messages.map(toChatMessage), asked);
     },
     gone: () => toast('That chat is not there any more.'),
@@ -442,6 +442,7 @@ export default function App({ user, config, onSignedOut }: Props) {
     chatLeft();
     pageDictation().leave();
     setOpened(null);
+    setSkillId(DEFAULT_SKILL); // not the one of the chat just left
     chat.setConversationId(undefined);
     chat.loadMessages([]);
   }
