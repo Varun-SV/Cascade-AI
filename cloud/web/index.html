@@ -2,7 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- To the edges of a phone's screen (the pages keep clear of its camera), and the message box above its keyboard. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#f7f6f2" />
+    <meta name="description" content="Ask once. Cascade plans the work, hands it to the right models and gives you one answer." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Cascade" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect x='5' y='9' width='27' height='8' rx='4' fill='%234C8DFF'/%3E%3Crect x='11' y='20' width='27' height='8' rx='4' fill='%2338B0DE'/%3E%3Crect x='17' y='31' width='26' height='8' rx='4' fill='%232DD4BF'/%3E%3C/svg%3E" />
     <title>Cascade Cloud</title>
     <script>
@@ -14,6 +20,7 @@
           var dark = mode === 'dark' || (mode === 'system' &&
             window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          if (dark) document.querySelector('meta[name="theme-color"]').content = '#0e1117';
           var density = localStorage.getItem('cascade-cloud-density') || 'comfortable';
           document.documentElement.dataset.density = density;
         } catch (e) { document.documentElement.dataset.theme = 'dark'; }

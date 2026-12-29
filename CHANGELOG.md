@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### The website on a phone
+- **Four pages instead of a drawer:** Runs, Chats, Inbox and Devices, with tabs at the bottom. Runs shows first what matters most: a question for you, a run at work, or a new answer. A chat opens over the whole screen.
+- **An inbox.** An answer that came while you were elsewhere stays marked as new until you have opened its chat, on every device. On a computer such chats have a dot in the list.
+- **The Back button goes back:** it closes what is on top, a menu, a window, then the chat, instead of leaving Cascade.
+- **Put it on your home screen,** on Android, iPhone and iPad. It opens like an app, and on an iPhone or iPad it can then send notifications.
+
 ### The limits on what may be spent hold
 - **The daily limit is one now.** It could be set in the desktop app, the terminal and the settings file, and was shown as a bar, but nothing ever stopped at it. All that is spent on this computer counts, in every chat, folder and terminal, from midnight to midnight by its own clock. It holds the runs of the project it is set in, as every setting there: what another project without a limit spends counts, but is not stopped. When it is used up, a run says so and what to do, before it asks a model anything. Two windows can't both be given the last of it. An answer longer than expected can go past it by the difference, and a model whose price Cascade doesn't know can't be counted, which it says. While Cascade can't read or write what was spent (`~/.cascade-ai/spending.db`), it asks nothing that costs something, and says why.
 - **The limit per chat counts the whole chat.** In the desktop app each message began again from zero, so it held one message at most.

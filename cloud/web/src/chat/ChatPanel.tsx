@@ -416,7 +416,7 @@ export default function ChatPanel({
               </button>
             </div>
           )}
-          <div className="flex shrink-0 flex-col gap-2.5 px-5 pb-4 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[720px]" style={empty ? { paddingBottom: '12vh' } : undefined}>
+          <div className="flex shrink-0 flex-col gap-2.5 px-5 pb-[max(16px,env(safe-area-inset-bottom))] [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[720px]" style={empty ? { paddingBottom: '12vh' } : undefined}>
             {error && (
               <div className="flex items-center gap-2 rounded-xl bg-danger-500/[0.08] px-3 py-2 text-[13px] text-danger-300">
                 <AlertTriangle size={14} className="shrink-0" />

@@ -585,6 +585,56 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
   });
 
+  it.each([
+    ['git add of everything', { name: 'git', input: { operation: 'add', args: ['.'] } }],
+    ['git add of that file', { name: 'git', input: { operation: 'add', args: ['src/a.txt'] } }],
+    ['git checkout of its folder', { name: 'git', input: { operation: 'checkout', args: ['--', 'src'] } }],
+    ['a command that names its folder', { name: 'shell', input: { command: 'mkdir -p src' } }],
+  ])('asks before it undoes what somebody saved in a file of the run while it did something else: %s', async (_, call) => {
+    store.keepFiles();
+    let folder = '';
+    const a = () => path.join(folder, 'src', 'a.txt');
+    const { cascade, dir: at } = await start('T3', { work: (w) => {
+      if (w.nth === 1) return { toolCalls: [{ id: '1', name: 'file_edit', input: { path: 'src/a.txt', old_string: 'one', new_string: 'two' } }] };
+      return w.nth === 2 ? { toolCalls: [{ id: '2', ...call }] } : 'Done.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    await fs.mkdir(path.join(folder, 'src'));
+    await fs.writeFile(a(), 'one\n');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: folder });
+    git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'one');
+    const tools = (cascade as unknown as { toolRegistry: { execute(name: string, ...of: unknown[]): Promise<unknown> } }).toolRegistry;
+    const execute = tools.execute.bind(tools);
+    tools.execute = async (name, ...of) => { const said = await execute(name, ...of); if (name === call.name) appendFileSync(a(), 'by hand\n'); return said; };
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    await cascade.run({ prompt: 'Change a.txt', approvalCallback: async () => ({ approved: true, always: true }) });
+    await settle();
+    const now = await fs.readFile(a(), 'utf-8');
+    expect(now).toContain('by hand');
+    expect((await listed()).map(([name, c]) => [name, (c as { edited?: boolean }).edited])).toEqual([['a.txt', true]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [a()] });
+    expect(await fs.readFile(a(), 'utf-8')).toBe(now);
+  });
+
+  it('takes back a folder that the run removed', async () => {
+    store.keepFiles();
+    let folder = '';
+    const { cascade, dir: at } = await start('T3', { work: (w) => {
+      if (w.nth === 1) return { toolCalls: [{ id: '1', name: 'file_edit', input: { path: 'src/a.txt', old_string: 'one', new_string: 'two' } }] };
+      return w.nth === 2 ? { toolCalls: [{ id: '2', name: 'shell', input: { command: 'rm -r src' } }] } : 'Done.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    await fs.mkdir(path.join(folder, 'src'));
+    await fs.writeFile(path.join(folder, 'src', 'a.txt'), 'one\n');
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    await cascade.run({ prompt: 'Remove src', approvalCallback: async () => ({ approved: true, always: true }) });
+    await settle();
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
+    expect(await fs.readFile(path.join(folder, 'src', 'a.txt'), 'utf-8')).toBe('one\n');
+  });
+
   it('has a file for changed by hand that a command of the run wrote after that, too', async () => {
     store.keepFiles();
     let folder = '';

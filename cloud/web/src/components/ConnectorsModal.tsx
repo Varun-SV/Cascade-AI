@@ -84,7 +84,7 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
     else if (mcp === 'error') setNotice('That connection could not be completed. Please try again.');
     if (mcp) {
       params.delete('mcp');
-      window.history.replaceState({}, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
     }
   }, []);
 

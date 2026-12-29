@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react';
-import { motion } from 'framer-motion';
+import { motion, useIsPresent } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useBackStep } from '../lib/back.js';
 
 interface Props {
   title: string;
@@ -19,9 +20,13 @@ interface Props {
   /** On a phone, fill the screen instead of floating: for a window with a
    *  chart and tables, the margins would only cost width. */
   sheetOnPhone?: boolean;
+  /** Off where to close it is an answer: a phone's Back button does not give that. */
+  backCloses?: boolean;
 }
 
-export default function Modal({ title, onClose, maxWidth = 'max-w-md', children, zIndexClassName = 'z-40', sheetOnPhone = false }: Props) {
+export default function Modal({ title, onClose, maxWidth = 'max-w-md', children, zIndexClassName = 'z-40', sheetOnPhone = false, backCloses = true }: Props) {
+  // Not while it fades out: it is closed by then.
+  useBackStep(useIsPresent() && backCloses, onClose);
   const frame = sheetOnPhone
     ? 'h-dvh max-h-dvh rounded-none sm:h-auto sm:max-h-[min(90dvh,860px)] sm:rounded-[18px]'
     : 'max-h-[min(86dvh,720px)] rounded-[18px]';

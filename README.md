@@ -341,6 +341,7 @@ More: [Docs: dictation](https://cascadeai.in/docs/dictation)
 
 All in the web app, hosted or self-hosted:
 
+- **[On your phone](https://cascadeai.in/docs/on-your-phone)** it has pages of its own, opens from your home screen like an app, and keeps the answers that came while you were away in an inbox.
 - **[Projects](https://cascadeai.in/docs/projects)** group chats, with instructions every run in them follows.
 - **[Share a chat](https://cascadeai.in/docs/sharing)** by a link anyone can read, as it was when you shared it, with or without a receipt of which models answered and for how much. End it at any time.
 - **[Scheduled tasks](https://cascadeai.in/docs/scheduled-tasks)** run every hour, day, weekday, week or month with your computer off, and keep their answers in one chat. They use model keys you choose to save on the server, and your connectors only where you allow it.

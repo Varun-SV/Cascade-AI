@@ -10,8 +10,10 @@ import CascadeMark from '../components/CascadeMark.js';
 import Menu, { type MenuItem } from '../components/Menu.js';
 import TierMix from './TierMix.js';
 import PhoneChatRow from './PhoneChatRow.js';
-import AccountSheet, { Avatar } from './AccountSheet.js';
-import { deleteConversation, fetchUsage, importConversation, importMemories, searchConversations, type Project, type UsageInfo } from '../lib/api.js';
+import { Avatar } from './AccountSheet.js';
+import { useImport } from './useImport.js';
+import { ago } from '../lib/ago.js';
+import { deleteConversation, fetchUsage, searchConversations, type Project, type UsageInfo } from '../lib/api.js';
 import { groupByDay } from '../lib/chatGroups.js';
 import { toast } from '../lib/toast.js';
 import type { CloudConversation, CloudUser } from '../lib/types.js';
@@ -58,8 +60,8 @@ interface Props {
   onEditProject?: (project: Project | null) => void;
   onOpenSchedules?: () => void;
   /**
-   * The phone layout: a New chat button, a search box that is always there, chats that
-   * swipe for Rename and Delete, and the account in a bottom sheet instead of a menu.
+   * As a page of a phone (phone/PhoneHome.tsx, which has the account and the tools): a New chat
+   * button, a search box that is always there, and chats that swipe for Rename and Delete.
    */
   compact?: boolean;
 }
@@ -71,7 +73,7 @@ export default function ConversationSidebar({
   onOpenConnectors, onOpenKeys, onOpenContinue, onOpenUpgrade, onOpenSpend, onLogout, onDeleted, onImported,
   onRename, compact = false, projects = [], project, projectChats, onOpenProject, onEditProject, onOpenSchedules,
 }: Props) {
-  const fileRef = useRef<HTMLInputElement>(null);
+  const file = useImport(onImported);
   const searchRef = useRef<HTMLInputElement>(null);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
@@ -85,7 +87,6 @@ export default function ConversationSidebar({
   } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
-  const [accountSheet, setAccountSheet] = useState(false);
   // The phone row swiped open to show Rename and Delete; one at a time.
   const [swiped, setSwiped] = useState<string | null>(null);
 
@@ -107,29 +108,6 @@ export default function ConversationSidebar({
       // At once, without waiting for the search to be asked again.
       setFound((f) => (f ? { ...f, conversations: f.conversations.filter((c) => c.id !== id) } : f));
     } catch { toast('Could not delete that chat.'); }
-  }
-
-  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
-    try {
-      const data = JSON.parse(await f.text()) as { sessions?: unknown[]; memories?: unknown[] };
-      let chats = 0;
-      let mems = 0;
-      for (const s of Array.isArray(data.sessions) ? data.sessions.slice(0, 100) : []) {
-        const sess = s as { title?: string; messages?: Array<{ role?: string; content?: string }> };
-        const messages = (sess.messages ?? [])
-          .map((m) => ({ role: String(m.role ?? 'user'), content: String(m.content ?? '') }))
-          .filter((m) => m.content.trim());
-        if (messages.length) { await importConversation({ title: sess.title ?? null, skillId: null, messages }); chats++; }
-      }
-      if (Array.isArray(data.memories)) mems = (await importMemories(data.memories as Array<string | { content: string }>)).imported;
-      toast(chats || mems ? `Imported ${chats} chat${chats === 1 ? '' : 's'}${mems ? `, ${mems} memor${mems === 1 ? 'y' : 'ies'}` : ''}.` : 'Nothing to import in that file.');
-      if (chats) onImported();
-    } catch {
-      toast('That file could not be imported.');
-    }
   }
 
   const q = query.trim().toLowerCase();
@@ -224,7 +202,7 @@ export default function ConversationSidebar({
     { kind: 'action', label: 'Connectors', icon: <Plug size={15} />, onSelect: onOpenConnectors },
     { kind: 'action', label: 'API keys', icon: <KeyRound size={15} />, onSelect: onOpenKeys },
     { kind: 'action', label: 'Files', icon: <Folder size={15} />, onSelect: onOpenFiles },
-    { kind: 'action', label: 'Import chats or memories', icon: <Upload size={15} />, onSelect: () => fileRef.current?.click() },
+    { kind: 'action', label: 'Import chats or memories', icon: <Upload size={15} />, onSelect: file.pick },
     { kind: 'action', label: 'Continue on another device', icon: <MonitorSmartphone size={15} />, onSelect: onOpenContinue },
     { kind: 'action', label: 'Upgrade', icon: <Gem size={15} />, onSelect: onOpenUpgrade },
     { kind: 'action', label: 'Documentation', icon: <BookOpen size={15} />, onSelect: () => window.open('/docs', '_blank', 'noopener') },
@@ -299,6 +277,8 @@ export default function ConversationSidebar({
             onRename={(next) => onRename?.(c.id, next)}
             onDelete={() => void remove(c.id)}
             mark={markFor(c)}
+            sub={(q && projects.find((p) => p.id === c.projectId)?.name) || undefined}
+            when={c.updatedAt ? ago(c.updatedAt) : undefined}
           />
         </motion.div>
       );
@@ -353,7 +333,7 @@ export default function ConversationSidebar({
 
   const searchBox = (
     <label
-      className={clsx('flex items-center gap-2 rounded-lg bg-card px-2.5', compact ? 'mx-1 h-10 rounded-xl' : 'my-0.5 h-[34px]')}
+      className={clsx('flex items-center gap-2 rounded-lg bg-card px-2.5', compact ? 'mx-1 h-11 rounded-xl' : 'my-0.5 h-[34px]')}
       style={{ boxShadow: 'inset 0 0 0 1px rgb(var(--c-elev) / 0.17)' }}
     >
       <Search size={compact ? 16 : 14} className="text-ink-300" />
@@ -377,50 +357,24 @@ export default function ConversationSidebar({
   );
 
   return (
-    <div className={clsx('flex h-full w-full min-w-0 flex-col gap-0.5', compact ? 'px-2.5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2' : 'px-2.5 py-3')}>
-      <div className={clsx('flex items-center gap-[9px] px-2', compact ? 'h-12' : 'pb-3 pt-1')}>
-        <CascadeMark size={22} animate={false} className="cz-idle-mark" />
-        <span className="flex-1 font-serif text-[20px] font-medium tracking-[-0.01em] text-ink-50">Cascade</span>
-        <button type="button" aria-label="Close sidebar" onClick={onClose} className={compact ? 'cz-ib' : 'cz-ib cz-ib-sm'}>
-          {compact ? <X size={20} /> : <PanelLeftClose size={14} />}
-        </button>
-      </div>
+    <div className={clsx('flex h-full w-full min-w-0 flex-col gap-0.5', compact ? 'px-3' : 'px-2.5 py-3')}>
+      {!compact && (
+        <div className="flex items-center gap-[9px] px-2 pb-3 pt-1">
+          <CascadeMark size={22} animate={false} className="cz-idle-mark" />
+          <span className="flex-1 font-serif text-[20px] font-medium tracking-[-0.01em] text-ink-50">Cascade</span>
+          <button type="button" aria-label="Close sidebar" onClick={onClose} className="cz-ib cz-ib-sm"><PanelLeftClose size={14} /></button>
+        </div>
+      )}
 
       {compact ? (
         <>
-          <button
-            type="button"
-            onClick={onNewChat}
-            className="mx-1 mb-2.5 mt-1 flex h-11 items-center justify-center gap-2 rounded-xl bg-accent-500 text-[15px] font-semibold text-white active:bg-accent-600"
-          >
-            <Plus size={18} /> New chat
-          </button>
-          {searchBox}
-          <div className="mx-1 mb-1 mt-2.5 flex gap-2">
-            <button
-              type="button"
-              onClick={onOpenFiles}
-              className="flex h-[38px] flex-1 items-center justify-center gap-2 rounded-[11px] text-[14px] text-ink-200 ring-1 ring-inset ring-elev/[0.17] active:bg-elev/[0.05]"
-            >
-              <Folder size={16} /> Files
+          <div className="flex min-h-[56px] items-center gap-3 px-1 pb-3 pt-2">
+            <h1 className="m-0 flex-1 font-serif text-[32px] font-medium leading-none tracking-[-0.015em] text-ink-50">Chats</h1>
+            <button type="button" onClick={onNewChat} className="flex h-11 items-center gap-1.5 rounded-full bg-accent-500 pl-3.5 pr-4 text-[15px] font-semibold text-white active:bg-accent-600">
+              <Plus size={18} /> New chat
             </button>
-            <button
-              type="button"
-              onClick={onOpenSkills}
-              className="flex h-[38px] flex-1 items-center justify-center gap-2 rounded-[11px] text-[14px] text-ink-200 ring-1 ring-inset ring-elev/[0.17] active:bg-elev/[0.05]"
-            >
-              <Sparkles size={16} /> Skills
-            </button>
-            {onOpenSchedules && (
-              <button
-                type="button"
-                onClick={onOpenSchedules}
-                className="flex h-[38px] flex-1 items-center justify-center gap-2 rounded-[11px] text-[14px] text-ink-200 ring-1 ring-inset ring-elev/[0.17] active:bg-elev/[0.05]"
-              >
-                <CalendarClock size={16} /> Tasks
-              </button>
-            )}
           </div>
+          {searchBox}
         </>
       ) : (
         <>
@@ -498,36 +452,8 @@ export default function ConversationSidebar({
         )}
       </div>
 
-      <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={onFile} />
-      {compact ? (
-        <button
-          type="button"
-          aria-label="Account"
-          aria-haspopup="dialog"
-          aria-expanded={accountSheet}
-          onClick={() => setAccountSheet(true)}
-          className="mx-1 mt-1.5 flex items-center gap-3 rounded-2xl bg-card px-3 py-2.5 text-left ring-1 ring-inset ring-elev/[0.14]"
-        >
-          <Avatar name={name} size={36} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14.5px] font-semibold text-ink-50">{name}</span>
-            {usage && (
-              <>
-                <small className={clsx('mt-0.5 block truncate text-[12px]', atLimit ? 'text-danger-500' : 'text-ink-400')}>
-                  {plan ? `${plan} · ` : ''}{usage.dailyRuns} of {usage.dailyRunLimit} runs today
-                </small>
-                <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-elev/10" aria-hidden="true">
-                  <span
-                    className={clsx('block h-full', atLimit ? 'bg-danger-500' : 'bg-accent-400')}
-                    style={{ width: `${usage.dailyRunLimit > 0 ? Math.min(100, (usage.dailyRuns / usage.dailyRunLimit) * 100) : 0}%` }}
-                  />
-                </span>
-              </>
-            )}
-          </span>
-          <ChevronsUpDown size={16} className="shrink-0 text-ink-500" />
-        </button>
-      ) : (
+      {file.input}
+      {!compact && (
         <button
           type="button"
           aria-label="Account"
@@ -550,22 +476,6 @@ export default function ConversationSidebar({
       )}
       {accountAnchor && (
         <Menu label="Account" anchor={accountAnchor} items={accountItems} onClose={() => setAccountAnchor(null)} />
-      )}
-      {accountSheet && (
-        <AccountSheet
-          name={name}
-          usage={usage}
-          onClose={() => setAccountSheet(false)}
-          onOpenUpgrade={onOpenUpgrade}
-          onOpenSpend={onOpenSpend}
-          onOpenMemory={onOpenMemory}
-          onImport={() => fileRef.current?.click()}
-          onOpenConnectors={onOpenConnectors}
-          onOpenKeys={onOpenKeys}
-          onOpenSettings={onOpenSettings}
-          onOpenContinue={onOpenContinue}
-          onLogout={onLogout}
-        />
       )}
     </div>
   );

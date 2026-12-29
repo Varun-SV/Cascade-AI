@@ -68,7 +68,8 @@ export function bootstrap() {
     void notifier.notify(schedule.userId, { title: schedule.name, body, ...(conversationId ? { conversationId } : {}) });
     io.to(userRoom(schedule.userId)).emit('schedule:done', { name: schedule.name, conversationId, error, paused });
   });
-  const app = createApp(env, store, { notifier, scheduleRunner, ...(browserRelay ? { browserRelay } : {}), ...(workspaceRelay ? { workspaceRelay } : {}) });
+  const chatsChanged = (userId: string): void => { io.to(userRoom(userId)).emit('chats:changed'); };
+  const app = createApp(env, store, { notifier, scheduleRunner, chatsChanged, ...(browserRelay ? { browserRelay } : {}), ...(workspaceRelay ? { workspaceRelay } : {}) });
   const httpServer = http.createServer(app);
   browserRelay?.attach(httpServer);
   workspaceRelay?.attach(httpServer);

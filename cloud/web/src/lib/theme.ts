@@ -7,6 +7,8 @@
 
 import { themeMode, density, type ThemeMode, type Density } from './prefs.js';
 
+const [LIGHT_PAGE, DARK_PAGE] = ['#f7f6f2', '#0e1117'];
+
 const prefersDark = () =>
   typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
 
@@ -17,7 +19,10 @@ export function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
 
 /** Write the resolved palette to the document. */
 export function applyTheme(mode: ThemeMode): void {
-  document.documentElement.dataset.theme = resolveTheme(mode);
+  const theme = resolveTheme(mode);
+  document.documentElement.dataset.theme = theme;
+  // A phone paints its own bar above the page with this. The colours are --page-bg's (index.css).
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? DARK_PAGE : LIGHT_PAGE);
 }
 
 /** Write the density to the document. */
