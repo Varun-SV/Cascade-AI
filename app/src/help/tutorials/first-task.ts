@@ -5,28 +5,28 @@ export const VIDEO_ID = ''; // populate after HyperFrames render
 export const steps: TourStep[] = [
   {
     target: '.task-input-bar',
-    content: 'Type your goal here. Be specific — "Build a REST API with Express that manages a to-do list" works better than "Make an app".',
+    content: 'Say here what you want done. Be specific: "Build a REST API with Express that manages a to-do list" works better than "Make an app". Enter sends it.',
     placement: 'top',
   },
   {
     target: '.task-input-bar',
-    content: 'Hit ⌘Enter (or Ctrl+Enter on Windows/Linux) to submit. Cascade will decompose your task and spin up agents.',
+    content: 'Under Options you choose how much of the organization works on it (Depth) and how long its models think. Auto decides for you.',
     placement: 'top',
   },
   {
-    target: '.agent-graph',
-    content: 'Watch agent nodes appear as Cascade decomposes your task. The graph builds top-down: T1 first, then T2 Managers, then T3 Workers.',
-    placement: 'left',
+    target: '.cx-side',
+    content: 'Your chats are here by project: the folder they work in. A run that is going on shows at the foot, and can be stopped from any view.',
+    placement: 'right',
   },
   {
     target: '.agent-graph',
-    content: 'Click any agent node to inspect its live output stream in the inspector panel on the right.',
+    content: 'When several agents work on it, they show beside the chat: the planner first, then managers, then workers. Click one to read what it thinks and writes.',
     placement: 'left',
   },
   {
-    target: '.status-bar',
-    content: 'Monitor cost and token usage in real time at the bottom. You can set budget limits in Settings.',
-    placement: 'top',
+    target: '.run-cost',
+    content: 'What it has cost. Click it to see how the last run was done, and why. Limits are set in Settings, under Budget.',
+    placement: 'bottom',
   },
 ];
 
@@ -35,9 +35,9 @@ export const docs = `
 
 ## Quick Start
 
-1. Switch to **Cockpit** view (the grid icon in the Activity Bar).
-2. Type your goal in the task input at the top of the screen.
-3. Press **⌘Enter** (macOS) or **Ctrl+Enter** (Windows/Linux) to submit.
+1. Choose **New chat**. It works in the project that is open: its folder is named above the message box.
+2. Say what you want done, and press **Enter**. Shift+Enter begins a new line.
+3. While it works you can say more: a change goes into the run, something new goes after it.
 
 ## Writing Effective Task Prompts
 
@@ -47,19 +47,18 @@ export const docs = `
 | "Write a blog post about Cascade Auto routing, 600 words, technical audience" | "Write something" |
 | "Analyse sales_q2.csv, find top 10 products by margin, output a markdown table" | "Analyse the data" |
 
-## Watching the Graph
+## Watching it work
 
-- **Purple glow** = agent is actively generating
-- **Green** = agent completed successfully
-- **Orange** = agent needs your approval (escalation)
-- **Red** = agent failed (click to see error)
+When several agents work on your request, they show beside the chat. Each has a word and a mark for how it stands:
+**Working**, **Done**, **Failed**, **Needs a decision**, **Skipped** (what it builds on did not work out) or **Waiting**.
 
-Click any node to open its Inspector — you'll see the live streaming output
-and the full input/output record once it completes.
+Click one to read what it thinks and writes, and which model it works with. The button at the top right of the chat
+shows and hides them.
 
-## Providing Approval
+## When it asks you
 
-When an agent escalates a decision to you, an orange badge appears on the
-Cockpit view icon. Switch to Cockpit, click the orange node, read the request,
-and click **Approve** or **Reject**.
+A run that needs you asks above the message box: whether a tool may be used, whether its plan is right, or how to go on
+with a part that stopped. If you are in another view or another chat, it asks in the corner of the window.
+
+**Allow once** allows only what is shown. **Allow … for this run** allows every further use of that tool until the run is over.
 `;

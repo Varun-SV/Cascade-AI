@@ -1,7 +1,8 @@
-// Sending a message, from the chat, the Code view or Mission Control: as a new run, or to the one going on.
+// Sending a message, from the chat or beside the code: as a new run, or to the one going on.
 
 import type { Socket } from 'socket.io-client';
-import { useAppDispatch, useAppSelector, appendMessage, runStarted, saidChanged, setSessionId, type ChatAttachmentRef } from '../store/index.js';
+import { useAppDispatch, useAppSelector, appendMessage, runStarted, saidChanged, setSessionId, store, type ChatAttachmentRef } from '../store/index.js';
+import { isOpening } from './goes-now.js';
 import { loadThinkingLevel, thinkingField } from './thinking.js';
 
 export function useAsk(socket: Socket | null) {
@@ -53,7 +54,7 @@ export function useAsk(socket: Socket | null) {
   /** One that waited goes now, as a run of its own. */
   const sendWaiting = (id: string): void => {
     const one = said.find((s) => s.id === id);
-    if (!one || runActive || one.sessionId !== sessionId) return; // a session still being opened: not in the one shown before
+    if (!one || runActive || one.sessionId !== sessionId || isOpening(store.getState().app)) return;
     dispatch(saidChanged({ type: 'gone', id }));
     ask(one.text, { waited: id });
   };

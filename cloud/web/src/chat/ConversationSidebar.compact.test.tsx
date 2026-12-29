@@ -74,15 +74,14 @@ function tap(el: HTMLElement) {
 }
 
 describe('ConversationSidebar on a phone', () => {
-  it('leads with New chat, a search box and Files and Skills side by side', () => {
+  it('leads with New chat and a search box, and says when each chat was last used', () => {
     const p = renderPhone();
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     expect(p.onNewChat).toHaveBeenCalled();
     expect(screen.getByPlaceholderText('Search chats')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
-    expect(p.onOpenFiles).toHaveBeenCalled();
-    // No always-visible delete icon on every row.
-    expect(screen.queryByRole('button', { name: 'Delete chat' })).not.toBeInTheDocument();
+    expect(rowOf('Short stories for children')).toHaveTextContent('now');
+    // No always-visible delete icon on every row, and what the phone's frame has is not here again.
+    for (const name of ['Delete chat', 'Files', 'Account', 'Close sidebar']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
   });
 
   it('groups chats by the day they were last used', () => {
@@ -145,25 +144,5 @@ describe('ConversationSidebar on a phone', () => {
     renderPhone();
     fireEvent.click(within(rowOf('Potoo identification')).getByRole('button', { name: 'Chat options' }));
     expect(within(screen.getByRole('dialog', { name: 'Potoo identification' })).getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
-  });
-
-  it('opens the account as a sheet with today\'s usage in plain words and grouped settings', async () => {
-    const p = renderPhone();
-    const account = screen.getByRole('button', { name: 'Account' });
-    await waitFor(() => expect(account).toHaveTextContent('Free · 3 of 20 runs today'));
-    fireEvent.click(account);
-    const sheet = screen.getByRole('dialog', { name: 'Account' });
-    expect(within(sheet).getByText('3 of 20')).toBeInTheDocument();
-    await waitFor(() => expect(within(sheet).getByText('$1.11')).toBeInTheDocument());
-    expect(within(sheet).getByRole('button', { name: 'Memory 2' })).toBeInTheDocument();
-    for (const group of ['Your data', 'Setup', 'More']) expect(within(sheet).getByRole('group', { name: group })).toBeInTheDocument();
-    // Files has its own button in the sidebar; the sheet does not repeat it.
-    expect(within(sheet).queryByRole('button', { name: 'Files' })).not.toBeInTheDocument();
-    fireEvent.click(within(sheet).getByRole('button', { name: /Spend & savings/ }));
-    expect(p.onOpenSpend).toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    fireEvent.click(account);
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Account' })).getByRole('button', { name: 'Sign out' }));
-    expect(p.onLogout).toHaveBeenCalled();
   });
 });

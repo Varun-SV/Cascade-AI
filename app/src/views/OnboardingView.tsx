@@ -1,3 +1,4 @@
+import { CascadeMark } from '../components/CascadeMark.js';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, ChevronRight, FolderOpen } from 'lucide-react';
 import { useAppDispatch, setOnboardingDone, setWorkspacePath } from '../store/index.js';
@@ -5,6 +6,7 @@ import { ChatGptPrivacyNote } from '../components/ChatGptPlan.js';
 import { CopilotConnect, useCopilotPlan } from '../components/CopilotPlan.js';
 import { OpenRouterConnect, useOpenRouter } from '../components/OpenRouterAccount.js';
 import { KeyHelp } from '../components/KeyHelp.js';
+import { TierMark } from '../components/AgentGraph.js';
 
 type Step = 'welcome' | 'provider' | 'apikey' | 'workspace' | 'done';
 
@@ -25,73 +27,24 @@ interface Provider {
   viaSignIn?: boolean;
 }
 
-const PROVIDERS: Provider[] = [
-  {
-    id: 'auto',
-    name: 'Auto (Smart Routing)',
-    description: 'Cascade benchmarks your configured keys and auto-selects the best model per tier',
-    keyPlaceholder: '',
-    noKey: true,
-  },
-  {
-    id: 'openrouter',
-    name: 'OpenRouter',
-    description: 'Free models to start with, no card and no key: sign in with your browser',
-    keyPlaceholder: '',
-    viaSignIn: true,
-  },
-  {
-    id: 'openai',
-    name: 'OpenAI',
-    description: 'GPT models, reasoning models and image generation',
-    keyPlaceholder: 'sk-...',
-  },
-  {
-    id: 'anthropic',
-    name: 'Anthropic',
-    description: 'Claude models, from fast to most capable',
-    keyPlaceholder: 'sk-ant-...',
-  },
-  {
-    id: 'google',
-    name: 'Google Gemini',
-    description: 'Gemini models, with long context',
-    keyPlaceholder: 'AIza...',
-  },
-  {
-    id: 'groq',
-    name: 'Groq',
-    description: 'Open models with very fast inference',
-    keyPlaceholder: 'gsk_...',
-  },
-  {
-    id: 'openai-compatible',
-    name: 'OpenAI-Compatible',
-    description: 'Azure, Mistral, Together, Perplexity, LM Studio…',
-    keyPlaceholder: 'Bearer ...',
-    needsBaseUrl: true,
-  },
-  {
-    id: 'chatgpt',
-    name: 'ChatGPT plan',
-    description: 'Use your paid ChatGPT plan: Continue with ChatGPT, no API key',
-    keyPlaceholder: '',
-    viaSignIn: true,
-  },
-  {
-    id: 'copilot',
-    name: 'GitHub Copilot',
-    description: 'Use the models of your own Copilot plan, no API key',
-    keyPlaceholder: '',
-    viaSignIn: true,
-  },
-  {
-    id: 'ollama',
-    name: 'Ollama',
-    description: 'Local models — no API key needed',
-    keyPlaceholder: '(local)',
-    noKey: true,
-  },
+/**
+ * Those that need no key first: most who start have none. There is no "Auto" among them: which model does
+ * what is chosen by itself with any of them, and by itself it is none, so setup could never end with it.
+ */
+const PROVIDERS: ReadonlyArray<{ title: string; of: Provider[] }> = [
+  { title: 'Without a key', of: [
+    { id: 'openrouter', name: 'OpenRouter', description: 'Free models to start with. Sign in with your browser: no card, no key.', keyPlaceholder: '', viaSignIn: true },
+    { id: 'chatgpt', name: 'ChatGPT plan', description: 'Use the paid ChatGPT plan you have.', keyPlaceholder: '', viaSignIn: true },
+    { id: 'copilot', name: 'GitHub Copilot', description: 'Use the models of the Copilot plan you have.', keyPlaceholder: '', viaSignIn: true },
+    { id: 'ollama', name: 'Ollama', description: 'Models on this computer, for those who run them already.', keyPlaceholder: '(local)', noKey: true },
+  ] },
+  { title: 'With an API key', of: [
+    { id: 'anthropic', name: 'Anthropic', description: 'The Claude models, from fast to most capable.', keyPlaceholder: 'sk-ant-...' },
+    { id: 'openai', name: 'OpenAI', description: 'The GPT models, and pictures.', keyPlaceholder: 'sk-...' },
+    { id: 'google', name: 'Google', description: 'The Gemini models, for long texts too.', keyPlaceholder: 'AIza...' },
+    { id: 'groq', name: 'Groq', description: 'Open models, very fast.', keyPlaceholder: 'gsk_...' },
+    { id: 'openai-compatible', name: 'Another one', description: 'Any address that speaks like OpenAI: Azure, Mistral, Together, LM Studio…', keyPlaceholder: 'Bearer ...', needsBaseUrl: true },
+  ] },
 ];
 
 export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
@@ -241,8 +194,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
     if (workspace) dispatch(setWorkspacePath(workspace));
     setSaving(false);
     if (!done) {
-      // "Auto" maps to no provider at all, and a keyless pick can fail to
-      // persist. Say so and stay put rather than closing over an empty list.
+      // A keyless pick can fail to persist. Say so and stay put rather than closing over an empty list.
       setSaveError('That choice did not leave a usable provider configured. Pick a provider and enter its key, or choose Ollama if you run it locally.');
       return;
     }
@@ -299,26 +251,20 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
 
       {/* Logo */}
       <div style={{ marginBottom: 32, textAlign: 'center' }}>
-        <div style={{
-          width: 56, height: 56, borderRadius: 14, margin: '0 auto 16px',
-          background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 28, color: '#fff',
-          boxShadow: 'var(--glow-accent)',
-        }}>◈</div>
+        <div style={{ display: 'flex', justifyContent: 'center', margin: '0 auto 14px' }}><CascadeMark size={44} animate={false} /></div>
         <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--text)', letterSpacing: '-0.4px' }}>
-          {step === 'welcome'   && 'Welcome to Cascade AI'}
-          {step === 'provider'  && 'Choose your AI provider'}
+          {step === 'welcome'   && 'Welcome to Cascade'}
+          {step === 'provider'  && 'Where should the models come from?'}
           {step === 'apikey'    && `Set up ${selectedProvider?.name ?? 'provider'}`}
-          {step === 'workspace' && 'Choose your workspace'}
-          {step === 'done'      && "You're all set!"}
+          {step === 'workspace' && 'Which folder should it work in?'}
+          {step === 'done'      && "That's all"}
         </div>
         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>
-          {step === 'welcome'   && 'Multi-tier AI orchestration for complex tasks'}
-          {step === 'provider'  && 'Supports all major LLM providers + local models'}
+          {step === 'welcome'   && 'A team of models for what you want done'}
+          {step === 'provider'  && 'One is enough to start. You can add more in Settings.'}
           {step === 'apikey'    && 'Your key stays on this computer, readable only by you, and is sent only to the provider'}
-          {step === 'workspace' && 'The default directory for new tasks'}
-          {step === 'done'      && 'Cascade is ready — launching your workspace…'}
+          {step === 'workspace' && 'It reads and changes files there. Another one can be opened at any time.'}
+          {step === 'done'      && 'Opening your first chat…'}
         </div>
       </div>
 
@@ -331,25 +277,21 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
         {/* Step: welcome */}
         {step === 'welcome' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {[
-              ['T1 Planner', 'var(--t1)', 'Decomposes your goal into a high-level plan'],
-              ['T2 Manager', 'var(--t2)', 'Assigns tasks to specialist agents'],
-              ['T3 Workers', 'var(--t3)', 'Execute tasks in parallel — code, search, write'],
-            ].map(([name, color, desc]) => (
-              <div key={name} style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-                <span style={{
-                  fontSize: 9, fontWeight: 800, color, padding: '2px 6px', borderRadius: 4,
-                  background: `color-mix(in srgb, ${color} 14%, transparent)`,
-                  marginTop: 1, flexShrink: 0,
-                }}>{name}</span>
-                <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{desc}</span>
+            {([
+              ['T1', 'The planner', 'takes a large job apart, and checks the whole at the end.'],
+              ['T2', 'Managers', 'each look after one part of it.'],
+              ['T3', 'Workers', 'do it: write, code, search, try things out.'],
+            ] as const).map(([tier, name, does]) => (
+              <div key={tier} style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13.5, lineHeight: 1.5 }}>
+                <TierMark tier={tier} /><span><b style={{ fontWeight: 600 }}>{name}</b> <span style={{ color: 'var(--text-muted)' }}>{does}</span></span>
               </div>
             ))}
+            <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.55 }}>A short question goes to one worker alone, so it is quick and costs little.</p>
             <button
               onClick={() => setStep('provider')}
               style={{
                 marginTop: 8, padding: '10px 0', width: '100%',
-                background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
+                background: 'var(--cta)',
                 border: 'none', borderRadius: 'var(--radius-md)',
                 color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -363,26 +305,17 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
         {/* Step: provider select */}
         {step === 'provider' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
-              {PROVIDERS.filter((p) => (p.id !== 'copilot' || copilot?.offered) && (p.id !== 'openrouter' || openrouter)).map((p) => (
-                <div
-                  key={p.id}
-                  onClick={() => chooseProvider(p)}
-                  style={{
-                    padding: '10px 14px', borderRadius: 'var(--radius-md)',
-                    border: `1px solid ${selectedProvider?.id === p.id ? 'var(--accent)' : 'var(--border)'}`,
-                    background: selectedProvider?.id === p.id ? 'var(--accent-soft)' : 'var(--bg-raised)',
-                    cursor: 'pointer',
-                    display: 'flex', alignItems: 'center', gap: 12,
-                    transition: 'border-color var(--dur), background var(--dur)',
-                  }}
-                >
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 2 }}>{p.name}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{p.description}</div>
-                  </div>
-                  {selectedProvider?.id === p.id && <Check size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />}
-                </div>
+            <div role="radiogroup" aria-label="Where the models come from" className="cx-choices">
+              {PROVIDERS.map(({ title, of }) => (
+                <section key={title}>
+                  <h2>{title}</h2>
+                  {of.filter((p) => (p.id !== 'copilot' || copilot?.offered) && (p.id !== 'openrouter' || openrouter)).map((p) => (
+                    <button key={p.id} type="button" role="radio" aria-checked={selectedProvider?.id === p.id} onClick={() => chooseProvider(p)}>
+                      <span><b>{p.name}</b><small>{p.description}</small></span>
+                      {selectedProvider?.id === p.id && <Check size={16} />}
+                    </button>
+                  ))}
+                </section>
               ))}
             </div>
             <button
@@ -390,7 +323,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
               disabled={!canContinueFromProvider}
               style={{
                 marginTop: 4, padding: '10px 0', width: '100%',
-                background: canContinueFromProvider ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)',
+                background: canContinueFromProvider ? 'var(--cta)' : 'var(--bg-raised)',
                 border: canContinueFromProvider ? 'none' : '1px solid var(--border)',
                 borderRadius: 'var(--radius-md)',
                 color: canContinueFromProvider ? '#fff' : 'var(--text-dim)',
@@ -423,7 +356,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
               <button
                 onClick={signedInWithChatGpt ? () => setStep('workspace') : continueWithChatGpt}
                 disabled={chatgptBusy}
-                style={{ flex: 1, padding: '9px 0', background: 'linear-gradient(135deg, var(--accent), var(--accent-2))', border: 'none', borderRadius: 'var(--radius-md)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                style={{ flex: 1, padding: '9px 0', background: 'var(--cta)', border: 'none', borderRadius: 'var(--radius-md)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
               >
                 {chatgptBusy ? 'Finish in your browser…' : signedInWithChatGpt ? 'Continue' : 'Continue with ChatGPT'}
               </button>
@@ -514,7 +447,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
                 disabled={verifying || !canSaveKey}
                 style={{
                   flex: 1, padding: '9px 0',
-                  background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
+                  background: 'var(--cta)',
                   border: 'none', borderRadius: 'var(--radius-md)',
                   color: '#fff', fontSize: 13, fontWeight: 600,
                   cursor: verifying ? 'default' : 'pointer',
@@ -532,7 +465,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div>
               <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'block', marginBottom: 8 }}>
-                Default workspace directory
+                Folder
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
@@ -571,7 +504,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
                   color: 'var(--accent)', fontSize: 11.5, cursor: 'pointer', padding: 0,
                 }}
               >
-                Use home directory
+                Use my home folder
               </button>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -590,7 +523,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
                 disabled={saving}
                 style={{
                   flex: 1, padding: '9px 0',
-                  background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
+                  background: 'var(--cta)',
                   border: 'none', borderRadius: 'var(--radius-md)',
                   color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,

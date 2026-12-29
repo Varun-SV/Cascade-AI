@@ -28,6 +28,9 @@ export function useOpenChat<T>({ ready, here, ranOn, ...given }: {
     try {
       const chat = await app.current.read(id);
       if (mine === asked.current) app.current.show(id, chat);
+    } catch (e) {
+      // Of one that nobody waits for any more, nobody needs to hear.
+      if (mine === asked.current) throw e;
     } finally {
       if (mine === asked.current) setOpening(null);
     }
@@ -48,7 +51,7 @@ export function useOpenChat<T>({ ready, here, ranOn, ...given }: {
     if (!ready || begun.current || !first.id) return;
     begun.current = true;
     if (first.linked) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
       openFromOutside(first.id);
     } else {
       open(first.id).catch(() => {}).finally(() => setComingBack(false));

@@ -24,7 +24,7 @@ const muted: React.CSSProperties = { fontSize: 11.5, margin: 0, color: 'var(--te
 const link: React.CSSProperties = { background: 'none', border: 'none', padding: 0, color: 'var(--accent)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline' };
 const btn = (primary: boolean): React.CSSProperties => ({
   padding: '7px 14px', fontSize: 13, borderRadius: 6, cursor: 'pointer', color: primary ? '#fff' : 'var(--text)',
-  background: primary ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)', border: primary ? 'none' : '1px solid var(--border)',
+  background: primary ? 'var(--cta)' : 'var(--bg-raised)', border: primary ? 'none' : '1px solid var(--border)',
 });
 
 /** Shown before somebody connects: where what they ask goes, and what it counts against. */

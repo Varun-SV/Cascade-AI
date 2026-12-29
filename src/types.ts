@@ -382,6 +382,15 @@ export interface EscalationDecision {
  */
 export type ReadDestination = 'model' | 'scan' | 'service' | { file: string };
 
+/** What a file holds: its text, its bytes where those are no text, or null where it is not there. */
+export type FileContent = string | Uint8Array | null;
+/**
+ * A file as it was before a tool changed it, and where it really was, every link on the way followed.
+ * `lost`: it was too large to keep, and can't be put back; said, or a later and smaller one would pass for it.
+ * It is what tells it from another one (`large` in tools/utils/before.ts).
+ */
+export interface FileBefore { content: FileContent; real: string; mode?: number; lost?: string; /** It had another name, too: a hard link, which changes with it. */ linked?: true }
+
 export interface ToolExecuteOptions {
   tierId: string;
   sessionId: string;
@@ -427,7 +436,8 @@ export interface ToolExecuteOptions {
    * a read earlier in the same call can be what makes it so.
    */
   isOffline?: () => boolean;
-  saveSnapshot?: (filePath: string, content: string) => Promise<void>;
+  /** Keeps what a file was before the tool changes it (tools/utils/before.ts). */
+  saveSnapshot?: (filePath: string, before: FileBefore) => Promise<void>;
   sendPeerSync?: (
     to: string,
     syncType: PeerSyncType,
@@ -1600,6 +1610,12 @@ export interface CascadeRunResult {
   taskId: string;
   usage: TokenUsage;
   t2Results: T2Result[];
+  /** The files its agents made or changed, whoever of them, by their tools or while a command of theirs ran. By their path in the project. */
+  wrote?: string[];
+  /** The limit that stopped the run, or had it write its answer from what was done. */
+  limit?: 'run' | 'day' | 'chat' | 'tokens';
+  /** The files that were there before it and went while a command of its agents ran. */
+  took?: string[];
   durationMs: number;
   /** Per-tier cost breakdown (USD). Available when the router tracked stats. */
   costByTier?: Record<string, number>;

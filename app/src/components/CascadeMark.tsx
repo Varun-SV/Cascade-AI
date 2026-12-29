@@ -5,7 +5,7 @@
  * arcs are the three tiers (T1 plans, T2 manages, T3 works) and they light in
  * that order, so the wait shows the shape of what is actually happening
  * instead of an anonymous rotation. Tier colours come from the theme, so the
- * mark matches the badges in the Cockpit.
+ * mark matches the marks of the agents.
  *
  * Static (`animate={false}`) it is just the logo — same geometry, so the brand
  * and the busy state are the same object rather than two things that resemble

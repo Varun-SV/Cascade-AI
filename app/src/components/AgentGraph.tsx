@@ -1,88 +1,57 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import ReactFlow, {
-  Background, Controls, MiniMap,
+  Controls, useReactFlow, useStore,
   type Node, type Edge, type NodeTypes, type NodeMouseHandler,
   Handle, Position,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
+import { Check, CircleDashed, Clock, Hammer, ListTree, Network, SkipForward, TriangleAlert, X } from 'lucide-react';
 import { useAppDispatch, useAppSelector, selectNode, type AgentNode } from '../store/index.js';
 
-const TIER_COLORS: Record<string, string> = {
-  T1: '#4c8dff',
-  T2: '#38b0de',
-  T3: '#2dd4bf',
-};
+const TIER_COLORS: Record<string, string> = { T1: 'var(--t1)', T2: 'var(--t2)', T3: 'var(--t3)' };
+/** The planner, a manager, a worker. */
+export const TIER_ICON = { T1: ListTree, T2: Network, T3: Hammer } as const;
 
-const STATUS_COLORS: Record<string, string> = {
-  ACTIVE: '#4c8dff',
-  COMPLETED: '#22d47a',
-  FAILED: '#f0506e',
-  ESCALATED: '#f5b54b',
+/** How each stands, in a word and a mark: never by colour alone. */
+export const STANDS: Record<AgentNode['status'], { word: string; icon: typeof Check; color: string }> = {
+  ACTIVE: { word: 'Working', icon: CircleDashed, color: 'var(--accent)' },
+  COMPLETED: { word: 'Done', icon: Check, color: 'var(--success)' },
+  FAILED: { word: 'Failed', icon: X, color: 'var(--danger)' },
+  ESCALATED: { word: 'Needs a decision', icon: TriangleAlert, color: 'var(--warn)' },
   // Muted, deliberately not the error red — skipped is not broken.
-  BLOCKED: '#6b6b78',
-  IDLE: '#3a3a46',
+  BLOCKED: { word: 'Skipped', icon: SkipForward, color: 'var(--text-dim)' },
+  IDLE: { word: 'Waiting', icon: Clock, color: 'var(--text-dim)' },
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  ACTIVE: 'running',
-  COMPLETED: 'done',
-  FAILED: 'failed',
-  ESCALATED: 'escalated',
-  BLOCKED: 'skipped',
-  IDLE: 'idle',
-};
+export function TierMark({ tier }: { tier: AgentNode['tier'] }) {
+  const Icon = TIER_ICON[tier] ?? Hammer;
+  return <span className={`cx-tier ${tier}`} title={tier === 'T1' ? 'Planner' : tier === 'T2' ? 'Manager' : 'Worker'}><Icon size={15} /></span>;
+}
 
-function AgentNodeCard({ data }: { data: AgentNode }) {
-  const tierColor = TIER_COLORS[data.tier] ?? '#4c8dff';
-  const statusColor = STATUS_COLORS[data.status] ?? STATUS_COLORS.IDLE;
-  const isActive = data.status === 'ACTIVE';
+function AgentNodeCard({ data, selected }: { data: AgentNode; selected?: boolean }) {
+  const stands = STANDS[data.status] ?? STANDS.IDLE;
+  const Mark = stands.icon;
   return (
-    <div style={{
-      background: 'var(--bg-surface)',
-      border: `1.5px solid ${tierColor}`,
-      borderRadius: 8, padding: '8px 11px',
-      minWidth: 155, maxWidth: 210,
-      boxShadow: isActive ? `0 0 16px ${tierColor}44` : 'var(--shadow-1)',
-    }}>
-      <Handle type="target" position={Position.Top} style={{ background: tierColor, width: 7, height: 7, border: 'none' }} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
-        <span style={{
-          fontSize: 9, fontWeight: 800, letterSpacing: 0.8, textTransform: 'uppercase',
-          padding: '2px 5px', borderRadius: 3, background: tierColor + '22', color: tierColor,
-        }}>{data.tier}</span>
-        <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-          {data.label}
+    <div className={`cx-agent${selected ? ' is-chosen' : ''}`}>
+      <Handle type="target" position={Position.Top} />
+      <div>
+        <TierMark tier={data.tier} />
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <strong title={data.label}>{data.label}</strong>
+          <small title={data.currentAction}>{data.status === 'ACTIVE' && data.currentAction ? data.currentAction : stands.word}</small>
         </span>
-        <span title={data.status} style={{
-          width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-          background: statusColor,
-          boxShadow: isActive ? `0 0 6px ${statusColor}` : 'none',
-          animation: isActive ? 'pulse 1.4s var(--ease) infinite' : 'none',
-        }} />
+        <Mark size={14} className={data.status === 'ACTIVE' ? 'spin' : undefined} style={{ flexShrink: 0, color: stands.color, animationDuration: '2.4s' }} aria-label={stands.word} />
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: 'var(--text-muted)' }}>
-        <span style={{ color: statusColor, fontWeight: 600 }}>{STATUS_LABEL[data.status] ?? 'idle'}</span>
-        {data.currentAction && (
-          <>
-            <span style={{ opacity: 0.4 }}>·</span>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{data.currentAction}</span>
-          </>
-        )}
-      </div>
-      {data.progressPct !== undefined && (
-        <div style={{ marginTop: 6, height: 2, background: 'var(--bg-active)', borderRadius: 2, overflow: 'hidden' }}>
-          <div style={{ height: '100%', width: `${data.progressPct}%`, background: tierColor, borderRadius: 2, transition: 'width 0.3s var(--ease)' }} />
-        </div>
-      )}
-      <Handle type="source" position={Position.Bottom} style={{ background: tierColor, width: 7, height: 7, border: 'none' }} />
+      {data.status === 'ACTIVE' && data.progressPct !== undefined && <div className="cx-bar"><div style={{ width: `${data.progressPct}%` }} /></div>}
+      <Handle type="source" position={Position.Bottom} />
     </div>
   );
 }
 
 const NODE_TYPES: NodeTypes = { agent: AgentNodeCard };
 
-const TIER_Y: Record<string, number> = { T1: 40, T2: 200, T3: 360 };
-const H_GAP = 240;
+const TIER_Y: Record<string, number> = { T1: 40, T2: 170, T3: 300 };
+const H_GAP = 208;
 const CENTER_X = 600;
 
 export function AgentGraph({ agents }: { agents: AgentNode[] }) {
@@ -102,7 +71,6 @@ export function AgentGraph({ agents }: { agents: AgentNode[] }) {
       return {
         id: a.id, type: 'agent', position: { x, y: TIER_Y[a.tier] ?? 40 }, data: a,
         selected: a.id === selectedNodeId,
-        style: a.id === selectedNodeId ? { outline: '2px solid var(--accent)', outlineOffset: 3, borderRadius: 10 } : undefined,
       };
     });
   }, [agents, selectedNodeId]);
@@ -114,7 +82,7 @@ export function AgentGraph({ agents }: { agents: AgentNode[] }) {
         id: `${a.parentId}-${a.id}`,
         source: a.parentId!,
         target: a.id,
-        style: { stroke: TIER_COLORS[a.tier] ?? '#4c8dff', strokeWidth: 1.5, opacity: 0.6 },
+        style: { stroke: TIER_COLORS[a.tier] ?? 'var(--accent)', strokeWidth: 1.5, opacity: 0.7 },
         animated: a.status === 'ACTIVE',
       }));
     // Transient peer edges (T3↔T3 / T2↔T2). Broadcasts (toId '*') are skipped
@@ -139,17 +107,27 @@ export function AgentGraph({ agents }: { agents: AgentNode[] }) {
       nodeTypes={NODE_TYPES}
       onNodeClick={onNodeClick}
       fitView
-      minZoom={0.25}
-      maxZoom={2}
+      fitViewOptions={{ padding: 0.12, maxZoom: 1 }}
+      minZoom={0.15}
+      maxZoom={1.6}
+      nodesConnectable={false}
       proOptions={{ hideAttribution: true }}
       style={{ background: 'transparent' }}
     >
-      <Controls style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 8 }} />
-      <MiniMap
-        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 8 }}
-        maskColor="rgba(127,127,127,0.18)"
-        nodeColor={(n) => TIER_COLORS[(n.data as AgentNode).tier] ?? '#3a3a46'}
-      />
+      <Refit count={agents.length} />
+      <Controls showInteractive={false} />
     </ReactFlow>
   );
+}
+
+/** All of them stay in sight as more join, and when the panel gets another size. */
+function Refit({ count }: { count: number }) {
+  const { fitView } = useReactFlow();
+  const width = useStore((st) => st.width);
+  const height = useStore((st) => st.height);
+  useEffect(() => {
+    const t = setTimeout(() => fitView({ padding: 0.12, maxZoom: 1, duration: 250 }), 60);
+    return () => clearTimeout(t);
+  }, [count, width, height, fitView]);
+  return null;
 }

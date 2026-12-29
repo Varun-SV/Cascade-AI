@@ -5,7 +5,8 @@ import {
   UploadCloud, DownloadCloud, KeyRound,
 } from 'lucide-react';
 import { CascadeMark } from './CascadeMark.js';
-import { useAppDispatch, useAppSelector, setShowContinue, loadTranscript, saveComposerDraft, setView } from '../store/index.js';
+import { useChats } from '../lib/useChats.js';
+import { useAppDispatch, useAppSelector, setShowContinue, saveComposerDraft, setView } from '../store/index.js';
 import { uploadAttachment } from '../lib/attachments.js';
 import { keepHandoffFiles } from '../lib/cloudHandoff.js';
 import type { CloudUser, CloudMsg } from '../App.js';
@@ -57,7 +58,7 @@ type Tab = 'send' | 'receive' | 'cloud';
 const primaryBtn: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, width: '100%',
   padding: '9px 12px', fontSize: 12, fontWeight: 600, borderRadius: 7, cursor: 'pointer',
-  background: 'linear-gradient(135deg, var(--accent), var(--accent-2))', color: '#fff', border: 'none',
+  background: 'var(--cta)', color: '#fff', border: 'none',
 };
 
 /**
@@ -196,7 +197,7 @@ function AccountHeader({ account, onChange, onSignedIn }: {
     return (
       <div style={{ ...wrap, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ width: 30, height: 30, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', background: 'linear-gradient(135deg, var(--accent), var(--accent-2))' }}>{initial}</div>
+          <div style={{ width: 30, height: 30, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', background: 'var(--cta)' }}>{initial}</div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}{u?.plan ? <span style={{ color: 'var(--text-dim)', fontWeight: 500 }}> · {u.plan}</span> : null}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: 'var(--text-dim)' }}>
@@ -306,7 +307,7 @@ function SyncBlock() {
         style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 9px', fontSize: 12, outline: 'none' }}
       />
       <div style={{ display: 'flex', gap: 8 }}>
-        <button onClick={() => run('push')} disabled={!!busy} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 10px', fontSize: 11.5, fontWeight: 600, borderRadius: 7, cursor: 'pointer', background: 'linear-gradient(135deg, var(--accent), var(--accent-2))', color: '#fff', border: 'none', opacity: busy ? 0.6 : 1 }}>
+        <button onClick={() => run('push')} disabled={!!busy} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 10px', fontSize: 11.5, fontWeight: 600, borderRadius: 7, cursor: 'pointer', background: 'var(--cta)', color: '#fff', border: 'none', opacity: busy ? 0.6 : 1 }}>
           {busy === 'push' ? <Loader2 size={13} className="spin" /> : <UploadCloud size={13} />} Push
         </button>
         <button onClick={() => run('pull')} disabled={!!busy} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 10px', fontSize: 11.5, fontWeight: 500, borderRadius: 7, cursor: 'pointer', background: 'var(--bg-raised)', color: 'var(--text)', border: '1px solid var(--border)', opacity: busy ? 0.6 : 1 }}>
@@ -688,6 +689,7 @@ function ReceiveTab({ backendPort, authToken, onDone }: { backendPort: number; a
   // A chat that ends on a message not yet answered (one handed over to run here)
   // opens with that message in the composer, its files with it, to send.
   const [toSend, setToSend] = useState<string | null>(null);
+  const { show } = useChats(null);
   const [missed, setMissed] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -740,7 +742,7 @@ function ReceiveTab({ backendPort, authToken, onDone }: { backendPort: number; a
             onClick={() => {
               void (async () => {
                 const history = await fetchSessionTranscript(backendPort, authToken, toSend);
-                dispatch(loadTranscript({ sessionId: toSend, messages: history ?? [] }));
+                show(toSend, history ?? []);
                 dispatch(setView('chat'));
                 onDone();
               })();

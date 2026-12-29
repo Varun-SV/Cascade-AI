@@ -1,9 +1,14 @@
 import { nextToGo, type SaidHere } from '@cascade/steering';
 import type { AppState } from '../store/index.js';
 
+type Shown = Pick<AppState, 'sessionId' | 'activeSessionId' | 'opening'>;
+
 /**
- * What waited for a run and goes now by itself, in the session on screen. Not while that one is
- * still being opened: its messages are not there yet, and a run would begin in the one shown before.
+ * Another chat is on its way: its folder is being opened, or its messages are not there yet. Nothing is
+ * sent until both are, or it would go to the chat before it, and that would work in the folder of this one.
  */
-export const goesNow = ({ said, sessionId, activeSessionId, runActive }: Pick<AppState, 'said' | 'sessionId' | 'activeSessionId' | 'runActive'>): SaidHere | undefined =>
-  (activeSessionId && activeSessionId !== sessionId ? undefined : nextToGo(said, sessionId, runActive));
+export const isOpening = ({ sessionId, activeSessionId, opening }: Shown): boolean => opening || (!!activeSessionId && activeSessionId !== sessionId);
+
+/** What waited for a run and goes now by itself, in the session on screen. */
+export const goesNow = ({ said, runActive, ...shown }: Pick<AppState, 'said' | 'runActive'> & Shown): SaidHere | undefined =>
+  (isOpening(shown) ? undefined : nextToGo(said, shown.sessionId, runActive));

@@ -2,9 +2,11 @@ import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
 import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
+import type { Beside, Crew } from '../lib/run-facts.js';
+import type { FileChange } from '../lib/changes.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-export type ViewMode = 'onboarding' | 'cockpit' | 'chat' | 'code' | 'browser' | 'insights';
+export type ViewMode = 'onboarding' | 'chat' | 'code' | 'browser' | 'insights';
 export type ThemePref = 'system' | 'light' | 'dark' | 'midnight';
 
 export interface AgentNode {
@@ -33,7 +35,7 @@ export interface AgentNode {
   thinkingCalls?: Record<number, string>;
   /** The model serving this node (`provider:id`), once the tier resolved it. */
   model?: string;
-  /** The run/session this node belongs to — lets Cockpit show only the
+  /** The run/session this node belongs to — lets the graph show only the
    * active session's own nodes instead of every node from every past run. */
   sessionId?: string;
 }
@@ -75,24 +77,6 @@ export interface RuntimeSession {
   isGlobal?: boolean;
 }
 
-export interface AppTab {
-  id: string;
-  type: 'file' | 'session' | 'browser';
-  title: string;
-  path?: string;
-  sessionId?: string;
-  isDirty?: boolean;
-}
-
-/**
- * The built-in browser is a single native WebContentsView (see
- * electron/browser.ts — `let view` is a module-level singleton, not keyed by
- * id), so only one browser tab can ever exist. A fixed id lets every caller
- * that wants "the" browser tab converge on the same `openTabs` entry instead
- * of accidentally creating duplicates.
- */
-export const BROWSER_TAB_ID = 'browser';
-
 /** A tool-approval request escalated to the user for a decision. */
 export interface PendingApproval {
   id: string;
@@ -112,18 +96,12 @@ export interface AppState {
   reconnecting: boolean;
   backendError: string | null;
   showSettings: boolean;
+  /** The section it opens at, where something leads there. */
+  settingsAt: string | null;
   backendPort: number;
   authToken: string;
   sessionId: string | null;
   sessionTitle: string;
-  totalCostUsd: number;
-  totalTokens: number;
-  /**
-   * True when part of this session's spend ran on a model with no known price.
-   * `totalCostUsd` is then an undercount, and must be labelled as such rather
-   * than shown as the definitive figure.
-   */
-  costUnknown: boolean;
   activeModel: { t1: string; t2: string; t3: string; chat: string };
   agents: AgentNode[];
   messages: ChatMessage[];
@@ -139,12 +117,21 @@ export interface AppState {
   sessions: RuntimeSession[];
   activeSessionId: string | null;
   sessionSidebarCollapsed: boolean;
-  openTabs: AppTab[];
-  activeTabId: string | null;
   onboardingDone: boolean;
   /** Tool-approval requests awaiting the user's decision (FIFO). */
   pendingApprovals: PendingApproval[];
-  /** Agent node selected in the Cockpit graph (shows its live detail panel). */
+  /** Whether the agents stand beside the chat on screen, as chosen for it (lib/run-facts.ts). */
+  beside: Beside;
+  /** What of the two is there: who works on it, or what they changed. */
+  besideTab: 'agents' | 'changes';
+  /** What the runs of the chat on screen did to the files, and which of them is looked at. */
+  changes: { sessionId: string; folder: string; files: FileChange[] } | null;
+  changesFile: string | null;
+  /** A file to be opened in the editor, once that is there. */
+  codeFile: string | null;
+  /** Who worked on the last run of each chat: `agents` keeps those of all its runs. */
+  crews: Record<string, Crew>;
+  /** Agent node selected in the graph (shows its live detail panel). */
   selectedNodeId: string | null;
   /** Transient peer-communication edges, auto-expired shortly after arriving. */
   peerEdges: PeerEdge[];
@@ -155,12 +142,14 @@ export interface AppState {
    * survives view switches — views are conditionally mounted, so any useState
    * tracking this dies the moment the user leaves the view that started the run.
    */
+  /** Another chat's folder is being opened, for that chat: what is on screen is the one before it. */
+  opening: boolean;
   runActive: boolean;
   /** The sessionId of the in-flight run — the target for session:halt. */
   runSessionId: string | null;
   /** Its answer so far, whichever session is on screen: opening its own shows it. */
   answerSoFar: string;
-  /** Node ids hidden from the Cockpit graph via "Clean up session" — a
+  /** Node ids hidden from the graph via "Clean up session" — a
    * non-destructive view filter, not a delete (a later run can still add
    * fresh nodes with new ids). */
   dismissedNodeIds: string[];
@@ -177,6 +166,10 @@ export interface AppState {
   pendingEscalations: PendingEscalation[];
   /** Per-session decision trails from `run:why`, keyed by sessionId. */
   whyBySession: Record<string, WhyReport>;
+  /** What its last run cost by its parts, and whether that is all of it: by chat, as the report is. Not there while one goes on. */
+  finished: Record<string, { parts: Record<string, number> | null; costUnknown: boolean }>;
+  /** By chat: why its last run has no answer, or only part of one. Not there while one goes on. */
+  stops: Record<string, { of: 'failed' | 'run' | 'day' | 'chat' | 'tokens'; why: string }>;
   /** The Why panel (run inspector) slide-over is open. */
   showWhyPanel: boolean;
   /** Ring buffer of agent-to-agent comms for the bottom-panel feed. */
@@ -185,8 +178,6 @@ export interface AppState {
   bottomTab: 'terminal' | 'comms';
   /** The command palette (Ctrl/Cmd+K) is open. */
   showPalette: boolean;
-  /** Session whose file changes are open in the diff-review modal. */
-  changesSessionId: string | null;
   /** The "Continue elsewhere" handoff modal (web ↔ desktop) is open. */
   showContinue: boolean;
   /** Messages waiting to be sent, by session: kept until sent, across restarts (lib/drafts.ts). */
@@ -287,18 +278,16 @@ export interface CommsEvent {
 }
 
 const initialState: AppState = {
-  view: 'cockpit',
+  view: 'chat',
   connected: false,
   reconnecting: false,
   backendError: null,
   showSettings: false,
+  settingsAt: null,
   backendPort: 0,
   authToken: '',
   sessionId: null,
   sessionTitle: 'Cascade AI',
-  totalCostUsd: 0,
-  totalTokens: 0,
-  costUnknown: false,
   activeModel: { t1: 'auto', t2: 'auto', t3: 'auto', chat: 'auto' },
   agents: [],
   messages: [],
@@ -312,13 +301,18 @@ const initialState: AppState = {
   sessions: [],
   activeSessionId: null,
   sessionSidebarCollapsed: false,
-  openTabs: [],
-  activeTabId: null,
   onboardingDone: true, // assume done until we check IPC; avoids onboarding flash
   pendingApprovals: [],
+  beside: 'auto',
+  besideTab: 'agents',
+  changes: null,
+  changesFile: null,
+  codeFile: null,
+  crews: {},
   selectedNodeId: null,
   peerEdges: [],
   forceTier: 'auto',
+  opening: false,
   runActive: false,
   runSessionId: null,
   answerSoFar: '',
@@ -326,11 +320,12 @@ const initialState: AppState = {
   pendingPlan: null,
   pendingEscalations: [],
   whyBySession: {},
+  finished: {},
+  stops: {},
   showWhyPanel: false,
   commsEvents: [],
   bottomTab: 'terminal',
   showPalette: false,
-  changesSessionId: null,
   showContinue: false,
   composerDrafts: loadDrafts(),
   said: [],
@@ -346,6 +341,8 @@ function showAnswerSoFar(state: AppState): void {
 
 /** An agent as it stands now. What a status update leaves out stays: its stream and thinking, never sent again, and its model, sent once known. */
 function takeAgent(state: AppState, now: AgentNode): void {
+  const crew = state.runActive && now.sessionId === state.runSessionId ? state.crews[now.sessionId ?? ''] : undefined;
+  if (crew && !crew.ids.includes(now.id)) crew.ids.push(now.id);
   const i = state.agents.findIndex((a) => a.id === now.id);
   const had = state.agents[i];
   if (!had) { state.agents.push(now); return; }
@@ -378,8 +375,13 @@ const appSlice = createSlice({
     setBackendError(state, action: PayloadAction<string | null>) {
       state.backendError = action.payload;
     },
+    openSettingsAt(state, action: PayloadAction<string>) {
+      state.showSettings = true;
+      state.settingsAt = action.payload;
+    },
     setShowSettings(state, action: PayloadAction<boolean>) {
       state.showSettings = action.payload;
+      state.settingsAt = null;
     },
     setMeta(state, action: PayloadAction<{ port: number; token: string }>) {
       state.backendPort = action.payload.port;
@@ -388,18 +390,11 @@ const appSlice = createSlice({
     setSessionId(state, action: PayloadAction<string | null>) {
       state.sessionId = action.payload;
     },
-    updateCost(state, action: PayloadAction<{ totalCostUsd: number; totalTokens: number; costUnknown?: boolean }>) {
-      state.totalCostUsd = action.payload.totalCostUsd;
-      state.totalTokens = action.payload.totalTokens;
-      // Sticky for the session: once any run has spent money we couldn't
-      // price, every later total is still an undercount.
-      if (action.payload.costUnknown) state.costUnknown = true;
-    },
     setAgents(state, action: PayloadAction<AgentNode[]>) {
       state.agents = action.payload;
     },
     upsertAgent(state, action: PayloadAction<AgentNode>) { takeAgent(state, action.payload); },
-    // Per-node live output (every tier), shown in the Cockpit node-detail panel.
+    // Per-node live output (every tier), shown in the node-detail panel.
     appendAgentStream(state, action: PayloadAction<{ id: string; text: string }>) {
       const node = state.agents.find((a) => a.id === action.payload.id);
       if (node) node.stream = (node.stream ?? '') + action.payload.text;
@@ -409,6 +404,38 @@ const appSlice = createSlice({
     mergeAgentThinking(state, action: PayloadAction<{ id: string; call: number; text: string; done: boolean }>) {
       const { id, call, text, done } = action.payload;
       takeThought(state, id, call, (had) => (done ? text.trim() : had + text));
+    },
+    runFinished(state, action: PayloadAction<{ sessionId: string; parts?: Record<string, number>; costUnknown?: boolean }>) {
+      const { sessionId, parts = null, costUnknown = false } = action.payload;
+      state.finished[sessionId] = { parts, costUnknown };
+      // Of the run before, wherever this one was started.
+      delete state.stops[sessionId];
+    },
+    runStopped(state, action: PayloadAction<{ sessionId: string; of: AppState['stops'][string]['of']; why?: string }>) {
+      const { sessionId, of, why = '' } = action.payload;
+      state.stops[sessionId] = { of, why };
+    },
+    setOpening(state, action: PayloadAction<boolean>) {
+      state.opening = action.payload;
+    },
+    setBeside(state, action: PayloadAction<Beside>) {
+      state.beside = action.payload;
+    },
+    setBesideTab(state, action: PayloadAction<AppState['besideTab']>) {
+      state.besideTab = action.payload;
+    },
+    changesCame(state, action: PayloadAction<NonNullable<AppState['changes']>>) {
+      state.changes = action.payload;
+    },
+    pickChange(state, action: PayloadAction<string | null>) {
+      state.changesFile = action.payload;
+    },
+    openInCode(state, action: PayloadAction<string>) {
+      state.codeFile = action.payload;
+      state.view = 'code';
+    },
+    openedInCode(state) {
+      state.codeFile = null;
     },
     selectNode(state, action: PayloadAction<string | null>) {
       state.selectedNodeId = action.payload;
@@ -434,12 +461,19 @@ const appSlice = createSlice({
     setForceTier(state, action: PayloadAction<'auto' | 'T1' | 'T2' | 'T3'>) {
       state.forceTier = action.payload;
     },
-    // Run lifecycle — dispatched wherever a run starts (ChatPanel, Cockpit) and
+    // Run lifecycle — dispatched wherever a run starts (lib/useAsk.ts) and
     // ended by the GLOBAL session:complete/session:error handlers in App.tsx.
     runStarted(state, action: PayloadAction<{ sessionId: string }>) {
+      const { sessionId } = action.payload;
+      const last = state.crews[sessionId]?.ids ?? state.agents.filter((a) => a.sessionId === sessionId);
+      state.crews[sessionId] = { ids: [], before: last.length };
+      delete state.finished[sessionId];
+      delete state.stops[sessionId];
       state.runActive = true;
-      state.runSessionId = action.payload.sessionId;
+      state.runSessionId = sessionId;
       state.answerSoFar = '';
+      // Those at work now are what there is to see.
+      if (sessionId === (state.activeSessionId ?? state.sessionId)) state.besideTab = 'agents';
       state.said = saidReducer(state.said, { type: 'began', sessionId: action.payload.sessionId });
     },
     answerGrew(state, action: PayloadAction<{ sessionId: string; text: string }>) {
@@ -484,6 +518,8 @@ const appSlice = createSlice({
     // Resume a stored session: replace the live transcript wholesale and make
     // the session current, so the next send continues it server-side.
     loadTranscript(state, action: PayloadAction<{ sessionId: string; messages: ChatMessage[] }>) {
+      // Another chat: what was chosen for the last one does not hold for it.
+      if (state.sessionId !== action.payload.sessionId) { state.beside = 'auto'; state.besideTab = 'agents'; state.changesFile = null; state.selectedNodeId = null; }
       state.messages = action.payload.messages;
       state.sessionId = action.payload.sessionId;
       state.activeSessionId = action.payload.sessionId;
@@ -548,6 +584,8 @@ const appSlice = createSlice({
       state.sessions = state.sessions.filter((s) => s.sessionId !== action.payload);
       if (state.activeSessionId === action.payload) state.activeSessionId = null;
       delete state.composerDrafts[action.payload];
+      delete state.crews[action.payload];
+      delete state.finished[action.payload];
       state.said = state.said.filter((s) => s.sessionId !== action.payload);
     },
     toggleSessionSidebar(state) {
@@ -565,33 +603,10 @@ const appSlice = createSlice({
     dequeueApproval(state, action: PayloadAction<string>) {
       state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== action.payload);
     },
-    clearApprovals(state) {
-      state.pendingApprovals = [];
-    },
-    // Tab bar
-    openTab(state, action: PayloadAction<AppTab>) {
-      const existing = state.openTabs.findIndex((t) => t.id === action.payload.id);
-      if (existing < 0) state.openTabs.push(action.payload);
-      state.activeTabId = action.payload.id;
-    },
-    closeTab(state, action: PayloadAction<string>) {
-      const idx = state.openTabs.findIndex((t) => t.id === action.payload);
-      state.openTabs = state.openTabs.filter((t) => t.id !== action.payload);
-      if (state.activeTabId === action.payload) {
-        state.activeTabId = state.openTabs[Math.max(0, idx - 1)]?.id ?? null;
-      }
-    },
-    setActiveTab(state, action: PayloadAction<string>) {
-      state.activeTabId = action.payload;
-    },
-    setTabDirty(state, action: PayloadAction<{ id: string; dirty: boolean }>) {
-      const tab = state.openTabs.find((t) => t.id === action.payload.id);
-      if (tab) tab.isDirty = action.payload.dirty;
-    },
     // Onboarding
     setOnboardingDone(state, action: PayloadAction<boolean>) {
       state.onboardingDone = action.payload;
-      if (action.payload && state.view === 'onboarding') state.view = 'cockpit';
+      if (action.payload && state.view === 'onboarding') state.view = 'chat';
     },
     // Boardroom plan review
     setPendingPlan(state, action: PayloadAction<PendingPlan | null>) {
@@ -612,17 +627,16 @@ const appSlice = createSlice({
       state.pendingEscalations = state.pendingEscalations.filter((e) => escalationKey(e) !== key);
     },
     /**
-     * Clear the prompt only if it belongs to the session that just ended.
-     * An undefined sessionId means "unattributed event" — clear regardless,
-     * matching how the run-lifecycle handlers treat the same case. Runs can
-     * proceed in the background, so an unconditional clear took away the only
-     * way to answer a DIFFERENT run's still-parked question.
+     * The run of a session is over, and with it all that it asked: a tool, its plan, a section that stopped.
+     * Another one may be waiting for its answers still, and those are the only way to give them. Of an
+     * event that names no session, all go.
      */
-    clearEscalationForSession(state, action: PayloadAction<string | undefined>) {
+    clearQuestions(state, action: PayloadAction<string | undefined>) {
       const id = action.payload;
-      state.pendingEscalations = id
-        ? state.pendingEscalations.filter((e) => e.sessionId !== id)
-        : [];
+      const stays = (asked: { sessionId?: string }): boolean => !!id && !!asked.sessionId && asked.sessionId !== id;
+      state.pendingApprovals = state.pendingApprovals.filter(stays);
+      state.pendingEscalations = state.pendingEscalations.filter(stays);
+      if (state.pendingPlan && !stays(state.pendingPlan)) state.pendingPlan = null;
     },
     // Why panel (run inspector)
     setWhyReport(state, action: PayloadAction<WhyReport>) {
@@ -651,10 +665,6 @@ const appSlice = createSlice({
     setShowPalette(state, action: PayloadAction<boolean>) {
       state.showPalette = action.payload;
     },
-    // Diff review modal
-    setChangesSessionId(state, action: PayloadAction<string | null>) {
-      state.changesSessionId = action.payload;
-    },
     // Continue-elsewhere handoff modal
     setShowContinue(state, action: PayloadAction<boolean>) {
       state.showContinue = action.payload;
@@ -669,18 +679,17 @@ const appSlice = createSlice({
 });
 
 export const {
-  setView, setConnected, setReconnecting, setBackendError, setShowSettings, setMeta, setSessionId, updateCost,
+  setView, setConnected, setReconnecting, setBackendError, setShowSettings, openSettingsAt, setMeta, setSessionId,
   saveComposerDraft, clearComposerDraft,
   setAgents, upsertAgent, appendMessage, finalizeLastMessage, loadTranscript,
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setHelpContext, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
-  enqueueApproval, dequeueApproval, clearApprovals,
-  appendAgentStream, mergeAgentThinking, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
-  openTab, closeTab, setActiveTab, setTabDirty,
+  enqueueApproval, dequeueApproval, clearQuestions,
+  appendAgentStream, mergeAgentThinking, runFinished, runStopped, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
-  setPendingPlan, enqueueEscalation, dequeueEscalation, clearEscalationForSession, setWhyReport, setShowWhyPanel,
+  setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,
-  setShowPalette, setChangesSessionId, setShowContinue,
+  setShowPalette, setBesideTab, changesCame, pickChange, openInCode, openedInCode, setShowContinue,
 } = appSlice.actions;
 
 // ─── Store ────────────────────────────────────────────────────────────────────

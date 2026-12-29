@@ -6,6 +6,7 @@ import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, matters, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, showsThatTestsRan, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
+import { lookWhereKept, oneNameOf, stateOf } from '../../tools/utils/before.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { isSetting } from '../knowledge/project-settings.js';
@@ -50,7 +51,7 @@ import {
   buildTextToolReminder,
 } from '../../tools/text-tool-parser.js';
 import { truncateForContext } from '../../utils/truncate.js';
-import { leavesBase } from '../../utils/real-path.js';
+import { leavesBase, realPathOf } from '../../utils/real-path.js';
 import { classifyProviderError } from '../router/provider-errors.js';
 import {
   evaluateAcceptance, failures, undecided, type AcceptanceResult,
@@ -744,6 +745,51 @@ export class T3Worker extends BaseTier implements Steerable {
     this.router = router;
     this.toolRegistry = toolRegistry;
     this.context = new ContextManager();
+  }
+
+  /**
+   * How it has just left the files it changed, and those its commands changed that the run had kept
+   * (by their path in the project).
+   * What differs from that later is somebody else's doing, and is not undone with it.
+   */
+  private async noteLeft(kept: readonly string[], changed: readonly string[], found?: ReadonlyMap<string, string>, named: { writes: readonly string[]; deletes: readonly string[] } = { writes: [], deletes: [] }): Promise<void> {
+    if (!this.store?.keepsFiles || !(kept.length || changed.length || found?.size)) return;
+    const known = this.store.filesKept(this.taskId);
+    const files = new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f)), ...(found?.keys() ?? [])]);
+    for (const file of files) {
+      const it = known.get(file);
+      if (!it) continue;
+      const now = await lookWhereKept(file, it.real);
+      const mark = stateOf(now);
+      const before = found?.get(file);
+      if (before === mark) continue;
+      // What a command names is its doing. The rest changed while it went on, and the person may have saved a file meanwhile.
+      // A folder that it names (`mkdir -p src`, `cp a.txt src`) is not each file in it, but for those that are gone with it.
+      const gone = 'content' in now && now.content === null;
+      const its = before === undefined || kept.includes(file) || named.writes.includes(file)
+        || (gone && named.deletes.some((at) => file === at || file.startsWith(at.endsWith(path.sep) ? at : at + path.sep)));
+      // Another worker of the run has left it so meanwhile, with a tool of its own, and said as much.
+      if (!its && this.store.filesLeft(this.taskId).get(file)?.mark === mark) continue;
+      if (!its) this.store.fileUnsure(this.taskId, file, it.own ? null : before, mark);
+      else if (it.own || before === undefined) this.store.fileLeft(this.taskId, file, mark);
+      else this.store.fileChanged(this.taskId, file, before, mark);
+    }
+  }
+
+  /**
+   * How the files are that the chat's runs have kept, before a command of this one, which may write any of them: what somebody else made of
+   * one since the run wrote it would pass for the command's own work. One whose place leads elsewhere by
+   * now is somebody else's doing, too, and not read.
+   */
+  private async noteFound(): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    if (!this.store?.keepsFiles) return found;
+    for (const [file, { real }] of this.store.filesKept(this.taskId)) {
+      const mark = stateOf(await lookWhereKept(file, real));
+      found.set(file, mark);
+      this.store.fileFound(this.taskId, file, mark);
+    }
+    return found;
   }
 
   setStore(store: MemoryStore, sessionId: string): void {
@@ -2118,6 +2164,10 @@ export class T3Worker extends BaseTier implements Steerable {
 
     this.emit('tool:call', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), input: this.localOnlyMatch ? {} : tc.input });
     const toolStartMs = Date.now();
+    /** The files it kept as they were, about to change them. */
+    const kept: string[] = [];
+    /** And, before a command, how the run's files were. */
+    let found: Map<string, string> | undefined;
     // A picture is of the page after the last browser action. One that ran
     // since and sent none — a fill, or a page whose picture was withheld —
     // leaves the older picture showing a page that is no longer there, under
@@ -2132,11 +2182,29 @@ export class T3Worker extends BaseTier implements Steerable {
     // A read-only command (git status, ls, cat) writes nothing: no window, so a
     // change made meanwhile by someone else is never taken for the run's.
     const runsCommand = tc.name === 'shell' || tc.name === 'run_code';
+    // Git, too, or a server's tool, says nothing of the files it writes. Cascade's own file tools do.
+    const risk = touches ?? assessRisk(tc.name, tc.input, this.artifactRoot());
+    // Most of what git does is with its own store: `add`, `commit` and `push` leave the files as they are.
+    const gitWrites = tc.name === 'git' && ['checkout', 'pull', 'stash'].includes(String(tc.input['operation']));
+    const mayWriteAny = !this.isFileOperation(tc.name) && !callReadsOnly(tc.name, tc.input) && (tc.name === 'git' ? gitWrites : runsCommand || risk.level !== 'safe');
+    /**
+     * What it says it writes, or takes away. Git's words are files only after `--`, in the folder it runs in: any
+     * other may as well be a branch, a commit, a remote or a message, even where there is a file of that name.
+     */
+    const args = gitWrites && tc.input['operation'] !== 'pull' && Array.isArray(tc.input['args']) ? (tc.input['args'] as unknown[]).map(String) : [];
+    const gitFiles = args.includes('--') ? args.slice(args.indexOf('--') + 1) : [];
+    const gitIn = path.resolve(this.artifactRoot(), typeof tc.input['cwd'] === 'string' ? tc.input['cwd'] : '.');
+    const named = {
+      writes: [...(risk.writes ?? []).map((file) => oneNameOf(realPathOf(file), this.artifactRoot())), ...gitFiles.filter(Boolean).map((a) => oneNameOf(realPathOf(path.resolve(gitIn, a)), this.artifactRoot()))],
+      deletes: (risk.deletes ?? []).map((file) => oneNameOf(realPathOf(file), this.artifactRoot())),
+    };
     const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
       ? noteRunCommand()
       : undefined;
     try {
       this.noteRan(tc.name);
+      // One that only reads leaves them as they are: what differs after it is somebody else's doing.
+      if (mayWriteAny) found = await this.noteFound();
       const result = await this.toolRegistry.execute(tc.name, tc.input, {
         tierId: this.id,
         sessionId: this.taskId,
@@ -2148,9 +2216,12 @@ export class T3Worker extends BaseTier implements Steerable {
         mayRead: this.mayRead,
         noteRead: this.noteRead,
         isOffline: this.isOffline,
-        saveSnapshot: async (path, content) => {
-          this.store?.addFileSnapshot(this.taskId, path, content);
-        },
+        ...(this.store?.keepsFiles ? { saveSnapshot: async (file, before) => {
+          // A link that is deleted goes alone, without the file it leads to.
+          const as = tc.name === 'file_delete' && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ? file : oneNameOf(before.real, this.artifactRoot());
+          this.store?.addFileSnapshot(this.taskId, as, before);
+          kept.push(as);
+        } } : {}),
         sendPeerSync: (to, syncType, content) => {
           // Peers may run on cloud models: what a local-only subtask knows stays here.
           if (this.localOnlyMatch) {
@@ -2178,6 +2249,7 @@ export class T3Worker extends BaseTier implements Steerable {
       });
       commandEnded?.();
       const changed = commandOver?.() ?? [];
+      await this.noteLeft(kept, runsCommand ? [] : changed, found, named);
       if (this.audit) {
         this.audit.toolCall(this.id, tc.name, tc.input);
         if (this.isFileOperation(tc.name)) {
@@ -2221,7 +2293,7 @@ export class T3Worker extends BaseTier implements Steerable {
       const withdrawn = [...this.added].filter((file) => !this.isThere(file));
       this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter((file) => matters(file, gone)), ...await this.partsOf(withdrawn)], text);
       this.removed.push(...[...gone, ...goneThere].filter(isToRead), ...withdrawn.filter((file) => isToRead(file) && !isLeftBehind(file)));
-      for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
+      for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.didWrite(file);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
@@ -2229,7 +2301,7 @@ export class T3Worker extends BaseTier implements Steerable {
         if (!now || now === before.get(p)) continue;
         board?.noteAuthor(this.id, p, !before.get(p));
         // A document's tool says in words that it could not: what it wrote shows here.
-        if (!runsCommand && this.inProject(p)) this.wrote.add(this.inProject(p));
+        if (!runsCommand && this.inProject(p)) this.didWrite(this.inProject(p));
       }
       if (this.workThere) for (const file of this.wrote) if (!file.startsWith('.cascade/') && !this.workThere.includes(file) && this.isThere(file)) this.added.add(file);
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
@@ -2242,7 +2314,11 @@ export class T3Worker extends BaseTier implements Steerable {
       return rewriteNote ? `${text}${rewriteNote}` : text;
     } catch (err) {
       commandEnded?.();
-      const changed = commandOver?.() ?? watched?.();
+      // One that failed or was stopped has written what it has.
+      const written = commandOver?.();
+      for (const file of written ?? []) this.didWrite(file);
+      const changed = written ?? watched?.();
+      await this.noteLeft(kept, runsCommand ? [] : changed ?? [], found, named);
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);
       board?.observe(tc.name, tc.input, errMsg, this.id, boardAt, { failed: true, publish: !this.localOnlyMatch });
@@ -3351,6 +3427,12 @@ Begin execution now.`;
   /** A path a tool was given, as it is in the project. '' outside of it. */
   private inProject(name: string): string {
     try { return name && path.relative(this.artifactRoot(), resolveInWorkspace(this.artifactRoot(), name)).split(path.sep).join('/'); } catch { return ''; }
+  }
+
+  /** Of this worker, and of the run: what a worker says at its end is lost where its section is done once more, or the run fails. */
+  private didWrite(file: string): void {
+    this.wrote.add(file);
+    if (!this.localOnlyMatch) this.router.getRunMemory?.(this.artifactRoot())?.noteWrote?.(file);
   }
 
   private isSecondLook(): boolean { return this.assignment?.subtaskId.startsWith(SECOND_LOOK_SECTION_ID) ?? false; }

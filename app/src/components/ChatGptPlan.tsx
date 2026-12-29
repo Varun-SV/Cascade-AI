@@ -20,7 +20,7 @@ export function useChatGptPlan(): { view: PlanViewState | null; refresh: () => v
 
 const btn = (primary: boolean): React.CSSProperties => ({
   padding: '7px 14px', fontSize: 13, borderRadius: 6, cursor: 'pointer',
-  background: primary ? 'linear-gradient(135deg, var(--accent), var(--accent-2))' : 'var(--bg-raised)',
+  background: primary ? 'var(--cta)' : 'var(--bg-raised)',
   color: primary ? '#fff' : 'var(--text)', border: primary ? 'none' : '1px solid var(--border)',
 });
 

@@ -1,3 +1,4 @@
+import { useBackStep } from '../lib/back.js';
 import { useEffect, useState, useCallback } from 'react';
 import { X, Download, Trash2, Loader2, Folder, Eye } from 'lucide-react';
 import { fetchFiles, deleteFile, fileDownloadUrl, fetchFileText, type CloudFile } from '../lib/api.js';
@@ -69,6 +70,7 @@ export default function FilesPanel({ onClose, onUpgrade }: { onClose: () => void
   const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
   const nearFull = pct >= 90;
 
+  useBackStep(true, onClose);
   return (
     <div className="fixed inset-0 z-40 flex justify-end" onClick={onClose}>
       <div className="absolute inset-0 bg-black/30" />

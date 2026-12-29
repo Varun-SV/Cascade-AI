@@ -1,11 +1,10 @@
-import type { ViewMode } from '../store/index.js';
+import type { AppState, ViewMode } from '../store/index.js';
 
 /**
- * Where "New chat" in the session sidebar leaves you. Mission Control and Chat
- * both run a session in place, so the fresh one starts where you are; any other
- * view (Insights, Browser) has nowhere to type, so it opens Chat. Returns null
- * when the view should stay as it is.
+ * Where a chat that is asked for is shown, a new one or another. Beside the code, where the chat has its
+ * place there; from every other view, and from the code without one, in the chat view: there would be
+ * nothing of it to see, and nowhere to type. Null where the view stays as it is.
  */
-export function newChatView(view: ViewMode): ViewMode | null {
-  return view === 'cockpit' || view === 'chat' || view === 'code' ? null : 'chat';
+export function chatView({ view, codeChatVisible }: Pick<AppState, 'view' | 'codeChatVisible'>): ViewMode | null {
+  return view === 'chat' || (view === 'code' && codeChatVisible) ? null : 'chat';
 }

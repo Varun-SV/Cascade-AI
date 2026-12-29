@@ -19,9 +19,11 @@ import type { EscalationContext,
   StreamChunk,
   TaskComplexity,
   TierRole,
+  T2Result,
   T3Result
 } from '../types.js';
 import { CascadeRouter } from './router/index.js';
+import { SpendLog } from './router/spending.js';
 import { isPlanBilled } from './router/pricing.js';
 import { budgetNote, directAnswerPrompt, plannedCallUsd, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK } from './router/run-budget.js';
 import { T1Administrator, type PlanApprovalDecision, type TaskPlan } from './tiers/t1-administrator.js';
@@ -1168,9 +1170,15 @@ export class Cascade extends EventEmitter {
     // Everything else the router reads per call (knowledge.factsExtraction…)
     // it reads from its own copy, which has to be this one too.
     else if (this.initialized) this.router.adoptConfig(this.config);
+    if (this.initialized) this.noteSpending();
     // Auto's analyzer holds its bias from when it was made: made again (or
     // dropped) when Auto or its bias changes, so the next run routes by it.
     if (before.cascadeAuto !== this.config.cascadeAuto || before.autoBias !== this.config.autoBias) this.refreshTaskAnalyzer();
+  }
+
+  /** The desktop and the terminal set it for every run. A program that asks for a limit of a day has one, too, from then on. */
+  private noteSpending(): void {
+    if (this.config.budget?.dailyBudgetUsd && !this.router.notesSpending) this.router.setSpending(SpendLog.ofThisComputer().for());
   }
 
   private refreshTaskAnalyzer(): void {
@@ -1868,6 +1876,7 @@ export class Cascade extends EventEmitter {
 
     this.initPromise = (async () => {
       await this.router.init(this.config);
+      this.noteSpending();
 
       // The workspace's .cascadeignore reaches the tools here; the built-in
       // protected paths are in force from construction. Nothing used to pass
@@ -1883,6 +1892,7 @@ export class Cascade extends EventEmitter {
         spendPct: number;
         warnAtPct: number;
         remainingUsd: number;
+        limit?: 'day' | 'chat';
       }) => {
         this.emit('budget:warning', payload);
       });
@@ -2743,6 +2753,8 @@ ${prompt}`
     const runBreaker = new RunBreaker(this.config.budget?.failureThreshold, this.config.keysPlace);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let t2Results: any[] = [];
+    /** Of those who work in no section: a lone worker, and a second look. */
+    const wrote = new Set<string>();
     let runError: unknown = null;
 
     // ── Fetch Identity System Prompt ────────────
@@ -2828,6 +2840,7 @@ ${prompt}`
         ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router, this.toolRegistry) }),
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
+      for (const file of result.wrote ?? []) wrote.add(file);
       const said = typeof result.output === 'string' ? result.output.trim() : '';
       const through = lookedThrough(result, theWork(taskId, this.router, this.toolRegistry));
       return `${answer}\n\n---\n\n${said && through ? said : unfinishedNote([result])}`;
@@ -2864,6 +2877,7 @@ ${prompt}`
       };
       steering?.attach(t3);
       const t3Result = await t3.execute(assignment, taskId, options.signal);
+      for (const file of t3Result.wrote ?? []) wrote.add(file);
       finalOutput = typeof t3Result.output === 'string' ? t3Result.output : JSON.stringify(t3Result.output);
       // Also, and most of all, when its own check still had doubts.
       if (forceTier !== 'T3' && t3Result.status !== 'FAILED') finalOutput = await lookAgain(finalOutput);
@@ -3158,6 +3172,7 @@ ${prompt}`
 
     const stats = this.router.getRunStats();
     const durationMs = Date.now() - startMs;
+    const limit = this.router.limitHit();
     finalOutput = plainFileLinks(finalOutput);
 
     // Opt-in: distill this finished session into durable project knowledge so
@@ -3182,6 +3197,9 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results,
+      ...(limit ? { limit } : {}),
+      wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote, ...this.filesOfRun().wrote])],
+      took: this.filesOfRun().took,
       durationMs,
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,
@@ -3334,6 +3352,7 @@ ${prompt}`
     // second one gave /why duplicate entries for a single switch and inflated
     // anything counting the trail.
 
+    const limit = this.router.limitHit(); // it may have cut the one call short
     const stats = this.router.getRunStats();
     return {
       output: result.content || streamed,
@@ -3347,12 +3366,18 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results: [],
+      ...(limit ? { limit } : {}),
       durationMs: Date.now() - startMs,
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,
       costByFeature: stats.costByFeature,
       costPercentByTier: this.router.getTierCostPercentages(stats),
     };
+  }
+
+  /** What the last run, or the one going on, has done to files so far: of one that failed there is no result to say so. */
+  filesOfRun(): { wrote: string[]; took: string[] } {
+    return this.router.peekRunMemory?.()?.filesOfRun?.() ?? { wrote: [], took: [] };
   }
 
   /**

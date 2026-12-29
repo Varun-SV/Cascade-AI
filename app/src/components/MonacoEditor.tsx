@@ -1,4 +1,6 @@
+import '../lib/monaco.js';
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
+import { editorColor } from '../lib/editor-color.js';
 import { useAppSelector } from '../store/index.js';
 
 interface Props {
@@ -11,14 +13,12 @@ interface Props {
 }
 
 function cssVar(name: string, fallback: string): string {
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
+  return editorColor(getComputedStyle(document.documentElement).getPropertyValue(name), fallback);
 }
 
 // Define editor themes whose chrome (background, gutter, line highlight) matches
 // the app's design tokens, while inheriting Monaco's base syntax colors.
-// Exported for the DiffEditor in ChangesModal, which needs the same themes.
-export function defineThemes(monaco: Monaco): void {
+function defineThemes(monaco: Monaco): void {
   monaco.editor.defineTheme('cascade-dark', {
     base: 'vs-dark', inherit: true, rules: [],
     colors: {

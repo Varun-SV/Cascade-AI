@@ -341,6 +341,7 @@ More: [Docs: dictation](https://cascadeai.in/docs/dictation)
 
 All in the web app, hosted or self-hosted:
 
+- **[On your phone](https://cascadeai.in/docs/on-your-phone)** it has pages of its own, opens from your home screen like an app, and keeps the answers that came while you were away in an inbox.
 - **[Projects](https://cascadeai.in/docs/projects)** group chats, with instructions every run in them follows.
 - **[Share a chat](https://cascadeai.in/docs/sharing)** by a link anyone can read, as it was when you shared it, with or without a receipt of which models answered and for how much. End it at any time.
 - **[Scheduled tasks](https://cascadeai.in/docs/scheduled-tasks)** run every hour, day, weekday, week or month with your computer off, and keep their answers in one chat. They use model keys you choose to save on the server, and your connectors only where you allow it.
@@ -408,7 +409,7 @@ More: [docs/mcp-oauth.md](docs/mcp-oauth.md), [docs/connectors-broker.md](docs/c
 - **Spend & savings report** (web app): what your runs cost, with the all-T1 comparison, by day and period (today, 7 days, 30 days, all time), with a per-tier and per-model breakdown. Only numbers are stored, never prompts or replies. Memory building and skill suggestions show up there too.
 - **Live cost** in every surface: tokens, USD and the all-T1 comparison per run (`/cost` in the CLI).
 - **Per-run caps:** *Max tokens per run* (default 200k) and a *per-run cost cap*. A run plans within its cap, and at 80% starts no new work and writes the answer from what is done, so you still get one.
-- **Session and daily caps** (CLI and SDK config): `budget.sessionBudgetUsd`, `budget.dailyBudgetUsd` (`/budget set <$>`, `/budget clear`), with a warning at `budget.warnAtPct` (default 80). `/continue` resumes a run that hit its token cap.
+- **Session and daily caps:** `budget.sessionBudgetUsd` for a session or chat (`/budget set <$>`, `/budget clear` in the CLI), `budget.dailyBudgetUsd` for all that is spent on this computer from midnight to midnight, in the CLI and the desktop app together. It holds the runs of the project it is set in; a model without a known price can't be counted. With a warning at `budget.warnAtPct` (default 80). `/continue` resumes a run that hit its token cap.
 - **Plan limits** on Cascade Cloud: Free is 20 runs a day, Pro 200 (resets at midnight UTC), plus a daily allowance of hosted browser sessions where a deployment offers them.
 
 ### Conversation branches

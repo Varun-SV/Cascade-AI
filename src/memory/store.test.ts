@@ -80,9 +80,9 @@ describe('MemoryStore runtime persistence', () => {
     });
 
     // Test snapshots
-    store.addFileSnapshot(sessionId, 'file1.txt', 'v1 content');
-    store.addFileSnapshot(sessionId, 'file1.txt', 'v2 content (ignored for rollback)');
-    store.addFileSnapshot(sessionId, 'file2.txt', 'v1 content of file2');
+    store.addFileSnapshot(sessionId, 'file1.txt', { content: 'v1 content', real: 'file1.txt' });
+    store.addFileSnapshot(sessionId, 'file1.txt', { content: 'v2 content (ignored for rollback)', real: 'file1.txt' });
+    store.addFileSnapshot(sessionId, 'file2.txt', { content: 'v1 content of file2', real: 'file2.txt' });
 
     const snapshots = store.getLatestFileSnapshots(sessionId);
     expect(snapshots).toHaveLength(2);
@@ -102,6 +102,40 @@ describe('MemoryStore runtime persistence', () => {
     expect(branchSnaps.find(s => s.filePath === 'file1.txt')?.content).toBe('v1 content');
 
     store.close();
+  });
+});
+
+describe('files as they were before a run', () => {
+  it.skipIf(!hasSqlite)('are taken for a run, which is no chat, by a database of before too', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-files-'));
+    tempDirs.push(dir);
+    const old = openSqlite(path.join(dir, 'memory.db'));
+    old.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, identity_id TEXT NOT NULL, workspace_path TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}');
+      CREATE TABLE file_snapshots (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, file_path TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL, FOREIGN KEY (session_id) REFERENCES sessions(id));
+      INSERT INTO sessions VALUES ('chat', 't', '', '', 'default', '', '{}');
+      INSERT INTO file_snapshots VALUES ('1', 'chat', '/a', 'kept', '2026-01-01T00:00:00.000Z');
+    `);
+    old.close();
+    const store = new MemoryStore(path.join(dir, 'memory.db'));
+    expect(store.getLatestFileSnapshots('chat')).toEqual([{ filePath: '/a', content: 'kept', real: '/a' }]);
+    store.addFileSnapshot('a-run', '/b', { content: 'text', real: '/really/b', mode: 0o755 });
+    store.addFileSnapshot('a-run', '/c', { content: new Uint8Array([0, 255, 128]), real: '/c' });
+    store.addFileSnapshot('a-run', '/d', { content: null, real: '/d' });
+    // How a run left a file is noted of those it kept only.
+    store.fileLeft('a-run', '/b', 'm1'); store.fileLeft('a-run', '/b', 'm2'); store.fileLeft('a-run', '/z', 'm');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(store.getLatestFileSnapshots('a-run')).toEqual([{ filePath: '/b', content: 'text', real: '/really/b', mode: 0o755 }, { filePath: '/c', content: new Uint8Array([0, 255, 128]), real: '/c' }, { filePath: '/d', content: null, real: '/d' }]);
+    expect([...store.filesLeft('a-run')]).toEqual([['/b', { mark: 'm2' }]]);
+    // Those of more than a week ago go.
+    store.keepFiles();
+    expect(store.getLatestFileSnapshots('chat')).toEqual([]);
+    expect(store.getLatestFileSnapshots('a-run')).toHaveLength(3);
+    store.close();
+    // Opened once more, it is as it was.
+    const again = new MemoryStore(path.join(dir, 'memory.db'));
+    expect(again.getLatestFileSnapshots('a-run')).toHaveLength(3);
+    again.close();
   });
 });
 

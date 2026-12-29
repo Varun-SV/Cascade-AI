@@ -46,6 +46,8 @@ const store = {
   endRun: () => {},
   getSession: () => undefined,
   addRun: () => {},
+  addChatRun: () => {},
+  chatRuns: () => [],
 } as unknown as never;
 
 type Ended = { sessionId: string; taskId?: string };

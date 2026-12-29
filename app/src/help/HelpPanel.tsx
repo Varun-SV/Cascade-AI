@@ -22,7 +22,6 @@ interface TutorialModule { VIDEO_ID: string; steps: TourStep[]; docs: string }
 const CONTEXT_MAP: Record<string, { title: string; module: TutorialModule }> = {
   'provider-setup': { title: 'Provider Setup', module: providerSetup },
   'how-tiers-work': { title: 'How Tiers Work', module: howTiersWork },
-  cockpit: { title: 'Running Your First Task', module: firstTask },
   chat: { title: 'Running Your First Task', module: firstTask },
   code: { title: 'Running Your First Task', module: firstTask },
   'cost-analytics': { title: 'Cost & Analytics', module: costAnalytics },

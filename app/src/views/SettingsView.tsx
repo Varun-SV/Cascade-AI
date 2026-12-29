@@ -3,7 +3,7 @@ import type { Socket } from 'socket.io-client';
 import { addressableEndpoints, endpointAfterSnapshot } from '../lib/endpoints';
 import { fieldFromSnapshot, numberFieldFromSnapshot } from '../lib/snapshot-apply';
 import { canHydrate, canSerialize, type SettingsSection } from '../lib/form-state';
-import { X, Monitor, Sun, Moon, Sparkles, RefreshCw, List } from 'lucide-react';
+import { Boxes, Cloud, Database, Download, FolderOpen, KeyRound, List, Monitor, Moon, Palette, Plug, RefreshCw, SlidersHorizontal, Sparkles, Sun, Wallet, X } from 'lucide-react';
 import { useAppDispatch, useAppSelector, type ThemePref } from '../store/index.js';
 import { setShowSettings } from '../store/index.js';
 import { ReadAloudRow } from '../components/ReadAloud.js';
@@ -22,6 +22,13 @@ import { DEPTHS, DEPTH_HINT, DEPTH_LABELS } from '../lib/depth.js';
 
 type Tab = 'keys' | 'models' | 'budget' | 'connectors' | 'cloudRuns' | 'workspaces' | 'advanced' | 'data' | 'appearance' | 'updates';
 type Bias = 'balanced' | 'quality' | 'cost';
+
+const SECTIONS: ReadonlyArray<{ id: Tab; label: string; icon: typeof X }> = [
+  { id: 'keys', label: 'Providers', icon: KeyRound }, { id: 'models', label: 'Models', icon: Boxes }, { id: 'budget', label: 'Budget', icon: Wallet },
+  { id: 'appearance', label: 'Appearance', icon: Palette }, { id: 'connectors', label: 'Connectors', icon: Plug }, { id: 'cloudRuns', label: 'Cloud runs', icon: Cloud },
+  { id: 'workspaces', label: 'Workspaces', icon: FolderOpen }, { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal }, { id: 'data', label: 'Data', icon: Database },
+  { id: 'updates', label: 'Updates', icon: Download },
+];
 
 /** Advanced config knobs surfaced 1:1 from the core schema. */
 interface AdvancedSettings {
@@ -133,7 +140,10 @@ interface Props { socket: Socket | null }
 
 export function SettingsView({ socket }: Props) {
   const dispatch = useAppDispatch();
-  const [tab, setTab] = useState<Tab>('keys');
+  const at = useAppSelector((s) => s.app.settingsAt);
+  const [tab, setTab] = useState<Tab>(SECTIONS.find(({ id }) => id === at)?.id ?? 'keys');
+  /** Something was typed or chosen since it was last saved. */
+  const [touched, setTouched] = useState(false);
   const themePref = useAppSelector((s) => s.app.themePref);
 
   // API keys (sent under the Cascade ProviderType used by the core)
@@ -574,57 +584,30 @@ export function SettingsView({ socket }: Props) {
     // Keys are now stored; clear the inputs so placeholders show "key set".
     setAnthropicKey(''); setOpenaiKey(''); setGeminiKey(''); setOcKey('');
     setSaved(true);
+    setTouched(false);
     setTimeout(() => setSaved(false), 2000);
   };
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 200,
-      background: 'rgba(0,0,0,0.6)',
-      backdropFilter: 'blur(3px)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      animation: 'fadeIn 0.2s var(--ease)',
-    }} onClick={() => dispatch(setShowSettings(false))}>
-      <div style={{
-        width: 480, background: 'var(--bg-surface)',
-        border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-lg)',
-        boxShadow: 'var(--shadow-3)',
-        overflow: 'hidden',
-        // The panel must never outgrow the window (multiple Azure deployment
-        // rows used to push the footer/Save off-screen with no way to scroll):
-        // header/tabs/footer stay pinned, the content area scrolls.
-        maxHeight: '86vh', display: 'flex', flexDirection: 'column',
-      }} onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div style={{ padding: '15px 18px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-          <span style={{ fontWeight: 700, fontSize: 14, flex: 1, letterSpacing: '-0.2px' }}>Settings</span>
-          <button onClick={() => dispatch(setShowSettings(false))} title="Close (Esc)" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', padding: 4, borderRadius: 5, transition: 'color var(--dur), background var(--dur)' }}
-            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = 'var(--text)'; (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)'; }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = 'var(--text-muted)'; (e.currentTarget as HTMLElement).style.background = 'transparent'; }}>
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* Tabs */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', padding: '0 18px', flexShrink: 0 }}>
-          {(['keys', 'models', 'budget', 'connectors', 'cloudRuns', 'workspaces', 'advanced', 'data', 'appearance', 'updates'] as Tab[]).map((t) => (
-            <button key={t} onClick={() => setTab(t)} style={{
-              background: 'none', border: 'none', cursor: 'pointer', padding: '10px 10px',
-              fontSize: 12, fontWeight: tab === t ? 600 : 400,
-              color: tab === t ? 'var(--accent)' : 'var(--text-muted)',
-              borderBottom: tab === t ? '2px solid var(--accent)' : '2px solid transparent',
-              marginBottom: -1, transition: 'color 0.12s', whiteSpace: 'nowrap',
-            }}>
-              {t === 'keys' ? 'Providers' : t === 'models' ? 'Models' : t === 'budget' ? 'Budget' : t === 'connectors' ? 'Connectors' : t === 'cloudRuns' ? 'Cloud runs' : t === 'workspaces' ? 'Workspaces' : t === 'advanced' ? 'Advanced' : t === 'data' ? 'Data' : t === 'appearance' ? 'Appearance' : 'Updates'}
-            </button>
+    // A click beside it closes it, but never over something that was typed: a key is not quickly had again.
+    <div className="cx-over" onMouseDown={(e) => { if (e.target === e.currentTarget && !touched) dispatch(setShowSettings(false)); }}>
+      <div className="cx-settings" role="dialog" aria-modal="true" aria-label="Settings" onInput={() => setTouched(true)}>
+        <nav aria-label="Settings">
+          <h1>Settings</h1>
+          {SECTIONS.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" className="cx-row" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><Icon size={16} /> {label}</button>
           ))}
+        </nav>
+        <div className="cx-settings-head">
+          <h2>{SECTIONS.find((x) => x.id === tab)?.label}</h2>
+          <button type="button" className="cx-icon" aria-label="Close" title="Close (Esc)" onClick={() => dispatch(setShowSettings(false))}><X size={16} /></button>
         </div>
 
-        {/* Content — scrolls within the height-capped panel */}
-        <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14, minHeight: 220, flex: 1, overflowY: 'auto' }}>
+        {/* It scrolls; what is around it, the way to save above all, stays in sight. */}
+        <div className="cx-settings-body" key={tab}>
           {tab === 'keys' && (
             <>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
                 Keys are stored in your local Cascade config and never sent to any server other than the model provider.
               </p>
               <ChatGptPlanSection />
@@ -636,7 +619,7 @@ export function SettingsView({ socket }: Props) {
                 { id: 'gemini', label: 'Google', val: geminiKey, set: setGeminiKey, placeholder: 'AIza…', url: geminiUrl, setUrl: touchEndpoint('gemini', setGeminiUrl) },
               ].map(({ id, label, val, set, placeholder, url, setUrl }) => (
                 <div key={label}>
-                  <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+                  <label style={{ fontSize: 12.5, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
                     {label}
                     {providersWithKey.includes(id) && (
                       <span style={{ color: 'var(--success)', marginLeft: 6 }}>• key set</span>
@@ -644,78 +627,78 @@ export function SettingsView({ socket }: Props) {
                   </label>
                   <input type="password" value={val} onChange={(e) => set(e.target.value)}
                     placeholder={providersWithKey.includes(id) ? '•••••••• (leave blank to keep)' : placeholder}
-                    style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none', boxSizing: 'border-box' }} />
+                    style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
                   <input type="text" value={url} onChange={(e) => setUrl(e.target.value)}
                     placeholder={`Gateway URL — blank for ${label}'s own API`}
-                    style={{ width: '100%', marginTop: 4, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', padding: '6px 10px', fontSize: 11, fontFamily: 'var(--font-mono)', outline: 'none', boxSizing: 'border-box' }} />
+                    style={{ width: '100%', marginTop: 4, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', padding: '6px 10px', fontSize: 12.5, fontFamily: 'var(--font-mono)', outline: 'none', boxSizing: 'border-box' }} />
                   {!providersWithKey.includes(id) && <KeyHelp provider={id} name={label} apiKey={val} />}
                 </div>
               ))}
               <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <label style={{ fontSize: 11, color: 'var(--text-muted)', flex: 1 }}>
+                  <label style={{ fontSize: 12.5, color: 'var(--text-muted)', flex: 1 }}>
                     Azure OpenAI — each deployment is its own resource/endpoint
                   </label>
                   <button onClick={addAzureRow} type="button" style={{
                     background: 'none', border: '1px solid var(--border)', borderRadius: 5, cursor: 'pointer',
-                    color: 'var(--text-muted)', fontSize: 11, padding: '3px 8px',
+                    color: 'var(--text-muted)', fontSize: 12.5, padding: '3px 8px',
                   }}>+ Add deployment</button>
                 </div>
                 {azureDeployments.length === 0 && (
-                  <p style={{ fontSize: 11, color: 'var(--text-dim)', margin: 0 }}>No Azure deployments configured yet.</p>
+                  <p style={{ fontSize: 12.5, color: 'var(--text-dim)', margin: 0 }}>No Azure deployments configured yet.</p>
                 )}
                 {azureDeployments.map((row, i) => (
                   <div key={row.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--bg-raised)', borderRadius: 6 }}>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <input type="text" value={row.label} onChange={(e) => updateAzureRow(row.id, { label: e.target.value })}
                         placeholder={`Label (e.g. prod-${i + 1})`}
-                        style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                        style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                       <button onClick={() => removeAzureRow(row.id)} title="Remove this deployment" type="button" style={{
                         background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-dim)', fontSize: 15, lineHeight: 1, padding: '0 4px',
                       }}>×</button>
                     </div>
                     <input type="text" value={row.baseUrl} onChange={(e) => updateAzureRow(row.id, { baseUrl: e.target.value })}
                       placeholder="https://your-resource.openai.azure.com"
-                      style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                      style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                     <div style={{ display: 'flex', gap: 8 }}>
                       <input type="password" value={row.apiKey} onChange={(e) => updateAzureRow(row.id, { apiKey: e.target.value })}
                         placeholder={row.hasKey ? '•••••••• (leave blank to keep)' : 'API Key'}
-                        style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                        style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                       <input type="text" value={row.deploymentName} onChange={(e) => updateAzureRow(row.id, { deploymentName: e.target.value })}
                         placeholder="Deployment name"
-                        style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                        style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                     </div>
                     <input type="text" value={row.apiVersion} onChange={(e) => updateAzureRow(row.id, { apiVersion: e.target.value })}
                       placeholder="API version (default 2024-08-01-preview)"
-                      style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                      style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                   </div>
                 ))}
               </div>
               <div>
-                <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+                <label style={{ fontSize: 12.5, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
                   OpenAI-Compatible (vLLM / llama.cpp / LM Studio …)
                   {providersWithKey.includes('openai-compatible') && (<span style={{ color: 'var(--success)', marginLeft: 6 }}>• key set</span>)}
                 </label>
                 <input type="password" value={ocKey} onChange={(e) => setOcKey(e.target.value)}
                   placeholder={providersWithKey.includes('openai-compatible') ? '•••••••• (leave blank to keep)' : 'API key (optional for local servers)'}
-                  style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none', boxSizing: 'border-box' }} />
+                  style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
                 <input type="text" value={ocUrl} onChange={(e) => touchEndpoint('openai-compatible', setOcUrl)(e.target.value)}
                   placeholder="Base URL — e.g. http://localhost:8000/v1"
-                  style={{ width: '100%', marginTop: 6, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none', boxSizing: 'border-box' }} />
+                  style={{ width: '100%', marginTop: 6, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
               </div>
               <div>
-                <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Ollama endpoint</label>
+                <label style={{ fontSize: 12.5, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Ollama endpoint</label>
                 <input type="text" value={ollamaUrl} onChange={(e) => touchEndpoint('ollama', setOllamaUrl)(e.target.value)}
                   placeholder="http://localhost:11434"
-                  style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none', boxSizing: 'border-box' }} />
+                  style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
               </div>
               <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                <label style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                   Web search works without any of these: the <code>web_search</code> tool searches the Open Web, several free
                   sources at once (DuckDuckGo, Wikipedia, and Stack Overflow, GitHub, arXiv and others when a question is theirs),
                   with no key. A backend below gives fuller, steadier results, and the Open Web stays the fallback if it fails.
                 </label>
-                <span aria-live="polite" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                <span aria-live="polite" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                   Now using:{' '}
                   <b style={{ color: 'var(--text)' }}>
                     {searxngUrl.trim() ? 'SearXNG' : braveKey.trim() || searchKeysSet.brave ? 'Brave Search' : tavilyKey.trim() || searchKeysSet.tavily ? 'Tavily' : 'Free: Open Web (DuckDuckGo, Wikipedia and more), no key needed'}
@@ -723,24 +706,24 @@ export function SettingsView({ socket }: Props) {
                 </span>
                 <input type="text" value={searxngUrl} onChange={(e) => edits('webSearch', setSearxngUrl)(e.target.value)}
                   placeholder="SearXNG URL (self-hosted) — e.g. https://searx.example.com"
-                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input type="password" value={braveKey} onChange={(e) => edits('webSearch', setBraveKey)(e.target.value)}
                     placeholder={searchKeysSet.brave ? 'Brave key •••• (blank to keep)' : 'Brave Search API key'}
-                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                   <input type="password" value={tavilyKey} onChange={(e) => edits('webSearch', setTavilyKey)(e.target.value)}
                     placeholder={searchKeysSet.tavily ? 'Tavily key •••• (blank to keep)' : 'Tavily API key'}
-                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                 </div>
               </div>
               <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                <label style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                   <b style={{ color: 'var(--text)' }}>Proxy.</b> Behind a company proxy? Put its address here and Cascade sends everything through
                   it: model providers, web search and web fetch, and the browser. Leave it empty to use the <code>HTTPS_PROXY</code> /
                   {' '}<code>HTTP_PROXY</code> / <code>NO_PROXY</code> variables set outside Cascade. Models on this computer (localhost, such as
                   Ollama or LM Studio) never go through it.
                 </label>
-                <span aria-live="polite" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                <span aria-live="polite" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                   Now using:{' '}
                   <b style={{ color: 'var(--text)' }}>
                     {proxyUrl.trim() ? 'the address below' : proxyFromEnv ? `the environment (${proxyFromEnv})` : 'no proxy'}
@@ -748,32 +731,32 @@ export function SettingsView({ socket }: Props) {
                 </span>
                 <input type="text" value={proxyUrl} onChange={(e) => edits('proxy', setProxyUrl)(e.target.value)}
                   placeholder="Proxy address — e.g. http://proxy.example.com:3128"
-                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input type="text" value={proxyUser} onChange={(e) => edits('proxy', setProxyUser)(e.target.value)}
                     placeholder="User name (if it asks)" autoComplete="off"
-                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                   <input type="password" value={proxyPass} onChange={(e) => edits('proxy', setProxyPass)(e.target.value)}
                     placeholder={proxyHasPass ? 'Password •••• (blank to keep)' : 'Password'} autoComplete="new-password"
-                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                    style={{ flex: 1, background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
                 </div>
                 <input type="text" value={noProxy} onChange={(e) => edits('proxy', setNoProxy)(e.target.value)}
                   placeholder="No-proxy list — e.g. internal.example.com, 10.0.0.0/8"
-                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 11.5, outline: 'none', boxSizing: 'border-box' }} />
+                  style={{ width: '100%', background: 'var(--bg-overlay)', border: '1px solid var(--border)', borderRadius: 5, color: 'var(--text)', padding: '6px 8px', fontSize: 12.5, outline: 'none', boxSizing: 'border-box' }} />
               </div>
             </>
           )}
 
           {tab === 'models' && (
             <>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
                 Choose a provider and model per tier. <code>Auto</code> lets Cascade pick the best model dynamically.
               </p>
               {([['T1 (Planner)', t1, edits('models', setT1)], ['T2 (Manager)', t2, edits('models', setT2)], ['T3 (Worker)', t3, edits('models', setT3)]] as const).map(([label, sel, setSel]) => {
                 const def = TIER_PROVIDERS.find((p) => p.id === sel.provider) ?? TIER_PROVIDERS[0];
                 return (
                   <div key={label}>
-                    <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>{label}</label>
+                    <label style={{ fontSize: 12.5, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>{label}</label>
                     <div style={{ display: 'flex', gap: 8, minWidth: 0 }}>
                       <select value={sel.provider}
                         onChange={(e) => {
@@ -781,11 +764,11 @@ export function SettingsView({ socket }: Props) {
                           setSel({ provider: next.id, model: next.models[0] ?? '' });
                           fetchModels();
                         }}
-                        style={{ flex: 1, minWidth: 0, maxWidth: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none' }}>
+                        style={{ flex: 1, minWidth: 0, maxWidth: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 13, outline: 'none' }}>
                         {TIER_PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
                       </select>
                       {sel.provider !== 'auto' && (() => {
-                        const fieldStyle = { flex: 1, minWidth: 0, maxWidth: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none', boxSizing: 'border-box' as const };
+                        const fieldStyle = { flex: 1, minWidth: 0, maxWidth: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box' as const };
                         const btnStyle = { flexShrink: 0, width: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', cursor: 'pointer' };
                         // EVERY provider offers its live-discovered models (cloud
                         // catalogs, Azure deployments, local endpoint tags), with
@@ -840,7 +823,7 @@ export function SettingsView({ socket }: Props) {
                               ? 'endpoint reachable, but it returned 0 models'
                               : `endpoint reachable${ocProbe.count && ocProbe.count > 0 ? ` (found ${ocProbe.count} model${ocProbe.count === 1 ? '' : 's'})` : ''} — click Refresh to reload`;
                         return reason ? (
-                          <span style={{ fontSize: 10, color: 'var(--text-muted)', display: 'block', marginTop: 4 }}>
+                          <span style={{ fontSize: 11.5, color: 'var(--text-muted)', display: 'block', marginTop: 4 }}>
                             {reason}. Check the OpenAI-Compatible Base URL in the Providers tab.
                           </span>
                         ) : null;
@@ -859,10 +842,10 @@ export function SettingsView({ socket }: Props) {
 
           {tab === 'appearance' && (
             <>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
                 Choose how Cascade looks. <code>System</code> follows your OS light/dark setting automatically.
               </p>
-              <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block' }}>Theme</label>
+              <label style={{ fontSize: 12.5, color: 'var(--text-muted)', display: 'block' }}>Theme</label>
               <div style={{ display: 'flex', gap: 8 }}>
                 {([
                   { id: 'system', label: 'System', Icon: Monitor },
@@ -879,7 +862,7 @@ export function SettingsView({ socket }: Props) {
                       border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
                       borderRadius: 'var(--radius-md)',
                       color: active ? 'var(--accent)' : 'var(--text-muted)',
-                      fontSize: 12, fontWeight: active ? 600 : 400,
+                      fontSize: 13, fontWeight: active ? 600 : 400,
                       transition: 'all var(--dur) var(--ease)',
                     }}>
                       <Icon size={18} />
@@ -893,38 +876,35 @@ export function SettingsView({ socket }: Props) {
 
           {tab === 'budget' && (
             <>
-              <div>
-                <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Max cost per run (USD)</label>
-                <input type="number" min="0" step="0.01" value={maxCost} onChange={(e) => edits('budget', setMaxCost)(e.target.value)}
-                  placeholder="e.g. 0.50 (leave blank for no cap)"
-                  style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none', boxSizing: 'border-box' }} />
+              <div className="cx-form">
+                <p>The most that may be spent, in dollars. Empty is no limit. At 80% no new work is begun, and the rest pays for writing the answer from what is done.</p>
+                <div>
+                  {[
+                    { label: 'For one run', val: maxCost, set: edits('budget', setMaxCost), step: '0.01' },
+                    { label: 'For one chat', val: sessionBudget, set: edits('budget', setSessionBudget), step: '0.5' },
+                    { label: 'For a day', val: dailyBudget, set: edits('budget', setDailyBudget), step: '0.5' },
+                  ].map(({ label, val, set, step }) => (
+                    <label key={label}>{label}<input type="number" min="0" step={step} value={val} placeholder="No limit" onChange={(e) => set(e.target.value)} /></label>
+                  ))}
+                </div>
+                <p>These hold the work in this project. For the day, all that is spent on this computer counts, in every project and in the terminal, from midnight to midnight. A model whose price is not known can’t be counted. One on this computer, or a plan you pay for elsewhere, costs nothing here.</p>
+                <div>
+                  <label>Most tokens for one run<input type="number" min="0" step="1000" value={maxTokens} placeholder="200000" onChange={(e) => edits('budget', setMaxTokens)(e.target.value)} /></label>
+                  <label>Warn at this part of a limit (%)<input type="number" min="0" step="5" value={warnAt} placeholder="80" onChange={(e) => edits('budget', setWarnAt)(e.target.value)} /></label>
+                </div>
               </div>
               <div>
-                <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 8 }}>Routing bias</label>
+                <label style={{ fontSize: 12.5, color: 'var(--text-muted)', display: 'block', marginBottom: 8 }}>What matters more when a model is chosen</label>
                 {(['balanced', 'quality', 'cost'] as Bias[]).map((b) => (
-                  <label key={b} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginBottom: 8, fontSize: 12 }}>
+                  <label key={b} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginBottom: 8, fontSize: 13 }}>
                     <input type="radio" name="bias" checked={bias === b} onChange={() => edits('budget', setBias)(b)} />
                     <span style={{ fontWeight: bias === b ? 600 : 400, color: bias === b ? 'var(--accent)' : 'var(--text)' }}>
                       {b.charAt(0).toUpperCase() + b.slice(1)}
                     </span>
-                    <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                      {b === 'balanced' ? '— quality × cost (default)' : b === 'quality' ? '— best results, higher cost' : '— cheapest that can do it'}
+                    <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>
+                      {b === 'balanced' ? 'Good results for the money' : b === 'quality' ? 'The best results, at a higher cost' : 'The cheapest one that can do it'}
                     </span>
                   </label>
-                ))}
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                {[
-                  { label: 'Daily budget (USD)', val: dailyBudget, set: edits('budget', setDailyBudget), ph: 'no cap', step: '0.5' },
-                  { label: 'Per-session budget (USD)', val: sessionBudget, set: edits('budget', setSessionBudget), ph: 'no cap', step: '0.5' },
-                  { label: 'Max tokens per run', val: maxTokens, set: edits('budget', setMaxTokens), ph: '200000', step: '1000' },
-                  { label: 'Warn at % of budget', val: warnAt, set: edits('budget', setWarnAt), ph: '80', step: '5' },
-                ].map(({ label, val, set, ph, step }) => (
-                  <div key={label}>
-                    <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>{label}</label>
-                    <input type="number" min="0" step={step} value={val} onChange={(e) => set(e.target.value)} placeholder={ph}
-                      style={{ width: '100%', background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 10px', fontSize: 12, outline: 'none', boxSizing: 'border-box' }} />
-                  </div>
                 ))}
               </div>
             </>
@@ -932,7 +912,7 @@ export function SettingsView({ socket }: Props) {
 
           {tab === 'advanced' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 340, overflowY: 'auto', paddingRight: 4 }}>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
                 Power knobs, written to the same project config the CLI uses. Hover a label for what it does.
               </p>
               <AdvGroup title="Commands">
@@ -973,12 +953,12 @@ export function SettingsView({ socket }: Props) {
 
           {tab === 'data' && (
             <>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
+              <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
                 Export your chats — optionally with memories (the project knowledge the AI has learned, plus your identities) — as a portable JSON bundle.
                 Bundles are <b>plaintext</b> (knowledge is decrypted for portability); treat the file like private data. API keys are never included.
                 Importing never overwrites: chats come in as new sessions, newer facts win, existing identities are kept.
               </p>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
                 <input type="checkbox" checked={includeMemories} onChange={(e) => setIncludeMemories(e.target.checked)} />
                 Include memories (knowledge graph + identities)
               </label>
@@ -997,7 +977,7 @@ export function SettingsView({ socket }: Props) {
                   } catch (err) {
                     setDataStatus(err instanceof Error ? err.message : String(err));
                   }
-                }} style={{ flex: 1, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '9px 12px', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>
+                }} style={{ flex: 1, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '9px 12px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
                   Export all chats…
                 </button>
                 <button onClick={async () => {
@@ -1018,17 +998,17 @@ export function SettingsView({ socket }: Props) {
                   } catch (err) {
                     setDataStatus(err instanceof Error ? err.message : String(err));
                   }
-                }} style={{ flex: 1, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '9px 12px', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>
+                }} style={{ flex: 1, background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '9px 12px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
                   Import…
                 </button>
               </div>
-              {dataStatus && <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, wordBreak: 'break-all' }}>{dataStatus}</p>}
+              {dataStatus && <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, wordBreak: 'break-all' }}>{dataStatus}</p>}
 
               <SpeechModelRow />
               <ReadAloudRow />
 
               <div style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 12 }}>
-                <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.5 }}>
+                <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.5 }}>
                   Permanently delete <b>every</b> chat session and its messages from this machine. Project knowledge
                   (facts) and settings are kept — clear those from the Insights → Knowledge tab. This can’t be undone;
                   export first if you want a copy.
@@ -1046,7 +1026,7 @@ export function SettingsView({ socket }: Props) {
                   } catch (err) {
                     setDataStatus(err instanceof Error ? err.message : String(err));
                   }
-                }} style={{ background: 'var(--danger-soft, rgba(239,68,68,0.1))', border: '1px solid var(--danger)', borderRadius: 6, color: 'var(--danger)', padding: '9px 12px', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>
+                }} style={{ background: 'var(--danger-soft, rgba(239,68,68,0.1))', border: '1px solid var(--danger)', borderRadius: 6, color: 'var(--danger)', padding: '9px 12px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
                   Clear all chat history…
                 </button>
               </div>
@@ -1054,21 +1034,10 @@ export function SettingsView({ socket }: Props) {
           )}
         </div>
 
-        {/* Footer */}
-        <div style={{ padding: '12px 18px', borderTop: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexShrink: 0 }}>
-          {saveError && (
-            <span style={{ flex: 1, fontSize: 11, color: 'var(--danger)', lineHeight: 1.3 }}>{saveError}</span>
-          )}
-          <button onClick={() => dispatch(setShowSettings(false))} style={{
-            background: 'none', border: '1px solid var(--border)', borderRadius: 6,
-            color: 'var(--text-muted)', padding: '7px 16px', fontSize: 12, cursor: 'pointer',
-          }}>Cancel</button>
-          <button onClick={save} style={{
-            background: saved ? 'var(--success)' : 'linear-gradient(135deg, var(--accent), var(--accent-2))',
-            border: 'none', borderRadius: 6, color: '#fff', fontWeight: 600,
-            padding: '7px 22px', fontSize: 12, cursor: 'pointer', transition: 'background 0.15s',
-            boxShadow: 'var(--shadow-1)',
-          }}>{saved ? '✓ Saved' : 'Save'}</button>
+        <div className="cx-settings-foot">
+          {saveError && <span role="alert" style={{ flex: 1, color: 'var(--danger)', fontSize: 12.5, lineHeight: 1.4 }}>{saveError}</span>}
+          <button type="button" className="cx-btn" onClick={() => dispatch(setShowSettings(false))}>Cancel</button>
+          <button type="button" className="cx-btn is-main" onClick={save}>{saved ? '✓ Saved' : 'Save'}</button>
         </div>
       </div>
     </div>
@@ -1080,7 +1049,7 @@ export function SettingsView({ socket }: Props) {
 function AdvGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
-      <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 6 }}>{title}</div>
+      <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 6 }}>{title}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{children}</div>
     </div>
   );
@@ -1089,7 +1058,7 @@ function AdvGroup({ title, children }: { title: string; children: React.ReactNod
 function AdvRow({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
   return (
     <div title={hint} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <span style={{ fontSize: 12, flex: 1, cursor: 'help' }}>{label}</span>
+      <span style={{ fontSize: 13, flex: 1, cursor: 'help' }}>{label}</span>
       {children}
     </div>
   );
@@ -1099,7 +1068,7 @@ function AdvSelect({ label, hint, value, options, labels, onChange }: { label: s
   return (
     <AdvRow label={label} hint={hint}>
       <select value={value} onChange={(e) => onChange(e.target.value)}
-        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 12, outline: 'none', minWidth: 110 }}>
+        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 13, outline: 'none', minWidth: 110 }}>
         {options.map((o) => <option key={o} value={o}>{labels?.[o] ?? o}</option>)}
       </select>
     </AdvRow>
@@ -1111,7 +1080,7 @@ function AdvNumber({ label, hint, value, onChange }: { label: string; hint: stri
     <AdvRow label={label} hint={hint}>
       <input type="number" value={Number.isFinite(value) ? value : ''} min={0}
         onChange={(e) => { const n = parseFloat(e.target.value); if (Number.isFinite(n)) onChange(n); }}
-        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 12, outline: 'none', width: 110, boxSizing: 'border-box' }} />
+        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 13, outline: 'none', width: 110, boxSizing: 'border-box' }} />
     </AdvRow>
   );
 }
@@ -1127,7 +1096,7 @@ function AdvOptionalNumber({ label, hint, value, placeholder, onChange }: { labe
     <AdvRow label={label} hint={hint}>
       <input type="number" value={value === undefined ? '' : value} min={0} placeholder={placeholder}
         onChange={(e) => { if (e.target.value.trim() === '') { onChange(undefined); return; } const n = parseFloat(e.target.value); if (Number.isFinite(n)) onChange(n); }}
-        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 12, outline: 'none', width: 110, boxSizing: 'border-box' }} />
+        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 13, outline: 'none', width: 110, boxSizing: 'border-box' }} />
     </AdvRow>
   );
 }
@@ -1244,14 +1213,14 @@ function McpConnectorsPanel() {
   }
 
   if (!api) {
-    return <p style={{ fontSize: 12, color: 'var(--text-dim)' }}>Connectors are unavailable in this build.</p>;
+    return <p style={{ fontSize: 13, color: 'var(--text-dim)' }}>Connectors are unavailable in this build.</p>;
   }
 
   const input: React.CSSProperties = { width: '100%', boxSizing: 'border-box', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 7, color: 'var(--text)', padding: '9px 11px', fontSize: 13, outline: 'none' };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
-      <p style={{ margin: 0, fontSize: 12, lineHeight: 1.6, color: 'var(--text-muted)' }}>
+      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--text-muted)' }}>
         Give Cascade tools from other apps by connecting a remote <b style={{ color: 'var(--text)' }}>MCP server</b>.
         Sign in with OAuth — your browser opens to authorize, and the token is stored securely on this device and
         refreshed automatically. No token to copy.
@@ -1263,10 +1232,10 @@ function McpConnectorsPanel() {
             <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 11px', borderRadius: 8, background: 'var(--bg-raised)', border: '1px solid var(--border)' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)' }}>{s.name}</div>
-                <div style={{ fontSize: 11, color: 'var(--text-dim)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.target}</div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-dim)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.target}</div>
               </div>
-              <span style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', color: s.kind === 'oauth' ? 'var(--success)' : 'var(--text-dim)' }}>{s.kind}</span>
-              <button onClick={() => remove(s.name)} style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 11, padding: '4px 8px', cursor: 'pointer' }}>Remove</button>
+              <span style={{ fontSize: 11.5, fontWeight: 600, textTransform: 'uppercase', color: s.kind === 'oauth' ? 'var(--success)' : 'var(--text-dim)' }}>{s.kind}</span>
+              <button onClick={() => remove(s.name)} style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 12.5, padding: '4px 8px', cursor: 'pointer' }}>Remove</button>
             </div>
           ))}
         </div>
@@ -1275,22 +1244,22 @@ function McpConnectorsPanel() {
       {servers.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>Tools</div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Tools</div>
             <button
               onClick={() => void loadTools()}
               disabled={loadingTools}
-              style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 11, padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
+              style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 12.5, padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
             >
               {loadingTools ? <RefreshCw size={11} className="spin" /> : <List size={11} />}
               {toolsByServer ? 'Refresh' : 'Show tools'}
             </button>
           </div>
-          <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.6, color: 'var(--text-muted)' }}>
+          <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-muted)' }}>
             Pick exactly which tools your runs can use. Anything you switch off is left
             unregistered — the model never sees it, so it can&apos;t be proposed or called.
           </p>
 
-          {toolError && <p style={{ margin: 0, fontSize: 11.5, color: 'var(--danger)' }}>{toolError}</p>}
+          {toolError && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--danger)' }}>{toolError}</p>}
 
           {toolsByServer?.map((s) => {
             const isOpen = expanded.has(s.server);
@@ -1307,23 +1276,23 @@ function McpConnectorsPanel() {
                 >
                   <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', flex: 1 }}>{s.server}</span>
                   {s.error ? (
-                    <span style={{ fontSize: 11, color: 'var(--danger)' }}>unreachable</span>
+                    <span style={{ fontSize: 12.5, color: 'var(--danger)' }}>unreachable</span>
                   ) : (
-                    <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                    <span style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>
                       {s.tools.length - offCount} of {s.tools.length} on
                     </span>
                   )}
-                  <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{isOpen ? '▾' : '▸'}</span>
+                  <span style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>{isOpen ? '▾' : '▸'}</span>
                 </button>
 
                 {isOpen && s.error && (
-                  <div style={{ padding: '0 11px 10px', fontSize: 11.5, color: 'var(--text-dim)', lineHeight: 1.5 }}>
+                  <div style={{ padding: '0 11px 10px', fontSize: 12.5, color: 'var(--text-dim)', lineHeight: 1.5 }}>
                     {s.error}
                   </div>
                 )}
 
                 {isOpen && !s.error && s.tools.length === 0 && (
-                  <div style={{ padding: '0 11px 10px', fontSize: 11.5, color: 'var(--text-dim)' }}>
+                  <div style={{ padding: '0 11px 10px', fontSize: 12.5, color: 'var(--text-dim)' }}>
                     This server advertises no tools.
                   </div>
                 )}
@@ -1342,9 +1311,9 @@ function McpConnectorsPanel() {
                         style={{ cursor: 'pointer', marginTop: 2 }}
                       />
                       <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: on ? 'var(--text)' : 'var(--text-dim)' }}>{t.tool}</span>
+                        <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: on ? 'var(--text)' : 'var(--text-dim)' }}>{t.tool}</span>
                         {t.description && (
-                          <span style={{ display: 'block', fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.45, marginTop: 1 }}>
+                          <span style={{ display: 'block', fontSize: 12.5, color: 'var(--text-dim)', lineHeight: 1.45, marginTop: 1 }}>
                             {t.description.length > 160 ? `${t.description.slice(0, 160)}…` : t.description}
                           </span>
                         )}
@@ -1359,17 +1328,17 @@ function McpConnectorsPanel() {
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 9, background: 'var(--bg-raised)', border: '1px solid var(--border)' }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>Connect a server</div>
+        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Connect a server</div>
         <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-mcp-server.example.com/mcp" style={input} />
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (optional)" style={input} />
         <button
           onClick={connect}
           disabled={busy}
-          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '9px 12px', fontSize: 12.5, fontWeight: 600, borderRadius: 7, cursor: 'pointer', background: 'linear-gradient(135deg, var(--accent), var(--accent-2))', color: '#fff', border: 'none', opacity: busy ? 0.6 : 1 }}
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '9px 12px', fontSize: 12.5, fontWeight: 600, borderRadius: 7, cursor: 'pointer', background: 'var(--cta)', color: '#fff', border: 'none', opacity: busy ? 0.6 : 1 }}
         >
           {busy ? <RefreshCw size={14} className="spin" /> : <List size={14} />} Sign in with OAuth
         </button>
-        {status && <p style={{ margin: 0, fontSize: 11.5, color: 'var(--text-dim)' }}>{status}</p>}
+        {status && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-dim)' }}>{status}</p>}
       </div>
     </div>
   );
@@ -1384,14 +1353,14 @@ function SpeechModelRow() {
   if (here === 'none') return null;
   return (
     <div style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
-      <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5, flex: 1 }}>
+      <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5, flex: 1 }}>
         <b>Dictation.</b> {here === 'all'
           ? `The speech model takes ${MODEL_SIZE} on this computer. Removing it turns dictation off until you download it again.`
           : 'Part of the speech model is on this computer, from a download that did not finish. The next one goes on from there; or remove it to have the space back.'}
       </p>
       <button
         onClick={() => { void pageDictation().forgetModel().then(() => setHere('none')); }}
-        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 12px', fontSize: 12, cursor: 'pointer' }}
+        style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '7px 12px', fontSize: 13, cursor: 'pointer' }}
       >
         Remove
       </button>
