@@ -347,7 +347,10 @@ export default function App({ user, config, onSignedOut }: Props) {
   const visible = usePageVisible();
   const current = chat.conversationId ?? chat.activeConversation;
   // Not the one that was there before, while the one that was chosen is still being read.
-  const inFront = visible && (desktop || chatOver) && (!opening || opening === current) ? current : undefined;
+  // On a phone a window lies over all of the chat.
+  const covered = !desktop && (!chatOver || showFiles || showSpend || showSettings || showSkills || showMemory || showConnectors || showVault
+    || showUpgrade || showContinue || showSchedules || sharing || !!editingProject || desktopHandoff !== null);
+  const inFront = visible && !covered && (!opening || opening === current) ? current : undefined;
   const idle = !!inFront && listed && !chat.busyHere;
   const listedAs = conversations.find((c) => c.id === inFront);
   // Another page of theirs may have gone on with this chat: then it is read again, once, to have it on the screen.
@@ -465,6 +468,8 @@ export default function App({ user, config, onSignedOut }: Props) {
   const activeId = chat.conversationId ?? chat.activeConversation;
   /** On a phone a chat comes in as it is chosen: what was in its place before is not to be taken for it. */
   const waitsFor = !desktop && opening && opening !== activeId ? opening : undefined;
+  /** A question of the chat's run is asked over the chat. On a phone's pages it waits as news (phone/news.ts), and Back leads there. */
+  const asksHere = desktop || (chatOver && !waitsFor);
   const activeProjectId = conversations.find((c) => c.id === activeId)?.projectId ?? (opened?.id === activeId ? opened?.projectId : null);
   const activeTitle = titleOf(chat.conversationId ?? chat.activeConversation, conversations, opened);
   // What delegation saved across this chat, from each reply's stored /why
@@ -771,7 +776,7 @@ export default function App({ user, config, onSignedOut }: Props) {
         {/* A parked run waiting on a decision. Rendered ahead of the other
             modals because the run is blocked until it is answered — everything
             else can wait, this cannot. */}
-        {chat.escalations.length > 0 && (desktop || (chatOver && !waitsFor)) && (
+        {chat.escalations.length > 0 && asksHere && (
           <EscalationModal
             requests={chat.escalations}
             onResolve={chat.resolveEscalation}
@@ -886,7 +891,7 @@ export default function App({ user, config, onSignedOut }: Props) {
             onRedeemed={handleRedeemed}
           />
         )}
-        {chat.contextApprovals.length > 0 && (
+        {chat.contextApprovals.length > 0 && asksHere && (
           <ContextApprovalDialog infos={chat.contextApprovals} onResolve={chat.resolveContextApproval} />
         )}
       </AnimatePresence>

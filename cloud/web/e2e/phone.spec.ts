@@ -203,6 +203,57 @@ test('two pages of one person: an answer is read where it is shown, and then it 
   }
 });
 
+test('what covers the chat covers its answer: that is new until the window is closed', async ({ page }) => {
+  const model = await startModel();
+  try {
+    model.finish();
+    await signIn(page, model.url);
+    await page.getByRole('button', { name: 'Ask Cascade anything' }).click();
+    await page.getByLabel('Message Cascade').fill('Trams of Lisbon');
+    await page.getByLabel('Send').click();
+    await expect(page.getByRole('button', { name: 'Chat options' })).toBeVisible({ timeout: 20_000 });
+    model.hold();
+    await page.getByLabel('Message Cascade').fill('And of Porto?');
+    await page.getByLabel('Send').click();
+    await expect(page.getByLabel('Stop')).toBeVisible();
+    await page.getByRole('button', { name: 'Chat options' }).click();
+    await page.getByRole('menuitem', { name: 'Files' }).click();
+    model.finish();
+    const isNew = () => page.evaluate(async () => ((await (await fetch('/api/conversations')).json()) as { conversations: Array<{ unseen: boolean }> }).conversations[0]!.unseen);
+    await expect.poll(isNew, { timeout: 20_000 }).toBe(true);
+    await page.waitForTimeout(500);
+    expect(await isNew()).toBe(true);
+    await page.goBack();
+    await expect.poll(isNew).toBe(false);
+    await expect(page.locator('[data-role="assistant"]')).toHaveCount(2);
+  } finally {
+    model.finish();
+    await model.close();
+  }
+});
+
+test('a question about a very long text waits with its chat, and Back leads to the page where it says so', async ({ page }) => {
+  const model = await startModel();
+  try {
+    model.finish();
+    await page.addInitScript(() => localStorage.setItem('cascade-cloud-ext-context', JSON.stringify({ enabled: true, maxMultiplier: 2 })));
+    await signIn(page, model.url);
+    await page.getByRole('button', { name: 'Ask Cascade anything' }).click();
+    await page.getByLabel('Message Cascade').fill(`Sum this up. ${'All about the trams of Lisbon. '.repeat(20_000)}`);
+    await page.getByLabel('Send').click();
+    const question = page.getByText('This input is larger than the model\'s window');
+    await expect(question).toBeVisible({ timeout: 20_000 });
+    await page.goBack();
+    await expect(question).toHaveCount(0);
+    await page.getByRole('article').getByRole('button', { name: 'Answer' }).click();
+    await expect(question).toBeVisible();
+    await page.getByRole('button', { name: 'Skip' }).click();
+    await expect(page.locator('[data-role="assistant"]')).toContainText('before the trams fill up', { timeout: 20_000 });
+  } finally {
+    await model.close();
+  }
+});
+
 test('no page is wider than the phone, and each can be installed', async ({ page, request }) => {
   const model = await startModel();
   try {
