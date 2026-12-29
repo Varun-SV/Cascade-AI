@@ -308,6 +308,19 @@ describe('the desktop window', () => {
     await expect.poll(() => tab.count()).toBeGreaterThan(1);
   }, 30_000);
 
+  it('says with a question what makes it one, and why auto mode asks about everything where it has to', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Tidy up');
+    backend.run('fix').asks('rm -rf dist', { risk: { level: 'risky', category: 'delete', reason: 'deletes dist' }, unrecorded: 'Git was not found on this computer' });
+    const question = w.getByRole('alertdialog');
+    await question.getByText('Why it asks: deletes dist.').waitFor();
+    expect(await question.getByText('Auto mode asks').count()).toBe(0);
+    await question.getByRole('button', { name: 'Allow once' }).click();
+    backend.run('fix').asks('npm test', { risk: { level: 'recoverable', reason: 'runs the project' }, unrecorded: 'Git was not found on this computer' });
+    await question.getByText('because Cascade could not record this folder first, to be able to undo it: Git was not found on this computer.').waitFor();
+  }, 30_000);
+
   it('says that nobody can tell, where a file changed while a command was running', async () => {
     const w = await open();
     backend.changed.set('fix', [{ ...CHANGES[0]!, edited: true, unsure: true }]);

@@ -125,6 +125,13 @@ export class Checkpoints {
     this.indexFile = path.join(dir, 'checkpoints.json');
   }
 
+  private whyNot?: string;
+  /**
+   * Why the last run could not be recorded, to be said after "Cascade could not record this
+   * folder:". Undefined where it was. Nobody can guess it from a run that asks about everything.
+   */
+  get problem(): string | undefined { return this.whyNot; }
+
   /** Every checkpoint, oldest first. */
   list(): Checkpoint[] {
     try {
@@ -141,12 +148,16 @@ export class Checkpoints {
     await this.upkeep;
     // Kept from before the snapshot: nothing the run writes can come before it.
     const rec = openAuthorship(this.root);
-    const before = await this.snapshot('before a run').catch(() => null);
+    const missed: string[] = [];
+    const before = await this.snapshot('before a run', missed).catch((e: unknown) => { this.whyNot = reasonOf(e); return null; });
     if (!before) { closeAuthorship(rec); return null; }
+    this.whyNot = undefined;
     const all = this.list();
     // What the snapshot left out, as the rules are now: folders collapsed.
     const ignored = (await this.git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']).catch(() => ''))
       .split('\0').filter(Boolean);
+    // What could not be read is not in it either: a write to it asks, and /undo leaves it be.
+    ignored.push(...missed.filter((p) => !ignored.includes(p)));
     const cp: Checkpoint = {
       n: (all.at(-1)?.n ?? 0) + 1, label: oneLine(label, 80), at: new Date().toISOString(), before,
       ...(ignored.length ? { ignored } : {}),
@@ -378,7 +389,10 @@ export class Checkpoints {
       const root = path.resolve(this.root);
       // The home folder or a drive's root would take too long to record and
       // is rarely what a run works in: no checkpoints there.
-      if (root === home || root === path.parse(root).root) return false;
+      if (root === home || root === path.parse(root).root) {
+        this.whyNot = `it is ${root === home ? 'your home folder' : 'a whole drive'}, which is too large. Open the folder of your project instead`;
+        return false;
+      }
       try {
         fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
         if (!fs.existsSync(path.join(this.gitDir, 'HEAD'))) {
@@ -392,14 +406,28 @@ export class Checkpoints {
         fs.writeFileSync(path.join(this.gitDir, 'info', 'attributes'), '* -text -eol -filter -ident -working-tree-encoding\n');
         fs.writeFileSync(path.join(this.dir, 'gitconfig'), '');
         return true;
-      } catch { return false; }
+      } catch (e) { this.whyNot = reasonOf(e); return false; }
     })();
     return this.ready;
   }
 
-  /** A commit of the project as it is now. */
-  private async snapshot(message: string): Promise<string> {
-    await this.git(['add', '--all', '--ignore-errors', '.']);
+  /**
+   * A commit of the project as it is now. A file that can't be read (a database in use on
+   * Windows, a new repository without a commit) does not keep the others from being
+   * recorded: git goes on past it, and says so with exit code 1. Taken for a failure, that
+   * left the whole run without a checkpoint, and auto mode asked about everything. With
+   * `missed`, those files are named there and are not in the commit, not even as they were
+   * the last time. Otherwise the commit holds them as they were then.
+   */
+  private async snapshot(message: string, missed?: string[]): Promise<string> {
+    let whole = true;
+    await this.git(['add', '--all', '--ignore-errors', '.'], undefined, [0, 1], (code) => { whole = code === 0; });
+    if (missed && !whole) {
+      const list = async (...what: string[]) => (await this.git(['ls-files', ...what, '-z'])).split('\0').filter(Boolean);
+      const stale = await list('--modified');
+      if (stale.length) await this.git(['update-index', '--force-remove', '-z', '--stdin'], stale.join('\0'));
+      missed.push(...await list('--others', '--exclude-standard'));
+    }
     const tree = (await this.git(['write-tree'])).trim();
     return (await this.git(['commit-tree', tree, '-m', message])).trim();
   }
@@ -465,7 +493,7 @@ export class Checkpoints {
     fs.renameSync(tmp, this.indexFile);
   }
 
-  private git(args: string[], input?: string, okCodes: number[] = [0]): Promise<string> {
+  private git(args: string[], input?: string, okCodes: number[] = [0], ended?: (code: number) => void): Promise<string> {
     return new Promise((resolve, reject) => {
       const child = spawn('git', [
         '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'core.fsmonitor=false',
@@ -499,6 +527,7 @@ export class Checkpoints {
       child.on('error', (e) => { clearTimeout(timer); reject(e); });
       child.on('close', (code) => {
         clearTimeout(timer);
+        if (code !== null) ended?.(code);
         if (okCodes.includes(code ?? -1)) resolve(Buffer.concat(out).toString('utf8'));
         else reject(new Error(`git ${args[0]} failed: ${Buffer.concat(err).toString('utf8').trim().slice(0, 300)}`));
       });
@@ -508,6 +537,14 @@ export class Checkpoints {
       }
     });
   }
+}
+
+/** What kept git from recording, in words for the person. */
+function reasonOf(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  if ((e as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return 'Git was not found on this computer. Install it from git-scm.com and start Cascade again';
+  if (/took longer than/.test(text)) return 'it took longer than a minute. A .gitignore that leaves out large folders helps';
+  return oneLine(text, 200);
 }
 
 function isDir(p: string): boolean {

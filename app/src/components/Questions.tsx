@@ -115,6 +115,8 @@ function ToolQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?
           </div>
         )}
         {rest && <pre>{rest}</pre>}
+        {ask.because && <p className="cx-q-why">Why it asks: {ask.because}.</p>}
+        {ask.unrecorded && !ask.because && <p className="cx-q-why">Auto mode asks about every change here, because Cascade could not record this folder first, to be able to undo it: {ask.unrecorded}.</p>}
         {!!ask.trail?.length && (
           <ul>
             {ask.trail.map((t, i) => <li key={i}>{t.tier === 'T1' ? 'The planner' : 'The manager'} <span style={{ color: VERDICT[t.verdict]?.color }}>{VERDICT[t.verdict]?.says ?? t.verdict}</span>{t.reason ? `: ${t.reason}` : ''}</li>)}

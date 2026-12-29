@@ -435,8 +435,10 @@ export class DashboardServer {
       cascade.on('tier:thinking', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'tier:thinking', { sessionId, ...(e as object) });
       });
+      let unrecorded: string | undefined;
       cascade.on('permission:user-required', (e: unknown) => {
-        this.emitToSessionClients(socketId, sessionId, 'permission:user-required', { sessionId, ...(e as object) });
+        // In auto mode without a checkpoint every change asks. Said with the question, or it looks as if auto mode did nothing.
+        this.emitToSessionClients(socketId, sessionId, 'permission:user-required', { sessionId, ...(e as object), ...(unrecorded ? { unrecorded } : {}) });
       });
       cascade.on('peer:message', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'peer:message', peerEventForSession(sessionId, e));
@@ -475,6 +477,7 @@ export class DashboardServer {
 
       await this.undoing;
       const checkpoint = await this.beginCheckpoint(cfg, folder, prompt);
+      unrecorded = checkpoint.problem;
       try {
         const running = cascade.run({
           prompt: runPrompt,
@@ -760,6 +763,8 @@ export class DashboardServer {
   private async beginCheckpoint(cfg: CascadeConfig, workspacePath: string, label: string): Promise<{
     options: { undoable?: boolean; checkpointed?: (paths: string[]) => Promise<boolean> };
     end: () => void;
+    /** In auto mode, why the project could not be recorded. */
+    problem?: string;
   }> {
     const none = { options: {}, end: () => undefined };
     if (cfg.autonomy !== 'auto') return none;
@@ -774,7 +779,7 @@ export class DashboardServer {
     // /undo would take that run for one that never finished (as the CLI's checkpointEndRef).
     await this.checkpointEnds.get(workspacePath);
     const cp = await chosen.begin(label).catch(() => null);
-    if (!cp) return none;
+    if (!cp) return { ...none, problem: chosen.problem ?? 'something went wrong' };
     return {
       options: { undoable: true, checkpointed: (paths: string[]) => chosen.covers(paths) },
       end: () => { this.checkpointEnds.set(workspacePath, chosen.end(cp).catch(() => undefined)); },

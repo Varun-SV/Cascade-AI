@@ -172,6 +172,7 @@
 .cx-q .cx-diff { min-height: 0; max-height: 190px; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .cx-q pre { overflow: auto; max-height: 150px; margin-top: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-raised); font-family: var(--font-mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .cx-q ul { margin-top: 9px; list-style: none; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.cx-q-why { color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
 .cx-q-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .cx-corner { position: fixed; right: 18px; bottom: 18px; z-index: 600; width: min(560px, calc(100vw - 36px)); }
 .cx-corner .cx-q { margin: 0; box-shadow: var(--shadow-3); }
