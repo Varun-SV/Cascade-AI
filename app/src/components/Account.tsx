@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Cloud, DownloadCloud, GitBranch, Globe, KeyRound, Loader2, LogOut, RefreshCw, ShieldCheck, UploadCloud } from 'lucide-react';
 import type { CloudUser } from '../App.js';
-import { cloudBaseUrl } from '../lib/cloudHandoff.js';
 import { openOnWeb } from '../lib/docs.js';
 import { setShowContinue, setShowSettings, useAppDispatch } from '../store/index.js';
 import { CascadeMark } from './CascadeMark.js';
@@ -31,10 +30,12 @@ export function useCloudAccount(): [CloudAccount, () => Promise<void>] {
 }
 
 /** Who is signed in to Cascade Cloud, or the ways to sign in: optional. */
-export function AccountHeader({ account, onChange, onSignedIn }: {
+export function AccountHeader({ account, onChange, onSignedIn, onPulled }: {
   account: CloudAccount;
   onChange: () => Promise<void>;
   onSignedIn?: () => void;
+  /** Settings were brought here from the account. */
+  onPulled?: () => void;
 }) {
   const [busy, setBusy] = useState<null | 'google' | 'github'>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +90,7 @@ export function AccountHeader({ account, onChange, onSignedIn }: {
             <LogOut size={12} /> Sign out
           </button>
         </div>
-        <SyncBlock />
+        <SyncBlock onPulled={onPulled} />
       </div>
     );
   }
@@ -121,7 +122,7 @@ export function AccountHeader({ account, onChange, onSignedIn }: {
 
 // ── Key sync (signed-in) — push/pull encrypted settings ──
 
-function SyncBlock() {
+function SyncBlock({ onPulled }: { onPulled?: () => void }) {
   const [open, setOpen] = useState(false);
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState<null | 'push' | 'pull'>(null);
@@ -141,6 +142,7 @@ function SyncBlock() {
       if (kind === 'push') setStatus(`Synced to your account${'version' in r && r.version ? ` (v${r.version})` : ''}.`);
       else if ('empty' in r && r.empty) setStatus('Nothing synced to your account yet.');
       else {
+        onPulled?.();
         // A blob pushed by an older version can carry settings this build no
         // longer supports; applySyncBundle drops them. Saying only "Applied"
         // would let a provider or a pinned tier disappear with no explanation
@@ -201,7 +203,7 @@ function SyncBlock() {
 }
 
 /** The account in the settings, where a click on one's name leads. */
-export function AccountPanel() {
+export function AccountPanel({ onPulled }: { onPulled: () => void }) {
   const dispatch = useAppDispatch();
   const [account, refresh] = useCloudAccount();
   useEffect(() => { void refresh(); }, [refresh]);
@@ -212,7 +214,7 @@ export function AccountPanel() {
       <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
         Your Cascade account is for the chats you have on the website, and for taking your settings to another computer. Cascade works here without one, too.
       </p>
-      <AccountHeader account={account} onChange={refresh} />
+      <AccountHeader account={account} onChange={refresh} onPulled={onPulled} />
       {user && (
         <dl className="cx-details">
           {user.email && <><dt>Email</dt><dd>{user.email}</dd></>}
@@ -221,7 +223,7 @@ export function AccountPanel() {
       )}
       {account.state === 'signedIn' && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9 }}>
-          <button type="button" className="cx-btn" onClick={() => openOnWeb(cloudBaseUrl())}>Open Cascade on the web</button>
+          <button type="button" className="cx-btn" onClick={() => openOnWeb(account.serverUrl)}>Open Cascade on the web</button>
           <button type="button" className="cx-btn" onClick={() => { dispatch(setShowSettings(false)); dispatch(setShowContinue(true)); }}>Continue a chat on another device</button>
         </div>
       )}

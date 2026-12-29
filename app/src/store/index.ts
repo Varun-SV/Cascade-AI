@@ -98,7 +98,8 @@ export interface AppState {
   backendError: string | null;
   showSettings: boolean;
   /** The section it opens at, where something leads there. */
-  settingsAt: string | null;
+  /** Anew each time one is asked for, though it is the same: they may be open at another by then. */
+  settingsAt: { section: string } | null;
   backendPort: number;
   authToken: string;
   sessionId: string | null;
@@ -379,7 +380,7 @@ const appSlice = createSlice({
     },
     openSettingsAt(state, action: PayloadAction<string>) {
       state.showSettings = true;
-      state.settingsAt = action.payload;
+      state.settingsAt = { section: action.payload };
     },
     setShowSettings(state, action: PayloadAction<boolean>) {
       state.showSettings = action.payload;

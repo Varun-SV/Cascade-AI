@@ -145,7 +145,9 @@ interface Props { socket: Socket | null }
 export function SettingsView({ socket }: Props) {
   const dispatch = useAppDispatch();
   const at = useAppSelector((s) => s.app.settingsAt);
-  const [tab, setTab] = useState<Tab>(SECTIONS.find(({ id }) => id === at)?.id ?? 'keys');
+  const [tab, setTab] = useState<Tab>('keys');
+  // Also while they are open. What was typed stays, whichever section is in sight.
+  useEffect(() => { const to = SECTIONS.find(({ id }) => id === at?.section); if (to) setTab(to.id); }, [at]);
   /** Something was typed or chosen since it was last saved. */
   const [touched, setTouched] = useState(false);
   const themePref = useAppSelector((s) => s.app.themePref);
@@ -408,9 +410,10 @@ export function SettingsView({ socket }: Props) {
 
   // Pre-load via the Electron IPC bridge first — this works even when the
   // Socket.IO backend never started, so the panel always reflects reality.
-  useEffect(() => {
-    window.cascade?.getSettings?.().then(applyConfig).catch(() => { /* no backend yet */ });
-  }, []);
+  const readSaved = () => window.cascade?.getSettings?.().then(applyConfig).catch(() => { /* no backend yet */ });
+  useEffect(() => { void readSaved(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Settings came from the account: what the forms hold is the old ones, which a save must not write over them.
+  const broughtHere = () => { hydratedSections.current.clear(); void readSaved(); void fetchModels(); };
 
   // Pull the user's REAL available models from their configured endpoints. This
   // runs a fresh discovery over the saved config (no backend restart needed), so
@@ -843,7 +846,7 @@ export function SettingsView({ socket }: Props) {
           {tab === 'workspaces' && <WorkspaceSettingsPanel onPair={() => setTab('cloudRuns')} />}
 
           {tab === 'updates' && <UpdatesPanel />}
-          {tab === 'account' && <AccountPanel />}
+          {tab === 'account' && <AccountPanel onPulled={broughtHere} />}
 
           {tab === 'appearance' && (
             <>
