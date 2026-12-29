@@ -76,9 +76,28 @@ function withoutLead(text) {
   const at = text.search(/<\/think>/i);
   if (at === -1) return text;
   const before = text.slice(0, at), after = text.slice(at + 8);
-  // One in a code example is the answer's own.
-  if (/^\s*[{[<`]/.test(before) || /<think>/i.test(before) || (before.match(/^ {0,3}(?:```|~~~)/gm) || []).length % 2) return text;
+  // One in a code example, in a fence or indented as code, is the answer's own.
+  if (/^\s*[{[<`]/.test(before) || /<think>/i.test(before) || /(?:^|\n)(?: {4,}| *\t)[ \t]*$/.test(before) || fenced(before, after)) return text;
   return /\n[ \t]*$/.test(before) || /^[ \t]*(?:\n|$)/.test(after) ? after.trimStart() : text;
+}
+
+// Whether what stands between the two is in a code fence, as src/utils/reasoning.ts tells it.
+// Thinking can leave one open: the next fence then opens another, and does not close it.
+function fenced(before, after) {
+  const closes = (open, line) => {
+    const mark = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+    return !!mark && mark[0] === open[0] && mark.length >= open.length;
+  };
+  let open;
+  for (const line of before.split('\n')) {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!mark) continue;
+    if (!open) { if (mark[1][0] !== '`' || !mark[2].includes('`')) open = mark[1]; }
+    else if (closes(open, line)) open = undefined;
+  }
+  if (!open) return false;
+  const next = after.split('\n').slice(1).find(line => /^ {0,3}(?:`{3,}|~{3,})/.test(line) && line.trimStart()[0] === open[0]);
+  return !!next && closes(open, next);
 }
 
 async function* frames(body, onData) {

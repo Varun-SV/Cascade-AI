@@ -53,9 +53,11 @@ test('says when part of what was sent was not read, and nothing where all of it 
   assert.deepEqual([await about('partial'), await about('shortened'), await about(undefined), await about({})], [true, undefined, undefined, undefined]);
 });
 
-test('an older server: a closing tag in a code example is the answer\'s', async () => {
-  const example = 'It ends like this:\n```xml\n</think>\n```\nThat is all.';
-  assert.equal((await streamChat({ mode: 'cascade-fast', question: 'How?', turns: [], context: [] }, 'test', signal, () => {}, async () => response(delta(example) + finish + done))).answer, example);
+test('an older server: a closing tag in a code example is the answer\'s, and one after thinking is not', async () => {
+  const read = async text => (await streamChat({ mode: 'cascade-fast', question: 'How?', turns: [], context: [] }, 'test', signal, () => {}, async () => response(delta(text) + finish + done))).answer;
+  // The same replies as in src/utils/reasoning.test.ts.
+  for (const own of ['Like this:\n```xml\n</think>\n```\nDone.', 'Like this:\n~~~~\n~~~\n</think>\n~~~~\nDone.', 'Like this:\n\n    </think>\n\nDone.']) assert.equal(await read(own), own);
+  for (const [reply, answer] of [['Look:\n```\nx\n```\nweigh it.\n</think>\nYes', 'Yes'], ['Hm:\n```\nx = 1\n</think>\nHere:\n```js\ny\n```', 'Here:\n```js\ny\n```'], ['Hm:\n```\nx\n</think>\nYes', 'Yes']]) assert.equal(await read(reply), answer);
 });
 
 test('a corrected answer takes the place of what streamed', async () => {
