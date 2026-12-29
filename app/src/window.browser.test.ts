@@ -689,6 +689,9 @@ describe('the desktop window', () => {
     await to('Budget');
     await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('1');
     await settings.getByLabel('For a day', { exact: true }).fill('3');
+    // A key as well: it is never read back, so nothing else would take it out of its field.
+    await to('Providers');
+    await settings.getByPlaceholder('sk-…').fill('sk-abandoned');
     await to('Account');
     await settings.getByRole('button', { name: /^Sync your keys/ }).click();
     await settings.getByPlaceholder('Passphrase').fill('a passphrase');
@@ -697,6 +700,10 @@ describe('the desktop window', () => {
     await to('Budget');
     await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
     expect(await settings.getByLabel('For a day', { exact: true }).inputValue()).toBe('');
+    await settings.getByRole('button', { name: 'Save' }).click();
+    const saved = () => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.find(([name]) => name === 'updateSettings'));
+    await expect.poll(saved).toMatchObject(['updateSettings', { maxCostPerRun: 7 }, {}]);
+    expect(JSON.stringify(await saved())).not.toContain('sk-abandoned');
   }, 30_000);
 
   it('does not take an older reading of the settings for the newer one, because it came later', async () => {

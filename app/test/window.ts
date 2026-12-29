@@ -132,7 +132,7 @@ export async function startWindow(dist: string, browser: Browser) {
           onBackendStatus: () => {},
           getConfig: async () => ({ provider: 'anthropic', hasCredential: true, workspace: '/home/v/cascade', onboardingDone: true }),
           getSettings: async () => { const read = { providersWithKey: ['anthropic'], budget }; await new Promise((r) => { setTimeout(r, slowReads.shift() ?? 0); }); return read; },
-          updateSettings: async (what: { budget?: object }) => { calls.push(['updateSettings', what.budget]); return { ok: true }; },
+          updateSettings: async (what: { budget?: object; keys?: object }) => { calls.push(['updateSettings', what.budget, what.keys]); return { ok: true }; },
           listModels: async () => ({ models: [] }),
           cloud: { status: async () => ({ signedIn: !!set.user, user: set.user, serverUrl: 'https://cascade.example.org', storage: 'keychain' }), logout: async () => { set.user = null; return { ok: true }; }, syncPush: async () => ({ ok: true }), syncPull: async () => { budget = { maxCostPerRun: 7 }; return { ok: true }; } },
           selectDirectory: async () => '/home/v/notes',
