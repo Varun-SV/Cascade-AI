@@ -23,13 +23,19 @@ export function abilitiesOf(tools: ReadonlyArray<{ name: string }>): string[] {
   return [...can, ...(added.length ? [`use added tools (${added.join(', ')})`] : []), ...(connected.length ? [`use what is connected (${connected.join(', ')})`] : [])];
 }
 
-/** For the one call of a quick answer. `asked`: the person chose one, so what needs tools comes once that is off. */
+/**
+ * For the one call of a quick answer. `asked`: the person chose one. Then what needs tools comes once that is
+ * off, and not all of it is known: a host leaves connected services alone for such an answer.
+ */
 export function quickAnswerRule(tools: ReadonlyArray<{ name: string }>, asked: boolean): string {
   const can = abilitiesOf(tools);
   return 'This one reply is made without tools: you cannot run code, browse, or create files for it — do not claim to.\n'
-    + (can.length
-      ? `That holds for this reply, not for the chat. Asked to, Cascade works with tools here, alone or as several agents at once: it can ${can.join('; ')}. `
-        + 'Asked what you can do, or whether you can do one of these, answer for Cascade, that you can, and never say that you or this chat have no tools. What is not in this list is not switched on here: say so if asked about it. '
-        + `Where the question itself needs one of them, say what you know, and that you will do it when asked to${asked ? ' with Fast answer off' : ''}.\n`
-      : 'No tools are switched on in this chat: asked what you can do, say what you can do without them.\n');
+    + 'That holds for this reply, not for the chat. '
+    + (can.length ? `Asked to${asked ? ' with Fast answer off' : ''}, Cascade works with tools here, alone or as several agents at once: it can ${can.join('; ')}. ` : '')
+    + `Asked what you can do, or whether you can do something, answer for Cascade${can.length ? ', with that' : ''}, and never say that you or this chat have no tools. `
+    + (asked
+      ? 'What else there is, connected services for one, can\'t be seen from this reply: say so if asked about it, and that Fast answer has to be off for it. '
+      : 'What is not in this list may have to be switched on or connected first: say so if asked about it. ')
+    + (can.length ? `Where the question itself needs one of them, say what you know, and that you will do it when asked to${asked ? ' with Fast answer off' : ''}.` : '')
+    + '\n';
 }

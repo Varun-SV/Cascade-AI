@@ -44,7 +44,7 @@ describe('what a chat can do', () => {
     const words = await told(prompt, ['web_search', 'web_fetch']);
     expect(words).toContain('This one reply is made without tools');
     expect(words).toContain('search the web; read web pages');
-    expect(words).toMatch(/never say that (?:you|this chat)/);
+    expect(words).toContain('never say that you or this chat have no tools');
     expect(words).not.toContain('You have no tools');
     expect(words).not.toContain('Fast answer');
   });
@@ -52,8 +52,12 @@ describe('what a chat can do', () => {
   it('is what is switched on, and says how to get at it where a quick answer was asked for', async () => {
     const without = await told('Do you have internet access?', []);
     expect(without).not.toContain('search the web');
-    expect(without).toContain('What is not in this list is not switched on here');
-    expect(quickAnswerRule([], false)).toContain('No tools are switched on in this chat');
-    expect(await told('What can you do', ['web_search', 'web_fetch'], { fastAnswer: true })).toContain('with Fast answer off');
+    expect(without).toContain('What is not in this list may have to be switched on or connected first');
+    // One that was asked for does not see all there is: connected services are left alone for it.
+    const asked = await told('What can you do', ['web_search', 'web_fetch'], { fastAnswer: true });
+    expect(asked).toContain('search the web; read web pages');
+    expect(asked).toContain('Fast answer has to be off');
+    expect(asked).toContain('can\'t be seen from this reply');
+    for (const chosen of [true, false]) expect(quickAnswerRule([], chosen)).toMatch(/not for the chat\. Asked what you can do.*never say that you or this chat have no tools/);
   });
 });
