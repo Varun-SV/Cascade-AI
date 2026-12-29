@@ -13,9 +13,11 @@ test('on a phone the text box has its own line above the controls, and no sidewa
 
   const box = page.locator('textarea').first();
   await expect(box).toBeVisible({ timeout: 15_000 });
-  const text = (await box.boundingBox())!;
-  const send = (await page.getByLabel('Send').boundingBox())!;
-  const plus = (await page.getByLabel('Attach files').boundingBox())!;
+  // In one moment: the chat may still be sliding in.
+  const [text, send, plus] = await box.evaluate((el) => {
+    const pane = el.closest('main')!;
+    return [el, pane.querySelector('[aria-label="Send"]')!, pane.querySelector('[aria-label="Attach files"]')!].map((e) => e.getBoundingClientRect().toJSON() as DOMRect);
+  }) as [DOMRect, DOMRect, DOMRect];
 
   // The text box sits above the row of controls and spans the composer.
   expect(text.y + text.height).toBeLessThanOrEqual(send.y);
@@ -196,6 +198,30 @@ test('two pages of one person: an answer is read where it is shown, and then it 
     for (const p of [page, other]) await expect(pages(p).getByRole('button', { name: 'Inbox, 1 new' })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Read it' }).click();
     await expect(answers(page)).toHaveCount(3);
+    await expect(other.getByText('Nothing new')).toBeVisible();
+
+    // The list that has the next answer as new comes to the other one late, after the one in which it is read.
+    model.hold();
+    await page.getByLabel('Message Cascade').fill('And of Braga?');
+    await page.getByLabel('Send').click();
+    await expect(page.getByLabel('Stop')).toBeVisible();
+    await page.goBack();
+    let arrive = (): void => {};
+    const late = new Promise<void>((r) => { arrive = r; });
+    const lists: boolean[] = [];
+    await other.route(/\/api\/conversations$/, async (route) => {
+      const response = await route.fetch();
+      const nth = lists.push(((await response.json()) as { conversations: Array<{ unseen: boolean }> }).conversations[0]!.unseen);
+      if (nth === 1) await late;
+      await route.fulfill({ response });
+    });
+    model.finish();
+    await page.getByRole('button', { name: 'Read it' }).click();
+    await expect(answers(page)).toHaveCount(4);
+    await expect.poll(() => lists.at(-1)).toBe(false);
+    expect(lists[0]).toBe(true);
+    arrive();
+    await other.waitForTimeout(400);
     await expect(other.getByText('Nothing new')).toBeVisible();
   } finally {
     model.finish();

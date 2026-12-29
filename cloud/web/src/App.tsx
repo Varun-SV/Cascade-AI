@@ -38,6 +38,7 @@ import { toast } from './lib/toast.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
 import { usePageVisible } from './lib/usePageVisible.js';
 import { useBackButton, useBackStep } from './lib/back.js';
+import { InOrder } from './lib/inOrder.js';
 import { keepPhoneScreen, phoneScreen, type PhoneTab } from './lib/phoneScreen.js';
 import { hasPendingPrompt } from './lib/pendingPrompt.js';
 import PhoneHome from './phone/PhoneHome.js';
@@ -171,9 +172,16 @@ export default function App({ user, config, onSignedOut }: Props) {
     if (back) window.location.replace(back);
   }, []);
 
+  const [lists] = useState(() => new InOrder());
   const refreshConversations = useCallback(() => {
-    listConversations().then((r) => { setConversations(r.conversations); setProjects(r.projects ?? []); setListed(true); }).catch(() => {});
-  }, []);
+    const isNews = lists.ask();
+    listConversations().then((r) => {
+      if (!isNews()) return;
+      setConversations(r.conversations);
+      setProjects(r.projects ?? []);
+      setListed(true);
+    }).catch(() => {});
+  }, [lists]);
   // A project's chats, however old: the recent list may not hold them. Read again with it.
   useEffect(() => {
     if (!projectId) return;
@@ -367,8 +375,10 @@ export default function App({ user, config, onSignedOut }: Props) {
   const newInFront = idle && onScreen && (listedAs ? listedAs.unseen === true : inFront === chat.conversationId);
   const seen = useCallback((chats: Array<{ id: string; leaf: string | null }>) => {
     setConversations((prev) => prev.map((c) => (c.unseen && chats.some((s) => s.id === c.id) ? { ...c, unseen: false } : c)));
-    markSeen(chats).catch(() => { /* they show as new again, the next time the list is read */ });
-  }, []);
+    lists.outdate();
+    // Should it fail, they show as new again the next time the list is read. Not at once: that would never end.
+    markSeen(chats).then(refreshConversations, () => {});
+  }, [lists, refreshConversations]);
   useEffect(() => { if (newInFront) seen([{ id: inFront, leaf }]); }, [newInFront, inFront, leaf, seen]);
   const goingOn = chat.runningConversationIds.length;
   useEffect(() => { if (visible) refreshConversations(); }, [visible, goingOn, chat.busy, refreshConversations]);
