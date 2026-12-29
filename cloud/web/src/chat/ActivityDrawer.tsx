@@ -146,6 +146,7 @@ export default function ActivityDrawer({ activity }: { activity: ActivityNode[] 
                 <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden="true" />
                 {n.role}
                 {n.model && <span>· {shortModel(n.model)}</span>}
+                {n.skill && <span className="max-w-[10rem] truncate max-sm:max-w-[5.5rem]" title={`Works by the skill “${n.skill}”`}>· {n.skill}</span>}
               </span>
               {typeof n.progressPct === 'number' && n.progressPct > 0 && n.progressPct < 100 && (
                 <div className="col-span-2 col-start-2 mt-1 h-0.5 overflow-hidden rounded-full bg-elev/10">

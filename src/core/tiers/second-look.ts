@@ -18,7 +18,8 @@
  */
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import type { CascadeConfig, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
+import { followsNote } from '../skills/choice.js';
+import type { CascadeConfig, SkillOffer, T1ToT2Assignment, T3ResultPayload, T3SubtaskSpec } from '../../types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { CascadeRouter } from '../router/index.js';
 import { readGuardedWorkspaceFile } from '../../tools/utils/guarded-read.js';
@@ -738,13 +739,15 @@ export interface Look {
   files: { sure: readonly string[]; maybe: readonly string[] };
   /** The work was looked at before, and changed since for this reason. */
   since?: string;
+  /** The skills some of it was done by. */
+  skills?: readonly SkillOffer[];
 }
 
 /** More names than this are a list nobody reads. */
 const MOST_FILES = 40;
 
 /** What the worker is asked. */
-export function secondLookPrompt({ request, rules, dir, files, since }: Look): string {
+export function secondLookPrompt({ request, rules, dir, files, since, skills = [] }: Look): string {
   const list = (names: readonly string[]) => `${names.slice(0, MOST_FILES).join(', ')}${names.length > MOST_FILES ? `, and ${names.length - MOST_FILES} more` : ''}`;
   const theirs = [
     files.sure.length ? `They made or changed: ${list(files.sure)}. ` : '',
@@ -755,7 +758,7 @@ export function secondLookPrompt({ request, rules, dir, files, since }: Look): s
 <request>
 ${request}
 </request>
-
+${followsNote(skills)}
 ${theirs}What was there before is not their work: leave it as it is, unless the request needs it changed.
 ${since ? `
 The work was looked at once already, and changed after that for this reason:

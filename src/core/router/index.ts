@@ -63,6 +63,7 @@ import type { WorldStateDB } from '../knowledge/world-state.js';
 import type { PrivacyPaths } from '../privacy/paths.js';
 import type { GuidanceQueue } from '../steering/guidance.js';
 import type { Steering } from '../steering/steering.js';
+import type { SkillChoice } from '../skills/choice.js';
 import { noteRunStarted } from '../checkpoints-authorship.js';
 
 /**
@@ -748,6 +749,7 @@ export class CascadeRouter extends EventEmitter {
   private privacyPaths?: PrivacyPaths;
   private guidanceQueue?: GuidanceQueue;
   private steering?: Steering;
+  private skills?: SkillChoice;
   private liveData?: LiveDataProvider;
   /** Snapshot of configured/default tier models, taken before Cascade Auto overrides them. */
   private originalTierModels?: Map<TierRole, ModelInfo>;
@@ -2272,6 +2274,15 @@ export class CascadeRouter extends EventEmitter {
 
   getSteering(): Steering | undefined {
     return this.steering;
+  }
+
+  /** The skills this run may choose from for its parts, for its tiers. Set per run. */
+  setSkills(skills: SkillChoice | undefined): void {
+    this.skills = skills;
+  }
+
+  getSkills(): SkillChoice | undefined {
+    return this.skills;
   }
 
   /**

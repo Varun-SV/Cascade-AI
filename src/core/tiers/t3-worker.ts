@@ -59,6 +59,7 @@ import {
 import { handoverBlock } from './handover.js';
 import { ACTING_INTEGRITY_RULE, appendToolRecord, describeHandedWork, describeToolRecord, recordToolCall, type HandedWork, type ToolRecordEntry } from './integrity.js';
 import { originalRequestBlock } from './original-request.js';
+import { offerToWorker, skillBlock, skillForCheck, useSkillTool } from '../skills/choice.js';
 import { changeMessage, changesBlock, changesForCheck } from '../steering/changes.js';
 import { WHOLE_RUN, type Steerable, type WorkPart } from '../steering/steering.js';
 import { fitToolsToSubtask } from './worker-tools.js';
@@ -676,6 +677,8 @@ export class T3Worker extends BaseTier implements Steerable {
    * See describeToolRecord.
    */
   private toolRecord: ToolRecordEntry[] = [];
+  /** The name under which it was offered to take up a skill, if it was. */
+  private skillTool?: string;
   /** Per file (absolute): how many times this subtask has written it. See REWRITE_NOTE_AT. */
   private rewrites = new Map<string, number>();
   /** Workspace files this subtask read into a prompt: its facts' sources. */
@@ -810,6 +813,8 @@ export class T3Worker extends BaseTier implements Steerable {
     this.changesRead = 0;
     if (this.earlyChanges.length) (assignment.changes ??= []).push(...this.earlyChanges.splice(0));
     this.setLabel(assignment.subtaskTitle);
+    const skills = this.router.getSkills?.();
+    this.skill = skills?.use(assignment.skill, assignment.subtaskTitle);
     this.setStatus('ACTIVE');
 
     // ── Per-path privacy tier ──────────────────
@@ -851,6 +856,14 @@ export class T3Worker extends BaseTier implements Steerable {
           required: ['subtasks'],
         },
       }];
+    }
+
+    // The only worker of a run has nobody to choose a skill for it: it is shown the list, and takes one up itself.
+    this.skillTool = undefined;
+    if (this.isPresenter && skills?.block()) {
+      const tool = useSkillTool(skills.fitting().map((s) => s.key), new Set([...this.tools, ...this.toolRegistry.getToolDefinitions()].map((t) => t.name)));
+      this.skillTool = tool.name;
+      this.tools = [...this.tools, tool];
     }
 
     // ── Step 0: What it builds on ──────────────
@@ -1885,7 +1898,8 @@ export class T3Worker extends BaseTier implements Steerable {
         if (this.isSecondLook()) await noteSeen(this.linesSeen, this.toolRegistry, tc, truncateForContext(rest), this.inProject(String(tc.input['path'] ?? '')));
         await this.context.addMessage({
           role: 'tool',
-          content: note ? `${truncateForContext(rest)}\n\n${note}` : truncateForContext(toolResult),
+          // Nor is a skill cut: its check goes by all of it.
+          content: note ? `${truncateForContext(rest)}\n\n${note}` : tc.name === this.skillTool ? toolResult : truncateForContext(toolResult),
           toolCallId: tc.id,
         });
       }
@@ -2056,6 +2070,12 @@ export class T3Worker extends BaseTier implements Steerable {
     // validation and approval.
     if (tc.name === 'request_workers') {
       const msg = this.recordReinforcements(tc.input);
+      this.emit('tool:result', { id: tc.id, tierId: this.id, toolName: tc.name, output: msg, durationMs: 0 });
+      return msg;
+    }
+
+    if (this.skillTool && tc.name === this.skillTool) {
+      const msg = this.takeUpSkill(tc.input);
       this.emit('tool:result', { id: tc.id, tierId: this.id, toolName: tc.name, output: msg, durationMs: 0 });
       return msg;
     }
@@ -2960,7 +2980,7 @@ ${assignment.expectedOutput}`;
 
 Goal: ${assignment.expectedOutput}
 Subtask: ${assignment.description}
-${changesForCheck(this.changesHere())}Current Output:
+${skillForCheck(this.skill)}${changesForCheck(this.changesHere())}Current Output:
 ${RedactionLayer.redactSecrets(current)}
 
 Is this output sufficient and correct? Respond with ONLY a JSON object:
@@ -2990,7 +3010,7 @@ Output ONLY the improved result — no preamble, no commentary.
 You have no tools in this step: improve only what the current output already supports. Where the gap is work that was never done, say so rather than supplying it.
 
 Goal / expected: ${assignment.expectedOutput}
-
+${skillBlock(this.skill)}
 Current output:
 ${current}`,
           }],
@@ -3100,7 +3120,7 @@ ${current}`,
 Assignment: ${assignment.checkAs ?? assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
+${skillForCheck(this.skill)}${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
 ${acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}${this.acceptedLimits.length ? `Already accepted as not possible with the tools here. An output that says so plainly does NOT fail "completeness" for it:
 ${this.acceptedLimits.map((l) => `- ${l}`).join('\n')}
@@ -3291,7 +3311,7 @@ ${assignment.acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}
 Constraints:
 ${assignment.constraints.map((c) => `- ${c}`).join('\n')}
-${this.needsVision() ? `
+${skillBlock(this.skill)}${offerToWorker(this.router.getSkills?.(), this.skillTool)}${this.needsVision() ? `
 ${IMAGE_WORK_RULE}
 ` : ''}${advice.length ? `
 Where work of this kind has fallen short before, so take care here:
@@ -3300,6 +3320,17 @@ ${advice.map((a) => `- ${a}`).join('\n')}
 ${changeMessage(changes)}
 ` : ''}
 Begin execution now.`;
+  }
+
+  /** What the only worker of a run gets when it asks for a skill. Its check goes by that one from then on. */
+  private takeUpSkill(input: Record<string, unknown>): string {
+    const skills = this.router.getSkills?.();
+    const key = skills?.key(input['skill']);
+    if (!skills?.get(key)) return 'There is no such skill. Go on without one.';
+    if (this.skill && this.skill !== skills.get(key)) return 'You already work by another skill. Go on with that one.';
+    this.skill = skills.use(key, this.assignment?.subtaskTitle ?? '');
+    this.setStatus('ACTIVE');
+    return skillBlock(this.skill).trim();
   }
 
   /**

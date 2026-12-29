@@ -201,6 +201,7 @@ export interface ActivityNode {
   role: string;            // 'T1' | 'T2' | 'T3'
   label?: string;          // subtask / section title
   model?: string;          // provider:model serving this tier
+  skill?: string;          // the skill it works by, if any
   status: string;          // ACTIVE | COMPLETED | BLOCKED | …
   currentAction?: string;
   /** Set only on a review update — the gaps that stopped the run passing. */
@@ -236,6 +237,7 @@ function mergeActivity(prev: ActivityNode[], e: Record<string, unknown>): Activi
     role: String(e['role'] ?? cur?.role ?? '').toUpperCase(),
     label: str('label') ?? cur?.label,
     model: str('model') ?? cur?.model,
+    skill: str('skill') ?? cur?.skill,
     status: str('status') ?? cur?.status ?? 'ACTIVE',
     currentAction: str('currentAction') ?? cur?.currentAction,
     // Present-but-approved clears the card; absent carries the last one

@@ -8,7 +8,8 @@
 //  is usually the instructions, and the worker goes on from where it was with a better model. The
 //  person is asked only for what nobody else has. These are the rules; T2Manager runs them.
 
-import type { T2ToT3Assignment, T3Result } from '../../types.js';
+import { followsNote } from '../skills/choice.js';
+import type { SkillOffer, T2ToT3Assignment, T3Result } from '../../types.js';
 import { parseModelJson } from '../../utils/json-extract.js';
 import type { Revision } from './t3-worker.js';
 
@@ -61,6 +62,8 @@ export interface StuckWork {
   tools: string[];
   /** What it was handed to build on, as far as its answer uses it. */
   given?: string;
+  /** The skill it was done by. */
+  skill?: SkillOffer;
 }
 
 export function reviewPrompt(request: string, stuck: readonly StuckWork[]): string {
@@ -69,9 +72,9 @@ export function reviewPrompt(request: string, stuck: readonly StuckWork[]): stri
 THE REQUEST THIS IS PART OF:
 ${cut(request.trim(), MAX_REQUEST_CHARS)}
 
-${stuck.map(({ assignment: a, result: r, work, tools, given }) => `=== PIECE ${a.subtaskId} ===
+${stuck.map(({ assignment: a, result: r, work, tools, given, skill }) => `=== PIECE ${a.subtaskId} ===
 Asked for: ${a.description}
-Expected: ${a.expectedOutput}${a.changes?.length ? `\nChanged since by the user, which wins where it differs: ${a.changes.map((c) => `"${c.text}"${c.means ? ` (${c.means})` : ''}`).join('; ')}` : ''}${a.acceptance?.length ? `\nDone when:\n${a.acceptance.map((c) => `- ${c}`).join('\n')}` : ''}${a.constraints.length ? `\nConstraints: ${a.constraints.join('; ')}` : ''}
+Expected: ${a.expectedOutput}${a.changes?.length ? `\nChanged since by the user, which wins where it differs: ${a.changes.map((c) => `"${c.text}"${c.means ? ` (${c.means})` : ''}`).join('; ')}` : ''}${a.acceptance?.length ? `\nDone when:\n${a.acceptance.map((c) => `- ${c}`).join('\n')}` : ''}${a.constraints.length ? `\nConstraints: ${a.constraints.join('; ')}` : ''}${followsNote([skill])}
 Tools it has: ${tools.join(', ') || 'none'}
 What the check found:
 ${r.issues.map((i) => `- ${i}`).join('\n') || '- nothing recorded'}

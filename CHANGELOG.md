@@ -5,6 +5,14 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+- **Cascade can choose the skill, for each agent by itself.** On the website, pick **Automatic skill** in the message box. Whoever plans the work gives a section or a single worker the skill that fits it, from your own and the built-in ones, or none. The agents view says who works by which.
+  - Skills are chosen by their name and description. Only a few that share words with your request are considered, and only the agent that was given one reads its instructions, so having many costs no more and makes the choice no harder.
+  - What you ask for wins over a skill. A skill you pick by hand still applies to the whole chat, and General assistant stays the default.
+  - In the SDK: `run({ skills })`, and `skill:used` says which were.
+
 ## 1.6.0 - 2026-12-29
 
 ### The website on a phone

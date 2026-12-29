@@ -387,7 +387,7 @@ The web app keeps **memories about you** and brings them into every chat. Open t
 
 ### Skills
 
-A skill is a reusable set of instructions (a persona or way of working) you pick per chat. The web app ships a few presets (such as Code reviewer and Research analyst), and you can create, edit and delete your own. With your own model's help, in the Skills panel:
+A skill is a reusable set of instructions (a persona or way of working) you pick per chat, or let Cascade choose: with **Automatic skill** each manager and worker gets the one that fits its part of the work, or none, and the agents view shows who used which. The web app ships a few presets (such as Code reviewer and Research analyst), and you can create, edit and delete your own. With your own model's help, in the Skills panel:
 
 - **Write it with AI:** describe what it is for and the name, description and instructions are drafted for you to edit.
 - **Improve with AI:** say what should change; the proposal appears beside the current text and nothing changes until you accept.
