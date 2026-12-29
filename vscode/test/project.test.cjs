@@ -201,6 +201,50 @@ test('a file that has become a link since it was listed is not searched', async 
   assert.match((await read('grep', { pattern: 'words' })).output, /^Nothing matches/);
 });
 
+test('a folder that has become a link is not listed, nor is a project that was replaced by one', async t => {
+  const outside = folder({ 'outside-name.txt': 'x', 'in/outside-too.txt': 'x' }, t);
+  const root = folder({ 'shop/a.txt': 'x', 'shop/dir/b.txt': 'x' }, t);
+  const shop = path.join(root, 'shop');
+  const read = reader(shop);
+  const names = async () => [(await read('glob', { pattern: '**' })).output, (await read('file_list', {})).output, (await read('file_list', { path: 'dir' }).catch(err => ({ output: err.message }))).output].join('\n');
+  assert.match(await names(), /^a\.txt\ndir\/b\.txt\n {6}a\.txt\n\[DIR\] dir\n {6}b\.txt$/);
+  fs.renameSync(path.join(shop, 'dir'), path.join(root, 'moved'));
+  fs.symlinkSync(outside, path.join(shop, 'dir'));
+  assert.doesNotMatch(await names(), /outside-/);
+  assert.match(await names(), /^a\.txt\n/);
+
+  fs.renameSync(shop, path.join(root, 'shop-moved'));
+  fs.symlinkSync(outside, shop);
+  for (const [tool, input] of [['glob', { pattern: '**' }], ['file_list', {}], ['grep', { pattern: 'x' }], ['file_read', { path: 'outside-name.txt' }]]) {
+    await refused(read(tool, input), /another folder than the one the user allowed/);
+  }
+  // A thread that starts later has the place that was allowed, not the one the path leads to now.
+  await refused(projectReader([{ name: 'shop', path: shop, real: shop }])('glob', { pattern: '**' }), /another folder/);
+  // With another folder beside it, that one is still there.
+  const both = projectReader([{ name: 'shop', path: shop, real: shop }, { name: 'moved', path: path.join(root, 'moved') }]);
+  assert.equal((await both('glob', { pattern: '**' })).output, 'moved/b.txt');
+});
+
+test('a folder that is swapped for a link while it is being listed shows none of what lies there', async t => {
+  const outside = folder({ 'outside-name.txt': 'words' }, t);
+  const root = folder({ 'dir/b.txt': 'words' }, t);
+  const at = path.join(root, 'dir'), aside = path.join(root, '.aside');
+  const { readdir, readFile } = fs.promises;
+  t.after(() => Object.assign(fs.promises, { readdir, readFile }));
+  const swap = () => { fs.renameSync(at, aside); fs.symlinkSync(outside, at); };
+  const back = () => { fs.unlinkSync(at); fs.renameSync(aside, at); };
+  // The worst moment: right after it was looked at, and before it is read.
+  fs.promises.readdir = async (dir, ...rest) => { if (dir === at) swap(); return readdir(dir, ...rest); };
+  await refused(reader(root)('file_list', { path: 'dir' }), /has just changed/);
+  back();
+  assert.match((await reader(root)('glob', { pattern: '**' })).output, /^No file matches/);
+  back();
+  fs.promises.readdir = readdir;
+  fs.writeFileSync(path.join(outside, 'b.txt'), 'outside words');
+  fs.promises.readFile = async (file, ...rest) => { if (file === path.join(at, 'b.txt')) swap(); return readFile(file, ...rest); };
+  await refused(reader(root)('file_read', { path: 'dir/b.txt' }), /has just changed/);
+});
+
 test('what is ignored is asked for each time, and a list that cannot be read hides what it may name', async t => {
   const root = folder({ 'plan.txt': 'words', 'dir/other.txt': 'words' }, t);
   const read = reader(root);
@@ -255,6 +299,22 @@ test('a folder inside a repository follows the rules above it, and several folde
 
 const uri = fsPath => ({ scheme: 'file', fsPath });
 const memory = () => { const all = new Map(); return { get: k => all.get(k), update: async (k, v) => void all.set(k, v) }; };
+
+test('the permission holds for the folder itself, not for a path that leads elsewhere tomorrow', async t => {
+  const root = folder({ 'one/a.txt': '1', 'two/b.txt': '1' }, t);
+  const link = path.join(root, 'current');
+  fs.symlinkSync(path.join(root, 'one'), link);
+  const access = projectAccess({ workspaceState: memory() }, { workspace: { isTrusted: true, workspaceFolders: [{ name: 'shop', uri: uri(link) }] }, window: { showWarningMessage: async () => 'Allow' } });
+  await access.ask('me');
+  const agreed = access.agreed('me');
+  assert.deepEqual(agreed, [{ name: 'shop', path: link, real: path.join(root, 'one') }]);
+  assert.equal((await projectReader(agreed)('glob', { pattern: '**' })).output, 'a.txt');
+  fs.unlinkSync(link);
+  fs.symlinkSync(path.join(root, 'two'), link);
+  assert.equal(access.state('me'), 'ask');
+  assert.equal(access.agreed('me'), undefined);
+  await refused(projectReader(agreed)('glob', { pattern: '**' }), /another folder/);
+});
 
 test('a project is asked about once, for each account and each set of folders', async () => {
   const asked = [];

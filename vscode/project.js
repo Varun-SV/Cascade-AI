@@ -134,12 +134,13 @@ const slashes = p => p.split(path.sep).join('/');
 const notShown = name => new ProjectError(name + ' is not shown: it is hidden or ignored by the project, or it may hold secrets. The user can add it to the message if it is needed.');
 
 /**
- * `folders`: [{ name, path }], the folders of the project. With more than one, a path begins
+ * `folders`: [{ name, path, real }], the folders of the project. `real` is where one was when the user
+ * allowed it: when its path leads elsewhere by now, it is another folder, and nothing of it is shown. With more than one, a path begins
  * with the name of its folder. `drafts`: the text of files that are open and not saved, by their
  * path, or null where it is too long to be handed over.
  */
 function projectReader(folders) {
-  const roots = Promise.all(folders.map(async folder => ({ ...folder, real: await fs.realpath(folder.path) })));
+  const roots = Promise.all(folders.map(async folder => ({ ...folder, real: folder.real ?? await fs.realpath(folder.path) })));
 
   return (tool, input, drafts = {}) => look(folders, roots)(tool, input, drafts);
 }
@@ -185,6 +186,7 @@ function look(folders, roots) {
    * around it ignores it, or a folder on the way to it. Then all of it is ignored.
    */
   async function chainOf(root) {
+    if (await fs.realpath(root.path).catch(() => '') !== root.real) throw new ProjectError((root.name || 'This folder') + ' is another folder than the one the user allowed, so nothing of it is shown. They can turn reading off and on again.');
     const chain = [];
     for (const at of [...await above(root.real), root.real]) {
       if (chain.length && await ignored(chain, at, true)) return undefined;
@@ -207,7 +209,7 @@ function look(folders, roots) {
   async function files(at) {
     const all = [];
     let more = false;
-    const starts = at.root ? [at] : (await Promise.all((await roots).map(async root => ({ root, way: '', chain: await chainOf(root) })))).filter(start => start.chain);
+    const starts = at.root ? [at] : (await Promise.all((await roots).map(async root => ({ root, way: '', chain: await chainOf(root).catch(() => undefined) })))).filter(start => start.chain);
     const todo = starts.slice();
     // A folder after the other, from the top: in a project that is too large, what lies deepest is missing.
     for (let n = 0; n < todo.length && !more; n++) {
@@ -225,11 +227,22 @@ function look(folders, roots) {
     return { all, more };
   }
 
+  /**
+   * What `act` finds at a place, while that is where its path says. A file or a folder can become a
+   * link to anywhere at any moment, so this is looked at before and after.
+   */
+  async function steady(full, act) {
+    const stays = async () => await fs.realpath(full).catch(() => '') === full;
+    const found = await stays() && await act();
+    if (!found || !await stays()) throw new ProjectError('This place in the project has just changed. Look again.');
+    return found;
+  }
+
   async function shown(root, way, chain) {
     const at = path.join(root.real, way);
     const list = [];
     let left = 0;
-    const entries = await fs.readdir(at, { withFileTypes: true });
+    const entries = await steady(at, () => fs.readdir(at, { withFileTypes: true }));
     if (!entries.some(e => e.name === '.gitignore' || e.name === '.git')) rulesOf.set(at, Promise.resolve([]));
     for (const entry of entries) {
       const folder = entry.isDirectory();
@@ -296,9 +309,8 @@ function look(folders, roots) {
   async function content(full, drafts, most) {
     // In the editor it reads otherwise than on the disk. Where that is too much, it is said, never the saved text instead.
     if (Object.hasOwn(drafts, full)) return typeof drafts[full] === 'string' && drafts[full].length <= most ? masked(drafts[full]) : null;
-    const { size } = await fs.stat(full);
-    if (size > most) return null;
-    const raw = await fs.readFile(full);
+    const { raw } = await steady(full, async () => (await fs.stat(full)).size > most ? {} : { raw: await fs.readFile(full) });
+    if (!raw) return null;
     if (raw.subarray(0, 8000).includes(0)) return undefined;
     return masked(raw.toString('utf8').replace(/^\uFEFF/, ''));
   }
@@ -367,11 +379,7 @@ function look(folders, roots) {
         rows.push(row);
         size += row.length + 1;
       };
-      const text = async file => {
-        // A long search: a link may stand there by now, to anywhere.
-        if (await fs.realpath(file.full).catch(() => '') !== file.full) return undefined;
-        return content(file.full, drafts, limits.searchBytes).catch(() => undefined);
-      };
+      const text = file => content(file.full, drafts, limits.searchBytes).catch(() => undefined);
       const chosen = all.filter(file => wanted(file.below));
       let ahead = [];
       for (const [n, file] of chosen.entries()) {

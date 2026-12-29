@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { realpathSync } = require('node:fs');
 const { realpath } = require('node:fs/promises');
 const { Worker } = require('node:worker_threads');
 const { workspaceEndpoint } = require('./cascade');
@@ -10,7 +11,7 @@ const { searchesWithProject } = require('./settings');
 const accessKey = 'cascadeAi.projectAccess.v1';
 const callLimit = 25000;
 
-/** The folders that are open, under names that differ. Only those on this computer. */
+/** The folders that are open, under names that differ, and where each really is. Only those on this computer. */
 function openFolders(workspace) {
   const names = new Set();
   return (workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => {
@@ -18,13 +19,17 @@ function openFolders(workspace) {
     let name = own;
     for (let n = 2; names.has(name); n++) name = own + ' ' + n;
     names.add(name);
-    return { name, path: f.uri.fsPath };
+    let real = f.uri.fsPath;
+    try { real = realpathSync.native(real); } catch { /* it is gone, and nothing can be read there */ }
+    return { name, path: f.uri.fsPath, real };
   });
 }
 
 /** Whether the agents may read this project: asked once for each project and account, kept in this workspace. */
 function projectAccess({ workspaceState }, { workspace, window }) {
-  const same = (saved, owner) => saved?.owner === owner && JSON.stringify(saved.folders) === JSON.stringify(openFolders(workspace).map(f => f.path));
+  const same = (saved, owner) => saved?.owner === owner && JSON.stringify(saved.folders) === JSON.stringify(places());
+  // By where they really are: a path can lead to another folder tomorrow.
+  const places = () => openFolders(workspace).map(f => f.real);
 
   /** 'none' (no folder on this computer is open), 'ask', 'on' or 'off'. */
   function state(owner) {
@@ -32,7 +37,7 @@ function projectAccess({ workspaceState }, { workspace, window }) {
     const saved = workspaceState?.get(accessKey);
     return same(saved, owner) ? saved.on ? 'on' : 'off' : 'ask';
   }
-  const set = (on, owner) => workspaceState?.update(accessKey, { on, owner, folders: openFolders(workspace).map(f => f.path) });
+  const set = (on, owner) => workspaceState?.update(accessKey, { on, owner, folders: places() });
 
   /** Asks, and remembers the answer. Undefined: neither, so nothing is to be sent. */
   async function ask(owner, other = 'Answer without it') {
