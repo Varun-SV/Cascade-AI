@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.6.0 - 2026-12-29
 
 ### The website on a phone
 - **Four pages instead of a drawer:** Runs, Chats, Inbox and Devices, with tabs at the bottom. Runs shows first what matters most: a question for you, a run at work, or a new answer. A chat opens over the whole screen.
@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What a run changed stands under its answer,** file by file. **Review changes** shows it line by line beside the chat. Keep it, undo it, one file or all, or ask for something else about it. What you changed by hand since is never taken away without a question.
   - This list was always empty in the versions before: what a file had been was never kept, so there was nothing to show and nothing to undo. It is kept for a week now, on your computer, also when Cascade is closed meanwhile.
   - A picture or a Word file comes back whole, and a file that a run made is taken away again.
-  - A file changed by a command, not by a file tool, is named, but can't be undone there.
+  - A file that a command changed or deleted, not a file tool, is named, but can't be undone there. Neither can one that has a second name (a hard link): only one of the two would go back.
 - **A large team is a list by section,** with what each one is doing. In the graph, more than a handful were too small to read. You can switch between the two.
 - **Insights** says what was spent, day by day, how much of today's limit is used, and which chats cost most: click one to open it.
   - A scheduled task is set in words, "Monday to Friday at 08:30", and can be changed. It had to be a cron expression, and could only be deleted.
