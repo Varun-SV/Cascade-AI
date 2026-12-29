@@ -419,7 +419,15 @@ export function SettingsView({ socket }: Props) {
   useEffect(() => { void readSaved(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Settings came from the account: what the forms hold is the old ones, which a save must not write over them.
   // Nor what was typed into them and not saved: a section is saved whole, with the old values beside it.
-  const broughtHere = () => { commitSections(); hydratedSections.current.clear(); void readSaved(); void fetchModels(); };
+  // Keys are never read back, so one that was typed would stay, and be saved over the one just brought here.
+  const broughtHere = () => {
+    for (const forget of [setAnthropicKey, setOpenaiKey, setGeminiKey, setOcKey, setBraveKey, setTavilyKey, setProxyPass]) forget('');
+    setTouched(false);
+    commitSections();
+    hydratedSections.current.clear();
+    void readSaved();
+    void fetchModels();
+  };
 
   // Pull the user's REAL available models from their configured endpoints. This
   // runs a fresh discovery over the saved config (no backend restart needed), so
