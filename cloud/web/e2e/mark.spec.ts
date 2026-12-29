@@ -34,3 +34,35 @@ for (const how of ['as usual', 'with less motion, set in the system', 'with less
     expect(arcs.map((a) => a.glows)).toEqual([true, false, false]);
   });
 }
+
+// "The middle arch lights up first, then the bottom and the top one." The two that wait for their turn stood at
+// full brightness until it came, and the mark began anew whenever a level began or ended its work.
+test('the light falls from the top at the very start, and goes on when a level begins its work', async ({ page }) => {
+  await page.goto('/');
+  const { first, peaks, went } = await page.evaluate(async () => {
+    const box = document.createElement('div');
+    box.innerHTML = '<svg class="cascade-mark" viewBox="0 0 24 24"><path/><path/><path/></svg>';
+    document.body.append(box);
+    const paths = [...box.querySelectorAll('path')];
+    const now = () => paths.map((p) => Number(getComputedStyle(p).opacity));
+    const seen: Array<[number, number[]]> = [];
+    const first = now();
+    for (const start = performance.now(); performance.now() - start < 1_200;) {
+      seen.push([performance.now() - start, now()]);
+      await new Promise(requestAnimationFrame);
+    }
+    const peaks = paths.map((_, i) => seen.reduce((best, s) => (s[1][i]! > best[1][i]! ? s : best))[0]);
+    // The pulses only: the glow fades in and out by a transition of its own.
+    const began = () => box.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation).map((a) => a.startTime);
+    const before = began();
+    box.firstElementChild!.setAttribute('class', 'cascade-mark-lit');
+    paths.forEach((p, i) => p.setAttribute('data-on', i === 1 ? '1' : '0'));
+    await new Promise(requestAnimationFrame);
+    return { first, peaks, went: { before, after: began() } };
+  });
+  for (const opacity of first) expect(opacity).toBeLessThan(0.5);
+  expect(peaks[0]).toBeLessThan(peaks[1]!);
+  expect(peaks[1]).toBeLessThan(peaks[2]!);
+  expect(went.before).toHaveLength(3);
+  expect(went.after).toEqual(went.before);
+});
