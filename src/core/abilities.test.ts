@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CascadeConfig } from '../types.js';
 import { abilitiesOf, quickAnswerRule } from './abilities.js';
@@ -13,6 +15,16 @@ describe('what a chat can do', () => {
     expect(of('mcp__Gmail__search_threads', 'mcp__Gmail__send', 'mcp__My_Notes__find')).toEqual(['use what is connected (Gmail, My Notes)']);
     // Between workers, or for a question back: nothing a person asks for.
     expect(of('peer_message', 'ask_user')).toEqual([]);
+  });
+
+  it('has words for each tool there is, so that none is said to be missing', () => {
+    const files = fs.readdirSync(path.resolve('src'), { recursive: true, encoding: 'utf-8' }).filter((file) => /\.ts$/.test(file) && !/\.test\.ts$/.test(file));
+    const names = [...new Set(files.flatMap((file) => [...fs.readFileSync(path.resolve('src', file), 'utf-8').matchAll(/readonly name(?:: string)? = '([a-z_]+)';/g)].map((m) => m[1]!)))];
+    expect(names).toEqual(expect.arrayContaining(['browser', 'browser_control', 'read_current_page', 'web_search', 'shell', 'view_image']));
+    const inward = ['ask_user', 'peer_message'];
+    for (const name of names) expect(abilitiesOf([{ name }]), name).toEqual(inward.includes(name) ? [] : [expect.not.stringContaining('added tools')]);
+    // One that a plugin brought, or that was written here, by its name.
+    expect(abilitiesOf([{ name: 'shell' }, { name: 'count_words' }, { name: 'send_fax' }])).toEqual(['run commands', 'use added tools (count_words, send_fax)']);
   });
 
   /** What the one call of a quick answer is told, asked as a person asks it. */

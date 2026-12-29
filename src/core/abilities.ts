@@ -3,19 +3,24 @@
 
 // Each tool for itself, in this order: one that can only read a page does not search the web.
 const WORDS: Readonly<Record<string, string>> = {
-  web_search: 'search the web', web_fetch: 'read web pages', browser_control: 'work in a browser',
-  file_read: 'read files in the folder', file_write: 'change files in the folder', file_edit: 'change files in the folder',
-  grep: 'search the folder', glob: 'search the folder', code_search: 'search the folder',
+  web_search: 'search the web', web_fetch: 'read web pages', read_current_page: 'read the page you have open', browser_control: 'work in a browser', browser: 'work in a browser',
+  file_read: 'read files in the folder', file_write: 'change files in the folder', file_edit: 'change files in the folder', file_delete: 'delete files in the folder',
+  file_list: 'search the folder', grep: 'search the folder', glob: 'search the folder', code_search: 'search the folder',
   shell: 'run commands', run_code: 'run code', git: 'work with git', github: 'work with GitHub',
   generate_document: 'make documents', pdf_create: 'make documents',
+  find_image: 'find pictures', view_image: 'look at pictures', image_analyze: 'look at pictures', annotate_image: 'mark things in pictures',
   generate_image: 'make pictures', generate_video: 'make videos', generate_speech: 'make speech', transcribe_audio: 'write down what is said in a recording',
+  knowledge_graph_search: 'look up what is known about the project',
 };
+/** Between its workers, or for a question back: nothing that a person asks for. */
+const INWARD = ['ask_user', 'peer_message'];
 
 export function abilitiesOf(tools: ReadonlyArray<{ name: string }>): string[] {
   const names = new Set(tools.map((tool) => tool.name));
   const can = [...new Set(Object.keys(WORDS).filter((name) => names.has(name)).map((name) => WORDS[name]!))];
   const connected = [...new Set([...names].flatMap((name) => /^mcp__(.+?)__/.exec(name)?.[1]?.replace(/_/g, ' ') ?? []))];
-  return connected.length ? [...can, `use what is connected (${connected.join(', ')})`] : can;
+  const added = [...names].filter((name) => !Object.hasOwn(WORDS, name) && !INWARD.includes(name) && !/^mcp__.+?__/.test(name));
+  return [...can, ...(added.length ? [`use added tools (${added.join(', ')})`] : []), ...(connected.length ? [`use what is connected (${connected.join(', ')})`] : [])];
 }
 
 /** For the one call of a quick answer. `asked`: the person chose one, so what needs tools comes once that is off. */
