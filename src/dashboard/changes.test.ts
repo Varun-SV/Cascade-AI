@@ -488,6 +488,29 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect((await listed()).map(([name, c]) => [name, (c as { byCommand?: boolean }).byCommand])).toEqual([['made.txt', true]]);
   });
 
+  it('names what commands of the run took away, but not what they had made themselves', async () => {
+    store.keepFiles();
+    let folder = '';
+    const commands = ['echo more >> changed.txt', 'rm changed.txt', 'rm old.txt', 'echo x > scratch.txt', 'rm scratch.txt', 'mv back.txt away.txt', 'mv away.txt back.txt'];
+    const { cascade, dir: at } = await start('T3', { work: (a) => (commands[a.nth - 1] ? { toolCalls: [{ id: `${a.nth}`, name: 'shell', input: { command: commands[a.nth - 1]! } }] } : 'Done.') }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    for (const name of ['changed.txt', 'old.txt', 'back.txt', 'by-hand.txt']) await fs.writeFile(path.join(folder, name), 'one\n');
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    const result = await cascade.run({ prompt: 'Tidy up', approvalCallback: async () => ({ approved: true, always: true }) });
+    changes.ended('chat', result.taskId, result);
+    await fs.rm(path.join(folder, 'by-hand.txt'));
+    const gone = { added: 0, removed: 0, lines: '', noText: true, byCommand: true, gone: true };
+    expect((await listed()).filter(([name]) => name !== 'back.txt')).toEqual([['changed.txt', gone], ['old.txt', gone]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [] });
+
+    // There again, and it is none.
+    await fs.writeFile(path.join(folder, 'old.txt'), 'one\n');
+    expect((await listed()).map(([name]) => name)).not.toContain('old.txt');
+    changes.keep('chat', path.join(folder, 'changed.txt'));
+    expect((await listed()).map(([name]) => name)).not.toContain('changed.txt');
+  });
+
   it('has a file for changed by hand that was so while a command of the run only read', async () => {
     store.keepFiles();
     let folder = '';

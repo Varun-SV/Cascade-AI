@@ -22,7 +22,7 @@ export interface FileChange {
   gone?: boolean;
   /** No text to compare: a picture, say, or too large. */
   noText?: boolean;
-  /** Changed by a command, not a tool that kept what was there: it can be looked at, not undone. */
+  /** Changed or taken away by a command, not a tool that kept what was there: it can't be undone. */
   byCommand?: boolean;
   /** Who may do what with it, where that has changed: as `chmod` has it, before and now. */
   mode?: [string, string];
@@ -80,13 +80,14 @@ export class Changes {
 
   began(sessionId: string, runId: string, folder: string): void { this.store().addChatRun(sessionId, runId, folder); }
 
-  /** A run is over: what it wrote besides the files it kept, as its agents tell of it. */
-  ended(sessionId: string, runId: string, result?: Pick<CascadeRunResult, 'wrote'>): void {
+  /** A run is over: what it wrote, or took away, besides the files it kept, as its agents tell of it. */
+  ended(sessionId: string, runId: string, result?: Pick<CascadeRunResult, 'wrote' | 'took'>): void {
     const run = this.store().chatRuns(sessionId).find((r) => r.runId === runId);
     if (!run) return;
     const kept = this.kept(sessionId);
-    const wrote = (result?.wrote ?? []).filter((file) => !file.startsWith('.cascade/')); // its own notes and checks
-    this.store().noteBesides(runId, [...new Set(wrote.map((file) => path.resolve(run.folder, file)))].filter((file) => !kept.has(file)));
+    const took = new Set(result?.took);
+    const files = [...new Set([...(result?.wrote ?? []), ...took])].filter((file) => !file.startsWith('.cascade/')); // its own notes and checks
+    this.store().noteBesides(runId, files.map((file) => ({ file: path.resolve(run.folder, file), ...(took.has(file) ? { gone: true as const } : {}) })).filter(({ file }) => !kept.has(file)));
   }
 
   /**
@@ -148,8 +149,11 @@ export class Changes {
         ...(was.left !== stateOf(is) && !this.isBusy(sessionId) ? { edited: true, ...(was.unsure === stateOf(is) ? { unsure: true } : {}) } : {}),
       });
     }
-    for (const filePath of new Set(runs.flatMap((run) => run.besides))) {
-      if (!kept.has(filePath) && await fs.lstat(filePath).then((at) => at.isFile(), () => false)) changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true });
+    // As the last run that had to do with it left it. One that is gone, and was not taken away, was a scratch file, or somebody else took it.
+    for (const [filePath, gone] of new Map(runs.flatMap((run) => run.besides).map((b) => [b.file, b.gone] as const))) {
+      if (kept.has(filePath)) continue;
+      const is = await fs.lstat(filePath).then((at) => (at.isFile() ? 'there' : 'other'), () => 'gone');
+      if (is === (gone ? 'gone' : 'there')) changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, byCommand: true, ...(gone ? { gone } : {}) });
     }
     return { folder: runs.at(-1)?.folder ?? '', changes: changes.sort((a, b) => a.filePath.localeCompare(b.filePath)) };
   }
@@ -189,7 +193,7 @@ export class Changes {
   keep(sessionId: string, only?: string): void {
     for (const { runId, besides } of this.store().chatRuns(sessionId)) {
       this.store().forgetFileSnapshots(runId, only);
-      if (only !== undefined && besides.includes(only)) this.store().noteBesides(runId, besides.filter((file) => file !== only));
+      if (only !== undefined && besides.some(({ file }) => file === only)) this.store().noteBesides(runId, besides.filter(({ file }) => file !== only));
     }
     if (only === undefined) this.store().forgetChatRuns(sessionId);
   }

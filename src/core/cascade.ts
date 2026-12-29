@@ -3197,6 +3197,7 @@ ${prompt}`
       },
       t2Results,
       wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote])],
+      took: this.router.peekRunMemory?.()?.tookAway?.() ?? [],
       durationMs,
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,
