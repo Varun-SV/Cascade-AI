@@ -25,7 +25,7 @@ function actionFor(message) {
   if (message.type === 'attach' && ['file', 'files', 'selection', 'outline'].includes(message.kind)) {
     return { type: 'attach', kind: message.kind };
   }
-  if (['open', 'delete', 'rename', 'preview', 'unpin'].includes(message.type) &&
+  if (['open', 'delete', 'rename', 'preview', 'unpin', 'keep', 'dismiss'].includes(message.type) &&
       typeof message.id === 'string' && message.id.length <= 64) return { type: message.type, id: message.id };
   if (message.type === 'copyText' && typeof message.text === 'string' && message.text.length <= 240000) {
     return { type: 'copyText', text: message.text };
@@ -37,7 +37,7 @@ function actionFor(message) {
     if (message.task === 'ask' && !message.question.trim()) return;
     return { type: 'run', task: message.task, mode: message.mode, question: message.question.trim() };
   }
-  if (['ready', 'new', 'clearHistory', 'project', 'stop', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'keys', 'settings', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
+  if (['ready', 'new', 'clearHistory', 'project', 'stop', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'keys', 'memory', 'settings', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
     return { type: message.type };
   }
 }

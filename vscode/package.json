@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Ask about your code and watch a team of AI agents plan, do the work and check the answer. Works with your own AI providers.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "varunsv",
   "preview": true,
   "license": "MIT",
@@ -70,6 +70,12 @@
         "category": "Cascade AI",
         "title": "Provider Keys",
         "icon": "$(key)"
+      },
+      {
+        "command": "cascadeAi.memory",
+        "category": "Cascade AI",
+        "title": "Memory",
+        "icon": "$(note)"
       },
       {
         "command": "cascadeAi.settings",
@@ -277,6 +283,13 @@
           "order": 5,
           "description": "Shorten what is too long for the model, so that it can still be answered. Without this such a request fails."
         },
+        "cascadeAi.memory": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "order": 6,
+          "markdownDescription": "Send your notes along with each message: those for all projects, those for this one, and its `CASCADE.md` once Cascade may read the project. Open them with **Cascade AI: Memory**."
+        },
         "cascadeAi.dashboardPort": {
           "type": "integer",
           "default": 4891,
@@ -296,7 +309,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",
