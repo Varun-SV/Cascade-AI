@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   /** The prompt each run was given, and the MCP servers its config attached. */
   prompts: [] as string[],
   mcp: [] as unknown[],
+  /** Replies the next run writes its answer in. */
+  replies: [] as Array<{ begins: 'marked' | 'unmarked'; pieces: string[] }>,
   /** Lets a run go on that was asked to be SLOW. */
   go: () => {},
 }));
@@ -76,6 +78,18 @@ vi.mock('#cascade-ai', async (importOriginal) => {
         this.emit('stream:token', { tierId: 'T3', text: 'Hello there', primary: true });
         return {
           output: 'Hello world.',
+          sessionId: '', taskId: '', t2Results: [], durationMs: 12,
+          usage: { inputTokens: 11, outputTokens: 3, totalTokens: 14, estimatedCostUsd: 0.001 },
+        };
+      }
+      // An answer in several replies: each is the pieces it comes in, and how it begins.
+      if (h.replies.length) {
+        const replies = h.replies.splice(0);
+        for (const { begins, pieces } of replies) {
+          pieces.forEach((text, i) => this.emit('stream:token', { tierId: 'T3', text, primary: true, ...(i ? {} : { begins }) }));
+        }
+        return {
+          output: replies.at(-1)!.pieces.join(''),
           sessionId: '', taskId: '', t2Results: [], durationMs: 12,
           usage: { inputTokens: 11, outputTokens: 3, totalTokens: 14, estimatedCostUsd: 0.001 },
         };
@@ -622,6 +636,52 @@ describe('/v1 routes', () => {
     const replaced = events.findIndex((e) => e.cascade?.replace !== undefined);
     expect(events[replaced].cascade).toEqual({ replace: 'Hello world.' });
     expect(events.slice(replaced + 1).map((e) => e.choices[0]?.finish_reason)).toEqual(['stop']);
+  });
+
+  /** What an opted-in client gets for an answer in these replies: each frame's text, and what it has at the end. */
+  const readReplies = async (...replies: typeof h.replies) => {
+    h.replies = replies;
+    const raw = await (await post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], stream: true }, { 'X-Cascade-Activity': '1' })).text();
+    const texts: string[] = [];
+    let answer = '';
+    for (const e of framesOf(raw)) {
+      expect(e.error).toBeUndefined();
+      const text = e.choices[0]?.delta?.content;
+      if (text) { texts.push(text); answer += text; }
+      if (e.cascade?.replace !== undefined) answer = e.cascade.replace;
+    }
+    return { raw, texts, answer };
+  };
+
+  it('never sends thinking whose opening tag stood in the prompt', async () => {
+    const thought = ['SECRET ', 'I weigh it.', '\n</th', 'ink>', '\n\n', 'The ', 'answer.'];
+    const own = await readReplies({ begins: 'unmarked', pieces: thought });
+    expect(own.raw).not.toMatch(/SECRET|weigh|think>/);
+    // Written on, as it comes, once it is clear.
+    expect([own.texts, own.answer]).toEqual([['The ', 'answer.'], 'The answer.']);
+    // An answer that only might have been a thought comes whole.
+    const plain = await readReplies({ begins: 'unmarked', pieces: ['Just ', 'an answer.'] });
+    expect([plain.texts, plain.answer]).toEqual([['Just an answer.'], 'Just an answer.']);
+  });
+
+  it('never sends the thinking of a second reply, after words on the way to it', async () => {
+    for (const second of [['<think>SECRET', '</think>\n\n', 'Found it.'], ['<thinking>SECRET</think', 'ing>\n', 'Found it.']]) {
+      const { raw, answer } = await readReplies({ begins: 'marked', pieces: ["I'll look ", 'that up.'] }, { begins: 'marked', pieces: second });
+      expect(raw).not.toMatch(/SECRET|think/);
+      expect(answer).toBe('Found it.');
+    }
+    const own = await readReplies({ begins: 'unmarked', pieces: ["I'll look."] }, { begins: 'unmarked', pieces: ['SECRET\n', '</think>\nFound it.'] });
+    expect(own.raw).not.toMatch(/SECRET|think/);
+    expect(own.answer).toBe('Found it.');
+  });
+
+  it('keeps such a tag where it is part of the answer', async () => {
+    for (const pieces of [['Use `<think>` ', 'and </think>', ' for that.'], ['```\n<think>\n', '</think>\n```'], ['<think>a</think>', 'Then ', '<think>\nb\n</think>\n']]) {
+      for (const begins of ['marked', 'unmarked'] as const) {
+        const { answer } = await readReplies({ begins, pieces });
+        expect(answer.trim(), begins).toBe(pieces.join('').replace('<think>a</think>', '').trim());
+      }
+    }
   });
 
   it('shows a sign of life while the agents are at work and there is nothing to say yet', async () => {

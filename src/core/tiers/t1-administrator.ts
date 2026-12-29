@@ -18,6 +18,7 @@ import type {
   T2Result,
   TaskComplexity,
   EscalationContext,
+  StreamChunk,
 } from '../../types.js';
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
@@ -1935,7 +1936,7 @@ Instructions:
         // The answer: it may use the budget kept back for it.
         budgetClass: 'final',
       }, (chunk) => {
-        this.say(chunk.text);
+        this.say(chunk);
       });
       const answer = keepItemsOf(completedSections.flatMap((r) => r.t3Results), result.content);
       if (this.isPresenter) this.nowReads(answer);
@@ -1951,8 +1952,8 @@ Instructions:
     }
   }
 
-  private say(text: string): void {
-    if (this.isPresenter) this.write(text);
+  private say({ text, begins }: StreamChunk): void {
+    if (this.isPresenter) this.write(text, begins);
     else this.emit('stream:token', { tierId: this.id, text, primary: false });
   }
 
@@ -1965,7 +1966,7 @@ Instructions:
         maxTokens: 4000,
         budgetClass: 'final',
       }, (chunk) => {
-        this.say(chunk.text);
+        this.say(chunk);
       });
       return result.content;
     } catch (err) {

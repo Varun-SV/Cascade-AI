@@ -482,15 +482,18 @@ export class HttpRunSink implements RunSocket {
   /** The run's real token counts, captured from `session:complete`. */
   usage: TokenUsage | null = null;
 
-  constructor(private readonly onToken: (text: string) => void, private readonly activity?: RunActivity) {}
+  constructor(
+    private readonly onToken: (text: string, begins?: 'marked' | 'unmarked') => void,
+    private readonly activity?: RunActivity,
+  ) {}
 
   emit(event: string, payload: unknown): unknown {
     this.activity?.take(event, payload);
     if (event === 'stream:token') {
-      const e = payload as { text?: unknown; primary?: unknown };
+      const e = payload as { text?: unknown; primary?: unknown; begins?: 'marked' | 'unmarked' };
       // Only the presenter tier's stream is the answer; background workers
       // interleave and would corrupt the delta sequence.
-      if (e.primary === true && typeof e.text === 'string') this.onToken(e.text);
+      if (e.primary === true && typeof e.text === 'string') this.onToken(e.text, e.begins);
       return true;
     }
     if (event === 'session:complete') {
@@ -736,13 +739,17 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
           }
         })
       : undefined;
-    const visible = activity ? new ReasoningStream() : undefined;
+    let visible = activity ? new ReasoningStream() : undefined;
     let streamed = '';
     let skippingThought = false;
-    const sink = new HttpRunSink((text) => {
+    const sink = new HttpRunSink((text, begins) => {
       // The presenter may wrap reasoning in split <think> blocks. Keep
       // those separate even if the tier also emits a public summary.
       if (visible) {
+        // Another reply may think first as well, after words on the way ("I'll look that up").
+        // Where that can be without a tag, nothing goes out until it is clear which it is: what
+        // is sent cannot be taken back. All of it comes at the end if that never shows.
+        if (begins) visible = new ReasoningStream(begins === 'unmarked');
         const part = visible.push(text);
         if (part.reasoning) skippingThought = true;
         text = skippingThought && !streamed ? part.answer.trimStart() : part.answer;

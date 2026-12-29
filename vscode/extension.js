@@ -137,17 +137,18 @@ function register(context, vscode, send = fetch) {
     return key;
   }
 
-  async function getKey() {
+  // The sign-in to send with, and whose it is.
+  async function connected() {
     const saved = await auth.current();
-    if (saved) return saved.access;
+    if (saved) return saved;
     const action = await window.showInformationMessage(
       'Connect Cascade to review code with a provider saved in Connected apps.',
       { modal: true }, 'Sign in', 'Enter key', 'Setup guide', 'Offline demo');
     if (action === 'Sign in') {
       await signIn('cascade');
-      return (await auth.current())?.access;
+      return auth.current();
     }
-    if (action === 'Enter key') return setKey();
+    if (action === 'Enter key') return await setKey() && auth.current();
     if (action === 'Setup guide') await env.openExternal(Uri.parse(setupGuide));
     if (action === 'Offline demo') show(demo);
     return undefined;
@@ -198,8 +199,8 @@ function register(context, vscode, send = fetch) {
         if (!question) return;
       }
       if (question) validateSelection(question);
-      const key = await getKey();
-      if (!key) return;
+      const chosen = await connected();
+      if (!chosen) return;
       const route = modes.find(m => m.id === draft?.mode) || await window.showQuickPick(modes, { title: 'Cascade AI · Choose a route', placeHolder: 'How should Cascade handle this request?' });
       if (!route) return;
       const confirmed = await window.showWarningMessage(
@@ -208,7 +209,11 @@ function register(context, vscode, send = fetch) {
           '\n\nThe selected text, language and ' + (question ? 'your prompt' : 'a task prompt') +
           ' go to Cascade and its model providers. The request can appear in your Cascade history and incur charges. Check for secrets before sending.' },
         'Send selection');
-      if (confirmed !== 'Send selection' || closed) return;
+      if (confirmed !== 'Send selection' || closed || !workspace.isTrusted) return;
+      // Another window can change the account while this one asks. What was agreed to was for the first.
+      const saved = await auth.current();
+      if (closed) return;
+      if (saved?.id !== chosen.id) throw new CascadeError('The account changed. Review your selection again before sending it.');
       if (document.isClosed || document.version !== version || editor !== window.activeTextEditor ||
           editor.selections.length !== 1 || !editor.selection.isEqual(selection)) {
         throw new CascadeError('Your selection changed. Select the code and try again.');
@@ -224,7 +229,7 @@ function register(context, vscode, send = fetch) {
         const listener = token.onCancellationRequested(() => run.abort());
         try {
           if (token.isCancellationRequested || closed) return;
-          const output = await complete(input, key, run.signal, send, ({ id }) => {
+          const output = await complete(input, saved.access, run.signal, send, ({ id }) => {
             if (!Number.isInteger(id) || agents.has(id)) return;
             agents.add(id);
             progress?.report?.({ message: agents.size === 1 ? '1 agent at work' : agents.size + ' agents at work' });

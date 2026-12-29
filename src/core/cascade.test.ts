@@ -738,8 +738,8 @@ describe('Fast answer (direct single-model path)', () => {
 
   it('marks what a provider gives out as a summary of its thinking, and nothing else', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
-    const generate = vi.fn(async (_tier: string, _opts: any, onChunk?: (c: { text: string; isThinkingSummary?: true }) => void) => {
-      onChunk?.({ text: '<think>' });
+    const generate = vi.fn(async (_tier: string, _opts: any, onChunk?: (c: { text: string; isThinkingSummary?: true; begins?: 'marked' }) => void) => {
+      onChunk?.({ text: '<think>', begins: 'marked' });
       onChunk?.({ text: 'Looks at the leaves.', isThinkingSummary: true });
       onChunk?.({ text: '</think>' });
       onChunk?.({ text: 'Plants eat light.' });
@@ -747,9 +747,11 @@ describe('Fast answer (direct single-model path)', () => {
     });
     (cascade as any).router = mockRouter(generate);
     const summaries: Array<string | undefined> = [];
-    cascade.on('stream:token', (e: { summaryDelta?: string }) => summaries.push(e.summaryDelta));
+    const begins: Array<string | undefined> = [];
+    cascade.on('stream:token', (e: { summaryDelta?: string; begins?: string }) => { summaries.push(e.summaryDelta); begins.push(e.begins); });
     await (cascade as any).runFastAnswer({ prompt: 'What is photosynthesis?' }, Date.now(), 'task-fast');
     expect(summaries).toEqual([undefined, 'Looks at the leaves.', undefined, undefined]);
+    expect(begins).toEqual(['marked', undefined, undefined, undefined]);
   });
 
   it('forbids passing off an action it cannot take as one it took', async () => {

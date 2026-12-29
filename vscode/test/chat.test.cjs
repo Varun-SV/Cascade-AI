@@ -363,3 +363,17 @@ test('legacy streams cannot put leading reasoning tags into the chat, clipboard 
   assert.deepEqual(chunks, ['Keep ', 'Keep `<think>`']);
   assert.equal(result.answer, 'Keep `<think>`');
 });
+
+test('thinking that only shows by its closing tag is not kept, and such a tag in an answer is', async () => {
+  const read = async (text, first = '') => {
+    const chunks = [];
+    const { answer } = await streamChat(input, 'test', signal, t => chunks.push(t), () => response(first + delta(text) + finish + done));
+    assert.equal(chunks.at(-1), answer);
+    return answer;
+  };
+  assert.equal(await read('hidden\n</think>\n\nYes'), 'Yes');
+  for (const text of ['Use </think> to end a block.', '`</think>`\nis the tag', 'Write <think> and then\n</think>\nlast.']) assert.equal(await read(text), text);
+  // From a server that sets thinking apart itself, all of it is the answer.
+  const text = 'It ends with\n</think>\non a line of its own.';
+  assert.equal(await read(text, activity({ id: 1, role: 'Fast', status: 'ACTIVE' })), text);
+});

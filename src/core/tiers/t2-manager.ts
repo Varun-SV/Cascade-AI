@@ -16,6 +16,7 @@ import type {
   T2ToT3Assignment,
   T3Result,
   EscalationContext,
+  StreamChunk,
 } from '../../types.js';
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
@@ -1627,7 +1628,7 @@ Return ONLY the JSON array.`;
         // When this T2 is the run's presenter (a Moderate root run), stream the
         // FINAL synthesis as the primary answer so the desktop shows it live.
         const streamFinal = isLastChunk && this.isPresenter && opts.stream !== false
-          ? (chunk: { text: string }) => this.write(chunk.text)
+          ? (chunk: StreamChunk) => this.write(chunk.text, chunk.begins)
           : undefined;
         const result = await this.generateTracked('T2', {
           messages,

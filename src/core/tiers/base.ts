@@ -10,6 +10,7 @@ import type {
   StatusUpdate,
   TierRole,
   TierStatus,
+  StreamChunk,
 } from '../../types.js';
 import { CascadeCancelledError } from '../../utils/retry.js';
 import { ReasoningStream, splitReasoning, withoutReasoning } from '../../utils/reasoning.js';
@@ -235,14 +236,14 @@ export abstract class BaseTier extends EventEmitter {
   /** Those were words on the way to it: whatever is written next takes their place. */
   private onTheWay = false;
 
-  /** Writes on. */
-  protected write(text: string): void {
+  /** Writes on. `begins`: with the first text of a model's reply (StreamChunk). */
+  protected write(text: string, begins?: StreamChunk['begins']): void {
     if (this.onTheWay) {
       if (!text.trim()) return;
       this.replaceWith('');
     }
     this.onScreen += text;
-    this.emit('stream:token', { tierId: this.id, text, primary: true });
+    this.emit('stream:token', { tierId: this.id, text, primary: true, ...(begins ? { begins } : {}) });
   }
 
   /** What was written since was said on the way ("I'll look that up"), and is no part of the answer. */

@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A run may take as long as its agents are at work. It was cut off after five minutes in the chat, and after three in a review.
   - An answer that Cascade corrects after checking it takes the place of the first one, where it used to end as an error.
   - Answers show tables and rules, and links with their address.
+  - A model's thinking never stands in the answer, also where a model on a server of your own doesn't mark where it begins.
+  - A selection goes only to the account that was signed in when you agreed to send it.
 - **The `/v1` stream shows a sign of life** every 15 seconds while agents are at work and there is nothing to say yet, so that no proxy or app takes a long run for a dead connection. It is a comment, which readers of such streams leave out.
 
 ### Fixed

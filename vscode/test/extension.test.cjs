@@ -11,6 +11,7 @@ const manifest = require('../package.json');
 
 const input = { code: 'const x = 4;', language: 'javascript', mode: 'cascade' };
 const key = 'csk_testOnly';
+const keyName = 'cascadeAi.cascadeai.in.appKey', sessionName = 'cascadeAi.cascadeai.in.oauth';
 function reply(body, status = 200) {
   return { status, ok: status === 200, json: async () => body };
 }
@@ -168,6 +169,29 @@ test('declining confirmation or switching selections sends nothing', async () =>
   assert.equal(h.calls.length, 0);
   assert.equal(h.panels.length, 0);
   assert.ok(h.notices.some(m => m.includes('selection changed')));
+});
+
+test('an account or a trust that changes while it asks sends nothing, and what is sent uses the sign-in of that moment', async () => {
+  const h = host();
+  h.saved.set(keyName, 'csk_first');
+  const asks = change => { h.ui.showWarningMessage = async () => { change(); return 'Send selection'; }; };
+  asks(() => h.saved.set(keyName, 'csk_second'));
+  await h.run('review');
+  assert.ok(h.notices.some(m => /account changed/i.test(m)));
+  asks(() => h.saved.clear());
+  await h.run('review');
+  h.saved.set(keyName, 'csk_first');
+  asks(() => { h.api.workspace.isTrusted = false; });
+  await h.run('review');
+  h.api.workspace.isTrusted = true;
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.panels.length, 0);
+  // The same account, whose access was renewed meanwhile.
+  const session = access => JSON.stringify({ access, refresh: 'r', id: 'one', clientId: 'c', expires: Date.now() + 3600000 });
+  h.saved.set(sessionName, session('old'));
+  asks(() => h.saved.set(sessionName, session('renewed')));
+  await h.run('review');
+  assert.deepEqual(h.calls.map(c => c.opts.headers.Authorization), ['Bearer renewed']);
 });
 
 test('untrusted workspaces, missing code and multiple ranges never access an app key', async () => {

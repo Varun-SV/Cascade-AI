@@ -46,6 +46,7 @@ import type { FeedbackSource } from './feedback-prior.js';
 import { DeadModelStore } from './dead-models.js';
 import { MODELS, OLLAMA_BASE_URL } from '../../constants.js';
 import { isPrivateEndpoint, providerConfigFor } from './endpoint.js';
+import { noteOpening, opensWith } from './opening.js';
 import { buildTokenUsage, resolveModelPricing } from '../../utils/cost.js';
 import { MIN_FINAL_OUTPUT_TOKENS, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK, knownCallUsd, plannedCallUsd, nameOfCap, wayPast, workShare, workUsd, type CostCap, type RunBudget } from './run-budget.js';
 import { dayOf, SpendingUnknownError, type Besides, type Spending } from './spending.js';
@@ -1504,6 +1505,15 @@ export class CascadeRouter extends EventEmitter {
     }
 
     const useStream = Boolean(onChunk) && model.supportsStreaming && typeof provider.generateStream === 'function';
+    const endpoint = providerConfigFor(model, this.config?.providers ?? [])?.baseUrl;
+    let begun = false;
+    const pass = (chunk: StreamChunk): void => {
+      const text = typeof chunk?.text === 'string' ? chunk.text : '';
+      if (!text) return;
+      const begins = !begun && text.trim() ? opensWith(model, endpoint) : undefined;
+      begun ||= !!begins;
+      onChunk?.({ ...chunk, text, ...(begins ? { begins } : {}) });
+    };
 
     // Serialize requests to local providers (e.g. Ollama) to prevent GPU VRAM
     // pressure when multiple T3 workers run in parallel on a single-GPU machine.
@@ -1664,10 +1674,7 @@ export class CascadeRouter extends EventEmitter {
         const inferenceTimeoutMs = this.config.localInferenceTimeoutMs ?? 300_000;
         result = await withTimeoutAbort(
           (signal) => (useStream && onChunk
-            ? provider.generateStream({ ...options, signal }, (chunk) => {
-                const text = typeof chunk?.text === 'string' ? chunk.text : '';
-                if (text) onChunk({ ...chunk, text });
-              })
+            ? provider.generateStream({ ...options, signal }, pass)
             : provider.generate({ ...options, signal })),
           inferenceTimeoutMs,
           `Local model ${model.id} inference timed out after ${inferenceTimeoutMs}ms`,
@@ -1686,8 +1693,7 @@ export class CascadeRouter extends EventEmitter {
           result = await withIdleTimeoutAbort(
             (signal, touch) => provider.generateStream({ ...options, signal }, (chunk) => {
               touch(); // every event is life, text or not
-              const text = typeof chunk?.text === 'string' ? chunk.text : '';
-              if (text) onChunk({ ...chunk, text });
+              pass(chunk);
             }),
             idleMs,
             maxMs,
@@ -1743,6 +1749,8 @@ export class CascadeRouter extends EventEmitter {
           [options.signal, runAbort.signal],
         );
       }
+
+      noteOpening(model, endpoint, options, result);
 
       // Recompute against the ROUTER's view of the model (which carries dataset
       // pricing the provider instance may not have), and carry the

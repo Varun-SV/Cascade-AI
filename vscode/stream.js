@@ -65,6 +65,16 @@ function answerFilter() {
   };
 }
 
+// The same servers can send thinking whose opening tag stood in the model's
+// prompt. Only the closing tag shows it, on a line of its own after prose.
+function withoutLead(text) {
+  const at = text.search(/<\/think>/i);
+  if (at === -1) return text;
+  const before = text.slice(0, at), after = text.slice(at + 8);
+  if (/^\s*[{[<`]/.test(before) || /<think>/i.test(before)) return text;
+  return /\n[ \t]*$/.test(before) || /^[ \t]*(?:\n|$)/.test(after) ? after.trimStart() : text;
+}
+
 async function* frames(body, onData) {
   const decoder = new TextDecoder();
   let buffer = '';
@@ -129,7 +139,7 @@ async function stream(body, access, signal, onText, send = fetch, onActivity, on
   }
 
   const visible = answerFilter();
-  let answer = '', info = {}, tokens, finished = false, received = 0;
+  let answer = '', info = {}, tokens, finished = false, received = 0, current = false;
   for await (const frame of frames(response.body, onData)) {
     signal.throwIfAborted();
     if (frame?.error) {
@@ -154,9 +164,13 @@ async function stream(body, access, signal, onText, send = fetch, onActivity, on
     if (choice?.finish_reason) {
       if (choice.finish_reason !== 'stop') throw new CascadeError(incomplete);
       finished = true;
+      // A server that tells of its agents has set thinking apart: such a tag is the answer's own there.
+      const clean = current ? answer : withoutLead(answer);
+      if (clean !== answer) onText(answer = clean);
     }
     if (frame.cascade?.cancelled) throw new CascadeError(incomplete);
     if (frame.cascade?.activity) {
+      current = true;
       if (!finished) onActivity?.(frame.cascade.activity);
     } else if (typeof frame.cascade?.replace === 'string') {
       // Cascade has corrected its answer after checking it. This is all of it.

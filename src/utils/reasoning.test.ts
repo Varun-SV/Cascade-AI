@@ -59,8 +59,8 @@ describe('splitReasoning', () => {
 });
 
 describe('ReasoningStream', () => {
-  const run = (chunks: string[]) => {
-    const s = new ReasoningStream();
+  const run = (chunks: string[], unmarked = false) => {
+    const s = new ReasoningStream(unmarked);
     let answer = '';
     let reasoning = '';
     for (const c of chunks) {
@@ -90,5 +90,50 @@ describe('ReasoningStream', () => {
 
   it('streams nothing as reasoning before an orphan close, which the final split settles', () => {
     expect(run(['thinking', '</think>', 'answer'])).toEqual({ answer: 'thinking</think>answer', reasoning: '' });
+  });
+
+  it('knows the other names a first block can have, and only there', () => {
+    expect(run([' <thin', 'king>plan</thin', 'king>\nAnswer'])).toEqual({ answer: ' \nAnswer', reasoning: 'plan' });
+    expect(run(['<reasoning>plan</reasoning>', '<think>more</think>', 'Hi'])).toEqual({ answer: 'Hi', reasoning: 'planmore' });
+    expect(run(['<think>a</think>', '<reasoning>', 'is a tag'])).toEqual({ answer: '<reasoning>is a tag', reasoning: 'a' });
+  });
+
+  describe('of a model whose thinking may have begun before its reply', () => {
+    /** What had come out as the answer after each chunk. */
+    const shown = (chunks: string[]) => {
+      const s = new ReasoningStream(true);
+      let text = '';
+      return chunks.map((c) => (text += s.push(c).answer));
+    };
+
+    it('gives out nothing of it until the close shows what it was', () => {
+      const chunks = ['First I ', 'weigh it.\n', '</th', 'ink>', '\n\nThe ', 'answer.'];
+      expect(shown(chunks)).toEqual(['', '', '', '', '\n\nThe ', '\n\nThe answer.']);
+      expect(run(chunks, true)).toEqual({ answer: '\n\nThe answer.', reasoning: 'First I weigh it.\n' });
+      // The line break can also come after the tag, in a chunk of its own.
+      expect(run(['weigh it.</think>', '\n', 'Yes'], true)).toEqual({ answer: '\nYes', reasoning: 'weigh it.' });
+    });
+
+    it('agrees with the split of the whole reply, wherever the chunks end', () => {
+      for (const text of [
+        'weigh it.\n</think>\n\nThe answer.', 'weigh it.</think>\nYes', '</think>\n\nYes', 'a\n</think>\n<think>b</think>\nYes',
+        'Use </think> to end a block.\nThat is all.', 'Write <think> first,\nthen\n</think>\nlast.', 'Just an answer.',
+        '{"content":"\n</think>\n"}', '`</think>`\nis the closing tag', '<think>a</think>\nYes', '<thinking>a</thinking>\nYes', '<table>\n</think>\n',
+      ]) {
+        for (const size of [1, 3, 7, 100]) {
+          const s = new ReasoningStream(true);
+          let answer = '';
+          for (let i = 0; i < text.length; i += size) answer += s.push(text.slice(i, i + size)).answer;
+          expect((answer + s.end().answer).trim(), `${size}: ${text}`).toBe(withoutReasoning(text).trim());
+        }
+      }
+    });
+
+    it('lets an answer through as soon as it can only be one', () => {
+      expect(shown(['{"a"', ':1}'])).toEqual(['{"a"', '{"a":1}']);
+      expect(shown(['Hello', ' there'])).toEqual(['', '']); // may still be a thought
+      expect(run(['Hello', ' there'], true)).toEqual({ answer: 'Hello there', reasoning: '' });
+      expect(shown(['<think>a</think>', 'Hel', 'lo'])).toEqual(['', 'Hel', 'Hello']); // it marks its thinking
+    });
   });
 });
