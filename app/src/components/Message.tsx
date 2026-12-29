@@ -74,7 +74,7 @@ function CodeBlock({ language, source }: { language: string; source: string }) {
   );
 }
 
-const markdownComponents = {
+export const markdownComponents = {
   code({ className, children, ...rest }: { className?: string; children?: React.ReactNode }) {
     const source = String(children).replace(/\n$/, '');
     const language = /language-(\w+)/.exec(className ?? '')?.[1];

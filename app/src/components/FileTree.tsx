@@ -9,7 +9,10 @@ import { useAppDispatch, openTerminalAt } from '../store/index.js';
 interface FsEntry { name: string; fullPath: string; isDirectory: boolean }
 interface Props {
   root: string;
+  /** Once: to look at it. */
   onFileClick: (path: string) => void;
+  /** Twice: to keep it open. */
+  onFileKeep: (path: string) => void;
   reloadToken: number;
   onChanged: () => void;
 }
@@ -35,8 +38,8 @@ function sortEntries(e: FsEntry[]): FsEntry[] {
   });
 }
 
-function TreeNode({ entry, onFileClick, onContext, depth, reloadToken }: {
-  entry: FsEntry; onFileClick: (p: string) => void;
+function TreeNode({ entry, onFileClick, onFileKeep, onContext, depth, reloadToken }: {
+  entry: FsEntry; onFileClick: (p: string) => void; onFileKeep: (p: string) => void;
   onContext: (e: MouseEvent, entry: FsEntry) => void;
   depth: number; reloadToken: number;
 }) {
@@ -69,7 +72,9 @@ function TreeNode({ entry, onFileClick, onContext, depth, reloadToken }: {
   return (
     <div>
       <div
+        className="cx-file"
         onClick={toggle}
+        onDoubleClick={entry.isDirectory ? undefined : () => onFileKeep(entry.fullPath)}
         onContextMenu={(e) => onContext(e, entry)}
         style={{
           display: 'flex', alignItems: 'center', gap: 5,
@@ -88,14 +93,14 @@ function TreeNode({ entry, onFileClick, onContext, depth, reloadToken }: {
         <span>{entry.name}</span>
       </div>
       {expanded && children.map((child) => (
-        <TreeNode key={child.fullPath} entry={child} onFileClick={onFileClick}
+        <TreeNode key={child.fullPath} entry={child} onFileClick={onFileClick} onFileKeep={onFileKeep}
           onContext={onContext} depth={depth + 1} reloadToken={reloadToken} />
       ))}
     </div>
   );
 }
 
-export function FileTree({ root, onFileClick, reloadToken, onChanged }: Props) {
+export function FileTree({ root, onFileClick, onFileKeep, reloadToken, onChanged }: Props) {
   const dispatch = useAppDispatch();
   const [entries, setEntries] = useState<FsEntry[]>([]);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -166,7 +171,7 @@ export function FileTree({ root, onFileClick, reloadToken, onChanged }: Props) {
       onContextMenu={(e) => openContext(e, null)}
     >
       {entries.map((entry) => (
-        <TreeNode key={entry.fullPath} entry={entry} onFileClick={onFileClick}
+        <TreeNode key={entry.fullPath} entry={entry} onFileClick={onFileClick} onFileKeep={onFileKeep}
           onContext={openContext} depth={0} reloadToken={reloadToken} />
       ))}
 

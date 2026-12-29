@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { closeFile, editFile, openFile, openFiles, refreshFiles, saveAndClose, saveFile, takeDisk } from './open-files.js';
+import { closeFile, editFile, keepFile, openFile, openFiles, refreshFiles, saveAndClose, saveFile, takeDisk } from './open-files.js';
 
 const disk = new Map<string, string>();
 const shown = () => openFiles().files.map((f) => [f.path, f.content, f.content !== f.saved, f.onDisk]);
@@ -119,5 +119,33 @@ describe('the files open in the editor', () => {
     closeFile('/c.ts'); expect(openFiles().active).toBe('/b.ts');
     closeFile('/a.ts'); expect(openFiles().active).toBe('/b.ts');
     closeFile('/b.ts'); expect(openFiles().active).toBe(null);
+  });
+
+  it('are only looked at in one tab, until one is kept or edited', async () => {
+    for (const [path, content] of [['/c.ts', 'three'], ['/d.md', 'four']] as const) disk.set(path, content);
+    const tabs = () => [...openFiles().files.map((f) => (f.passing ? `(${f.path})` : f.path)), openFiles().active];
+    const look = (path: string) => openFile(path, { passing: true });
+    await look('/a.ts'); await look('/b.ts');
+    expect(tabs()).toEqual(['(/b.ts)', '/b.ts']);
+    // The clicks of a double click, all before the first of them has read anything.
+    await Promise.all([look('/a.ts'), look('/a.ts'), openFile('/a.ts')]);
+    expect(tabs()).toEqual(['(/b.ts)', '/a.ts', '/a.ts']);
+    // The place of the one looked at is taken, not one at the end; and one that is open is only shown.
+    await look('/c.ts'); await look('/a.ts');
+    expect(tabs()).toEqual(['(/c.ts)', '/a.ts', '/a.ts']);
+    keepFile('/c.ts'); await look('/b.ts');
+    expect(tabs()).toEqual(['/c.ts', '/a.ts', '(/b.ts)', '/b.ts']);
+    editFile('/b.ts', 'two'); // as the editor says it when it shows a file: nothing was typed
+    expect(tabs()[2]).toBe('(/b.ts)');
+    editFile('/b.ts', 'mine'); await look('/d.md');
+    expect(tabs()).toEqual(['/c.ts', '/a.ts', '/b.ts', '(/d.md)', '/d.md']);
+    // Of two that are passed by quickly, the last one is there in the end, though the first took longer to read.
+    const slow = (window as unknown as { cascade: { fs: { fileInfo: (p: string) => Promise<unknown> } } }).cascade.fs;
+    const { fileInfo } = slow;
+    disk.set('/e.ts', 'five');
+    slow.fileInfo = async (p) => { if (p === '/d.md') await new Promise((r) => { setTimeout(r, 30); }); return fileInfo(p); };
+    closeFile('/d.md');
+    await Promise.all([look('/d.md'), look('/e.ts')]);
+    expect(tabs()).toEqual(['/c.ts', '/a.ts', '/b.ts', '(/e.ts)', '/e.ts']);
   });
 });

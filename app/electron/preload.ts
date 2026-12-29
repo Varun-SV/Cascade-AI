@@ -263,6 +263,7 @@ contextBridge.exposeInMainWorld('cascade', {
 
   // Cascade Cloud account: optional sign-in (loopback OAuth, tokens encrypted at
   // rest in the main process) + browsing the chats you started on the web.
+  edit: (what: 'cut' | 'copy' | 'paste' | 'selectAll') => ipcRenderer.invoke('edit:do', what) as Promise<void>,
   cloud: {
     status: () => ipcRenderer.invoke('cloud:status') as Promise<{
       signedIn: boolean;

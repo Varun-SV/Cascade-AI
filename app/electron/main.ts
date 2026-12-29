@@ -385,6 +385,14 @@ function setupAutoUpdate(): void {
 
 // ─── IPC handlers ─────────────────────────────────────────────────────────────
 function registerIPC(): void {
+  // The app's own menu for the right button, in a field: as the keys for it do it.
+  ipcMain.handle('edit:do', (event, what: unknown) => {
+    if (what === 'cut') event.sender.cut();
+    else if (what === 'copy') event.sender.copy();
+    else if (what === 'paste') event.sender.paste();
+    else if (what === 'selectAll') event.sender.selectAll();
+  });
+
   // Appearance: read/write the System/Light/Dark preference. The renderer's
   // useTheme hook resolves this into a concrete `data-theme` on <html>.
   ipcMain.handle('theme:get', () => ({

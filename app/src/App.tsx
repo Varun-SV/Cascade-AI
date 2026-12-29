@@ -34,6 +34,7 @@ import { RelayRunBanner } from './components/RelayRunBanner.js';
 import { WorkspaceConsentModal } from './components/WorkspaceConsentModal.js';
 import { WorkspaceServingBanner } from './components/WorkspaceServingBanner.js';
 import { WhyPanel } from './components/WhyPanel.js';
+import { ContextMenu } from './components/ContextMenu.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { useChanges } from './lib/changes.js';
 import { guardEdits } from './lib/open-files.js';
@@ -226,6 +227,8 @@ declare global {
         onCallAskClosed(cb: (a: { id: number }) => void): void;
         onStatus(cb: (s: WorkspaceStatus) => void): void;
       };
+      /** Does it in the field that is typed in, as the keys for it do. */
+      edit?: (what: 'cut' | 'copy' | 'paste' | 'selectAll') => Promise<void>;
       cloud?: {
         status(): Promise<{ signedIn: boolean; user: CloudUser | null; serverUrl: string; storage: 'keychain' | 'encrypted-file' }>;
         login(provider: 'google' | 'github'): Promise<{ ok: boolean; error?: string; signedIn?: boolean; user?: CloudUser | null; storage?: 'keychain' | 'encrypted-file' }>;
@@ -686,6 +689,7 @@ export function App() {
       <WorkspaceServingBanner />
       <ContinueModal />
       <CommandPalette socket={socketRef.current} />
+      <ContextMenu socket={socketRef.current} />
       <QuestionInCorner socket={socketRef.current} />
     </div>
   );

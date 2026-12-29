@@ -65,3 +65,7 @@ export function rememberFolder(folder: string): string[] {
   try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* no room: only not remembered */ }
   return next;
 }
+/** Not listed any more until it is opened again. The folder itself is left alone. */
+export function forgetFolder(folder: string): void {
+  try { localStorage.setItem(KEY, JSON.stringify(foldersOpened().filter((f) => !sameFolder(f, folder)))); } catch { /* it stays listed */ }
+}

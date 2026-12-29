@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A file can have 400,000 characters, 24,000 before, and a message 1,000,000 with all that is attached. What is too long for the model is shortened.
 - **`/v1` takes Cascade's own settings for a run** in `cascade`: `thinking`, `max_cost_usd`, `max_tokens_per_run`, `web_search` and `extended_context`. With keys a user saved for apps, an app can only spend less than the limit.
 - **The `/v1` stream shows a sign of life** every 15 seconds while agents are at work and there is nothing to say yet, so that no proxy or app takes a long run for a dead connection. It is a comment, which readers of such streams leave out.
+- **The desktop app's editor opens files as VS Code does.** One click on a file only looks at it, in a tab with a slanted name that the next one takes over. A double click on the file or its tab keeps it open, and so does typing in it.
+  - **Markdown files are shown as the page they make,** with the pictures beside them, tables, diagrams and links to other files. **Text** shows what is written there, to change it.
+- **A menu of its own for the right button** in the desktop app: for chats, projects, tabs, links, chosen words and everything that is typed in.
+- **Projects can be deleted** in the desktop app, with all their chats, by that menu or the dots beside the name. The folder and its files stay on your computer.
 
 ### Fixed
 - **The desktop app's settings, sidebar and account.** Every section of the settings has all the height there is: Advanced stopped halfway down the window. Save stands only where something waits for it.
