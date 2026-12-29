@@ -567,7 +567,7 @@ export interface T1ToT2Assignment {
   impliedRequirements?: string[];
   /** The work it builds on, done by now. */
   handover?: Handover[];
-  /** The skill it is done by, as the plan names it (core/skills/choice.ts). Its workers follow it too, unless they have their own. */
+  /** The skill it is done by, as the plan names it, or more than one (core/skills/choice.ts). Its workers follow it too, unless they have their own. */
   skill?: string;
 }
 
@@ -1542,8 +1542,9 @@ export interface SkillOffer {
 export interface CascadeRunOptions {
   prompt: string;
   /**
-   * Skills to choose from, the most used first. Whoever plans the work gives a section or a
-   * subtask the one that fits it, or none. `skill:used` says which were used.
+   * Skills to choose from, the most used first. One small call decides which of them the request
+   * calls for, often none; each goes to the part of the work it is for. `skill:used` says which
+   * were used.
    */
   skills?: SkillOffer[];
   images?: ImageAttachment[];

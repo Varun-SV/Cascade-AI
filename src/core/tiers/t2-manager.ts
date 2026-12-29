@@ -22,7 +22,7 @@ import type { ToolRegistry } from '../../tools/registry.js';
 import { BaseTier } from './base.js';
 import { T3Worker, canProduceFiles, canProduceNonDiskDeliverables } from './t3-worker.js';
 import { originalRequestBlock } from './original-request.js';
-import { KEEP_PARTS, choiceRule, partNote, sharedSkill, skillBlock } from '../skills/choice.js';
+import { KEEP_PARTS, choiceRule, partNote, sharedSkills, skillBlock } from '../skills/choice.js';
 import { adjustPrompt, baseFirst, readAdjustment, tellEveryone, type Adjustment, type Piece } from '../steering/adjust.js';
 import { changesBlock, withChanges } from '../steering/changes.js';
 import { WHOLE_RUN, type UserChange, type WorkPart } from '../steering/steering.js';
@@ -279,8 +279,7 @@ export class T2Manager extends BaseTier {
     this.assignment = assignment;
     this.taskId = taskId;
     this.setLabel(assignment.sectionTitle);
-    const skill = this.router.getSkills?.()?.use(assignment.skill, assignment.sectionTitle);
-    this.skills = skill ? [skill] : [];
+    this.skills = this.router.getSkills?.()?.use(assignment.skill, assignment.sectionTitle) ?? [];
     const m = this.router.getModelForTier('T2');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
     // A retry runs this again on the same instance: it starts with nothing done, and nobody told.
@@ -848,7 +847,7 @@ export class T2Manager extends BaseTier {
 ${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager', assignment.impliedRequirements)}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${handoverBlock(withinRoom(assignment.handover, handoverRoom(this.router.getModelForTier?.('T2')?.contextWindow)), 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}${this.skills.length ? skillBlock(...this.skills) : choiceRule(this.router.getSkills?.(), 'section', isInternalTaskLabel(assignment.sectionTitle) ? '' : `${assignment.sectionTitle} ${assignment.description}`)}
+${handoverBlock(withinRoom(assignment.handover, handoverRoom(this.router.getModelForTier?.('T2')?.contextWindow)), 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}${this.skills.length ? skillBlock(this.skills) : choiceRule(this.router.getSkills?.(), 'section')}
 Return a JSON array of subtask objects, each with:
 - subtaskId: string (unique)
 - subtaskTitle: string
@@ -882,7 +881,9 @@ Return ONLY the JSON array.`;
       // Same class of bug as T1's plan (see T1Administrator.validatePlan):
       // the LLM's JSON doesn't honor `constraints: string[]` being required,
       // and every T3 prompt builder calls `.join`/`.map` on it unguarded.
-      return parsed.map((a) => ({ ...a, sectionTitle: assignment.sectionTitle, constraints: a.constraints ?? [], skill: this.router.getSkills?.()?.key(a.skill) }));
+      const skills = this.router.getSkills?.();
+      const whole = parsed.length === 1 && this.isPresenter; // One piece of work: all that the request calls for is for it.
+      return parsed.map((a) => ({ ...a, sectionTitle: assignment.sectionTitle, constraints: a.constraints ?? [], skill: skills?.key(a.skill) ?? (whole ? skills?.every() : undefined) }));
     } catch {
       // Fallback: single subtask = the whole section
       return [{
@@ -918,9 +919,9 @@ Return ONLY the JSON array.`;
     };
   }
 
-  /** The skill of each piece of its work, or undefined for one done by none. */
-  follows(pieces: Iterable<string> = this.pieces.keys()): Array<SkillOffer | undefined> {
-    return [...pieces].map((id) => this.router.getSkills?.()?.get(this.pieces.get(id)?.skill));
+  /** The skills of each piece of its work. */
+  follows(pieces: Iterable<string> = this.pieces.keys()): SkillOffer[][] {
+    return [...pieces].map((id) => this.router.getSkills?.()?.get(this.pieces.get(id)?.skill) ?? []);
   }
 
   /**
@@ -946,7 +947,7 @@ Return ONLY the JSON array.`;
         const worker = this.t3Workers.get(result.subtaskId);
         const own = worker?.getAssignment?.();
         return canRevise(result) && !unrecoverableIssue(result.issues) && !questions.has(result.subtaskId) && worker && own
-          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded(), skill: this.follows([result.subtaskId])[0] }] : [];
+          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded(), skills: this.follows([result.subtaskId])[0] }] : [];
       });
       if (!stuck.length) break;
       this.throwIfCancelled();
@@ -1693,9 +1694,9 @@ Return ONLY the JSON array.`;
     const request = withChanges(assignment.description?.trim() ?? '', this.router.getSteering?.()?.changes());
     // One skill for all of it is the answer's, too. Otherwise each part keeps to its own.
     const followed = this.follows(included.map((r) => r.subtaskId));
-    const shared = sharedSkill([followed]);
-    const mixed = !shared && followed.some(Boolean);
-    const parts = included.map((r, i) => `---\n${mixed ? partNote(followed[i]) : ''}${text(r)}`).join('\n\n');
+    const shared = sharedSkills(followed);
+    const mixed = !shared.length && followed.some((s) => s.length);
+    const parts = included.map((r, i) => `---\n${mixed ? partNote(followed[i]!) : ''}${text(r)}`).join('\n\n');
     const prompt = `Write the final answer to the user's request from the work below.${request ? `\n\nTHE USER'S REQUEST:\n${request}` : ''}
 
 WORK DONE:

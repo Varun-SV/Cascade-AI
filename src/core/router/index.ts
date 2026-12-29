@@ -2276,7 +2276,7 @@ export class CascadeRouter extends EventEmitter {
     return this.steering;
   }
 
-  /** The skills this run may choose from for its parts, for its tiers. Set per run. */
+  /** The skills this run may choose from, and which of them its request calls for. Set per run. */
   setSkills(skills: SkillChoice | undefined): void {
     this.skills = skills;
   }
