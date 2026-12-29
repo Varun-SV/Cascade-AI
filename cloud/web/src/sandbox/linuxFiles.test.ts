@@ -86,12 +86,14 @@ describe.skipIf(!canRun)('the files in the Linux VM', () => {
     const text = 'é'.repeat(150_000);
     write('real/report.txt', 'before');
     fs.chmodSync(path.join(home, 'real/report.txt'), 0o640);
+    // One of the run's own, whose name looks like a part of the other. It is nobody else's to use.
+    write('real/report.txt.cascade-part', 'mine');
     fs.symlinkSync('real/report.txt', path.join(home, 'link.txt'));
     let pieces = 0;
     // The third piece does not arrive.
     const breaks: AskAgent = (tool, input) => (tool === '_write_chunk' && ++pieces === 3 ? Promise.resolve({ ok: false, error: 'No space left on device' }) : ask(tool, input));
     expect(await writeInPieces(breaks, { path: 'real/report.txt', content: text })).toEqual({ ok: false, error: 'No space left on device' });
-    expect([fs.readFileSync(path.join(home, 'real/report.txt'), 'utf8'), fs.readdirSync(path.join(home, 'real'))]).toEqual(['before', ['report.txt']]);
+    expect([fs.readFileSync(path.join(home, 'real/report.txt'), 'utf8'), fs.readdirSync(path.join(home, 'real'))]).toEqual(['before', ['report.txt', 'report.txt.cascade-part']]);
     // One that arrives goes where the name leads, as in one write, and into folders that are not there yet.
     expect(await writeInPieces(ask, { path: 'link.txt', content: text })).toEqual({ ok: true, output: 'Wrote 150000 characters to link.txt' });
     expect([fs.readFileSync(path.join(home, 'real/report.txt'), 'utf8') === text, fs.statSync(path.join(home, 'real/report.txt')).mode & 0o777, fs.lstatSync(path.join(home, 'link.txt')).isSymbolicLink()]).toEqual([true, 0o640, true]);
@@ -100,6 +102,7 @@ describe.skipIf(!canRun)('the files in the Linux VM', () => {
     fs.mkdirSync(path.join(home, 'folder'));
     expect((await writeInPieces(ask, { path: 'folder', content: text }))?.ok).toBe(false);
     expect(fs.readdirSync(home).sort()).toEqual(['folder', 'link.txt', 'new', 'real']);
+    expect([fs.readdirSync(path.join(home, 'real')).length, fs.readFileSync(path.join(home, 'real/report.txt.cascade-part'), 'utf8')]).toEqual([2, 'mine']);
     expect(await writeInPieces(ask, { path: 'small.txt', content: 'x' })).toBeNull();
   }, 20_000);
 });

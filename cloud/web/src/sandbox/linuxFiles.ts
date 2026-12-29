@@ -141,7 +141,9 @@ os.replace(part, to)
  * The pieces go beside the file: one that does not arrive must leave what was there, not half of the new one.
  */
 export async function writeInPieces(ask: AskAgent, input: Record<string, unknown>): Promise<Awaited<ReturnType<AskAgent>> | null> {
-  const part = `${String(input['path'])}.cascade-part`;
+  // In the same folder, to take its place in one step, under a name that no file there has.
+  const to = String(input['path']);
+  const part = `${to.slice(0, to.lastIndexOf('/') + 1)}.cascade-${[...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
   const plan = planWrite({ ...input, path: part });
   if (!plan) return null;
   const failed = async (why: string | undefined) => { await ask('file_delete', { path: part }); return { ok: false, error: why ?? 'failed' }; };
@@ -149,10 +151,10 @@ export async function writeInPieces(ask: AskAgent, input: Record<string, unknown
     const r = await ask('_write_chunk', { path: part, data: piece.data, append: piece.append });
     if (!r.ok) return failed(r.error);
   }
-  const put = await ask('run_code', { language: 'python', code: PUT, args: [part, String(input['path'])] });
+  const put = await ask('run_code', { language: 'python', code: PUT, args: [part, to] });
   if (!put.ok || !put.output?.startsWith('Execution successful')) return failed(put.error ?? put.output?.trim().split('\n').pop());
   const content = typeof input['content'] === 'string' ? input['content'] : '';
   // Characters as Python counts them (vm/agent.py says the same for a write in one line): code points.
   const what = input['encoding'] === 'base64' ? `${plan.bytes.length} bytes` : `${[...content].length} characters`;
-  return { ok: true, output: `Wrote ${what} to ${String(input['path'])}` };
+  return { ok: true, output: `Wrote ${what} to ${to}` };
 }
