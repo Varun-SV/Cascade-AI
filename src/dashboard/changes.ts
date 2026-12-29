@@ -24,6 +24,8 @@ export interface FileChange {
   noText?: boolean;
   /** Changed by a command, not a tool that kept what was there: it can be looked at, not undone. */
   byCommand?: boolean;
+  /** Who may do what with it, where that has changed: as `chmod` has it, before and now. */
+  mode?: [string, string];
   /** Too large to be kept as it was: not undone either. */
   lost?: boolean;
   /** Changed since the run by someone else, the person most likely: undoing it would take that away too. */
@@ -38,6 +40,12 @@ const MOST_LINES = 3_000;
 const MOST_MS = 400;
 
 const textOf = (found: Found): string | null | undefined => ('content' in found && !found.lost && (found.content === null || (typeof found.content === 'string' && found.content.length <= MOST_TEXT)) ? found.content : undefined);
+
+/** Their permissions, where they are not the same. */
+function modesOf(before: Found, after: Found): [string, string] | undefined {
+  const [was, is] = [before, after].map((f) => ('mode' in f && f.mode !== undefined ? (f.mode & 0o777).toString(8) : undefined));
+  return was !== undefined && is !== undefined && was !== is ? [was, is] : undefined;
+}
 
 type Compared = Pick<FileChange, 'added' | 'removed' | 'parts' | 'more' | 'noText'>;
 function compare(before: Found, after: Found): Compared {
@@ -120,13 +128,14 @@ export class Changes {
       if (!await this.isThere(filePath, was)) { changes.push({ filePath, added: 0, removed: 0, parts: [], noText: true, moved: true }); continue; }
       const is = await lookAt(was.real, { here: true });
       const [before, after] = [markOf(was), markOf(is)];
-      if (before === after) continue;
+      const mode = modesOf(was, is);
+      if (before === after && !mode) continue;
       const found = this.compared.get(`${before} ${after}`) ?? compare(was, is);
       if (this.compared.size > 300) this.compared.clear();
       this.compared.set(`${before} ${after}`, found);
       changes.push({
         filePath, ...found,
-        ...(was.content === null ? { made: true } : {}), ...(after === 'none' ? { gone: true } : {}), ...(was.lost ? { lost: true } : {}),
+        ...(was.content === null ? { made: true } : {}), ...(after === 'none' ? { gone: true } : {}), ...(was.lost ? { lost: true } : {}), ...(mode ? { mode } : {}),
         ...(was.left !== stateOf(is) && !this.isBusy(sessionId) ? { edited: true } : {}),
       });
     }
@@ -151,7 +160,7 @@ export class Changes {
       if (!await this.isThere(filePath, was)) { failed.push(filePath); continue; }
       const is = await lookAt(was.real, { here: true });
       if ('other' in is) { failed.push(filePath); continue; }
-      if (markOf(was) === markOf(is)) continue;
+      if (markOf(was) === markOf(is) && !modesOf(was, is)) continue;
       if (was.lost) { failed.push(filePath); continue; }
       if (!force && was.left !== stateOf(is)) { edited.push(filePath); continue; }
       try {

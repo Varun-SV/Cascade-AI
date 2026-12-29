@@ -304,11 +304,23 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect((await fs.readdir(project())).sort()).toEqual(['a.ts', 'go.sh', 'logo.png']);
   });
 
+  it.skipIf(process.platform === 'win32')('is one of its permissions alone, too, and those are given back', async () => {
+    await fs.chmod(file('a.ts'), 0o644);
+    const one = begin('t1');
+    await one.write('a.ts', 'one\n');
+    await fs.chmod(file('a.ts'), 0o755);
+    store.fileLeft('t1', file('a.ts'), stateOf(await lookAt(file('a.ts')))); // as after a command of the run
+    expect(await listed()).toEqual([['a.ts', { added: 0, removed: 0, lines: '', mode: ['644', '755'] }]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
+    expect([(await fs.stat(file('a.ts'))).mode & 0o777, await fs.readFile(file('a.ts'), 'utf-8')]).toEqual([0o644, 'one\n']);
+    expect(await listed()).toEqual([]);
+  });
+
   it.skipIf(process.platform === 'win32')('asks before it gives a file back the permissions that somebody has taken from it since', async () => {
     await fs.chmod(file('a.ts'), 0o644);
     await begin('t1').edit('a.ts', 'one', 'two');
     await fs.chmod(file('a.ts'), 0o600);
-    expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +two', edited: true }]]);
+    expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +two', edited: true, mode: ['644', '600'] }]]);
     expect(await changes.undo('chat')).toEqual({ restored: 0, failed: [], edited: [file('a.ts')] });
     expect((await fs.stat(file('a.ts'))).mode & 0o777).toBe(0o600);
     expect((await changes.undo('chat', { force: true })).restored).toBe(1);
