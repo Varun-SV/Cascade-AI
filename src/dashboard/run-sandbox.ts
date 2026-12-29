@@ -7,6 +7,7 @@
 //  computer: not its files, not its shell, no connector, none of the person's scripts.
 //  What it has is the sandbox's tools, and the web.
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { globalDir } from '../config/project-state.js';
@@ -33,8 +34,9 @@ export function forSandbox(config: CascadeConfig): CascadeConfig {
     tools: {
       ...config.tools,
       enabledTools: ['web_search', 'web_fetch'].filter((name) => config.tools.enabledTools?.includes(name) ?? true),
-      // Documents are made in the sandbox: this one would write them here.
-      disabledTools: [...new Set([...(config.tools.disabledTools ?? []), 'generate_document'])],
+      // Documents are made in the sandbox: that one would write them here. So would the next two, and
+      // only pictures are copied into the sandbox, so what was paid for could not be had.
+      disabledTools: [...new Set([...(config.tools.disabledTools ?? []), 'generate_document', 'generate_speech', 'generate_video'])],
       browserEnabled: false,
       mcpServers: [],
       plugins: [],
@@ -51,7 +53,8 @@ export function sandboxFolder(chat: string): string {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
-const folderOf = (chat: string): string => path.join(globalDir(), 'sandbox', chat.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80));
+/** Named by a digest of the chat's id, which comes from the window: no part of it is ever a path. */
+const folderOf = (chat: string): string => path.join(globalDir(), 'sandbox', createHash('sha256').update(chat).digest('hex').slice(0, 32));
 
 /** After a run: gone where nothing was put in it. */
 export function tidySandboxFolder(chat: string): void {

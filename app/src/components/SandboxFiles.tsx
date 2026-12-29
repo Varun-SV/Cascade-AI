@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
-import type { BrowserSandbox, SandboxFile } from '@cascade/sandbox/sandbox.js';
-import { PLACES, sandboxesOf } from '../lib/places.js';
+import type { SandboxFile } from '@cascade/sandbox/sandbox.js';
+import { PLACES, filesOf } from '../lib/places.js';
 
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
@@ -15,12 +15,12 @@ function save(name: string, bytes: Uint8Array): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-function Files({ sandbox }: { sandbox: BrowserSandbox }) {
+function Files({ place, from: sandbox }: ReturnType<typeof filesOf>[number]) {
   const [files, setFiles] = useState<SandboxFile[]>([]);
   const [problem, setProblem] = useState('');
   useEffect(() => { sandbox.files().then(setFiles, () => setProblem('The files could not be read.')); }, [sandbox]);
   if (!files.length && !problem) return null;
-  const { label } = PLACES[sandbox.runtime];
+  const { label } = PLACES[place];
   return (
     <section className="cx-result" aria-label={`Files in the ${label}`}>
       <header><strong>Files in the {label}</strong></header>
@@ -37,7 +37,8 @@ function Files({ sandbox }: { sandbox: BrowserSandbox }) {
   );
 }
 
-/** What the runs of a chat left in its sandboxes, to be saved. */
+/** What the runs of a chat left in its sandboxes, to be saved. As it was when this came up: it is made anew after each answer. */
 export function SandboxFiles({ chat }: { chat: string }) {
-  return <>{sandboxesOf(chat).map((s) => <Files key={s.runtime} sandbox={s} />)}</>;
+  const [all] = useState(() => filesOf(chat));
+  return <>{all.map((one, i) => <Files key={i} {...one} />)}</>;
 }

@@ -27,7 +27,7 @@ describe('the settings of a run in a sandbox', () => {
       tools: { ...config.tools, mcpServers: [{ name: 'files', command: 'x' }], plugins: ['./mine.js'], disabledTools: ['web_fetch'] } } as unknown as CascadeConfig;
     expect(forSandbox(own)).toMatchObject({
       hooks: {}, enableToolCreation: false,
-      tools: { enabledTools: ['web_search', 'web_fetch'], disabledTools: ['web_fetch', 'generate_document'], mcpServers: [], plugins: [], browserEnabled: false },
+      tools: { enabledTools: ['web_search', 'web_fetch'], disabledTools: ['web_fetch', 'generate_document', 'generate_speech', 'generate_video'], mcpServers: [], plugins: [], browserEnabled: false },
     });
     // The person's own limits stay.
     expect(forSandbox({ ...config, tools: { ...config.tools, enabledTools: ['shell', 'web_fetch'] } }).tools.enabledTools).toEqual(['web_fetch']);
@@ -107,7 +107,8 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     const [run] = runs;
     for (const own of ['file_read', 'file_write', 'file_edit', 'file_delete', 'git', 'github', 'run_code', 'grep', 'glob', 'browser', 'browser_control', 'read_current_page', 'generate_document', 'pdf_create']) expect(run!.tools).not.toContain(own);
     expect(run!.tools).toEqual(expect.arrayContaining(['shell', 'web_search', 'web_fetch']));
-    expect(run!.folder).toBe(path.join(dir, 'global', 'sandbox', 'chat'));
+    expect(path.dirname(run!.folder)).toBe(path.join(dir, 'global', 'sandbox'));
+    expect(path.basename(run!.folder)).toMatch(/^[0-9a-f]{32}$/);
     expect(run!.prompt).toMatch(/^You have a sandbox in the Cascade app .*Add these up$/s);
     // Nothing was put there, so nothing is left. What a run keeps there goes with its chat.
     await expect.poll(() => fs.existsSync(run!.folder)).toBe(false);

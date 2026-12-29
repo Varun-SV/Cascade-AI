@@ -10,6 +10,7 @@
 
 import v86Wasm from 'v86/build/v86.wasm?url';
 import { createLinuxSandbox, createPythonSandbox, type BrowserSandbox, type LinuxVmImage, type SandboxRuntime } from './sandbox.js';
+import { KeptFiles } from './kept.js';
 import { runnerOrigin } from './runnerFrame.js';
 
 /**
@@ -39,10 +40,13 @@ export function setPythonRunnerOrigin(origin: string | null | undefined): void {
 }
 
 let where = 'this browser';
+/** Where the files of a sandbox closed to make room go: null in a browser tab, where they go with it. */
+let kept: KeptFiles | null = null;
 /** The desktop app's window: Python's address is one the app itself serves, on a scheme of its own (app/electron/python-runner.ts). */
 export function sandboxesInApp(python: string | null): void {
   pythonRunner = python;
   where = 'the Cascade app';
+  kept = new KeptFiles();
 }
 
 function defaultMake(runtime: SandboxRuntime): BrowserSandbox | null {
@@ -83,7 +87,7 @@ function trim(keep?: BrowserSandbox): void {
     if (count(runtime) <= CAP[runtime]) continue;
     if (holds.has(sandbox) || sandbox === keep) continue;
     sandboxes.delete(key);
-    sandbox.dispose();
+    if (kept) kept.take(key, sandbox); else sandbox.dispose();
   }
 }
 
@@ -120,11 +124,15 @@ export function ownedSandbox(runtime: SandboxRuntime, owner: SandboxOwner, creat
   }
   const key = keyFor(runtime, owner);
   if (!create || !key) return null;
-  const made = make(runtime);
-  if (!made) return null;
+  const fresh = make(runtime);
+  if (!fresh) return null;
+  const made = kept?.into(key, fresh) ?? fresh;
   touch(key, made);
   return made;
 }
+
+/** The files of a chat's sandbox that was closed to make room, where the host keeps them. */
+export const keptFilesOf = (runtime: SandboxRuntime, chat: string): Pick<BrowserSandbox, 'files' | 'read'> | null => kept?.of(chatKey(runtime, chat)) ?? null;
 
 /** A first-turn run was named: its provisional sandbox is that chat's from now on. */
 export function adoptRunSandbox(runId: string, conversationId: string): void {
@@ -150,5 +158,6 @@ export function resetSandboxesForTest(factory: (runtime: SandboxRuntime) => Brow
   for (const s of sandboxes.values()) s.dispose();
   sandboxes.clear();
   holds.clear();
+  kept = null;
   make = factory;
 }
