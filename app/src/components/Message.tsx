@@ -10,6 +10,7 @@ import { money } from '../lib/run-facts.js';
 import { useAppSelector, type ChatAttachmentRef, type ChatMessage } from '../store/index.js';
 import { CascadeMark } from './CascadeMark.js';
 import { MermaidBlock } from './MermaidBlock.js';
+import { Picture } from './Elsewhere';
 import { ReadAloudButton } from './ReadAloud.js';
 
 // Reasoning-tuned models (Anthropic thinking_delta, OpenAI reasoning_content,
@@ -85,6 +86,7 @@ const markdownComponents = {
     return language === 'mermaid' ? <MermaidBlock code={source} fallback={highlighted} /> : highlighted;
   },
   pre: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  img: Picture,
   table: ({ children }: { children?: React.ReactNode }) => <div className="cx-tbl"><table>{children}</table></div>,
 };
 

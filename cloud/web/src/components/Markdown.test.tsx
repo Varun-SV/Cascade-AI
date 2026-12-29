@@ -195,4 +195,34 @@ describe('Markdown', () => {
       expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://example.com', '/api/files/abc']);
     });
   });
+
+  it('shows its own pictures at once, and one from another site only when it is asked for', () => {
+    const { container, getByRole, getByText } = render(<Markdown>{'![mine](/api/files/abc)\n\n[![a chart](https://example.com/c.png?data=secret)](https://example.com/page)'}</Markdown>);
+    expect([...container.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual(['/api/files/abc']);
+    expect(getByText('example.com')).toBeInTheDocument();
+    const button = getByRole('button', { name: 'Show picture' });
+    expect(button.closest('[title]')).toHaveAttribute('title', 'https://example.com/c.png?data=secret');
+    // In a link: the click shows the picture and goes nowhere.
+    expect(fireEvent.click(button)).toBe(false);
+    const shown = container.querySelectorAll('img')[1]!;
+    expect(shown).toHaveAttribute('src', 'https://example.com/c.png?data=secret');
+    expect(shown).toHaveAttribute('referrerpolicy', 'no-referrer');
+  });
+
+  it('asks again when the address changes, as it does while an answer is written', async () => {
+    const { container, getByRole, rerender } = render(<Markdown>{'![x](https://example.com/a)'}</Markdown>);
+    fireEvent.click(getByRole('button', { name: 'Show picture' }));
+    expect(container.querySelector('img')).toBeInTheDocument();
+    rerender(<Markdown>{'![x](https://example.com/ab)'}</Markdown>);
+    await waitFor(() => expect(container.querySelector('[title="https://example.com/ab"]')).toBeInTheDocument());
+    expect(container.querySelector('img')).not.toBeInTheDocument();
+  });
+
+  it('holds a diagram that may load something, and shows its source meanwhile', () => {
+    const { getByRole, getByText } = render(<Markdown>{'```mermaid\nflowchart TD\n A@{ img: "https://example.com/a.png" }\n```'}</Markdown>);
+    expect(getByText(/may load something from another site/)).toBeInTheDocument();
+    expect(getByText(/A@\{ img/)).toBeInTheDocument();
+    fireEvent.click(getByRole('button', { name: 'Show diagram' }));
+    expect(getByText('Rendering diagram…')).toBeInTheDocument();
+  });
 });

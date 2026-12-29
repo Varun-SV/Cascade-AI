@@ -158,6 +158,15 @@ describe('exporters — embedded images', () => {
     expect(blob.size).toBeGreaterThan(0);
   }, 30_000);
 
+  it('asks no other site for a picture: its address may carry what a model has read', async () => {
+    const asked = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', asked);
+    for (const ext of ['docx', 'pptx']) {
+      expect((await renderExport(ext, '# One\n\n![A chart](https://example.com/c.png?q=1)\n\n![Two](//example.com/d.png)', `x.${ext}`)).size).toBeGreaterThan(0);
+    }
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it('embeds a generated image into the .docx too', async () => {
     const f = servesPng();
     const md = '# Report\n\nIntro paragraph.\n\n![a chart](/api/files/chart-1)\n';

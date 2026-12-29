@@ -15,6 +15,7 @@
 // session cookie, the Blob wrappers, and the jsPDF renderer (the desktop side
 // produces PDFs with pdfkit, so there is nothing to share).
 
+import { isOwnPicture } from '@cascade/markdown';
 import type { jsPDF } from 'jspdf';
 import {
   chartToTableRows,
@@ -61,9 +62,11 @@ export function sourceHint(ext: string): string {
  * `credentials: 'include'` matches how lib/api.ts talks to `/api/files/:id` —
  * same-origin, session cookie. Returns null on ANY failure (network, 404): one
  * dead image must never cost the user the whole document, so the renderer skips
- * it and exports the rest.
+ * it and exports the rest. One from another site is left out too: a download must not tell that
+ * site what a model wrote into the address (src/core/markdown/elsewhere.ts).
  */
 async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
+  if (!isOwnPicture(url, window.location.href)) return null;
   try {
     const res = await fetch(url, { credentials: 'include' });
     if (!res.ok) return null;
