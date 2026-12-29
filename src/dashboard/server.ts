@@ -770,20 +770,50 @@ export class DashboardServer {
   }
 
   /** Deletes these chats, here and in this computer's own list, and tells every window. */
-  private deleteChats(ids: readonly string[]): void {
-    const globalStore = new MemoryStore(path.join(os.homedir(), GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE));
-    try {
-      for (const id of ids) {
-        this.changes.keep(id);
-        this.store.deleteSession(id);
-        this.store.deleteRuntimeSession(id);
-        dropSandboxFolder(id);
-        globalStore.deleteRuntimeSession(id);
-        this.socket.broadcast('session:deleted', { sessionId: id });
+  private deleteChats(ids: readonly string[], stores: readonly MemoryStore[] = [this.store]): void {
+    for (const id of ids) {
+      this.changes.keep(id);
+      for (const store of stores) {
+        store.deleteSession(id);
+        store.deleteRuntimeSession(id);
       }
-    } finally {
-      globalStore.close();
+      dropSandboxFolder(id);
+      this.getGlobalStore().deleteRuntimeSession(id);
+      this.socket.broadcast('session:deleted', { sessionId: id });
     }
+  }
+
+  /**
+   * Deletes all chats of a project, and says which. Null where one of them is being worked on.
+   *
+   * Chats are kept with the folder the app was started in, so those of one project can be in several
+   * places: from an earlier start in that very folder, or in another one. All of them are in Cascade's own
+   * folder (config/project-state.ts), so no project's is touched, and one that is gone from the disk is found.
+   */
+  private deleteProject(folder: string): string[] | null {
+    const matches = (of: string) => folderKey(of) === folderKey(folder);
+    const opened: MemoryStore[] = [];
+    try {
+      const kept = path.join(globalDir(), 'projects');
+      // Not those set aside, of an earlier folder in the same place.
+      for (const name of fs.existsSync(kept) ? fs.readdirSync(kept).filter((n) => /-[0-9a-f]{12}$/.test(n)) : []) {
+        const file = path.join(kept, name, STATE.memoryDb);
+        if (!fs.existsSync(file)) continue;
+        try { opened.push(new MemoryStore(file)); } catch (err) {
+          // Another project's that can't be opened doesn't matter here. With its own nothing would be deleted, and that has to be said.
+          let of = '';
+          try { of = (JSON.parse(fs.readFileSync(path.join(kept, name, 'project.json'), 'utf8')) as { path?: string }).path ?? ''; } catch { /* not known whose it is */ }
+          if (matches(of)) throw err;
+        }
+      }
+      const stores = [...new Set([this.store, ...this.folderStores.values(), ...opened])];
+      const ids = [...new Set(stores.flatMap((store) => store.chatsIn(matches)))];
+      if (ids.some((id) => this.isBusy(id))) return null;
+      this.deleteChats(ids, stores);
+      // What this computer's list still has of it, though the chat itself is gone.
+      for (const id of this.getGlobalStore().chatsIn(matches)) this.getGlobalStore().deleteRuntimeSession(id);
+      return ids;
+    } finally { for (const store of opened) store.close(); }
   }
 
   /** Whether a run of this chat is at work. */
@@ -1876,9 +1906,8 @@ export class DashboardServer {
     this.app.delete('/api/projects', auth, (req: Request, res: Response) => {
       const folder = (req.body as { folder?: unknown } | undefined)?.folder;
       if (typeof folder !== 'string') { res.status(400).json({ error: 'No project was named, so nothing was deleted.' }); return; }
-      const ids = this.store.chatsIn((of) => folderKey(of) === folderKey(folder));
-      if (ids.some((id) => this.isBusy(id))) { res.status(409).json({ error: 'busy' }); return; }
-      if (ids.length) this.deleteChats(ids);
+      const ids = this.deleteProject(folder);
+      if (!ids) { res.status(409).json({ error: 'busy' }); return; }
       res.json({ ok: true, ids });
       this.socket.broadcast('runtime:refresh', { scope: 'workspace' });
       this.socket.broadcast('runtime:refresh', { scope: 'global' });

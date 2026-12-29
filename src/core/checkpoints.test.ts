@@ -112,6 +112,9 @@ describe('Checkpoints', () => {
     fs.chmodSync(path.join(root, 'a.txt'), 0o600);
     const undone = await cp.undo();
     expect([undone.skipped, undone.restored, read('a.txt')]).toEqual([['a.txt'], ['src/b.ts'], 'by the run']);
+    // Forced, it is put back, and that run is done with.
+    expect((await cp.undo(1, true)).restored).toContain('a.txt');
+    expect([read('a.txt'), cp.list().at(-1)!.undone]).toEqual(['one', true]);
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('knows a folder it could not open, and never takes what is in it for made by the run', async () => {

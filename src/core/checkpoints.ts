@@ -304,6 +304,7 @@ export class Checkpoints {
     const touched = new Map<string, { source: string; leftBy: string }>();
     const foreign = new Set<string>();
     const ambiguous = new Set<string>();
+    const left = new Set<string>();
     for (const run of [...runs].reverse()) {
       const own = run.wrote ? new Set(run.wrote) : null;
       // Only time says who wrote these: taken back when forced, else left and listed.
@@ -317,8 +318,19 @@ export class Checkpoints {
         ambiguous.delete(p);
         touched.set(p, { source: touched.get(p)?.source ?? run.before, leftBy: run.after ?? now });
       }
+      // What couldn't be read when the run ended: what the run left there, and what was changed since, can't be
+      // told apart. Left while it differs, and put back when forced, like any other file changed again since.
+      for (const u of run.unread ?? []) {
+        if (among(u, locked)) { left.add(u); continue; }
+        for (const [status, p] of await this.diff(run.before, now, [u])) {
+          // Made in a folder that was closed to us: by the run, or by anyone.
+          if (status === 'A' && u.endsWith('/')) foreign.add(p);
+          else if (!force) left.add(p);
+          else touched.set(p, { source: touched.get(p)?.source ?? run.before, leftBy: now });
+        }
+      }
     }
-    const skipped: string[] = [...new Set(runs.flatMap((r) => r.unread ?? []))];
+    const skipped: string[] = [...left];
     const bySource = new Map<string, string[]>();
     const kept: Array<[string, string]> = [];
     // A nested repository is recorded as a pointer, not its files: putting
@@ -342,7 +354,7 @@ export class Checkpoints {
     const restored: string[] = [];
     const removed: string[] = [];
     const unrecorded: string[] = [];
-    const left = [...new Set(runs.flatMap((r) => r.ignored ?? []))];
+    const never = [...new Set(runs.flatMap((r) => r.ignored ?? []))];
     // A folder about to be replaced (by the file it was before, or removed as
     // made by the run) may hold files the checkpoint never recorded, made
     // since and left out by .gitignore: those would go with it. Left alone,
@@ -370,7 +382,7 @@ export class Checkpoints {
       for (const p of paths.filter((x) => status.get(x) === 'A')) {
         // Not in the snapshot only because the .gitignore left it out then:
         // it was there before the run, so it stays.
-        if (among(p, left)) { unrecorded.push(p); continue; }
+        if (among(p, never)) { unrecorded.push(p); continue; }
         this.removeFile(p);
         removed.push(p);
       }

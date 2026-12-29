@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { STATE, statePath } from '../config/project-state.js';
+import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { MemoryStore } from '../memory/store.js';
 import type { CascadeConfig } from '../types.js';
 import { openSqlite } from '../utils/sqlite.js';
@@ -97,5 +99,34 @@ describe.skipIf(!hasSqlite)('deleting chats', () => {
     expect(left()).toEqual(['a1', 'a2', 'b1', 'none']);
     expect(await ask('/projects', JSON.stringify({ folder: '' }))).toEqual([200, { ok: true, ids: ['none'] }]);
     expect(left()).toEqual(['a1', 'a2', 'b1']);
+  });
+
+  it('finds the chats of a project that were kept by an earlier start in another folder', async () => {
+    const of = (name: string) => path.join(dir, name);
+    const openedIn = (folder: string) => { fs.mkdirSync(folder); return new MemoryStore(statePath(folder, STATE.memoryDb)); };
+    // The app was started in "other" once, and in "shop" once. It is started in a third folder now.
+    const keep = (name: string, chats: Array<[string, string]>) => {
+      const there = openedIn(of(name));
+      const global = new MemoryStore(path.join(dir, GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE));
+      const mine = store;
+      const time = new Date(5_000).toISOString();
+      for (const [id, folder] of chats) {
+        store = there;
+        chat(id, folder, 5_000);
+        global.upsertRuntimeSession({ sessionId: id, title: id, workspacePath: folder, status: 'COMPLETED', startedAt: time, updatedAt: time });
+      }
+      store = mine;
+      return { there, global };
+    };
+    const a = keep('shop', [['s1', of('shop')], ['s2', of('other')]]);
+    const b = keep('other', [['o1', of('shop')], ['o2', of('other')]]);
+    await settle();
+    // Its folder may be gone from the disk by now.
+    fs.rmSync(of('shop'), { recursive: true });
+    const [status, said] = await ask('/projects', JSON.stringify({ folder: of('shop') }));
+    expect([status, (said['ids'] as string[]).sort()]).toEqual([200, ['o1', 's1']]);
+    expect([a.there.chatsIn(() => true), b.there.chatsIn(() => true), a.global.chatsIn(() => true).sort()]).toEqual([['s2'], ['o2'], ['o2', 's2']]);
+    expect(left()).toEqual(['a1', 'a2', 'b1', 'none']);
+    for (const s of [a.there, a.global, b.there, b.global]) s.close();
   });
 });

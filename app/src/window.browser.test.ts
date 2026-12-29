@@ -757,7 +757,7 @@ describe('the desktop window', () => {
     const remove = async (name: string) => {
       await side.getByRole('button', { name, exact: true }).click({ button: 'right' });
       await w.getByRole('menuitem', { name: 'Delete the project' }).click();
-      await w.getByText(`Delete the project "${name}" and all its chats? The folder and its files stay on your computer.`).waitFor();
+      await w.getByText(`Delete the project "${name}" and all its chats, those from the terminal too? The folder and its files stay on your computer.`).waitFor();
       await w.getByRole('button', { name: 'Delete', exact: true }).click();
     };
     backend.works('fix');

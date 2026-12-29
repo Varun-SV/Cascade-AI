@@ -149,7 +149,7 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
       {ask && (
         <PromptDialog
           title={ask.what === 'project'
-            ? `Delete ${ask.project.folder ? `the project "${ask.project.name}"` : 'these chats'}${ask.project.folder && ask.project.chats.length ? ' and all its chats' : ''}? ${ask.project.folder ? 'The folder and its files stay on your computer.' : 'The files they changed stay as they are.'}`
+            ? `Delete ${ask.project.folder ? `the project "${ask.project.name}"` : 'these chats'}${ask.project.folder ? ' and all its chats, those from the terminal too' : ''}? ${ask.project.folder ? 'The folder and its files stay on your computer.' : 'The files they changed stay as they are.'}`
             : ask.what === 'undo'
             ? `Undo the file changes of "${ask.chat.title || 'Untitled chat'}"? Its files go back to what they were before.`
             : `Delete "${ask.chat.title || 'Untitled chat'}"? The files it changed stay as they are.`}
