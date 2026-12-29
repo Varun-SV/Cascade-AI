@@ -44,21 +44,23 @@ test('the light falls from the top at the very start, and goes on when a level b
     box.innerHTML = '<svg class="cascade-mark" viewBox="0 0 24 24"><path/><path/><path/></svg>';
     document.body.append(box);
     const paths = [...box.querySelectorAll('path')];
-    const now = () => paths.map((p) => Number(getComputedStyle(p).opacity));
-    const seen: Array<[number, number[]]> = [];
-    const first = now();
-    for (const start = performance.now(); performance.now() - start < 1_200;) {
-      seen.push([performance.now() - start, now()]);
-      await new Promise(requestAnimationFrame);
-    }
-    const peaks = paths.map((_, i) => seen.reduce((best, s) => (s[1][i]! > best[1][i]! ? s : best))[0]);
     // The pulses only: the glow fades in and out by a transition of its own.
-    const began = () => box.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation).map((a) => a.startTime);
-    const before = began();
+    const pulses = () => box.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation);
+    await Promise.all(pulses().map((a) => a.ready));
+    const before = pulses().map((a) => a.startTime);
     box.firstElementChild!.setAttribute('class', 'cascade-mark-lit');
     paths.forEach((p, i) => p.setAttribute('data-on', i === 1 ? '1' : '0'));
     await new Promise(requestAnimationFrame);
-    return { first, peaks, went: { before, after: began() } };
+    const went = { before, after: pulses().map((a) => a.startTime) };
+    // Set to each moment, not waited for: a busy computer leaves out frames, and then two arcs seemed brightest at once.
+    const at = (ms: number) => {
+      for (const a of pulses()) { a.pause(); a.currentTime = ms; }
+      return paths.map((p) => Number(getComputedStyle(p).opacity));
+    };
+    const first = at(0);
+    const seen = Array.from({ length: 61 }, (_, i) => [i * 20, at(i * 20)] as const);
+    const peaks = paths.map((_, i) => seen.reduce((best, s) => (s[1][i]! > best[1][i]! ? s : best))[0]);
+    return { first, peaks, went };
   });
   for (const opacity of first) expect(opacity).toBeLessThan(0.5);
   expect(peaks[0]).toBeLessThan(peaks[1]!);

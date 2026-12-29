@@ -72,6 +72,26 @@ describe('the environment picker', () => {
     expect(chosen.onSelect).toHaveBeenCalledWith(undefined);
   });
 
+  it('starts on Auto where there is a sandbox to offer, with the Cloud and each sandbox to choose from', () => {
+    const ws = picker({ devices: [], sandbox: true, python: true });
+    render(<Composer {...base} workspace={ws} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Environment' }));
+    expect(screen.getAllByRole('menuitemradio').map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+    expect(screen.getByRole('menuitemradio', { name: /^Auto/ })).toHaveTextContent('You turn it on with a button');
+    // Auto uses no computer: a fast answer goes with it.
+    expect(screen.queryByText(/Fast answer is off/)).toBeNull();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Cloud/ }));
+    expect(ws.onSelect).toHaveBeenLastCalledWith('cloud');
+    cleanup();
+    const cloud = picker({ devices: [], sandbox: true, python: true, selected: 'cloud' });
+    render(<Composer {...base} workspace={cloud} />);
+    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Environment' }));
+    expect(screen.getByRole('menuitemradio', { name: /^Cloud/ })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Auto/ }));
+    expect(cloud.onSelect).toHaveBeenLastCalledWith(undefined);
+  });
+
   it('with no desktop devices, says how to pair one', () => {
     render(<Composer {...base} workspace={picker({ devices: [] })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Environment' }));

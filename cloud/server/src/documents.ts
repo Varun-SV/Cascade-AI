@@ -391,6 +391,9 @@ const DOCX_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 
+/** Whether the file is its own text, and not one that text is read from. */
+export const isPlaintextMime = (mime: string): boolean => PLAINTEXT_MIME_TYPES.has(mime);
+
 export function isDocumentMime(mime: string): boolean {
   return PLAINTEXT_MIME_TYPES.has(mime) || PDF_MIME_TYPES.has(mime) || DOCX_MIME_TYPES.has(mime);
 }
