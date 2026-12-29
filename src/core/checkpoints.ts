@@ -59,6 +59,8 @@ export interface Checkpoint {
    * says either, so /undo leaves them unless forced, and says which.
    */
   ambiguous?: string[];
+  /** Files the run may have written that could not be read when it ended: /undo leaves them, and says so. */
+  unread?: string[];
 }
 
 export interface UndoResult {
@@ -68,7 +70,7 @@ export interface UndoResult {
   restored: string[];
   /** Files the runs made, now removed. */
   removed: string[];
-  /** Files changed since the run by someone else, left as they are. */
+  /** Files changed since the run by someone else, or that can't be read, so that nobody can tell: left as they are. */
   skipped: string[];
   /** Repositories nested in the project, which a checkpoint records only as a pointer: not touched. */
   nested?: string[];
@@ -149,7 +151,7 @@ export class Checkpoints {
     // Kept from before the snapshot: nothing the run writes can come before it.
     const rec = openAuthorship(this.root);
     const missed: string[] = [];
-    const before = await this.snapshot('before a run', missed).catch((e: unknown) => { this.whyNot = reasonOf(e); return null; });
+    const before = await this.snapshot('before a run', missed, true).catch((e: unknown) => { this.whyNot = reasonOf(e); return null; });
     if (!before) { closeAuthorship(rec); return null; }
     this.whyNot = undefined;
     const all = this.list();
@@ -176,7 +178,8 @@ export class Checkpoints {
     const rec = this.authorship.get(cp.n);
     this.authorship.delete(cp.n);
     const authored = rec ? closeAuthorship(rec) : null;
-    const after = await this.snapshot('after a run').catch(() => null);
+    const missed: string[] = [];
+    const after = await this.snapshot('after a run', missed).catch(() => null);
     if (!after) return cp;
     // With the run's own writes known, it changed only those; the rest of the
     // difference is another program's — unless one of the run's own commands
@@ -206,7 +209,11 @@ export class Checkpoints {
     const counted = wrote ? new Set([...wrote, ...(ambiguous ?? [])]) : null;
     const changed = all.filter(([, p]) => !counted || counted.has(p)).length;
     await this.git(['update-ref', `refs/cascade/${cp.n}-after`, after]).catch(() => undefined);
-    const done: Checkpoint = { ...cp, after, changed, ...(wrote ? { wrote } : {}), ...(ambiguous?.length ? { ambiguous } : {}) };
+    // What the run may have written but can't be read now: the snapshot does not say what it left there, so
+    // /undo can't put it back by itself, and has to say that. Not a file it had nothing to do with.
+    const unread = missed.filter((p) => !(cp.ignored ?? []).includes(p)
+      && (!authored?.tracked || p in authored.states || changedDuringCommands(this.root, p, authored.commands)));
+    const done: Checkpoint = { ...cp, after, changed, ...(unread.length ? { unread } : {}), ...(wrote ? { wrote } : {}), ...(ambiguous?.length ? { ambiguous } : {}) };
     this.save(this.list().map((c) => (c.n === cp.n ? done : c)));
     return done;
   }
@@ -263,7 +270,7 @@ export class Checkpoints {
 
   /** The files a run changed, made or deleted: [status, path], status A (made), D (deleted) or M. */
   async changedBy(cp: Checkpoint): Promise<Array<[string, string]>> {
-    const after = cp.after ?? (await this.snapshot('now'));
+    const after = cp.after ?? (await this.snapshot('now', []));
     return this.diff(cp.before, after);
   }
 
@@ -283,7 +290,9 @@ export class Checkpoints {
     // by hand later, can't be told. Only when forced.
     const incomplete = runs.filter((r) => !r.after);
     if (incomplete.length && !force) return { runs: [], restored: [], removed: [], skipped: [], incomplete };
-    const now = await this.snapshot('before /undo');
+    // Files that can't be read now: whether somebody changed them since can't be told, so they are left as they are.
+    const locked: string[] = [];
+    const now = await this.snapshot('before /undo', locked);
     // Each path the runs touched: what it was before the FIRST of them that
     // changed it, and what the last of them left it as. A file made by hand
     // between two runs and then edited by the later one goes back to the
@@ -309,7 +318,7 @@ export class Checkpoints {
         touched.set(p, { source: touched.get(p)?.source ?? run.before, leftBy: run.after ?? now });
       }
     }
-    const skipped: string[] = [];
+    const skipped: string[] = [...new Set(runs.flatMap((r) => r.unread ?? []))];
     const bySource = new Map<string, string[]>();
     const kept: Array<[string, string]> = [];
     // A nested repository is recorded as a pointer, not its files: putting
@@ -318,7 +327,8 @@ export class Checkpoints {
     for (const rev of [...runs.map((r) => r.before), now]) for (const l of await this.gitlinks(rev)) links.add(l);
     const nested = [...touched.keys()].filter((p) => links.has(p));
     for (const [p, { source, leftBy }] of touched) {
-      if (nested.includes(p)) continue;
+      if (nested.includes(p) || skipped.includes(p)) continue;
+      if (among(p, locked)) { skipped.push(p); continue; }
       if (!force && leftBy !== now && !(await this.same(leftBy, now, p))) { skipped.push(p); continue; }
       kept.push([p, source]);
     }
@@ -415,18 +425,21 @@ export class Checkpoints {
    * A commit of the project as it is now. A file that can't be read (a database in use on
    * Windows, a new repository without a commit) does not keep the others from being
    * recorded: git goes on past it, and says so with exit code 1. Taken for a failure, that
-   * left the whole run without a checkpoint, and auto mode asked about everything. With
-   * `missed`, those files are named there and are not in the commit, not even as they were
-   * the last time. Otherwise the commit holds them as they were then.
+   * left the whole run without a checkpoint, and auto mode asked about everything.
+   *
+   * What was missed is added to `missed`, and every caller has to heed it: the commit holds
+   * such a file as it was the last time, which is not what is there. With `without`, it does
+   * not hold it at all.
    */
-  private async snapshot(message: string, missed?: string[]): Promise<string> {
+  private async snapshot(message: string, missed: string[], without = false): Promise<string> {
     let whole = true;
     await this.git(['add', '--all', '--ignore-errors', '.'], undefined, [0, 1], (code) => { whole = code === 0; });
-    if (missed && !whole) {
+    if (!whole) {
       const list = async (...what: string[]) => (await this.git(['ls-files', ...what, '-z'])).split('\0').filter(Boolean);
       const stale = await list('--modified');
-      if (stale.length) await this.git(['update-index', '--force-remove', '-z', '--stdin'], stale.join('\0'));
-      missed.push(...await list('--others', '--exclude-standard'));
+      const never = await list('--others', '--exclude-standard');
+      if (without && stale.length) await this.git(['update-index', '--force-remove', '-z', '--stdin'], stale.join('\0'));
+      missed.push(...new Set([...stale, ...never]));
     }
     const tree = (await this.git(['write-tree'])).trim();
     return (await this.git(['commit-tree', tree, '-m', message])).trim();

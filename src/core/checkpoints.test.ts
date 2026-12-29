@@ -83,6 +83,37 @@ describe('Checkpoints', () => {
     expect([read('a.txt'), read('in-use.db')]).toEqual(['one', 'newer']);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('never puts a file back over a change nobody can see, because the file can\'t be read just now', async () => {
+    const lock = (p: string, mode: number) => fs.chmodSync(path.join(root, p), mode);
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('x'))!;
+    write('a.txt', 'by the run');
+    write('src/b.ts', 'by the run');
+    await cp.end(run);
+    write('a.txt', 'by hand');
+    lock('a.txt', 0o000);
+    const first = await cp.undo();
+    lock('a.txt', 0o600);
+    expect([first.skipped, read('a.txt'), read('src/b.ts')]).toEqual([['a.txt'], 'by hand', 'two']);
+    // It can be read again, and was changed by hand: still left, until that is wanted.
+    expect((await cp.undo()).skipped).toContain('a.txt');
+    expect(read('a.txt')).toBe('by hand');
+    await cp.undo(1, true);
+    expect(read('a.txt')).toBe('one');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says of a file it wrote that it can\'t put it back, where that could not be read at the end', async () => {
+    const cp = new Checkpoints(root, state);
+    const run = (await cp.begin('x'))!;
+    write('a.txt', 'by the run');
+    write('src/b.ts', 'by the run');
+    fs.chmodSync(path.join(root, 'a.txt'), 0o000);
+    await cp.end(run);
+    fs.chmodSync(path.join(root, 'a.txt'), 0o600);
+    const undone = await cp.undo();
+    expect([undone.skipped, undone.restored, read('a.txt')]).toEqual([['a.txt'], ['src/b.ts'], 'by the run']);
+  });
+
   it('says why a folder can\'t be recorded', async () => {
     const at = async (folder: string) => { const cp = new Checkpoints(folder, state); expect(await cp.begin('x')).toBeNull(); return cp.problem; };
     expect(await at(os.homedir())).toMatch(/^it is your home folder/);
