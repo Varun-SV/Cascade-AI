@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
@@ -33,7 +34,7 @@ const pick = label => item => item.label.includes(label);
 
 test('notes are kept where the user says, as files that can be opened, and go along with a message', async t => {
   const s = setup(t);
-  assert.deepEqual(await s.notes.gather(s.agreed), { text: '', from: [] });
+  assert.deepEqual(await s.notes.gather(s.agreed), { text: '', from: [], project: false });
   s.picks.push(pick('All my projects'), pick('only for me'), pick('for everyone'), pick('for everyone'), undefined);
   assert.ok(await s.notes.keep('Answer in German'));
   assert.ok(await s.notes.keep('Never touch\nthe old API'));
@@ -43,13 +44,15 @@ test('notes are kept where the user says, as files that can be opened, and go al
   const md = fs.readFileSync(path.join(s.project, 'CASCADE.md'), 'utf8');
   assert.equal(md.match(/- Use tabs/g).length, 1);
   assert.ok(!md.includes('German') && !md.includes('old API'), 'what is for one person is not in the project');
-  const { text, from } = await s.notes.gather(s.agreed);
+  const { text, from, project } = await s.notes.gather(s.agreed);
   assert.deepEqual(from, ['All my projects', 'CASCADE.md', 'This project, only for me']);
+  assert.equal(project, true);
+  assert.equal((await s.notes.gather()).project, false);
   assert.match(text, /For every project of this user\n- Answer in German[^]*CASCADE\.md of the project[^]*- Use tabs[^]*alone\n- Never touch the old API$/);
   assert.doesNotMatch(text, /Change or delete what you like/, 'the words of an empty file are no note');
   assert.deepEqual((await s.notes.gather()).from, ['All my projects', 'This project, only for me'], 'no file of a project that may not be read');
   s.config.memory = false;
-  assert.deepEqual(await s.notes.gather(s.agreed), { text: '', from: [] });
+  assert.deepEqual(await s.notes.gather(s.agreed), { text: '', from: [], project: false });
   // Both ways to ask carry them, after Cascade's own words and before the message.
   const body = chatBody({ mode: 'cascade', question: 'Hi', turns: [], context: [], notes: text });
   assert.deepEqual(body.messages.map(m => m.role), ['system', 'system', 'user']);
@@ -120,6 +123,51 @@ test('only the CASCADE.md of the folders that were agreed to goes along', async 
   assert.deepEqual((await s.notes.gather([...s.agreed, { name: 'other', path: path.join(s.root, 'other') }])).from, ['shop/CASCADE.md', 'other/CASCADE.md']);
 });
 
+test('a note is added only to a file by itself, and nothing waits for what is none', { skip: process.platform === 'win32', timeout: 5000 }, async t => {
+  const s = setup(t);
+  const file = path.join(s.project, 'CASCADE.md'), other = path.join(s.root, 'other.md');
+  const keep = async (where = 'for everyone') => { s.picks.push(pick(where)); return s.notes.keep('Use tabs'); };
+  // A second name for a file outside the project.
+  fs.writeFileSync(other, 'other words\n');
+  fs.linkSync(other, file);
+  await assert.rejects(keep(), /no plain file/);
+  assert.equal(fs.readFileSync(other, 'utf8'), 'other words\n');
+  fs.rmSync(file);
+  // A pipe, and a link to one: reading either would wait for ever.
+  const pipe = path.join(s.root, 'pipe');
+  execFileSync('mkfifo', [pipe, file]);
+  await assert.rejects(keep(), /no plain file/);
+  assert.deepEqual((await s.notes.gather(s.agreed)).from, []);
+  fs.rmSync(file);
+  fs.symlinkSync(pipe, file);
+  await assert.rejects(keep(), /no plain file/);
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  await assert.rejects(keep(), /no plain file/);
+  fs.rmdirSync(file);
+  // The same for the notes on this computer.
+  fs.mkdirSync(path.join(s.root, 'global'));
+  fs.linkSync(other, path.join(s.root, 'global/memory.md'));
+  await assert.rejects(keep('All my projects'), /no plain file/);
+  assert.equal(fs.readFileSync(other, 'utf8'), 'other words\n');
+  // And as it should be.
+  assert.ok(await keep());
+  assert.match(fs.readFileSync(file, 'utf8'), /- Use tabs\n$/);
+});
+
+test('a file that is swapped between the look and the opening is not written to', { skip: process.platform === 'win32' }, async t => {
+  const s = setup(t);
+  const file = path.join(s.project, 'CASCADE.md'), other = path.join(s.root, 'other.md');
+  fs.writeFileSync(file, 'own words\n');
+  fs.writeFileSync(other, 'other words\n');
+  const { open } = fs.promises;
+  t.after(() => { fs.promises.open = open; });
+  fs.promises.open = async (at, ...rest) => { if (at === file) { fs.rmSync(file); fs.renameSync(other, file); } return open(at, ...rest); };
+  s.picks.push(pick('for everyone'));
+  await assert.rejects(s.notes.keep('Use tabs'), /no plain file, or its folder has changed/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'other words\n');
+});
+
 test('a project that was replaced by a link brings no CASCADE.md of another place', async t => {
   const s = setup(t);
   fs.writeFileSync(path.join(s.project, 'CASCADE.md'), 'own words');
@@ -129,14 +177,14 @@ test('a project that was replaced by a link brings no CASCADE.md of another plac
   assert.match((await s.notes.gather(agreed)).text, /own words$/);
   fs.renameSync(s.project, s.project + '-moved');
   fs.symlinkSync(path.join(s.root, 'other'), s.project);
-  assert.deepEqual(await s.notes.gather(agreed), { text: '', from: [] });
+  assert.deepEqual(await s.notes.gather(agreed), { text: '', from: [], project: false });
 });
 
 test('a CASCADE.md that is ignored stays out like any other file, and it is said', async t => {
   const s = setup(t);
   fs.writeFileSync(path.join(s.project, 'CASCADE.md'), 'own words');
   fs.writeFileSync(path.join(s.project, '.gitignore'), 'CASCADE.md\n');
-  assert.deepEqual(await s.notes.gather(s.agreed), { text: '', from: [] });
+  assert.deepEqual(await s.notes.gather(s.agreed), { text: '', from: [], project: false });
   s.picks.push(undefined);
   await s.notes.manage();
   assert.equal(s.shown[0][2].description, 'not used');

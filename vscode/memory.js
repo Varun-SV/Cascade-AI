@@ -64,10 +64,14 @@ function memory(context, vscode) {
   /** The notes as they stand there, as in the terminal, without the words that explain an empty file. */
   const notesIn = (kind, text) => masked(text.replaceAll('\r\n', '\n').replace(kinds[kind].start.trim(), '')).trim();
 
-  /** What goes with a message, and from where. `agreed`: the folders of the project, where the user has let them be read. */
+  /**
+   * What goes with a message, and from where. `agreed`: the folders of the project, where the user has
+   * let them be read. `project` in the answer: something of the project is in it, so the web has to stay off.
+   */
   async function gather(agreed) {
-    if (!wanted()) return { text: '', from: [] };
+    if (!wanted()) return { text: '', from: [], project: false };
     const parts = [], from = [];
+    let project = false;
     for (const kind of ['global', 'project', 'local']) {
       const found = kind !== 'project' ? files(kind) : agreed ? files(kind, agreed) : [];
       for (const file of found) {
@@ -75,10 +79,11 @@ function memory(context, vscode) {
         if (!notes) continue;
         const cut = notes.length > most;
         parts.push('## ' + kinds[kind].heading + (kind === 'project' && found.length > 1 ? ' (' + file.name + ')' : '') + '\n' + notes.slice(0, most) + (cut ? '\n(cut here)' : ''));
+        project ||= kind === 'project';
         from.push(file.name + (cut ? ' (only its first 8,000 characters)' : ''));
       }
     }
-    return { text: parts.length ? intro + '\n\n' + parts.join('\n\n') : '', from };
+    return { text: parts.length ? intro + '\n\n' + parts.join('\n\n') : '', from, project };
   }
 
   async function show(file) {
@@ -100,22 +105,27 @@ function memory(context, vscode) {
   /** Adds one note, at the end, as a point of a list. What stands there is not written again. */
   async function add(file, line) {
     if (documentOf(file)?.isDirty) throw new CascadeError(file.name + ' is open with changes that are not saved. Save it first.');
-    const before = await fs.readFile(file.path, 'utf8').catch(err => { if (err.code === 'ENOENT') return undefined; throw new CascadeError(file.name + ' cannot be read.'); });
-    if (before?.split(/\r?\n/).some(l => l.trim() === '- ' + line)) return;
+    const { O_RDWR, O_APPEND, O_CREAT, O_EXCL, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
+    const unfit = new CascadeError(file.name + (file.kind === 'project' ? '' : ' (its file)') + ' is a link here or no plain file, or its folder has changed. Open it yourself and add the note there.');
+    // A file by itself: no link, pipe or folder, and no second name for a file somewhere else.
+    const plain = stat => stat.isFile() && stat.nlink === 1n;
     if (file.kind === 'project') {
-      // The file itself in the folder itself, not what a link leads to.
-      const folder = await fs.realpath(file.folder.path).catch(() => '');
-      const stat = await fs.lstat(file.path).catch(() => undefined);
-      if (folder !== file.folder.real || (stat && !stat.isFile())) throw new CascadeError('CASCADE.md is a link here, or its folder has changed. Open the file it leads to and add the note there.');
-    }
-    const text = before ?? kinds[file.kind].start;
-    const end = text.includes('\r\n') ? '\r\n' : '\n';
-    const list = /(?:^|\n)[ \t]*[-*] [^\n]*\n*$/.test(text);
-    const note = (!text || text.endsWith('\n') ? '' : end) + (list || !text || /\n\r?\n$/.test(text) ? '' : end) + '- ' + line + end;
-    await fs.mkdir(path.dirname(file.path), { recursive: true });
-    const { O_WRONLY, O_APPEND, O_CREAT, O_EXCL, O_NOFOLLOW = 0 } = fs.constants;
-    const handle = await fs.open(file.path, O_WRONLY | O_APPEND | O_NOFOLLOW | (before === undefined ? O_CREAT | O_EXCL : 0));
-    try { await handle.appendFile(before === undefined ? text + note : note); } finally { await handle.close(); }
+      if (await fs.realpath(file.folder.path).catch(() => '') !== file.folder.real) throw unfit;
+    } else await fs.mkdir(path.dirname(file.path), { recursive: true });
+    const there = await fs.lstat(file.path, { bigint: true }).catch(err => { if (err.code === 'ENOENT') return undefined; throw unfit; });
+    if (there && !plain(there)) throw unfit;
+    // Looked at before it is opened, and once more what was opened: only that is read, and written to.
+    const handle = await fs.open(file.path, O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | (there ? 0 : O_CREAT | O_EXCL)).catch(() => { throw unfit; });
+    try {
+      const opened = await handle.stat({ bigint: true });
+      if (!plain(opened) || (there && (opened.ino !== there.ino || opened.dev !== there.dev))) throw unfit;
+      const text = there ? await handle.readFile('utf8') : kinds[file.kind].start;
+      if (text.split(/\r?\n/).some(l => l.trim() === '- ' + line)) return;
+      const end = text.includes('\r\n') ? '\r\n' : '\n';
+      const list = /(?:^|\n)[ \t]*[-*] [^\n]*\n*$/.test(text);
+      const note = (!text || text.endsWith('\n') ? '' : end) + (list || !text || /\n\r?\n$/.test(text) ? '' : end) + '- ' + line + end;
+      await handle.appendFile(there ? note : text + note);
+    } finally { await handle.close(); }
   }
 
   /** Asks where to keep a note. Nothing is kept without an answer. */

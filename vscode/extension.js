@@ -225,7 +225,7 @@ function register(context, vscode, send = fetch) {
           editor.selections.length !== 1 || !editor.selection.isEqual(selection)) {
         throw new CascadeError('Your selection changed. Select the code and try again.');
       }
-      const input = { task, code, question, language, mode: route.id, extra: await settings.forRequest(code.length), notes: kept.text };
+      const input = { task, code, question, language, mode: route.id, extra: await settings.forRequest(code.length, false, kept.project), notes: kept.text };
       const result = await window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Cascade AI · ' + route.label, cancellable: true,
       }, async (progress, token) => {

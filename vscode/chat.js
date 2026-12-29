@@ -100,7 +100,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     const folders = access.agreed(saved.id);
     if (project && !folders) throw new CascadeError('The open folders changed. Send your message again.');
 
-    const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0), project);
+    const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0), project, kept.project);
     if (closed) return;
     const turn = {
       id: randomUUID(), question: text, mode, status: 'streaming', answer: '', startedAt: Date.now(),
