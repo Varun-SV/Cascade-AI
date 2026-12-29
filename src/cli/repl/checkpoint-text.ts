@@ -28,7 +28,7 @@ export function describeUndo(r: UndoResult): string {
   if (r.restored.length) parts.push(`Put back as they were (${r.restored.length}):\n${list(r.restored)}`);
   if (r.removed.length) parts.push(`Removed, as the run made them (${r.removed.length}):\n${list(r.removed)}`);
   if (r.skipped.length) {
-    parts.push(`Left alone, because they changed again after the run (${r.skipped.length}):\n${list(r.skipped)}\n`
+    parts.push(`Left alone, because they changed again after the run or can't be read just now (${r.skipped.length}):\n${list(r.skipped)}\n`
       + `/undo --force puts these back too, losing the later changes.`);
   }
   if (r.ambiguous?.length) {

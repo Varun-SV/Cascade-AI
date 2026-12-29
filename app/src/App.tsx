@@ -601,6 +601,7 @@ export function App() {
       sessionId?: string; id: string; toolName: string; input?: Record<string, unknown>;
       requestedBy?: string; subtaskContext?: string; sectionContext?: string;
       trail?: Array<{ tier: 'T2' | 'T1'; verdict: 'approve' | 'deny' | 'unsure'; reason?: string }>;
+      risk?: { level: string; reason: string }; unrecorded?: string;
     }) => {
       if (!data?.id || !data?.toolName) return;
       tellIfAway('A run needs your approval to go on.');
@@ -608,6 +609,7 @@ export function App() {
         id: data.id, sessionId: data.sessionId, toolName: data.toolName, input: data.input,
         requestedBy: data.requestedBy, subtaskContext: data.subtaskContext,
         sectionContext: data.sectionContext, trail: data.trail,
+        ...(data.risk?.level === 'risky' ? { because: data.risk.reason } : {}), unrecorded: data.unrecorded,
       }));
     });
 

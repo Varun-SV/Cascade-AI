@@ -14,6 +14,7 @@ describe('assessShell: what only reads', () => {
     'ls -la && ls -la src 2>/dev/null || true', 'cat package.json | jq .version', 'git status', 'git log --oneline -5',
     'git diff HEAD~1', 'grep -rn TODO src', 'pwd', 'echo hi', 'Get-ChildItem -Recurse', 'dir /s', 'find . -name "*.ts"',
     'npm ls', 'pip list', 'curl -s https://example.com/api', 'gh pr view 12', 'kubectl get pods', 'docker ps', 'tree src',
+    'npm --version', 'yarn -v', 'pnpm --help',
   ])('%s', (c) => expect(sh(c).level).toBe('safe'));
 });
 
@@ -23,6 +24,7 @@ describe('assessShell: what a checkpoint can undo', () => {
     'cp a.txt b.txt', 'mv old.ts new.ts', "sed -i 's/a/b/' src/x.ts", 'echo hi > notes.txt', 'git add -A', 'git commit -m "x"',
     'git checkout -b feature', 'git stash', 'tsc -p .', 'cargo build', 'go test ./...', 'make', 'npx tsc --noEmit',
     'curl -o data.json https://example.com/data.json', 'docker build -t app .',
+    'xcopy a b /E /I /Y', 'robocopy a b /E', 'copy /Y a.txt b.txt',
   ])('%s', (c) => expect(sh(c).level).toBe('recoverable'));
 });
 
@@ -59,6 +61,10 @@ describe('assessShell: what asks, by kind', () => {
     const r = sh(c);
     expect(r.level).toBe('risky');
     expect(r.category).toBe(category);
+  });
+
+  it('options of cmd are no paths, but one that deletes asks, and so does a path that only looks like one', () => {
+    for (const c of ['robocopy a b /MIR', 'robocopy a b /purge', 'npm', 'yarn', 'copy a.txt /etc/passwd', 'cp a.txt /etc']) expect([c, sh(c).level]).toEqual([c, 'risky']);
   });
 
   it('reads through sh -c, cmd /c and passthroughs', () => {

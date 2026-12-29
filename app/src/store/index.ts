@@ -88,6 +88,10 @@ export interface PendingApproval {
   sectionContext?: string;
   /** Advisory verdicts recorded by T2/T1 as the request escalated. */
   trail?: Array<{ tier: 'T2' | 'T1'; verdict: 'approve' | 'deny' | 'unsure'; reason?: string }>;
+  /** What makes it risky, where that is known: "deletes dist". */
+  because?: string;
+  /** Auto mode is on, but asks about every change: why the project could not be recorded. */
+  unrecorded?: string;
 }
 
 export interface AppState {
