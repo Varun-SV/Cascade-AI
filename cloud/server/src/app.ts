@@ -617,9 +617,11 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       const userId = req.session!.userId;
       const newest = store.listConversations(userId);
       // Chats in projects are listed there: however many are newer, the others still fill the
-      // sidebar. The ones added are all older than the newest page, so the order holds.
-      const have = new Set(newest.map((c) => c.id));
-      const others = store.listConversations(userId, undefined, null).filter((c) => !have.has(c.id));
+      // sidebar. And what nobody has looked at yet is in the list, however old.
+      const more = [...store.listConversations(userId, undefined, null), ...store.listUnseen(userId)];
+      const all = new Map([...newest, ...more].map((c) => [c.id, c]));
+      // The ones added are all older than the newest page, so the order of that holds.
+      const others = [...all.values()].slice(newest.length).sort((a, b) => b.updatedAt - a.updatedAt);
       res.json({ conversations: [...newest, ...others], projects: store.projects.list(userId) });
       return;
     }

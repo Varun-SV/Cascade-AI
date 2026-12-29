@@ -1113,6 +1113,16 @@ export class CloudStore {
     const rows = this.db
       .prepare(`SELECT * FROM conversations WHERE user_id = ? ${projectId ? 'AND project_id = ?' : projectId === null ? 'AND project_id IS NULL' : ''} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
       .all(userId, ...(projectId ? [projectId] : []), limit) as DbConversationRow[];
+    return this.withNews(rows);
+  }
+
+  /** Those with something new for their owner, the newest first. */
+  listUnseen(userId: string, limit = 100): CloudConversation[] {
+    return this.withNews(this.db.prepare('SELECT * FROM conversations WHERE user_id = ? AND unseen != 0 ORDER BY updated_at DESC, rowid DESC LIMIT ?').all(userId, limit) as DbConversationRow[]);
+  }
+
+  /** Chats for a list of them: one with a new answer comes with how that begins. */
+  private withNews(rows: DbConversationRow[]): CloudConversation[] {
     const answer = this.db.prepare(`SELECT substr(content, 1, ${SAID_CHARS}) AS said FROM messages WHERE id = ? AND role = 'assistant'`);
     return rows.map((r) => {
       const said = r.unseen === 1 && r.active_leaf_id ? (answer.get(r.active_leaf_id) as { said: string } | undefined)?.said : undefined;

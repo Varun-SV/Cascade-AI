@@ -245,6 +245,22 @@ it('names a page\'s own inline scripts for its policy, and no other', () => {
   expect(inlineScriptHashes('')).toBe('');
 });
 
+it('lists a chat with something new, however many are newer', async () => {
+  const ann = user('ann');
+  const old = store.createConversation(ann.id, 'Old, and unread');
+  store.addMessage({ conversationId: old.id, role: 'assistant', content: 'Here it is.', parentId: null });
+  store.setUnseen(old.id, true);
+  const read = store.createConversation(ann.id, 'Old, and read');
+  for (let i = 0; i < 60; i++) store.createConversation(ann.id, `Newer ${i}`);
+  const listed = async () => (await call(ann, 'GET', '/api/conversations')).body.conversations as Array<{ id: string; title: string; said?: string; updatedAt: number }>;
+  const chats = await listed();
+  expect(chats.filter((c) => c.id === old.id)).toMatchObject([{ said: 'Here it is.' }]);
+  expect(chats.some((c) => c.id === read.id)).toBe(false);
+  expect(chats.map((c) => c.updatedAt)).toEqual(chats.map((c) => c.updatedAt).sort((a, b) => b - a));
+  await call(ann, 'GET', `/api/conversations/${old.id}/messages`);
+  expect((await listed()).some((c) => c.id === old.id)).toBe(false);
+});
+
 describe('scheduled tasks', () => {
   const daily = { name: 'Morning news', prompt: 'What happened overnight in space travel, with sources?', rule: { every: 'day', hour: 8, minute: 0 }, timeZone: 'Asia/Kolkata' };
   const make = async (who: User, over = {}) => (await call(who, 'POST', '/api/schedules', { ...daily, ...over })).body.schedule as { id: string; nextAt: number };
