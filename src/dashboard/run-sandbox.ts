@@ -40,7 +40,8 @@ export function forSandbox(config: CascadeConfig): CascadeConfig {
       enabledTools: ['web_search', 'web_fetch'].filter((name) => config.tools.enabledTools?.includes(name) ?? true),
       // Documents are made in the sandbox: that one would write them here. So would the next two, and
       // only pictures are copied into the sandbox, so what was paid for could not be had.
-      disabledTools: [...new Set([...(config.tools.disabledTools ?? []), 'generate_document', 'generate_speech', 'generate_video'])],
+      // The last would look for a recording here, where the sandbox's are not.
+      disabledTools: [...new Set([...(config.tools.disabledTools ?? []), 'generate_document', 'generate_speech', 'generate_video', 'transcribe_audio'])],
       browserEnabled: false,
       agentBrowserControl: false,
       mcpServers: [],

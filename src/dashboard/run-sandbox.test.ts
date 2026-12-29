@@ -28,7 +28,7 @@ describe('the settings of a run in a sandbox', () => {
       tools: { ...config.tools, mcpServers: [{ name: 'files', command: 'x' }], plugins: ['./mine.js'], disabledTools: ['web_fetch'] } } as unknown as CascadeConfig;
     expect(forSandbox(own)).toMatchObject({
       hooks: {}, enableToolCreation: false,
-      tools: { enabledTools: ['web_search', 'web_fetch'], disabledTools: ['web_fetch', 'generate_document', 'generate_speech', 'generate_video'], mcpServers: [], plugins: [], browserEnabled: false },
+      tools: { enabledTools: ['web_search', 'web_fetch'], disabledTools: ['web_fetch', 'generate_document', 'generate_speech', 'generate_video', 'transcribe_audio'], mcpServers: [], plugins: [], browserEnabled: false },
     });
     // The person's own limits stay.
     expect(forSandbox({ ...config, tools: { ...config.tools, enabledTools: ['shell', 'web_fetch'] } }).tools.enabledTools).toEqual(['web_fetch']);
@@ -51,6 +51,23 @@ describe('the settings of a run in a sandbox', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('has a marked-up copy of a picture that came with the message in the sandbox as well', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sandbox-picture-'));
+    try {
+      // Without the web there is nothing to mark up until a picture comes with a message.
+      const engine = new Cascade(forSandbox({ ...config, tools: { ...config.tools, enabledTools: [] } }), dir);
+      const copied: string[] = [];
+      engine.setRemoteWorkspaceMedia({ mirror: async (a) => { copied.push(a.mimeType); return `images/${a.filename}`; } });
+      const inside = engine as unknown as { ensureImageViewingTools(): void; toolRegistry: ToolRegistry; imageAssets: { set(at: string, image: object): void } };
+      expect(inside.toolRegistry.hasTool('annotate_image')).toBe(false);
+      inside.ensureImageViewingTools();
+      const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+      inside.imageAssets.set('attached.png', { bytes: dot, mime: 'image/png', width: 1, height: 1 });
+      const out = String(await inside.toolRegistry.execute('annotate_image', { image: 'attached.png', marks: [{ shape: 'box', box: [0, 0, 1, 1] }] }, { tierId: 'w' } as ToolExecuteOptions));
+      expect([copied, out]).toEqual([['image/png'], expect.stringContaining('A copy is in the workspace at images/attached-marked-')]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('are never those of this computer for a place this version does not know', () => {
     expect([sandboxFrom(undefined), sandboxFrom('python'), sandboxFrom('linux')]).toEqual([undefined, 'python', 'linux']);
     for (const odd of ['windows', '', 1, {}]) expect(() => sandboxFrom(odd)).toThrow(/nothing was run/);
@@ -63,7 +80,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
   let window: Socket;
   const before = process.env['CASCADE_GLOBAL_DIR'];
   /** What each run was, as the engine got it. */
-  let runs: Array<{ tools: string[]; prompt: string; folder: string }> = [];
+  let runs: Array<{ tools: string[]; prompt: string; asked?: string; folder: string }> = [];
   let during: (tools: ToolRegistry) => Promise<string> = async () => 'done';
 
   beforeEach(async () => {
@@ -74,7 +91,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     during = async () => 'done';
     vi.spyOn(Cascade.prototype, 'run').mockImplementation(async function (this: Cascade, options: CascadeRunOptions) {
       const inside = this as unknown as { toolRegistry: ToolRegistry; workspacePath: string };
-      runs.push({ tools: inside.toolRegistry.getToolDefinitions().map((t) => t.name).sort(), prompt: options.prompt, folder: inside.workspacePath });
+      runs.push({ tools: inside.toolRegistry.getToolDefinitions().map((t) => t.name).sort(), prompt: options.prompt, ...(options.routingPrompt ? { asked: options.routingPrompt } : {}), folder: inside.workspacePath });
       return { output: await during(inside.toolRegistry), taskId: 't', durationMs: 1, usage: { totalTokens: 1, estimatedCostUsd: 0 } } as unknown as CascadeRunResult;
     });
     const store = new MemoryStore(path.join(dir, 'memory.db'));
@@ -134,6 +151,8 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(path.dirname(run!.folder)).toBe(path.join(dir, 'global', 'sandbox'));
     expect(path.basename(run!.folder)).toMatch(/^[0-9a-f]{32}$/);
     expect(run!.prompt).toMatch(/^You have a sandbox in the Cascade app .*Add these up$/s);
+    // What kind of request it is, is judged by the request: "hi" is still small talk.
+    expect(run!.asked).toBe('Add these up');
     // Nothing was put there, so nothing is left. What a run keeps there goes with its chat.
     await expect.poll(() => fs.existsSync(run!.folder)).toBe(false);
     during = async () => { fs.writeFileSync(path.join(run!.folder, 'made.png'), 'x'); return 'made'; };

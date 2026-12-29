@@ -1579,7 +1579,7 @@ export class Cascade extends EventEmitter {
     if (this.toolRegistry.hasTool('view_image')) return;
     const workspacePath = this.imageToolsWorkspace ?? this.workspacePath;
     const denied = new Set(this.config.tools?.disabledTools ?? []);
-    for (const tool of buildReportImageTools({ assets: this.imageAssets, sink: this.imageSink(workspacePath) }, { web: false, imageSource: false, attached: true })) {
+    for (const tool of buildReportImageTools({ assets: this.imageAssets, sink: this.imageSink(workspacePath), mirror: this.mirror }, { web: false, imageSource: false, attached: true })) {
       if (denied.has(tool.name) || this.toolRegistry.hasTool(tool.name)) continue;
       tool.setWorkspaceRoot(workspacePath);
       this.toolRegistry.register(tool);

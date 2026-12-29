@@ -508,6 +508,8 @@ export class DashboardServer {
         }
         const running = cascade.run({
           prompt: place && sandbox ? `${sandboxGuidance(place.remote, sandbox, DELIVERY_IN_APP, [], IN_THE_APP.inside)}\n\n---\n\n${runPrompt}` : runPrompt,
+          // Judged by what was asked: with the words on the sandbox before it, "hi" would be taken for work.
+          ...(place ? { routingPrompt: runPrompt } : {}),
           shownPrompt: prompt,
           sessionId,
           ...(files.images.length ? { images: files.images } : {}),
