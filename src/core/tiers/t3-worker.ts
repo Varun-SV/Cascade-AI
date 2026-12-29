@@ -768,6 +768,8 @@ export class T3Worker extends BaseTier implements Steerable {
       const gone = 'content' in now && now.content === null;
       const its = before === undefined || kept.includes(file) || named.writes.includes(file)
         || (gone && named.deletes.some((at) => file === at || file.startsWith(at.endsWith(path.sep) ? at : at + path.sep)));
+      // Another worker of the run has left it so meanwhile, with a tool of its own, and said as much.
+      if (!its && this.store.filesLeft(this.taskId).get(file)?.mark === mark) continue;
       if (!its) this.store.fileUnsure(this.taskId, file, it.own ? null : before, mark);
       else if (it.own || before === undefined) this.store.fileLeft(this.taskId, file, mark);
       else this.store.fileChanged(this.taskId, file, before, mark);
@@ -2312,7 +2314,10 @@ export class T3Worker extends BaseTier implements Steerable {
       return rewriteNote ? `${text}${rewriteNote}` : text;
     } catch (err) {
       commandEnded?.();
-      const changed = commandOver?.() ?? watched?.();
+      // One that failed or was stopped has written what it has.
+      const written = commandOver?.();
+      for (const file of written ?? []) this.didWrite(file);
+      const changed = written ?? watched?.();
       await this.noteLeft(kept, runsCommand ? [] : changed ?? [], found, named);
       const durationMs = Date.now() - toolStartMs;
       const errMsg = err instanceof Error ? err.message : String(err);

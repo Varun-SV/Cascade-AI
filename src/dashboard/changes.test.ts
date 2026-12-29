@@ -13,7 +13,7 @@ import { openSqlite } from '../utils/sqlite.js';
 import { Changes } from './changes.js';
 import { DashboardServer } from './server.js';
 import { keepBefore, lookAt, stateOf } from '../tools/utils/before.js';
-import { piece, start } from '../core/test-support/engine.js';
+import { gate, piece, start } from '../core/test-support/engine.js';
 
 const hasSqlite = (() => { try { openSqlite(':memory:').close(); return true; } catch { return false; } })();
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -745,6 +745,67 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await changes.undo('chat')).toEqual({ restored: 2, failed: [], edited: [] });
     expect(await Promise.all(['link.txt', 'there/deep.txt'].map((name) => fs.readFile(path.join(folder, name), 'utf-8')))).toEqual(['one\n', 'one\n']);
     expect((await fs.lstat(path.join(folder, 'link.txt'))).isSymbolicLink()).toBe(true);
+  });
+
+  it('knows the edit of one worker that a command of another waited for', async () => {
+    store.keepFiles();
+    let folder = '';
+    const editing = gate(), waiting = gate();
+    const change = (id: string, old_string: string, new_string: string) => ({ toolCalls: [{ id, name: 'file_edit', input: { path: 'a.txt', old_string, new_string } }] });
+    const calls = { one: 0, two: 0 };
+    const { cascade, dir: at } = await start('T2', {
+      split: () => JSON.stringify([piece('one'), piece('two')]),
+      work: async (w) => {
+        if (w.all.includes('Do one')) return [change('1', 'one', 'two'), change('2', 'two', 'three')][calls.one++] ?? 'draft one';
+        await editing.passed;
+        return calls.two++ ? 'draft two' : { toolCalls: [{ id: '3', name: 'shell', input: { command: 'echo x > other.txt' } }] };
+      },
+    }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    await fs.writeFile(path.join(folder, 'a.txt'), 'one\n');
+    const tools = (cascade as unknown as { toolRegistry: { execute(name: string, ...of: unknown[]): Promise<unknown>; getTool(name: string): FileEditTool } }).toolRegistry;
+    // The second edit has its turn, and is not done before the command has come for its own.
+    const tool = tools.getTool('file_edit');
+    const write = tool.execute.bind(tool);
+    tool.execute = async (input, options) => { if (input['new_string'] === 'three') { editing.open(); await waiting.passed; } return write(input, options); };
+    const execute = tools.execute.bind(tools);
+    tools.execute = (name, ...of) => { if (name === 'shell') setTimeout(waiting.open, 30); return execute(name, ...of); };
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    await cascade.run({ prompt: 'Change a.txt and make another', approvalCallback: async () => ({ approved: true, always: true }) });
+    expect(await fs.readFile(path.join(folder, 'other.txt'), 'utf-8')).toMatch(/^x/);
+    expect(await listed()).toEqual([['a.txt', { added: 1, removed: 1, lines: '-one +three' }]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
+  });
+
+  it('is in no doubt when the one that wrote it says so a moment after a command has asked itself', async () => {
+    const one = begin('t1');
+    await one.edit('a.ts', 'one', 'two');
+    await fs.writeFile(file('a.ts'), 'three\n');
+    const three = stateOf(await lookAt(file('a.ts')));
+    store.fileUnsure('t1', file('a.ts'), null, three);
+    expect(await listed()).toMatchObject([['a.ts', { edited: true, unsure: true }]]);
+    store.fileLeft('t1', file('a.ts'), three);
+    expect(await listed()).toEqual([['a.ts', { added: 1, removed: 1, lines: '-one +three' }]]);
+    // Said of something else, it is what came of it after that, and the doubt stays.
+    store.fileUnsure('t1', file('a.ts'), null, stateOf(await lookAt(file('a.ts'))));
+    await one.edit('a.ts', 'three', 'four');
+    expect(await listed()).toMatchObject([['a.ts', { edited: true, unsure: true }]]);
+  });
+
+  it.skipIf(process.platform === 'win32')('has what a command wrote before it was stopped', async () => {
+    let folder = '';
+    const { cascade, dir: at } = await start('T3', { work: (w) => (w.nth === 1 ? { toolCalls: [{ id: '1', name: 'shell', input: { command: 'echo x > made.txt; sleep 20' } }] } : 'Done.') }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    cascade.setStore(store);
+    const stop = new AbortController();
+    let task = '';
+    cascade.on('run:started', (e: { taskId: string }) => { task = e.taskId; changes.began('chat', e.taskId, folder); });
+    const looking = setInterval(() => { fs.access(path.join(folder, 'made.txt')).then(() => setTimeout(() => stop.abort(), 50), () => {}); }, 20);
+    try { await cascade.run({ prompt: 'Make a file', signal: stop.signal, approvalCallback: async () => ({ approved: true, always: true }) }).catch(() => {}); } finally { clearInterval(looking); }
+    await settle();
+    changes.ended('chat', task, cascade.filesOfRun());
+    expect((await listed()).map(([name]) => name)).toEqual(['made.txt']);
   });
 
   it('has what a command wrote in a section that was done once more after that', async () => {

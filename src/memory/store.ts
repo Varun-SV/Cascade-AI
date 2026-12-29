@@ -709,13 +709,13 @@ export class MemoryStore {
     this.db.prepare('INSERT OR IGNORE INTO chat_runs (run_id, chat_id, folder, at) VALUES (?, ?, ?, ?)').run(runId, chatId, folder, new Date().toISOString());
   }
 
-  /** As a run has just written a file, by a mark of it (tools/utils/before.ts). Of files it kept only. */
+  /** As a run has just written a file, by a mark of it (tools/utils/before.ts). Of files it kept only. That ends a doubt about just that (fileUnsure). */
   fileLeft(runId: string, filePath: string, mark: string): void {
     this.enqueueWrite(() => {
       this.db.prepare(`
         INSERT INTO files_left (run_id, file_path, mark)
         SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM file_snapshots WHERE session_id = ? AND file_path = ?)
-        ON CONFLICT(run_id, file_path) DO UPDATE SET mark = excluded.mark
+        ON CONFLICT(run_id, file_path) DO UPDATE SET mark = excluded.mark, mixed = CASE WHEN mixed = 2 AND mark = excluded.mark THEN 0 ELSE mixed END
       `).run(runId, filePath, mark, runId, filePath);
     });
   }
