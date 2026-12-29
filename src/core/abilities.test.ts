@@ -6,11 +6,10 @@ import { model, start } from './test-support/engine.js';
 describe('what a chat can do', () => {
   it('is told in words, from the tools that are there', () => {
     const of = (...names: string[]) => abilitiesOf(names.map((name) => ({ name })));
-    expect(of('web_search', 'web_fetch')).toEqual(['search the web and read pages on it']);
-    expect(of('file_read', 'file_write', 'shell', 'run_code', 'git', 'browser_control', 'generate_document')).toEqual([
-      'work in a browser', 'read and change files in the folder', 'run commands and code', 'make documents', 'work with git',
-    ]);
-    expect(of('file_read', 'grep')).toEqual(['read files in the folder']);
+    expect(of('web_search', 'web_fetch')).toEqual(['search the web', 'read web pages']);
+    expect(of('file_edit', 'file_read', 'file_write', 'shell', 'pdf_create', 'generate_document')).toEqual(['read files in the folder', 'change files in the folder', 'run commands', 'make documents']);
+    // Each for itself: who has one of them only can do no more than that.
+    expect(['web_fetch', 'file_write', 'grep', 'run_code', 'github'].map((name) => of(name))).toEqual([['read web pages'], ['change files in the folder'], ['search the folder'], ['run code'], ['work with GitHub']]);
     expect(of('mcp__Gmail__search_threads', 'mcp__Gmail__send', 'mcp__My_Notes__find')).toEqual(['use what is connected (Gmail, My Notes)']);
     // Between workers, or for a question back: nothing a person asks for.
     expect(of('peer_message', 'ask_user')).toEqual([]);
@@ -32,7 +31,7 @@ describe('what a chat can do', () => {
   it.each(['What can you do', 'Do you have internet access?'])('is known to the quick answer to "%s": that one reply is without tools, not the chat', async (prompt) => {
     const words = await told(prompt, ['web_search', 'web_fetch']);
     expect(words).toContain('This one reply is made without tools');
-    expect(words).toContain('search the web and read pages on it');
+    expect(words).toContain('search the web; read web pages');
     expect(words).toMatch(/never say that (?:you|this chat)/);
     expect(words).not.toContain('You have no tools');
     expect(words).not.toContain('Fast answer');
