@@ -28,8 +28,8 @@ describe('what a chat can do', () => {
   });
 
   /** What the one call of a quick answer is told, asked as a person asks it. */
-  const told = async (prompt: string, enabledTools: string[], more: object = {}) => {
-    const { cascade, router } = await start('T2', {}, { hold: true, config: { routing: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools } } as unknown as CascadeConfig });
+  const told = async (prompt: string, enabledTools: string[], more: object = {}, settings: object = {}) => {
+    const { cascade, router } = await start('T2', {}, { hold: true, config: { routing: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, enabledTools, ...settings } } as unknown as CascadeConfig });
     const calls: string[] = [];
     Object.assign(router, {
       ensureProvider: () => {}, getSelector: () => ({ selectForTier: () => model('middle'), getCandidatesForTier: () => [model('middle')] }),
@@ -47,6 +47,16 @@ describe('what a chat can do', () => {
     expect(words).toContain('never say that you or this chat have no tools');
     expect(words).not.toContain('You have no tools');
     expect(words).not.toContain('Fast answer');
+  });
+
+  it('leaves out what the settings never let run, though the tools are there', async () => {
+    const tools = ['shell', 'run_code', 'git', 'file_read'];
+    expect(await told('What can you do', tools)).toContain('read files in the folder; run commands; run code; work with git');
+    const never = await told('What can you do', tools, {}, { commands: 'never' });
+    expect(never).toContain('read files in the folder; work with git');
+    expect(never).not.toMatch(/run commands|: it can[^.]*run code/);
+    // Of what is left, one or the other asks first, or lacks a key.
+    expect(never).toContain('may ask for permission first, or need a key');
   });
 
   it('is what is switched on, and says how to get at it where a quick answer was asked for', async () => {

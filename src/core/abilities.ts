@@ -31,7 +31,7 @@ export function quickAnswerRule(tools: ReadonlyArray<{ name: string }>, asked: b
   const can = abilitiesOf(tools);
   return 'This one reply is made without tools: you cannot run code, browse, or create files for it — do not claim to.\n'
     + 'That holds for this reply, not for the chat. '
-    + (can.length ? `Asked to${asked ? ' with Fast answer off' : ''}, Cascade works with tools here, alone or as several agents at once: it can ${can.join('; ')}. ` : '')
+    + (can.length ? `Asked to${asked ? ' with Fast answer off' : ''}, Cascade works with tools here, alone or as several agents at once: it can ${can.join('; ')}. A tool may ask for permission first, or need a key. ` : '')
     + `Asked what you can do, or whether you can do something, answer for Cascade${can.length ? ', with that' : ''}, and never say that you or this chat have no tools. `
     + (asked
       ? 'What else there is, connected services for one, can\'t be seen from this reply: say so if asked about it, and that Fast answer has to be off for it. '

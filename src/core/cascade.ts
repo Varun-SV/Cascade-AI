@@ -3294,7 +3294,7 @@ ${prompt}`
     const systemPrompt =
       identityPrompt +
       'You are Cascade in fast mode. Answer the user directly, accurately and concisely. ' +
-      quickAnswerRule(this.toolRegistry.getToolDefinitions(), !auto) +
+      quickAnswerRule(this.toolRegistry.usableTools(), !auto) +
       // "Do not claim to" did not stop a model from "simulating" the browse it
       // could not do and presenting the result. The shared rule names that.
       ACTING_INTEGRITY_RULE;
