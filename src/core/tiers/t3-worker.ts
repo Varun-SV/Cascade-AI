@@ -59,7 +59,7 @@ import {
 import { handoverBlock } from './handover.js';
 import { ACTING_INTEGRITY_RULE, appendToolRecord, describeHandedWork, describeToolRecord, recordToolCall, type HandedWork, type ToolRecordEntry } from './integrity.js';
 import { originalRequestBlock } from './original-request.js';
-import { offerToWorker, skillBlock, skillForCheck, useSkillTool } from '../skills/choice.js';
+import { offerToWorker, skillBlock, skillForCheck, SKILLS_AT_ONCE, useSkillTool } from '../skills/choice.js';
 import { changeMessage, changesBlock, changesForCheck } from '../steering/changes.js';
 import { WHOLE_RUN, type Steerable, type WorkPart } from '../steering/steering.js';
 import { fitToolsToSubtask } from './worker-tools.js';
@@ -814,7 +814,8 @@ export class T3Worker extends BaseTier implements Steerable {
     if (this.earlyChanges.length) (assignment.changes ??= []).push(...this.earlyChanges.splice(0));
     this.setLabel(assignment.subtaskTitle);
     const skills = this.router.getSkills?.();
-    this.skill = skills?.use(assignment.skill, assignment.subtaskTitle);
+    const given = skills?.use(assignment.skill, assignment.subtaskTitle);
+    this.skills = given ? [given] : [];
     this.setStatus('ACTIVE');
 
     // ── Per-path privacy tier ──────────────────
@@ -2980,7 +2981,7 @@ ${assignment.expectedOutput}`;
 
 Goal: ${assignment.expectedOutput}
 Subtask: ${assignment.description}
-${skillForCheck(this.skill)}${changesForCheck(this.changesHere())}Current Output:
+${skillForCheck(...this.skills)}${changesForCheck(this.changesHere())}Current Output:
 ${RedactionLayer.redactSecrets(current)}
 
 Is this output sufficient and correct? Respond with ONLY a JSON object:
@@ -3010,7 +3011,7 @@ Output ONLY the improved result — no preamble, no commentary.
 You have no tools in this step: improve only what the current output already supports. Where the gap is work that was never done, say so rather than supplying it.
 
 Goal / expected: ${assignment.expectedOutput}
-${skillBlock(this.skill)}
+${skillBlock(...this.skills)}
 Current output:
 ${current}`,
           }],
@@ -3120,7 +3121,7 @@ ${current}`,
 Assignment: ${assignment.checkAs ?? assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${skillForCheck(this.skill)}${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
+${skillForCheck(...this.skills)}${changesForCheck(this.changesHere())}${acceptance.length ? `Acceptance criteria — ALL must be satisfied for "completeness" to pass:
 ${acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}${this.acceptedLimits.length ? `Already accepted as not possible with the tools here. An output that says so plainly does NOT fail "completeness" for it:
 ${this.acceptedLimits.map((l) => `- ${l}`).join('\n')}
@@ -3311,7 +3312,7 @@ ${assignment.acceptance.map((a) => `- ${a}`).join('\n')}
 ` : ''}
 Constraints:
 ${assignment.constraints.map((c) => `- ${c}`).join('\n')}
-${skillBlock(this.skill)}${offerToWorker(this.router.getSkills?.(), this.skillTool)}${this.needsVision() ? `
+${skillBlock(...this.skills)}${offerToWorker(this.router.getSkills?.(), this.skillTool)}${this.needsVision() ? `
 ${IMAGE_WORK_RULE}
 ` : ''}${advice.length ? `
 Where work of this kind has fallen short before, so take care here:
@@ -3327,10 +3328,14 @@ Begin execution now.`;
     const skills = this.router.getSkills?.();
     const key = skills?.key(input['skill']);
     if (!skills?.get(key)) return 'There is no such skill. Go on without one.';
-    if (this.skill && this.skill !== skills.get(key)) return 'You already work by another skill. Go on with that one.';
-    this.skill = skills.use(key, this.assignment?.subtaskTitle ?? '');
-    this.setStatus('ACTIVE');
-    return skillBlock(this.skill).trim();
+    const skill = skills.get(key)!;
+    if (!this.skills.includes(skill)) {
+      if (this.skills.length >= SKILLS_AT_ONCE) return `You already work by ${SKILLS_AT_ONCE} skills. Go on with those.`;
+      this.skills.push(skill);
+      skills.use(key, this.assignment?.subtaskTitle ?? '');
+      this.setStatus('ACTIVE');
+    }
+    return skillBlock(skill).trim();
   }
 
   /**

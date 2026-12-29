@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Cascade can choose the skill, for each agent by itself.** On the website, pick **Automatic skill** in the message box. Whoever plans the work gives a section or a single worker the skill that fits it, from your own and the built-in ones, or none. The agents view says who works by which.
-  - Skills are chosen by their name and description. Only a few that share words with your request are considered, and only the agent that was given one reads its instructions, so having many costs no more and makes the choice no harder.
+  - Skills are chosen by their name and description. Whoever chooses sees one line of each, and only the agent that was given one reads its instructions, so having many costs little more.
+  - A skill holds only for the part of the work it is for. "Only the message, nothing else" in a skill for customer replies doesn't make Cascade leave out the other thing you asked for. A single worker can take up one for each part.
   - What you ask for wins over a skill. A skill you pick by hand still applies to the whole chat, and General assistant stays the default.
   - In the SDK: `run({ skills })`, and `skill:used` says which were.
 - **VS Code preview 0.4.0.** Sign in through Cascade, Google or GitHub. Attach code in chat and expand a reply to follow its agents, timings and available model summaries. Reopen past runs in the same workspace or try the [offline preview](vscode/README.md). Other streaming clients keep their current behavior unless they opt into activity.
@@ -17,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - An answer that Cascade corrects after checking it takes the place of the first one, where it used to end as an error.
   - Answers show tables and rules, and links with their address.
 - **The `/v1` stream shows a sign of life** every 15 seconds while agents are at work and there is nothing to say yet, so that no proxy or app takes a long run for a dead connection. It is a comment, which readers of such streams leave out.
+
+### Fixed
+- **All three arches of the logo light up while a run works,** one after the other. On the website only the one of the level at work did, and the other two stayed pale for as long as that took. The level at work still glows.
 
 ## 1.6.0 - 2026-12-29
 

@@ -53,8 +53,8 @@ export abstract class BaseTier extends EventEmitter {
    * which node (Cockpit node panel / Why panel).
    */
   protected servingModel?: string;
-  /** The skill this tier works by, if any: also on every tier:status event, by name. */
-  protected skill?: SkillOffer;
+  /** The skills this tier works by, if any: also on every tier:status event, by name. */
+  protected skills: SkillOffer[] = [];
   /**
    * This tier's identity IN THE TASK GRAPH — the section or subtask id the
    * planner assigned — plus where it sat in the dependency order.
@@ -147,7 +147,7 @@ export abstract class BaseTier extends EventEmitter {
       timestamp,
       output,
       model: this.servingModel,
-      ...(this.skill ? { skill: this.skill.name } : {}),
+      ...(this.skills.length ? { skill: this.skills.map((s) => s.name).join(', ') } : {}),
       ...this.graphFields(),
       ...(this.partial ? { partial: true } : {}),
     };
@@ -336,7 +336,7 @@ export abstract class BaseTier extends EventEmitter {
       // rejection card it is meant to clear would stay on screen.
       ...(update.review !== undefined ? { review: update.review } : {}),
       model: this.servingModel,
-      ...(this.skill ? { skill: this.skill.name } : {}),
+      ...(this.skills.length ? { skill: this.skills.map((s) => s.name).join(', ') } : {}),
       ...this.graphFields(),
       ...(this.partial ? { partial: true } : {}),
     });

@@ -25,9 +25,9 @@ export default function CascadeMark({
   title?: string;
   className?: string;
   /**
-   * Tiers working right now (0 = T1, 1 = T2, 2 = T3). When set and non-empty,
-   * those arcs glow and breathe while the idle ones dim, so the mark shows
-   * which part of the organization is busy rather than a generic pulse.
+   * Tiers working right now (0 = T1, 1 = T2, 2 = T3). All three arcs light up
+   * in turn as they do without it; when set and non-empty, those glow besides,
+   * so the mark shows which part of the organization is busy.
    */
   lit?: number[];
 }) {
