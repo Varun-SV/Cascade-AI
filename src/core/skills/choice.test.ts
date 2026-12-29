@@ -49,6 +49,9 @@ describe('which skills it is decided between', () => {
     expect(asked[0]).toContain('- k1: Weekly report (Status reports for the team, short and in bullets)\n- k2: Go services (');
     expect(asked.join()).not.toContain('HOW TO');
     expect(asked[1]).toMatch(/<said_before>\nThe report for February\n<\/said_before>\n<request>\nNow for March/);
+    // "Thank you!" is no second request for the report, and nothing is said of it where nothing was said before.
+    expect(asked[0]).toMatch(/What the user said before has been done already/);
+    await new SkillChoice([report], 'Now for March').decide(async (rules) => { expect(rules).not.toMatch(/said before/); return fit(); });
     // Of a very long one its beginning and its end.
     expect(asked[1]).toContain('IN GO');
     expect(asked[1]!.length).toBeLessThan(8_000);

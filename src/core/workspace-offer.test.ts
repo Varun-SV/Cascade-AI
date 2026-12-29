@@ -37,6 +37,10 @@ describe('the question', () => {
     expect(rules).toContain('- python: Python 3 with numpy and pandas\n- linux: a small Linux with bash');
     expect(what).toMatch(/^Does this request need something to be run\?\n<said_before>\nThe chart for February\n<\/said_before>\n<attached_files>\n- sales\.csv\n- a b\.png\n<\/attached_files>\n<request>\nNow for March/);
     expect(what.length).toBeLessThan(8_000);
+    // The documents are read already: asked to be turned on for that, it only interrupts.
+    expect(rules).toMatch(/has already read the documents that are attached/);
+    expect(rules).toMatch(/What the user said before has been done already/);
+    expect(workspaceQuestion(offer, 'Now for March').rules).not.toMatch(/said before/);
   });
 
   it('reads the reply, whatever else is around it', () => {
