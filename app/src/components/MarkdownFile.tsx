@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { fileKind } from '../lib/file-kind.js';
 import { htmlInMarkdown } from '../lib/html-in-markdown.js';
 import { besideFile, pageOf, sectionName } from '../lib/markdown-file.js';
 import { CHAT_REHYPE_PLUGINS, CHAT_REMARK_PLUGINS, prepareAnswer } from '../lib/markdown.js';
@@ -14,8 +13,7 @@ function FilePicture({ path, alt }: { path: string; alt?: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    const { kind, mime } = fileKind(path, new Uint8Array());
-    if (kind === 'image' && mime) void window.cascade?.fs.readFileDataUrl(path, mime).then((r) => { if (live && r.ok) setSrc(r.url); }).catch(() => {});
+    void window.cascade?.fs.readPicture(path).then((url) => { if (live && url) setSrc(url); }).catch(() => {});
     return () => { live = false; };
   }, [path]);
   return src ? <img src={src} alt={alt ?? ''} /> : alt ? <span>{alt}</span> : null;

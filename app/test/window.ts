@@ -159,7 +159,7 @@ export async function startWindow(dist: string, browser: Browser) {
             readDir: async () => Object.keys(disk).map((fullPath) => ({ name: fullPath.split('/').pop(), fullPath, isDirectory: false })),
             readFile: async (p: string) => { if (!(p in disk)) throw new Error('ENOENT: no such file or directory'); return disk[p]; },
             fileInfo: async (p: string) => { if (!(p in disk)) throw new Error('gone'); const head = new TextEncoder().encode(disk[p]); return { size: head.length, head }; },
-            readFileDataUrl: async (p: string) => { calls.push(['readFileDataUrl', p]); return { ok: true, url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' }; },
+            readPicture: async (p: string) => { calls.push(['readPicture', p]); return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='; },
             writeFile: async (p: string, content: string) => { disk[p] = content; return { ok: true }; },
           },
           // The page itself is a native view: here only what it is told, and what it says.

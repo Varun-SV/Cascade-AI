@@ -165,6 +165,8 @@ declare global {
         delete(path: string): Promise<{ ok: boolean }>;
         search(root: string, query: string): Promise<Array<{ file: string; line: number; text: string }>>;
         fileInfo(path: string): Promise<{ size: number; head: Uint8Array }>;
+        /** A picture beside a Markdown file, from inside the workspace only: a data URL, or null. */
+        readPicture(path: string): Promise<string | null>;
         readFileDataUrl(path: string, mime: string): Promise<{ ok: true; url: string } | { ok: false; error: string; limit?: number }>;
         openPath(path: string): Promise<{ ok: boolean; error?: string }>;
         showInFolder(path: string): Promise<{ ok: boolean; error?: string }>;

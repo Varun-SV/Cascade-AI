@@ -667,7 +667,7 @@ describe('the desktop window', () => {
     expect([await w.locator('main table').count(), await w.getByText('for programs').count(), await w.getByRole('button', { name: 'Show picture' }).count()]).toEqual([1, 0, 1]);
     await w.getByRole('img', { name: 'The logo' }).waitFor();
     const calls = (name: string) => w.evaluate((n) => (window as unknown as { calls: unknown[][] }).calls.filter((c) => c[0] === n).map((c) => c[1]), name);
-    expect(await calls('readFileDataUrl')).toContain('/home/v/cascade/docs/logo.png');
+    expect(await calls('readPicture')).toContain('/home/v/cascade/docs/logo.png');
     expect(await w.evaluate(() => (window as unknown as { ran?: number }).ran)).toBeUndefined();
     await w.getByRole('link', { name: 'the web' }).click();
     expect(await calls('browser.openExternal')).toEqual(['https://example.com/x']);
