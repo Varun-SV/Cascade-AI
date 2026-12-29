@@ -279,7 +279,8 @@ export class T2Manager extends BaseTier {
     this.assignment = assignment;
     this.taskId = taskId;
     this.setLabel(assignment.sectionTitle);
-    this.skill = this.router.getSkills?.()?.use(assignment.skill, assignment.sectionTitle);
+    const skill = this.router.getSkills?.()?.use(assignment.skill, assignment.sectionTitle);
+    this.skills = skill ? [skill] : [];
     const m = this.router.getModelForTier('T2');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
     // A retry runs this again on the same instance: it starts with nothing done, and nobody told.
@@ -847,7 +848,7 @@ export class T2Manager extends BaseTier {
 ${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager', assignment.impliedRequirements)}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${handoverBlock(withinRoom(assignment.handover, handoverRoom(this.router.getModelForTier?.('T2')?.contextWindow)), 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}${this.skill ? skillBlock(this.skill) : choiceRule(this.router.getSkills?.(), 'section', isInternalTaskLabel(assignment.sectionTitle) ? '' : `${assignment.sectionTitle} ${assignment.description}`)}
+${handoverBlock(withinRoom(assignment.handover, handoverRoom(this.router.getModelForTier?.('T2')?.contextWindow)), 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}${this.skills.length ? skillBlock(...this.skills) : choiceRule(this.router.getSkills?.(), 'section', isInternalTaskLabel(assignment.sectionTitle) ? '' : `${assignment.sectionTitle} ${assignment.description}`)}
 Return a JSON array of subtask objects, each with:
 - subtaskId: string (unique)
 - subtaskTitle: string

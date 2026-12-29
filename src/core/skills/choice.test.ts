@@ -11,7 +11,7 @@ const poems = skill('Poems', 'Rhymes and verse for birthdays');
 
 describe('which skills are shown', () => {
   it('shows a few, those with the most in common with the work first', () => {
-    const many = Array.from({ length: 40 }, (_, i) => skill(`Other ${i}`, 'Something else entirely'));
+    const many = Array.from({ length: SKILLS_SHOWN + 30 }, (_, i) => skill(`Other ${i}`, 'Something else entirely'));
     const choice = new SkillChoice([...many, report, go], 'Build a web service in Go');
     const shown = choice.fitting();
     expect(shown).toHaveLength(SKILLS_SHOWN);
@@ -21,9 +21,23 @@ describe('which skills are shown', () => {
     expect(choice.fitting('A weekly status report on it').map((s) => s.skill)).toEqual(expect.arrayContaining([go, report]));
   });
 
+  // As many as one person can have on the website: 50, and four that are built in.
+  it('leaves none out up to 54: which one fits is not always seen by its words', () => {
+    const own = [report, poems, ...Array.from({ length: 51 }, (_, i) => skill(`Other ${i}`, 'Something else entirely')), skill('Our SQL', 'Database queries the way our team writes them')];
+    expect(new SkillChoice(own, 'Which customers ordered in November but not in December? Postgres.').fitting()).toHaveLength(own.length);
+  });
+
+  it('knows a word again in its other forms', () => {
+    const many = Array.from({ length: SKILLS_SHOWN + 30 }, (_, i) => skill(`Other ${i}`, 'Something else entirely'));
+    for (const [said, asked] of [['Database queries', 'I need a query'], ['Meeting notes', 'Clean up my note'], ['Writing letters', 'Write a letter'], ['Boxes', 'What is in the box']] as const) {
+      const one = skill('Mine', said);
+      expect(new SkillChoice([...many, one], asked).fitting()[0]!.skill, said).toBe(one);
+    }
+  });
+
   it('fills up in the order given, most used first, where nothing fits by its words', () => {
     // A request in a language none of them is described in.
-    const many = Array.from({ length: 9 }, (_, i) => skill(`Skill ${i}`, 'Something'));
+    const many = Array.from({ length: SKILLS_SHOWN + 9 }, (_, i) => skill(`Skill ${i}`, 'Something'));
     expect(new SkillChoice(many, 'Напиши отчёт').fitting().map((s) => s.skill)).toEqual(many.slice(0, SKILLS_SHOWN));
   });
 
@@ -125,6 +139,27 @@ describe('a run that may choose skills', () => {
     expect(used(r)).toEqual(['“Go services” for “Your request”']);
   });
 
+  it('lets the only worker take up one for each part, and holds it to the rest of what was asked', async () => {
+    const calls = (...keys: string[]) => ({ toolCalls: keys.map((k) => ({ id: `c-${k}`, name: 'use_skill', input: { skill: k } })) });
+    const r = await start('T3', { work: (a) => (a.nth === 1 ? calls('k1', 'k2') : a.nth === 2 ? calls('k2') : 'THE ANSWER') }, { skills, hold: true });
+    const shown = new Set<string | undefined>();
+    r.cascade.on('tier:status', (e: { skill?: string }) => shown.add(e.skill));
+    await r.cascade.run({ prompt: 'My week for the team, and the service in Go', skills });
+    const last = r.of('work').at(-1)!.all;
+    expect(last).toContain('HOW TO: Weekly report');
+    expect(last).toContain('HOW TO: Go services');
+    expect([...shown]).toContain('Weekly report, Go services');
+    expect(used(r)).toEqual(['“Weekly report” for “Your request”', '“Go services” for “Your request”']);
+    // "Only the message, nothing else" in a skill is said of its own part.
+    expect(last).toMatch(/do that as well, in full/);
+    // And once more where it is read last, right before the work begins.
+    expect(last.trimEnd()).toMatch(/<\/skill>\nThat was for its own part\. Whatever else was asked for is still to be done, in full\.$/);
+    const check = r.of('check')[0]!.all;
+    expect(check).toContain('HOW TO: Weekly report');
+    expect(check).toContain('HOW TO: Go services');
+    expect(check).toMatch(/fails "completeness"/);
+  });
+
   it('gives the only worker all of it, however long it is', async () => {
     const long = skill('Go services', 'Web services written in Go', `START ${'rule. '.repeat(2000)}THE MIDDLE ${'rule. '.repeat(2000)}END`);
     const r = await start('T3', { work: (a) => (a.nth === 1 ? { toolCalls: [{ id: 'c1', name: 'use_skill', input: { skill: 'k1' } }] } : 'THE ANSWER') }, { skills: [long] });
@@ -218,7 +253,7 @@ describe('a run that may choose skills', () => {
   });
 
   it('finds what a follow-up is about in what was said before it', async () => {
-    const many = Array.from({ length: 30 }, (_, i) => skill(`Other ${i}`, 'Something else entirely'));
+    const many = Array.from({ length: SKILLS_SHOWN + 30 }, (_, i) => skill(`Other ${i}`, 'Something else entirely'));
     const r = await start('T1', {}, { hold: true });
     await r.cascade.run({
       prompt: 'HOST: guidance on birthdays\n\nAnd now the same for March', routingPrompt: 'And now the same for March', skills: [...many, poems, report],
