@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The sidebar stays when you open **Code**. Only a small window with the chat beside the code still makes it a slim one.
   - **New chat** opens the new chat from Code too. With the chat beside the code, only that one was emptied, and it looked as if nothing had happened.
   - A click on your name leads to your account: who is signed in, the plan, signing in and out, and syncing your settings.
+  - The search opens empty. The words of the last time stood in it for a moment, and what one typed right then went with them.
   - The help window with its tour is gone. **Documentation** at the foot of the sidebar opens the guides on the website.
 - **Pictures from another site load only when you ask for them.** An answer shows a small card with the name of the site and a **Show picture** button. A model writes that address, and it could tell the site something from your chat. Pictures that Cascade made appear at once, as before. Diagrams that contain an address wait for a click, too, and a Word or PowerPoint download leaves pictures from other sites out. On the website, in shared chats and in the desktop app.
 - **Extended context keeps the question.** An input too long for the model is shortened, and what was asked in it could be shortened away. Its beginning and its end stay word for word now. A quick answer is shortened to fit its model, too, with the conversation before it.

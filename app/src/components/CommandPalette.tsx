@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import Fuse from 'fuse.js';
 import {
@@ -31,15 +31,6 @@ interface PaletteItem {
 export function CommandPalette({ socket }: { socket: Socket | null }) {
   const dispatch = useAppDispatch();
   const open = useAppSelector((s) => s.app.showPalette);
-  const { sessions, activeSessionId, sessionId } = useAppSelector((s) => s.app);
-  const [query, setQuery] = useState('');
-  const [cursor, setCursor] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  const currentSessionId = activeSessionId ?? sessionId;
-  const { openChat, newChat } = useChats(socket);
-
   // Ctrl/Cmd+K opens and closes it, Escape closes it, wherever the cursor is: a question in the corner may have it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -51,10 +42,23 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [dispatch, open]);
+  // Made anew each time, so it is empty from its first moment. Emptied after it was shown, it took
+  // the words of somebody who types right on with it.
+  return open ? <Palette socket={socket} /> : null;
+}
 
-  useEffect(() => {
-    if (open) { setQuery(''); setCursor(0); inputRef.current?.focus(); }
-  }, [open]);
+function Palette({ socket }: { socket: Socket | null }) {
+  const dispatch = useAppDispatch();
+  const { sessions, activeSessionId, sessionId } = useAppSelector((s) => s.app);
+  const [query, setQuery] = useState('');
+  const [cursor, setCursor] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const currentSessionId = activeSessionId ?? sessionId;
+  const { openChat, newChat } = useChats(socket);
+
+  useLayoutEffect(() => { inputRef.current?.focus(); }, []);
 
   const close = () => dispatch(setShowPalette(false));
 
@@ -109,8 +113,6 @@ export function CommandPalette({ socket }: { socket: Socket | null }) {
   useEffect(() => {
     listRef.current?.children[cursor]?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
-
-  if (!open) return null;
 
   const runItem = (item: PaletteItem) => { close(); void item.run(); };
 
