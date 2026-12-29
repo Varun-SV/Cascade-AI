@@ -5,7 +5,7 @@ For people who try a version before it is published, or work on the extension. W
 ## 1. Install or upgrade
 
 1. Each pull request that changes the extension builds a ZIP: open its **VS Code preview** check, then **Artifacts**. GitHub asks you to sign in. Extract it. Skip this if you already have the VSIX.
-2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.4.1.vsix`. For a clean test you can use an empty VS Code profile. To upgrade, install it over the one you have. Test versions up to 0.4.0 had another ID, `cascade-ai-local.cascade-ai-vscode`: uninstall those first, and sign in again.
+2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.4.1.vsix`. For a clean test you can use an empty VS Code profile. To upgrade, install it over the one you have. Test versions up to 0.4.0 had another ID, `cascade-ai-local.cascade-ai-vscode`: in those, clear the local history you do not want to keep and sign out (or remove and revoke the app key), then uninstall them. The new one cannot reach what they stored.
 3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:varunsv.cascade-ai-vscode` and check that version **0.4.1** is enabled for this profile.
 4. Choose **File → Open Folder…** and open your project. Only trust a project you know. The extension is disabled in Restricted Mode.
 5. Open the Cascade AI icon in the Activity Bar or run **Cascade AI: Open Chat** with **Ctrl+Shift+P** on Windows/Linux or **⇧⌘P** on Mac. The Cascade sidebar has its own **Chat** view. On first use it shows sign-in. With a saved app key it opens the chat composer directly.
