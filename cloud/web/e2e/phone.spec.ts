@@ -162,6 +162,47 @@ test('an answer stays new while another chat is being opened', async ({ page }) 
   }
 });
 
+test('two pages of one person: an answer is read where it is shown, and then it is not new on the other either', async ({ page, context }) => {
+  const model = await startModel();
+  try {
+    model.finish();
+    await signIn(page, model.url);
+    await page.getByRole('button', { name: 'Ask Cascade anything' }).click();
+    await page.getByLabel('Message Cascade').fill('Trams of Lisbon');
+    await page.getByLabel('Send').click();
+    const answers = (p: Page) => p.locator('[data-role="assistant"]').filter({ hasText: 'before the trams fill up' });
+    await expect(answers(page)).toHaveCount(1, { timeout: 20_000 });
+    const other = await context.newPage();
+    await other.goto('/');
+    await other.getByRole('button', { name: /^Trams of Lisbon/ }).click();
+    await expect(answers(other)).toHaveCount(1);
+
+    // The one goes on with the chat that the other one shows: that has the new answer, too, before it counts as read.
+    await other.getByLabel('Message Cascade').fill('And of Porto?');
+    await other.getByLabel('Send').click();
+    await expect(answers(other)).toHaveCount(2, { timeout: 20_000 });
+    await expect(answers(page)).toHaveCount(2, { timeout: 20_000 });
+
+    // Both on their Inbox: what the one has read is gone from the other.
+    model.hold();
+    await other.getByLabel('Message Cascade').fill('And of Coimbra?');
+    await other.getByLabel('Send').click();
+    await expect(other.getByLabel('Stop')).toBeVisible();
+    for (const p of [page, other]) {
+      await p.goBack();
+      await pages(p).getByRole('button', { name: /^Inbox/ }).click();
+    }
+    model.finish();
+    for (const p of [page, other]) await expect(pages(p).getByRole('button', { name: 'Inbox, 1 new' })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Read it' }).click();
+    await expect(answers(page)).toHaveCount(3);
+    await expect(other.getByText('Nothing new')).toBeVisible();
+  } finally {
+    model.finish();
+    await model.close();
+  }
+});
+
 test('no page is wider than the phone, and each can be installed', async ({ page, request }) => {
   const model = await startModel();
   try {

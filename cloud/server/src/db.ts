@@ -1095,9 +1095,13 @@ export class CloudStore {
     this.db.prepare('UPDATE conversations SET unseen = ? WHERE id = ?').run(unseen === 'failed' ? 2 : unseen ? 1 : 0, id);
   }
 
-  /** The person has looked at one of their chats, or at all of them. */
-  setSeen(userId: string, id?: string): void {
-    this.db.prepare(`UPDATE conversations SET unseen = 0 WHERE user_id = ? AND unseen != 0 ${id ? 'AND id = ?' : ''}`).run(userId, ...(id ? [id] : []));
+  /**
+   * The person has looked at chats of theirs, each as far as its message `leaf`: one that has gone on
+   * since has something they have not seen. Says whether that made a difference.
+   */
+  setSeen(userId: string, chats: ReadonlyArray<{ id: string; leaf: string | null }>): boolean {
+    const see = this.db.prepare('UPDATE conversations SET unseen = 0 WHERE user_id = ? AND id = ? AND active_leaf_id IS ? AND unseen != 0');
+    return this.db.transaction(() => chats.reduce((n, { id, leaf }) => n + see.run(userId, id, leaf).changes, 0))() > 0;
   }
 
   /** The most recent chats: all of them, or a project's. */

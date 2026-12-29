@@ -43,6 +43,8 @@ export interface CloudConversation {
   failed?: boolean;
   /** How its new answer begins. */
   said?: string;
+  /** The last message in it. */
+  activeLeafId?: string | null;
   createdAt: number;
   updatedAt: number;
 }

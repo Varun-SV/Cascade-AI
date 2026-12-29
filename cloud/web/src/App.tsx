@@ -348,13 +348,25 @@ export default function App({ user, config, onSignedOut }: Props) {
   const current = chat.conversationId ?? chat.activeConversation;
   // Not the one that was there before, while the one that was chosen is still being read.
   const inFront = visible && (desktop || chatOver) && (!opening || opening === current) ? current : undefined;
-  // One that is too old for the list may be new all the same (a scheduled task's).
-  const newInFront = !!inFront && !chat.busyHere && listed && (conversations.find((c) => c.id === inFront) ?? { unseen: inFront === chat.conversationId }).unseen === true;
-  const seen = useCallback((id?: string) => {
-    setConversations((prev) => prev.map((c) => (c.unseen && (!id || c.id === id) ? { ...c, unseen: false } : c)));
-    markSeen(id).catch(() => { /* it shows as new again, the next time the list is read */ });
+  const idle = !!inFront && listed && !chat.busyHere;
+  const listedAs = conversations.find((c) => c.id === inFront);
+  // Another page of theirs may have gone on with this chat: then it is read again, once, to have it on the screen.
+  // Only what is there is seen. One that is too old for the list may be new all the same (a scheduled task's).
+  const leaf = (listedAs ? listedAs.activeLeafId : chat.messages.at(-1)?.id) ?? null;
+  const onScreen = leaf === null || chat.messages.some((m) => m.id === leaf);
+  const readFor = useRef<string | null>(null);
+  const { readAgain } = chat;
+  useEffect(() => {
+    if (!idle || onScreen || readFor.current === leaf) return;
+    readFor.current = leaf;
+    void readAgain(inFront);
+  }, [idle, onScreen, leaf, inFront, readAgain]);
+  const newInFront = idle && onScreen && (listedAs ? listedAs.unseen === true : inFront === chat.conversationId);
+  const seen = useCallback((chats: Array<{ id: string; leaf: string | null }>) => {
+    setConversations((prev) => prev.map((c) => (c.unseen && chats.some((s) => s.id === c.id) ? { ...c, unseen: false } : c)));
+    markSeen(chats).catch(() => { /* they show as new again, the next time the list is read */ });
   }, []);
-  useEffect(() => { if (newInFront) seen(inFront); }, [newInFront, inFront, seen]);
+  useEffect(() => { if (newInFront) seen([{ id: inFront, leaf }]); }, [newInFront, inFront, leaf, seen]);
   const goingOn = chat.runningConversationIds.length;
   useEffect(() => { if (visible) refreshConversations(); }, [visible, goingOn, chat.busy, refreshConversations]);
   useEffect(() => {
@@ -583,7 +595,7 @@ export default function App({ user, config, onSignedOut }: Props) {
             onOpenChat={(id) => void openChat(id)}
             onNewChat={startChat}
             onSearch={() => { setTab('chats'); setSearchRequest((n) => n + 1); }}
-            onAllSeen={() => seen()}
+            onAllSeen={() => seen(conversations.filter((c) => c.unseen).map((c) => ({ id: c.id, leaf: c.activeLeafId ?? null })))}
             onImported={refreshConversations}
             onOpenFiles={() => setShowFiles(true)}
             onOpenSkills={() => setShowSkills(true)}

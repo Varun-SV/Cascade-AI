@@ -3812,7 +3812,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, runningConversationIds, going,
+    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, readAgain: reloadActivePath, runningConversationIds, going,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,

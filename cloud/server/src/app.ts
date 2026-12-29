@@ -26,7 +26,7 @@ import {
 import { providerIsUsable, providerRationsSessions } from './remote-browser.js';
 import { formatZodError, remoteBrowserControls } from './runs.js';
 import { acceptMemories, buildChatRows } from './memory-build.js';
-import { ZodError } from 'zod';
+import { ZodError, z } from 'zod';
 import { NativeAuthStore, isLoopbackRedirect, hashRefreshToken } from './native-auth.js';
 import { githubAuthUrl, exchangeGithubCode, googleAuthUrl, exchangeGoogleCode, type OAuthProfile } from './auth/oauth.js';
 import { limitsForPlan, ORPHAN_UPLOAD_TTL_MS, todayKey, checkStorageQuota } from './entitlements.js';
@@ -174,6 +174,8 @@ export interface CreateAppOptions {
   /** Runs scheduled tasks and sends notifications; the server's own, so there is one of each. */
   scheduleRunner?: ScheduleRunner;
   notifier?: Notifier;
+  /** Tells every page this person has open that their list of chats is another. */
+  chatsChanged?: (userId: string) => void;
 }
 
 const readIfThere = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
@@ -746,11 +748,12 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       })),
     }));
 
-  // Looked at: a chat, or every one.
+  // Looked at, each chat as far as the message named. Only what changes something is told on, or two pages
+  // that tell each other would never stop.
   app.post('/api/conversations/seen', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
-    const id = (req.body as { id?: unknown } | undefined)?.id;
-    if (id !== undefined && (typeof id !== 'string' || !id)) { res.status(400).json({ error: 'Invalid conversation id' }); return; }
-    store.setSeen(req.session!.userId, id);
+    const parsed = z.object({ chats: z.array(z.object({ id: z.string().min(1).max(100), leaf: z.string().max(100).nullable() })).max(200) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Invalid list of chats' }); return; }
+    if (store.setSeen(req.session!.userId, parsed.data.chats)) options.chatsChanged?.(req.session!.userId);
     res.json({ ok: true });
   });
 
@@ -760,7 +763,7 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     const conversation = store.getConversation(id, req.session!.userId);
     if (!conversation) { res.status(404).json({ error: 'Not found' }); return; }
     // The website reads a chat also while nobody looks at it (its run ended), and says itself when somebody does.
-    if (conversation.unseen && req.query['seen'] !== '0') store.setUnseen(conversation.id, false);
+    if (req.query['seen'] !== '0' && store.setSeen(req.session!.userId, [{ id: conversation.id, leaf: conversation.activeLeafId }])) options.chatsChanged?.(req.session!.userId);
     res.json({
       conversation: { id: conversation.id, title: conversation.title, skillId: conversation.skillId, projectId: conversation.projectId },
       messages: serializeActivePath(conversation.id),

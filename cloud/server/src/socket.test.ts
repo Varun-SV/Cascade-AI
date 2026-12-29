@@ -326,9 +326,11 @@ describe('attachSocket — a dropped connection does not kill the run', () => {
     expect(await run({})).toMatchObject({ output: expect.stringContaining('Hello') });
     expect(listed()).toMatchObject({ unseen: true, said: expect.stringContaining('Hello') });
     expect(await until(() => b.heard.changes === 1, 3_000)).toBe(true);
-    store.setSeen(other!.id, chat); // not theirs
+    const { activeLeafId } = listed();
+    // Not theirs, and one that somebody looked at before this answer came.
+    expect([store.setSeen(other!.id, [{ id: chat, leaf: activeLeafId }]), store.setSeen(me!.id, [{ id: chat, leaf: store.getMessages(chat)[0]!.id }])]).toEqual([false, false]);
     expect(listed().unseen).toBe(true);
-    store.setSeen(me!.id, chat);
+    expect([1, 2].map(() => store.setSeen(me!.id, [{ id: chat, leaf: activeLeafId }]))).toEqual([true, false]);
     expect(listed()).toMatchObject({ unseen: false });
     expect(listed().said).toBeUndefined();
 
