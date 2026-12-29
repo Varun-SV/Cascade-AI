@@ -410,7 +410,12 @@ export function SettingsView({ socket }: Props) {
 
   // Pre-load via the Electron IPC bridge first — this works even when the
   // Socket.IO backend never started, so the panel always reflects reality.
-  const readSaved = () => window.cascade?.getSettings?.().then(applyConfig).catch(() => { /* no backend yet */ });
+  /** Which reading of the settings counts: one begun before a pull must not come after it with the old ones. */
+  const reading = useRef(0);
+  const readSaved = () => {
+    const mine = ++reading.current;
+    return window.cascade?.getSettings?.().then((cfg) => { if (mine === reading.current) applyConfig(cfg); }).catch(() => { /* no backend yet */ });
+  };
   useEffect(() => { void readSaved(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Settings came from the account: what the forms hold is the old ones, which a save must not write over them.
   // Nor what was typed into them and not saved: a section is saved whole, with the old values beside it.

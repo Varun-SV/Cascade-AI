@@ -119,9 +119,11 @@ export async function startWindow(dist: string, browser: Browser) {
       const calls: unknown[] = [];
       /** What is saved on this computer, until the account's is brought here. */
       let budget = { maxCostPerRun: 1 };
+      /** How long the next readings of the settings take. */
+      const slowReads: number[] = [];
       const disk: Record<string, string> = { '/home/v/cascade/a.ts': 'export const a = 1;\n', '/home/v/cascade/b.ts': 'export const b = 2;\n' };
       Object.assign(window, {
-        calls, disk,
+        calls, disk, slowReads,
         cascade: {
           platform: 'win32',
           getMeta: async () => ({ port: set.port, token: 't', platform: 'win32', version: '0', error: null }),
@@ -129,7 +131,7 @@ export async function startWindow(dist: string, browser: Browser) {
           setWorkspace: async (folder: string) => { calls.push(['setWorkspace', folder]); await new Promise((r) => { setTimeout(r, set.slow); }); return { ok: folder !== set.refuses }; },
           onBackendStatus: () => {},
           getConfig: async () => ({ provider: 'anthropic', hasCredential: true, workspace: '/home/v/cascade', onboardingDone: true }),
-          getSettings: async () => ({ providersWithKey: ['anthropic'], budget }),
+          getSettings: async () => { const read = { providersWithKey: ['anthropic'], budget }; await new Promise((r) => { setTimeout(r, slowReads.shift() ?? 0); }); return read; },
           updateSettings: async (what: { budget?: object }) => { calls.push(['updateSettings', what.budget]); return { ok: true }; },
           listModels: async () => ({ models: [] }),
           cloud: { status: async () => ({ signedIn: !!set.user, user: set.user, serverUrl: 'https://cascade.example.org', storage: 'keychain' }), logout: async () => { set.user = null; return { ok: true }; }, syncPush: async () => ({ ok: true }), syncPull: async () => { budget = { maxCostPerRun: 7 }; return { ok: true }; } },
