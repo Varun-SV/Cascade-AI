@@ -29,6 +29,8 @@ const paths = {
   external: 'M13 4h7v7M20 4 10 14m0-9H4v15h15v-6',
   exit: 'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
   pulse: 'M2 12h5l3-8 4 16 3-8h5',
+  key: 'M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0M11.7 11.7 21 21m-4-4 3-3m-6 0 2-2',
+  gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M18 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
   chevron: 'm6 9 6 6 6-6',
   copy: 'M8 8h12v13H8zM4 16V3h11',
   trash: 'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',
@@ -230,11 +232,11 @@ function resize() {
   question.style.height = 'auto';
   question.style.height = question.scrollHeight + 'px';
   $('#send').disabled = busy() || !question.value.trim();
-  $('#count').textContent = question.value.length > 10000 ? (12000 - question.value.length).toLocaleString() : '';
+  $('#count').textContent = question.value.length > 90000 ? (100000 - question.value.length).toLocaleString() : '';
 }
 function draft(text) {
   if (question.value && question.value !== text) question.value += '\n';
-  if (question.value !== text) question.value = (question.value + text).slice(0, 12000);
+  if (question.value !== text) question.value = (question.value + text).slice(0, 100000);
   resize();
   question.focus();
 }
@@ -352,6 +354,8 @@ function render(next) {
   $('#title').textContent = $('#title').title = account && last ? chat.title : 'Cascade AI';
   $('#identity').textContent = account === 'key' ? 'Connected with an app key' : account ? 'Signed in to Cascade' : 'Signed out';
   $('#disconnect').lastChild.textContent = account === 'key' ? 'Remove app key' : 'Sign out';
+  $('#keyCount').textContent = state.keys === null ? 'VS Code could not read your keys. Nothing is sent until that works again.' : state.keys ? (state.keys === 1 ? 'One provider key is' : state.keys + ' provider keys are') + ' kept in VS Code and used for your requests.'
+    : 'None here yet. Cascade then uses the keys you saved for apps on the website, if any.';
   $('#report').hidden = !state.recent;
   $('#connected').hidden = !account;
   $('#cancel').hidden = !state.running;

@@ -7,6 +7,7 @@ const { demo, report, costText } = require('./report');
 
 const { account, keyName: secretName, sessionName } = require('./auth');
 const { chatSession } = require('./chat');
+const { keysName, runSettings } = require('./settings');
 const setupGuide = 'https://cascadeai.in/docs/other-apps';
 
 function activate(context) {
@@ -25,14 +26,15 @@ function register(context, vscode, send = fetch) {
   let login;
   let loginPending = false;
   const auth = account(context, send);
+  const settings = runSettings(context, vscode, send);
   const chat = chatSession({
-    context, vscode, account: auth, send,
+    context, vscode, account: auth, send, settings,
     update: () => update(), push: message => push(message),
   });
   const { update, push } = installSidebar(context, vscode, async () => {
     const identity = await auth.read();
     return {
-      account: identity?.kind, loginPending, busy: active, running: !!controller,
+      account: identity?.kind, keys: await settings.count(), loginPending, busy: active, running: !!controller,
       chat: identity ? chat.state() : { turns: [], history: [], pins: [] }, completed,
       recent: last ? { title: last.title, meta: last.meta } : null,
     };
@@ -53,7 +55,7 @@ function register(context, vscode, send = fetch) {
     await commands.executeCommand('cascadeAi.' + action.type);
   }));
   subscriptions.push(secrets.onDidChange(event => {
-    if ([secretName, sessionName].includes(event.key)) update();
+    if ([secretName, sessionName, keysName].includes(event.key)) update();
   }));
   subscriptions.push({ dispose() {
     closed = true;
@@ -74,7 +76,9 @@ function register(context, vscode, send = fetch) {
       if (closed) return;
       const message = err instanceof CascadeError ? err.message : 'Could not complete this action. Check your network connection and VS Code settings.';
       push({ type: 'notice', message });
-      const choice = await window.showErrorMessage(message, 'Setup guide');
+      const keys = message.includes('Provider Keys');
+      const choice = await window.showErrorMessage(message, keys ? 'Add a key' : 'Setup guide');
+      if (choice === 'Add a key') await settings.manage();
       if (choice === 'Setup guide') await env.openExternal(Uri.parse(setupGuide));
     }
   }
@@ -218,7 +222,7 @@ function register(context, vscode, send = fetch) {
           editor.selections.length !== 1 || !editor.selection.isEqual(selection)) {
         throw new CascadeError('Your selection changed. Select the code and try again.');
       }
-      const input = { task, code, question, language, mode: route.id };
+      const input = { task, code, question, language, mode: route.id, extra: await settings.forRequest(code.length) };
       const result = await window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Cascade AI · ' + route.label, cancellable: true,
       }, async (progress, token) => {
@@ -322,6 +326,8 @@ function register(context, vscode, send = fetch) {
     }, () => checkConnection(key, send));
     await window.showInformationMessage('Cascade accepted your credentials and listed all three routes. No code was sent or model run started.');
   });
+  command('keys', () => settings.manage());
+  command('settings', () => commands.executeCommand('workbench.action.openSettings', '@ext:' + (context.extension?.id || 'varunsv.cascade-ai-vscode')));
   command('setKey', async () => {
     if (await setKey()) await window.showInformationMessage('Cascade AI saved your app key in VS Code SecretStorage.');
   });

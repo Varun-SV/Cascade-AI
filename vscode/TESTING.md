@@ -5,8 +5,8 @@ For people who try a version before it is published, or work on the extension. W
 ## 1. Install or upgrade
 
 1. Each pull request that changes the extension builds a ZIP: open its **VS Code preview** check, then **Artifacts**. GitHub asks you to sign in. Extract it. Skip this if you already have the VSIX.
-2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.4.1.vsix`. For a clean test you can use an empty VS Code profile. To upgrade, install it over the one you have. Test versions up to 0.4.0 had another ID, `cascade-ai-local.cascade-ai-vscode`: in those, clear the local history you do not want to keep and sign out (or remove and revoke the app key), then uninstall them. The new one cannot reach what they stored.
-3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:varunsv.cascade-ai-vscode` and check that version **0.4.1** is enabled for this profile.
+2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.5.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade, install it over the one you have. Test versions up to 0.4.0 had another ID, `cascade-ai-local.cascade-ai-vscode`: in those, clear the local history you do not want to keep and sign out (or remove and revoke the app key), then uninstall them. The new one cannot reach what they stored.
+3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:varunsv.cascade-ai-vscode` and check that version **0.5.0** is enabled for this profile.
 4. Choose **File → Open Folder…** and open your project. Only trust a project you know. The extension is disabled in Restricted Mode.
 5. Open the Cascade AI icon in the Activity Bar or run **Cascade AI: Open Chat** with **Ctrl+Shift+P** on Windows/Linux or **⇧⌘P** on Mac. The Cascade sidebar has its own **Chat** view. On first use it shows sign-in. With a saved app key it opens the chat composer directly.
 
@@ -20,7 +20,7 @@ Open the account icon in the Cascade sidebar → **Preview agent activity**. Cli
 2. If the browser shows both providers, choose yours there.
 3. Approve **Cascade AI for VS Code** only for the request you started. The return address should be `127.0.0.1` with a temporary port. Finish within five minutes and return to VS Code. Sign-in authorizes model API access. The extension does not receive your Google or GitHub password.
 4. Open the account icon at the top right → **Check connection**. This reads the three available routes from `/v1/models` without sending code or starting a model run. A successful check confirms API access. Model availability and billing are checked when you send a message.
-5. In [Cascade](https://cascadeai.in), check **Settings → API keys**. If your account needs a provider, configure one you can use. For providers saved only in your browser, review the [Connected apps storage guide](https://cascadeai.in/docs/other-apps). If you agree to store the keys on Cascade for app use, choose **Settings → Connected apps → Save keys from this browser**.
+5. Add a provider key in VS Code: account icon → **Provider keys**. Or use the keys of the website: in [Cascade](https://cascadeai.in), check **Settings → API keys**. If your account needs a provider, configure one you can use. For providers saved only in your browser, review the [Connected apps storage guide](https://cascadeai.in/docs/other-apps). If you agree to store the keys on Cascade for app use, choose **Settings → Connected apps → Save keys from this browser**.
 
 **App key option.** Create a dedicated `csk_…` key in Connected apps and select **Use an app key**. Paste it into the masked VS Code prompt. Never paste provider keys into the extension or chat. To try browser sign-in after upgrading with a saved app key, choose **Account and tools → Remove app key** first. Removing the local copy leaves that key valid on the server until you revoke it.
 
@@ -57,7 +57,7 @@ Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to dele
 ### Data and limits
 
 - Each chat sends your prompt and up to ten recent completed question/answer pairs (60,000 previous characters) to `https://cascadeai.in/v1/chat/completions` and your configured providers. Stopped or failed replies are excluded. Cascade may keep its own records of requests. Local deletion only affects VS Code.
-- You choose attachments explicitly and confirm them each time. They stay pinned until you remove them, change chats or reload. The limit is six items, 24,000 characters each and 48,000 total. Prompts can contain up to 12,000 characters. The outline lists up to 300 eligible relative paths from at most 2,000 search results. Full files and outlines require a local folder.
+- You choose attachments explicitly and confirm them each time. They stay pinned until you remove them, change chats or reload. The limit is 20 items, 400,000 characters each and 1,000,000 total. Prompts can contain up to 100,000 characters. The outline lists up to 300 eligible relative paths from at most 2,000 search results. Full files and outlines require a local folder.
 - Check names, contents and prompts for secrets. Some common credential patterns and private files are blocked. The filter cannot identify every sensitive value. No background indexing, automatic edits, command execution or extension telemetry.
 - VS Code SecretStorage holds app credentials. Workspace storage holds up to 30 recent chats and 60 turns per chat, within a total size limit. It includes prompts, answers, attachment labels, agent activity and available provider summaries. File snapshots stay in memory, but answers and summaries can quote code. Activity and summaries stay out of follow-up prompts and **Copy reply**. History belongs to this VS Code workspace and profile, separate from existing web conversations. Clear it before sharing a computer or changing accounts.
 
@@ -83,7 +83,7 @@ With Node.js 22.22.2 or newer, run these commands from `vscode/`.
 ```sh
 npm test
 npm run package
-code --install-extension cascade-ai-vscode-0.4.1.vsix
+code --install-extension cascade-ai-vscode-0.5.0.vsix
 ```
 
 Packaging fetches a pinned VS Code packaging tool via npx. The preview workflow also runs Chrome interaction tests and exercises the installed VSIX on Linux with VS Code 1.95.0 and the current stable version.

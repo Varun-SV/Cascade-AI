@@ -97,7 +97,7 @@ test('malformed, incomplete, cancelled and divergent responses never appear comp
   }
   await assert.rejects(streamChat(input, 'key', signal, () => {}, () => Response.json({
     error: { message: 'raw provider message', code: 'no_provider_keys' },
-  }, { status: 400 })), /Save keys from this browser/);
+  }, { status: 400 })), /Provider Keys/);
 });
 
 test('only the last ten complete pairs and current attachments leave the workspace', () => {
@@ -118,7 +118,7 @@ test('sidebar actions cannot inject credentials, context, request hosts or inval
   const valid = { type: 'send', question: 'test', mode: 'cascade' };
   assert.deepEqual(actionFor({ ...valid, access: 'invalid', context: ['x'], url: 'other' }), valid);
   assert.equal(actionFor({ ...valid, mode: 'other' }), undefined);
-  assert.equal(actionFor({ ...valid, question: 'a'.repeat(12001) }), undefined);
+  assert.equal(actionFor({ ...valid, question: 'a'.repeat(100001) }), undefined);
   assert.equal(actionFor({ type: 'attach', kind: 'terminal' }), undefined);
   assert.equal(actionFor({ type: 'copyText', text: 't'.repeat(240001) }), undefined);
   assert.equal(actionFor({ type: 'open', id: {} }), undefined);
@@ -238,8 +238,10 @@ test('workspace picker excludes private paths, dependency trees, binaries and sy
     assert.equal(eligible(name), false, name);
   }
   assert.throws(() => snapshot('one', '\0'), /Binary/);
-  assert.throws(() => snapshot('one', 'A'.repeat(24001)), /too large/);
-  assert.throws(() => addParts([], Array.from({ length: 7 }, (_, i) => snapshot('f' + i, 'x'))), /six/);
+  assert.throws(() => snapshot('one', 'A'.repeat(400001)), /too large/);
+  assert.equal(snapshot('big.js', 'A'.repeat(400000)).text.length, 400000);
+  assert.throws(() => addParts([], Array.from({ length: 21 }, (_, i) => snapshot('f' + i, 'x'))), /20 items/);
+  assert.throws(() => addParts([], ['a', 'b', 'c'].map(n => snapshot(n, 'x'.repeat(350000)))), /1,000,000/);
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'cascade-files-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const uri = name => ({ scheme: 'file', fsPath: path.join(dir, 'project', name) });

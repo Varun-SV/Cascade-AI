@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   held: new Map<string, number>(),
   /** Make the next run fail as it sets up, before its own cleanup is in place. */
   failSetup: false,
+  /** All of each run's config. */
+  configs: [] as Array<Record<string, any>>,
   /** The provider list each run was built with. */
   providers: [] as Array<Array<{ type: string; apiKey?: string }>>,
   /** The prompt each run was given, and the MCP servers its config attached. */
@@ -136,6 +138,7 @@ vi.mock('#cascade-ai', async (importOriginal) => {
       };
     },
     createCascade: (config: { providers?: Array<{ type: string; apiKey?: string }>; tools?: { mcpServers?: unknown[] } }) => {
+      h.configs.push(config as Record<string, any>);
       h.providers.push(config?.providers ?? []);
       h.mcp.push(config?.tools?.mcpServers ?? []);
       if (h.failSetup) {
@@ -844,6 +847,22 @@ describe('/v1 routes', () => {
       expect(h.providers.at(-1)).toEqual([expect.objectContaining({ type: 'anthropic', apiKey: 'sk-ant-sent-with-call' })]);
     });
 
+    it('lets an app spend less with saved keys than the limit, but not more', async () => {
+      await shared();
+      await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
+      const limit = async (max_cost_usd: number, extra = {}) => {
+        expect((await ask(appKey, { cascade: { max_cost_usd }, ...extra })).status).toBe(200);
+        return h.configs.at(-1)!.budget.maxCostPerRunUsd;
+      };
+      const usual = makeEnv().MAX_COST_PER_RUN_USD;
+      expect([await limit(0.1), await limit(20)]).toEqual([0.1, usual]);
+      expect(await limit(20, { providers: [{ type: 'openai', apiKey: 'sk-own' }] })).toBe(20);
+      // No keys of its own: this runs on the saved ones, by their limit.
+      expect(await limit(20, { providers: null })).toBe(usual);
+      expect(h.providers.at(-1)).toEqual([expect.objectContaining({ apiKey: 'sk-saved-for-apps-1234' })]);
+      expect((await ask(appKey, { cascade: { max_cost_usd: 20 }, providers: [] })).status).toBe(400);
+    });
+
     it('never lends saved keys to a signed-in token\'s call', async () => {
       await shared();
       await save([{ type: 'openai', apiKey: 'sk-saved-for-apps-1234' }]);
@@ -927,6 +946,34 @@ describe('/v1 routes', () => {
       providers: [{ type: 'not-a-provider' }],
     });
     expect(bad.status).toBe(400);
+  });
+
+  it('takes Cascade\'s own settings for a run, and refuses what it does not know', async () => {
+    const ask = (cascade: unknown, extra: Record<string, unknown> = { providers: [{ type: 'openai', apiKey: 'sk-caller' }] }) =>
+      post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade, ...extra });
+    expect((await ask({ thinking: 'high', max_cost_usd: 2, max_tokens_per_run: 900_000, web_search: false, extended_context: true })).status).toBe(200);
+    const { thinking, budget, extendedContext, tools } = h.configs.at(-1)!;
+    expect({ thinking, extendedContext }).toEqual({ thinking: 'high', extendedContext: { enabled: true, maxMultiplier: 5 } });
+    expect(budget).toMatchObject({ maxCostPerRunUsd: 2, maxTokensPerRun: 900_000 });
+    expect(tools.enabledTools).toEqual([]);
+
+    // As ever where nothing is asked for.
+    for (const none of [undefined, null, {}, { extended_context: false }]) {
+      expect((await ask(none)).status).toBe(200);
+      const plain = h.configs.at(-1)!;
+      expect(plain.extendedContext).toBeUndefined();
+      expect(plain.thinking).toBeUndefined();
+      expect(plain.budget.maxCostPerRunUsd).toBe(makeEnv().MAX_COST_PER_RUN_USD);
+      expect(plain.tools.enabledTools).toContain('web_search');
+    }
+
+    const runs = h.configs.length;
+    for (const bad of [{ max_cost: 1 }, { max_cost_usd: 100 }, { max_cost_usd: '1' }, { thinking: 'lots' }, { max_tokens_per_run: 5 }, 'high', []]) {
+      const res = await ask(bad);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+      expect((await res.json()).error.param).toBe('cascade');
+    }
+    expect(h.configs).toHaveLength(runs);
   });
 
   it('turns a daily-cap refusal into a 429, not a 500', async () => {

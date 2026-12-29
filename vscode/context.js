@@ -3,10 +3,10 @@
 const path = require('node:path');
 const { realpath } = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
-const { CascadeError, validateSelection } = require('./cascade');
+const { CascadeError, maxSelection, validateSelection } = require('./cascade');
 
-const maxChars = 48000;
-const maxParts = 6;
+const maxChars = 1000000;
+const maxParts = 20;
 const ignored = /(^|\/)(?:\.|node_modules\/|vendor\/|dist\/|out\/|coverage\/|build\/|__pycache__\/|target\/|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$)/i;
 const privateNames = ['.env', '.npmrc', '.netrc', 'credential', 'credentials', 'secret', 'secrets',
   'id_rsa', 'id_dsa', 'id_ed25519', 'id_ecdsa'];
@@ -41,7 +41,7 @@ async function workspacePath(workspace, uri) {
 
 function snapshot(name, text) {
   if (text.includes('\0')) throw new CascadeError('Binary files cannot be shared.');
-  if (text.length > 24000) throw new CascadeError('This file is too large. Attach a selection of up to 24,000 characters.');
+  if (text.length > maxSelection) throw new CascadeError('This file is too large. Select the part you need, up to 400,000 characters, and add that.');
   validateSelection(text);
   return { id: randomUUID(), name, text };
 }
@@ -49,7 +49,7 @@ function snapshot(name, text) {
 async function filePart(workspace, uri) {
   const name = await workspacePath(workspace, uri);
   const stat = await workspace.fs.stat(uri);
-  if (stat.size > 96000) throw new CascadeError('This file is too large. Select a smaller section instead.');
+  if (stat.size > 4 * maxSelection) throw new CascadeError('This file is too large. Select the part you need, up to 400,000 characters, and add that.');
   const doc = await workspace.openTextDocument(uri);
   return snapshot(name, doc.getText());
 }
@@ -89,10 +89,10 @@ async function chooseContext({ workspace, window }, kind) {
   }
   if (kind !== 'files') throw new CascadeError('Choose a context source.');
   const selected = await window.showQuickPick(items, {
-    title: 'Choose project files', canPickMany: true, placeHolder: 'Search by relative path · up to six files',
+    title: 'Choose project files', canPickMany: true, placeHolder: 'Search by relative path · up to 20 files',
   });
   if (!selected?.length) return [];
-  if (selected.length > maxParts) throw new CascadeError('Choose at most six files.');
+  if (selected.length > maxParts) throw new CascadeError('Choose at most 20 files.');
   return Promise.all(selected.map(item => filePart(workspace, item.uri)));
 }
 
@@ -101,7 +101,7 @@ function addParts(current, added) {
   for (const part of added) all.set(part.name, part);
   const parts = [...all.values()];
   if (parts.length > maxParts || parts.reduce((n, p) => n + p.text.length, 0) > maxChars) {
-    throw new CascadeError('Attach up to six items and 48,000 characters. Remove an item or choose a smaller selection.');
+    throw new CascadeError('Attach up to 20 items and 1,000,000 characters. Remove an item or choose a smaller part.');
   }
   return parts;
 }

@@ -80,6 +80,21 @@ response's `model` field echoes the routing mode the caller asked for, so the
 model that *actually* served the run is reported in the `cascade` extension
 block instead.
 
+### Cascade's own settings
+
+`cascade` in the body (the OpenAI SDK's `extra_body`) takes settings of the website for this
+one run, each optional and within the website's bounds:
+
+| field | values |
+|---|---|
+| `thinking` | `auto`, `off`, `low`, `medium`, `high` |
+| `max_cost_usd` | 0.05 to 25. With the keys a user saved for apps it can only lower the server's limit |
+| `max_tokens_per_run` | 1,000 to 2,000,000, over all agents |
+| `web_search` | `false` leaves the web out |
+| `extended_context` | `true` shortens an input that is over the model's window, where it would fail |
+
+An unknown field is a 400, not ignored: nobody should believe in a limit that is not there.
+
 ## 4. Provider credentials — the self-host gate
 
 Resolution order, per request:

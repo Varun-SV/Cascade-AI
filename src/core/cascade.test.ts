@@ -736,6 +736,113 @@ describe('Fast answer (direct single-model path)', () => {
     expect(generate.mock.calls[1]![1].systemPrompt).toContain('HOW TO');
   });
 
+  describe('with more than its model can read at once', () => {
+    const LONG = 'A line of a big file, with some words in it.\n'.repeat(6_000); // ~ 66,000 tokens
+    const sizeOf = (opts: any) => opts.messages.reduce((n: number, m: any) => n + Math.ceil(String(m.content).length / 4), 0);
+    /** What each call was, for one whose model reads 20,000 tokens. */
+    const answer = async (over: Record<string, unknown>, { own = false, extended = true, window = 20_000, fails = false } = {}) => {
+      const small = { ...midModel, contextWindow: window };
+      const cascade = new Cascade({ ...baseConfig, ...(extended ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}) }, process.cwd());
+      const calls: Array<{ tier: string; opts: any }> = [];
+      const generate = vi.fn(async (tier: string, opts: any) => {
+        calls.push({ tier, opts });
+        const shortens = /^(Shorten|This is a part|Merge)/.test(String(opts.messages[0].content));
+        if (fails && shortens) throw new Error('busy');
+        // As long as it may be: that is what has to fit.
+        return { content: shortens ? 'In short. '.repeat(opts.maxTokens * 0.4) : 'In short: words.', usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8, estimatedCostUsd: 0.0001 }, finishReason: 'stop' };
+      });
+      (cascade as any).router = {
+        ...mockRouter(generate), isPrivateModel: () => own, getReferenceContextWindow: () => window,
+        getRunStats: () => ({ totalTokens: 8 * calls.length, totalCostUsd: 0, inputTokensByTier: { T3: 5 * (calls.length - 1), T2: 5 }, outputTokensByTier: { T3: 3 * (calls.length - 1), T2: 3 } }),
+        getSelector: () => ({ getCandidatesForTier: () => [small], selectForTier: () => small }),
+      };
+      const { usage } = await (cascade as any).runFastAnswer({ prompt: LONG, ...over }, Date.now(), 'task-fast');
+      return { shortening: calls.slice(0, -1), last: calls.at(-1)!, small, usage };
+    };
+
+    it('shortens it first, in pieces that can be read, so that it fits', async () => {
+      const { shortening, last, small, usage } = await answer({});
+      expect(shortening.length).toBeGreaterThan(3);
+      for (const { tier, opts } of shortening) {
+        expect(tier).toBe('T3');
+        expect(opts.model).toBeUndefined();
+        expect(sizeOf(opts)).toBeLessThan(small.contextWindow);
+      }
+      expect(sizeOf(last.opts)).toBeLessThan(small.contextWindow - 2_048);
+      expect(last.opts.model).toBe(small);
+      // What the shortening took is counted with the answer.
+      expect(usage).toMatchObject({ inputTokens: 5 * (shortening.length + 1), outputTokens: 3 * (shortening.length + 1), totalTokens: 8 * (shortening.length + 1) });
+    });
+
+    it('keeps what is asked word for word, at whichever end it stands', async () => {
+      const asked = 'Which function here forgets to close the file?';
+      for (const prompt of [`${asked}\n\n${LONG}`, `${LONG}\n\n${asked}`]) {
+        const { shortening, last } = await answer({ prompt });
+        expect(last.opts.messages.at(-1).content).toContain(asked);
+        expect(shortening[0]!.opts.messages[0].content).toContain('Shorten the part to what matters for it');
+      }
+    });
+
+    it('fits also where one long answer came before a short question, whatever the model can read', async () => {
+      const pair = [{ role: 'user', content: 'Explain it all.' }, { role: 'assistant', content: 'What it does, at length. '.repeat(1_600) }]; // 10,000 tokens
+      for (const window of [8_192, 12_000]) {
+        for (const conversationHistory of [pair, [...pair, ...pair]]) {
+          const { shortening, last, small } = await answer({ prompt: 'And the second point?', conversationHistory }, { window });
+          expect(shortening.length).toBeGreaterThan(0);
+          for (const { opts } of shortening) expect(sizeOf(opts)).toBeLessThan(small.contextWindow);
+          expect(sizeOf(last.opts) + Math.ceil(last.opts.systemPrompt.length / 4) + last.opts.maxTokens).toBeLessThanOrEqual(small.contextWindow);
+          expect(last.opts.messages.at(-1).content).toBe('And the second point?');
+        }
+      }
+      // Both too long at once.
+      const both = await answer({ conversationHistory: pair }, { window: 8_192 });
+      expect(sizeOf(both.last.opts) + both.last.opts.maxTokens).toBeLessThan(8_192);
+    });
+
+    it('fits also where nobody could shorten it, and says less then', async () => {
+      const long = 'What it does, at length. '.repeat(1_600);
+      const { last } = await answer({ prompt: 'And then?', conversationHistory: [{ role: 'user', content: 'Hm?' }, { role: 'assistant', content: `${long}The last word.` }] }, { window: 8_192, fails: true });
+      expect(sizeOf(last.opts) + last.opts.maxTokens).toBeLessThan(8_192);
+      expect(last.opts.messages[0].content).toMatch(/The last word\.$/);
+    });
+
+    it('leaves the newest messages as they are where there is room', async () => {
+      const old = { role: 'user', content: 'Long ago, a lot was said. '.repeat(2_400) }; // 15,600 tokens
+      const recent = [{ role: 'user', content: 'What about B?' }, { role: 'assistant', content: 'B is fine.' }];
+      const { last } = await answer({ prompt: 'And C?', conversationHistory: [old, ...recent] });
+      expect(last.opts.messages.slice(-3)).toEqual([...recent, { role: 'user', content: 'And C?' }]);
+      expect(last.opts.messages[0]).toMatchObject({ role: 'system' });
+    });
+
+    it('counts the conversation before it, too', async () => {
+      const turn = 'What was said before. '.repeat(1_500); // ~ 8,000 tokens, half of what there is room for
+      const before = { conversationHistory: [{ role: 'user', content: turn }, { role: 'assistant', content: 'Yes.' }] };
+      // The question goes first: the conversation gives way, down to a third of the room.
+      const { last, small } = await answer({ prompt: LONG.slice(0, 36_000), ...before });
+      expect(sizeOf(last.opts)).toBeLessThan(small.contextWindow - 2_048);
+      expect(last.opts.messages.at(-1).content).toBe(LONG.slice(0, 36_000));
+      expect(last.opts.messages.map((m: any) => m.content)).toContain('Yes.');
+      const longer = await answer({ prompt: LONG.slice(0, 52_000), ...before });
+      expect(sizeOf(longer.last.opts)).toBeLessThan(small.contextWindow - 2_048);
+      expect(longer.last.opts.messages.at(-1).content).not.toBe(LONG.slice(0, 52_000));
+    });
+
+    it('shows it to no other model where the user has one of their own for this', async () => {
+      for (const over of [{ fastAnswerModel: 'mine' }, {}]) {
+        const { shortening, small } = await answer(over, { own: true });
+        expect(shortening.length).toBeGreaterThan(3);
+        for (const { opts } of shortening) expect([opts.model, opts.forceLocal]).toEqual([small, true]);
+      }
+    });
+
+    it('leaves it as it is where that is not switched on, or it fits', async () => {
+      expect((await answer({}, { extended: false })).shortening).toHaveLength(0);
+      const { shortening, last } = await answer({ prompt: LONG.slice(0, 20_000) });
+      expect(shortening).toHaveLength(0);
+      expect(last.opts.messages.at(-1).content).toBe(LONG.slice(0, 20_000));
+    });
+  });
+
   it('marks what a provider gives out as a summary of its thinking, and nothing else', async () => {
     const cascade = new Cascade(baseConfig, process.cwd());
     const generate = vi.fn(async (_tier: string, _opts: any, onChunk?: (c: { text: string; isThinkingSummary?: true; begins?: 'marked' }) => void) => {

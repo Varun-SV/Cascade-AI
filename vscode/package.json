@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Ask about your code and watch a team of AI agents plan, do the work and check the answer. Works with your own AI providers.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "publisher": "varunsv",
   "preview": true,
   "license": "MIT",
@@ -66,9 +66,21 @@
         "icon": "$(beaker)"
       },
       {
+        "command": "cascadeAi.keys",
+        "category": "Cascade AI",
+        "title": "Provider Keys",
+        "icon": "$(key)"
+      },
+      {
+        "command": "cascadeAi.settings",
+        "category": "Cascade AI",
+        "title": "Settings",
+        "icon": "$(gear)"
+      },
+      {
         "command": "cascadeAi.setKey",
         "category": "Cascade AI",
-        "title": "Set API Key",
+        "title": "Use a Cascade App Key",
         "icon": "$(key)"
       },
       {
@@ -214,13 +226,58 @@
     "configuration": {
       "title": "Cascade AI",
       "properties": {
+        "cascadeAi.spendingLimit": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 25,
+          "scope": "application",
+          "order": 1,
+          "markdownDescription": "The most one request may cost, in US dollars. A run that reaches it stops with what it has. From 0.05 to 25, or **0** for Cascade’s usual limit. With provider keys you saved on the website you can only go below that, not above it."
+        },
+        "cascadeAi.thinking": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off",
+            "low",
+            "medium",
+            "high"
+          ],
+          "enumDescriptions": [
+            "Each model as it usually does",
+            "Quick and cheap",
+            "A little",
+            "More",
+            "The most. Slower, and it costs more"
+          ],
+          "default": "auto",
+          "scope": "application",
+          "order": 2,
+          "description": "How much the models think before they answer."
+        },
+        "cascadeAi.webSearch": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "order": 3,
+          "description": "Agents may search the web and read pages for an answer."
+        },
+        "cascadeAi.extendedContext": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "order": 4,
+          "description": "Shorten what is too long for the model, so that it can still be answered. Without this such a request fails."
+        },
         "cascadeAi.dashboardPort": {
           "type": "integer",
           "default": 4891,
           "minimum": 1,
           "maximum": 65535,
           "scope": "application",
-          "description": "Local port used by cascade dashboard. Only the IPv4 loopback address is supported."
+          "description": "Local port used by cascade dashboard. Only the IPv4 loopback address is supported.",
+          "order": 9
         }
       }
     },
@@ -232,7 +289,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",

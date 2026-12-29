@@ -8,7 +8,9 @@ const modes = [
   { label: 'Quality', id: 'cascade-quality', description: 'Prioritize quality, potentially at higher cost' },
 ];
 
-const maxSelection = 24000;
+// A file of about 10,000 lines. Cascade shortens what is still too much for a model.
+const maxSelection = 400000;
+const maxQuestion = 100000;
 const reviewPrompt = 'Review the selected code for concrete correctness bugs. Lead with the most important finding, give a failing input, a minimal fix, and a regression test. If no bug is demonstrated, say so. Keep the answer concise.';
 
 const tasks = {
@@ -29,7 +31,7 @@ function dashboardUrl(port) {
 
 function validateSelection(code) {
   if (typeof code !== 'string' || !code.trim()) throw new CascadeError('Highlight some code in the editor first.');
-  if (code.length > maxSelection) throw new CascadeError('Select a smaller snippet, up to 24,000 characters.');
+  if (code.length > maxSelection) throw new CascadeError('Select a smaller part, up to 400,000 characters.');
   if (/\b(?:csk_|cat_|crt_|sk-|ghp_|github_pat_|AIza)[a-zA-Z0-9_-]{24,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(code)) {
     throw new CascadeError('Remove the apparent key from your selection or question before sending.');
   }
@@ -54,9 +56,9 @@ function requestBody({ code, language, question, mode, task = 'review' }) {
 
 function responseError(status, code) {
   if (status === 401 || status === 403) return 'Access denied. Sign in again, or use Cascade AI: Set API Key to replace your key.';
-  if (code === 'no_provider_keys') return 'No provider is configured for apps. In Cascade, check Settings → Connected apps → Save keys from this browser.';
+  if (code === 'no_provider_keys') return 'Cascade needs a key of an AI provider for this. Add one with Cascade AI: Provider Keys.';
   if (status === 429) return 'Cascade reached a usage or concurrency limit. Check your plan or try again later.';
-  if (status === 413) return 'The selection is too large for Cascade. Try a smaller snippet.';
+  if (status === 413) return 'This is too much for one message. Attach less.';
   return 'Cascade could not complete this request (HTTP ' + status + '). Check your account and provider settings.';
 }
 
@@ -73,4 +75,4 @@ async function checkConnection(key, send = fetch) {
   }
 }
 
-module.exports = { CascadeError, endpoint, responseError, checkConnection, dashboardUrl, modes, tasks, requestBody, validateSelection };
+module.exports = { CascadeError, endpoint, responseError, checkConnection, dashboardUrl, modes, tasks, requestBody, validateSelection, maxSelection, maxQuestion };
