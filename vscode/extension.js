@@ -1,6 +1,7 @@
 'use strict';
 
-const { CascadeError, checkConnection, complete, dashboardUrl, modes, tasks, validateSelection } = require('./cascade');
+const { CascadeError, checkConnection, dashboardUrl, modes, tasks, validateSelection } = require('./cascade');
+const { complete, patience } = require('./stream');
 const { installSidebar, selectionInfo } = require('./sidebar');
 const { demo, report, costText } = require('./report');
 
@@ -215,22 +216,26 @@ function register(context, vscode, send = fetch) {
       const input = { task, code, question, language, mode: route.id };
       const result = await window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Cascade AI · ' + route.label, cancellable: true,
-      }, async (_progress, token) => {
+      }, async (progress, token) => {
         const run = controller = new AbortController();
         update();
-        let timeout = false;
-        const timer = setTimeout(() => { timeout = true; run.abort(); }, 180000);
+        const waiting = patience(run);
+        const agents = new Set();
         const listener = token.onCancellationRequested(() => run.abort());
         try {
           if (token.isCancellationRequested || closed) return;
-          const output = await complete(input, key, run.signal, send);
+          const output = await complete(input, key, run.signal, send, ({ id }) => {
+            if (!Number.isInteger(id) || agents.has(id)) return;
+            agents.add(id);
+            progress?.report?.({ message: agents.size === 1 ? '1 agent at work' : agents.size + ' agents at work' });
+          }, waiting.heard);
           if (!run.signal.aborted) return output;
         } catch (err) {
-          if (timeout) throw new CascadeError('Cascade took over three minutes. Check your history before retrying to avoid duplicate costs.');
+          if (run.signal.reason === 'timeout') throw new CascadeError('Nothing arrived for five minutes. Check your Cascade history before retrying to avoid duplicate costs.');
           if (!run.signal.aborted) throw err;
         } finally {
           listener.dispose();
-          clearTimeout(timer);
+          waiting.done();
           controller = undefined;
         }
       });

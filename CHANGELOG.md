@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
-- **VS Code preview 0.3.0.** Sign in through Cascade, Google or GitHub. Attach code in chat and expand a reply to follow its agents, timings and available model summaries. Reopen past runs in the same workspace or try the [offline preview](vscode/README.md). Other streaming clients keep their current behavior unless they opt into activity.
+- **VS Code preview 0.4.0.** Sign in through Cascade, Google or GitHub. Attach code in chat and expand a reply to follow its agents, timings and available model summaries. Reopen past runs in the same workspace or try the [offline preview](vscode/README.md). Other streaming clients keep their current behavior unless they opt into activity.
+  - A run may take as long as its agents are at work. It was cut off after five minutes in the chat, and after three in a review.
+  - An answer that Cascade corrects after checking it takes the place of the first one, where it used to end as an error.
+  - Answers show tables and rules, and links with their address.
+- **The `/v1` stream shows a sign of life** every 15 seconds while agents are at work and there is nothing to say yet, so that no proxy or app takes a long run for a dead connection. It is a comment, which readers of such streams leave out.
 
 ### The website on a phone
 - **Four pages instead of a drawer:** Runs, Chats, Inbox and Devices, with tabs at the bottom. Runs shows first what matters most: a question for you, a run at work, or a new answer. A chat opens over the whole screen.

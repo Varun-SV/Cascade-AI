@@ -53,6 +53,11 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     const last = () => page.evaluate(() => window.sent.at(-1));
     const click = selector => page.locator(selector).click();
+    // A panel fills its rows once it has opened, which is a moment after the click.
+    const counts = async (locator, expected) => {
+      if (expected) await locator.nth(expected - 1).waitFor({ state: 'attached' });
+      assert.equal(await locator.count(), expected);
+    };
     const capture = async name => {
       if (!process.env.CAPTURE_DIR) return;
       await page.setViewportSize({ width: 329, height: 699 });
@@ -66,13 +71,13 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     await capture('welcome');
     await click('#account');
     await click('#previewActivity');
-    assert.equal(await page.locator('#example .agent').count(), 4);
+    await counts(page.locator('#example .agent'), 4);
     assert.match(await page.locator('#example .notes').textContent(), /empty array/);
     await capture('example');
     await click('#replay');
     await page.locator('#example .activity[data-status=ACTIVE]').waitFor();
     await page.locator('#example .activity[data-status=COMPLETED]').waitFor();
-    assert.equal(await page.locator('#example .agent').count(), 4);
+    await counts(page.locator('#example .agent'), 4);
     assert.equal((await last()).type, 'ready', 'Preview stays in the sidebar');
     await click('#back');
     for (const action of ['demo', 'signIn', 'google', 'github', 'setKey', 'guide']) {
@@ -110,7 +115,7 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     assert.equal(await panel.getAttribute('open'), null);
     await click('#turns .activity > summary');
     await click('#turns .thinking > summary');
-    assert.equal(await panel.locator('.child').count(), 3);
+    await counts(panel.locator('.child'), 3);
     await capture('active');
     agents[3].summary += ' <img src=x> [test](command:hello)';
     await post({ type: 'partial', id: 'a', agents, answer: '' });
@@ -137,6 +142,18 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     assert.match(await panel.locator('summary').first().textContent(), /Completed.*4 agents.*12s/);
     await capture('answer');
     assert.equal(await page.locator('pre').first().textContent(), 'if (!values.length) return 0;');
+    // Tables, rules and links of an answer. An address is shown to be read, and opens nothing.
+    const tabled = { ...attached, turns: [{ ...attached.turns[0], answer: 'Compared:\n\n| Input | `average` | Note |\n|:--|---:|---|\n| `[]` | NaN | wrong \\| odd |\n| `[2]` | 2 |\n\nA | b is no table.\n\n---\n\nSee [the docs](https://example.com/a_(b)) and [this](command:hello).' }] };
+    await post({ ...state, chat: { ...tabled, id: 'other' } });
+    assert.deepEqual(await page.locator('.answer th').allTextContents(), ['Input', 'average', 'Note']);
+    assert.deepEqual(await page.locator('.answer td').allTextContents(), ['[]', 'NaN', 'wrong | odd', '[2]', '2', '']);
+    assert.equal(await page.locator('.answer table').count(), 1);
+    assert.equal(await page.locator('.answer hr').count(), 1);
+    assert.match(await page.locator('.answer').textContent(), /A \| b is no table\..*See the docs \(https:\/\/example\.com\/a_\(b\)\) and \[this\]\(command:hello\)\./s);
+    assert.equal(await page.locator('.answer a').count(), 0);
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await capture('table');
+    await post({ ...state, chat: attached });
     await click('.fence button');
     assert.deepEqual(await last(), { type: 'copyText', text: 'if (!values.length) return 0;' });
     await click('.pin button:first-child');

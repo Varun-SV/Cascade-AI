@@ -3,7 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { CascadeError, validateSelection } = require('./cascade');
 const { chooseContext, addParts } = require('./context');
-const { streamChat } = require('./stream');
+const { patience, streamChat } = require('./stream');
 const { recordActivity, finishActivity } = require('./activity');
 
 const storageKey = 'cascadeAi.chatHistory.v2';
@@ -85,7 +85,7 @@ function chatSession({ context, vscode, account, send, update, push }) {
     current.updated = Date.now();
     threads = [current, ...threads.filter(item => item.id !== current.id)];
     const request = controller = new AbortController();
-    const timeout = setTimeout(() => request.abort('timeout'), 300000);
+    const waiting = patience(request);
     refresh();
     // Coalesce bursts of answer and activity updates. A restored view always
     // receives the full turn through state(), even if it missed some events.
@@ -108,16 +108,16 @@ function chatSession({ context, vscode, account, send, update, push }) {
           activityChanged = true;
           schedule();
         }
-      });
+      }, waiting.heard);
       Object.assign(turn, result, { status: 'complete' });
     } catch (err) {
       const stopped = request.signal.aborted && request.signal.reason !== 'timeout';
       turn.status = stopped ? 'stopped' : 'error';
       turn.error = stopped ? 'Stopped. This reply won’t be used in later messages.'
-        : request.signal.aborted ? 'Timed out after five minutes. Check Cascade before retrying.'
+        : request.signal.aborted ? 'Nothing arrived for five minutes. Check your Cascade history before retrying.'
         : err instanceof CascadeError ? err.message : 'Connection lost. Check your network and Cascade history before retrying.';
     } finally {
-      clearTimeout(timeout);
+      waiting.done();
       clearTimeout(streamTimer);
       streamTimer = undefined;
       controller = undefined;

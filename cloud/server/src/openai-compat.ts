@@ -547,6 +547,9 @@ export function cascadeExtra(result: ChatRunResult) {
  */
 export const OPENAI_COMPAT_JSON_ROUTES = ['/v1/chat/completions'];
 
+/** How often a stream that has nothing to say shows that it is alive: agents can be at work for minutes. */
+const SIGN_OF_LIFE_MS = 15_000;
+
 export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: CloudStore): void {
   console.log(describeProviderPolicy(env, store));
 
@@ -718,6 +721,11 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       'X-Accel-Buffering': 'no',
     });
     res.write(streamChunk(id, created, request.model, { role: 'assistant', content: '' }));
+    // A comment, which every reader of an event stream leaves out. Without it, proxies and clients
+    // take a run whose agents are thinking for a dead connection, and the work done is lost.
+    const alive = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) res.write(': working\n\n');
+    }, SIGN_OF_LIFE_MS);
 
     // Opt-in only. Keep a normal empty delta on progress frames so a client
     // can still concatenate content without mixing in agent metadata.
@@ -752,7 +760,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       });
       const output = visible ? withoutReasoning(result.output) : result.output;
       const reconciled = reconcileStream(streamed, output);
-      if (reconciled.kind === 'diverged') {
+      if (reconciled.kind === 'diverged' && !activity) {
         // Bytes are already on the wire and SSE cannot retract them, so the
         // only honest ending is a failure. Appending from the common prefix
         // and then sending `stop` would hand the client a corrupted answer
@@ -769,6 +777,10 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       } else {
         if (reconciled.kind === 'append') {
           res.write(streamChunk(id, created, request.model, { content: reconciled.text }));
+        } else if (reconciled.kind === 'diverged') {
+          // Corrected after its check. This client has said that it reads such frames: the whole
+          // answer, to be put in the place of what streamed.
+          res.write(streamChunk(id, created, request.model, {}, null, { cascade: { replace: output } }));
         }
         // The `cascade` block rides the terminal frame, which still has a
         // choices[0] — so what the run cost is available on EVERY stream…
@@ -783,6 +795,8 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
       // Headers are long gone, so the failure has to travel IN the stream.
       // OpenAI does the same: an error event, then the terminator.
       res.write(errorFrame(runFailure(err).body));
+    } finally {
+      clearInterval(alive);
     }
     res.write('data: [DONE]\n\n');
     res.end();

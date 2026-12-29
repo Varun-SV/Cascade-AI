@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   /** The prompt each run was given, and the MCP servers its config attached. */
   prompts: [] as string[],
   mcp: [] as unknown[],
+  /** Lets a run go on that was asked to be SLOW. */
+  go: () => {},
 }));
 
 vi.mock('#cascade-ai', async (importOriginal) => {
@@ -69,6 +71,7 @@ vi.mock('#cascade-ai', async (importOriginal) => {
       // A prompt-driven escape hatch for the one case that cannot be produced
       // by a well-behaved run: presenter tokens that are NOT a prefix of the
       // answer the run then returns.
+      if (options?.routingPrompt?.includes('SLOW')) await new Promise<void>((go) => { h.go = go; });
       if (options?.routingPrompt?.includes('DIVERGE')) {
         this.emit('stream:token', { tierId: 'T3', text: 'Hello there', primary: true });
         return {
@@ -608,6 +611,36 @@ describe('/v1 routes', () => {
     const text = events.map((e) => e.choices?.[0]?.delta?.content ?? '').join('');
     expect(text).toBe('Hello there');
     expect(text).not.toContain('world.');
+  });
+
+  it('hands the answer that counts to a client that can put it in the place of what streamed', async () => {
+    const ask = { model: 'cascade', messages: [{ role: 'user', content: 'DIVERGE please' }], stream: true };
+    const events = framesOf(await (await post(ask, { 'X-Cascade-Activity': '1' })).text());
+    expect(events.some((e) => e.error)).toBe(false);
+    // Not among the text, which is the same as before for a client that only joins it.
+    expect(events.map((e) => e.choices?.[0]?.delta?.content ?? '').join('')).toBe('Hello there');
+    const replaced = events.findIndex((e) => e.cascade?.replace !== undefined);
+    expect(events[replaced].cascade).toEqual({ replace: 'Hello world.' });
+    expect(events.slice(replaced + 1).map((e) => e.choices[0]?.finish_reason)).toEqual(['stop']);
+  });
+
+  it('shows a sign of life while the agents are at work and there is nothing to say yet', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const reading = post({ model: 'cascade', messages: [{ role: 'user', content: 'SLOW please' }], stream: true });
+      const res = await reading;
+      const reader = res.body!.getReader();
+      const read = async () => new TextDecoder().decode((await reader.read()).value);
+      expect(await read()).toContain('"role":"assistant"');
+      vi.advanceTimersByTime(15_000);
+      // A comment: every reader of such a stream leaves it out.
+      expect(await read()).toBe(': working\n\n');
+      h.go();
+      let rest = '';
+      for (;;) { const { done, value } = await reader.read(); if (done) break; rest += new TextDecoder().decode(value); }
+      expect(rest).toContain('[DONE]');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 
   // ── The regression this endpoint exists to avoid ──

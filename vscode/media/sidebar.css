@@ -102,6 +102,12 @@ article { padding-top: 18px; margin-bottom: 16px; user-select: text }
 .answer p { margin: .65em 0; color: inherit; white-space: pre-wrap }
 .answer code, pre { font: .94em/1.6 var(--code); user-select: text }
 .answer code { background: var(--hover); border-radius: 4px; padding: 1px 4px }
+.answer hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0 }
+.answer .url { color: var(--quiet); overflow-wrap: anywhere }
+.answer > .table { overflow-x: auto; white-space: normal; margin: 10px 0 }
+.answer table { border-collapse: collapse; font-size: .96em }
+.answer th, .answer td { border: 1px solid var(--line); padding: 4px 8px; text-align: start; vertical-align: top; min-width: 4em }
+.answer th { font-weight: 600; background: var(--hover) }
 .fence { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 10px 0; background: var(--vscode-textCodeBlock-background, var(--tint)) }
 .fence .bar { padding: 2px 6px 2px 10px; color: var(--quiet); border-bottom: 1px solid var(--line) }
 .fence button { margin-left: auto; padding: 4px; font-size: .9em }

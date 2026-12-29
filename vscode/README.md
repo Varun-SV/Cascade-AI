@@ -1,14 +1,14 @@
 # Cascade AI for VS Code
 
-**0.3.0 preview · Desktop VS Code 1.95 or newer · Manual install**
+**0.4.0 preview · Desktop VS Code 1.95 or newer · Manual install**
 
 Ask questions in the sidebar, watch answers arrive, and pick up a chat later in the same workspace. Add code or a project outline when you need it. You can also review a selection in a separate report or open the local agent tree. Chat works without the CLI.
 
 ## 1. Install or upgrade
 
 1. Download the test ZIP linked in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506) and extract it. GitHub may ask you to sign in. Skip extraction if you already have the VSIX.
-2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.3.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade 0.1.x or 0.2.x, install in the same profile and keep the existing extension ID.
-3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:cascade-ai-local.cascade-ai-vscode` and check that version **0.3.0** is enabled for this profile.
+2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.4.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade an earlier version, install in the same profile and keep the existing extension ID.
+3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:cascade-ai-local.cascade-ai-vscode` and check that version **0.4.0** is enabled for this profile.
 4. Choose **File → Open Folder…** and open your project. Only trust a project you know. The extension is disabled in Restricted Mode.
 5. Open the Cascade AI icon in the Activity Bar or run **Cascade AI: Open Chat** with **Ctrl+Shift+P** on Windows/Linux or **⇧⌘P** on Mac. The Cascade sidebar has its own **Chat** view. On first use it shows sign-in. With a saved app key it opens the chat composer directly.
 
@@ -51,7 +51,10 @@ Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to dele
 3. Expand **Thinking summary** when available. Only explicitly identified, user-facing provider summaries appear here. Some models, calls and routes provide only status updates. The extension never generates a summary by making another model call.
 4. A successful reply folds the activity row. Reopen it to inspect reported usage and cost. Stop or interrupt a run to see its last reported activity. Reload the workspace and use **Chat history** to check that the activity remains available for saved turns.
 
-**Server compatibility.** Version 0.3.0 requests activity with the `X-Cascade-Activity: 1` header on streaming chat requests. Live agent details require the server update in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506). An older server still streams the answer. You'll see elapsed time and reported usage with no agent tree. An extension upgrade preserves sign-in and existing history. Earlier replies can't acquire activity retroactively.
+5. A run may take as long as its agents are at work. The server shows a sign of life every few seconds, and the extension gives up only once nothing has arrived for five minutes. Reviews of a selection work the same way, and tell in their notification how many agents are at work. You can stop either at any time.
+6. When Cascade corrects its answer after checking it, the corrected answer takes the place of the text that streamed.
+
+**Server compatibility.** The extension requests activity with the `X-Cascade-Activity: 1` header on streaming chat requests. Live agent details require the server update in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506). An older server still streams the answer. You'll see elapsed time and reported usage with no agent tree, a long silent run may be cut off, and an answer that was corrected at the end is reported as incomplete. An extension upgrade preserves sign-in and existing history. Earlier replies can't acquire activity retroactively.
 
 ### Data and limits
 
@@ -82,7 +85,7 @@ With Node.js 22.22.2 or newer, run these commands from `vscode/`.
 ```sh
 npm test
 npm run package
-code --install-extension cascade-ai-vscode-0.3.0.vsix
+code --install-extension cascade-ai-vscode-0.4.0.vsix
 ```
 
 Packaging fetches a pinned VS Code packaging tool via npx. The preview workflow also runs Chrome interaction tests and exercises the installed VSIX on Linux with VS Code 1.95.0 and the current stable version.

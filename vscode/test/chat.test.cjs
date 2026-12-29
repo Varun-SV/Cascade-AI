@@ -44,6 +44,43 @@ test('real SSE boundaries, UTF-8, keepalives, terminal metadata and usage', asyn
   assert.deepEqual(result, { answer: 'One 🍉', info: { model: 'test', tier: 'fast', cost_usd: .0003 }, tokens: 23 });
 });
 
+test('a corrected answer takes the place of what streamed', async () => {
+  const shown = [];
+  const result = await streamChat(input, 'key', signal, text => shown.push(text), () => response(
+    delta('The first try') + frame({ choices: [{ delta: {}, finish_reason: null }], cascade: { replace: 'The right answer' } }) + finish + usage + done));
+  assert.deepEqual(shown, ['The first try', 'The right answer']);
+  assert.equal(result.answer, 'The right answer');
+  await assert.rejects(streamChat(input, 'key', signal, () => {}, () => response(
+    delta('Yes') + frame({ choices: [], cascade: { replace: 'x'.repeat(240001) } }) + finish + done)), /display limit/);
+});
+
+test('a run may take as long as it goes on, and is given up once nothing arrives any more', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const minute = 60000;
+  let stream;
+  const f = fixture((_, opts) => {
+    opts.signal.addEventListener('abort', () => stream.error(opts.signal.reason));
+    return response(new ReadableStream({ start(c) { stream = c; } }));
+  });
+  const tell = async text => { stream.enqueue(new TextEncoder().encode(text)); for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+  const ended = f.session.handle(ask('A long one'));
+  while (!stream) await new Promise(setImmediate);
+  // The server's signs of life count, though they say nothing.
+  for (let at = 0; at < 24; at += 4) { t.mock.timers.tick(4 * minute); await tell(': working\n\n'); }
+  assert.equal(f.session.state().turns[0].status, 'streaming');
+  await tell(delta('Done after 24 minutes') + finish + done);
+  await ended;
+  assert.equal(f.session.state().turns[0].answer, 'Done after 24 minutes');
+  assert.equal(f.session.state().turns[0].status, 'complete');
+
+  stream = undefined;
+  const silent = f.session.handle(ask('Another'));
+  while (!stream) await new Promise(setImmediate);
+  t.mock.timers.tick(5 * minute);
+  await silent;
+  assert.match(f.session.state().turns[1].error, /Nothing arrived for five minutes/);
+});
+
 test('malformed, incomplete, cancelled and divergent responses never appear complete', async () => {
   for (const data of [
     delta('Hello') + finish, delta('Hello') + done, finish + done, 'data: {bad}\n\n',

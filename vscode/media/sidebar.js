@@ -89,11 +89,49 @@ function copyButton(text, label, showText = false) {
 // A deliberately small Markdown subset. Model text can never become an
 // element name, a URL, a command, an attribute or raw HTML.
 function inline(el, line) {
-  for (const part of line.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)) {
-    if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) el.append(node('code', part.slice(1, -1)));
+  for (const part of line.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\))/g)) {
+    // The address of a link is there to be read. It opens nothing.
+    const link = /^\[([^\]]+)\]\((https?:.+)\)$/.exec(part);
+    if (link) el.append(link[1], node('span', ' (' + link[2] + ')', 'url'));
+    else if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) el.append(node('code', part.slice(1, -1)));
     else if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) el.append(node('strong', part.slice(2, -2)));
     else el.append(part);
   }
+}
+
+// The cells of a row, without the bars at its ends. A bar in code or behind a backslash is text.
+function cells(line) {
+  const parts = [''];
+  for (const piece of line.trim().replace(/^\|/, '').match(/`[^`]*`|\\\||[^]/g) || []) {
+    if (piece === '|') parts.push('');
+    else parts[parts.length - 1] += piece === '\\|' ? '|' : piece;
+  }
+  if (parts.length > 1 && !parts.at(-1).trim()) parts.pop();
+  return parts.map(part => part.trim());
+}
+
+function table(lines, start) {
+  const heads = cells(lines[start]);
+  const rule = lines[start + 1] || '';
+  if (!lines[start].includes('|') || !/^[\s|:-]+$/.test(rule) || !rule.includes('-') ||
+      heads.length < 2 || cells(rule).length !== heads.length || heads.length > 20) return;
+  const el = node('table');
+  const row = (values, tag) => {
+    const tr = node('tr');
+    for (let n = 0; n < heads.length; n++) {
+      const cell = node(tag);
+      inline(cell, values[n] || '');
+      tr.append(cell);
+    }
+    el.append(tr);
+  };
+  row(heads, 'th');
+  let end = start + 2;
+  for (; end < lines.length && lines[end].includes('|') && lines[end].trim(); end++) row(cells(lines[end]), 'td');
+  const box = node('div', '', 'table');
+  box.tabIndex = 0;
+  box.append(el);
+  return { box, end };
 }
 
 function markdown(text) {
@@ -105,8 +143,10 @@ function markdown(text) {
     const fence = /^\s*```(.*)$/.exec(line);
     const heading = /^#{1,6}\s+(.+)/.exec(line);
     const item = /^\s*([-*+]|\d+[.)])\s+(.+)/.exec(line);
+    const rule = /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line);
+    const grid = !fence && line.includes('|') && table(lines, i);
     if (!item) list = undefined;
-    if (fence || heading || item || !line.trim()) paragraph = undefined;
+    if (fence || heading || item || rule || grid || !line.trim()) paragraph = undefined;
     if (fence) {
       const start = ++i;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) i++;
@@ -118,6 +158,11 @@ function markdown(text) {
       pre.tabIndex = 0;
       box.append(bar, pre);
       result.append(box);
+    } else if (grid) {
+      result.append(grid.box);
+      i = grid.end - 1;
+    } else if (rule) {
+      result.append(node('hr'));
     } else if (heading) {
       const h = node('h3');
       inline(h, heading[1]);

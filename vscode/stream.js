@@ -1,6 +1,6 @@
 'use strict';
 
-const { CascadeError, endpoint, modes, responseError, validateSelection } = require('./cascade');
+const { CascadeError, endpoint, modes, requestBody, responseError, validateSelection } = require('./cascade');
 
 function chatBody({ mode, question, turns, context }) {
   if (!modes.some(m => m.id === mode)) throw new CascadeError('Choose a valid route.');
@@ -65,10 +65,11 @@ function answerFilter() {
   };
 }
 
-async function* frames(body) {
+async function* frames(body, onData) {
   const decoder = new TextDecoder();
   let buffer = '';
   for await (const bytes of body) {
+    onData?.();
     buffer += decoder.decode(bytes, { stream: true });
     const blocks = buffer.split(/\r?\n\r?\n/);
     buffer = blocks.pop();
@@ -87,12 +88,37 @@ async function* frames(body) {
   throw new CascadeError(incomplete);
 }
 
-async function streamChat(input, access, signal, onText, send = fetch, onActivity) {
+/**
+ * Runs may take many minutes, so there is no limit to the whole of one. It is given up once
+ * nothing arrives any more: the server shows a sign of life every few seconds. Both the
+ * chat and the review of a selection read their answer this way.
+ */
+const silence = 300000;
+function patience(run) {
+  let timer;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => run.abort('timeout'), silence);
+  };
+  heard();
+  return { heard, done: () => clearTimeout(timer) };
+}
+
+const streamChat = (input, ...rest) => stream(chatBody(input), ...rest);
+
+async function complete(input, key, signal, send = fetch, onActivity, onData) {
+  return stream(requestBody(input), key, signal, () => {}, send, onActivity, onData);
+}
+
+const limit = 240000;
+const tooLong = 'The answer reached the display limit. Ask for a shorter reply.';
+
+async function stream(body, access, signal, onText, send = fetch, onActivity, onData) {
   const response = await send(endpoint, {
     method: 'POST', redirect: 'error', signal,
     headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json', Accept: 'text/event-stream',
       'X-Cascade-Activity': '1' },
-    body: JSON.stringify(chatBody(input)),
+    body: JSON.stringify(body),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -104,7 +130,7 @@ async function streamChat(input, access, signal, onText, send = fetch, onActivit
 
   const visible = answerFilter();
   let answer = '', info = {}, tokens, finished = false, received = 0;
-  for await (const frame of frames(response.body)) {
+  for await (const frame of frames(response.body, onData)) {
     signal.throwIfAborted();
     if (frame?.error) {
       const reason = frame.error.code;
@@ -118,7 +144,7 @@ async function streamChat(input, access, signal, onText, send = fetch, onActivit
     if (delta) {
       if (finished || typeof delta !== 'string') throw new CascadeError(badFrame);
       received += delta.length;
-      if (received > 240000) throw new CascadeError('The answer reached the display limit. Ask for a shorter reply.');
+      if (received > limit) throw new CascadeError(tooLong);
       const text = visible(delta);
       if (text) {
         answer += text;
@@ -132,6 +158,11 @@ async function streamChat(input, access, signal, onText, send = fetch, onActivit
     if (frame.cascade?.cancelled) throw new CascadeError(incomplete);
     if (frame.cascade?.activity) {
       if (!finished) onActivity?.(frame.cascade.activity);
+    } else if (typeof frame.cascade?.replace === 'string') {
+      // Cascade has corrected its answer after checking it. This is all of it.
+      if (finished) throw new CascadeError(badFrame);
+      if (frame.cascade.replace.length > limit) throw new CascadeError(tooLong);
+      onText(answer = frame.cascade.replace);
     } else if (frame.cascade) {
       const { tier, model, cost_usd } = frame.cascade;
       info = {
@@ -147,4 +178,4 @@ async function streamChat(input, access, signal, onText, send = fetch, onActivit
   return { answer, info, tokens };
 }
 
-module.exports = { chatBody, streamChat };
+module.exports = { chatBody, complete, patience, streamChat };

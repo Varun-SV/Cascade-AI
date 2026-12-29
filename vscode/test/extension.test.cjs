@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { checkConnection, complete, dashboardUrl, requestBody, validateSelection } = require('../cascade');
+const { checkConnection, dashboardUrl, requestBody, validateSelection } = require('../cascade');
+const { complete } = require('../stream');
 const { report, demo } = require('../report');
 const { actionFor, selectionInfo } = require('../sidebar');
 const { register } = require('../extension');
@@ -13,19 +14,21 @@ const key = 'csk_testOnly';
 function reply(body, status = 200) {
   return { status, ok: status === 200, json: async () => body };
 }
+const frames = (...list) => new Response(list.map(value => 'data: ' + JSON.stringify(value) + '\n\n').join('') + 'data: [DONE]\n\n',
+  { headers: { 'Content-Type': 'text/event-stream' } });
 function success() {
-  return reply({
-    choices: [{ message: { role: 'assistant', content: 'Try an empty list.' }, finish_reason: 'stop' }],
-    cascade: { tier: 'T2', model: 'sample-model', cost_usd: 0.0023, cancelled: false },
-    usage: { total_tokens: 124 },
-  });
+  return frames(
+    { choices: [{ delta: {}, finish_reason: null }], cascade: { activity: { id: 1, role: 'T2', status: 'ACTIVE', thinking: false } } },
+    { choices: [{ delta: { content: 'Try an empty list.' }, finish_reason: null }] },
+    { choices: [{ delta: {}, finish_reason: 'stop' }], cascade: { tier: 'T2', model: 'sample-model', cost_usd: 0.0023, cancelled: false } },
+    { choices: [], usage: { total_tokens: 124 } });
 }
 
 test('the request uses a supported route and sends only selection context', () => {
   for (const mode of ['cascade', 'cascade-fast', 'cascade-quality']) {
     const body = requestBody({ ...input, mode, path: '/private/project', question: 'Why?' });
     assert.equal(body.model, mode);
-    assert.equal(body.stream, false);
+    assert.ok(body.stream && body.stream_options.include_usage);
     assert.equal(body.messages[0].role, 'system');
     assert.ok(body.messages[1].content.includes(input.code));
     assert.ok(body.messages[1].content.includes('Why?'));
@@ -44,8 +47,8 @@ test('empty, oversized and apparent private keys are rejected before transmissio
   validateSelection('a'.repeat(24000));
 });
 
-test('a non-streaming Cascade response preserves cost, model, tier and token count', async () => {
-  const signal = {};
+test('the answer to a review preserves cost, model, tier and token count', async () => {
+  const signal = new AbortController().signal;
   const result = await complete(input, key, signal, async (url, options) => {
     assert.equal(url, 'https://cascadeai.in/v1/chat/completions');
     assert.equal(options.headers.Authorization, 'Bearer ' + key);
@@ -65,12 +68,13 @@ test('HTTP and malformed responses never echo provider messages', async () => {
     [401, 'invalid_api_key', 'Set API Key'], [400, 'no_provider_keys', 'Connected apps'],
     [429, '', 'limit'], [502, '', 'HTTP 502'],
   ]) {
-    await assert.rejects(complete(input, key, {}, async () => reply({ error: { message: key, code } }, status)),
+    await assert.rejects(complete(input, key, new AbortController().signal, async () => reply({ error: { message: key, code } }, status)),
       err => err.message.includes(expected) && !err.message.includes(key));
   }
-  await assert.rejects(complete(input, key, {}, async () => reply({ choices: [] })), /no answer/);
-  await assert.rejects(complete(input, key, {}, async () => reply({ cascade: { cancelled: true } })), /before the answer/);
-  await assert.rejects(complete(input, key, {}, async () => ({ ok: true, json: async () => { throw Error(key); } })), /unreadable/);
+  const { signal } = new AbortController();
+  await assert.rejects(complete(input, key, signal, async () => frames({ choices: [{ delta: {}, finish_reason: 'stop' }] })), /interrupted/);
+  await assert.rejects(complete(input, key, signal, async () => frames({ choices: [], cascade: { cancelled: true } })), /interrupted/);
+  await assert.rejects(complete(input, key, signal, async () => new Response(key)), /unreadable/);
 });
 
 test('model and snippet markup stay inert and unknown costs stay unknown', () => {
