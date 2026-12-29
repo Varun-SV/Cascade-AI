@@ -567,7 +567,8 @@ The question says who asks, exactly what, why, and whether `/undo` can take it b
 Download from [cascadeai.in/download](https://cascadeai.in/download). Highlights:
 
 - **Chats by project:** each folder is a project, with the agents at work beside the chat. Click one to read its output, model, thinking and messages to others. What a run needs from you (a tool to allow, a plan to check, a part that stopped) is asked right in its chat.
-- **Code view:** a Monaco editor with file tree and an integrated **terminal**. Previews open images (PNG, JPG, GIF, WebP, SVG, BMP, ICO, AVIF), PDFs (built-in viewer), audio and video; other binaries offer "Open in default app" and "Show in folder". Previews are read-only.
+- **Choose where a request works:** on this computer in the open folder, in a **Python sandbox**, or in a small **Linux VM**. Both run inside the app, without internet and without a way to your files. What they make is listed under the answer, to be saved.
+- **Code view:** a Monaco editor with file tree and an integrated **terminal**. One click looks at a file, a double click keeps it open, and a Markdown file shows as the page it makes. Previews open images (PNG, JPG, GIF, WebP, SVG, BMP, ICO, AVIF), PDFs (built-in viewer), audio and video; other binaries offer "Open in default app" and "Show in folder". Previews are read-only.
 - **Comms panel:** a live feed of worker-to-worker messages, broadcasts, file locks and the changes you ask for mid-run.
 - **Why panel** and a **Models used** section; **diff review** with per-file revert of what a session changed.
 - **Command palette** (Ctrl/Cmd+K) to jump to any view, action or past session.

@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.7.0 - 2026-12-29
 
 ### Added
 - **Cascade chooses the skill, for each agent by itself.** On the website a new chat starts with **Automatic skill**. Before the work begins one small call decides which of your own and the built-in skills your request calls for, often none. Each goes to the part of the work it is for. The agents view says who works by which.
@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The desktop app's editor opens files as VS Code does.** One click on a file only looks at it, in a tab with a slanted name that the next one takes over. A double click on the file or its tab keeps it open, and so does typing in it.
   - **Markdown files are shown as the page they make,** with the pictures beside them, tables, diagrams and links to other files. **Text** shows what is written there, to change it.
 - **A menu of its own for the right button** in the desktop app: for chats, projects, tabs, links, chosen words and everything that is typed in.
-- **Projects can be deleted** in the desktop app, with all their chats, by that menu or the dots beside the name. The folder and its files stay on your computer.
+- **Projects can be deleted** in the desktop app, with all their chats, those from the terminal too, by that menu or the dots beside the name. The folder and its files stay on your computer.
   - Deleting all chats has to be asked for by itself: a request that names none, or that did not arrive whole, deletes nothing.
 
 ### Fixed
@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Auto mode asks only about what is risky again.** Before a run Cascade records the project, so that changes can be undone. One file that couldn't be read, such as a database in use on Windows, or a new Git repository inside the project without a commit, made the whole recording fail. Auto mode then asked about every command and every change, without a word why. Now all the rest is recorded, and only a write to that one file asks.
   - Where a folder can't be recorded at all, the question says why in the desktop app: Git is missing, it is your home folder, or it took too long.
   - A question about something risky says what makes it so.
+  - `/undo` leaves a file alone that can't be read just then, and names it. A change nobody could see would have been written over.
+  - A copy that also changes who may open a file, its attributes or the Windows registry asks, as `/undo` can't take that back.
   - `npm --version` and copies with options of the Windows command line, such as `xcopy a b /E`, don't ask any more. `robocopy /MIR`, which deletes, is named as that.
 - **Links in the desktop app open in your browser.** One in an answer opened inside the app's own window, in place of the app. The window shows nothing but the app now.
 - **Pictures from another site load only when you ask for them.** An answer shows a small card with the name of the site and a **Show picture** button. A model writes that address, and it could tell the site something from your chat. Pictures that Cascade made appear at once, as before. Diagrams that contain an address wait for a click, too, and a Word or PowerPoint download leaves pictures from other sites out. On the website, in shared chats and in the desktop app.
