@@ -17,6 +17,8 @@ export interface OpenFile {
   size: number;
   /** It was changed on disk while there are edits here: what is there now, or null where it is gone. */
   onDisk?: string | null;
+  /** Why it could not be saved, the last time. */
+  problem?: string;
 }
 interface Open { files: OpenFile[]; active: string | null }
 
@@ -81,7 +83,7 @@ export async function refreshFiles(): Promise<void> {
   }
 }
 
-/** Writes the edits. Not over what somebody else wrote there meanwhile, unless `over`: false then. */
+/** Writes the edits. Not over what somebody else wrote there meanwhile, unless `over`: false then, and where it can't be written. */
 export async function saveFile(path: string, over = false): Promise<boolean> {
   const f = find(path);
   if (!f || f.kind !== 'text' || !window.cascade || (!isEdited(f) && !over)) return true;
@@ -89,9 +91,20 @@ export async function saveFile(path: string, over = false): Promise<boolean> {
     const disk = await read(path);
     if (disk !== f.saved && disk !== f.content) { change(path, { onDisk: disk }); return false; }
   }
-  await window.cascade.fs.writeFile(path, f.content);
-  change(path, { saved: f.content, onDisk: undefined });
+  try { await window.cascade.fs.writeFile(path, f.content); } catch (err) {
+    // Electron puts its own words in front: "Error invoking remote method 'fs:writeFile': Error: EACCES: …"
+    change(path, { problem: (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') });
+    return false;
+  }
+  change(path, { saved: f.content, onDisk: undefined, problem: undefined });
   return true;
+}
+
+/** Saves a file and closes it. It stays where that can't be, or where the person has typed on meanwhile. */
+export async function saveAndClose(path: string): Promise<void> {
+  if (!await saveFile(path)) return;
+  const f = find(path);
+  if (f && !isEdited(f)) closeFile(path);
 }
 
 /** The window is not closed over edits without a question (`will-prevent-unload` in electron/main.ts). */

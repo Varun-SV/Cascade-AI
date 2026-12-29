@@ -4,7 +4,7 @@ import { type OnMount } from '@monaco-editor/react';
 import { Code2, FileCode, FolderOpen, Search, X, MessageSquare } from 'lucide-react';
 import { FileTree } from '../components/FileTree.js';
 import { FilePreview } from '../components/FilePreview.js';
-import { closeFile, editFile, isEdited, openFile, refreshFiles, saveFile, showFile, takeDisk, useOpenFiles } from '../lib/open-files.js';
+import { closeFile, editFile, isEdited, openFile, refreshFiles, saveAndClose, saveFile, showFile, takeDisk, useOpenFiles } from '../lib/open-files.js';
 import { ChatPanel } from '../components/ChatPanel.js';
 import { nameOf, pathIn } from '../lib/changes.js';
 import { foldersOpened } from '../lib/projects.js';
@@ -237,7 +237,12 @@ export function CodeView({ socket }: { socket: Socket | null }) {
               <span>{nameOf(active.path)} has changes that are not saved.</span>
               <button type="button" className="cx-btn" onClick={() => setClosing(null)}>Cancel</button>
               <button type="button" className="cx-btn is-no" onClick={() => { closeFile(active.path); setClosing(null); }}>Close without saving</button>
-              <button type="button" className="cx-btn is-main" autoFocus onClick={() => void saveFile(active.path).then((saved) => { setClosing(null); if (saved) closeFile(active.path); })}>Save</button>
+              <button type="button" className="cx-btn is-main" autoFocus onClick={() => void saveAndClose(active.path).then(() => setClosing(null))}>Save</button>
+            </div>
+          ) : active?.problem ? (
+            <div role="alert" className="cx-notice">
+              <span>{nameOf(active.path)} could not be saved: {active.problem}</span>
+              <button type="button" className="cx-btn is-main" onClick={() => void saveFile(active.path)}>Try again</button>
             </div>
           ) : active?.onDisk !== undefined && (
             <div role="alert" className="cx-notice">

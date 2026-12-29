@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { closeFile, editFile, openFile, openFiles, refreshFiles, saveFile, takeDisk } from './open-files.js';
+import { closeFile, editFile, openFile, openFiles, refreshFiles, saveAndClose, saveFile, takeDisk } from './open-files.js';
 
 const disk = new Map<string, string>();
 const shown = () => openFiles().files.map((f) => [f.path, f.content, f.content !== f.saved, f.onDisk]);
@@ -47,6 +47,31 @@ describe('the files open in the editor', () => {
     expect(shown()).toEqual([['/a.ts', 'same', false, undefined]]);
     editFile('/a.ts', 'mine'); disk.delete('/a.ts'); await refreshFiles();
     expect(shown()).toEqual([['/a.ts', 'mine', true, null]]);
+  });
+
+  it('are closed after saving, but not over what was typed while that went on', async () => {
+    await openFile('/a.ts');
+    editFile('/a.ts', 'mine');
+    const closing = saveAndClose('/a.ts');
+    editFile('/a.ts', 'mine, and more');
+    await closing;
+    expect([disk.get('/a.ts'), shown()]).toEqual(['mine', [['/a.ts', 'mine, and more', true, undefined]]]);
+    await saveAndClose('/a.ts');
+    expect([disk.get('/a.ts'), shown()]).toEqual(['mine, and more', []]);
+  });
+
+  it('stay as they are, and say why, where they can\'t be saved', async () => {
+    await openFile('/a.ts');
+    editFile('/a.ts', 'mine');
+    const { fs } = (globalThis as unknown as { window: { cascade: { fs: { writeFile: (p: string, c: string) => Promise<unknown> } } } }).window.cascade;
+    const write = fs.writeFile;
+    fs.writeFile = async () => { throw new Error("Error invoking remote method 'fs:writeFile': Error: EACCES: permission denied, open '/a.ts'"); };
+    await saveAndClose('/a.ts');
+    expect(shown()).toEqual([['/a.ts', 'mine', true, undefined]]);
+    expect(openFiles().files[0]!.problem).toBe("EACCES: permission denied, open '/a.ts'");
+    fs.writeFile = write;
+    expect(await saveFile('/a.ts')).toBe(true);
+    expect(openFiles().files[0]!.problem).toBeUndefined();
   });
 
   it('leave the next one in sight when one is closed', async () => {
