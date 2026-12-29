@@ -752,18 +752,22 @@ export class T3Worker extends BaseTier implements Steerable {
    * (by their path in the project).
    * What differs from that later is somebody else's doing, and is not undone with it.
    */
-  private async noteLeft(kept: readonly string[], changed: readonly string[], found?: ReadonlyMap<string, string>, named: readonly string[] = []): Promise<void> {
+  private async noteLeft(kept: readonly string[], changed: readonly string[], found?: ReadonlyMap<string, string>, named: { writes: readonly string[]; deletes: readonly string[] } = { writes: [], deletes: [] }): Promise<void> {
     if (!this.store?.keepsFiles || !(kept.length || changed.length || found?.size)) return;
     const known = this.store.filesKept(this.taskId);
     const files = new Set([...kept, ...changed.map((f) => path.resolve(this.artifactRoot(), f)), ...(found?.keys() ?? [])]);
     for (const file of files) {
       const it = known.get(file);
       if (!it) continue;
-      const mark = stateOf(await lookWhereKept(file, it.real));
+      const now = await lookWhereKept(file, it.real);
+      const mark = stateOf(now);
       const before = found?.get(file);
       if (before === mark) continue;
       // What a command names is its doing. The rest changed while it went on, and the person may have saved a file meanwhile.
-      const its = before === undefined || kept.includes(file) || named.some((at) => file === at || file.startsWith(at.endsWith(path.sep) ? at : at + path.sep));
+      // A folder that it names (`mkdir -p src`, `cp a.txt src`) is not each file in it, but for those that are gone with it.
+      const gone = 'content' in now && now.content === null;
+      const its = before === undefined || kept.includes(file) || named.writes.includes(file)
+        || (gone && named.deletes.some((at) => file === at || file.startsWith(at.endsWith(path.sep) ? at : at + path.sep)));
       if (!its) this.store.fileUnsure(this.taskId, file, it.own ? null : before, mark);
       else if (it.own || before === undefined) this.store.fileLeft(this.taskId, file, mark);
       else this.store.fileChanged(this.taskId, file, before, mark);
@@ -2178,9 +2182,15 @@ export class T3Worker extends BaseTier implements Steerable {
     const runsCommand = tc.name === 'shell' || tc.name === 'run_code';
     // Git, too, or a server's tool, says nothing of the files it writes. Cascade's own file tools do.
     const risk = touches ?? assessRisk(tc.name, tc.input, this.artifactRoot());
-    const mayWriteAny = !this.isFileOperation(tc.name) && !callReadsOnly(tc.name, tc.input) && (runsCommand || risk.level !== 'safe');
-    /** The files and folders it says it writes or takes away; git, by its arguments. */
-    const named = [...(risk.writes ?? []), ...(risk.deletes ?? []), ...(tc.name === 'git' && Array.isArray(tc.input['args']) ? (tc.input['args'] as unknown[]).map(String).filter((a) => a && !a.startsWith('-')).map((a) => path.resolve(this.artifactRoot(), a)) : [])];
+    // Most of what git does is with its own store: `add`, `commit` and `push` leave the files as they are.
+    const gitWrites = tc.name === 'git' && ['checkout', 'pull', 'stash'].includes(String(tc.input['operation']));
+    const mayWriteAny = !this.isFileOperation(tc.name) && !callReadsOnly(tc.name, tc.input) && (tc.name === 'git' ? gitWrites : runsCommand || risk.level !== 'safe');
+    /** What it says it writes, or takes away; git, by the arguments that can be files. */
+    const args = gitWrites && Array.isArray(tc.input['args']) ? (tc.input['args'] as unknown[]).map(String) : [];
+    const named = {
+      writes: [...(risk.writes ?? []), ...args.slice(args.indexOf('--') + 1).filter((a) => a && !a.startsWith('-')).map((a) => path.resolve(this.artifactRoot(), a))],
+      deletes: risk.deletes ?? [],
+    };
     const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
       ? noteRunCommand()
       : undefined;
