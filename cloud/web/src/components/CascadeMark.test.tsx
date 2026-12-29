@@ -39,7 +39,7 @@ describe('the status mark, lit by the tiers working now', () => {
   // The report: with only the planner at work, the lower two arcs stayed pale for as long as it
   // took, and the mark looked broken. All three light up; who is at work shows by the glow.
   it('lights all three arcs, and lets the ones at work glow', () => {
-    const moving = litRules().filter((r) => /animation\s*:/.test(r.body));
+    const moving = litRules().filter((r) => /animation(-name)?\s*:/.test(r.body));
     expect(moving.length).toBeGreaterThanOrEqual(3);
     for (const r of moving) expect(r.selector).toMatch(/\.cascade-mark-lit > path$/);
     for (const r of litRules().filter((x) => x.selector.includes('data-on'))) expect(r.body, r.selector).not.toMatch(/opacity|animation/);
@@ -56,7 +56,7 @@ describe('the status mark, lit by the tiers working now', () => {
   // With less motion asked for (the OS setting, or Settings → Reduce motion),
   // the lit arcs used to stop altogether: a busy run showed a still mark.
   it('with less motion asked for, it still pulses, without the travel', () => {
-    const reduced = litRules().filter((r) => /animation\s*:/.test(r.body));
+    const reduced = litRules().filter((r) => /animation(-name)?\s*:/.test(r.body));
     expect(reduced.length).toBeGreaterThanOrEqual(3);
     for (const r of reduced) expect(r.body, r.selector).not.toMatch(/animation\s*:\s*none/);
     expect(css).not.toMatch(/\.cascade-mark-lit > path,[^{]*\{\s*animation:\s*none/);

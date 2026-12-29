@@ -552,12 +552,13 @@ body {
 @keyframes czIdle { 0%, 88%, 100% { opacity: 1; } 92% { opacity: 0.35; } 96% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .cascade-mark-lit > path { animation: cascadeLitStill 1.8s ease-in-out infinite; }
+  .cascade-mark-lit > path { animation-name: cascadeLitStill; animation-duration: 1.8s; }
   .cz-composer::before, .cascade-answer.is-streaming > :last-child::after, .cascade-answer .fresh-word,
   .cascade-answer.cz-settle > *, .cz-idle-mark > path { animation: none !important; }
   .cz-draw-mark > path { animation: none; stroke-dashoffset: 0; }
 }
-html[data-reduce-motion='1'] .cascade-mark-lit > path { animation: cascadeLitStill 1.8s ease-in-out infinite; }
+/* Not the shorthand: it would set the delays back, and all three arcs would pulse at once. */
+html[data-reduce-motion='1'] .cascade-mark-lit > path { animation-name: cascadeLitStill; animation-duration: 1.8s; }
 html[data-reduce-motion='1'] .cz-composer::before,
 html[data-reduce-motion='1'] .cascade-answer.is-streaming > :last-child::after, html[data-reduce-motion='1'] .cascade-answer .fresh-word,
 html[data-reduce-motion='1'] .cascade-answer.cz-settle > :not(img, svg, video, canvas, iframe, :has(img, svg, video, canvas, iframe)),
