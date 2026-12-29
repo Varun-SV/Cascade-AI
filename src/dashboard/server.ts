@@ -176,6 +176,9 @@ export function redactProviderSecrets(config: CascadeConfig): CascadeConfig {
 
 const BUSY_FILES = 'Cascade is still working. Stop the run first, or wait until it is done.';
 
+/** The same folder however it is written, as the desktop app groups chats by it (app/src/lib/projects.ts). */
+const folderKey = (folder: string): string => folder.replace(/[\\/]+/g, '/').replace(/(?<=.)\/$/, '');
+
 export class DashboardServer {
   private app: express.Application;
   private httpServer: ReturnType<typeof createServer>;
@@ -440,8 +443,10 @@ export class DashboardServer {
       cascade.on('tier:thinking', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'tier:thinking', { sessionId, ...(e as object) });
       });
+      let unrecorded: string | undefined;
       cascade.on('permission:user-required', (e: unknown) => {
-        this.emitToSessionClients(socketId, sessionId, 'permission:user-required', { sessionId, ...(e as object) });
+        // In auto mode without a checkpoint every change asks. Said with the question, or it looks as if auto mode did nothing.
+        this.emitToSessionClients(socketId, sessionId, 'permission:user-required', { sessionId, ...(e as object), ...(unrecorded ? { unrecorded } : {}) });
       });
       cascade.on('peer:message', (e: unknown) => {
         this.emitToSessionClients(socketId, sessionId, 'peer:message', peerEventForSession(sessionId, e));
@@ -479,7 +484,8 @@ export class DashboardServer {
       });
 
       await this.undoing;
-      const checkpoint = sandbox ? { options: {}, end: () => undefined } : await this.beginCheckpoint(cfg, folder, prompt);
+      const checkpoint: Awaited<ReturnType<DashboardServer['beginCheckpoint']>> = sandbox ? { options: {}, end: () => undefined } : await this.beginCheckpoint(cfg, folder, prompt);
+      unrecorded = checkpoint.problem;
       let place: Awaited<ReturnType<typeof openPageSandbox>> | undefined;
       try {
         if (sandbox) {
@@ -749,6 +755,23 @@ export class DashboardServer {
     try { return await doing; } finally { await over; }
   }
 
+  /** Deletes these chats, here and in this computer's own list, and tells every window. */
+  private deleteChats(ids: readonly string[]): void {
+    const globalStore = new MemoryStore(path.join(os.homedir(), GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE));
+    try {
+      for (const id of ids) {
+        this.changes.keep(id);
+        this.store.deleteSession(id);
+        this.store.deleteRuntimeSession(id);
+        dropSandboxFolder(id);
+        globalStore.deleteRuntimeSession(id);
+        this.socket.broadcast('session:deleted', { sessionId: id });
+      }
+    } finally {
+      globalStore.close();
+    }
+  }
+
   /** Whether a run of this chat is at work. */
   private isBusy(sessionId: string): boolean { return this.activeSessions.has(sessionId) || this.activeControllers.has(sessionId); }
 
@@ -775,6 +798,8 @@ export class DashboardServer {
   private async beginCheckpoint(cfg: CascadeConfig, workspacePath: string, label: string): Promise<{
     options: { undoable?: boolean; checkpointed?: (paths: string[]) => Promise<boolean> };
     end: () => void;
+    /** In auto mode, why the project could not be recorded. */
+    problem?: string;
   }> {
     const none = { options: {}, end: () => undefined };
     if (cfg.autonomy !== 'auto') return none;
@@ -789,7 +814,7 @@ export class DashboardServer {
     // /undo would take that run for one that never finished (as the CLI's checkpointEndRef).
     await this.checkpointEnds.get(workspacePath);
     const cp = await chosen.begin(label).catch(() => null);
-    if (!cp) return none;
+    if (!cp) return { ...none, problem: chosen.problem ?? 'something went wrong' };
     return {
       options: { undoable: true, checkpointed: (paths: string[]) => chosen.covers(paths) },
       end: () => { this.checkpointEnds.set(workspacePath, chosen.end(cp).catch(() => undefined)); },
@@ -1817,30 +1842,30 @@ export class DashboardServer {
 
     this.app.delete('/api/sessions', auth, (req: Request, res: Response) => {
       const body = req.body as { ids?: string[] } | undefined;
-      const globalDbPath = path.join(os.homedir(), GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE);
-
       if (body?.ids && Array.isArray(body.ids) && body.ids.length > 0) {
-        // Bulk delete specific sessions by IDs
-        const globalStore = new MemoryStore(globalDbPath);
-        try {
-          for (const id of body.ids) {
-            this.changes.keep(id);
-            this.store.deleteSession(id);
-            dropSandboxFolder(id);
-            this.store.deleteRuntimeSession(id);
-            globalStore.deleteRuntimeSession(id);
-            this.socket.broadcast('session:deleted', { sessionId: id });
-          }
-        } finally {
-          globalStore.close();
-        }
+        this.deleteChats(body.ids);
         res.json({ ok: true, deleted: body.ids.length });
+      } else if (Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding']) {
+        // It says something, but not which: a list that is empty, or one that did not arrive as JSON. Never taken for "all".
+        res.status(400).json({ error: 'No chats were named, so none was deleted.' });
+        return;
       } else {
-        // Delete all sessions (original behavior)
         this.store.deleteAllSessions();
         dropSandboxFolder();
         res.json({ ok: true });
       }
+      this.socket.broadcast('runtime:refresh', { scope: 'workspace' });
+      this.socket.broadcast('runtime:refresh', { scope: 'global' });
+    });
+
+    // A project: the chats of one folder, all of them. The folder itself is not touched.
+    this.app.delete('/api/projects', auth, (req: Request, res: Response) => {
+      const folder = (req.body as { folder?: unknown } | undefined)?.folder;
+      if (typeof folder !== 'string') { res.status(400).json({ error: 'No project was named, so nothing was deleted.' }); return; }
+      const ids = this.store.chatsIn((of) => folderKey(of) === folderKey(folder));
+      if (ids.some((id) => this.isBusy(id))) { res.status(409).json({ error: 'busy' }); return; }
+      if (ids.length) this.deleteChats(ids);
+      res.json({ ok: true, ids });
       this.socket.broadcast('runtime:refresh', { scope: 'workspace' });
       this.socket.broadcast('runtime:refresh', { scope: 'global' });
     });

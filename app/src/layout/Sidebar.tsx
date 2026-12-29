@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import {
-  BarChart3, BookOpen, ChevronDown, ChevronRight, Code2, Download, Ellipsis, Folder, FolderOpen, FolderPlus, GitCompareArrows, Globe,
+  BarChart3, BookOpen, ChevronDown, ChevronRight, Code2, Copy, Download, Ellipsis, Folder, FolderOpen, FolderPlus, GitCompareArrows, Globe,
   MonitorSmartphone, Plus, RotateCcw, Search, Settings, Square, SquarePen, Trash2,
 } from 'lucide-react';
 import {
@@ -10,12 +10,13 @@ import {
 } from '../store/index.js';
 import type { CloudUser } from '../App.js';
 import { CascadeMark } from '../components/CascadeMark.js';
-import { Menu, useOpened } from '../components/Menu.js';
+import { Menu, useOpened, type Choice } from '../components/Menu.js';
 import { PromptDialog } from '../components/PromptDialog.js';
 import { askedNow } from '../components/Questions.js';
 import { undoAll } from '../lib/changes.js';
+import { menuAt } from '../components/ContextMenu.js';
 import { openDocs } from '../lib/docs.js';
-import { ago, foldersOpened, projectsOf, type Project } from '../lib/projects.js';
+import { ago, foldersOpened, forgetFolder, projectsOf, sameFolder, type Project } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
 
 const VIEWS: Array<{ view: ViewMode; label: string; icon: typeof Code2 }> = [
@@ -34,17 +35,17 @@ const key = (k: string): string => ((window.cascade?.platform ?? 'darwin') === '
 export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean }) {
   const dispatch = useAppDispatch();
   const { sessions, activeSessionId, sessionId, workspacePath, view, backendPort, authToken } = useAppSelector((s) => s.app);
-  const { openChat: open, emptyChat, newChat, newChatIn, chooseFolder } = useChats(socket);
+  const { openChat: open, emptyChat, newChat, newChatIn, goToFolder, chooseFolder } = useChats(socket);
   /** From here a chat opens in the chat view, from beside the code too: that is the way back to it. */
   const openChat = (chat: RuntimeSession) => { dispatch(setView('chat')); return open(chat); };
   const here = activeSessionId ?? sessionId;
-  const [ask, setAsk] = useState<{ what: 'undo' | 'delete'; chat: RuntimeSession } | null>(null);
+  const [ask, setAsk] = useState<{ what: 'undo' | 'delete'; chat: RuntimeSession } | { what: 'project'; project: Project } | null>(null);
   const [note, setNote] = useState('');
   /** Projects the person opened or closed; the one the app works in is open by itself. */
   const [spread, setSpread] = useState<Record<string, boolean>>({});
 
   const api = (path: string, init: RequestInit = {}) =>
-    fetch(`http://localhost:${backendPort}/api${path}`, { ...init, headers: { Authorization: `Bearer ${authToken}` } });
+    fetch(`http://localhost:${backendPort}/api${path}`, { ...init, headers: { ...init.headers, Authorization: `Bearer ${authToken}` } });
   const say = (text: string) => { setNote(text); setTimeout(() => setNote(''), 6000); };
 
   // Said here as well as in the panel beside the chat, which reads them anew.
@@ -53,6 +54,25 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
     try { await api(`/sessions/${chat.sessionId}`, { method: 'DELETE' }); } catch { /* not connected: gone from the list only */ }
     dispatch(removeSession(chat.sessionId));
     if (chat.sessionId === here) emptyChat();
+  };
+  /** The project with all its chats, those not listed any more as well. Its folder stays as it is on the disk. */
+  const removeProject = async (project: Project) => {
+    // The app always works in some folder: another project's, where there is one.
+    const next = project.open ? projects.find((p) => p.folder && !p.open) : undefined;
+    let res: Response;
+    try {
+      res = await fetch(`http://localhost:${backendPort}/api/projects`, {
+        method: 'DELETE', headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: project.folder }),
+      });
+    } catch { say(`${project.name} could not be deleted. Try again.`); return; }
+    if (res.status === 409) { say(`Cascade is at work in ${project.name}. Stop that first.`); return; }
+    if (!res.ok) { say(`${project.name} could not be deleted. Try again.`); return; }
+    const { ids } = (await res.json()) as { ids: string[] };
+    for (const id of ids) dispatch(removeSession(id));
+    if (here && ids.includes(here)) emptyChat();
+    if (next) await goToFolder(next.folder);
+    forgetFolder(project.folder);
+    say(project.open && !next ? `Its chats are deleted. ${project.name} is the folder that is open, so it stays listed until you open another one.` : `${project.name} is deleted. Its folder is still on your computer.`);
   };
   const save = async (chat: RuntimeSession) => {
     try {
@@ -105,6 +125,14 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
             onSpread={() => setSpread((s) => ({ ...s, [p.folder]: !isSpread(p) }))}
             onNew={() => void newChatIn(p.folder)}
             onOpen={(chat) => void openChat(chat)}
+            more={[
+              ...(p.folder ? [
+                { label: 'New chat here', icon: <SquarePen size={15} />, run: () => void newChatIn(p.folder) },
+                { label: 'Open its files', icon: <Code2 size={15} />, run: () => { void goToFolder(p.folder).then((ok) => { if (ok) dispatch(setView('code')); }); } },
+                { label: 'Copy the path', icon: <Copy size={15} />, run: () => void navigator.clipboard.writeText(p.folder) },
+              ] : []),
+              { label: p.folder ? 'Delete the project' : 'Delete these chats', icon: <Trash2 size={15} />, run: () => setAsk({ what: 'project', project: p }), bad: true, apart: !!p.folder },
+            ]}
             choices={(chat) => [
               { label: 'Review changes', icon: <GitCompareArrows size={15} />, run: () => void openChat(chat).then(() => { dispatch(setBesideTab('changes')); dispatch(setBeside('open')); }) },
               { label: 'Undo its file changes', icon: <RotateCcw size={15} />, run: () => setAsk({ what: 'undo', chat }) },
@@ -120,12 +148,14 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
 
       {ask && (
         <PromptDialog
-          title={ask.what === 'undo'
+          title={ask.what === 'project'
+            ? `Delete ${ask.project.folder ? `the project "${ask.project.name}"` : 'these chats'}${ask.project.folder && ask.project.chats.length ? ' and all its chats' : ''}? ${ask.project.folder ? 'The folder and its files stay on your computer.' : 'The files they changed stay as they are.'}`
+            : ask.what === 'undo'
             ? `Undo the file changes of "${ask.chat.title || 'Untitled chat'}"? Its files go back to what they were before.`
             : `Delete "${ask.chat.title || 'Untitled chat'}"? The files it changed stay as they are.`}
           confirmOnly
           confirmLabel={ask.what === 'undo' ? 'Undo changes' : 'Delete'}
-          onSubmit={() => { void (ask.what === 'undo' ? undo : remove)(ask.chat); setAsk(null); }}
+          onSubmit={() => { void (ask.what === 'project' ? removeProject(ask.project) : (ask.what === 'undo' ? undo : remove)(ask.chat)); setAsk(null); }}
           onCancel={() => setAsk(null)}
         />
       )}
@@ -133,12 +163,15 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
   );
 }
 
-function ProjectChats({ project, spread, here, onSpread, onNew, onOpen, choices }: {
+function ProjectChats({ project, spread, here, onSpread, onNew, onOpen, choices, more }: {
+  /** What can be done with the project itself. */
+  more: Choice[];
   project: Project; spread: boolean; here: string | null;
   onSpread: () => void; onNew: () => void; onOpen: (chat: RuntimeSession) => void;
   choices: (chat: RuntimeSession) => React.ComponentProps<typeof Menu>['choices'];
 }) {
   const [all, setAll] = useState(false);
+  const { open, toggle, close, box } = useOpened<HTMLDivElement>();
   const { runSessionId, pendingApprovals, pendingPlan, pendingEscalations } = useAppSelector((s) => s.app);
   const asking = new Set([...pendingApprovals.map((a) => a.sessionId), pendingPlan?.sessionId, ...pendingEscalations.map((e) => e.sessionId)]);
   // The one on screen is never among those left out.
@@ -147,12 +180,14 @@ function ProjectChats({ project, spread, here, onSpread, onNew, onOpen, choices 
   const Chevron = spread ? ChevronDown : ChevronRight;
   return (
     <section>
-      <div className="cx-chat">
+      <div className="cx-chat is-project" ref={box} onContextMenu={(e) => menuAt(e, `More for ${project.name}`, more)}>
         <button type="button" className="cx-row" style={{ color: 'var(--text)' }} aria-expanded={spread} title={project.folder} onClick={onSpread}>
           <Icon size={16} /><span className="cx-name" style={project.open ? { fontWeight: 580 } : undefined}>{project.name}</span>
         </button>
         <span className="cx-when"><Chevron size={14} /></span>
         {project.folder && <button type="button" className="cx-icon cx-more" aria-label={`New chat in ${project.name}`} title={`New chat in ${project.name}`} onClick={onNew}><Plus size={15} /></button>}
+        <button type="button" className="cx-icon cx-more" style={project.folder ? { right: 30 } : undefined} aria-haspopup="menu" aria-expanded={open} aria-label={`More for ${project.name}`} title="More" onClick={toggle}><Ellipsis size={15} /></button>
+        {open && <Menu label={`More for ${project.name}`} choices={more} onDone={close} style={{ top: 32, right: 0 }} />}
       </div>
       {spread && (
         <div className="cx-chats">
@@ -176,7 +211,7 @@ function ChatRow({ chat, here, state, choices, onOpen }: { chat: RuntimeSession;
   const { open, toggle, close, box } = useOpened<HTMLDivElement>();
   const title = chat.title || 'Untitled chat';
   return (
-    <div className="cx-chat" ref={box}>
+    <div className="cx-chat" ref={box} onContextMenu={(e) => menuAt(e, `More for ${title}`, choices)}>
       <button type="button" className="cx-row" aria-current={here ? 'page' : undefined} title={chat.latestPrompt || title} onClick={onOpen}>
         <span className="cx-name">{title}</span>
       </button>

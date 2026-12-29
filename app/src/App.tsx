@@ -34,6 +34,7 @@ import { RelayRunBanner } from './components/RelayRunBanner.js';
 import { WorkspaceConsentModal } from './components/WorkspaceConsentModal.js';
 import { WorkspaceServingBanner } from './components/WorkspaceServingBanner.js';
 import { WhyPanel } from './components/WhyPanel.js';
+import { ContextMenu } from './components/ContextMenu.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { useChanges } from './lib/changes.js';
 import { guardEdits } from './lib/open-files.js';
@@ -165,6 +166,8 @@ declare global {
         delete(path: string): Promise<{ ok: boolean }>;
         search(root: string, query: string): Promise<Array<{ file: string; line: number; text: string }>>;
         fileInfo(path: string): Promise<{ size: number; head: Uint8Array }>;
+        /** A picture beside a Markdown file, from inside the workspace only: a data URL, or null. */
+        readPicture(path: string): Promise<string | null>;
         readFileDataUrl(path: string, mime: string): Promise<{ ok: true; url: string } | { ok: false; error: string; limit?: number }>;
         openPath(path: string): Promise<{ ok: boolean; error?: string }>;
         showInFolder(path: string): Promise<{ ok: boolean; error?: string }>;
@@ -229,6 +232,8 @@ declare global {
       };
       /** Where the Python sandbox runs (electron/python-runner.ts), or null where the build has none. */
       sandbox?: { python: () => Promise<string | null> };
+      /** Does it in the field that is typed in, as the keys for it do. */
+      edit?: (what: 'cut' | 'copy' | 'paste' | 'selectAll') => Promise<void>;
       cloud?: {
         status(): Promise<{ signedIn: boolean; user: CloudUser | null; serverUrl: string; storage: 'keychain' | 'encrypted-file' }>;
         login(provider: 'google' | 'github'): Promise<{ ok: boolean; error?: string; signedIn?: boolean; user?: CloudUser | null; storage?: 'keychain' | 'encrypted-file' }>;
@@ -600,6 +605,7 @@ export function App() {
       sessionId?: string; id: string; toolName: string; input?: Record<string, unknown>;
       requestedBy?: string; subtaskContext?: string; sectionContext?: string;
       trail?: Array<{ tier: 'T2' | 'T1'; verdict: 'approve' | 'deny' | 'unsure'; reason?: string }>;
+      risk?: { level: string; reason: string }; unrecorded?: string;
     }) => {
       if (!data?.id || !data?.toolName) return;
       tellIfAway('A run needs your approval to go on.');
@@ -607,6 +613,7 @@ export function App() {
         id: data.id, sessionId: data.sessionId, toolName: data.toolName, input: data.input,
         requestedBy: data.requestedBy, subtaskContext: data.subtaskContext,
         sectionContext: data.sectionContext, trail: data.trail,
+        ...(data.risk?.level === 'risky' ? { because: data.risk.reason } : {}), unrecorded: data.unrecorded,
       }));
     });
 
@@ -690,6 +697,7 @@ export function App() {
       <WorkspaceServingBanner />
       <ContinueModal />
       <CommandPalette socket={socketRef.current} />
+      <ContextMenu socket={socketRef.current} />
       <QuestionInCorner socket={socketRef.current} />
     </div>
   );

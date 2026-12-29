@@ -232,6 +232,8 @@ const OPERAND_WRITERS = new Set([
   'new-item', 'ni', 'set-content', 'sc', 'add-content', 'ac', 'out-file', 'copy-item', 'cpi', 'move-item', 'mi', 'rename-item', 'rni',
 ]);
 
+const CMD_WRITERS = new Set(['copy', 'xcopy', 'robocopy', 'move', 'ren', 'rename']);
+
 const DANGEROUS_SQL = [
   /\bdrop\s+(table|database|schema|index|view|collection|user|role)\b/i,
   /\btruncate\s+(table\s+)?["`[\w]/i,
@@ -436,6 +438,7 @@ function assessSegment(segment: string, root: string, cwd: string): Risk {
     if (exec >= 0) return worst(assessShell(args.slice(exec + 1).filter((a) => a !== '{}' && a !== ';' && a !== '+' && a !== '\\;').join(' '), root, cwd), base);
     return has('-fprint', '-fprintf', '-fls') ? recoverable('find writes a list to a file') : base;
   }
+  if (prog === 'robocopy' && has('/mir', '/purge', '/mov', '/move')) return risky('delete', 'robocopy deletes what is not in the folder it copies from, or what it has moved');
   if (PROCESS_STOPPERS.has(prog)) return risky('processes', `stops processes: ${segment.slice(0, 80)}`);
   if (PERMISSIONS.has(prog)) return risky('permissions', `${prog} ${args.join(' ')}`.slice(0, 100));
   if (SYSTEM.has(prog)) return risky('install-system', `${prog} changes the system or runs with raised privileges`);
@@ -488,6 +491,8 @@ function assessSegment(segment: string, root: string, cwd: string): Risk {
       }
       return risky('install-system', `${prog} ${verb} installs or removes packages`);
     }
+    // `npm --version`, `yarn -v`: how one looks whether it is there. Without a word at all, some install.
+    if (args.length && args.every((a) => /^(--version|-v|-V|--help|-h)$/.test(a))) return base;
     if (!verb && (prog === 'npm' || prog === 'yarn' || prog === 'pnpm' || prog === 'bun')) return risky('install-system', `${prog} installs the project's dependencies`);
     // Listing and looking only read; test, run, build and start run the project's code.
     if (verb && PM_READS.test(verb) && !/^(test|run|start|build|exec)$/.test(verb)) return base;
@@ -544,7 +549,8 @@ function writesTo(targets: string[], root: string, cwd: string): Risk {
  * every operand but the script; for the rest, what looks like a path.
  */
 function operandsOf(prog: string, args: string[]): string[] {
-  if (OPERAND_WRITERS.has(prog)) return args.filter((a) => !a.startsWith('-'));
+  // Those of cmd take their options with a slash (`xcopy a b /E /I`): letters alone, never a path.
+  if (OPERAND_WRITERS.has(prog)) return args.filter((a) => !a.startsWith('-') && !(CMD_WRITERS.has(prog) && /^\/[a-z]{1,5}(:\S*)?$/i.test(a)));
   if (prog === 'sed' || prog === 'perl') {
     const out: string[] = [];
     let scriptGiven = false;

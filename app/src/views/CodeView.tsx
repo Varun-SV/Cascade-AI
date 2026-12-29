@@ -1,10 +1,13 @@
 import { lazy, useState, useEffect, useRef, Suspense } from 'react';
 import type { Socket } from 'socket.io-client';
 import { type OnMount } from '@monaco-editor/react';
-import { Code2, FileCode, FolderOpen, Search, X, MessageSquare } from 'lucide-react';
+import { Code2, Copy, FileCode, FolderOpen, Pin, Search, X, MessageSquare } from 'lucide-react';
 import { FileTree } from '../components/FileTree.js';
+import { menuAt } from '../components/ContextMenu.js';
 import { FilePreview } from '../components/FilePreview.js';
-import { closeFile, editFile, isEdited, openFile, refreshFiles, saveAndClose, saveFile, showFile, takeDisk, useOpenFiles } from '../lib/open-files.js';
+import { MarkdownFile } from '../components/MarkdownFile.js';
+import type { Choice } from '../components/Menu.js';
+import { closeFile, editFile, isEdited, keepFile, openFile, refreshFiles, saveAndClose, saveFile, showAsText, showFile, takeDisk, useOpenFiles } from '../lib/open-files.js';
 import { ChatPanel } from '../components/ChatPanel.js';
 import { nameOf, pathIn } from '../lib/changes.js';
 import { foldersOpened } from '../lib/projects.js';
@@ -101,6 +104,18 @@ export function CodeView({ socket }: { socket: Socket | null }) {
 
   const closeTab = (f: (typeof files)[number]) => { if (isEdited(f)) { showFile(f.path); setClosing(f.path); } else closeFile(f.path); };
 
+  const choicesOf = (f: (typeof files)[number]): Choice[] => {
+    const others = files.filter((o) => o !== f && !isEdited(o));
+    return [
+      ...(f.passing ? [{ label: 'Keep open', icon: <Pin size={15} />, run: () => keepFile(f.path) }] : []),
+      { label: 'Copy the path', icon: <Copy size={15} />, run: () => void navigator.clipboard.writeText(f.path) },
+      { label: 'Show in its folder', icon: <FolderOpen size={15} />, run: () => void window.cascade?.fs.showInFolder(f.path) },
+      { label: 'Close', icon: <X size={15} />, run: () => closeTab(f), apart: true },
+      // Those with edits stay: each is asked about when it is closed by itself.
+      ...(others.length ? [{ label: 'Close the others', icon: <X size={15} />, run: () => { for (const o of others) closeFile(o.path); } }] : []),
+    ];
+  };
+
   // Ctrl/Cmd+S saves the file in sight.
   useEffect(() => {
     if (!shown) return;
@@ -133,7 +148,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
   };
 
   const openHit = async (hit: SearchHit) => {
-    await openFile(hit.file);
+    await openFile(hit.file, { passing: true, asText: true });
     setTimeout(() => {
       const ed = editorRef.current;
       if (ed) { ed.revealLineInCenter(hit.line); ed.setPosition({ lineNumber: hit.line, column: 1 }); ed.focus(); }
@@ -162,6 +177,12 @@ export function CodeView({ socket }: { socket: Socket | null }) {
           </span>
         )}
         <div style={{ flex: 1 }} />
+        {active?.language === 'markdown' && (
+          <div className="cx-pick is-small" role="radiogroup" aria-label="Show Markdown as">
+            <button type="button" role="radio" aria-checked={!active.asText} onClick={() => showAsText(active.path, false)}>Page</button>
+            <button type="button" role="radio" aria-checked={!!active.asText} onClick={() => showAsText(active.path, true)}>Text</button>
+          </div>
+        )}
         {iconBtn(MessageSquare, 'Toggle chat panel', () => dispatch(toggleCodeChat()), codeChatVisible)}
       </div>
 
@@ -207,7 +228,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
             </div>
           ) : workspacePath ? (
             <div style={{ overflow: 'auto', flex: 1 }}>
-              <FileTree root={workspacePath} onFileClick={openFile} reloadToken={reloadToken} onChanged={() => { setReloadToken((t) => t + 1); void refreshFiles(); }} />
+              <FileTree root={workspacePath} onFileClick={(path) => void openFile(path, { passing: true })} onFileKeep={(path) => void openFile(path)} reloadToken={reloadToken} onChanged={() => { setReloadToken((t) => t + 1); void refreshFiles(); }} />
             </div>
           ) : (
             <div style={{ padding: 12, color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.6 }}>
@@ -221,7 +242,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
           {files.length > 0 && (
             <div role="tablist" aria-label="Open files" className="cx-files-open">
               {files.map((f) => (
-                <div key={f.path} className={f === active ? 'is-shown' : undefined} title={f.path}>
+                <div key={f.path} className={[f === active && 'is-shown', f.passing && 'is-passing'].filter(Boolean).join(' ') || undefined} title={f.passing ? `${f.path}\nDouble-click to keep it open` : f.path} onDoubleClick={() => keepFile(f.path)} onContextMenu={(e) => menuAt(e, `More for ${nameOf(f.path)}`, choicesOf(f))}>
                   <button type="button" role="tab" aria-selected={f === active} aria-label={isEdited(f) ? `${nameOf(f.path)}, not saved` : nameOf(f.path)} onClick={() => showFile(f.path)}>
                     {nameOf(f.path)}{isEdited(f) && <span className="cx-dot is-asking" />}
                   </button>
@@ -250,7 +271,9 @@ export function CodeView({ socket }: { socket: Socket | null }) {
             </div>
           )}
           <div style={{ flex: 1, overflow: 'hidden' }}>
-            {active && active.kind !== 'text' ? (
+            {active && active.language === 'markdown' && !active.asText ? (
+              <MarkdownFile key={active.path} path={active.path} text={active.content} />
+            ) : active && active.kind !== 'text' ? (
               <FilePreview key={active.path} path={active.path} kind={active.kind} mime={active.mime} size={active.size} />
             ) : active ? (
               <Suspense fallback={null}>

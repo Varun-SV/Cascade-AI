@@ -80,6 +80,9 @@ export async function startWindow(dist: string, browser: Browser) {
   const changed = new Map<string, FileChange[]>();
   let chats: Promise<void> = Promise.resolve();
   let lost = '';
+  const deleted = new Set<string>();
+  /** A chat that is being worked on. */
+  let busy = '';
   let insights: 'some' | 'none' = 'some';
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
@@ -91,7 +94,21 @@ export async function startWindow(dist: string, browser: Browser) {
       return;
     }
     if (pathname === '/python/runner.html') { res.setHeader('Content-Type', 'text/html'); res.end(RUNNER); return; }
-    if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS })); return; }
+    if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS.filter((c) => !deleted.has(c.sessionId)) })); return; }
+    if (pathname === '/api/projects' && req.method === 'DELETE') {
+      let body = '';
+      req.on('data', (part: Buffer) => { body += part.toString(); }).on('end', () => {
+        // As Express does: what is not called JSON is not read as that.
+        const { folder } = (req.headers['content-type'] === 'application/json' ? JSON.parse(body) : {}) as { folder?: string };
+        if (folder === undefined) { res.statusCode = 400; res.end('{}'); return; }
+        const ids = CHATS.filter((c) => c.workspacePath === folder && !deleted.has(c.sessionId)).map((c) => c.sessionId);
+        if (ids.some((id) => id === busy)) { res.statusCode = 409; res.end('{}'); return; }
+        told.push({ event: 'DELETE project', data: { folder, ids } });
+        for (const id of ids) deleted.add(id);
+        res.end(JSON.stringify({ ok: true, ids }));
+      });
+      return;
+    }
     const [, id, what] = /^\/api\/sessions\/([^/]+)\/(changes|revert-file|keep-changes|rollback)$/.exec(pathname) ?? [];
     if (id && what === 'changes') { res.end(JSON.stringify({ folder: '/home/v/cascade', changes: changed.get(id) ?? [] })); return; }
     if (id && what) {
@@ -149,12 +166,14 @@ export async function startWindow(dist: string, browser: Browser) {
           listModels: async () => ({ models: [] }),
           sandbox: { python: async () => set.python },
           cloud: { status: async () => ({ signedIn: !!set.user, user: set.user, serverUrl: 'https://cascade.example.org', storage: 'keychain' }), logout: async () => { set.user = null; return { ok: true }; }, syncPush: async () => ({ ok: true }), syncPull: async () => { budget = { maxCostPerRun: 7 }; return { ok: true }; } },
+          edit: async (what: string) => { calls.push(['edit', what, document.activeElement?.getAttribute('aria-label')]); },
           selectDirectory: async () => '/home/v/notes',
           // A folder of its own, that a test can look into and write to.
           fs: {
             readDir: async () => Object.keys(disk).map((fullPath) => ({ name: fullPath.split('/').pop(), fullPath, isDirectory: false })),
             readFile: async (p: string) => { if (!(p in disk)) throw new Error('ENOENT: no such file or directory'); return disk[p]; },
             fileInfo: async (p: string) => { if (!(p in disk)) throw new Error('gone'); const head = new TextEncoder().encode(disk[p]); return { size: head.length, head }; },
+            readPicture: async (p: string) => { calls.push(['readPicture', p]); return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='; },
             writeFile: async (p: string, content: string) => { disk[p] = content; return { ok: true }; },
           },
           // The page itself is a native view: here only what it is told, and what it says.
@@ -234,5 +253,6 @@ export async function startWindow(dist: string, browser: Browser) {
     };
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
-  return { open, run, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
+  const works = (id: string): void => { busy = id; };
+  return { open, run, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
 }

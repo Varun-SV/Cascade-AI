@@ -30,7 +30,7 @@ import { folderProblem, startingFolder } from './workspace-folder';
 import { createFolderSwitch, whyNotUnderATask } from './folder-switch';
 import { RUNNER_ORIGIN, RUNNER_SCHEME, hasRunner, leavesRunner, serveRunner } from './python-runner';
 import { appPage, keepOnPage } from './window-links';
-import { insideWorkspace, isRunnable } from './file-access';
+import { insideWorkspace, isRunnable, readPicture } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
 const isDev = process.env.ELECTRON_DEV === '1';
@@ -389,6 +389,13 @@ function setupAutoUpdate(): void {
 // ─── IPC handlers ─────────────────────────────────────────────────────────────
 function registerIPC(): void {
   ipcMain.handle('sandbox:python', () => (hasRunner(RUNNER_DIR) ? RUNNER_ORIGIN : null));
+  // The app's own menu for the right button, in a field: as the keys for it do it.
+  ipcMain.handle('edit:do', (event, what: unknown) => {
+    if (what === 'cut') event.sender.cut();
+    else if (what === 'copy') event.sender.copy();
+    else if (what === 'paste') event.sender.paste();
+    else if (what === 'selectAll') event.sender.selectAll();
+  });
 
   // Appearance: read/write the System/Light/Dark preference. The renderer's
   // useTheme hook resolves this into a concrete `data-theme` on <html>.
@@ -531,6 +538,8 @@ function registerIPC(): void {
     const data: Buffer = await readFile(filePath);
     return { ok: true, url: `data:${mime};base64,${data.toString('base64')}` };
   });
+  // A picture a Markdown file names, shown with it (file-access.ts).
+  ipcMain.handle('fs:readPicture', (_e, filePath: unknown) => (typeof filePath === 'string' ? readPicture(getWorkspacePath(), filePath) : null));
   ipcMain.handle('fs:openPath', async (_e, filePath: string) => {
     if (!(await inWorkspace(filePath))) return { ok: false, error: 'Only files in the workspace can be opened from here.' };
     if (isRunnable(filePath)) return { ok: false, error: 'Programs and scripts are not opened from here. Use Show in folder.' };

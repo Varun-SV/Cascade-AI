@@ -308,6 +308,19 @@ describe('the desktop window', () => {
     await expect.poll(() => tab.count()).toBeGreaterThan(1);
   }, 30_000);
 
+  it('says with a question what makes it one, and why auto mode asks about everything where it has to', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Tidy up');
+    backend.run('fix').asks('rm -rf dist', { risk: { level: 'risky', category: 'delete', reason: 'deletes dist' }, unrecorded: 'Git was not found on this computer' });
+    const question = w.getByRole('alertdialog');
+    await question.getByText('Why it asks: deletes dist.').waitFor();
+    expect(await question.getByText('Auto mode asks').count()).toBe(0);
+    await question.getByRole('button', { name: 'Allow once' }).click();
+    backend.run('fix').asks('npm test', { risk: { level: 'recoverable', reason: 'runs the project' }, unrecorded: 'Git was not found on this computer' });
+    await question.getByText('because Cascade could not record this folder first, to be able to undo it: Git was not found on this computer.').waitFor();
+  }, 30_000);
+
   it('says that nobody can tell, where a file changed while a command was running', async () => {
     const w = await open();
     backend.changed.set('fix', [{ ...CHANGES[0]!, edited: true, unsure: true }]);
@@ -642,6 +655,125 @@ describe('the desktop window', () => {
     backend.forget();
     await send(w, 'And now here');
     expect(backend.wasTold('cascade:run')[0]).not.toHaveProperty('sandbox');
+  }, 30_000);
+
+  it('looks at files in one tab, and keeps those that are asked for twice', async () => {
+    const w = await open();
+    await w.evaluate(() => { Object.assign((window as unknown as { disk: Record<string, string> }).disk, { '/home/v/cascade/c.ts': 'export const c = 3;\n', '/home/v/cascade/d.ts': 'export const d = 4;\n' }); });
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    const file = (name: string) => w.locator('.cx-file', { hasText: name });
+    /** The tabs, those only looked at in brackets, and which one is shown. */
+    const tabs = () => w.getByRole('tab').evaluateAll((all) => all.map((t) => {
+      const name = t.textContent!.trim();
+      return `${t.getAttribute('aria-selected') === 'true' ? '>' : ''}${getComputedStyle(t).fontStyle === 'italic' ? `(${name})` : name}`;
+    }).join(' '));
+    await file('a.ts').click();
+    await expect.poll(tabs).toBe('>(a.ts)');
+    await file('b.ts').click();
+    await expect.poll(tabs).toBe('>(b.ts)');
+    await file('b.ts').dblclick();
+    await expect.poll(tabs).toBe('>b.ts');
+    await file('a.ts').click();
+    await expect.poll(tabs).toBe('b.ts >(a.ts)');
+    await file('c.ts').click();
+    await expect.poll(tabs).toBe('b.ts >(c.ts)');
+    // By its tab, too.
+    await w.getByRole('tab', { name: 'c.ts' }).dblclick();
+    await file('d.ts').click();
+    await expect.poll(tabs).toBe('b.ts c.ts >(d.ts)');
+    // One that is typed in stays as well.
+    await w.locator('.monaco-editor').first().click();
+    await w.keyboard.type('x');
+    await expect.poll(tabs).toBe('b.ts c.ts >d.ts');
+    await file('a.ts').click();
+    await expect.poll(tabs).toBe('b.ts c.ts d.ts >(a.ts)');
+    // One that is open is only shown.
+    await file('b.ts').click();
+    await expect.poll(tabs).toBe('>b.ts c.ts d.ts (a.ts)');
+    // The others go, but not over what was typed.
+    await w.getByRole('tab', { name: 'b.ts' }).click({ button: 'right' });
+    await w.getByRole('menuitem', { name: 'Close the others' }).click();
+    await expect.poll(tabs).toBe('>b.ts d.ts');
+  }, 40_000);
+
+  it('shows a Markdown file as the page it makes, with the pictures and files beside it, and its text when asked', async () => {
+    const w = await open();
+    await w.evaluate(() => { Object.assign((window as unknown as { disk: Record<string, string> }).disk, { '/home/v/cascade/README.md': [
+      '---', 'title: for programs', '---', '<p align="center"><img src="docs/logo.png" alt="The logo"><script>window.ran = 1</script></p>', '', '# Getting started', '', 'See [the code](a.ts), [the web](https://example.com/x) or [below](#how-it-works).', '',
+      '| One | Two |', '|---|---|', '| 1 | 2 |', '', '![tracked](https://elsewhere.example/p.png)', '', '## How it works', '', '<img src=x onerror="window.ran = 1">',
+    ].join('\n') }); });
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.locator('main').getByText('README.md', { exact: true }).click();
+    await w.getByRole('heading', { name: 'Getting started' }).waitFor();
+    expect([await w.locator('main table').count(), await w.getByText('for programs').count(), await w.getByRole('button', { name: 'Show picture' }).count()]).toEqual([1, 0, 1]);
+    await w.getByRole('img', { name: 'The logo' }).waitFor();
+    const calls = (name: string) => w.evaluate((n) => (window as unknown as { calls: unknown[][] }).calls.filter((c) => c[0] === n).map((c) => c[1]), name);
+    expect(await calls('readPicture')).toContain('/home/v/cascade/docs/logo.png');
+    expect(await w.evaluate(() => (window as unknown as { ran?: number }).ran)).toBeUndefined();
+    await w.getByRole('link', { name: 'the web' }).click();
+    expect(await calls('browser.openExternal')).toEqual(['https://example.com/x']);
+    // Its text can be changed, and the page shows that.
+    await w.getByRole('radio', { name: 'Text' }).click();
+    await w.locator('.monaco-editor').first().click();
+    await w.keyboard.press('Control+End');
+    await w.keyboard.type('Written here.');
+    await w.getByRole('radio', { name: 'Page' }).click();
+    await w.getByText('Written here.').waitFor();
+    await w.getByRole('link', { name: 'the code' }).click();
+    await w.getByRole('tab', { name: 'a.ts', selected: true }).waitFor();
+  }, 40_000);
+
+  it('has a menu of its own for the right button, by what is under it', async () => {
+    const w = await open();
+    await openChat(w);
+    const side = w.getByRole('navigation', { name: 'Cascade' });
+    const menu = w.getByRole('menu');
+    const says = () => menu.getByRole('menuitem').allInnerTexts();
+    await side.getByRole('button', { name: 'Write release notes', exact: true }).click({ button: 'right' });
+    expect(await says()).toEqual(['Review changes', 'Undo its file changes', 'Export', 'Delete']);
+    await w.keyboard.press('Escape');
+    expect(await menu.count()).toBe(0);
+    // In a field, the system does it there, and the field is typed in still.
+    await box(w).fill('some words');
+    await box(w).selectText();
+    await box(w).click({ button: 'right' });
+    expect(await says()).toEqual(expect.arrayContaining(['Paste', 'Select all']));
+    await menu.getByRole('menuitem', { name: 'Paste' }).click();
+    await expect.poll(() => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.filter(([name]) => name === 'edit'))).toEqual([['edit', 'paste', 'Message Cascade']]);
+    // In the corner of the window all of it can be seen.
+    const { width, height } = w.viewportSize()!;
+    await w.locator('.cx-title').click({ button: 'right', position: { x: width - 200, y: 10 } });
+    expect(await says()).toEqual(['New chat', 'Search', 'Settings']);
+    const at = (await menu.boundingBox())!;
+    expect([at.x + at.width <= width, at.y + at.height <= height]).toEqual([true, true]);
+    await menu.getByRole('menuitem', { name: 'New chat' }).click();
+    await w.getByRole('heading', { name: 'What are we building in cascade?' }).waitFor();
+  }, 30_000);
+
+  it('deletes a project with its chats after a question, and never one that is being worked in', async () => {
+    const w = await open();
+    await openChat(w);
+    const side = w.getByRole('navigation', { name: 'Cascade' });
+    const remove = async (name: string) => {
+      await side.getByRole('button', { name, exact: true }).click({ button: 'right' });
+      await w.getByRole('menuitem', { name: 'Delete the project' }).click();
+      await w.getByText(`Delete the project "${name}" and all its chats? The folder and its files stay on your computer.`).waitFor();
+      await w.getByRole('button', { name: 'Delete', exact: true }).click();
+    };
+    backend.works('fix');
+    await remove('cascade');
+    await side.getByText('Cascade is at work in cascade. Stop that first.').waitFor();
+    expect(backend.wasTold('DELETE project')).toEqual([]);
+    backend.works('');
+    // The one that is open: the app goes on in the other one.
+    await remove('cascade');
+    await expect.poll(() => side.getByRole('button', { name: 'cascade', exact: true }).count()).toBe(0);
+    expect(backend.wasTold('DELETE project')).toEqual([{ folder: '/home/v/cascade', ids: ['fix', 'docs'] }]);
+    await w.getByRole('heading', { name: 'What are we building in audio?' }).waitFor();
+    // The last one: its chats go, and its folder is still the one that is open.
+    await remove('audio');
+    await side.getByText('audio is the folder that is open, so it stays listed').waitFor();
+    expect(backend.wasTold('DELETE project').at(-1)).toEqual({ folder: '/home/v/audio', ids: ['audio'] });
   }, 30_000);
 
   it('gives every section of the settings all the height there is', async () => {
@@ -1001,6 +1133,13 @@ describe('the desktop window', () => {
     // The page lies above everything else: it makes way for whatever is to be seen over it.
     await w.keyboard.press('Control+k');
     await expect.poll(calls).toContain('browser.hide modal');
+    await w.keyboard.press('Escape');
+    // For the menu of the right button as well, which opens over it from the address.
+    const hidden = async () => (await calls()).filter((c) => c === 'browser.hide modal').length;
+    const before = await hidden();
+    await address.click({ button: 'right' });
+    await w.getByRole('menuitem', { name: 'Paste' }).waitFor();
+    await expect.poll(hidden).toBe(before + 1);
     await w.keyboard.press('Escape');
     await says({ error: 'The server took too long.' });
     await w.getByRole('alert').getByText('The server took too long.').waitFor();

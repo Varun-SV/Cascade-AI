@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { insideWorkspace, isRunnable } from './file-access.js';
+import { execFileSync } from 'node:child_process';
+import { insideWorkspace, isRunnable, readPicture } from './file-access.js';
 
 let base: string;
 let ws: string;
@@ -37,4 +38,18 @@ describe('preview file access', () => {
       expect(isRunnable(f), f).toBe(false);
     }
   });
+
+  it('reads a picture a page names only from inside the workspace, and only an ordinary file of a fair size', async () => {
+    expect(await readPicture(ws, join(ws, 'generated', 'a.png'))).toBe(`data:image/png;base64,${Buffer.from('x').toString('base64')}`);
+    await writeFile(join(ws, 'notes.txt'), 'x');
+    await writeFile(join(ws, 'large.png'), 'x'.repeat(200));
+    await mkdir(join(ws, 'folder.png'));
+    for (const at of [join(base, 'outside.png'), join(ws, '..', 'outside.png'), join(ws, 'link.png'), join(ws, 'notes.txt'), join(ws, 'folder.png'), join(ws, 'gone.png')]) expect([at, await readPicture(ws, at)]).toEqual([at, null]);
+    expect([await readPicture(ws, join(ws, 'large.png'), 100), await readPicture('', join(ws, 'generated', 'a.png'))]).toEqual([null, null]);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not wait for a pipe that nobody writes to', async () => {
+    execFileSync('mkfifo', [join(ws, 'pipe.png')]);
+    expect(await readPicture(ws, join(ws, 'pipe.png'))).toBeNull();
+  }, 3_000);
 });
