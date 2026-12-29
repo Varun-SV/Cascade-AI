@@ -1,3 +1,4 @@
+import { useBackStep } from '../lib/back.js';
 import { useEffect, useState } from 'react';
 import { X, Download, Code2, Eye, Play, ShieldAlert } from 'lucide-react';
 import Markdown from './Markdown.js';
@@ -51,6 +52,7 @@ export default function FileViewerModal({ name, mime, content, src, kindOverride
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  useBackStep(true, onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />

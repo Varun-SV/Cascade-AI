@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { PanelLeft, ChevronDown, TrendingDown, Pencil, Folder, MonitorSmartphone, Trash2, ChartColumn, SquarePen, Link2, FolderInput } from 'lucide-react';
+import { ArrowLeft, Ellipsis, PanelLeft, ChevronDown, TrendingDown, Pencil, Folder, MonitorSmartphone, Trash2, ChartColumn, SquarePen, Link2, FolderInput } from 'lucide-react';
 import type { Project } from '../lib/api.js';
-import Menu, { type MenuItem } from '../components/Menu.js';
+import Menu, { MenuRows, type MenuItem } from '../components/Menu.js';
+import Sheet from '../components/Sheet.js';
 
 interface Props {
   title: string | undefined;
@@ -29,6 +30,8 @@ interface Props {
   onShare?: () => void;
   /** Starts a new chat; the header offers it whenever the sidebar (and its New chat) is hidden. */
   onNewChat?: () => void;
+  /** On a phone the chat lies over the page it was opened from: this goes back there. */
+  onBack?: () => void;
 }
 
 function money(v: number): string {
@@ -37,9 +40,10 @@ function money(v: number): string {
 
 export default function ChatTopBar({
   title, conversationId, sidebarOpen, onOpenSidebar, savedUsd, spentUsd = 0, savedReplies = 0, onShowWhy, onOpenSpend,
-  onRename, onContinueElsewhere, onOpenFiles, onDeleteChat, onNewChat, project, projects = [], onMove, onShare,
+  onRename, onContinueElsewhere, onOpenFiles, onDeleteChat, onNewChat, project, projects = [], onMove, onShare, onBack,
 }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [sheet, setSheet] = useState<'chat' | 'move' | null>(null);
   const [moveAnchor, setMoveAnchor] = useState<HTMLElement | null>(null);
   const [savedAnchor, setSavedAnchor] = useState<HTMLElement | null>(null);
   // The chat a rename began on: the draft is its title, and Save renames it.
@@ -54,7 +58,7 @@ export default function ChatTopBar({
   const items: MenuItem[] = [
     { kind: 'action', label: 'Rename', icon: <Pencil size={15} />, onSelect: () => { setDraft(title ?? ''); setRenaming(conversationId ?? null); } },
     ...(onShare ? [{ kind: 'action' as const, label: 'Share by link', icon: <Link2 size={15} />, onSelect: onShare }] : []),
-    ...(onMove && projects.length ? [{ kind: 'action' as const, label: 'Move to a project', icon: <FolderInput size={15} />, onSelect: () => setMoveAnchor(anchor) }] : []),
+    ...(onMove && projects.length ? [{ kind: 'action' as const, label: 'Move to a project', icon: <FolderInput size={15} />, onSelect: () => { if (onBack) setSheet('move'); else setMoveAnchor(anchor); } }] : []),
     { kind: 'action', label: 'Files', icon: <Folder size={15} />, onSelect: onOpenFiles },
     { kind: 'action', label: 'Continue on another device', icon: <MonitorSmartphone size={15} />, onSelect: onContinueElsewhere },
     { kind: 'separator' },
@@ -103,6 +107,50 @@ export default function ChatTopBar({
     if (id && next && next !== title) await onRename(id, next);
   }
 
+  const renameForm = (
+    <form onSubmit={(e) => void submitRename(e)} className={onBack ? 'flex min-w-0 flex-1 items-center gap-2' : 'flex items-center gap-2'}>
+      <input
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') setRenaming(null); }}
+        aria-label="Chat title"
+        maxLength={120}
+        className={onBack ? 'cz-field h-10 min-w-0 flex-1 text-[16px]' : 'cz-field h-8 w-[min(340px,50vw)]'}
+      />
+      <button type="submit" className={onBack ? 'cz-btn' : 'cz-btn cz-btn-sm'}>Save</button>
+    </form>
+  );
+  const places = [{ id: null, name: 'No project' }, ...projects].map((p) => ({
+    kind: 'radio' as const, label: p.name, checked: (project?.id ?? null) === p.id, onSelect: () => { onMove?.(p.id); setMoveAnchor(null); setSheet(null); },
+  }));
+
+  if (onBack) {
+    return (
+      <header className="flex shrink-0 items-center gap-1 border-b border-elev/10 px-2 pb-1.5 pt-[calc(6px+env(safe-area-inset-top,0px))]">
+        <button type="button" aria-label="Back" onClick={onBack} className="cz-ib cz-ib-phone"><ArrowLeft size={21} /></button>
+        {renaming ? renameForm : (
+          <div className="min-w-0 flex-1 px-1">
+            <div className="truncate text-[16px] font-semibold leading-tight text-ink-50">{title ?? 'New chat'}</div>
+            {project && <div className="truncate text-[12.5px] leading-tight text-ink-400">{project.name}</div>}
+          </div>
+        )}
+        {conversationId && !renaming && (
+          <button type="button" aria-label="Chat options" aria-haspopup="dialog" onClick={() => setSheet('chat')} className="cz-ib cz-ib-phone"><Ellipsis size={21} /></button>
+        )}
+        {onNewChat && !renaming && <button type="button" aria-label="New chat" onClick={onNewChat} className="cz-ib cz-ib-phone"><SquarePen size={20} /></button>}
+        {sheet === 'chat' && (
+          <Sheet title={title ?? 'New chat'} onClose={() => setSheet(null)}>
+            <MenuRows items={[...(savedUsd > 0 ? [...savedItems, { kind: 'separator' as const }] : []), ...items]} onClose={() => setSheet(null)} />
+          </Sheet>
+        )}
+        {sheet === 'move' && (
+          <Sheet title="Move to a project" onClose={() => setSheet(null)}><MenuRows items={places} onClose={() => setSheet(null)} /></Sheet>
+        )}
+      </header>
+    );
+  }
+
   return (
     <header className="flex h-[52px] shrink-0 items-center gap-1.5 px-3">
       {/* The sidebar's own close button lives in the sidebar; this reopens it. */}
@@ -112,20 +160,7 @@ export default function ChatTopBar({
         </button>
       )}
       <span className="min-w-0 flex-1" />
-      {renaming ? (
-        <form onSubmit={(e) => void submitRename(e)} className="flex items-center gap-2">
-          <input
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') setRenaming(null); }}
-            aria-label="Chat title"
-            maxLength={120}
-            className="cz-field h-8 w-[min(340px,50vw)]"
-          />
-          <button type="submit" className="cz-btn cz-btn-sm">Save</button>
-        </form>
-      ) : conversationId ? (
+      {renaming ? renameForm : conversationId ? (
         <button
           type="button"
           aria-haspopup="menu"
@@ -165,9 +200,7 @@ export default function ChatTopBar({
           label="Move to a project"
           anchor={moveAnchor}
           onClose={() => setMoveAnchor(null)}
-          items={[{ id: null, name: 'No project' }, ...projects].map((p) => ({
-            kind: 'radio' as const, label: p.name, checked: (project?.id ?? null) === p.id, onSelect: () => { onMove(p.id); setMoveAnchor(null); },
-          }))}
+          items={places}
         />
       )}
       {savedAnchor && <Menu label="What this chat saved" anchor={savedAnchor} items={savedItems} onClose={() => setSavedAnchor(null)} />}

@@ -195,6 +195,10 @@ body {
    theme, so one rule stays legible in both. */
 select { color-scheme: dark; }
 :root[data-theme='light'] select { color-scheme: light; }
+/* An iPhone zooms into a box with smaller letters as one types in it, and stays there. */
+@media (max-width: 767px) {
+  input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select { font-size: 16px !important; }
+}
 select option {
   background: rgb(var(--c-ink-900));
   color: rgb(var(--c-ink-100));
@@ -342,6 +346,8 @@ body {
   .cz-ib:hover { @apply bg-elev/[0.05] text-ink-50; }
   .cz-ib:disabled { @apply cursor-not-allowed opacity-35; }
   .cz-ib-sm { @apply h-[26px] w-[26px]; }
+  /* For a thumb. */
+  .cz-ib-phone { @apply h-11 w-11 rounded-xl; }
   .cz-chip {
     @apply inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] text-ink-300;
     box-shadow: inset 0 0 0 1px rgb(var(--c-elev) / 0.17);
@@ -358,6 +364,19 @@ body {
   .cz-btn-quiet:hover { @apply bg-elev/[0.05] text-ink-50; }
   .cz-btn-danger { @apply bg-transparent text-danger-500; box-shadow: inset 0 0 0 1px rgb(var(--c-danger-500) / 0.4); }
   .cz-btn-sm { @apply h-[30px] rounded-lg px-[11px] text-[13px]; }
+  .cz-btn-phone { @apply inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent-500 text-[15px] font-semibold text-white; }
+  .cz-btn-phone:active { @apply bg-accent-600; }
+  .cz-btn-phone-quiet { @apply bg-card text-ink-50; box-shadow: inset 0 0 0 1px rgb(var(--c-elev) / 0.17); }
+  .cz-btn-phone-quiet:active { @apply bg-elev/[0.05]; }
+  /* What matters most on a phone's first page: the three tiers' colours, falling from its corner. */
+  .cz-news {
+    background:
+      radial-gradient(120% 140% at 100% 0%, rgb(var(--c-t1) / 0.16), rgb(var(--c-t2) / 0.09) 38%, rgb(var(--c-t3) / 0.04) 62%, transparent 78%),
+      rgb(var(--c-card));
+    box-shadow: inset 0 0 0 1px rgb(var(--c-t1) / 0.22);
+  }
+  /* Clear of a phone's camera, lying on its side. */
+  .cz-safe-x { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
   .cz-field {
     @apply h-[38px] w-full rounded-[10px] bg-card px-3 text-ink-50 outline-none;
     box-shadow: inset 0 0 0 1px rgb(var(--c-elev) / 0.17);
@@ -369,6 +388,10 @@ body {
     transform: translateX(-50%);
     box-shadow: var(--glass-shadow-strong);
     animation: czToast 0.2s ease;
+  }
+  /* Below, on a phone, are the message box and the tabs. */
+  @media (max-width: 767px) {
+    .cz-toast { top: calc(14px + env(safe-area-inset-top, 0px)); bottom: auto; width: max-content; }
   }
 }
 
