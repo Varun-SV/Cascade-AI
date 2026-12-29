@@ -106,7 +106,7 @@ import { LLMReranker, chatCompleterFromProviders } from '../retrieval/rerank.js'
 import { CodeSearchTool } from '../tools/code-search.js';
 import { GraphSearchTool } from '../tools/graph-search.js';
 import {
-  estimateTokens, messagesTokens, needsCompaction, rollingSummary, mapReduceCompact, type Summarize,
+  CHARS_PER_TOKEN, contentToText, estimateTokens, messagesTokens, needsCompaction, rollingSummary, mapReduceCompact, type Summarize,
 } from './context/compaction.js';
 import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
@@ -168,6 +168,9 @@ const QUESTION_TIMEOUT_MS = 20_000;
 
 /** What a quick answer needs of the model's window beside the conversation: its rules, a skill or two, and itself. */
 const QUICK_ANSWER_ROOM = 6_000;
+
+/** Characters at each end of a long input that are not shortened. */
+const ENDS_KEPT = 4_000;
 
 /** Who is asked such a question: the tier, or this very model. */
 interface AskedBy { tier: TierRole; model?: ModelInfo }
@@ -1121,17 +1124,7 @@ export class Cascade extends EventEmitter {
     const multiplier = ec.maxMultiplier ?? 2;
     const capTokens = windowTokens * multiplier;
 
-    // Summarize with the cheapest tier so compaction stays inexpensive.
-    const summarize: Summarize = async (input, instruction) => {
-      const res = await this.router.generate(by.tier, {
-        ...(by.model ? { model: by.model } : {}),
-        ...(by.model && this.router.isPrivateModel(by.model) ? { forceLocal: true } : {}),
-        messages: [{ role: 'user', content: `${instruction}\n\n${input}` }],
-        maxTokens: 1024,
-        temperature: 0,
-      });
-      return res.content;
-    };
+    const summarize = this.shortener(by);
 
     let history = options.conversationHistory ?? [];
     let prompt = options.prompt;
@@ -1156,8 +1149,15 @@ export class Cascade extends EventEmitter {
       const approved = await this.requestContextApproval({ inputTokens, windowTokens, multiplier, estChunks });
       if (approved) {
         try {
-          const r = await mapReduceCompact(prompt, { summarize, chunkTokens, targetTokens: budget, capTokens });
-          prompt = r.text;
+          // What is asked stands before or after what it is about: both ends stay word for word.
+          const kept = Math.min(ENDS_KEPT, Math.floor(budget / 4) * CHARS_PER_TOKEN);
+          const [start, middle, end] = [prompt.slice(0, kept), prompt.slice(kept, -kept), prompt.slice(-kept)];
+          const r = await mapReduceCompact(middle, {
+            summarize, chunkTokens, targetTokens: budget - estimateTokens(start + end), capTokens,
+            instruction: `This is a part of a long request that begins like this:\n<begins>\n${start.slice(0, 1_000)}\n</begins>\nShorten the part to what matters for it. Keep names, numbers, code that counts and what is decided.`,
+          });
+          const told = r.text.slice(0, (windowTokens - estimateTokens(start + end) - 50) * CHARS_PER_TOKEN);
+          prompt = `${start}\n\n[What stood here was too long, and is told in short:]\n${told}\n\n[It ends like this:]\n${end}`;
           this.recordDecision('context', `Extended context: compacted a ${inputTokens}-token input via ${r.chunks} chunks (${r.calls} calls${r.truncated ? ', truncated at cap' : ''})`);
           this.emit('context:compacted', { kind: 'input', chunks: r.chunks, calls: r.calls, truncated: r.truncated });
         } catch {
@@ -1167,6 +1167,56 @@ export class Cascade extends EventEmitter {
     }
 
     return { ...options, prompt, conversationHistory: history };
+  }
+
+  /** Who shortens a text: the cheapest tier, so that it stays inexpensive, or this very model (see `AskedBy`). */
+  private shortener(by: AskedBy): Summarize {
+    return async (input, instruction) => {
+      const res = await this.router.generate(by.tier, {
+        ...(by.model ? { model: by.model } : {}),
+        ...(by.model && this.router.isPrivateModel(by.model) ? { forceLocal: true } : {}),
+        messages: [{ role: 'user', content: `${instruction}\n\n${input}` }],
+        // A quarter of it at most: with a small window every pass has to make it shorter, or it never fits.
+        maxTokens: Math.min(1024, Math.max(128, Math.ceil(estimateTokens(input) / 4))),
+        temperature: 0,
+      });
+      return res.content;
+    };
+  }
+
+  /**
+   * What a quick answer is given to read, within the window of its one model: the request first, then as much
+   * of the conversation before it as there is room for. The newest messages stay as they are, in up to half of
+   * that room, and the ones before them are told in short, also where it is only one long answer.
+   */
+  private async fitQuickAnswer(options: CascadeRunOptions, model: ModelInfo): Promise<CascadeRunOptions> {
+    const by: AskedBy = options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier: 'T2', model } : { tier: 'T3' };
+    const room = Math.floor(model.contextWindow - Math.min(QUICK_ANSWER_ROOM, model.contextWindow * 0.4));
+    let history = (options.conversationHistory ?? []).slice(-10);
+    const forHistory = Math.max(room - estimateTokens(options.prompt), Math.floor(room / 3));
+    if (messagesTokens(history) > forHistory) {
+      const recent: ConversationMessage[] = [];
+      let left = Math.floor(forHistory / 2);
+      for (const message of [...history].reverse()) {
+        left -= messagesTokens([message]);
+        if (left < 0) break;
+        recent.unshift(message);
+      }
+      const older = history.slice(0, history.length - recent.length);
+      const told = older.map((m) => `${m.role}: ${contentToText(m.content)}`).join('\n\n');
+      const target = forHistory - messagesTokens(recent) - 50;
+      const reads = by.model?.contextWindow || this.router.getReferenceContextWindow() || model.contextWindow;
+      // Two pieces at least: what is one is left as it is.
+      const chunkTokens = Math.max(256, Math.floor(Math.min(estimateTokens(told) / 2, (reads * 0.8) / 3)));
+      const short = await mapReduceCompact(told, {
+        summarize: this.shortener(by), chunkTokens, targetTokens: target, capTokens: estimateTokens(told),
+        instruction: 'Shorten this part of an earlier conversation. Keep facts, decisions, names, numbers and what is still open.',
+      }).then((r) => r.text, () => told.slice(-target * CHARS_PER_TOKEN)); // its end, where nobody could shorten it
+      history = [{ role: 'system', content: `Earlier in this conversation, in short:\n${short.slice(0, target * CHARS_PER_TOKEN)}` }, ...recent];
+      this.recordDecision('context', `Extended context: told ${older.length} earlier message(s) in short to fit ${model.id}`);
+      this.emit('context:compacted', { kind: 'history', foldedTurns: older.length });
+    }
+    return this.applyExtendedContext({ ...options, conversationHistory: history }, 'input', { ...by, room: room - messagesTokens(history) });
   }
 
   /**
@@ -3403,12 +3453,7 @@ ${prompt}`
       if (identity?.systemPrompt) identityPrompt = identity.systemPrompt + '\n\n';
     }
 
-    if (this.config.extendedContext?.enabled) {
-      const by: AskedBy = options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier, model } : { tier: 'T3' };
-      options = await this.applyExtendedContext({ ...options, conversationHistory: (options.conversationHistory ?? []).slice(-10) }, 'history', { ...by, room: model.contextWindow });
-      const room = model.contextWindow - messagesTokens(options.conversationHistory ?? []) - QUICK_ANSWER_ROOM;
-      options = await this.applyExtendedContext(options, 'input', { ...by, room: Math.max(1_000, room) });
-    }
+    if (this.config.extendedContext?.enabled && model.contextWindow > 0) options = await this.fitQuickAnswer(options, model);
     const history = (options.conversationHistory ?? []).slice(-10);
     const userContent: ConversationMessage['content'] = options.images?.length
       ? [

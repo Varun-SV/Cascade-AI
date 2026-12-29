@@ -354,7 +354,7 @@ function render(next) {
   $('#title').textContent = $('#title').title = account && last ? chat.title : 'Cascade AI';
   $('#identity').textContent = account === 'key' ? 'Connected with an app key' : account ? 'Signed in to Cascade' : 'Signed out';
   $('#disconnect').lastChild.textContent = account === 'key' ? 'Remove app key' : 'Sign out';
-  $('#keyCount').textContent = state.keys ? (state.keys === 1 ? 'One provider key is' : state.keys + ' provider keys are') + ' kept in VS Code and used for your requests.'
+  $('#keyCount').textContent = state.keys === null ? 'VS Code could not read your keys. Nothing is sent until that works again.' : state.keys ? (state.keys === 1 ? 'One provider key is' : state.keys + ' provider keys are') + ' kept in VS Code and used for your requests.'
     : 'None here yet. Cascade then uses the keys you saved for apps on the website, if any.';
   $('#report').hidden = !state.recent;
   $('#connected').hidden = !account;

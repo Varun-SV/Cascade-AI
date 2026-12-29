@@ -138,7 +138,9 @@ describe('a run that can be given something to run things in', () => {
     await r.run;
     const work = r.of('work').find((a) => a.all.includes('Execute the following subtask'))!;
     expect(work.all).toContain('YOU HAVE PYTHON');
-    expect(work.all).not.toContain('north, 700');
+    // The request itself is there word for word, and most of what it is about is not.
+    expect(work.all).toContain(LONG);
+    expect(work.all.split('north, 700').length).toBeLessThan(150);
     expect(sizes).toHaveLength(1); // The user is asked about it once.
   });
 

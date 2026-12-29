@@ -57,10 +57,15 @@ function runOptions(config, characters = 0) {
 }
 
 function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocation }, send = fetch) {
+  // Without keys here Cascade uses other ones, those saved for apps. So keys that are
+  // here and cannot be read must never look like none: another provider would get the code.
   async function read() {
-    let list;
-    try { list = JSON.parse(await secrets.get(keysName) || '[]'); } catch { list = []; }
-    return Array.isArray(list) ? list.filter(p => kindOf(p?.type) && typeof p.apiKey === 'string' && p.apiKey) : [];
+    try {
+      const raw = await secrets.get(keysName);
+      const list = raw === undefined ? [] : JSON.parse(raw);
+      if (list.every(p => kindOf(p.type) && typeof p.apiKey === 'string' && p.apiKey && !kindOf(p.type).address === !p.baseUrl)) return list;
+    } catch { /* said below, without anything of what is stored */ }
+    throw new CascadeError('VS Code could not read your provider keys, so nothing was sent. Try again. If that does not help, start over with Cascade AI: Provider Keys.');
   }
   const write = list => list.length ? secrets.store(keysName, JSON.stringify(list)) : secrets.delete(keysName);
 
@@ -150,7 +155,13 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
   /** Add, check, replace and remove, until it is closed. */
   async function manage() {
     for (;;) {
-      const keys = await read();
+      let keys;
+      try { keys = await read(); } catch {
+        const again = 'Remove them and start over';
+        if (await window.showWarningMessage('VS Code could not read your provider keys.', again) !== again) return;
+        await secrets.delete(keysName);
+        continue;
+      }
       const picked = await window.showQuickPick([
         ...keys.map(entry => ({
           label: kindOf(entry.type).label, entry,
@@ -166,7 +177,10 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
     }
   }
 
-  return { count: async () => (await read()).length, forRequest, manage };
+  /** How many, for the sidebar. Null: they cannot be read. */
+  const count = () => read().then(keys => keys.length, () => null);
+
+  return { count, forRequest, manage };
 }
 
 module.exports = { keysName, runOptions, runSettings, serviceAddress, tokensOf };

@@ -38,7 +38,7 @@ function host({ answers = [], values = usual, send = async () => new Response('{
   const vscode = { window, workspace: { getConfiguration: () => config(values) }, ProgressLocation: { Notification: 15 },
     env: { openExternal: async url => opened.push(url) }, Uri: { parse: url => url } };
   const settings = runSettings({ secrets }, vscode, async (url, opts) => { calls.push({ url, opts }); return send(url, opts); });
-  return { settings, saved, asked, said, calls, opened, keys: () => JSON.parse(saved.get(keysName) || '[]') };
+  return { settings, secrets, saved, asked, said, calls, opened, keys: () => JSON.parse(saved.get(keysName) || '[]') };
 }
 
 test('a key is added, checked with its provider only, and goes with the next request', async () => {
@@ -112,6 +112,31 @@ test('settings go out as Cascade takes them, and what is no value of theirs does
   // A project's own settings file cannot raise a limit or turn the web on: these hold for the whole of VS Code.
   const { properties } = manifest.contributes.configuration;
   for (const [name, setting] of Object.entries(properties)) assert.equal(setting.scope, 'application', name);
+});
+
+test('keys that cannot be read are never taken for none: other keys would be used', async () => {
+  const broken = ['{"not a list":1}', 'not json', '', '[{"type":"openai"}]', '[{"type":"gone","apiKey":"k"}]', '[null]', '[{"type":"openai-compatible","apiKey":"k"}]'];
+  for (const stored of broken) {
+    const h = host();
+    h.saved.set(keysName, stored);
+    await assert.rejects(h.settings.forRequest(0), err => /nothing was sent/.test(err.message) && !err.message.includes(stored || '~'), stored);
+    assert.equal(await h.settings.count(), null);
+  }
+  const h = host({ answers: ['Remove them and start over', undefined] });
+  const get = h.secrets.get;
+  h.secrets.get = async () => { throw new Error('keychain locked'); };
+  await assert.rejects(h.settings.forRequest(0), /could not read your provider keys/);
+  h.secrets.get = get;
+  assert.deepEqual(Object.keys(await h.settings.forRequest(0)), ['cascade']); // none is none
+
+  // The way out: start over, only when it is asked for.
+  h.saved.set(keysName, 'not json');
+  await h.settings.manage();
+  assert.equal(h.saved.size, 0);
+  const no = host({ answers: [] });
+  no.saved.set(keysName, 'not json');
+  await no.settings.manage();
+  assert.equal(no.saved.get(keysName), 'not json');
 });
 
 test('a chat sends the keys and settings of that moment, and keeps none of them', async () => {
