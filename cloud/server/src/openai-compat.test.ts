@@ -92,6 +92,11 @@ vi.mock('#cascade-ai', async (importOriginal) => {
           usage: { inputTokens: 11, outputTokens: 3, totalTokens: 14, estimatedCostUsd: 0.001 },
         };
       }
+      const cut = /COMPACT-(\w+)/.exec(options?.routingPrompt ?? '')?.[1];
+      if (cut) {
+        this.emit('context:compacted', { kind: 'history', foldedTurns: 3 });
+        if (cut !== 'history') this.emit('context:compacted', { kind: 'input', chunks: 9, calls: 9, truncated: cut === 'part' });
+      }
       if (h.looks.length) {
         const found: string[] = [];
         for (const [name, input] of h.looks.splice(0)) {
@@ -695,6 +700,25 @@ describe('/v1 routes', () => {
     const own = await readReplies({ begins: 'unmarked', pieces: ["I'll look."] }, { begins: 'unmarked', pieces: ['SECRET\n', '</think>\nFound it.'] });
     expect(own.raw).not.toMatch(/SECRET|think/);
     expect(own.answer).toBe('Found it.');
+  });
+
+  it('keeps a closing tag in a code example, with all that stands before it', async () => {
+    const nested = 'Example:\n````markdown\n</think>\n```xml\n<x/>\n```\n````\nDone.';
+    const example = 'The model ends its thinking like this:\n\n```xml\n<answer>\n</think>\n</answer>\n```\n\nThat is all.';
+    for (const text of [example, nested]) for (const begins of ['marked', 'unmarked'] as const) {
+      for (const size of [4, 11, 500]) expect([begins, size, (await readReplies({ begins, pieces: text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g'))! })).answer]).toEqual([begins, size, text]);
+    }
+  });
+
+  it('says when a request was too long for its model, and whether part of it was not read', async () => {
+    const about = async (what: string) => {
+      const body = { model: 'cascade', messages: [{ role: 'user', content: `Review this. COMPACT-${what}` }] };
+      const whole = (await (await post(body)).json()) as { cascade: { input?: string } };
+      const frames = framesOf(await (await post({ ...body, stream: true })).text());
+      expect(frames.filter((f) => f.cascade?.input).map((f) => f.choices[0]?.finish_reason)).toEqual(whole.cascade.input ? ['stop'] : []);
+      return [whole.cascade.input, frames.find((f) => f.cascade?.input)?.cascade?.input];
+    };
+    expect([await about('part'), await about('short'), await about('history')]).toEqual([['partial', 'partial'], ['shortened', 'shortened'], [undefined, undefined]]);
   });
 
   it('keeps such a tag where it is part of the answer', async () => {

@@ -1040,6 +1040,21 @@ describe('Extended context (compaction integration)', () => {
   // past the window still spans several chunks after the cap, so map-reduce runs.
   const bigInput = 'word here and there. '.repeat(1500); // ~31500 chars ≫ 1000-token window
 
+  it('says, to whoever asked and to the model, when part of the input was not read or not told', async () => {
+    const told = async (content: string, input: string) => {
+      const cascade = new Cascade(enabledConfig, process.cwd());
+      (cascade as any).router = mockRouter(1000, vi.fn(async () => ({ content, usage: {}, finishReason: 'stop' })));
+      let notice: { truncated?: boolean } = {};
+      cascade.on('context:compacted', (e: any) => { notice = e; });
+      const out = await (cascade as any).applyExtendedContext({ prompt: input, conversationHistory: [] });
+      return [notice.truncated, out.prompt.includes('left out here altogether')];
+    };
+    // More than may be read, all of it read and told, and read but told at a length that does not fit.
+    expect(await told('S', bigInput)).toEqual([true, true]);
+    expect(await told('S', bigInput.slice(0, 7_000))).toEqual([false, false]);
+    expect(await told('S'.repeat(2_000), bigInput.slice(0, 7_000))).toEqual([true, true]);
+  });
+
   it('compacts a single oversized input when there is no confirm listener (proceeds)', async () => {
     const cascade = new Cascade(enabledConfig, process.cwd());
     const generate = vi.fn(async () => ({ content: 'S', usage: {}, finishReason: 'stop' }));

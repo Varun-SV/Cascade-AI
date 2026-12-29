@@ -142,6 +142,11 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     assert.match(await panel.locator('summary').first().textContent(), /Completed.*4 agents.*12s/);
     await capture('answer');
     assert.equal(await page.locator('pre').first().textContent(), 'if (!values.length) return 0;');
+    // A file too long for its model: said under the answer, whatever the answer itself says.
+    assert.equal(await page.locator('.warning').count(), 0);
+    await post({ ...state, chat: { ...attached, id: 'cut', turns: [{ ...attached.turns[0], info: { ...attached.turns[0].info, partial: true } }] } });
+    assert.match(await page.locator('.warning').textContent(), /Not all of what you sent was read/);
+    for (const width of [180, 460]) await widthCheck(width);
     // Tables, rules and links of an answer. An address is shown to be read, and opens nothing.
     const tabled = { ...attached, turns: [{ ...attached.turns[0], answer: 'Compared:\n\n| Input | `average` | Note |\n|:--|---:|---|\n| `[]` | NaN | wrong \\| odd |\n| `[2]` | 2 |\n\nA | b is no table.\n\n---\n\nSee [the docs](https://example.com/a_(b)) and [this](command:hello).' }] };
     await post({ ...state, chat: { ...tabled, id: 'other' } });

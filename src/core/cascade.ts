@@ -1156,10 +1156,12 @@ export class Cascade extends EventEmitter {
             summarize, chunkTokens, targetTokens: budget - estimateTokens(start + end), capTokens,
             instruction: `This is a part of a long request that begins like this:\n<begins>\n${start.slice(0, 1_000)}\n</begins>\nShorten the part to what matters for it. Keep names, numbers, code that counts and what is decided.`,
           });
-          const told = r.text.slice(0, (windowTokens - estimateTokens(start + end) - 50) * CHARS_PER_TOKEN);
-          prompt = `${start}\n\n[What stood here was too long, and is told in short:]\n${told}\n\n[It ends like this:]\n${end}`;
-          this.recordDecision('context', `Extended context: compacted a ${inputTokens}-token input via ${r.chunks} chunks (${r.calls} calls${r.truncated ? ', truncated at cap' : ''})`);
-          this.emit('context:compacted', { kind: 'input', chunks: r.chunks, calls: r.calls, truncated: r.truncated });
+          const told = r.text.slice(0, (windowTokens - estimateTokens(start + end) - 75) * CHARS_PER_TOKEN);
+          // Not all of it was read, or not all of what was read is told: whoever asked has to know.
+          const truncated = r.truncated || told.length < r.text.length;
+          prompt = `${start}\n\n[What stood here was too long, and is told in short:]\n${told}\n\n${truncated ? '[Part of it is left out here altogether. Say so where it matters for the answer.]\n\n' : ''}[It ends like this:]\n${end}`;
+          this.recordDecision('context', `Extended context: compacted a ${inputTokens}-token input via ${r.chunks} chunks (${r.calls} calls${truncated ? ', truncated at cap' : ''})`);
+          this.emit('context:compacted', { kind: 'input', chunks: r.chunks, calls: r.calls, truncated });
         } catch {
           /* leave the prompt as-is; the provider will truncate/handle it */
         }
