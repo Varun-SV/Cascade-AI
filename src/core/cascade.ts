@@ -3351,6 +3351,7 @@ ${prompt}`
     // second one gave /why duplicate entries for a single switch and inflated
     // anything counting the trail.
 
+    const limit = this.router.limitHit(); // it may have cut the one call short
     const stats = this.router.getRunStats();
     return {
       output: result.content || streamed,
@@ -3364,6 +3365,7 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results: [],
+      ...(limit ? { limit } : {}),
       durationMs: Date.now() - startMs,
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,

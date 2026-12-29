@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { gate, start } from '../test-support/engine.js';
+import { gate, model, start } from '../test-support/engine.js';
 import { openSqlite } from '../../utils/sqlite.js';
 import type { CascadeConfig } from '../../types.js';
 import { SpendingUnknownError, SpendLog, type Spending } from './spending.js';
@@ -159,6 +159,27 @@ describe('the limits of a day and of a chat', () => {
     expect(await run(budget, log.for('chat'))).toMatchObject({ said: expect.stringContaining(words), limit: of, spent: 0, files: 0 });
     // The other one's is another matter.
     expect((await run(of === 'day' ? { sessionBudgetUsd: 5 } : { dailyBudgetUsd: 50 }, log.for('chat'))).said).toBe('Done.');
+  });
+
+  it.each([['asked for', true], ['chosen for a short question', undefined]])('are named by a quick answer that they cut short, one that was %s', async (_, fastAnswer) => {
+    const ask = async (dailyBudgetUsd: number) => {
+      const { cascade, router } = await start('T2', {}, { hold: true, config: { budget: { warnAtPct: 80, maxTokensPerRun: 1e12, dailyBudgetUsd }, routing: {} } as unknown as CascadeConfig });
+      const asked: number[] = [];
+      router['getProvider'] = () => ({ generate: async ({ maxTokens = 0 }: { maxTokens?: number }) => {
+        asked.push(maxTokens);
+        return { content: 'So far', toolCalls: [], finishReason: maxTokens < 2048 ? 'length' : 'stop', usage: { inputTokens: 1, outputTokens: maxTokens, totalTokens: maxTokens + 1, estimatedCostUsd: 0 } };
+      }, countTokens: async () => 10 }) as never;
+      router['ensureProvider'] = (() => {}) as never;
+      router['getSelector'] = () => ({ selectForTier: () => model('middle'), getCandidatesForTier: () => [model('middle')] }) as never;
+      router.setSpending(new SpendLog(':memory:').for('chat'));
+      const result = await cascade.run({ prompt: 'What is the capital of France?', ...(fastAnswer ? { fastAnswer } : {}) });
+      return { asked, said: result.output, limit: result.limit };
+    };
+    // It costs a tenth of a cent for a thousand tokens.
+    const cut = await ask(0.001);
+    expect(cut).toEqual({ asked: [expect.any(Number)], said: expect.stringContaining('So far'), limit: 'day' });
+    expect(cut.asked[0]).toBeLessThan(2048);
+    expect(await ask(100)).toEqual({ asked: [2048], said: 'So far', limit: undefined });
   });
 
   it('are not named by a run that comes near one, and does all it meant to', async () => {
