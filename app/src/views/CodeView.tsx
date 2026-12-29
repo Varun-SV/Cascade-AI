@@ -241,8 +241,8 @@ export function CodeView({ socket }: { socket: Socket | null }) {
             </div>
           ) : active?.problem ? (
             <div role="alert" className="cx-notice">
-              <span>{nameOf(active.path)} could not be saved: {active.problem}</span>
-              <button type="button" className="cx-btn is-main" onClick={() => void saveFile(active.path)}>Try again</button>
+              <span>{active.problem.doing === 'save' ? `${nameOf(active.path)} could not be saved` : `${nameOf(active.path)} can’t be read just now, so it may have changed on the disk`}: {active.problem.why}</span>
+              <button type="button" className="cx-btn is-main" onClick={() => void (active.problem?.doing === 'save' ? saveFile(active.path) : refreshFiles())}>Try again</button>
             </div>
           ) : active?.onDisk !== undefined && (
             <div role="alert" className="cx-notice">

@@ -673,7 +673,12 @@ describe('the desktop window', () => {
     backend.run('fix').reaches('day', 'Today\'s limit of $5.00 is used up ($5.10 spent).');
     const told = w.getByRole('status').filter({ hasText: 'Today’s limit is used up' });
     await told.getByRole('button', { name: 'Change the limit' }).click();
-    await w.getByRole('dialog', { name: 'Settings' }).getByRole('heading', { name: 'Budget' }).waitFor();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('heading', { name: 'Budget' }).waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
+    // A run after it that ends well, started in another window: there is nothing to say any more.
+    backend.run('fix').ends('Done.');
+    await told.waitFor({ state: 'detached' });
   }, 30_000);
 
   it('says that only this computer can answer while there is no internet', async () => {

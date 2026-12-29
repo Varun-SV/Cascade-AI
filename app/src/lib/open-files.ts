@@ -17,8 +17,8 @@ export interface OpenFile {
   size: number;
   /** It was changed on disk while there are edits here: what is there now, or null where it is gone. */
   onDisk?: string | null;
-  /** Why it could not be saved, the last time. */
-  problem?: string;
+  /** Why it could not be read again, or saved, the last time. What is here stays. */
+  problem?: { doing: 'read' | 'save'; why: string };
 }
 interface Open { files: OpenFile[]; active: string | null }
 
@@ -51,7 +51,7 @@ export async function openFile(path: string): Promise<void> {
     const info = await window.cascade.fs.fileInfo(path);
     const { kind, mime } = fileKind(nameOf(path), info.head);
     // Only text ever reaches the editor; everything else is previewed or shown as a placeholder.
-    const content = kind === 'text' ? await window.cascade.fs.readFile(path) : '';
+    const content = kind === 'text' ? await inTurn(path, () => window.cascade!.fs.readFile(path)) : '';
     if (!find(path)) set({ files: [...now.files, { path, content, saved: content, language: languageOf(path), kind, mime, size: info.size }] });
     showFile(path);
   } catch { /* unreadable: nothing to show */ }
@@ -65,7 +65,25 @@ export function closeFile(path: string): void {
   set({ files, active: now.active === path ? files[Math.min(at, files.length - 1)]?.path ?? null : now.active });
 }
 
-const read = async (path: string): Promise<string | null> => { try { return await window.cascade!.fs.readFile(path); } catch { return null; } };
+/** What an error says, without the words that Electron puts in front: "Error invoking remote method 'fs:readFile': Error: …" */
+const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+
+/** What is on the disk: null where the file is not there any more. Throws where that can't be told, as with one that is locked. */
+async function read(path: string): Promise<string | null> {
+  try { return await window.cascade!.fs.readFile(path); } catch (err) {
+    if (/^ENOENT\b/.test(reasonOf(err))) return null;
+    throw err;
+  }
+}
+
+const turns = new Map<string, Promise<unknown>>();
+/** One thing at a time for each file: of two saves, the later one is written last, and no reading comes from before one. */
+function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const mine = (turns.get(path) ?? Promise.resolve()).then(work);
+  const settled = mine.catch(() => undefined).then(() => { if (turns.get(path) === settled) turns.delete(path); });
+  turns.set(path, settled);
+  return mine;
+}
 
 /**
  * Looks at the disk again: a run, or another program, may have changed what is open. A file without
@@ -73,39 +91,51 @@ const read = async (path: string): Promise<string | null> => { try { return awai
  */
 export async function refreshFiles(): Promise<void> {
   if (!window.cascade) return;
-  for (const { path } of now.files.filter((f) => f.kind === 'text')) {
-    const disk = await read(path);
-    const f = find(path); // as it is now: the person may have typed, or closed it, meanwhile
-    if (!f || disk === f.saved) { if (f?.onDisk !== undefined && disk === f.saved) change(path, { onDisk: undefined }); continue; }
-    if (!isEdited(f)) { if (disk === null) closeFile(path); else change(path, { content: disk, saved: disk, onDisk: undefined }); }
-    else if (disk === f.content) change(path, { saved: disk, onDisk: undefined });
-    else if (disk !== f.onDisk) change(path, { onDisk: disk });
-  }
+  for (const { path } of now.files.filter((f) => f.kind === 'text')) await inTurn(path, () => refresh(path));
 }
 
-/** Writes the edits. Not over what somebody else wrote there meanwhile, unless `over`: false then, and where it can't be written. */
-export async function saveFile(path: string, over = false): Promise<boolean> {
-  const f = find(path);
-  if (!f || f.kind !== 'text' || !window.cascade || (!isEdited(f) && !over)) return true;
-  if (!over) {
-    const disk = await read(path);
-    if (disk !== f.saved && disk !== f.content) { change(path, { onDisk: disk }); return false; }
+async function refresh(path: string): Promise<void> {
+  if (!find(path)) return;
+  let disk: string | null;
+  try { disk = await read(path); } catch (err) {
+    change(path, { problem: { doing: 'read', why: reasonOf(err) } });
+    return;
   }
-  try { await window.cascade.fs.writeFile(path, f.content); } catch (err) {
-    // Electron puts its own words in front: "Error invoking remote method 'fs:writeFile': Error: EACCES: …"
-    change(path, { problem: (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') });
+  const f = find(path); // as it is now: the person may have typed, or closed it, meanwhile
+  if (!f) return;
+  if (f.problem?.doing === 'read') change(path, { problem: undefined });
+  if (disk === f.saved) { if (f.onDisk !== undefined) change(path, { onDisk: undefined }); return; }
+  if (!isEdited(f)) { if (disk === null) closeFile(path); else change(path, { content: disk, saved: disk, onDisk: undefined }); }
+  else if (disk === f.content) change(path, { saved: disk, onDisk: undefined });
+  else if (disk !== f.onDisk) change(path, { onDisk: disk });
+}
+
+async function write(path: string, over: boolean): Promise<boolean> {
+  const f = find(path); // what is in it when its turn comes
+  if (!f || f.kind !== 'text' || !window.cascade || (!isEdited(f) && !over)) return true;
+  try {
+    if (!over) {
+      const disk = await read(path);
+      if (disk !== f.saved && disk !== f.content) { change(path, { onDisk: disk, problem: undefined }); return false; }
+    }
+    await window.cascade.fs.writeFile(path, f.content);
+  } catch (err) {
+    change(path, { problem: { doing: 'save', why: reasonOf(err) } });
     return false;
   }
   change(path, { saved: f.content, onDisk: undefined, problem: undefined });
   return true;
 }
 
+/** Writes the edits. Not over what somebody else wrote there meanwhile, unless `over`: false then, and where it can't be written. */
+export const saveFile = (path: string, over = false): Promise<boolean> => inTurn(path, () => write(path, over));
+
 /** Saves a file and closes it. It stays where that can't be, or where the person has typed on meanwhile. */
-export async function saveAndClose(path: string): Promise<void> {
-  if (!await saveFile(path)) return;
+export const saveAndClose = (path: string): Promise<void> => inTurn(path, async () => {
+  if (!await write(path, false)) return;
   const f = find(path);
   if (f && !isEdited(f)) closeFile(path);
-}
+});
 
 /** The window is not closed over edits without a question (`will-prevent-unload` in electron/main.ts). */
 export function guardEdits(): () => void {

@@ -408,6 +408,8 @@ const appSlice = createSlice({
     runFinished(state, action: PayloadAction<{ sessionId: string; parts?: Record<string, number>; costUnknown?: boolean }>) {
       const { sessionId, parts = null, costUnknown = false } = action.payload;
       state.finished[sessionId] = { parts, costUnknown };
+      // Of the run before, wherever this one was started.
+      delete state.stops[sessionId];
     },
     runStopped(state, action: PayloadAction<{ sessionId: string; of: AppState['stops'][string]['of']; why?: string }>) {
       const { sessionId, of, why = '' } = action.payload;
