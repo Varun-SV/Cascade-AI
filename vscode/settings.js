@@ -38,6 +38,10 @@ function serviceAddress(value) {
 const thinkingLevels = ['auto', 'off', 'low', 'medium', 'high'];
 const tokensOf = characters => Math.ceil(characters / 3.5);
 
+/** Whether the agents may search the web while they read a project. */
+const searches = config => (config.get('webSearch') ?? true) === true;
+const searchesWithProject = config => searches(config) && config.get('webSearchWithProject') === true;
+
 /** The settings as a request takes them. A limit that Cascade cannot keep is said, not left out: it would cost more than was allowed. */
 function runOptions(config, characters = 0, project = false) {
   const thinking = config.get('thinking');
@@ -50,7 +54,8 @@ function runOptions(config, characters = 0, project = false) {
   return {
     ...(thinking !== 'auto' && thinkingLevels.includes(thinking) ? { thinking } : {}),
     ...(limit ? { max_cost_usd: limit } : {}),
-    ...(config.get('webSearch') ?? true) === true ? {} : { web_search: false },
+    // With the project open a search could carry the user's code, so it takes a setting of its own.
+    ...(project ? { web_search: searchesWithProject(config) } : !searches(config) ? { web_search: false } : {}),
     ...(config.get('extendedContext') === false ? {} : { extended_context: true }),
     ...(tokens > 200_000 ? { max_tokens_per_run: tokens } : {}),
     ...(project ? { workspace: true } : {}),
@@ -184,4 +189,4 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
   return { count, forRequest, manage };
 }
 
-module.exports = { keysName, runOptions, runSettings, serviceAddress, tokensOf };
+module.exports = { keysName, runOptions, runSettings, searchesWithProject, serviceAddress, tokensOf };

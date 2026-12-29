@@ -112,6 +112,9 @@ function ignoreRules(content) {
   return rules;
 }
 
+/** No such file: no rules. One that is there and cannot be read may name anything, so nothing beside it is shown. */
+const noRules = err => ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(err.code) ? [] : [{ not: false, folder: false, is: /^/ }];
+
 /** What looks like a key is not sent, wherever it stands. The lines stay where they are. */
 const keyLike = new RegExp([
   /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----(?:[^]{0,20000}?-----END (?:[A-Z ]+ )?PRIVATE KEY-----|[A-Za-z0-9+/=\s\\"',:-]*)/,
@@ -135,10 +138,14 @@ const notShown = name => new ProjectError(name + ' is not shown: it is hidden or
  * with the name of its folder. `drafts`: the text of files that are open and not saved.
  */
 function projectReader(folders) {
-  const listed = new Map();
-  const rulesOf = new Map();
-  let known = Date.now();
   const roots = Promise.all(folders.map(async folder => ({ ...folder, real: await fs.realpath(folder.path) })));
+
+  return (tool, input, drafts = {}) => look(folders, roots)(tool, input, drafts);
+}
+
+/** One call. It keeps nothing for the next one: what is ignored, and what stands where, can have changed. */
+function look(folders, roots) {
+  const rulesOf = new Map();
 
   /** Where Git has the excludes that are not in the repository. A linked worktree shares them with the first one. */
   async function ownExcludes(folder) {
@@ -156,7 +163,7 @@ function projectReader(folders) {
     if (!rulesOf.has(folder)) {
       // What only this copy of the repository ignores counts less than its .gitignore, so it comes first.
       rulesOf.set(folder, Promise.all([ownExcludes(folder), path.join(folder, '.gitignore')].map(async file =>
-        fs.readFile(await file, 'utf8').then(ignoreRules, () => []))).then(lists => lists.flat()));
+        fs.readFile(await file, 'utf8').then(ignoreRules, noRules))).then(lists => lists.flat()));
     }
     return rulesOf.get(folder);
   }
@@ -184,8 +191,6 @@ function projectReader(folders) {
 
   /** Every file under `at` that may be shown, or of the whole project. What is ignored is not looked into. */
   async function files(at) {
-    const key = at.root ? label(at.root, at.way) : '';
-    if (listed.has(key)) return listed.get(key);
     const all = [];
     let more = false;
     const starts = at.root ? [at] : await Promise.all((await roots).map(async root => ({ root, way: '', chain: [...await above(root.real), root.real] })));
@@ -203,16 +208,16 @@ function projectReader(folders) {
       }
     }
     all.sort((a, b) => a.name < b.name ? -1 : 1);
-    const found = { all, more };
-    listed.set(key, found);
-    return found;
+    return { all, more };
   }
 
   async function shown(root, way, chain) {
     const at = path.join(root.real, way);
     const list = [];
     let left = 0;
-    for (const entry of await fs.readdir(at, { withFileTypes: true })) {
+    const entries = await fs.readdir(at, { withFileTypes: true });
+    if (!entries.some(e => e.name === '.gitignore' || e.name === '.git')) rulesOf.set(at, Promise.resolve([]));
+    for (const entry of entries) {
       const folder = entry.isDirectory();
       const name = way ? way + '/' + entry.name : entry.name;
       // A link can lead anywhere. One inside the project shows what it leads to under its own name.
@@ -343,12 +348,18 @@ function projectReader(folders) {
         rows.push(row);
         size += row.length + 1;
       };
-      for (const file of all) {
+      const text = async file => {
+        // A long search: a link may stand there by now, to anywhere.
+        if (await fs.realpath(file.full).catch(() => '') !== file.full) return undefined;
+        return content(file.full, drafts, limits.searchBytes).catch(() => undefined);
+      };
+      const chosen = all.filter(file => wanted(file.below));
+      let ahead = [];
+      for (const [n, file] of chosen.entries()) {
         if (full) break;
-        if (!wanted(file.below)) continue;
-        // The list is some seconds old: a link may stand there by now, to anywhere.
-        if (await fs.realpath(file.full).catch(() => '') !== file.full) continue;
-        const body = await content(file.full, drafts, limits.searchBytes).catch(() => undefined);
+        // Some at once, as most of the time goes into waiting for the disk.
+        if (n % 32 === 0) ahead = chosen.slice(n, n + 32).map(text);
+        const body = await ahead[n % 32];
         if (body === null) skipped++;
         if (typeof body !== 'string') continue;
         searched++;
@@ -396,14 +407,8 @@ function projectReader(folders) {
   }
 
   /** What a call finds: `output`, and in `seen` the files whose text it holds. */
-  return async (tool, input, drafts = {}) => {
+  return async (tool, input, drafts) => {
     if (!Object.hasOwn(actions, tool)) throw new ProjectError('This project can only be read: ' + Object.keys(actions).join(', ') + '.');
-    // What was listed, and what is ignored, holds for the calls that come one after the other.
-    if (Date.now() - known > 20000) {
-      listed.clear();
-      rulesOf.clear();
-      known = Date.now();
-    }
     try {
       return await actions[tool](input && typeof input === 'object' ? input : {}, drafts);
     } catch (err) {

@@ -90,7 +90,7 @@ one run, each optional and within the website's bounds:
 | `thinking` | `auto`, `off`, `low`, `medium`, `high` |
 | `max_cost_usd` | 0.05 to 25. With the keys a user saved for apps it can only lower the server's limit |
 | `max_tokens_per_run` | 1,000 to 2,000,000, over all agents |
-| `web_search` | `false` leaves the web out |
+| `web_search` | `false` leaves the web out. Together with `workspace` it is out unless this is `true` |
 | `extended_context` | `true` shortens an input that is over the model's window, where it would fail |
 | `workspace` | `true`: the app has a project open that the run may read (below) |
 
@@ -116,8 +116,9 @@ The frames are those of `src/workspace/protocol.ts`. What holds here:
 - An answer counts from the account and the app that started the run, for as long as that goes on. For
   anybody else the key does not exist (404).
 - **The app decides what may be read, and has to ask its user first.** The server doesn't ask, and logs none of it.
-- The agents may search the web meanwhile, but `web_fetch`, the picture tools and connectors are off: an
-  instruction in a file could otherwise have them put the user's code into an address.
+- The web is off, as a search takes words to a search service, and they could be the user's code. An app
+  that has asked its user can send `web_search: true`. `web_fetch`, the picture tools and connectors stay
+  off even then: an instruction in a file could otherwise have the agents put the code into an address.
 - `cascade-fast` uses no tools, so it is refused together with `workspace`.
 - `/v1/workspace` has a rate limit of its own (1,200 a minute), as it starts nothing.
 

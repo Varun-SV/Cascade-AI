@@ -261,13 +261,20 @@
           "default": true,
           "scope": "application",
           "order": 3,
-          "description": "Agents may search the web and read pages for an answer."
+          "markdownDescription": "Agents may search the web and read pages for an answer. While they can read your project the web is off, unless you allow it with the next setting."
+        },
+        "cascadeAi.webSearchWithProject": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "order": 4,
+          "markdownDescription": "Agents may search the web **while they can read your project**. A search goes to a search service and can contain words from your code. They still cannot open addresses of their own then."
         },
         "cascadeAi.extendedContext": {
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "order": 4,
+          "order": 5,
           "description": "Shorten what is too long for the model, so that it can still be answered. Without this such a request fails."
         },
         "cascadeAi.dashboardPort": {

@@ -184,6 +184,25 @@ test('a file that has become a link since it was listed is not searched', async 
   assert.match((await read('grep', { pattern: 'words' })).output, /^Nothing matches/);
 });
 
+test('what is ignored is asked for each time, and a list that cannot be read hides what it may name', async t => {
+  const root = folder({ 'plan.txt': 'words', 'dir/other.txt': 'words' }, t);
+  const read = reader(root);
+  assert.equal((await read('file_read', { path: 'plan.txt' })).output, '1\twords');
+  assert.equal((await read('glob', { pattern: '**' })).output, 'dir/other.txt\nplan.txt');
+  fs.writeFileSync(path.join(root, '.gitignore'), 'plan.txt\n');
+  await refused(read('file_read', { path: 'plan.txt' }), /not shown/);
+  assert.equal((await read('glob', { pattern: '**' })).output, 'dir/other.txt');
+  assert.equal((await read('grep', { pattern: 'words' })).output, 'dir/other.txt:1:words');
+  assert.doesNotMatch((await read('file_list', {})).output, /plan/);
+  // A link in a circle: it is there, and nobody can read it.
+  fs.symlinkSync('.gitignore', path.join(root, 'dir/.gitignore'));
+  assert.match((await read('grep', { pattern: 'words' })).output, /^Nothing matches/);
+  await refused(read('file_read', { path: 'dir/other.txt' }), /not shown/);
+  fs.rmSync(path.join(root, 'dir/.gitignore'));
+  fs.rmSync(path.join(root, '.gitignore'));
+  assert.equal((await read('glob', { pattern: '**' })).output, 'dir/other.txt\nplan.txt');
+});
+
 test('a linked worktree and a submodule have their own excludes, as in Git', async t => {
   const root = folder({ 'main/a.js': '1', 'main/local-data.txt': '1' }, t);
   const git = (...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-C', path.join(root, 'main'), ...args], { stdio: 'ignore' });
@@ -227,7 +246,7 @@ test('a project is asked about once, for each account and each set of folders', 
   const access = projectAccess({ workspaceState: memory() }, { workspace, window: { showWarningMessage: async (msg, options, ...buttons) => { asked.push([msg, options.detail, buttons]); return answer; } } });
   assert.equal(access.state('me'), 'ask');
   assert.equal(await access.ask('me'), true);
-  assert.match(asked[0][1], /“shop”[^]*\.gitignore[^]*cannot change/);
+  assert.match(asked[0][1], /“shop”[^]*\.gitignore[^]*cannot change[^]*The web is off/);
   assert.equal(access.state('me'), 'on');
   assert.equal(access.state('someone else'), 'ask');
   workspace.workspaceFolders = [...workspace.workspaceFolders, { name: 'private', uri: uri('/x/private') }];
@@ -238,6 +257,10 @@ test('a project is asked about once, for each account and each set of folders', 
   answer = undefined;
   assert.equal(await access.ask('me'), undefined);
   assert.equal(access.state('me'), 'off');
+  // Who has let them search the web is told what that means before saying yes.
+  workspace.getConfiguration = () => ({ get: name => name === 'webSearchWithProject' ? true : undefined });
+  await access.ask('me');
+  assert.match(asked.at(-1)[1], /search service and can contain words from your project/);
   workspace.workspaceFolders = [{ name: 'far', uri: { scheme: 'vscode-remote', fsPath: '/x' } }];
   assert.equal(access.state('me'), 'none');
 });

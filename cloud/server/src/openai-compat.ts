@@ -181,7 +181,9 @@ type RunSettings = z.infer<typeof RunSettingsSchema>;
 
 /** In a run's own terms. `ownKeys`: whoever asks pays with keys of their own, sent along. */
 export function runSettings(settings: RunSettings, ownKeys: boolean, defaultCostUsd: number): Partial<ChatRunPayload> {
-  const { thinking, max_cost_usd: cost, max_tokens_per_run: tokens, web_search: web, extended_context: extended } = settings;
+  const { thinking, max_cost_usd: cost, max_tokens_per_run: tokens, web_search: asked, extended_context: extended, workspace } = settings;
+  // A search takes words to a search service, and with a project open they can be the user's code. So only where the app says so.
+  const web = asked ?? (workspace ? false : undefined);
   return {
     ...(thinking ? { thinking } : {}),
     // Keys that somebody keeps here for apps: an app can spend less with them than the limit, not more.

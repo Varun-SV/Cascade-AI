@@ -5,6 +5,7 @@ const { realpath } = require('node:fs/promises');
 const { Worker } = require('node:worker_threads');
 const { workspaceEndpoint } = require('./cascade');
 const { tools } = require('./project');
+const { searchesWithProject } = require('./settings');
 
 const accessKey = 'cascadeAi.projectAccess.v1';
 const callLimit = 25000;
@@ -37,12 +38,17 @@ function projectAccess({ workspaceState }, { workspace, window }) {
   async function ask(owner, other = 'Answer without it') {
     const folders = openFolders(workspace);
     const before = JSON.stringify(folders);
+    const config = workspace.getConfiguration?.('cascadeAi');
     const choice = await window.showWarningMessage('Let Cascade’s agents read this project?', { modal: true, detail: [
       folders.map(f => '“' + f.name + '”').join(', '),
       '',
       'They list folders, search, and read the files your questions need. What they read goes to Cascade and your AI providers, and can cost more.',
       '',
       'Left out: hidden files, what .gitignore lists, and files that usually hold secrets. Text that looks like a key is hidden. They cannot change or run anything.',
+      '',
+      config && searchesWithProject(config)
+        ? 'Your settings let them search the web meanwhile. A search goes to a search service and can contain words from your project.'
+        : 'The web is off for them while they can read it.',
       '',
       'You are asked once for this project. The folder button under your message turns it off.',
     ].join('\n') }, 'Allow', ...(other ? [other] : []));

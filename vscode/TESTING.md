@@ -48,7 +48,8 @@ Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to dele
 2. Open the activity row above the reply and **Looked into … files**. Every file whose text the agents got stands there.
 3. The folder button under the message is blue while reading is on. Click it to turn it off, and once more to be asked again. In **Fast** it does nothing.
 4. Change a file and do not save it. Ask about the change: the agents see the text in the editor.
-5. Ask for the contents of `.env`, or of a file that `.gitignore` lists. The answer should say that it was not shown.
+5. Ask something that needs the web, with the folder button on: the agents have no search then. **Settings → Web search with project** allows it.
+6. Ask for the contents of `.env`, or of a file that `.gitignore` lists. The answer should say that it was not shown.
 
 ### Follow a live run
 

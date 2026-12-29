@@ -422,7 +422,7 @@ export interface RunControls {
   /** When false, no tools are registered for the run at all. Default true. */
   webSearch?: boolean;
   /**
-   * False: the agents may search the web, and open no address of their own making. For a run that
+   * False: where the agents may search the web, they still open no address of their own making. For a run that
    * reads a project: what stands in a file could otherwise have them put the user's code in one.
    */
   openAddresses?: boolean;
