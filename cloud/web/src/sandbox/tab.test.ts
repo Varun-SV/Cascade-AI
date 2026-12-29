@@ -186,4 +186,57 @@ describe('in the desktop app, where files stay until it is closed', () => {
     await ownedSandbox('linux', { chat: 'a' })!.boot();
     expect([await names(keptFilesOf('linux', 'a')), await keptFilesOf('linux', 'a')!.lost!()]).toEqual([[], ['broken', 'hangs', 'larger-still']]);
   });
+
+  it('keeps the whole of a file that went back only in part, until there is a newer one', async () => {
+    vms = [];
+    // A write of the report breaks off in the middle, and what it left can't be deleted either.
+    let breaks = true;
+    resetSandboxesForTest(() => {
+      const vm = inMemory();
+      const { call } = vm;
+      const second = vms.length > 1;
+      return Object.assign(vm, { call: async (tool: string, i: Record<string, unknown>) => {
+        if (tool === 'file_delete') return { ok: false, error: 'no' };
+        if (!second || !breaks || i['path'] !== 'report.txt') return call(tool, i);
+        await call(tool, { ...i, content: btoa('the wh') });
+        return { ok: false, error: 'No space left on device' };
+      } });
+    });
+    sandboxesInApp(null);
+    const read = async () => new TextDecoder().decode(await keptFilesOf('linux', 'a')!.read('report.txt'));
+    const makeRoom = async () => { await ownedSandbox('linux', { chat: 'b' })!.boot(); };
+    const first = ownedSandbox('linux', { chat: 'a' })!;
+    await first.boot();
+    await write(first, 'report.txt', 'the whole report');
+    await makeRoom();
+    const again = ownedSandbox('linux', { chat: 'a' })!;
+    await again.boot();
+    expect(new TextDecoder().decode(await again.read('report.txt'))).toBe('the wh');
+    await makeRoom();
+    expect(await read()).toBe('the whole report');
+    // The run wrote it anew this time: that is the one to keep.
+    const third = ownedSandbox('linux', { chat: 'a' })!;
+    await third.boot();
+    breaks = false;
+    await write(third, 'report.txt', 'another report');
+    await makeRoom();
+    expect([await read(), await keptFilesOf('linux', 'a')!.lost!()]).toEqual(['another report', []]);
+  });
+
+  it('keeps the older version of a file whose newer one can\'t be read, and says so', async () => {
+    vms = [];
+    resetSandboxesForTest(inMemory);
+    sandboxesInApp(null);
+    const first = ownedSandbox('linux', { chat: 'a' })!;
+    await first.boot();
+    await write(first, 'too-large.bin', 'old');
+    await ownedSandbox('linux', { chat: 'b' })!.boot();
+    // It does not go in again (the third VM refuses it), and what is made there under its name can't be read.
+    const again = ownedSandbox('linux', { chat: 'a' })!;
+    await again.boot();
+    Object.assign(vms[2]!, { files: async () => [{ path: 'too-large.bin', size: 9 }], read: async () => { throw new Error('no'); } });
+    await ownedSandbox('linux', { chat: 'b' })!.boot();
+    const kept = keptFilesOf('linux', 'a')!;
+    expect([new TextDecoder().decode(await kept.read('too-large.bin')), await kept.lost!()]).toEqual(['old', ['too-large.bin (an earlier version is kept)']]);
+  });
 });

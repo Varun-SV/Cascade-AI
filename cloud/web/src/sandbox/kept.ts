@@ -7,7 +7,12 @@
 
 import type { BrowserSandbox, SandboxFile } from './sandbox.js';
 
-interface Held { path: string; bytes: Uint8Array }
+interface Held {
+  path: string;
+  bytes: Uint8Array;
+  /** It could not be put back into the sandbox: a beginning of it there is no newer version. */
+  notBack?: true;
+}
 /** What was in it, and the names of what could not be taken out: nobody is to think that those are still there. */
 interface Kept { files: Held[]; lost: string[] }
 
@@ -19,6 +24,9 @@ function base64(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(out);
 }
+
+/** Whether this is `whole`, cut off: what a write that failed can leave. */
+const beginningOf = (part: Uint8Array, whole: Uint8Array): boolean => part.length < whole.length && part.every((b, i) => b === whole[i]);
 
 export class KeptFiles {
   private readonly held = new Map<string, Promise<Kept>>();
@@ -41,8 +49,14 @@ export class KeptFiles {
       }
       sandbox.dispose();
       const had = await before;
-      const now = new Set([...out.map((f) => f.path), ...lost]);
-      return { files: [...(had?.files ?? []).filter((f) => !now.has(f.path)), ...out], lost: [...new Set([...(had?.lost ?? []).filter((p) => !now.has(p)), ...lost])] };
+      // What was kept before goes only for a version that was taken out whole. One that could not be read is no such version.
+      const older = (had?.files ?? []).filter((f) => {
+        const now = out.find((o) => o.path === f.path);
+        return !now || (f.notBack && beginningOf(now.bytes, f.bytes));
+      });
+      const files = [...older, ...out.filter((f) => !older.some((o) => o.path === f.path))];
+      const whole = new Set(out.map((f) => f.path));
+      return { files, lost: [...new Set([...(had?.lost ?? []).filter((p) => !whole.has(p)), ...lost])] };
     })();
     this.held.set(key, files);
   }
@@ -58,7 +72,7 @@ export class KeptFiles {
         if (!file) throw new Error(`No such file: ${path}`);
         return file.bytes;
       },
-      lost: async () => (await held).lost,
+      lost: async () => { const { files, lost } = await held; return lost.map((p) => (files.some((f) => f.path === p) ? `${p} (an earlier version is kept)` : p)); },
     };
   }
 
@@ -72,8 +86,13 @@ export class KeptFiles {
       const left: Held[] = [];
       const { files, lost } = await held;
       for (const file of files) {
+        // Closed again meanwhile, to make room: a write would start it anew.
+        if (this.held.get(key) !== held) return;
         const put = await sandbox.call('file_write', { path: file.path, content: base64(file.bytes), encoding: 'base64' });
-        if (!put.ok) left.push(file); // too large to go in again, say: it can still be saved from here
+        if (put.ok) continue;
+        // Too large to go in again, say: it can still be saved from here. Nobody is to take a part of it there for the file.
+        left.push({ ...file, notBack: true });
+        await sandbox.call('file_delete', { path: file.path });
       }
       if (this.held.get(key) !== held) return;
       if (left.length || lost.length) this.held.set(key, Promise.resolve({ files: left, lost })); else this.held.delete(key);

@@ -7,7 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { filesInVm, type AskAgent } from './linuxFiles';
+import { filesInVm, writeInPieces, type AskAgent } from './linuxFiles';
 
 const agent = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../vm');
 const canRun = (() => { try { execFileSync('python3', ['--version']); return process.platform === 'linux'; } catch { return false; } })();
@@ -17,6 +17,7 @@ describe.skipIf(!canRun)('the files in the Linux VM', () => {
   let vm: ChildProcess;
   let asked: string[] = [];
   let files: ReturnType<typeof filesInVm>;
+  let ask: AskAgent;
   const write = (name: string, data: string | Buffer) => { fs.mkdirSync(path.dirname(path.join(home, name)), { recursive: true }); fs.writeFileSync(path.join(home, name), data); };
 
   beforeEach(async () => {
@@ -30,12 +31,13 @@ describe.skipIf(!canRun)('the files in the Linux VM', () => {
       });
     });
     asked = [];
-    files = filesInVm((tool, input) => new Promise((resolve) => {
+    ask = (tool, input) => new Promise((resolve) => {
       asked.push(tool);
       const id = `t${asked.length}`;
       waiting.set(id, resolve);
       vm.stdin!.write(`${Buffer.from(JSON.stringify({ id, tool, input })).toString('base64')}\n`);
-    }));
+    });
+    files = filesInVm(ask);
     await up;
   });
   afterEach(() => { vm.kill(); fs.rmSync(home, { recursive: true, force: true }); });
@@ -79,4 +81,25 @@ describe.skipIf(!canRun)('the files in the Linux VM', () => {
     fs.truncateSync(path.join(home, 'huge.bin'), 65 * 1024 * 1024);
     await expect(files.read('huge.bin')).rejects.toThrow('huge.bin is 65 MB, more than the 64 MB');
   });
+
+  it('are written whole or not at all', async () => {
+    const text = 'é'.repeat(150_000);
+    write('real/report.txt', 'before');
+    fs.chmodSync(path.join(home, 'real/report.txt'), 0o640);
+    fs.symlinkSync('real/report.txt', path.join(home, 'link.txt'));
+    let pieces = 0;
+    // The third piece does not arrive.
+    const breaks: AskAgent = (tool, input) => (tool === '_write_chunk' && ++pieces === 3 ? Promise.resolve({ ok: false, error: 'No space left on device' }) : ask(tool, input));
+    expect(await writeInPieces(breaks, { path: 'real/report.txt', content: text })).toEqual({ ok: false, error: 'No space left on device' });
+    expect([fs.readFileSync(path.join(home, 'real/report.txt'), 'utf8'), fs.readdirSync(path.join(home, 'real'))]).toEqual(['before', ['report.txt']]);
+    // One that arrives goes where the name leads, as in one write, and into folders that are not there yet.
+    expect(await writeInPieces(ask, { path: 'link.txt', content: text })).toEqual({ ok: true, output: 'Wrote 150000 characters to link.txt' });
+    expect([fs.readFileSync(path.join(home, 'real/report.txt'), 'utf8') === text, fs.statSync(path.join(home, 'real/report.txt')).mode & 0o777, fs.lstatSync(path.join(home, 'link.txt')).isSymbolicLink()]).toEqual([true, 0o640, true]);
+    expect((await writeInPieces(ask, { path: 'new/deep/a b.txt', content: text }))?.ok).toBe(true);
+    // A folder is there already: said, and nothing left beside it.
+    fs.mkdirSync(path.join(home, 'folder'));
+    expect((await writeInPieces(ask, { path: 'folder', content: text }))?.ok).toBe(false);
+    expect(fs.readdirSync(home).sort()).toEqual(['folder', 'link.txt', 'new', 'real']);
+    expect(await writeInPieces(ask, { path: 'small.txt', content: 'x' })).toBeNull();
+  }, 20_000);
 });

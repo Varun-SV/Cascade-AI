@@ -6,6 +6,7 @@
 // only ordinary files, opens them without waiting, and hands over one piece at a time: a
 // large file at once would need several times its size of the VM's memory.
 
+import { planWrite } from './linuxFrames.js';
 import { MAX_FILE_BYTES, tooLargeToDownload } from './runnerProtocol.js';
 
 /** The VM's agent, asked for one of its tools. */
@@ -120,4 +121,38 @@ export function filesInVm(ask: AskAgent): { list(): Promise<string>; read(path: 
     },
     forget: () => along.clear(),
   };
+}
+
+/** Puts a file that has come over whole in the place it is for, as one written there would be: through a link, and with who may open it. */
+const PUT = `
+import sys
+sys.path[:1] = []
+import os, shutil
+part, to = sys.argv[1], os.path.realpath(sys.argv[2])
+if os.path.exists(to):
+    shutil.copymode(to, part)
+os.replace(part, to)
+`;
+
+/**
+ * A file_write too large for one line, sent as _write_chunk pieces that each fit (linuxFrames.ts), with
+ * the answer file_write would give. Null when it fits as it is.
+ *
+ * The pieces go beside the file: one that does not arrive must leave what was there, not half of the new one.
+ */
+export async function writeInPieces(ask: AskAgent, input: Record<string, unknown>): Promise<Awaited<ReturnType<AskAgent>> | null> {
+  const part = `${String(input['path'])}.cascade-part`;
+  const plan = planWrite({ ...input, path: part });
+  if (!plan) return null;
+  const failed = async (why: string | undefined) => { await ask('file_delete', { path: part }); return { ok: false, error: why ?? 'failed' }; };
+  for (const piece of plan.pieces) {
+    const r = await ask('_write_chunk', { path: part, data: piece.data, append: piece.append });
+    if (!r.ok) return failed(r.error);
+  }
+  const put = await ask('run_code', { language: 'python', code: PUT, args: [part, String(input['path'])] });
+  if (!put.ok || !put.output?.startsWith('Execution successful')) return failed(put.error ?? put.output?.trim().split('\n').pop());
+  const content = typeof input['content'] === 'string' ? input['content'] : '';
+  // Characters as Python counts them (vm/agent.py says the same for a write in one line): code points.
+  const what = input['encoding'] === 'base64' ? `${plan.bytes.length} bytes` : `${[...content].length} characters`;
+  return { ok: true, output: `Wrote ${what} to ${String(input['path'])}` };
 }
