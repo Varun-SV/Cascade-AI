@@ -17,6 +17,8 @@ describe('a run that chooses skills by itself', () => {
   let stub: StubOpenAIServer;
   let userId: string;
   let answer: (last: string) => string;
+  /** What a page that follows the run has of its answer. */
+  let shown: string;
   const pass = '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}';
   const piece = (id: string, skill?: string) => ({ subtaskId: id, subtaskTitle: `Do ${id}`, description: `Do ${id}`, expectedOutput: 'x', constraints: [], peerT3Ids: [], dependsOn: [], ...(skill ? { skill } : {}) });
 
@@ -25,6 +27,7 @@ describe('a run that chooses skills by itself', () => {
     store = new CloudStore(path.join(dir, 'cloud.db'));
     userId = store.upsertUser({ provider: 'dev', providerId: 'tester', email: null, name: 'Tester', avatar: null }).id;
     stub = await startStubOpenAIServer({ answer: (last) => (last.startsWith('Self-test') ? pass : answer(last)) });
+    shown = '';
   });
   afterEach(async () => { store.close(); await stub.close(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
@@ -32,7 +35,7 @@ describe('a run that chooses skills by itself', () => {
     const env = { PORT: 0, SESSION_SECRET: 'x'.repeat(20), DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173', OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', CLOUD_DEV_BYPASS: false, MAX_COST_PER_RUN_USD: 1 } as CloudEnv;
     const statuses: Array<{ label?: string; skill?: string }> = [];
     const payload = parseChatRunPayload({ prompt: 'Compare our three suppliers and write the weekly numbers up', webSearch: false, forceTier: 'T2', providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'k', model: 'stub-model' }], ...more });
-    const result = await runChatTurn(payload, { env, store, userId, accountContext, socket: { id: 's', connected: true, emit: (event: string, e: object) => { if (event === 'tier:status') statuses.push(e); return true; }, on: () => {}, off: () => {} } as unknown as Socket });
+    const result = await runChatTurn(payload, { env, store, userId, accountContext, socket: { id: 's', connected: true, emit: (event: string, e: object) => { if (event === 'tier:status') statuses.push(e); if (event === 'stream:token' && (e as { primary?: boolean }).primary) shown += (e as { text: string }).text; return true; }, on: () => {}, off: () => {} } as unknown as Socket });
     return { result, statuses, split: stub.bodies.find((b) => b.includes('Decompose this section'))!, work: (id: string) => stub.bodies.find((b) => b.includes('Execute the following subtask') && b.includes(`Do ${id}`) && !b.includes('Decompose this section'))! };
   };
 
@@ -67,6 +70,17 @@ describe('a run that chooses skills by itself', () => {
     const guidance = FILE_DELIVERY_GUIDANCE.slice(0, 60);
     expect(split).not.toContain(guidance);
     expect(work('one')).toContain(guidance);
+  });
+
+  it('takes one up for a short question, too, and shows nothing of how', async () => {
+    const own = store.createUserSkill(userId, { name: 'Biology teacher', description: 'Teaches biology to children', systemPrompt: 'OWN-BIOLOGY' });
+    answer = () => (stub.bodies.at(-1)!.includes('OWN-BIOLOGY') ? 'Plants eat light.' : '[[skill:k1]]');
+    const { result, statuses } = await run({ prompt: 'What is photosynthesis?', forceTier: 'auto', skillId: AUTO_SKILL });
+    expect(result.output).toBe('Plants eat light.');
+    expect(shown).toBe('Plants eat light.');
+    expect(stub.bodies).toHaveLength(2);
+    expect(statuses.at(-1)?.skill).toBe('Biology teacher');
+    expect(store.getUserSkill(own.id, userId)!.usageCount).toBe(1);
   });
 
   it('offers none unless it was chosen, and none of the person\'s to an outside app', async () => {

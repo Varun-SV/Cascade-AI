@@ -20,7 +20,9 @@ import type { EscalationContext,
   TaskComplexity,
   TierRole,
   T2Result,
-  T3Result
+  T3Result,
+  SkillOffer,
+  TokenUsage,
 } from '../types.js';
 import { CascadeRouter } from './router/index.js';
 import { SpendLog } from './router/spending.js';
@@ -108,7 +110,8 @@ import {
 import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
 import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
-import { SkillChoice } from './skills/choice.js';
+import { askedFor, HeldReply, offerToQuickAnswer, SkillChoice, skillBlock } from './skills/choice.js';
+import { withoutReasoning } from '../utils/reasoning.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -2580,7 +2583,7 @@ ${prompt}`
     if (this.config.fastAnswer?.autoSimple !== false && !pinnedTier && !givesImage) {
       if (this.looksLikeSmallTalk(routingPrompt, options.conversationHistory)) {
         this.recordDecision('complexity', 'Simple — heuristic: small talk → direct answer (no worker, no classifier call)');
-        return this.runFastAnswer(options, startMs, taskId, { auto: true });
+        return this.runFastAnswer(options, startMs, taskId, { auto: true, smallTalk: true });
       }
       // A short question answered from knowledge: one call, as the bare model would.
       if (this.looksLikeShortQuestion(routingPrompt, options.conversationHistory)) {
@@ -3237,7 +3240,7 @@ ${prompt}`
     options: CascadeRunOptions,
     startMs: number,
     taskId: string,
-    { auto = false }: { auto?: boolean } = {},
+    { auto = false, smallTalk = false }: { auto?: boolean; smallTalk?: boolean } = {},
   ): Promise<CascadeRunResult> {
     this.steering?.close(); // one call, with nobody to pass a change to: what is said now is for the next run
     const tier: TierRole = 'T2'; // mid quality/cost
@@ -3321,23 +3324,45 @@ ${prompt}`
     // With an image, let the router pick a vision-capable model instead of pinning.
     const requireVision = !!options.images?.length;
     let result: Awaited<ReturnType<CascadeRouter['generate']>> | undefined;
+    const show = (text: string): void => {
+      if (!text) return;
+      streamed += text;
+      this.emit('stream:token', { tierId: 'fast', text, primary: true });
+      options.streamCallback?.({ text, finishReason: null });
+    };
+    const ask = (rules: string, held?: HeldReply) => this.router.generate(
+      tier,
+      { messages, systemPrompt: systemPrompt + rules, maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
+      (chunk) => show(held ? held.push(chunk.text) : chunk.text),
+      requireVision,
+    );
+    const skills = smallTalk ? undefined : this.router.getSkills();
+    const offer = offerToQuickAnswer(skills);
+    let skill: SkillOffer | undefined;
+    /** Of a first call that only asked for a skill. */
+    let spent: TokenUsage | undefined;
+    const by = () => (skill ? { skill: skill.name } : {});
     try {
-      result = await this.router.generate(
-        tier,
-        { messages, systemPrompt, maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
-        (chunk) => {
-          streamed += chunk.text;
-          this.emit('stream:token', { tierId: 'fast', text: chunk.text, primary: true });
-          options.streamCallback?.({ text: chunk.text, finishReason: null });
-        },
-        requireVision,
-      );
+      const held = offer ? new HeldReply() : undefined;
+      result = await ask(offer, held);
+      const wanted = held ? askedFor(result.content) : undefined;
+      if (wanted === undefined) show(held?.rest() ?? '');
+      else {
+        skill = skills?.use(skills.key(wanted), 'Direct Request');
+        this.emit('tier:status', { tierId: 'fast', role: tier, status: 'ACTIVE', model: servedLabel(result), ...by() });
+        spent = result.usage;
+        const before = streamed;
+        streamed = '';
+        result = await ask(skillBlock(skill));
+        // Thinking that a model's own template opened looks like an answer until it closes.
+        if (before) this.emit('stream:replace', { tierId: 'fast', text: withoutReasoning(result.content || streamed), primary: true });
+      }
     } catch (err) {
       // Mirror the orchestrated path: a cancel resolves (with whatever streamed)
       // rather than rejecting, so the host can flag the turn cancelled.
       if (err instanceof CascadeCancelledError || options.signal?.aborted) {
         this.emit('run:cancelled', { taskId, reason: err instanceof Error ? err.message : 'Task cancelled' });
-        this.emit('tier:status', { tierId: 'fast', role: tier, status: 'COMPLETED', model: servedLabel(result) });
+        this.emit('tier:status', { tierId: 'fast', role: tier, status: 'COMPLETED', model: servedLabel(result), ...by() });
         const stats = this.router.getRunStats();
         return {
           output: streamed,
@@ -3364,7 +3389,7 @@ ${prompt}`
       // path returns early, so detach it here or the next run leaks listeners.
       this.router.setRunSignal(undefined);
     }
-    this.emit('tier:status', { tierId: 'fast', role: tier, status: 'COMPLETED', model: servedLabel(result) });
+    this.emit('tier:status', { tierId: 'fast', role: tier, status: 'COMPLETED', model: servedLabel(result), ...by() });
     // No decision entry here. The ROUTER emits `failover` for this transition
     // already, and the listener installed in init() records it — adding a
     // second one gave /why duplicate entries for a single switch and inflated
@@ -3377,8 +3402,8 @@ ${prompt}`
       sessionId: options.sessionId ?? '',
       taskId,
       usage: {
-        inputTokens: result.usage?.inputTokens ?? 0,
-        outputTokens: result.usage?.outputTokens ?? 0,
+        inputTokens: (spent?.inputTokens ?? 0) + (result.usage?.inputTokens ?? 0),
+        outputTokens: (spent?.outputTokens ?? 0) + (result.usage?.outputTokens ?? 0),
         totalTokens: stats.totalTokens,
         estimatedCostUsd: stats.totalCostUsd,
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),

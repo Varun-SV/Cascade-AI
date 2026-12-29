@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { SkillChoice, SKILLS_SHOWN } from './choice.js';
+import { askedFor, HeldReply, SkillChoice, SKILLS_SHOWN } from './choice.js';
 import type { SkillOffer, ToolCall } from '../../types.js';
 import { BaseTool } from '../../tools/base.js';
-import { about, FAIL, piece, plan, section, start } from '../test-support/engine.js';
+import { about, FAIL, model, piece, plan, section, start, type Script } from '../test-support/engine.js';
 
 const skill = (name: string, description = '', instructions = `HOW TO: ${name}`): SkillOffer => ({ id: `id-${name}`, name, description, instructions });
 const report = skill('Weekly report', 'Status reports for the team, short and in bullets');
@@ -228,6 +228,60 @@ describe('a run that may choose skills', () => {
     expect(list).toContain('Weekly report');
     // By the person's words, not by what the host put around them.
     expect(list).not.toContain('Poems');
+  });
+
+  /** One whose depth is not set: a short question gets a quick answer. */
+  const quick = async (work: Script['work']) => {
+    const r = await start('T3', { work }, { hold: true, config: { routing: {} } });
+    r.router['getSelector'] = () => ({ getCandidatesForTier: () => [model('middle')], selectForTier: () => model('middle') });
+    r.router['ensureProvider'] = () => {};
+    return r;
+  };
+
+  it('lets a quick answer take one up: one call where none fits, a second one with it where one does', async () => {
+    const biology = skill('Biology teacher', 'Teaches biology to children');
+    for (const [prompt, more] of [['What is photosynthesis?', {}], ['Tell me all about photosynthesis', { fastAnswer: true }]] as const) {
+      const r = await quick((a) => (/HOW TO/.test(a.system) ? 'Plants eat light.' : '[[skill:k1]]'));
+      const said: string[] = [];
+      const by: Array<string | undefined> = [];
+      r.cascade.on('skill:used', (e: { id: string }) => said.push(e.id));
+      r.cascade.on('tier:status', (e: { skill?: string }) => by.push(e.skill));
+      const { output, usage } = await r.cascade.run({ prompt, ...more, skills: [biology, poems] });
+      expect(output).toBe('Plants eat light.');
+      expect(r.asked.map((a) => [a.system.includes('Teaches biology to children'), a.system.includes('HOW TO: Biology teacher')])).toEqual([[true, false], [false, true]]);
+      expect(r.asked[0]!.system).not.toContain('HOW TO');
+      expect(said).toEqual([biology.id]);
+      expect(by.at(-1)).toBe('Biology teacher');
+      expect(usage.totalTokens).toBe(4); // Both calls.
+      expect(usage.inputTokens + usage.outputTokens).toBe(4);
+    }
+    const none = await quick(() => 'It is how plants live.');
+    expect((await none.cascade.run({ prompt: 'What is photosynthesis?', skills: [biology, poems] })).output).toBe('It is how plants live.');
+    expect(none.asked).toHaveLength(1);
+    // One that does not exist is no reason for no answer.
+    const wrong = await quick((a) => (a.nth === 1 ? '[[skill:k7]]' : 'An answer.'));
+    expect((await wrong.cascade.run({ prompt: 'What is photosynthesis?', skills: [biology] })).output).toBe('An answer.');
+    expect(wrong.asked[1]!.system).not.toMatch(/SKILLS the user has|HOW TO/);
+    // A greeting is only answered.
+    const hi = await quick(() => 'Hello!');
+    await hi.cascade.run({ prompt: 'hi', skills: [biology] });
+    expect(hi.asked.map((a) => a.system).join()).not.toContain('Biology');
+  });
+
+  it('shows of a quick answer all but the asking for a skill, whatever pieces it comes in', () => {
+    const shown = (...pieces: string[]) => { const h = new HeldReply(); const now = pieces.map((p) => h.push(p)); return { now, end: askedFor(pieces.join('')) === undefined ? h.rest() : '' }; };
+    expect(shown('Plants', ' eat', ' light.')).toEqual({ now: ['Plants', ' eat', ' light.'], end: '' });
+    expect(shown('[[', 'ski', 'll:k', '1]]')).toEqual({ now: ['', '', '', ''], end: '' });
+    expect(shown('`[[skill:k1]]`').now).toEqual(['']);
+    // Asked for, and gone on all the same.
+    expect(shown('[[skill:k1]]', '\nPlants').now).toEqual(['', '']);
+    // Begins alike, and is an answer.
+    expect(shown('[[', '1, 2], [3, 4]]')).toEqual({ now: ['', '[[1, 2], [3, 4]]'], end: '' });
+    expect(shown('[[')).toEqual({ now: [''], end: '[[' });
+    // What it thinks before it asks is not shown as an answer; before an answer, it comes with it.
+    expect(shown('<th', 'ink>', 'Biology fits.', '</think>', '[[skill:k1]]').now.join('')).toBe('');
+    expect(shown('<think>', 'Hm.', '</think>\n', 'Plants').now).toEqual(['', '', '', '<think>Hm.</think>\nPlants']);
+    expect([askedFor('[[skill: K1 ]]'), askedFor('<think>x</think>\n[[skill:k2]]'), askedFor('Use [[skill:k2]]'), askedFor('')]).toEqual(['K1', 'k2', undefined, undefined]);
   });
 
   it('asks for nothing of the kind where there are none', async () => {

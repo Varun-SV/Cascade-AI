@@ -8,6 +8,7 @@
  * the few that are shown are picked here, by their words, without a model.
  */
 import type { SkillOffer } from '../../types.js';
+import { splitReasoning } from '../../utils/reasoning.js';
 
 /** More than a handful, and models choose worse. */
 export const SKILLS_SHOWN = 5;
@@ -146,6 +147,48 @@ export function offerToWorker(choice: SkillChoice | undefined, tool: string | un
 SKILLS the user has, each a way of doing some kind of work. If one clearly fits what is asked, call ${tool} with its key before you start, and follow what it says. Most work needs none: when in doubt, go on without, and say nothing about them.
 ${list}
 ` : '';
+}
+
+/** A quick answer is one call without tools. It asks for a skill by saying this in the place of an answer, and is asked again. */
+const ASK = '[[skill:';
+/** What may stand around it. */
+const DRESS = /^[\s`*"']+/;
+
+/** What a quick answer is told of them. */
+export function offerToQuickAnswer(choice: SkillChoice | undefined): string {
+  const list = choice?.block();
+  return list ? `
+
+SKILLS the user has, each a way of doing some kind of work. If one clearly fits what is asked, reply with only ${ASK}<key>]], such as ${ASK}k1]], and nothing else: you are then given its instructions and asked again. Most questions need none: when in doubt, answer, and say nothing about skills.
+${list}` : '';
+}
+
+/** The skill that a reply asks for, as it names it. */
+export function askedFor(reply: string): string | undefined {
+  return /^\[\[skill:([^\]\n]*)\]\]/i.exec(splitReasoning(reply).answer.replace(DRESS, ''))?.[1]!.trim();
+}
+
+/** A quick answer as it comes in, held back for as long as it may be asking for a skill. */
+export class HeldReply {
+  private held = '';
+  private begun = false;
+
+  /** What can be shown now. */
+  push(text: string): string {
+    if (this.begun) return text;
+    this.held += text;
+    const answer = splitReasoning(this.held).answer.replace(DRESS, '').toLowerCase();
+    const open = !answer || answer.startsWith(ASK) || [ASK, '<think>', '<thinking>', '<reasoning>'].some((o) => o.startsWith(answer));
+    return open ? '' : this.rest();
+  }
+
+  /** What is left of it, when it was an answer after all. */
+  rest(): string {
+    this.begun = true;
+    const all = this.held;
+    this.held = '';
+    return all;
+  }
 }
 
 /** The only worker of a run has nobody to choose for it: it takes one up itself. */
