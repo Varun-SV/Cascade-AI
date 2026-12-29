@@ -135,7 +135,8 @@ const notShown = name => new ProjectError(name + ' is not shown: it is hidden or
 
 /**
  * `folders`: [{ name, path }], the folders of the project. With more than one, a path begins
- * with the name of its folder. `drafts`: the text of files that are open and not saved.
+ * with the name of its folder. `drafts`: the text of files that are open and not saved, by their
+ * path, or null where it is too long to be handed over.
  */
 function projectReader(folders) {
   const roots = Promise.all(folders.map(async folder => ({ ...folder, real: await fs.realpath(folder.path) })));
@@ -179,6 +180,19 @@ function look(folders, roots) {
     }
   }
 
+  /**
+   * The folders whose rules count for one of the project, down to itself. Undefined: the repository
+   * around it ignores it, or a folder on the way to it. Then all of it is ignored.
+   */
+  async function chainOf(root) {
+    const chain = [];
+    for (const at of [...await above(root.real), root.real]) {
+      if (chain.length && await ignored(chain, at, true)) return undefined;
+      chain.push(at);
+    }
+    return chain;
+  }
+
   /** Git's own order: a file further in counts more, and in one file the last rule that fits. */
   async function ignored(chain, full, folder) {
     for (const at of [...chain].reverse()) {
@@ -193,7 +207,7 @@ function look(folders, roots) {
   async function files(at) {
     const all = [];
     let more = false;
-    const starts = at.root ? [at] : await Promise.all((await roots).map(async root => ({ root, way: '', chain: [...await above(root.real), root.real] })));
+    const starts = at.root ? [at] : (await Promise.all((await roots).map(async root => ({ root, way: '', chain: await chainOf(root) })))).filter(start => start.chain);
     const todo = starts.slice();
     // A folder after the other, from the top: in a project that is too large, what lies deepest is missing.
     for (let n = 0; n < todo.length && !more; n++) {
@@ -246,7 +260,8 @@ function look(folders, roots) {
       way = rest.join('/');
       if (!root) throw new ProjectError('This project has several folders. Begin a path with the name of one: ' + all.map(r => r.name).join(', '));
     }
-    const chain = [...await above(root.real), root.real];
+    const chain = await chainOf(root);
+    if (!chain) throw new ProjectError((root.name || 'This folder') + ' is ignored by the repository it lies in, so nothing of it is shown. The user can add files to the message.');
     if (!way) {
       if (wanted === 'file') throw new ProjectError('Give the path of a file.');
       return { root, way, chain, folder: true };
@@ -279,7 +294,8 @@ function look(folders, roots) {
   }
 
   async function content(full, drafts, most) {
-    if (Object.hasOwn(drafts, full)) return drafts[full].length <= most ? masked(drafts[full]) : null;
+    // In the editor it reads otherwise than on the disk. Where that is too much, it is said, never the saved text instead.
+    if (Object.hasOwn(drafts, full)) return typeof drafts[full] === 'string' && drafts[full].length <= most ? masked(drafts[full]) : null;
     const { size } = await fs.stat(full);
     if (size > most) return null;
     const raw = await fs.readFile(full);
@@ -301,7 +317,9 @@ function look(folders, roots) {
     async file_read(input, drafts) {
       const at = await find(input.path, 'file');
       const all = await content(at.real, drafts, limits.fileBytes);
-      if (all === null) throw new ProjectError(at.name + ' is too large to read. Use grep on it.');
+      if (all === null) {
+        throw new ProjectError(at.name + (Object.hasOwn(drafts, at.real) ? ' is open with changes that are not saved, and too large to read like that. The user can save it.' : ' is too large to read. Use grep on it.'));
+      }
       if (all === undefined) throw new ProjectError(at.name + ' is no text file.');
       const lines = all.split(/\r?\n/);
       const from = Math.max(1, Math.floor(Number(input.offset)) || 1);
@@ -341,7 +359,8 @@ function look(folders, roots) {
       const wanted = input.glob ? matcher(String(input.glob)) : () => true;
       const { all, more } = await within(input.path, true);
       const rows = [], seen = [];
-      let size = 0, skipped = 0, full = false, searched = 0;
+      const skipped = [];
+      let size = 0, full = false, searched = 0;
       const put = row => {
         if (full) return;
         if (size + row.length > limits.out || rows.length >= (mode === 'content' ? limits.lines * (1 + around) : limits.paths)) { full = true; return; }
@@ -360,7 +379,7 @@ function look(folders, roots) {
         // Some at once, as most of the time goes into waiting for the disk.
         if (n % 32 === 0) ahead = chosen.slice(n, n + 32).map(text);
         const body = await ahead[n % 32];
-        if (body === null) skipped++;
+        if (body === null) skipped.push(file.name);
         if (typeof body !== 'string') continue;
         searched++;
         const lines = body.split(/\r?\n/);
@@ -384,7 +403,7 @@ function look(folders, roots) {
       }
       if (!rows.length) rows.push(`Nothing matches ${input.pattern} in ${searched} files.`);
       if (full) rows.push('(There is more. Narrow the search with path or glob.)');
-      if (skipped) rows.push(`(${skipped} very large files were not searched.)`);
+      if (skipped.length) rows.push('(Too large, so not searched: ' + skipped.slice(0, 10).join(', ') + (skipped.length > 10 ? ` and ${skipped.length - 10} more` : '') + ')');
       if (more) rows.push('(The project is very large. Not all of it was searched: give a path.)');
       return { output: rows.join('\n'), ...(mode === 'content' ? { seen } : {}) };
     },

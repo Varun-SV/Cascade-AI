@@ -107,7 +107,7 @@ test('a long file comes in parts, and what is no text is said', async t => {
   await refused(read('file_read', { path: 'bytes.dat' }), /no text file/);
   await refused(read('file_read', { path: 'huge.txt' }), /too large/);
   await refused(read('file_read', { path: 'win.txt', offset: 9 }), /has 3 lines/);
-  assert.match((await read('grep', { pattern: 'y' })).output, /1 very large files were not searched/);
+  assert.match((await read('grep', { pattern: 'y' })).output, /\(Too large, so not searched: huge\.txt\)$/);
 });
 
 test('a search shows lines, paths or counts, and stays small', async t => {
@@ -166,6 +166,23 @@ test('.gitignore is read as git reads it', t => {
     assert.deepEqual(ours, all.filter(name => git.has(name)), JSON.stringify(list));
   }
   assert.ok(hits > 24, 'git ignored something for most of them: ' + hits);
+});
+
+test('a folder that the repository around it ignores is not shown when it is opened itself', async t => {
+  const root = folder({ '.gitignore': 'local/\n/tools/made\n', 'local/notes.txt': 'words', 'local/in/deep.txt': 'words', 'tools/made/x.txt': 'words', 'app/a.txt': 'words' }, t);
+  execFileSync('git', ['init', '-q', root]);
+  for (const at of ['local', 'local/in', 'tools/made']) {
+    const read = reader(path.join(root, at), 'opened');
+    for (const [tool, input] of [['glob', { pattern: '**' }], ['grep', { pattern: 'words' }], ['file_list', {}], ['file_read', { path: 'notes.txt' }]]) {
+      await refused(read(tool, input), /opened is ignored by the repository it lies in/);
+    }
+  }
+  // Beside another folder of the project it is left out, and the other one is there.
+  const both = projectReader([{ name: 'local', path: path.join(root, 'local') }, { name: 'app', path: path.join(root, 'app') }]);
+  assert.equal((await both('grep', { pattern: 'words' })).output, 'app/a.txt:1:words');
+  // A repository of its own in there has only its own rules, as in Git.
+  execFileSync('git', ['init', '-q', path.join(root, 'local')]);
+  assert.equal((await reader(path.join(root, 'local'))('glob', { pattern: '**' })).output, 'in/deep.txt\nnotes.txt');
 });
 
 test('a file that has become a link since it was listed is not searched', async t => {
@@ -315,6 +332,21 @@ test('a run reads the project, unsaved changes too, and says which files', async
   s.call('5', 'file_read', { path: 'a.js' });
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(s.sent.length, 4);
+});
+
+test('of a file that is not saved, the saved text is never given as if it were the current one', async t => {
+  const root = folder({ 'app.js': 'saved', 'big.log': 'saved', 'c.js': 'saved' }, t);
+  const doc = (name, text) => ({ isDirty: true, uri: uri(path.join(root, name)), getText: () => text });
+  const s = session(root, { workspace: { textDocuments: [doc('big.log', 'typed '.repeat(3_000_000)), doc('app.js', 'typed'), { ...doc('c.js', 'x'), isDirty: false }] } }, t);
+  s.read.take({ key: 'k', open: true });
+  s.call('app', 'file_read', { path: 'app.js' });
+  s.call('big', 'file_read', { path: 'big.log' });
+  s.call('all', 'grep', { pattern: 'saved|typed' });
+  await s.until(4);
+  const by = id => s.sent.find(one => one.frame.id === id).frame;
+  assert.equal(by('app').output, '1\ttyped');
+  assert.match(by('big').error, /big\.log is open with changes that are not saved, and too large/);
+  assert.equal(by('all').output, 'app.js:1:typed\nc.js:1:saved\n(Too large, so not searched: big.log)');
 });
 
 test('a search that never ends is stopped, and the others are answered', async t => {

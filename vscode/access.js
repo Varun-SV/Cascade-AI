@@ -108,16 +108,16 @@ function projectSession({ folders, workspace, account, owner, send, signal, onSe
     if (!call.cancelled) void answer({ v: 1, t: 'result', id, ...result });
   }
 
-  /** Files that are open and not saved, as they are in the editor. */
+  /** Files that are open and not saved, as they are in the editor. The small ones first: a huge one must not crowd them out. */
   async function drafts() {
     const all = {};
-    let left = 4_000_000;
-    for (const doc of workspace.textDocuments || []) {
-      if (!doc.isDirty || doc.uri.scheme !== 'file') continue;
-      const text = doc.getText();
-      if ((left -= text.length) < 0) break;
-      const full = await realpath(doc.uri.fsPath).catch(() => undefined);
-      if (full) all[full] = text;
+    let left = 16_000_000;
+    const open = (workspace.textDocuments || []).filter(doc => doc.isDirty && doc.uri.scheme === 'file')
+      .map(doc => ({ path: doc.uri.fsPath, text: doc.getText() })).sort((a, b) => a.text.length - b.text.length);
+    for (const { path: at, text } of open) {
+      const full = await realpath(at).catch(() => undefined);
+      // Null: it has changed, and what is on the disk is not what the user sees.
+      if (full) all[full] = (left -= text.length) >= 0 ? text : null;
     }
     return all;
   }
