@@ -2276,7 +2276,7 @@ export class CascadeRouter extends EventEmitter {
     return this.steering;
   }
 
-  /** The skills this run may choose from for its parts, for its tiers. Set per run. */
+  /** The skills this run may choose from, and which of them its request calls for. Set per run. */
   setSkills(skills: SkillChoice | undefined): void {
     this.skills = skills;
   }
@@ -2310,7 +2310,7 @@ export class CascadeRouter extends EventEmitter {
    * as llama.cpp, vLLM or LM Studio — is loopback or a private range. A cloud
    * endpoint does NOT qualify, however its pricing is configured.
    */
-  private isPrivateModel(model: ModelInfo): boolean {
+  isPrivateModel(model: ModelInfo): boolean {
     return isPrivateEndpoint(model, this.config?.providers ?? []);
   }
 

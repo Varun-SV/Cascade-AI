@@ -163,7 +163,7 @@ export class ReasoningStream {
 }
 
 /** How many trailing characters of `text` could be the start of `tag`. */
-export function partialTagTail(text: string, tag: string): number {
+function partialTagTail(text: string, tag: string): number {
   const lower = text.toLowerCase();
   for (let n = Math.min(tag.length - 1, lower.length); n > 0; n--) {
     if (lower.endsWith(tag.slice(0, n))) return n;

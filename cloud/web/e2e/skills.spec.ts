@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-// "Automatic skill": whoever divides the work gives a part the skill that fits it, and the page says which.
+// "Automatic skill": one call decides which skills fit, whoever divides the work says for which part, and the page says so.
 
 const PASS = JSON.stringify({ completeness: 'pass', correctness: 'pass', compliance: 'pass', notes: '' });
 const piece = (id: string, title: string, skill?: string) => ({ subtaskId: id, subtaskTitle: title, description: title, expectedOutput: 'x', constraints: [], peerT3Ids: [], dependsOn: [], ...(skill ? { skill } : {}) });
@@ -10,7 +10,8 @@ const piece = (id: string, title: string, skill?: string) => ({ subtaskId: id, s
 /** A model on this computer that divides the work in two and gives the first part the skill named "Weekly numbers". */
 function startModel(): Promise<{ url: string; told: string[]; close: () => Promise<void> }> {
   const told: string[] = [];
-  const answerTo = (message: string): string => {
+  const answerTo = (message: string, all: string): string => {
+    if (message.startsWith('Which of the skills')) return JSON.stringify({ skills: [/- (k\d+): Weekly numbers/.exec(all)?.[1]] });
     if (message.startsWith('Self-test')) return PASS;
     if (message.startsWith('Decompose')) return JSON.stringify([piece('a', 'Write the numbers up', /- (k\d+): Weekly numbers/.exec(message)?.[1]), piece('b', 'Look up the suppliers')]);
     if (message.includes('Execute the following subtask')) { told.push(message); return 'One part of it.'; }
@@ -28,7 +29,7 @@ function startModel(): Promise<{ url: string; told: string[]; close: () => Promi
     req.on('end', () => {
       const { messages } = JSON.parse(body) as { messages: Array<{ content: string | Array<{ text?: string }> }> };
       const last = messages.at(-1)!.content;
-      const text = answerTo(typeof last === 'string' ? last : last.map((p) => p.text ?? '').join(''));
+      const text = answerTo(typeof last === 'string' ? last : last.map((p) => p.text ?? '').join(''), body);
       const chunk = (delta: object, finish_reason: string | null = null) =>
         `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'stub-model', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });

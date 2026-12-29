@@ -12,6 +12,7 @@ import type { EscalationContext,
   CascadeRunOptions,
   CascadeRunResult,
   ConversationMessage,
+  ModelInfo,
   ImageAttachment,
   PermissionRequest,
   ProviderType,
@@ -110,8 +111,7 @@ import {
 import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
 import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
-import { askedFor, HeldReply, offerToQuickAnswer, SecondReply, SkillChoice, skillBlock } from './skills/choice.js';
-import { withoutReasoning } from '../utils/reasoning.js';
+import { SkillChoice, skillBlock } from './skills/choice.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -161,6 +161,9 @@ ${prompt}`;
 
 /** How long the small model has to say what a message sent mid-run is, before the next one is asked. */
 const SORT_TIMEOUT_MS = 15_000;
+
+/** How long it may take to say which skills a request calls for. */
+const SKILLS_TIMEOUT_MS = 20_000;
 
 export class Cascade extends EventEmitter {
   private router: CascadeRouter;
@@ -2485,12 +2488,49 @@ ${prompt}`
     const said = new Set<string>();
     // "And now the same for March": what it is about was said before.
     const before = (options.conversationHistory ?? []).filter((m) => m.role === 'user' && typeof m.content === 'string').slice(-2).map((m) => m.content as string);
-    return new SkillChoice(options.skills, [...before, options.shownPrompt ?? options.routingPrompt ?? options.prompt].join('\n'), (skill, title) => {
+    return new SkillChoice(options.skills, options.shownPrompt ?? options.routingPrompt ?? options.prompt, before, (skill, title) => {
       this.recordDecision('skill', `“${skill.name}” for “${isInternalTaskLabel(title) ? 'Your request' : title}”`);
       if (said.has(skill.id)) return;
       said.add(skill.id);
       this.emit('skill:used', { id: skill.id, name: skill.name });
     });
+  }
+
+  /**
+   * Which of them the request calls for, by one small call. If it fails, the work is done without one: that is no reason to stop.
+   * `by`: who is asked, where the run does not ask the model that also judges the size of a request. What the user
+   * gave to a model of their own is not shown to another one for this, also when theirs does not answer.
+   */
+  private async decideSkills(signal?: AbortSignal, by: { tier: TierRole; model?: ModelInfo } = { tier: this.router.quickTier() }): Promise<TokenUsage | undefined> {
+    const skills = this.router.getSkills();
+    let spent: TokenUsage | undefined;
+    if (!skills) return undefined;
+    const limit = AbortSignal.timeout(SKILLS_TIMEOUT_MS);
+    const model = by.model ?? this.router.getTierModel(by.tier);
+    const own = !!model && this.router.isPrivateModel(model);
+    try {
+      await skills.decide(async (rules, what) => {
+        const { content, usage } = await this.router.generate(by.tier, {
+          ...(by.model ? { model: by.model } : {}),
+          ...(own ? { forceLocal: true } : {}),
+          messages: [{ role: 'user', content: what }],
+          systemPrompt: rules,
+          // It thinks for a moment, unlike the size check: measured, a small model that answered at once
+          // took a wrong skill for 29 % of the requests that call for none, and for none of them when it
+          // thought first. That took 0.3 s more.
+          thinking: 'low',
+          maxTokens: 2_000,
+          temperature: 0,
+          signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        });
+        spent = usage;
+        return content;
+      });
+    } catch (err) {
+      if (signal?.aborted) return spent; // Stopped: the next call says so.
+      this.recordDecision('skill', `None: which skills fit could not be decided (${limit.aborted ? 'it took too long' : err instanceof Error ? err.message : String(err)})`);
+    }
+    return spent;
   }
 
   private async runWithHooks(options: CascadeRunOptions): Promise<CascadeRunResult> {
@@ -2637,13 +2677,15 @@ ${prompt}`
     if (forced) {
       complexity = forced;
       this.recordDecision('complexity', `${forced} — depth set to ${depthLabel(depthForTier(forceTier))} (routing.forceTier=${forceTier})`);
+      // Without the size check nothing has gone to the strongest model yet, and a run of this depth may never ask it.
+      const quick = this.router.quickTier();
+      await this.decideSkills(options.signal, { tier: quick === 'T1' && forceTier !== 'auto' && forceTier ? forceTier : quick });
     } else {
-      complexity = await this.determineComplexity(
-        routingPrompt,
-        options.workspacePath || process.cwd(),
-        options.conversationHistory,
-        options.complexityHint,
-      );
+      // Both at once: neither needs the other's answer.
+      [complexity] = await Promise.all([
+        this.determineComplexity(routingPrompt, options.workspacePath || process.cwd(), options.conversationHistory, options.complexityHint),
+        this.decideSkills(options.signal),
+      ]);
     }
 
     this.telemetry.capture('cascade:session_start', {
@@ -3330,35 +3372,21 @@ ${prompt}`
       this.emit('stream:token', { tierId: 'fast', text, primary: true });
       options.streamCallback?.({ text, finishReason: null });
     };
-    const ask = (rules: string, held?: { push(text: string): string }) => this.router.generate(
-      tier,
-      { messages, systemPrompt: systemPrompt + rules, maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
-      (chunk) => show(held ? held.push(chunk.text) : chunk.text),
-      requireVision,
-    );
-    const skills = smallTalk ? undefined : this.router.getSkills();
-    const offer = offerToQuickAnswer(skills);
-    let skill: SkillOffer | undefined;
-    /** Of a first call that only asked for a skill. */
+    let skills: SkillOffer[] = [];
     let spent: TokenUsage | undefined;
-    const by = () => (skill ? { skill: skill.name } : {});
+    const by = () => (skills.length ? { skill: skills.map((s) => s.name).join(', ') } : {});
     try {
-      const held = offer ? new HeldReply() : undefined;
-      result = await ask(offer, held);
-      const wanted = held ? askedFor(result.content) : undefined;
-      if (wanted === undefined) show(held?.rest() ?? '');
-      else {
-        skill = skills?.use(skills.key(wanted), 'Direct Request');
-        this.emit('tier:status', { tierId: 'fast', role: tier, status: 'ACTIVE', model: servedLabel(result), ...by() });
-        spent = result.usage;
-        const before = streamed;
-        streamed = '';
-        const second = new SecondReply(before);
-        result = await ask(skillBlock(skill), second);
-        show(second.rest());
-        // It said something before it asked: only the answer is the answer.
-        if (withoutReasoning(before).trim()) this.emit('stream:replace', { tierId: 'fast', text: withoutReasoning(result.content || streamed), primary: true });
-      }
+      const choice = smallTalk ? undefined : this.router.getSkills();
+      // By the model the user named for quick answers, or one of their own. Otherwise by the small one.
+      if (choice) spent = await this.decideSkills(options.signal, options.fastAnswerModel || this.router.isPrivateModel(model) ? { tier, model } : undefined);
+      skills = choice?.use(choice.every(), 'Direct Request') ?? [];
+      if (skills.length) this.emit('tier:status', { tierId: 'fast', role: tier, status: 'ACTIVE', model: servedLabel(result), ...by() });
+      result = await this.router.generate(
+        tier,
+        { messages, systemPrompt: systemPrompt + skillBlock(skills), maxTokens: 2048, budgetClass: 'final', ...(requireVision ? {} : { model }) },
+        (chunk) => show(chunk.text),
+        requireVision,
+      );
     } catch (err) {
       // Mirror the orchestrated path: a cancel resolves (with whatever streamed)
       // rather than rejecting, so the host can flag the turn cancelled.

@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
-- **Cascade can choose the skill, for each agent by itself.** On the website, pick **Automatic skill** in the message box. Whoever plans the work gives a section or a single worker the skill that fits it, from your own and the built-in ones, or none. The agents view says who works by which.
-  - Skills are chosen by their name and description. Whoever chooses sees one line of each, and only the agent that was given one reads its instructions, so having many costs little more.
-  - A skill holds only for the part of the work it is for. "Only the message, nothing else" in a skill for customer replies doesn't make Cascade leave out the other thing you asked for. A single worker can take up one for each part.
+- **Cascade can choose the skill, for each agent by itself.** On the website, pick **Automatic skill** in the message box. Before the work begins one small call decides which of your own and the built-in skills your request calls for, often none. Each goes to the part of the work it is for. The agents view says who works by which.
+  - Skills are chosen by their name and description. Only that one call sees the list, a line of each, and it is made while Cascade judges how big the request is. So having many slows nothing down and costs little more.
+  - A skill holds only for the part of the work it is for. "Only the message, nothing else" in a skill for customer replies doesn't make Cascade leave out the other thing you asked for. A single worker can follow one for each part, up to three.
   - What you ask for wins over a skill. A skill you pick by hand still applies to the whole chat, and General assistant stays the default.
   - In the SDK: `run({ skills })`, and `skill:used` says which were.
 
