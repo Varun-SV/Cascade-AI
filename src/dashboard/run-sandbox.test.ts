@@ -169,6 +169,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(await ended).toMatchObject({ sessionId: 'chat', stopped: true });
     expect([ran, runs]).toEqual([[], []]);
     await expect.poll(() => server.isWorking()).toBe(false);
+    expect((server as unknown as { store: MemoryStore }).store.listRuntimeSessions().map((s) => [s.sessionId, s.status])).toEqual([['chat', 'COMPLETED']]);
   });
 
   it('is not run at all where the sandbox can\'t start, or there is none of that name', async () => {

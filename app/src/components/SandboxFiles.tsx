@@ -18,7 +18,10 @@ function save(name: string, bytes: Uint8Array): void {
 function Files({ place, from: sandbox }: ReturnType<typeof filesOf>[number]) {
   const [files, setFiles] = useState<SandboxFile[]>([]);
   const [problem, setProblem] = useState('');
-  useEffect(() => { sandbox.files().then(setFiles, () => setProblem('The files could not be read.')); }, [sandbox]);
+  useEffect(() => {
+    sandbox.files().then(setFiles, () => setProblem('The files could not be read.'));
+    void sandbox.lost?.().then((lost) => { if (lost.length) setProblem(`Another chat needed the ${PLACES[place].label}, and this could not be kept: ${lost.join(', ')}.`); });
+  }, [sandbox, place]);
   if (!files.length && !problem) return null;
   const { label } = PLACES[place];
   return (

@@ -694,5 +694,7 @@ def list_files():
     for d, _, fs in os.walk(HOME):
         for n in fs:
             full = os.path.join(d, n)
-            out.append({"path": os.path.relpath(full, HOME), "size": os.path.getsize(full)})
+            # A link that leads nowhere is not a file, and must not keep the others from being listed.
+            if os.path.isfile(full):
+                out.append({"path": os.path.relpath(full, HOME), "size": os.path.getsize(full)})
     return json.dumps(sorted(out, key=lambda x: x["path"]))

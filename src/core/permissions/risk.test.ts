@@ -65,9 +65,20 @@ describe('assessShell: what asks, by kind', () => {
 
   it('names the log an option of robocopy writes, and asks about an option it does not know', () => {
     for (const c of ['robocopy a b /E /LOG:/var/log/x.txt', 'robocopy a b /unilog+:../x.txt', 'robocopy a b /SAVE:/tmp/job', 'robocopy a b /E /WHAT:x', 'copy a.txt /etc', 'move a.txt /tmp', 'xcopy a b /EXCLUDE:/x']) expect([c, sh(c).level]).toEqual([c, 'risky']);
-    // Inside the project it is a write like any other: the checkpoint is asked about it.
-    const log = sh('robocopy a b /E /R:3 /MT:8 /COPY:DAT /LOG+:logs/copy.txt');
-    expect([log.level, log.writes?.some((p) => p.endsWith(path.join('logs', 'copy.txt')))]).toEqual(['recoverable', true]);
+  });
+
+  it('names every place a copy writes, wherever its options stand', () => {
+    const writes = (c: string) => { const r = sh(c); return [r.level, ...(r.writes ?? []).map((p) => path.relative(root, p)).sort()]; };
+    // The checkpoint is asked about the copy and about the log.
+    for (const c of ['robocopy a b /E /R:3 /MT:8 /COPY:DAT /LOG+:logs/copy.txt', 'robocopy /LOG:logs/copy.txt a b /E', 'robocopy a b *.txt *.md /LOG:logs/copy.txt']) expect([c, writes(c)]).toEqual([c, ['recoverable', 'b', path.join('logs', 'copy.txt')]]);
+    for (const c of ['copy -Destination b.txt -Path a.txt', 'Copy-Item a.txt b.txt -Force', 'cp --target-directory=b.txt a.txt', 'cp -t b.txt a.txt', 'cp a.txt b.txt']) expect([c, writes(c)]).toEqual([c, ['recoverable', 'b.txt']]);
+    expect(writes('copy sub/a.txt')).toEqual(['recoverable', 'a.txt']);
+    for (const c of ['cp --target-directory=/etc a.txt', 'cp -t /etc a.txt', 'Copy-Item a.txt -Destination:/etc']) expect([c, sh(c).category]).toEqual([c, 'outside-project']);
+  });
+
+  it('asks about what no checkpoint takes back: the registry, attributes and who may open a file', () => {
+    for (const c of ['robocopy a b /REG /R:3', 'robocopy a b /SEC', 'robocopy a b /COPYALL', 'robocopy a b /COPY:DATSOU', 'robocopy a b /SECFIX', 'robocopy a b /A+:R', 'xcopy a b /O', 'xcopy a b /X']) expect([c, sh(c).level]).toEqual([c, 'risky']);
+    expect(sh('robocopy a b /REG').reason).toContain('robocopy /REG may change more');
   });
 
   it('options of cmd are no paths, but one that deletes asks, and so does a path that only looks like one', () => {

@@ -6,7 +6,8 @@
 import { useSyncExternalStore } from 'react';
 import type { Socket } from 'socket.io-client';
 import { attachSandboxBridge } from '@cascade/sandbox/bridge.js';
-import type { BrowserSandbox, SandboxRuntime } from '@cascade/sandbox/sandbox.js';
+import type { FilesFrom } from '@cascade/sandbox/kept.js';
+import type { SandboxRuntime } from '@cascade/sandbox/sandbox.js';
 import { holdSandbox, keptFilesOf, linuxVmImage, ownedSandbox, sandboxesInApp } from '@cascade/sandbox/tab.js';
 
 export type Place = 'here' | SandboxRuntime;
@@ -34,8 +35,8 @@ export function useStarting(chat: string): string | null {
 }
 
 /** What a chat has in its sandboxes, also in one that was closed to make room for another chat's. */
-export const filesOf = (chat: string): Array<{ place: SandboxRuntime; from: Pick<BrowserSandbox, 'files' | 'read'> }> =>
-  (['python', 'linux'] as const).flatMap((place) => [ownedSandbox(place, { chat }, false), keptFilesOf(place, chat)].flatMap((from) => (from ? [{ place, from }] : [])));
+export const filesOf = (chat: string): Array<{ place: SandboxRuntime; from: FilesFrom }> =>
+  (['python', 'linux'] as const).flatMap((place) => [ownedSandbox(place, { chat }, false) as FilesFrom | null, keptFilesOf(place, chat)].flatMap((from) => (from ? [{ place, from }] : [])));
 
 let ready: Promise<void> | undefined;
 /** Looks once which sandboxes this build has. */

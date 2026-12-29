@@ -139,7 +139,8 @@ describe('in the desktop app, where files stay until it is closed', () => {
         return { ok: true, output: '' };
       },
       files: async () => (status === 'ready' ? [...disk].map(([path, b]) => ({ path, size: b.length })) : []),
-      read: async (path: string) => { if (path === 'broken') throw new Error('no'); return disk.get(path)!; },
+      // One of them takes the whole VM down with it.
+      read: async (path: string) => { if (path === 'hangs') status = 'idle'; if (path === 'broken' || path === 'hangs') throw new Error('no'); if (status !== 'ready') throw new Error('it was started again, and is empty'); return disk.get(path)!; },
       onStatus: () => () => {}, dispose: vi.fn(() => { status = 'idle'; disk.clear(); }),
     };
     vms.push(vm as unknown as (typeof vms)[number]);
@@ -169,5 +170,20 @@ describe('in the desktop app, where files stay until it is closed', () => {
     await again.boot();
     expect([await names(again), await names(keptFilesOf('linux', 'a'))]).toEqual([['out/sum.csv'], ['too-large.bin']]);
     expect(new TextDecoder().decode(await again.read('out/sum.csv'))).toBe('1234');
+  });
+
+  it('says which files could not be kept, and takes the small ones before one that may bring it down', async () => {
+    vms = [];
+    resetSandboxesForTest(inMemory);
+    sandboxesInApp(null);
+    const first = ownedSandbox('linux', { chat: 'a' })!;
+    await first.boot();
+    for (const [path, text] of [['larger-still', 'x'.repeat(300)], ['hangs', 'x'.repeat(200)], ['broken', 'xy'], ['sum.csv', '1234']] as const) await write(first, path, text);
+    await ownedSandbox('linux', { chat: 'b' })!.boot();
+    const kept = keptFilesOf('linux', 'a')!;
+    expect([await names(kept), await kept.lost!()]).toEqual([['sum.csv'], ['broken', 'hangs', 'larger-still']]);
+    // Also when the chat has its sandbox again, where they are not.
+    await ownedSandbox('linux', { chat: 'a' })!.boot();
+    expect([await names(keptFilesOf('linux', 'a')), await keptFilesOf('linux', 'a')!.lost!()]).toEqual([[], ['broken', 'hangs', 'larger-still']]);
   });
 });

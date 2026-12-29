@@ -536,10 +536,10 @@ export class DashboardServer {
         });
         this.throttledBroadcast('workspace');
       } catch (err) {
-        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
-        this.captureWhy(sessionId, cascade);
-        // Stopped while its sandbox was getting ready is a stop, not a failure.
+        // Stopped while its sandbox was getting ready is a stop, not a failure, and is kept as other stops are.
         const stopped = err instanceof SandboxRunError && abortController.signal.aborted;
+        this.persistRunEnd(sessionId, title, prompt, undefined, stopped ? 'COMPLETED' : 'FAILED', undefined, cascade.filesOfRun?.());
+        this.captureWhy(sessionId, cascade);
         this.noteEnd(sessionId, stopped ? 'stopped' : 'failed');
         if (stopped) this.emitToSessionClients(socketId, sessionId, 'session:complete', { sessionId, result: { output: '' }, stopped: true });
         else this.emitToSessionClients(socketId, sessionId, 'session:error', {
@@ -795,23 +795,29 @@ export class DashboardServer {
     const opened: MemoryStore[] = [];
     try {
       const kept = path.join(globalDir(), 'projects');
+      const closed: string[] = [];
       // Not those set aside, of an earlier folder in the same place.
       for (const name of fs.existsSync(kept) ? fs.readdirSync(kept).filter((n) => /-[0-9a-f]{12}$/.test(n)) : []) {
         const file = path.join(kept, name, STATE.memoryDb);
         if (!fs.existsSync(file)) continue;
-        try { opened.push(new MemoryStore(file)); } catch (err) {
-          // Another project's that can't be opened doesn't matter here. With its own nothing would be deleted, and that has to be said.
+        try { opened.push(new MemoryStore(file)); } catch {
           let of = '';
           try { of = (JSON.parse(fs.readFileSync(path.join(kept, name, 'project.json'), 'utf8')) as { path?: string }).path ?? ''; } catch { /* not known whose it is */ }
-          if (matches(of)) throw err;
+          closed.push(of || name);
         }
       }
       const stores = [...new Set([this.store, ...this.folderStores.values(), ...opened])];
       const ids = [...new Set(stores.flatMap((store) => store.chatsIn(matches)))];
       if (ids.some((id) => this.isBusy(id))) return null;
+      // One that can't be opened may hold chats of this project: its own does, and so does another where this
+      // computer's list knows of one that was not found. Nothing is deleted then, rather than taken off the list only.
+      const listed = this.getGlobalStore().chatsIn(matches);
+      if (closed.some(matches) || (closed.length > 0 && listed.some((id) => !ids.includes(id)))) {
+        throw new Error(`The chats kept with ${closed.join(', ')} could not be opened, and some of this project are there. Nothing was deleted.`);
+      }
       this.deleteChats(ids, stores);
       // What this computer's list still has of it, though the chat itself is gone.
-      for (const id of this.getGlobalStore().chatsIn(matches)) this.getGlobalStore().deleteRuntimeSession(id);
+      for (const id of listed) this.getGlobalStore().deleteRuntimeSession(id);
       return ids;
     } finally { for (const store of opened) store.close(); }
   }
@@ -1906,7 +1912,11 @@ export class DashboardServer {
     this.app.delete('/api/projects', auth, (req: Request, res: Response) => {
       const folder = (req.body as { folder?: unknown } | undefined)?.folder;
       if (typeof folder !== 'string') { res.status(400).json({ error: 'No project was named, so nothing was deleted.' }); return; }
-      const ids = this.deleteProject(folder);
+      let ids: string[] | null;
+      try { ids = this.deleteProject(folder); } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
       if (!ids) { res.status(409).json({ error: 'busy' }); return; }
       res.json({ ok: true, ids });
       this.socket.broadcast('runtime:refresh', { scope: 'workspace' });

@@ -66,7 +66,7 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
       });
     } catch { say(`${project.name} could not be deleted. Try again.`); return; }
     if (res.status === 409) { say(`Cascade is at work in ${project.name}. Stop that first.`); return; }
-    if (!res.ok) { say(`${project.name} could not be deleted. Try again.`); return; }
+    if (!res.ok) { say(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `${project.name} could not be deleted. Try again.`); return; }
     const { ids } = (await res.json()) as { ids: string[] };
     for (const id of ids) dispatch(removeSession(id));
     if (here && ids.includes(here)) emptyChat();

@@ -8,6 +8,11 @@
 import type { BrowserSandbox, SandboxFile } from './sandbox.js';
 
 interface Held { path: string; bytes: Uint8Array }
+/** What was in it, and the names of what could not be taken out: nobody is to think that those are still there. */
+interface Kept { files: Held[]; lost: string[] }
+
+/** The files of a chat, to be looked at and saved. */
+export type FilesFrom = Pick<BrowserSandbox, 'files' | 'read'> & { lost?: () => Promise<string[]> };
 
 function base64(bytes: Uint8Array): string {
   let out = '';
@@ -16,37 +21,44 @@ function base64(bytes: Uint8Array): string {
 }
 
 export class KeptFiles {
-  private readonly held = new Map<string, Promise<Held[]>>();
+  private readonly held = new Map<string, Promise<Kept>>();
 
   /** Takes the files out of a sandbox, then closes it. */
   take(key: string, sandbox: BrowserSandbox): void {
     const before = this.held.get(key);
-    const files = (async () => {
+    const files = (async (): Promise<Kept> => {
       const out: Held[] = [];
-      try {
-        for (const { path } of await sandbox.files()) {
-          // One that can't be read does not keep the others from being kept.
-          await sandbox.read(path).then((bytes) => out.push({ path, bytes }), () => undefined);
+      let lost: string[] = [];
+      // One that is not running has nothing in it, and asking it for a file would start it again.
+      if (sandbox.status === 'ready') {
+        // The small ones first: should a large one take the sandbox down, the least is gone with it.
+        const there = await sandbox.files().then((all) => [...all].sort((a, b) => a.size - b.size), () => null);
+        if (!there) lost = ['all of its files'];
+        for (const { path } of there ?? []) {
+          const bytes = sandbox.status === 'ready' ? await sandbox.read(path).catch(() => null) : null;
+          if (bytes) out.push({ path, bytes }); else lost.push(path);
         }
-      } catch { /* it stopped by itself: nothing is in it any more */ }
+      }
       sandbox.dispose();
-      const now = new Set(out.map((f) => f.path));
-      return [...((await before) ?? []).filter((f) => !now.has(f.path)), ...out];
+      const had = await before;
+      const now = new Set([...out.map((f) => f.path), ...lost]);
+      return { files: [...(had?.files ?? []).filter((f) => !now.has(f.path)), ...out], lost: [...new Set([...(had?.lost ?? []).filter((p) => !now.has(p)), ...lost])] };
     })();
     this.held.set(key, files);
   }
 
   /** What is kept for a chat, to be looked at and saved as from a sandbox. Null where there is nothing. */
-  of(key: string): Pick<BrowserSandbox, 'files' | 'read'> | null {
+  of(key: string): FilesFrom | null {
     const held = this.held.get(key);
     if (!held) return null;
     return {
-      files: async (): Promise<SandboxFile[]> => (await held).map((f) => ({ path: f.path, size: f.bytes.length })),
+      files: async (): Promise<SandboxFile[]> => (await held).files.map((f) => ({ path: f.path, size: f.bytes.length })),
       read: async (path) => {
-        const file = (await held).find((f) => f.path === path);
+        const file = (await held).files.find((f) => f.path === path);
         if (!file) throw new Error(`No such file: ${path}`);
         return file.bytes;
       },
+      lost: async () => (await held).lost,
     };
   }
 
@@ -58,12 +70,13 @@ export class KeptFiles {
     const boot = (): Promise<void> => (started ??= (async () => {
       await sandbox.boot();
       const left: Held[] = [];
-      for (const file of await held) {
+      const { files, lost } = await held;
+      for (const file of files) {
         const put = await sandbox.call('file_write', { path: file.path, content: base64(file.bytes), encoding: 'base64' });
         if (!put.ok) left.push(file); // too large to go in again, say: it can still be saved from here
       }
       if (this.held.get(key) !== held) return;
-      if (left.length) this.held.set(key, Promise.resolve(left)); else this.held.delete(key);
+      if (left.length || lost.length) this.held.set(key, Promise.resolve({ files: left, lost })); else this.held.delete(key);
     })().catch((e: unknown) => { started = undefined; throw e; }));
     return Object.create(sandbox, {
       boot: { value: boot },

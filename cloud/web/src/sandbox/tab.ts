@@ -10,7 +10,7 @@
 
 import v86Wasm from 'v86/build/v86.wasm?url';
 import { createLinuxSandbox, createPythonSandbox, type BrowserSandbox, type LinuxVmImage, type SandboxRuntime } from './sandbox.js';
-import { KeptFiles } from './kept.js';
+import { KeptFiles, type FilesFrom } from './kept.js';
 import { runnerOrigin } from './runnerFrame.js';
 
 /**
@@ -132,7 +132,7 @@ export function ownedSandbox(runtime: SandboxRuntime, owner: SandboxOwner, creat
 }
 
 /** The files of a chat's sandbox that was closed to make room, where the host keeps them. */
-export const keptFilesOf = (runtime: SandboxRuntime, chat: string): Pick<BrowserSandbox, 'files' | 'read'> | null => kept?.of(chatKey(runtime, chat)) ?? null;
+export const keptFilesOf = (runtime: SandboxRuntime, chat: string): FilesFrom | null => kept?.of(chatKey(runtime, chat)) ?? null;
 
 /** A first-turn run was named: its provisional sandbox is that chat's from now on. */
 export function adoptRunSandbox(runId: string, conversationId: string): void {

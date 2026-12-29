@@ -85,6 +85,7 @@ export function createLinuxSandbox(opts: { image: LinuxVmImage; where?: string; 
     bootMessage: { type: 'boot', image: opts.image, memoryMB: LINUX_VM_MEMORY_MB },
     callLimitMs: opts.callLimitMs ?? CALL_LIMIT_MS,
     bootLimitMs: opts.bootLimitMs ?? LINUX_BOOT_LIMIT_MS,
+    readLimitMs: opts.callLimitMs ?? CALL_LIMIT_MS,
   });
 }
 
@@ -97,6 +98,8 @@ function createWorkerSandbox(spec: {
   bootMessage: Record<string, unknown>;
   callLimitMs: number;
   bootLimitMs: number;
+  /** For one file to be read. The VM's serial port carries about 1 MB a second, so a large one takes a minute or more. */
+  readLimitMs?: number;
 }): BrowserSandbox {
   const makeWorker = spec.makeWorker;
   const callLimit = spec.callLimitMs;
@@ -197,7 +200,7 @@ function createWorkerSandbox(spec: {
     }),
     read: (path) => serial(async () => {
       await boot();
-      return ask<Uint8Array>({ type: 'read', path }, 30_000);
+      return ask<Uint8Array>({ type: 'read', path }, spec.readLimitMs ?? 30_000);
     }),
     onStatus: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     dispose: () => { stop('The sandbox was closed.'); setStatus('idle'); },

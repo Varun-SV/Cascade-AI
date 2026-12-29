@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { STATE, statePath } from '../config/project-state.js';
+import { STATE, globalDir, statePath } from '../config/project-state.js';
 import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { MemoryStore } from '../memory/store.js';
 import type { CascadeConfig } from '../types.js';
@@ -128,5 +128,25 @@ describe.skipIf(!hasSqlite)('deleting chats', () => {
     expect([a.there.chatsIn(() => true), b.there.chatsIn(() => true), a.global.chatsIn(() => true).sort()]).toEqual([['s2'], ['o2'], ['o2', 's2']]);
     expect(left()).toEqual(['a1', 'a2', 'b1', 'none']);
     for (const s of [a.there, a.global, b.there, b.global]) s.close();
+  });
+
+  it('deletes nothing where chats of the project are kept in a place that can\'t be opened, whosever it is', async () => {
+    // Another project's, by its name, which cannot be opened now.
+    const kept = path.join(globalDir(), 'projects', 'other-0123456789ab');
+    fs.mkdirSync(path.join(kept, STATE.memoryDb), { recursive: true });
+    fs.writeFileSync(path.join(kept, 'project.json'), JSON.stringify({ path: '/work/other' }));
+    const global = new MemoryStore(path.join(dir, GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE));
+    const list = (id: string) => { const time = new Date(5_000).toISOString(); global.upsertRuntimeSession({ sessionId: id, title: id, workspacePath: '/work/shop', status: 'COMPLETED', startedAt: time, updatedAt: time }); };
+    list('a1'); list('there');
+    await settle();
+    const [status, said] = await ask('/projects', JSON.stringify({ folder: '/work/shop' }));
+    expect([status, said['error']]).toEqual([500, expect.stringMatching(/kept with \/work\/other could not be opened.*Nothing was deleted/)]);
+    expect([left(), global.chatsIn(() => true).sort()]).toEqual([['a1', 'a2', 'b1', 'none'], ['a1', 'there']]);
+    // Where every chat this computer knows of is found, another project's broken history is in nobody's way.
+    global.deleteRuntimeSession('there');
+    await settle();
+    expect((await ask('/projects', JSON.stringify({ folder: '/work/shop' })))[0]).toBe(200);
+    global.close();
+    fs.rmSync(kept, { recursive: true, force: true });
   });
 });
