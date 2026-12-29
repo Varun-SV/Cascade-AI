@@ -285,6 +285,8 @@ test('when the screen turns, the chat stays, and Back closes the window over it 
   try {
     await signIn(page, model.url);
     await page.setViewportSize({ width: 1024, height: 740 });
+    // Not in the moment in which it turns: nothing can be typed in the chat before it is in sight.
+    await expect(page.getByRole('button', { name: 'Close sidebar' })).toBeVisible();
     await page.getByLabel('Message Cascade').fill('Half a thought');
     await page.getByRole('button', { name: 'Account' }).click();
     await page.getByRole('menuitem', { name: 'Settings' }).click();
