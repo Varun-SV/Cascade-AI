@@ -130,6 +130,9 @@ pre { padding: 10px; overflow: auto; margin: 0 }
 textarea { resize: none; width: 100%; color: var(--vscode-input-foreground, var(--fg)); outline: none !important;
   display: block; line-height: 1.5; min-height: 3.4em; max-height: 25vh; padding: .2em 4px; margin: 2px 0 6px }
 textarea::placeholder, input::placeholder { color: var(--vscode-input-placeholderForeground, var(--quiet)) }
+#project { color: var(--quiet) }
+#project[aria-pressed="true"] { color: var(--link); background: color-mix(in srgb, var(--link) 14%, transparent) }
+#project.off { opacity: .5 }
 .toolbar { gap: 3px }
 #send, #stop { margin-left: auto; border-radius: 9px }
 #send:disabled { opacity: .55 }
@@ -189,7 +192,7 @@ option { background: var(--vscode-dropdown-background, var(--bg)) }
   width: 14px; height: 14px; color: var(--quiet);
   transform: rotate(-90deg); transition: transform .16s;
 }
-.activity[open] > summary > svg:last-child, .thinking[open] > summary > svg:last-child { transform: rotate(0) }
+.activity[open] > summary > svg:last-child, .looked[open] > summary > svg:last-child, .thinking[open] > summary > svg:last-child { transform: rotate(0) }
 .activity-title { font-weight: 550; margin-right: auto }
 .agent-count { color: var(--quiet); white-space: nowrap }
 .activity-icon { display: inline-grid; place-items: center; width: 15px; height: 16px; flex: none; color: var(--quiet) }
@@ -216,13 +219,14 @@ option { background: var(--vscode-dropdown-background, var(--bg)) }
 .agent-state { color: var(--quiet); font-size: .96em; justify-self: end; text-align: right }
 .agent[data-status="ACTIVE"] .agent-state { color: var(--link) }
 .agent-model { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.thinking { margin: 0 6px 6px; background: var(--tint); border-radius: 7px }
-.thinking summary { font-weight: 550; gap: 6px; padding: 8px }
-.thinking summary svg:first-child { color: var(--link); width: 15px; height: 15px }
-.thinking summary svg:last-child { margin-left: auto }
-.notes { padding: 1px 10px 10px; max-height: min(33vh, 300px); overflow-y: auto; user-select: text }
+.thinking, .looked { margin: 0 6px 6px; background: var(--tint); border-radius: 7px }
+:is(.thinking, .looked) summary { font-weight: 550; gap: 6px; padding: 8px }
+:is(.thinking, .looked) summary svg:first-child { color: var(--link); width: 15px; height: 15px }
+:is(.thinking, .looked) summary svg:last-child { margin-left: auto }
+.notes, .files { padding: 1px 10px 10px; max-height: min(33vh, 300px); overflow-y: auto; user-select: text }
 .notes > div + div:not([hidden]) { margin-top: 7px }
 .notes > div > div { color: var(--fg); white-space: pre-wrap; margin-top: 2px; line-height: 1.55 }
+.files > .path { margin-top: 2px; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); font-size: .92em }
 .notes strong { color: var(--quiet); font-size: .91em }
 .activity-facts { padding: 8px 10px; border-top: 1px solid var(--line) }
 .no-events { margin: 6px 0 }

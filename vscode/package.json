@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Ask about your code and watch a team of AI agents plan, do the work and check the answer. Works with your own AI providers.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "varunsv",
   "preview": true,
   "license": "MIT",
@@ -261,13 +261,20 @@
           "default": true,
           "scope": "application",
           "order": 3,
-          "description": "Agents may search the web and read pages for an answer."
+          "markdownDescription": "Agents may search the web and read pages for an answer. While they can read your project the web is off, unless you allow it with the next setting."
+        },
+        "cascadeAi.webSearchWithProject": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "order": 4,
+          "markdownDescription": "Agents may search the web **while they can read your project**. A search goes to a search service and can contain words from your code. They still cannot open addresses of their own then."
         },
         "cascadeAi.extendedContext": {
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "order": 4,
+          "order": 5,
           "description": "Shorten what is too long for the model, so that it can still be answered. Without this such a request fails."
         },
         "cascadeAi.dashboardPort": {
@@ -289,7 +296,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",

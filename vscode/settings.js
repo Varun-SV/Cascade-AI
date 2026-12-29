@@ -38,21 +38,27 @@ function serviceAddress(value) {
 const thinkingLevels = ['auto', 'off', 'low', 'medium', 'high'];
 const tokensOf = characters => Math.ceil(characters / 3.5);
 
+/** Whether the agents may search the web while they read a project. */
+const searches = config => (config.get('webSearch') ?? true) === true;
+const searchesWithProject = config => searches(config) && config.get('webSearchWithProject') === true;
+
 /** The settings as a request takes them. A limit that Cascade cannot keep is said, not left out: it would cost more than was allowed. */
-function runOptions(config, characters = 0) {
+function runOptions(config, characters = 0, project = false) {
   const thinking = config.get('thinking');
   const limit = config.get('spendingLimit') ?? 0;
   if (limit !== 0 && !(typeof limit === 'number' && limit >= 0.05 && limit <= 25)) {
     throw new CascadeError('Your spending limit has to be between 0.05 and 25 US dollars, or 0 for Cascade’s usual one. Change it in the Cascade AI settings.');
   }
-  // Several agents read what is attached. The usual 200,000 tokens of a run are gone at once with a big file.
-  const tokens = Math.min(2_000_000, tokensOf(characters) * 8);
+  // Several agents read what is attached, or look through the project. The usual 200,000 tokens of a run are gone at once with that.
+  const tokens = Math.min(2_000_000, Math.max(project ? 1_000_000 : 0, tokensOf(characters) * 8));
   return {
     ...(thinking !== 'auto' && thinkingLevels.includes(thinking) ? { thinking } : {}),
     ...(limit ? { max_cost_usd: limit } : {}),
-    ...(config.get('webSearch') ?? true) === true ? {} : { web_search: false },
+    // With the project open a search could carry the user's code, so it takes a setting of its own.
+    ...(project ? { web_search: searchesWithProject(config) } : !searches(config) ? { web_search: false } : {}),
     ...(config.get('extendedContext') === false ? {} : { extended_context: true }),
     ...(tokens > 200_000 ? { max_tokens_per_run: tokens } : {}),
+    ...(project ? { workspace: true } : {}),
   };
 }
 
@@ -70,11 +76,11 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
   const write = list => list.length ? secrets.store(keysName, JSON.stringify(list)) : secrets.delete(keysName);
 
   /** What goes with a request beside its messages. Without keys here Cascade takes the ones saved for apps. */
-  async function forRequest(characters) {
+  async function forRequest(characters, project) {
     const keys = await read();
     return {
       ...(keys.length ? { providers: keys.map(({ type, apiKey, baseUrl }) => ({ type, apiKey, ...(baseUrl ? { baseUrl } : {}) })) } : {}),
-      cascade: runOptions(workspace.getConfiguration('cascadeAi'), characters),
+      cascade: runOptions(workspace.getConfiguration('cascadeAi'), characters, project),
     };
   }
 
@@ -183,4 +189,4 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
   return { count, forRequest, manage };
 }
 
-module.exports = { keysName, runOptions, runSettings, serviceAddress, tokensOf };
+module.exports = { keysName, runOptions, runSettings, searchesWithProject, serviceAddress, tokensOf };

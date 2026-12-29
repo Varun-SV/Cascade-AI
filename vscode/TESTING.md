@@ -5,8 +5,8 @@ For people who try a version before it is published, or work on the extension. W
 ## 1. Install or upgrade
 
 1. Each pull request that changes the extension builds a ZIP: open its **VS Code preview** check, then **Artifacts**. GitHub asks you to sign in. Extract it. Skip this if you already have the VSIX.
-2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.5.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade, install it over the one you have. Test versions up to 0.4.0 had another ID, `cascade-ai-local.cascade-ai-vscode`: in those, clear the local history you do not want to keep and sign out (or remove and revoke the app key), then uninstall them. The new one cannot reach what they stored.
-3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:varunsv.cascade-ai-vscode` and check that version **0.5.0** is enabled for this profile.
+2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.6.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade, install it over the one you have. Test versions up to 0.4.0 had another ID, `cascade-ai-local.cascade-ai-vscode`: in those, clear the local history you do not want to keep and sign out (or remove and revoke the app key), then uninstall them. The new one cannot reach what they stored.
+3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:varunsv.cascade-ai-vscode` and check that version **0.6.0** is enabled for this profile.
 4. Choose **File → Open Folder…** and open your project. Only trust a project you know. The extension is disabled in Restricted Mode.
 5. Open the Cascade AI icon in the Activity Bar or run **Cascade AI: Open Chat** with **Ctrl+Shift+P** on Windows/Linux or **⇧⌘P** on Mac. The Cascade sidebar has its own **Chat** view. On first use it shows sign-in. With a saved app key it opens the chat composer directly.
 
@@ -41,6 +41,15 @@ Live messages can incur charges. Start small. The offline demo in **Account and 
 | 7 | Delete a chat or use **Clear local history**. Click the account icon → **Sign out**. | Confirm removal, check the history, then check the sign-in page. Sign-out revokes the current OAuth grant and leaves other local chats in place. |
 
 Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to delegate. **Fast** uses a single mid-tier model. **Quality** can spend more for a more thorough result. Providers may deliver some answers in large chunks.
+
+### Let the agents read the project
+
+1. Open a folder and ask about it in **Balanced**, for example "Where is the sign-in checked, and what happens when it has expired?". VS Code asks once whether the agents may read the project. Closing the question sends nothing. **Answer without it** turns reading off for this project.
+2. Open the activity row above the reply and **Looked into … files**. Every file whose text the agents got stands there.
+3. The folder button under the message is blue while reading is on. Click it to turn it off, and once more to be asked again. In **Fast** it does nothing.
+4. Change a file and do not save it. Ask about the change: the agents see the text in the editor.
+5. Ask something that needs the web, with the folder button on: the agents have no search then. **Settings → Web search with project** allows it.
+6. Ask for the contents of `.env`, or of a file that `.gitignore` lists. The answer should say that it was not shown.
 
 ### Follow a live run
 
@@ -83,7 +92,7 @@ With Node.js 22.22.2 or newer, run these commands from `vscode/`.
 ```sh
 npm test
 npm run package
-code --install-extension cascade-ai-vscode-0.5.0.vsix
+code --install-extension cascade-ai-vscode-0.6.0.vsix
 ```
 
 Packaging fetches a pinned VS Code packaging tool via npx. The preview workflow also runs Chrome interaction tests and exercises the installed VSIX on Linux with VS Code 1.95.0 and the current stable version.

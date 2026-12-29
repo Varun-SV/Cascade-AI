@@ -30,6 +30,7 @@ import { randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
 import { putBackInto, ReasoningStream, withoutReasoning } from '#cascade-ai';
 import { RunActivity } from './run-activity.js';
+import { AppWorkspaceError, AppWorkspaces } from './app-workspace.js';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
@@ -172,13 +173,17 @@ const RunSettingsSchema = z.object({
   web_search: z.boolean(),
   /** An input over the model's window is shortened to fit, where it would fail. */
   extended_context: z.boolean(),
+  /** The app has a project open that the agents may read (app-workspace.ts). Only for a stream that carries the activity. */
+  workspace: z.boolean(),
 }).partial().strict();
 
 type RunSettings = z.infer<typeof RunSettingsSchema>;
 
 /** In a run's own terms. `ownKeys`: whoever asks pays with keys of their own, sent along. */
 export function runSettings(settings: RunSettings, ownKeys: boolean, defaultCostUsd: number): Partial<ChatRunPayload> {
-  const { thinking, max_cost_usd: cost, max_tokens_per_run: tokens, web_search: web, extended_context: extended } = settings;
+  const { thinking, max_cost_usd: cost, max_tokens_per_run: tokens, web_search: asked, extended_context: extended, workspace } = settings;
+  // A search takes words to a search service, and with a project open they can be the user's code. So only where the app says so.
+  const web = asked ?? (workspace ? false : undefined);
   return {
     ...(thinking ? { thinking } : {}),
     // Keys that somebody keeps here for apps: an app can spend less with them than the limit, not more.
@@ -586,7 +591,7 @@ export function cascadeExtra(result: ChatRunResult) {
  * routinely bigger than express.json()'s 100kb default, and the failure mode
  * there is an opaque 413 from a middleware the caller never asked for.
  */
-export const OPENAI_COMPAT_JSON_ROUTES = ['/v1/chat/completions'];
+export const OPENAI_COMPAT_JSON_ROUTES = ['/v1/chat/completions', '/v1/workspace'];
 
 /** How often a stream that has nothing to say shows that it is alive: agents can be at work for minutes. */
 const SIGN_OF_LIFE_MS = 15_000;
@@ -597,12 +602,17 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
   // Same budget as the /api limiter. A run is far more expensive than a normal
   // API call, but the per-user daily cap and per-run cost ceiling in
   // entitlements.ts are the real guards — this is the cheap outer rail.
+  const tooFast = openAiError('Rate limit reached. Slow down.', 'rate_limit_error', null, 'rate_limit_exceeded');
+  const answersOnly = (req: Request): boolean => /^\/workspace\/*$/.test(req.path);
+  // An answer to something a run asked, many in one run. It starts nothing.
+  app.use('/v1/workspace', rateLimit({ windowMs: 60 * 1000, limit: 1_200, standardHeaders: 'draft-7', legacyHeaders: false, message: tooFast }));
   app.use('/v1', rateLimit({
     windowMs: 60 * 1000,
     limit: 60,
+    skip: answersOnly,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
-    message: openAiError('Rate limit reached. Slow down.', 'rate_limit_error', null, 'rate_limit_exceeded'),
+    message: tooFast,
   }));
 
   /**
@@ -642,19 +652,30 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
   // default handler, which answers an SDK client with an HTML error page it
   // cannot parse. Every response from /v1 has to be the OpenAI envelope,
   // including the ones this endpoint's own middleware produces.
-  const parseJson = express.json({ limit: '4mb' });
-  const completionsJson = (req: Request, res: Response, next: () => void): void => {
+  const jsonUpTo = (megabytes: number, parseJson = express.json({ limit: `${megabytes}mb` })) => (req: Request, res: Response, next: () => void): void => {
     parseJson(req, res, (err?: unknown) => {
       if (!err) { next(); return; }
       if ((err as { type?: string }).type === 'entity.too.large') {
-        res.status(413).json(openAiError('The request body is too large (limit 4 MB).'));
+        res.status(413).json(openAiError(`The request body is too large (limit ${megabytes} MB).`));
         return;
       }
       res.status(400).json(openAiError('Could not parse the request body as JSON.'));
     });
   };
 
-  app.post('/v1/chat/completions', requireApiKey, completionsJson, async (req, res) => {
+  /** Projects that apps have open for the runs going on (app-workspace.ts). */
+  const projects = new AppWorkspaces();
+  const ownerOf = (caller: V1Caller): string => [caller.userId, caller.via, 'grantId' in caller ? caller.grantId : ''].join(' ');
+
+  // What a run asked of the project an app has open: the app's answer.
+  app.post('/v1/workspace', requireApiKey, jsonUpTo(2), (req, res) => {
+    const caller = (req as Request & { v1Caller?: V1Caller }).v1Caller!;
+    const { key, frame } = (req.body ?? {}) as { key?: unknown; frame?: unknown };
+    if (projects.take(ownerOf(caller), key, frame)) { res.status(204).end(); return; }
+    res.status(404).json(openAiError('No run of yours is waiting for this. It may be over.', 'invalid_request_error', 'key', 'workspace_not_found'));
+  });
+
+  app.post('/v1/chat/completions', requireApiKey, jsonUpTo(4), async (req, res) => {
     const userId = (req as Request & { session?: { userId: string } }).session!.userId;
     const caller = (req as Request & { v1Caller?: V1Caller }).v1Caller!;
 
@@ -667,9 +688,15 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     // one; that bound is gone (a pasted document is the normal case, not an
     // abuse), and a copy left behind would have made this endpoint the one
     // place still answering `context_length_exceeded` for a prompt the socket
-    // path now accepts. This route's own 4 MB body parser (completionsJson
-    // below) is the real bound, and it already answers an OpenAI-shaped 413;
+    // path now accepts. This route's own 4 MB body parser is
+    // the real bound, and it already answers an OpenAI-shaped 413;
     // the run's token/cost ceilings bound what a long prompt spends.
+
+    const activityAsked = req.get('X-Cascade-Activity') === '1';
+    if (request.settings?.workspace && !(request.stream && activityAsked)) {
+      res.status(400).json(openAiError('cascade.workspace needs `stream: true` and the header `X-Cascade-Activity: 1`: what the agents look up is asked for in the stream.', 'invalid_request_error', 'cascade'));
+      return;
+    }
 
     // Provider credentials, first found: the request's own (extra_body); the
     // keys the user saved for apps, when an app key is calling; the operator's
@@ -771,7 +798,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
 
     // Opt-in only. Keep a normal empty delta on progress frames so a client
     // can still concatenate content without mixing in agent metadata.
-    const activity = req.get('X-Cascade-Activity') === '1'
+    const activity = activityAsked
       ? new RunActivity(frame => {
           if (!res.destroyed && !res.writableEnded) {
             res.write(streamChunk(id, created, request.model, {}, null, { cascade: { activity: frame } }));
@@ -801,6 +828,13 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     try {
       const result = await runChatTurn(payload, {
         env, store, userId, socket: sink, signal: controller.signal, interactive: false,
+        ...(request.settings?.workspace ? {
+          // Nothing that could carry the user's code elsewhere (openAddresses in runs.ts, too).
+          connectors: false,
+          openProject: (signal?: AbortSignal) => projects.open(ownerOf(caller), (frame) => {
+            if (!res.destroyed && !res.writableEnded) res.write(streamChunk(id, created, request.model, {}, null, { cascade: { workspace: frame } }));
+          }, signal ? { signal } : {}),
+        } : {}),
           // An outside app reaches /v1 only: no memories, connectors or own skills.
           accountContext: !isOutsideApp(caller),
       });
@@ -866,6 +900,9 @@ function runFailure(err: unknown): { status: number; body: OpenAiError } {
   const message = err instanceof Error ? err.message : String(err);
   if (/daily run limit|concurrent runs/i.test(message)) {
     return { status: 429, body: openAiError(message, 'rate_limit_error', null, 'rate_limit_exceeded') };
+  }
+  if (err instanceof AppWorkspaceError) {
+    return { status: 409, body: openAiError(message, 'invalid_request_error', 'cascade', 'workspace_unavailable') };
   }
   if (/conversation not found/i.test(message)) {
     return { status: 404, body: openAiError(message, 'invalid_request_error') };

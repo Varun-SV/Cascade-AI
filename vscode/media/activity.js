@@ -72,13 +72,21 @@ function activityPanel(turn) {
   label.append(icon('chevron'));
   const notes = node('div', '', 'notes');
   summary.append(label, notes);
+  // The files of the project whose text the agents were given.
+  const looked = node('details', '', 'looked');
+  looked.hidden = true;
+  const lookedLabel = node('summary');
+  const lookedCount = node('span');
+  lookedLabel.append(icon('folder'), lookedCount, icon('chevron'));
+  const files = node('div', '', 'files');
+  looked.append(lookedLabel, files);
   const facts = node('div', '', 'small activity-facts');
-  content.append(tree, summary, facts);
+  content.append(tree, summary, looked, facts);
   panel.append(head, content);
   const rows = new Map();
   let current;
 
-  function paintTree(agents) {
+  function paint(agents) {
     const ordered = orderedAgents(agents);
     if (!ordered.length) {
       tree.replaceChildren(node('div', current.status === 'streaming'
@@ -123,6 +131,10 @@ function activityPanel(turn) {
       }
     }
     summary.hidden = !hasNotes;
+    const names = current.looked || [];
+    looked.hidden = !names.length;
+    lookedCount.textContent = names.length === 1 ? 'Looked into 1 file' : 'Looked into ' + (names.length >= 200 ? '200 files or more' : names.length + ' files');
+    if (files.children.length !== names.length) files.replaceChildren(...names.map(name => node('div', name, 'path')));
     const details = metadata(current);
     facts.textContent = details;
     facts.hidden = !details;
@@ -156,11 +168,11 @@ function activityPanel(turn) {
     count.hidden = !agents.length;
     count.textContent = agents.length === 1 ? '1 agent' : agents.length + ' agents';
     head.title = 'View orchestration and model summaries';
-    if (panel.open) paintTree(agents);
+    if (panel.open) paint(agents);
     else panel.tick();
   };
   panel.addEventListener('toggle', () => {
-    if (panel.open) paintTree(current.agents || []);
+    if (panel.open) paint(current.agents || []);
   });
   panel.update(turn);
   return panel;

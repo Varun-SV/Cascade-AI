@@ -15,9 +15,12 @@ for (const how of ['as usual', 'with less motion, set in the system', 'with less
       document.body.append(box);
       const paths = [...box.querySelectorAll('path')];
       const seen = paths.map(() => [] as number[]);
-      for (const start = performance.now(); performance.now() - start < 2_200;) {
+      // Set to each moment, not waited for: a busy computer leaves out frames, the brightest one too.
+      const pulses = box.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation);
+      await Promise.all(pulses.map((a) => a.ready));
+      for (let ms = 0; ms <= 2_200; ms += 20) {
+        for (const a of pulses) { a.pause(); a.currentTime = ms; }
         paths.forEach((p, i) => seen[i]!.push(Number(getComputedStyle(p).opacity)));
-        await new Promise(requestAnimationFrame);
       }
       return paths.map((p, i) => {
         const { animationDelay, animationIterationCount, filter } = getComputedStyle(p);

@@ -85,6 +85,8 @@ export class WorkspaceRunError extends Error {}
 export interface RunWorkspace {
   readonly remote: RemoteWorkspace;
   readonly device: { id: string; name: string };
+  /** It is only looked at: nothing there can be changed or run. */
+  readonly readOnly?: true;
   /** Ends the lease and the connection. Safe to call twice. */
   release(reason?: string): void;
 }

@@ -12,7 +12,7 @@ exports.run = async function run() {
   const fs = require('node:fs');
   const path = require('node:path');
   for (const file of ['media/sidebar.html', 'media/sidebar.css', 'media/sidebar.js', 'media/icon.png',
-    'auth.js', 'activity.js', 'media/activity.js', 'chat.js', 'context.js', 'stream.js']) {
+    'auth.js', 'activity.js', 'media/activity.js', 'chat.js', 'context.js', 'stream.js', 'private.js', 'project.js', 'project-worker.js', 'access.js']) {
     assert.ok(fs.existsSync(path.join(extension.extensionPath, file)), 'Installed ' + file);
   }
   assert.equal(extension.packageJSON.version, manifest.version);
@@ -23,6 +23,19 @@ exports.run = async function run() {
   const hasDemo = () => vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.label === 'Cascade AI · Demo'));
   for (let i = 0; i < 60 && !hasDemo(); i++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.ok(hasDemo(), 'The offline report opened in an editor tab');
+  // A run reads the open project: the installed files, VS Code's own workspace and a real thread.
+  const { openFolders, projectSession } = require(path.join(extension.extensionPath, 'access.js'));
+  const answers = [];
+  const reading = projectSession({
+    folders: openFolders(vscode.workspace), workspace: vscode.workspace, owner: 'me', account: async () => ({ id: 'me', access: 'none' }), signal: new AbortController().signal,
+    send: async (_, options) => { answers.push(JSON.parse(options.body).frame); return new Response(null, { status: 204 }); },
+  });
+  reading.take({ key: 'k', open: true });
+  reading.take({ key: 'k', frame: JSON.stringify({ v: 1, t: 'call', id: 'find', tool: 'glob', input: { pattern: '**/*' } }) });
+  for (let i = 0; i < 100 && answers.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 100));
+  reading.dispose();
+  assert.equal(answers[0]?.label, 'sample');
+  assert.match(answers[1]?.output || answers[1]?.error || 'no answer', /average\.js/);
   await vscode.commands.executeCommand('cascadeAi.openChat');
   await vscode.commands.executeCommand('cascadeAi.newChat');
   await vscode.commands.executeCommand('cascadeAi.history');

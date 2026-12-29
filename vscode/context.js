@@ -4,25 +4,10 @@ const path = require('node:path');
 const { realpath } = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { CascadeError, maxSelection, validateSelection } = require('./cascade');
+const { eligible, privateFile } = require('./private');
 
 const maxChars = 1000000;
 const maxParts = 20;
-const ignored = /(^|\/)(?:\.|node_modules\/|vendor\/|dist\/|out\/|coverage\/|build\/|__pycache__\/|target\/|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$)/i;
-const privateNames = ['.env', '.npmrc', '.netrc', 'credential', 'credentials', 'secret', 'secrets',
-  'id_rsa', 'id_dsa', 'id_ed25519', 'id_ecdsa'];
-const privateExtensions = new Set(['pem', 'key', 'crt', 'p12', 'pfx', 'keystore', 'kdbx']);
-const binary = /\.(?:png|jpg|gif|jpeg|webp|zip|ico|pdf|mp4|wav|gz|bin|so|wasm|exe|dll|class|woff2?|sqlite|db)$/i;
-
-function privateFile(name) {
-  const base = path.posix.basename(name).toLowerCase();
-  return privateNames.some(stem => base === stem || base.startsWith(stem + '.')) ||
-    privateExtensions.has(path.posix.extname(base).slice(1));
-}
-
-function eligible(name) {
-  return name && !path.isAbsolute(name) && !name.includes('..' + '/') &&
-    !ignored.test(name) && !privateFile(name) && !binary.test(name) && !/[\r\n\0]/.test(name);
-}
 
 async function workspacePath(workspace, uri) {
   const root = workspace.getWorkspaceFolder(uri);

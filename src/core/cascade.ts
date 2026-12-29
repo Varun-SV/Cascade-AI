@@ -2726,7 +2726,7 @@ ${prompt}`
         return this.runFastAnswer(options, startMs, taskId, { auto: true, smallTalk: true });
       }
       // A short question answered from knowledge: one call, as the bare model would.
-      if (this.looksLikeShortQuestion(routingPrompt, options.conversationHistory)) {
+      if (!options.projectOpen && this.looksLikeShortQuestion(routingPrompt, options.conversationHistory)) {
         this.recordDecision('complexity', 'Simple — heuristic: short question → direct answer (one call: no worker, no classifier, no self-test)');
         return this.runFastAnswer(options, startMs, taskId, { auto: true });
       }

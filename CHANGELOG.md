@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Answers show tables and rules, and links with their address.
   - A model's thinking never stands in the answer, also where a model on a server of your own doesn't mark where it begins.
   - A selection goes only to the account that was signed in when you agreed to send it.
+- **VS Code preview 0.6.0: the agents read your project.** Ask about the whole project without attaching files. The agents search it, list its folders and read what the question needs, and each reply says which files they looked into.
+  - You allow it once for each project, and the folder button under your message turns it off. They cannot change or run anything. Fast doesn't read the project.
+  - Hidden files, what `.gitignore` lists and files that usually hold secrets stay on your computer, and text that looks like a key is replaced before it is sent. While the agents can read a project, the web is off for them. A setting allows searching, and says that a search can contain words from your code.
+  - Files that are open and not saved are read as they stand in the editor.
+  - Any app can offer this over `/v1`, with `cascade: { workspace: true }`: see the [guide](docs/openai-compat.md). In the SDK: `run({ projectOpen })`, so that a short question isn't answered without a look.
 - **VS Code preview 0.5.0: set up in VS Code, and big files.**
   - Your provider keys can be added, checked and removed in VS Code. They are kept in its secret storage, go with each request, and are not saved by Cascade. Nobody has to save keys on the website for it any more.
   - Settings for a spending limit, how much the models think, web search and long inputs.

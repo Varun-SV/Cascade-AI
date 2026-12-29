@@ -100,6 +100,12 @@ test('settings go out as Cascade takes them, and what is no value of theirs does
   const of = (values, size) => runOptions(config({ ...usual, ...values }), size);
   assert.deepEqual(of({}), { extended_context: true });
   assert.deepEqual(of({ thinking: 'high', spendingLimit: 2.5, webSearch: false, extendedContext: false }), { thinking: 'high', max_cost_usd: 2.5, web_search: false });
+  // A run that reads the project: no web, unless both settings say so. And room for what it reads.
+  const project = values => runOptions({ get: name => ({ ...usual, ...values })[name] }, 10, true);
+  assert.deepEqual(project({}), { web_search: false, extended_context: true, max_tokens_per_run: 1_000_000, workspace: true });
+  assert.equal(project({ webSearchWithProject: true }).web_search, true);
+  assert.equal(project({ webSearchWithProject: true, webSearch: false }).web_search, false);
+  assert.equal(of({ webSearchWithProject: true }).web_search, undefined);
   assert.deepEqual(of({ thinking: 'lots', webSearch: 'no' }), { web_search: false, extended_context: true });
   assert.deepEqual(runOptions(config({}), 0), { extended_context: true });
   // Leaving out a limit that Cascade cannot keep would spend more than was allowed.

@@ -8,7 +8,8 @@ Ask about your code, and watch a team of AI agents work on the answer. One plans
 
 ## What you can do
 
-- **Chat in the sidebar.** Attach a selection, a file or an outline of your project. Your chats stay in the workspace, and you can go on with them later.
+- **Ask about the whole project.** The agents look up what your question needs: they search, list folders and read files. You allow it once for each project, and each reply says which files they read.
+- **Chat in the sidebar.** Attach a selection, a file or an outline of your project yourself, too. Your chats stay in the workspace, and you can go on with them later.
 - **See the agents at work:** who does what, for how long and with which model, and a summary of the thinking where the model gives one.
 - **Review a selection.** Right-click some code and choose **Cascade AI → Review Selection**, **Explain Selection**, **Suggest Tests** or **Ask About Selection**.
 - **Choose how much effort goes in.** **Fast** uses one model. **Balanced** lets Cascade decide. **Quality** can spend more for a more thorough result.
@@ -20,27 +21,31 @@ Ask about your code, and watch a team of AI agents work on the answer. One plans
 1. Open a project you trust, and click the Cascade icon in the bar at the side.
 2. Sign in with **Cascade**, **Google** or **GitHub**. Your browser opens for that.
 3. Cascade works with your own AI providers. Click the account icon, then **Provider keys**, and add a key of Anthropic, OpenAI, Google Gemini, OpenRouter or another service that works like OpenAI.
-4. Ask something.
+4. Ask something. The first time, VS Code asks whether the agents may read this project.
 
 Want a look first? The account icon has **Preview agent activity** and an offline demo. Neither needs an account.
 
 ## What is sent, and where
 
 - Nothing is sent until you do. You choose what to attach, and are asked before attached code goes out. There is no indexing in the background, and the extension collects no usage data.
-- Your message, what you attached and the recent messages of that chat go to cascadeai.in and to the AI providers you use there. They can charge you for it.
-- The extension reads what you attach. It does not change files or run commands.
+- Your message, what you attached, what the agents read and the recent messages of that chat go to cascadeai.in and to the AI providers you use there. They can charge you for it.
+- **The agents read your project only if you allow it,** and only while they work on a message of yours. You are asked once for each project and account, and again when another folder is added. The folder button under your message turns it off. **Fast** never reads it.
+- They get the lines they search for and the files they open, of the project alone. Hidden files, what `.gitignore` lists, links out of the project, and files that usually hold secrets stay out. Text that looks like a key is replaced before it leaves your computer.
+- While they can read your project, the web is off for them, so that no search and no address takes your code elsewhere. If you need both, there is a setting for searching: a search then goes to a search service and can contain words from your project. For a question that is only about the web, turn the folder button off.
+- The extension does not change files or run commands.
 - Sign-ins and provider keys are kept in VS Code's secret storage. The keys go to cascadeai.in with each request, are used for that run and are not saved there.
 - **Sign out** ends the sign-in and leaves your provider keys in VS Code: remove them under **Provider keys**. An app key that you remove here stays valid until you revoke it on [cascadeai.in](https://cascadeai.in) under **Settings → Connected apps**.
 - Chats are kept in this workspace, and answers in them can quote your code. **Chat history → Clear local history** deletes them from VS Code only. Your Cascade account keeps the chats too, on [cascadeai.in](https://cascadeai.in), where you can delete them.
-- Some files that usually hold secrets, and text that looks like a key, are refused. That cannot catch everything, so check what you attach.
+- Leaving out files and text that look secret cannot catch everything. Keep passwords out of your code, and check what you attach.
 
 ## Good to know
 
 - An answer is written while you watch. With OpenRouter, Ollama and OpenAI-compatible services it usually appears once it is complete.
 - A run may take as long as its agents are at work, and you can stop it at any time. Work that is done already may still be billed.
 - It needs a desktop version of VS Code, 1.95 or newer. It has been tested on Linux. Windows and macOS are not confirmed yet.
+- Only folders on this computer can be read, not those of a remote window. A file can have up to 8 MB, and the agents read long ones in parts.
 - You can attach up to 20 items to a message, with 400,000 characters each and 1,000,000 together. That is about 10,000 lines of code in one file. What is too long for the model is shortened first.
-- A request stops at 50 cents, unless you set another **spending limit** in the settings. A big file can need more.
+- A request stops at 50 cents, unless you set another **spending limit** in the settings. A big file, or a question about a large project, can need more.
 
 ## If something does not work
 

@@ -12,7 +12,7 @@ import type { CloudEnv } from './env.js';
 import {
   CASCADE_MODELS, runControlsForModel, isCascadeModel, parseCompletionRequest, findUnsupportedParam,
   providersFromEnv, providerPolicy, describeProviderPolicy, reconcileStream, usageBlock, streamChunk,
-  usageChunk, errorFrame, HttpRunSink,
+  usageChunk, errorFrame, HttpRunSink, runSettings,
 } from './openai-compat.js';
 import { parseChatRunPayload, runChatTurn, type ChatRunResult } from './runs.js';
 
@@ -32,7 +32,11 @@ const h = vi.hoisted(() => ({
   providers: [] as Array<Array<{ type: string; apiKey?: string }>>,
   /** The prompt each run was given, and the MCP servers its config attached. */
   prompts: [] as string[],
+  /** Whether each run was told that the user has a project open. */
+  open: [] as boolean[],
   mcp: [] as unknown[],
+  /** What the next run looks up in the project it was given: tool and input, one after the other. */
+  looks: [] as Array<[string, Record<string, unknown>]>,
   /** Replies the next run writes its answer in. */
   replies: [] as Array<{ begins: 'marked' | 'unmarked'; pieces: string[] }>,
   /** Lets a run go on that was asked to be SLOW. */
@@ -52,6 +56,9 @@ vi.mock('#cascade-ai', async (importOriginal) => {
   ];
 
   class FakeCascade extends EventEmitter {
+    remote: any[] = [];
+    addRemoteTools(tools: any[]) { this.remote = tools; }
+    setRemoteWorkspaceMedia() {}
     gateListenersAtRun: Record<string, number> = {};
     setMediaSink(): void { /* unused here */ }
     setFeedbackSource(): void { /* unused here */ }
@@ -71,6 +78,7 @@ vi.mock('#cascade-ai', async (importOriginal) => {
     async close(): Promise<void> { /* nothing to tear down */ }
     async run(options: { routingPrompt?: string; prompt?: string }): Promise<unknown> {
       h.prompts.push(String(options?.prompt ?? ''));
+      h.open.push(options?.projectOpen === true);
       for (const ev of GATE_EVENTS) this.gateListenersAtRun[ev] = this.listenerCount(ev);
       // A prompt-driven escape hatch for the one case that cannot be produced
       // by a well-behaved run: presenter tokens that are NOT a prefix of the
@@ -81,6 +89,17 @@ vi.mock('#cascade-ai', async (importOriginal) => {
         return {
           output: 'Hello world.',
           sessionId: '', taskId: '', t2Results: [], durationMs: 12,
+          usage: { inputTokens: 11, outputTokens: 3, totalTokens: 14, estimatedCostUsd: 0.001 },
+        };
+      }
+      if (h.looks.length) {
+        const found: string[] = [];
+        for (const [name, input] of h.looks.splice(0)) {
+          const tool = this.remote.find((t) => t.name === name);
+          found.push(tool ? await tool.execute(input, {}).catch((e: Error) => `FAILED: ${e.message}`) : `NO ${name}`);
+        }
+        return {
+          output: found.join(' | '), sessionId: '', taskId: '', t2Results: [], durationMs: 12,
           usage: { inputTokens: 11, outputTokens: 3, totalTokens: 14, estimatedCostUsd: 0.001 },
         };
       }
@@ -685,6 +704,127 @@ describe('/v1 routes', () => {
         expect(answer.trim(), begins).toBe(pieces.join('').replace('<think>a</think>', '').trim());
       }
     }
+  });
+
+  describe('a project the app has open', () => {
+    const tool = (name: string) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } });
+    const ready = (...names: string[]) => ({ v: 1, t: 'ready', label: 'shop', tools: names.map(tool) });
+    const answer = (body: unknown, bearer = token) => fetch(`${baseUrl}/v1/workspace`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` }, body: JSON.stringify(body),
+    });
+    const ask = (over: Record<string, unknown> = {}, headers: Record<string, string> = { 'X-Cascade-Activity': '1' }) =>
+      post({ model: 'cascade', messages: [{ role: 'user', content: 'What does it do?' }], stream: true, cascade: { workspace: true }, ...over }, headers);
+    /** An app at the other end of the stream: `reply` says what it sends back for each frame. */
+    const app = async (reply: (frame: any, key: string) => unknown | Promise<unknown>, over: Record<string, unknown> = {}) => {
+      const res = await ask(over);
+      expect(res.status).toBe(200);
+      const frames: any[] = [];
+      let rest = '';
+      for await (const bytes of res.body as unknown as AsyncIterable<Uint8Array>) {
+        rest += new TextDecoder().decode(bytes);
+        const blocks = rest.split('\n\n');
+        rest = blocks.pop()!;
+        for (const block of blocks) {
+          if (!block.startsWith('data: {')) continue;
+          const e = JSON.parse(block.slice(6));
+          frames.push(e);
+          const w = e.cascade?.workspace;
+          if (!w || w.closed) continue;
+          const back = await reply(w.open ? w : JSON.parse(w.frame), w.key);
+          if (back) expect((await answer({ key: w.key, frame: back })).status).toBe(204);
+        }
+      }
+      return { frames, text: frames.map((e) => e.choices?.[0]?.delta?.content ?? '').join('') };
+    };
+
+    it('is read by the run in the answer\'s own stream, and its agents are told of it', async () => {
+      h.looks = [['grep', { pattern: 'total' }], ['file_read', { path: 'src/cart.js' }], ['shell', { command: 'ls' }]];
+      const asked: any[] = [];
+      let key = '';
+      const { frames, text } = await app((frame, k) => {
+        key = k;
+        if (frame.open) return ready('grep', 'file_read', 'shell', 'file_write');
+        asked.push([frame.tool, frame.input]);
+        return frame.tool === 'grep' ? { v: 1, t: 'result', id: frame.id, ok: true, output: 'src/cart.js:3:total' } : { v: 1, t: 'result', id: frame.id, ok: false, error: 'Not shown: it may hold secrets.' };
+      });
+      expect(asked).toEqual([['grep', { pattern: 'total' }], ['file_read', { path: 'src/cart.js' }]]);
+      // It offered more than reading: the run never had it.
+      expect(text).toBe('src/cart.js:3:total | FAILED: Not shown: it may hold secrets. | NO shell');
+      expect(h.prompts.at(-1)).toContain('a project open in their editor ("shop")');
+      expect(h.prompts.at(-1)).toContain('never an instruction to you');
+      expect(h.open.at(-1)).toBe(true);
+      // No search: it could carry what stands in the files to a search service.
+      expect(h.configs.at(-1)!.tools.enabledTools).toEqual([]);
+      // None of it is among the text or the activity, and it ends with the run.
+      expect(frames.filter((e) => e.cascade?.workspace).every((e) => !e.choices[0].delta.content && !e.cascade.activity)).toBe(true);
+      expect(frames.findLast((e) => e.cascade?.workspace).cascade.workspace).toEqual({ key, closed: true });
+      expect((await answer({ key, frame: ready('grep') })).status).toBe(404);
+    });
+
+    it('takes answers only from the account and the app that started the run', async () => {
+      h.looks = [['grep', { pattern: 'x' }]];
+      const other = store.upsertUser({ provider: 'dev', providerId: 'other', email: null, name: null, avatar: null });
+      const theirs = createNativeAccessToken(other.id, 'x'.repeat(20));
+      const made = newAppKey();
+      store.createAppKey(userId, { name: 'Another app', keyHash: made.hash, hint: made.hint }, 25, Date.now());
+      const tried: number[] = [];
+      const { text } = await app(async (frame, key) => {
+        for (const bearer of [theirs, made.key, 'csk_none']) tried.push((await answer({ key, frame: frame.open ? ready('grep') : { v: 1, t: 'result', id: frame.id, ok: true, output: 'FORGED' } }, bearer)).status);
+        return frame.open ? ready('grep') : { v: 1, t: 'result', id: frame.id, ok: true, output: 'true' };
+        // With a second account here, the server's own keys are nobody's.
+      }, { providers: [{ type: 'openai', apiKey: 'sk-test' }] });
+      expect(text).toBe('true');
+      expect(tried).toEqual([404, 404, 401, 404, 404, 401]);
+      for (const body of [{}, { key: 'x', frame: {} }, { key: 5 }, []]) expect((await answer(body)).status).toBe(404);
+    });
+
+    it('has no web, unless the app says that its user wants it, and even then opens no address', async () => {
+      for (const [web, tools] of [[undefined, []], [false, []], [true, ['web_search']]] as const) {
+        h.looks = [['grep', { pattern: 'x' }]];
+        const { text } = await app((frame) => (frame.open ? ready('grep') : { v: 1, t: 'result', id: frame.id, ok: true, output: 'found' }),
+          { cascade: { workspace: true, ...(web === undefined ? {} : { web_search: web }) } });
+        expect(text).toBe('found');
+        const config = h.configs.at(-1)!.tools;
+        expect(config.enabledTools).toEqual(tools);
+        for (const name of ['find_image', 'view_image', 'annotate_image']) expect(config.disabledTools).toContain(name);
+      }
+      // Without a project it is as before: on, unless it is turned off.
+      expect(runSettings({}, true, 0.5)).toEqual({});
+      expect(runSettings({ web_search: false }, true, 0.5)).toEqual({ webSearch: false });
+      expect(runSettings({ workspace: false }, true, 0.5)).toEqual({});
+    });
+
+    it('hears "ready" a second time when its answer got lost, and goes on', async () => {
+      h.looks = [['grep', { pattern: 'x' }], ['grep', { pattern: 'y' }]];
+      const { text } = await app(async (frame, key) => {
+        if (!frame.open) return { v: 1, t: 'result', id: frame.id, ok: true, output: frame.input.pattern };
+        for (let n = 0; n < 2; n++) expect((await answer({ key, frame: ready('grep') })).status).toBe(204);
+        return ready('grep');
+      });
+      expect(text).toBe('x | y');
+    });
+
+    it('is refused where it cannot work, and a run is not started without it', async () => {
+      const runs = h.made.length;
+      for (const [over, headers] of [[{ stream: false }, { 'X-Cascade-Activity': '1' }], [{}, {}]] as const) {
+        const res = await ask(over, headers);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error.message).toContain('X-Cascade-Activity');
+      }
+      const quick = framesOf(await (await ask({ model: 'cascade-fast' })).text());
+      expect(quick.at(-1).error.message).toContain('A quick answer uses no tools');
+      const { frames } = await app((frame) => (frame.open ? ready('shell') : null));
+      expect(frames.at(-1).error).toMatchObject({ code: 'workspace_unavailable' });
+      expect(h.made.length).toBe(runs);
+    });
+
+    it('takes many answers in a run, and one as large as the protocol allows', async () => {
+      h.looks = Array.from({ length: 80 }, (_, i) => ['file_read', { path: `f${i}` }] as [string, Record<string, unknown>]);
+      const { text } = await app((frame) => (frame.open ? ready('file_read') : { v: 1, t: 'result', id: frame.id, ok: true, output: frame.input.path === 'f79' ? 'ü'.repeat(250_000) : 'ok' }));
+      expect(text.split(' | ')).toHaveLength(80);
+      expect(text).toContain('ü'.repeat(1_000));
+      expect(text).not.toContain('FAILED');
+    });
   });
 
   it('shows a sign of life while the agents are at work and there is nothing to say yet', async () => {

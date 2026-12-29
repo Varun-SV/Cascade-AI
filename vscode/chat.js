@@ -5,6 +5,7 @@ const { CascadeError, maxQuestion, validateSelection } = require('./cascade');
 const { chooseContext, addParts } = require('./context');
 const { patience, streamChat } = require('./stream');
 const { recordActivity, finishActivity } = require('./activity');
+const { projectAccess, projectSession } = require('./access');
 
 const storageKey = 'cascadeAi.chatHistory.v2';
 const empty = () => ({ id: randomUUID(), title: 'New chat', turns: [] });
@@ -15,6 +16,7 @@ const titleOf = text => text.trim().replace(/\s+/g, ' ').slice(0, 72);
 function chatSession({ context, vscode, account, send, update, push, settings }) {
   const { window, workspace } = vscode;
   const storage = context.workspaceState;
+  const access = projectAccess(context, vscode);
   const saved = storage?.get(storageKey);
   let threads = saved?.threads || [];
   let current = threads.find(t => t.id === saved?.selected) || empty();
@@ -23,8 +25,10 @@ function chatSession({ context, vscode, account, send, update, push, settings })
   let streamTimer;
   const refresh = () => { if (!closed) update(); };
 
-  function state() {
+  /** `owner`: the account that is signed in. */
+  function state(owner) {
     return {
+      project: access.state(owner),
       id: current.id, title: current.title, turns: current.turns, busy, running: !!controller,
       history: threads.map(({ id, title, updated }) => ({ id, title, updated })),
       pins: pins.map(({ id, name, text }) => ({ id, name, size: text.length })),
@@ -63,6 +67,13 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     validateSelection(text);
     const saved = await account.current();
     if (!saved) throw new CascadeError('Sign in to Cascade or add an app key before sending.');
+    // A quick answer uses no tools, so it cannot look into the project.
+    let project = false;
+    if (mode !== 'cascade-fast') {
+      const now = access.state(saved.id);
+      project = now === 'ask' ? await access.ask(saved.id) : now === 'on';
+      if (project === undefined) return;
+    }
     const changed = current.owner && current.owner !== saved.id;
     if (pins.length || changed) {
       const detail = [
@@ -78,14 +89,17 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     const signedIn = await account.current();
     if (closed) return;
     if (signedIn?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
+    // Another folder may have been opened while a question was. From here on it is these that were agreed to.
+    const folders = project ? access.agreed(saved.id) : undefined;
+    if (project && !folders) throw new CascadeError('The open folders changed. Send your message again.');
 
-    const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0));
+    const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0), project);
     if (closed) return;
     const turn = {
       id: randomUUID(), question: text, mode, status: 'streaming', answer: '', startedAt: Date.now(),
       attachments: pins.map(p => p.name),
     };
-    const input = { mode, question: text, turns: current.turns.slice(), context: pins, extra };
+    const input = { mode, question: text, turns: current.turns.slice(), context: pins, extra, project };
     if (!current.turns.length) current.title = titleOf(text);
     current.owner = saved.id;
     current.turns.push(turn);
@@ -97,12 +111,20 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     // Coalesce bursts of answer and activity updates. A restored view always
     // receives the full turn through state(), even if it missed some events.
     let activityChanged = false;
+    const reading = project ? projectSession({
+      folders, workspace, account: account.current, owner: saved.id, send, signal: request.signal,
+      onSeen: names => {
+        turn.looked = [...new Set([...turn.looked || [], ...names])].slice(0, 200);
+        activityChanged = true;
+        schedule();
+      },
+    }) : undefined;
     function schedule() {
       if (streamTimer || closed) return;
       streamTimer = setTimeout(() => {
         streamTimer = undefined;
         if (!closed) push({ type: 'partial', id: turn.id, answer: turn.answer,
-          ...(activityChanged ? { agents: turn.agents } : {}) });
+          ...(activityChanged ? { agents: turn.agents, looked: turn.looked } : {}) });
         activityChanged = false;
       }, 60);
     }
@@ -115,7 +137,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
           activityChanged = true;
           schedule();
         }
-      }, waiting.heard);
+      }, waiting.heard, reading?.take);
       Object.assign(turn, result, { status: 'complete' });
     } catch (err) {
       const stopped = request.signal.aborted && request.signal.reason !== 'timeout';
@@ -125,6 +147,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
         : err instanceof CascadeError ? err.message : 'Connection lost. Check your network and Cascade history before retrying.';
     } finally {
       waiting.done();
+      reading?.dispose();
       clearTimeout(streamTimer);
       streamTimer = undefined;
       controller = undefined;
@@ -146,6 +169,14 @@ function chatSession({ context, vscode, account, send, update, push, settings })
         case 'attach': {
           const parts = await chooseContext(vscode, action.kind);
           pins = addParts(pins, parts);
+          break;
+        }
+        case 'project': {
+          const owner = (await account.read())?.id;
+          const now = access.state(owner);
+          if (now === 'none') throw new CascadeError('Open a folder on this computer in VS Code first.');
+          if (now === 'on') await access.off(owner);
+          else await access.ask(owner, '');
           break;
         }
         case 'unpin': pins = pins.filter(p => p.id !== action.id); break;
