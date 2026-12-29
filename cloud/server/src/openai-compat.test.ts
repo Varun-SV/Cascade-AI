@@ -703,9 +703,10 @@ describe('/v1 routes', () => {
   });
 
   it('keeps a closing tag in a code example, with all that stands before it', async () => {
+    const nested = 'Example:\n````markdown\n</think>\n```xml\n<x/>\n```\n````\nDone.';
     const example = 'The model ends its thinking like this:\n\n```xml\n<answer>\n</think>\n</answer>\n```\n\nThat is all.';
-    for (const begins of ['marked', 'unmarked'] as const) {
-      for (const size of [4, 11, 500]) expect([begins, size, (await readReplies({ begins, pieces: example.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g'))! })).answer]).toEqual([begins, size, example]);
+    for (const text of [example, nested]) for (const begins of ['marked', 'unmarked'] as const) {
+      for (const size of [4, 11, 500]) expect([begins, size, (await readReplies({ begins, pieces: text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g'))! })).answer]).toEqual([begins, size, text]);
     }
   });
 

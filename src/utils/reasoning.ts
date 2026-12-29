@@ -111,7 +111,11 @@ const closes = (open: string, line: string): boolean => {
 function fenced(before: string, after: string): boolean {
   const open = openFence(before);
   if (!open) return false;
-  const next = after.split('\n').slice(1).find((line) => /^ {0,3}(?:`{3,}|~{3,})/.test(line) && line.trimStart()[0] === open[0]);
+  // Shorter marks are part of the example: they can neither end it nor begin another one.
+  const next = after.split('\n').slice(1).find((line) => {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    return !!mark && mark[0] === open[0] && mark.length >= open.length;
+  });
   return !!next && closes(open, next);
 }
 

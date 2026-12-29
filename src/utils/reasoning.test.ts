@@ -115,9 +115,9 @@ describe('ReasoningStream', () => {
     });
 
     it('leaves a closing tag in a code example to the answer, and only there', () => {
-      for (const own of ['Like this:\n```xml\n</think>\n```\nDone.', 'Like this:\n~~~~\n~~~\n</think>\n~~~~\nDone.', 'Like this:\n\n    </think>\n\nDone.']) expect(withoutReasoning(own), own).toBe(own);
+      for (const own of ['Example:\n````markdown\n</think>\n```xml\n<x/>\n```\n````\nDone.', 'Like this:\n```xml\n</think>\n```\nDone.', 'Like this:\n~~~~\n~~~\n</think>\n~~~~\nDone.', 'Like this:\n\n    </think>\n\nDone.']) expect(withoutReasoning(own), own).toBe(own);
       // Thinking with an example of its own, or with one that it never closed.
-      for (const [reply, answer] of [['Look:\n```\nx\n```\nweigh it.\n</think>\nYes', 'Yes'], ['Hm:\n```\nx = 1\n</think>\nHere:\n```js\ny\n```', 'Here:\n```js\ny\n```'], ['Hm:\n```\nx\n</think>\nYes', 'Yes']]) expect(withoutReasoning(reply!), reply).toBe(answer);
+      for (const [reply, answer] of [['Hm:\n````\nx\n</think>\nHere:\n```\ny\n```\nand\n````js\nz\n````', 'Here:\n```\ny\n```\nand\n````js\nz\n````'], ['Look:\n```\nx\n```\nweigh it.\n</think>\nYes', 'Yes'], ['Hm:\n```\nx = 1\n</think>\nHere:\n```js\ny\n```', 'Here:\n```js\ny\n```'], ['Hm:\n```\nx\n</think>\nYes', 'Yes']]) expect(withoutReasoning(reply!), reply).toBe(answer);
     });
 
     it('agrees with the split of the whole reply, wherever the chunks end', () => {
@@ -125,6 +125,7 @@ describe('ReasoningStream', () => {
         'weigh it.\n</think>\n\nThe answer.', 'weigh it.</think>\nYes', '</think>\n\nYes', 'a\n</think>\n<think>b</think>\nYes',
         'Use </think> to end a block.\nThat is all.', 'Write <think> first,\nthen\n</think>\nlast.', 'Just an answer.',
         '{"content":"\n</think>\n"}', '`</think>`\nis the closing tag', '<think>a</think>\nYes', '<thinking>a</thinking>\nYes', '<table>\n</think>\n',
+        'Example:\n````markdown\n</think>\n```xml\n<x/>\n```\n````\nDone.', 'Hm:\n````\nx\n</think>\nHere:\n```\ny\n```\nand\n````js\nz\n````',
         'Like this:\n```xml\n</think>\n```\nDone.', 'Like this:\n~~~~\n~~~\n</think>\n~~~~\nDone.', 'Like this:\n\n    </think>\n\nDone.', 'Look:\n```\nx\n```\nweigh it.\n</think>\nYes', 'Hm:\n```\nx = 1\n</think>\nHere:\n```js\ny\n```', 'Hm:\n```\nx\n</think>\nYes',
       ]) {
         for (const size of [1, 3, 7, 100]) {
