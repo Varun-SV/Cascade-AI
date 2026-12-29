@@ -6,6 +6,7 @@ const { chooseContext, addParts } = require('./context');
 const { patience, streamChat } = require('./stream');
 const { recordActivity, finishActivity } = require('./activity');
 const { projectAccess, projectSession } = require('./access');
+const { memory } = require('./memory');
 
 const storageKey = 'cascadeAi.chatHistory.v2';
 const empty = () => ({ id: randomUUID(), title: 'New chat', turns: [] });
@@ -17,6 +18,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
   const { window, workspace } = vscode;
   const storage = context.workspaceState;
   const access = projectAccess(context, vscode);
+  const notes = memory(context, vscode);
   const saved = storage?.get(storageKey);
   let threads = saved?.threads || [];
   let current = threads.find(t => t.id === saved?.selected) || empty();
@@ -63,6 +65,8 @@ function chatSession({ context, vscode, account, send, update, push, settings })
   async function run({ question, mode }) {
     const text = question.trim();
     if (!text) throw new CascadeError('Type a message first.');
+    const command = /^\/remember(?:\s+([^]*))?$/i.exec(text);
+    if (command) return void await (command[1]?.trim() ? notes.keep(command[1]) : notes.manage());
     if (text.length > maxQuestion) throw new CascadeError('Keep your message under 100,000 characters, and attach the rest.');
     validateSelection(text);
     const saved = await account.current();
@@ -75,11 +79,14 @@ function chatSession({ context, vscode, account, send, update, push, settings })
       if (project === undefined) return;
     }
     const changed = current.owner && current.owner !== saved.id;
+    // CASCADE.md is a file of the project: it goes along only where the project may be read, in Fast as well.
+    const kept = await notes.gather(access.agreed(saved.id));
     if (pins.length || changed) {
       const detail = [
         changed ? 'This chat used a different sign-in. Continuing shares recent messages with the current account.' : '',
         ...pins.map(p => `${p.name} · ${p.text.length.toLocaleString()} characters`),
         pins.reduce((n, p) => n + p.text.length, 0) > 100000 ? 'That is a lot of text. Every agent that reads it costs money, so this can take longer and cost more.' : '',
+        kept.from.length ? 'With your notes: ' + kept.from.join(', ') : '',
         'Cascade and your providers receive these snapshots, your message and recent conversation. Check for secrets. Provider charges may apply.',
       ].filter(Boolean).join('\n');
       if (!await confirm('Send this context to Cascade?', 'Send message', detail)) return;
@@ -90,16 +97,16 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     if (closed) return;
     if (signedIn?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
     // Another folder may have been opened while a question was. From here on it is these that were agreed to.
-    const folders = project ? access.agreed(saved.id) : undefined;
+    const folders = access.agreed(saved.id);
     if (project && !folders) throw new CascadeError('The open folders changed. Send your message again.');
 
     const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0), project);
     if (closed) return;
     const turn = {
       id: randomUUID(), question: text, mode, status: 'streaming', answer: '', startedAt: Date.now(),
-      attachments: pins.map(p => p.name),
+      attachments: pins.map(p => p.name), ...(kept.from.length ? { notes: kept.from } : {}),
     };
-    const input = { mode, question: text, turns: current.turns.slice(), context: pins, extra, project };
+    const input = { mode, question: text, turns: current.turns.slice(), context: pins, extra, project, notes: kept.text };
     if (!current.turns.length) current.title = titleOf(text);
     current.owner = saved.id;
     current.turns.push(turn);
@@ -139,6 +146,9 @@ function chatSession({ context, vscode, account, send, update, push, settings })
         }
       }, waiting.heard, reading?.take);
       Object.assign(turn, result, { status: 'complete' });
+      // Only offered. It is kept once the user has said where.
+      const wish = notes.offer(text);
+      if (wish) turn.keep = wish;
     } catch (err) {
       const stopped = request.signal.aborted && request.signal.reason !== 'timeout';
       turn.status = stopped ? 'stopped' : 'error';
@@ -177,6 +187,15 @@ function chatSession({ context, vscode, account, send, update, push, settings })
           if (now === 'none') throw new CascadeError('Open a folder on this computer in VS Code first.');
           if (now === 'on') await access.off(owner);
           else await access.ask(owner, '');
+          break;
+        }
+        case 'keep':
+        case 'dismiss': {
+          const turn = current.turns.find(t => t.id === action.id);
+          if (!turn?.keep) break;
+          if (action.type === 'keep' && !await notes.keep(turn.keep)) break;
+          delete turn.keep;
+          await persist();
           break;
         }
         case 'unpin': pins = pins.filter(p => p.id !== action.id); break;
@@ -220,7 +239,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
   }
 
   return {
-    state, handle,
+    state, handle, notes, access,
     get busy() { return busy; },
     dispose() {
       closed = true;

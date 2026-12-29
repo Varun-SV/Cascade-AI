@@ -124,7 +124,7 @@ test('sidebar actions cannot inject credentials, context, request hosts or inval
   assert.equal(actionFor({ type: 'open', id: {} }), undefined);
 });
 
-function fixture(send = success, folders) {
+function fixture(send = success, folders, places = {}) {
   let data;
   const notices = [];
   const account = {
@@ -140,7 +140,7 @@ function fixture(send = success, folders) {
     showWarningMessage: async (_, __, label) => label,
   };
   const other = new Map();
-  const context = { workspaceState: {
+  const context = { ...places, workspaceState: {
     get: key => key === 'cascadeAi.chatHistory.v2' ? structuredClone(data) : other.get(key),
     update: async (key, value) => { if (key === 'cascadeAi.chatHistory.v2') data = structuredClone(value); else other.set(key, value); },
   } };
@@ -519,4 +519,52 @@ test('a frame that asks for the project is nothing to a run that may not read it
   assert.equal(f.session.state('account1').turns[0].answer, 'Yes');
   await assert.rejects(streamChat(input, 'key', signal, () => {}, () => response(
     frame({ error: { message: 'x', code: 'workspace_unavailable' } }) + done)), /could not read your project/);
+});
+
+test('a lasting wish is offered to be kept, and is known from then on', async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'cascade-chat-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const bodies = [];
+  const f = fixture((_, opts) => { bodies.push(JSON.parse(opts.body)); return success(); }, undefined, { globalStorageUri: { scheme: 'file', fsPath: path.join(root, 'global') } });
+  const asked = [];
+  let pick = 0;
+  f.window.showQuickPick = async (items, options) => { asked.push(options.title); return items[pick]; };
+  await f.session.handle(ask('From now on, answer in German. How are you?'));
+  const [turn] = f.session.state('account1').turns;
+  assert.equal(turn.keep, 'From now on, answer in German.');
+  assert.equal(asked.length, 0, 'nothing is kept by itself');
+  pick = 9;
+  await f.session.handle({ type: 'keep', id: turn.id });
+  assert.ok(f.session.state('account1').turns[0].keep, 'still offered after the question was closed');
+  pick = 0;
+  await f.session.handle({ type: 'keep', id: turn.id });
+  assert.equal(f.session.state('account1').turns[0].keep, undefined);
+  await f.session.handle({ type: 'keep', id: turn.id });
+  assert.equal(asked.length, 2);
+
+  await f.session.handle({ ...ask('And now?'), mode: 'cascade-fast' });
+  assert.match(bodies[1].messages[1].content, /- From now on, answer in German\./);
+  assert.deepEqual(f.session.state('account1').turns[1].notes, ['All my projects']);
+  // Written in the chat, a note is no message: nothing is sent.
+  await f.session.handle(ask('/remember Use tabs'));
+  assert.equal(bodies.length, 2);
+  assert.match(asked[2], /Use tabs/);
+  assert.equal(f.session.state('account1').turns.length, 2);
+  assert.match(await fs.readFile(path.join(root, 'global/memory.md'), 'utf8'), /answer in German\.\n- Use tabs\n$/);
+  pick = 9;
+  await f.session.handle(ask('/remember'));
+  assert.match(asked[3], /Memory/);
+
+  // Whoever is asked before something is sent reads that the notes go along.
+  const details = [];
+  f.window.showWarningMessage = async (_, options, label) => { details.push(options.detail); return label; };
+  await f.session.handle({ type: 'attach', kind: 'selection' });
+  await f.session.handle(ask('What does it do?'));
+  assert.match(details[0], /file\.js[^]*With your notes: All my projects/);
+  await f.session.handle(ask('Never use semicolons.'));
+  const last = f.session.state('account1').turns.at(-1);
+  assert.ok(last.keep);
+  await f.session.handle({ type: 'dismiss', id: last.id });
+  assert.equal(f.session.state('account1').turns.at(-1).keep, undefined);
+  assert.doesNotMatch(await fs.readFile(path.join(root, 'global/memory.md'), 'utf8'), /semicolons/);
 });

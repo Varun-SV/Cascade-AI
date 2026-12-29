@@ -168,6 +168,20 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
       await click('[data-kind=' + kind + ']');
       assert.deepEqual(await last(), { type: 'attach', kind });
     }
+    // What a message asked for lastingly: offered under the reply, and gone once it is answered.
+    const wish = { ...attached, id: 'wish', turns: [{ ...attached.turns[0], keep: 'Always use tabs <b>here</b>.', notes: ['All my projects', 'CASCADE.md'] }] };
+    await post({ ...state, chat: wish });
+    assert.match(await page.locator('.keep').textContent(), /Keep this in mind\? “Always use tabs <b>here<\/b>\.”/);
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await click('#turns .activity > summary');
+    await page.locator('#turns .activity-facts', { hasText: 'Kept in mind: All my projects, CASCADE.md' }).waitFor();
+    await capture('memory');
+    for (const [label, type] of [['Keep…', 'keep'], ['No', 'dismiss']]) {
+      await page.locator('.keep button', { hasText: label }).click();
+      assert.deepEqual(await last(), { type, id: 'a' });
+    }
+    await post({ ...state, chat: { ...wish, turns: [{ ...wish.turns[0], keep: undefined }] } });
+    assert.equal(await page.locator('.keep').count(), 0);
     // The project: its button, what it says, and the files that were read.
     const project = page.locator('#project');
     assert.ok(await project.isHidden());
@@ -215,7 +229,7 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     await capture('light');
     for (const width of [180, 240, 320, 460]) await widthCheck(width);
     await post({ ...state, chat: attached, recent: { title: 'demo' } });
-    for (const type of ['latest', 'copy', 'clear', 'dashboard', 'check', 'signOut']) {
+    for (const type of ['latest', 'copy', 'clear', 'dashboard', 'check', 'memory', 'signOut']) {
       if (!await page.locator('#drawer').isVisible()) await click('#account');
       await click('#accountPage [data-action=' + type + ']');
       assert.equal((await last()).type, type);

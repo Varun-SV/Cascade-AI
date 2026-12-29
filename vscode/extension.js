@@ -49,7 +49,7 @@ function register(context, vscode, send = fetch) {
     }
     if (active || loginPending || chat.busy) return;
     if (action.type === 'run') return review(action.task, action);
-    if (['send', 'attach', 'unpin', 'preview', 'new', 'open', 'delete', 'rename', 'clearHistory', 'project'].includes(action.type)) {
+    if (['send', 'attach', 'unpin', 'preview', 'new', 'open', 'delete', 'rename', 'clearHistory', 'project', 'keep', 'dismiss'].includes(action.type)) {
       return chat.handle(action);
     }
     await commands.executeCommand('cascadeAi.' + action.type);
@@ -208,9 +208,11 @@ function register(context, vscode, send = fetch) {
       if (!chosen) return;
       const route = modes.find(m => m.id === draft?.mode) || await window.showQuickPick(modes, { title: 'Cascade AI · Choose a route', placeHolder: 'How should Cascade handle this request?' });
       if (!route) return;
+      const kept = await chat.notes.gather(chat.access.agreed(chosen.id));
       const confirmed = await window.showWarningMessage(
         'Send this selection to cascadeai.in?',
         { modal: true, detail: tasks[task].label + ' · ' + route.label + '\n' + source.name + ' · ' + source.detail + ' · ' + code.length.toLocaleString() + ' characters' +
+          (kept.from.length ? '\nWith your notes: ' + kept.from.join(', ') : '') +
           '\n\nThe selected text, language and ' + (question ? 'your prompt' : 'a task prompt') +
           ' go to Cascade and its model providers. The request can appear in your Cascade history and incur charges. Check for secrets before sending.' },
         'Send selection');
@@ -223,7 +225,7 @@ function register(context, vscode, send = fetch) {
           editor.selections.length !== 1 || !editor.selection.isEqual(selection)) {
         throw new CascadeError('Your selection changed. Select the code and try again.');
       }
-      const input = { task, code, question, language, mode: route.id, extra: await settings.forRequest(code.length) };
+      const input = { task, code, question, language, mode: route.id, extra: await settings.forRequest(code.length), notes: kept.text };
       const result = await window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Cascade AI · ' + route.label, cancellable: true,
       }, async (progress, token) => {
@@ -328,6 +330,7 @@ function register(context, vscode, send = fetch) {
     await window.showInformationMessage('Cascade accepted your credentials and listed all three routes. No code was sent or model run started.');
   });
   command('keys', () => settings.manage());
+  command('memory', () => chat.notes.manage());
   command('settings', () => commands.executeCommand('workbench.action.openSettings', '@ext:' + (context.extension?.id || 'varunsv.cascade-ai-vscode')));
   command('setKey', async () => {
     if (await setKey()) await window.showInformationMessage('Cascade AI saved your app key in VS Code SecretStorage.');

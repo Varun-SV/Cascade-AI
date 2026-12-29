@@ -25,6 +25,43 @@ function openFolders(workspace) {
   });
 }
 
+/** Files that are open and not saved, as they are in the editor. The small ones first: a huge one must not crowd them out. */
+async function draftsOf(workspace) {
+  const all = {};
+  let left = 16_000_000;
+  const open = (workspace.textDocuments || []).filter(doc => doc.isDirty && doc.uri.scheme === 'file')
+    .map(doc => ({ path: doc.uri.fsPath, text: doc.getText() })).sort((a, b) => a.text.length - b.text.length);
+  for (const { path: at, text } of open) {
+    const full = await realpath(at).catch(() => undefined);
+    // Null: it has changed, and what is on the disk is not what the user sees.
+    if (full) all[full] = (left -= text.length) >= 0 ? text : null;
+  }
+  return all;
+}
+
+const threadFor = (folders, file = 'project-worker.js') =>
+  new Worker(path.join(__dirname, file), { workerData: { folders }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+
+/** The text of one file of the project for the extension itself, with the same rules as for a run. Rejects with what is in the way. */
+async function projectText(workspace, folders, name) {
+  const drafts = await draftsOf(workspace);
+  const worker = threadFor(folders);
+  let timer;
+  try {
+    const { ok, output, error } = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('It could not be read in time.')), 10000);
+      worker.on('message', resolve);
+      worker.on('error', () => reject(new Error('It could not be read.')));
+      worker.postMessage({ id: 1, tool: 'text', input: { path: name }, drafts });
+    });
+    if (!ok) throw new Error(error);
+    return output;
+  } finally {
+    clearTimeout(timer);
+    void worker.terminate();
+  }
+}
+
 /** Whether the agents may read this project: asked once for each project and account, kept in this workspace. */
 function projectAccess({ workspaceState }, { workspace, window }) {
   const same = (saved, owner) => saved?.owner === owner && JSON.stringify(saved.folders) === JSON.stringify(places());
@@ -78,7 +115,7 @@ function projectSession({ folders, workspace, account, owner, send, signal, onSe
   let key, worker, over = false;
 
   function start() {
-    const started = worker = new Worker(path.join(__dirname, file), { workerData: { folders }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+    const started = worker = threadFor(folders, file);
     started.on('message', ({ id, ok, output, error, seen }) => {
       if (worker !== started || !calls.has(id)) return;
       if (ok && seen?.length && !calls.get(id).cancelled) onSeen([seen].flat());
@@ -111,20 +148,6 @@ function projectSession({ folders, workspace, account, owner, send, signal, onSe
     clearTimeout(call.timer);
     calls.delete(id);
     if (!call.cancelled) void answer({ v: 1, t: 'result', id, ...result });
-  }
-
-  /** Files that are open and not saved, as they are in the editor. The small ones first: a huge one must not crowd them out. */
-  async function drafts() {
-    const all = {};
-    let left = 16_000_000;
-    const open = (workspace.textDocuments || []).filter(doc => doc.isDirty && doc.uri.scheme === 'file')
-      .map(doc => ({ path: doc.uri.fsPath, text: doc.getText() })).sort((a, b) => a.text.length - b.text.length);
-    for (const { path: at, text } of open) {
-      const full = await realpath(at).catch(() => undefined);
-      // Null: it has changed, and what is on the disk is not what the user sees.
-      if (full) all[full] = (left -= text.length) >= 0 ? text : null;
-    }
-    return all;
   }
 
   async function answer(frame) {
@@ -167,7 +190,9 @@ function projectSession({ folders, workspace, account, owner, send, signal, onSe
     if (frame.t !== 'call' || calls.has(frame.id) || calls.size >= 16) return;
     const call = { message: { id: frame.id, tool: String(frame.tool), input: frame.input } };
     calls.set(frame.id, call);
-    if (['file_read', 'grep'].includes(frame.tool)) call.message.drafts = await drafts();
+    // Only what was offered.
+    if (!tools.some(one => one.name === frame.tool)) return settle(frame.id, { ok: false, error: 'This project can only be read: ' + tools.map(one => one.name).join(', ') + '.' });
+    if (['file_read', 'grep'].includes(frame.tool)) call.message.drafts = await draftsOf(workspace);
     if (over || calls.get(frame.id) !== call) return;
     call.ready = true;
     try {
@@ -189,4 +214,4 @@ function projectSession({ folders, workspace, account, owner, send, signal, onSe
   return { take: message => { void take(message).catch(() => {}); }, dispose };
 }
 
-module.exports = { openFolders, projectAccess, projectSession };
+module.exports = { openFolders, projectAccess, projectSession, projectText };
