@@ -79,6 +79,12 @@ test('the menu shows what there is and opens it, and an own CASCADE.md stays as 
   assert.deepEqual(fs.readFileSync(file), Buffer.concat([bytes, Buffer.from('\n- Use tabs\n')]));
 });
 
+test('a file goes along as it stands there, comments too', async t => {
+  const s = setup(t);
+  fs.writeFileSync(path.join(s.project, 'CASCADE.md'), 'One <!-- two --> three <!-- four');
+  assert.match((await s.notes.gather(s.agreed)).text, /One <!-- two --> three <!-- four$/);
+});
+
 test('keys, links and what is not saved are taken care of', async t => {
   const s = setup(t);
   const file = path.join(s.project, 'CASCADE.md');

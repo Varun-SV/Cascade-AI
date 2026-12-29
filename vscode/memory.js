@@ -61,8 +61,8 @@ function memory(context, vscode) {
     }
   }
 
-  /** The notes themselves, without the words that explain an empty file. */
-  const notesIn = (kind, text) => masked(text.replaceAll('\r\n', '\n').replace(kinds[kind].start.trim(), '').replace(/<!--[^]*?-->/g, '')).trim();
+  /** The notes as they stand there, as in the terminal, without the words that explain an empty file. */
+  const notesIn = (kind, text) => masked(text.replaceAll('\r\n', '\n').replace(kinds[kind].start.trim(), '')).trim();
 
   /** What goes with a message, and from where. `agreed`: the folders of the project, where the user has let them be read. */
   async function gather(agreed) {

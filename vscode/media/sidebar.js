@@ -191,6 +191,28 @@ function metadata({ info, tokens }) {
   return [info?.model || info?.tier, tokens && tokens.toLocaleString() + ' tokens', price].filter(Boolean).join(' · ');
 }
 
+// What a message asked for lastingly, under its reply. Older replies can have one, too, which goes when it is answered.
+function renderOffer(article, turn) {
+  const shown = article.querySelector('.keep');
+  if ((shown?.dataset.note || '') === (turn.keep || '')) {
+    for (const button of article.querySelectorAll('.keep button')) button.disabled = busy();
+    return;
+  }
+  if (shown?.contains(document.activeElement)) question.focus({ preventScroll: true });
+  shown?.remove();
+  if (!turn.keep) return;
+  const offer = node('div', '', 'keep');
+  offer.dataset.note = turn.keep;
+  offer.append(icon('note'), node('span', 'Keep this in mind? “' + turn.keep + '”'));
+  for (const [label, type] of [['Keep…', 'keep'], ['No', 'dismiss']]) {
+    const button = node('button', label, 'link');
+    button.disabled = busy();
+    button.onclick = () => post(type, { id: turn.id });
+    offer.append(button);
+  }
+  article.append(offer);
+}
+
 function renderTurn(turn) {
   const article = node('article');
   article.append(node('div', turn.question, 'prompt'));
@@ -219,16 +241,6 @@ function renderTurn(turn) {
   }
   if (turn.answer) info.append(copyButton(turn.answer, 'Copy reply'));
   article.append(info);
-  if (turn.keep) {
-    const offer = node('div', '', 'keep');
-    offer.append(icon('note'), node('span', 'Keep this in mind? “' + turn.keep + '”'));
-    for (const [label, type] of [['Keep…', 'keep'], ['No', 'dismiss']]) {
-      const button = node('button', label, 'link');
-      button.onclick = () => post(type, { id: turn.id });
-      offer.append(button);
-    }
-    article.append(offer);
-  }
   return article;
 }
 
@@ -352,7 +364,6 @@ function updateReply(turn) {
   body.closest('article').querySelector('.activity')?.update(turn);
 }
 
-const kept = ({ chat }) => chat.turns.map(turn => turn.keep ? turn.id : '').join();
 let elapsedTimer;
 function render(next) {
   const prior = state;
@@ -403,7 +414,7 @@ function render(next) {
     $('#turns').replaceChildren();
     $('#pins').replaceChildren();
   } else {
-    if (changed || newTurn || prior?.chat.turns.at(-1)?.status !== last?.status || kept(prior) !== kept(state)) {
+    if (changed || newTurn || prior?.chat.turns.at(-1)?.status !== last?.status) {
       const container = $('#turns');
       // Keep previous disclosures and selections intact across follow-ups.
       if (!changed && newTurn && chat.turns.length === container.children.length + 1) {
@@ -420,6 +431,7 @@ function render(next) {
     } else if (chat.running) {
       updateReply(last);
     }
+    [...$('#turns').children].forEach((article, n) => chat.turns[n] && renderOffer(article, chat.turns[n]));
     renderPins();
     renderProject();
     if (!drawer.hidden && !$('#historyPage').hidden) renderHistory();

@@ -180,7 +180,19 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
       await page.locator('.keep button', { hasText: label }).click();
       assert.deepEqual(await last(), { type, id: 'a' });
     }
-    await post({ ...state, chat: { ...wish, turns: [{ ...wish.turns[0], keep: undefined }] } });
+    // Answered late, with another message after it: the offer goes from the older reply, and the newer one keeps its own.
+    const later = { ...wish.turns[0], id: 'b', question: 'And then?', keep: 'Never use semicolons.' };
+    await post({ ...state, chat: { ...wish, turns: [wish.turns[0], later] } });
+    assert.equal(await page.locator('.keep').count(), 2);
+    await post({ ...state, chat: { ...wish, busy: true, turns: [wish.turns[0], later] } });
+    assert.equal(await page.locator('.keep button:disabled').count(), 4, 'nothing can be kept while an answer is written');
+    await post({ ...state, chat: { ...wish, turns: [wish.turns[0], later] } });
+    await page.locator('article').first().locator('.keep button', { hasText: 'No' }).click();
+    assert.deepEqual(await last(), { type: 'dismiss', id: 'a' });
+    await post({ ...state, chat: { ...wish, turns: [{ ...wish.turns[0], keep: undefined }, later] } });
+    assert.deepEqual(await page.locator('.keep span').allTextContents(), ['Keep this in mind? “Never use semicolons.”']);
+    assert.equal(await page.locator('article').first().locator('.keep').count(), 0);
+    await post({ ...state, chat: { ...wish, turns: [{ ...wish.turns[0], keep: undefined }, { ...later, keep: undefined }] } });
     assert.equal(await page.locator('.keep').count(), 0);
     // The project: its button, what it says, and the files that were read.
     const project = page.locator('#project');
