@@ -112,6 +112,7 @@ import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
 import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
 import { SkillChoice, skillBlock } from './skills/choice.js';
+import { workspaceNeed, workspaceQuestion, type WorkspaceNeed } from './workspace-offer.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
 import { BrowserControlTool, type BrowserController, type BrowserActorRelease, type BrowserControlFeatures } from '../tools/browser-control.js';
 import {
@@ -162,8 +163,11 @@ ${prompt}`;
 /** How long the small model has to say what a message sent mid-run is, before the next one is asked. */
 const SORT_TIMEOUT_MS = 15_000;
 
-/** How long it may take to say which skills a request calls for. */
-const SKILLS_TIMEOUT_MS = 20_000;
+/** How long a small question about a request may take: which skills it calls for, whether it needs something to be run. */
+const QUESTION_TIMEOUT_MS = 20_000;
+
+/** Who is asked such a question: the tier, or this very model. */
+interface AskedBy { tier: TierRole; model?: ModelInfo }
 
 export class Cascade extends EventEmitter {
   private router: CascadeRouter;
@@ -2486,9 +2490,7 @@ ${prompt}`
   private skillsFor(options: CascadeRunOptions): SkillChoice | undefined {
     if (!options.skills?.length) return undefined;
     const said = new Set<string>();
-    // "And now the same for March": what it is about was said before.
-    const before = (options.conversationHistory ?? []).filter((m) => m.role === 'user' && typeof m.content === 'string').slice(-2).map((m) => m.content as string);
-    return new SkillChoice(options.skills, options.shownPrompt ?? options.routingPrompt ?? options.prompt, before, (skill, title) => {
+    return new SkillChoice(options.skills, options.shownPrompt ?? options.routingPrompt ?? options.prompt, this.saidBefore(options), (skill, title) => {
       this.recordDecision('skill', `“${skill.name}” for “${isInternalTaskLabel(title) ? 'Your request' : title}”`);
       if (said.has(skill.id)) return;
       said.add(skill.id);
@@ -2496,41 +2498,80 @@ ${prompt}`
     });
   }
 
+  /** The last two things the person said. "And now the same for March": what it is about was said before. */
+  private saidBefore(options: CascadeRunOptions): string[] {
+    return (options.conversationHistory ?? []).filter((m) => m.role === 'user' && typeof m.content === 'string').slice(-2).map((m) => m.content as string);
+  }
+
   /**
-   * Which of them the request calls for, by one small call. If it fails, the work is done without one: that is no reason to stop.
+   * One small question about the request, asked before the work begins. What it is for goes on without
+   * an answer: that is no reason to stop.
    * `by`: who is asked, where the run does not ask the model that also judges the size of a request. What the user
    * gave to a model of their own is not shown to another one for this, also when theirs does not answer.
    */
-  private async decideSkills(signal?: AbortSignal, by: { tier: TierRole; model?: ModelInfo } = { tier: this.router.quickTier() }): Promise<TokenUsage | undefined> {
+  private async askAside(rules: string, what: string, limit: AbortSignal, signal: AbortSignal | undefined, by: AskedBy): Promise<{ content: string; usage: TokenUsage }> {
+    const model = by.model ?? this.router.getTierModel(by.tier);
+    return this.router.generate(by.tier, {
+      ...(by.model ? { model: by.model } : {}),
+      ...(model && this.router.isPrivateModel(model) ? { forceLocal: true } : {}),
+      messages: [{ role: 'user', content: what }],
+      systemPrompt: rules,
+      // It thinks for a moment, unlike the size check: measured, a small model that answered at once
+      // took a wrong skill for 29 % of the requests that call for none, and for none of them when it
+      // thought first. That took 0.3 s more.
+      thinking: 'low',
+      maxTokens: 2_000,
+      temperature: 0,
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+    });
+  }
+
+  /** Why such a question has no answer, or undefined when the run was stopped: the next call says so. */
+  private noAnswer(err: unknown, limit: AbortSignal, signal?: AbortSignal): string | undefined {
+    if (signal?.aborted) return undefined;
+    return limit.aborted ? 'it took too long' : err instanceof Error ? err.message : String(err);
+  }
+
+  /** Which of the skills the request calls for. */
+  private async decideSkills(signal?: AbortSignal, by: AskedBy = { tier: this.router.quickTier() }): Promise<TokenUsage | undefined> {
     const skills = this.router.getSkills();
     let spent: TokenUsage | undefined;
     if (!skills) return undefined;
-    const limit = AbortSignal.timeout(SKILLS_TIMEOUT_MS);
-    const model = by.model ?? this.router.getTierModel(by.tier);
-    const own = !!model && this.router.isPrivateModel(model);
+    const limit = AbortSignal.timeout(QUESTION_TIMEOUT_MS);
     try {
       await skills.decide(async (rules, what) => {
-        const { content, usage } = await this.router.generate(by.tier, {
-          ...(by.model ? { model: by.model } : {}),
-          ...(own ? { forceLocal: true } : {}),
-          messages: [{ role: 'user', content: what }],
-          systemPrompt: rules,
-          // It thinks for a moment, unlike the size check: measured, a small model that answered at once
-          // took a wrong skill for 29 % of the requests that call for none, and for none of them when it
-          // thought first. That took 0.3 s more.
-          thinking: 'low',
-          maxTokens: 2_000,
-          temperature: 0,
-          signal: signal ? AbortSignal.any([signal, limit]) : limit,
-        });
+        const { content, usage } = await this.askAside(rules, what, limit, signal, by);
         spent = usage;
         return content;
       });
     } catch (err) {
-      if (signal?.aborted) return spent; // Stopped: the next call says so.
-      this.recordDecision('skill', `None: which skills fit could not be decided (${limit.aborted ? 'it took too long' : err instanceof Error ? err.message : String(err)})`);
+      const why = this.noAnswer(err, limit, signal);
+      if (why) this.recordDecision('skill', `None: which skills fit could not be decided (${why})`);
     }
     return spent;
+  }
+
+  /** Whether the request needs something to be run, where the host has a place for that to offer. */
+  private async decideWorkspace(options: CascadeRunOptions, by: AskedBy = { tier: this.router.quickTier() }): Promise<WorkspaceNeed | undefined> {
+    const offer = options.workspaceOffer;
+    if (!offer?.kinds.length) return undefined;
+    const limit = AbortSignal.timeout(QUESTION_TIMEOUT_MS);
+    try {
+      const { rules, what } = workspaceQuestion(offer, options.shownPrompt ?? options.routingPrompt ?? options.prompt, this.saidBefore(options));
+      return workspaceNeed(offer, (await this.askAside(rules, what, limit, options.signal, by)).content);
+    } catch (err) {
+      const why = this.noAnswer(err, limit, options.signal);
+      if (why) this.recordDecision('context', `Nothing to run things in: whether the request needs it could not be decided (${why})`);
+      return undefined;
+    }
+  }
+
+  /** The host asks the user and opens it. Whatever goes wrong there, the run goes on without. */
+  private async openWorkspace(options: CascadeRunOptions, need: WorkspaceNeed): Promise<CascadeRunOptions> {
+    let given: { prompt?: string } | null = null;
+    try { given = await options.workspaceOffer!.open(need.kind, need.why); } catch { /* the host has told them why */ }
+    this.recordDecision('context', `${given ? 'Turned on' : 'Not turned on'}: ${need.kind}${need.why ? `, ${need.why}` : ''}`);
+    return given?.prompt !== undefined ? { ...options, prompt: given.prompt } : options;
   }
 
   private async runWithHooks(options: CascadeRunOptions): Promise<CascadeRunResult> {
@@ -2674,19 +2715,24 @@ ${prompt}`
     const forced: TaskComplexity | undefined =
       forceTier === 'T1' ? 'Complex' : forceTier === 'T2' ? 'Moderate' : forceTier === 'T3' ? 'Simple' : undefined;
     let complexity: TaskComplexity;
+    let need: WorkspaceNeed | undefined;
     if (forced) {
       complexity = forced;
       this.recordDecision('complexity', `${forced} — depth set to ${depthLabel(depthForTier(forceTier))} (routing.forceTier=${forceTier})`);
       // Without the size check nothing has gone to the strongest model yet, and a run of this depth may never ask it.
       const quick = this.router.quickTier();
-      await this.decideSkills(options.signal, { tier: quick === 'T1' && forceTier !== 'auto' && forceTier ? forceTier : quick });
+      const by = { tier: quick === 'T1' && forceTier !== 'auto' && forceTier ? forceTier : quick };
+      [need] = await Promise.all([this.decideWorkspace(options, by), this.decideSkills(options.signal, by)]);
     } else {
-      // Both at once: neither needs the other's answer.
-      [complexity] = await Promise.all([
+      // All at once: none needs the other's answer.
+      [complexity, need] = await Promise.all([
         this.determineComplexity(routingPrompt, options.workspacePath || process.cwd(), options.conversationHistory, options.complexityHint),
+        this.decideWorkspace(options),
         this.decideSkills(options.signal),
       ]);
     }
+    // Before anything is planned: whoever plans has to know what there is to work with.
+    if (need && !options.signal?.aborted) options = await this.openWorkspace(options, need);
 
     this.telemetry.capture('cascade:session_start', {
       complexity,

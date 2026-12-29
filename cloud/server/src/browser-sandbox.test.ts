@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io';
 import { Cascade } from '#cascade-ai';
 import { SandboxRunError, openSandboxForRun, type SandboxTransport } from './browser-sandbox.js';
+import { offerSandbox, putDocuments } from './sandbox-offer.js';
 import { CloudStore } from './db.js';
 import { loadEnv } from './env.js';
 import { SANDBOX_FILE_DELIVERY, parseChatRunPayload, runChatTurn } from './runs.js';
@@ -42,8 +43,12 @@ function tab(opts: { ready?: boolean; answer?: (tool: string, input: Record<stri
       });
     },
   };
-  return { transport, emitted, fire, handlers };
+  const made = { transport, emitted, fire, handlers };
+  tabs.push(made);
+  return made;
 }
+/** Every tab a test has made, newest last. */
+const tabs: Array<{ transport: SandboxTransport; emitted: Array<{ event: string; payload: unknown }>; fire: (event: string, ...args: unknown[]) => void; handlers: Map<string, Set<(...a: unknown[]) => void>> }> = [];
 
 describe('a run\'s sandbox in the browser tab', () => {
   it('ends the start at once, with the tab\'s reason, when the tab says its sandbox cannot start', async () => {
@@ -112,29 +117,30 @@ describe('a run\'s sandbox in the browser tab', () => {
   });
 });
 
-describe('a run started with sandbox: python', () => {
-  async function start(opts: { off?: boolean; payload?: Record<string, unknown>; env?: Record<string, string> } = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sbx-run-'));
-    const store = new CloudStore(path.join(dir, 'cloud.db'));
-    cleanup.push(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-    const user = store.upsertUser({ provider: 'github', providerId: 'alice', email: 'a@example.com', name: 'Alice', avatar: null });
-    const stub = await startStubOpenAIServer();
-    cleanup.push(() => stub.close());
-    const env = loadEnv({
-      PORT: '8787', SESSION_SECRET: 'x'.repeat(20), DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
-      OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', MAX_COST_PER_RUN_USD: '1', ...(opts.off ? { BROWSER_SANDBOX: 'off' } : {}),
-      PYTHON_SANDBOX_ORIGIN: 'http://127.0.0.1:5174', ...opts.env,
-    });
-    const t = tab();
-    // What socket.ts hands a run: the connection behind a transport that can be re-pointed. It has no id.
-    const transport = new RebindableTransport(t.transport as unknown as Socket, () => {}, () => 'client-run-1');
-    const payload = parseChatRunPayload({
-      prompt: 'hello', runId: 'client-run-1', sandbox: 'python', ...opts.payload,
-      providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
-    });
-    return { t, store, userId: user.id, result: runChatTurn(payload, { env, store, userId: user.id, socket: transport }) };
-  }
+async function start(opts: { off?: boolean; payload?: Record<string, unknown>; env?: Record<string, string>; answer?: (last: string) => string; tab?: Parameters<typeof tab>[0]; files?: Array<{ filename: string; text: string }>; signal?: AbortSignal } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sbx-run-'));
+  const store = new CloudStore(path.join(dir, 'cloud.db'));
+  cleanup.push(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const user = store.upsertUser({ provider: 'github', providerId: 'alice', email: 'a@example.com', name: 'Alice', avatar: null });
+  const stub = await startStubOpenAIServer(opts.answer ? { answer: opts.answer } : {});
+  cleanup.push(() => stub.close());
+  const attachmentIds = (opts.files ?? []).map((f) => store.addAttachment({ userId: user.id, messageId: null, kind: 'document', mime: 'text/csv', path: '', filename: f.filename, extractedText: f.text }).id);
+  const env = loadEnv({
+    PORT: '8787', SESSION_SECRET: 'x'.repeat(20), DATA_DIR: dir, WEB_ORIGIN: 'http://localhost:5173',
+    OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', MAX_COST_PER_RUN_USD: '1', ...(opts.off ? { BROWSER_SANDBOX: 'off' } : {}),
+    PYTHON_SANDBOX_ORIGIN: 'http://127.0.0.1:5174', ...opts.env,
+  });
+  const t = tab(opts.tab);
+  // What socket.ts hands a run: the connection behind a transport that can be re-pointed. It has no id.
+  const transport = new RebindableTransport(t.transport as unknown as Socket, () => {}, () => 'client-run-1');
+  const payload = parseChatRunPayload({
+    prompt: 'hello', runId: 'client-run-1', sandbox: 'python', ...(attachmentIds.length ? { attachmentIds } : {}), ...opts.payload,
+    providers: [{ type: 'openai-compatible', baseUrl: stub.url, apiKey: 'test-key', model: 'stub-model' }],
+  });
+  return { t, stub, store, userId: user.id, result: runChatTurn(payload, { env, store, userId: user.id, socket: transport, ...(opts.signal ? { signal: opts.signal } : {}) }) };
+}
 
+describe('a run started with sandbox: python', () => {
   it('opens the sandbox in the tab that started it, gives the run its tools, and closes it when the run is over', async () => {
     const registered: string[][] = [];
     const original = Cascade.prototype.addRemoteTools;
@@ -220,4 +226,116 @@ describe('a run started with sandbox: python', () => {
     const pyStill = await start({ env: { LINUX_SANDBOX: 'off' } });
     expect((await pyStill.result).output).toContain('Hello from the stub model.');
   }, 30_000);
+});
+
+describe('Auto: a run that asks for a sandbox', () => {
+  const NEEDS = '{"use":"python","why":"to add the sales up"}';
+  /** Answers like the small model: this one needs something to be run. `seen`: every message a model got. */
+  const model = (use: string, seen: string[] = []) => (last: string) => {
+    seen.push(last);
+    return last.startsWith('Does this request need something to be run?') ? use : last.startsWith('Self-test') ? '{"completeness":"pass","correctness":"pass","compliance":"pass","notes":""}' : 'THE ANSWER';
+  };
+  const auto = { sandbox: 'auto', sandboxCan: ['python', 'linux'], prompt: 'Add the sales in the attached list up by shop and by month, and say which shop did best', forceTier: 'T3' };
+  const events = (t: ReturnType<typeof tab>, name: string) => t.emitted.filter((e) => e.event === name).map((e) => e.payload as Record<string, unknown>);
+  /** The person presses a button as soon as they are asked. */
+  const pressing = (on: boolean) => {
+    const seen: string[] = [];
+    return { seen, go: async (more: Parameters<typeof start>[0] = {}) => {
+      const r = await start({ answer: model(NEEDS, seen), files: [{ filename: 'sales.csv', text: 'shop,month,eur\nA,1,100\n' }], ...more, payload: { ...auto, ...more?.payload } });
+      const asked = await vi.waitFor(() => { const [o] = events(r.t, 'sandbox:offer'); expect(o).toBeDefined(); return o!; }, { timeout: 10_000 });
+      r.t.fire('sandbox:answer', { requestId: 'somebody else\'s', on: !on });
+      r.t.fire('sandbox:answer', { requestId: asked['requestId'], conversationId: asked['conversationId'], on });
+      return { ...r, asked, output: (await r.result).output };
+    } };
+  };
+
+  it('asks first, then opens it, puts the files in and works there', async () => {
+    const wrote: Array<Record<string, unknown>> = [];
+    const { seen, go } = pressing(true);
+    const { t, asked, output } = await go({ tab: { answer: (tool, input) => { if (tool === 'file_write') wrote.push(input); return { ok: true, output: 'ran' }; } } });
+    expect(output).toBe('THE ANSWER');
+    expect(asked).toMatchObject({ runtime: 'python', why: 'to add the sales up', runId: 'client-run-1' });
+    const order = t.emitted.map((e) => e.event);
+    expect(order.indexOf('sandbox:offer')).toBeLessThan(order.indexOf('sandbox:open'));
+    expect(events(t, 'sandbox:offer-closed')).toMatchObject([{ requestId: asked['requestId'], outcome: 'on' }]);
+    expect(events(t, 'sandbox:open')[0]).toMatchObject({ runtime: 'python', chat: asked['conversationId'] });
+    expect(events(t, 'workspace:attached')).toHaveLength(1);
+    expect(wrote).toEqual([{ path: 'attached/sales.csv', content: 'shop,month,eur\nA,1,100\n' }]);
+    // The small model is told which files there are, and the work of the sandbox and what is in it.
+    expect(seen.find((m) => m.startsWith('Does this request need'))).toContain('<attached_files>\n- sales.csv\n');
+    const work = seen.find((m) => m.includes('Execute the following subtask'))!;
+    expect(work).toMatch(/You have a sandbox in the user's browser/);
+    expect(work).toContain('`attached/sales.csv`');
+    await vi.waitFor(() => expect(events(t, 'sandbox:close')).toHaveLength(1));
+  }, 30_000);
+
+  it('answers without it after a no', async () => {
+    const { seen, go } = pressing(false);
+    const { t, output } = await go();
+    expect(output).toBe('THE ANSWER');
+    expect(events(t, 'sandbox:open')).toEqual([]);
+    expect(seen.join()).not.toMatch(/You have a sandbox/);
+    expect(t.handlers.get('sandbox:answer')?.size ?? 0).toBe(0);
+  }, 30_000);
+
+  it('answers without it, and says why, when it does not start', async () => {
+    const { go } = pressing(true);
+    const r = go({ tab: { ready: false } });
+    const failing = vi.waitFor(async () => { const t = tabs.at(-1)!; const [open] = events(t, 'sandbox:open'); expect(open).toBeDefined(); t.fire('sandbox:failed', { key: open!['key'], error: 'No room for it' }); }, { timeout: 10_000 });
+    const { t, output } = await r;
+    await failing;
+    expect(output).toBe('THE ANSWER');
+    expect(events(t, 'sandbox:not-started')).toMatchObject([{ runtime: 'python', error: 'No room for it.' }]);
+    expect(events(t, 'workspace:attached')).toEqual([]);
+  }, 30_000);
+
+  it('asks nobody where the request needs none, or where there is none to start', async () => {
+    const seen: string[] = [];
+    const none = await start({ answer: model('{"use":"none"}', seen), payload: auto });
+    await none.result;
+    expect(seen.some((m) => m.startsWith('Does this request need'))).toBe(true);
+    for (const more of [{ off: true }, { payload: { sandboxCan: [] } }, { payload: { sandboxCan: undefined } }, { payload: { sandboxCan: ['linux'] }, env: { LINUX_SANDBOX: 'off' } }, { payload: { fastAnswer: true, forceTier: 'auto' } }]) {
+      const quiet: string[] = [];
+      const r = await start({ answer: model(NEEDS, quiet), ...more, payload: { ...auto, ...more.payload } });
+      expect((await r.result).output, JSON.stringify(more)).toBe('THE ANSWER');
+      expect(quiet.some((m) => m.startsWith('Does this request need')), JSON.stringify(more)).toBe(false);
+      expect(events(r.t, 'sandbox:offer')).toEqual([]);
+    }
+  }, 60_000);
+
+  it('offers only what this tab can start', async () => {
+    const seen: string[] = [];
+    const r = await start({ answer: model('{"use":"linux","why":"x"}', seen), payload: { ...auto, sandboxCan: ['python'] } });
+    await r.result;
+    expect(events(r.t, 'sandbox:offer')).toEqual([]);
+  }, 30_000);
+});
+
+describe('the question in the tab', () => {
+  const about = { conversationId: 'c1', runtime: 'linux' as const, why: 'to run your script' };
+
+  it('goes on without an answer after a while, and at once when the run is stopped', async () => {
+    const t = tab();
+    await expect(offerSandbox(t.transport, about, { limitMs: 10 })).resolves.toBe('timeout');
+    const stop = new AbortController();
+    const waiting = offerSandbox(t.transport, about, { signal: stop.signal });
+    stop.abort();
+    await expect(waiting).resolves.toBe('stopped');
+    await expect(offerSandbox(t.transport, about, { signal: stop.signal })).resolves.toBe('stopped');
+    const closed = t.emitted.filter((e) => e.event === 'sandbox:offer-closed').map((e) => (e.payload as { outcome: string }).outcome);
+    expect(closed).toEqual(['timeout', 'stopped', 'stopped']);
+    expect(t.handlers.get('sandbox:answer')?.size ?? 0).toBe(0);
+  });
+
+  it('puts the documents in under names that fit, and leaves out what does not go in', async () => {
+    const wrote: string[] = [];
+    const request = async (_tool: string, input: Record<string, unknown>) => { if (String(input['path']).includes('refused')) throw new Error('no'); wrote.push(String(input['path'])); return 'ok'; };
+    const docs = [
+      { filename: 'sales.csv', text: 'a' }, { filename: 'sales.csv', text: 'b' }, { filename: 'C:\\old\\Bericht März.pdf', text: 'c' }, { filename: '../../.bashrc', text: 'd' },
+      { filename: 'refused.txt', text: 'e' }, { filename: 'huge.csv', text: 'x'.repeat(2_000_000) }, { filename: '', text: 'f' },
+    ];
+    const put = await putDocuments({ request } as never, docs);
+    expect(put).toEqual(['attached/sales.csv', 'attached/sales (2).csv', 'attached/Bericht März.pdf.txt', 'attached/bashrc.txt', 'attached/document.txt']);
+    expect(wrote).toEqual(put);
+  });
 });

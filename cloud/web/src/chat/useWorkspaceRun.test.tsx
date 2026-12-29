@@ -193,3 +193,82 @@ describe('useWorkspaceRun', () => {
     expect(result.current.awaitingConsent).toBe(false);
   });
 });
+
+describe('a sandbox that a run asks for', () => {
+  const offer = { conversationId: 'c1', runId: 'r1', requestId: 'q1', runtime: 'python', why: 'to draw the chart' };
+  const attached = { conversationId: 'c1', runId: 'r1', label: 'Python sandbox in this browser', device: { id: 'sandbox', name: 'this browser' } };
+  const setup = (start: { c: string | undefined; busy: boolean } = { c: 'c1', busy: true }) => {
+    const fake = fakeSocket();
+    const emit = vi.fn();
+    Object.assign(fake.socket, { emit });
+    const hook = renderHook(({ c, busy }) => useWorkspaceRun(fake.socket, false, c, busy, true, undefined, ['python']), { initialProps: start });
+    return { ...fake, ...hook, emit };
+  };
+
+  it('is what a chat without a choice has, and the Cloud can be chosen in its place', () => {
+    const { result } = setup({ c: 'c1', busy: false });
+    expect([result.current.selected, result.current.environment]).toEqual([undefined, 'auto:python']);
+    act(() => result.current.select('cloud'));
+    expect(result.current.environment).toBe('cloud');
+    act(() => result.current.select(undefined));
+    expect(result.current.environment).toBe('auto:python');
+  });
+
+  it('is turned on with the button, and the chat then stays in it', () => {
+    const { result, fire, emit } = setup();
+    act(() => fire('sandbox:offer', offer));
+    expect(result.current.offer).toMatchObject({ runtime: 'python', why: 'to draw the chart', state: 'asking' });
+    expect(result.current.asksForSandbox('c1')).toBe(true);
+    act(() => result.current.answerOffer(true));
+    expect(emit).toHaveBeenCalledWith('sandbox:answer', { requestId: 'q1', conversationId: 'c1', on: true });
+    expect([result.current.offer?.state, result.current.asksForSandbox('c1')]).toEqual(['starting', false]);
+    // Pressed twice, said once.
+    act(() => result.current.answerOffer(true));
+    expect(emit).toHaveBeenCalledTimes(1);
+    act(() => { fire('sandbox:offer-closed', { conversationId: 'c1', requestId: 'q1', outcome: 'on' }); fire('workspace:attached', attached); });
+    expect([result.current.offer, result.current.environment]).toEqual([undefined, 'sandbox:python']);
+  });
+
+  it('goes away with a no, and is asked for again another time', () => {
+    const { result, fire, emit } = setup();
+    act(() => fire('sandbox:offer', offer));
+    act(() => result.current.answerOffer(false));
+    expect(emit).toHaveBeenCalledWith('sandbox:answer', { requestId: 'q1', conversationId: 'c1', on: false });
+    expect([result.current.offer, result.current.environment]).toEqual([undefined, 'auto:python']);
+    act(() => fire('sandbox:offer', { ...offer, requestId: 'q2' }));
+    expect(result.current.offer?.requestId).toBe('q2');
+  });
+
+  it('says that it did not start, or that nobody turned it on, until the next message', () => {
+    const { result, fire, rerender } = setup();
+    act(() => { fire('sandbox:offer', offer); fire('sandbox:not-started', { conversationId: 'c1', runtime: 'python', error: 'No room.' }); });
+    expect(result.current.offer).toMatchObject({ state: 'failed', error: 'No room.' });
+    expect(result.current.environment).toBe('auto:python');
+    rerender({ c: 'c1', busy: false });
+    expect(result.current.offer?.state).toBe('failed');
+    rerender({ c: 'c1', busy: true });
+    expect(result.current.offer).toBeUndefined();
+    act(() => { fire('sandbox:offer', offer); fire('sandbox:offer-closed', { conversationId: 'c1', requestId: 'q1', outcome: 'timeout' }); });
+    expect(result.current.offer?.state).toBe('late');
+  });
+
+  it('asks nobody any more once the run is over, and nobody in another chat', () => {
+    const { result, fire, rerender } = setup();
+    act(() => fire('sandbox:offer', offer));
+    rerender({ c: 'c2', busy: true });
+    expect(result.current.offer).toBeUndefined();
+    rerender({ c: 'c1', busy: false });
+    expect(result.current.offer).toBeUndefined();
+  });
+
+  it('shows in a blank chat during its first turn, before it has a name', () => {
+    const { result, fire, rerender } = setup({ c: undefined, busy: false });
+    rerender({ c: undefined, busy: true });
+    act(() => fire('sandbox:offer', { ...offer, conversationId: 'new' }));
+    expect(result.current.offer?.state).toBe('asking');
+    act(() => { result.current.answerOffer(true); fire('workspace:attached', { ...attached, conversationId: 'new' }); });
+    act(() => result.current.adoptFirstTurn('new', 'auto:python'));
+    rerender({ c: 'new', busy: true });
+    expect(result.current.environment).toBe('sandbox:python');
+  });
+});

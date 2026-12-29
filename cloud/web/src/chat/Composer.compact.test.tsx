@@ -40,7 +40,7 @@ describe('the composer on a phone', () => {
   it('fits in one row: attach, one options chip naming what is set, and send', () => {
     renderPhone({ workspace: workspace() });
     expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument();
-    expect(screen.getByTestId('options-summary')).toHaveTextContent('Cloud · Web · Auto');
+    expect(screen.getByTestId('options-summary')).toHaveTextContent(/^Web · Auto$/);
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
     // The desktop's separate menu buttons are not there.
     expect(screen.queryByRole('button', { name: 'Tools' })).toBeNull();
@@ -53,7 +53,7 @@ describe('the composer on a phone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     expect(ws.onOpen).toHaveBeenCalled();
     const sheet = screen.getByRole('dialog', { name: 'Options for this chat' });
-    for (const row of ['Where it works: Cloud', 'Tools: Web', 'Routing: Auto', 'Depth: Auto', 'Thinking: Auto', 'Skill: General']) {
+    for (const row of ['Where it works: Auto', 'Tools: Web', 'Routing: Auto', 'Depth: Auto', 'Thinking: Auto', 'Skill: General']) {
       expect(within(sheet).getByRole('button', { name: row })).toBeInTheDocument();
     }
     expect(within(sheet).getByRole('menuitemcheckbox', { name: /fast answer/i })).toBeInTheDocument();

@@ -33,7 +33,12 @@ const CALL_TIMEOUT_MS = 330_000;
 const OPEN = 1;
 const CLOSED = 3;
 
-export class SandboxRunError extends Error {}
+export class SandboxRunError extends Error {
+  /** `reason`: what happened, without what became of the run, for one that goes on without a sandbox. */
+  constructor(readonly reason: string, thenWhat: string) {
+    super(`${reason} ${thenWhat}`.trim());
+  }
+}
 
 /** What the sandbox needs of the run's transport: emit, and on/off to hear the tab. */
 export interface SandboxTransport {
@@ -128,13 +133,9 @@ export async function openSandboxForRun(
     };
   } catch (e) {
     socket.close();
-    throw new SandboxRunError(
-      opts.signal?.aborted
-        ? 'The run was stopped before the sandbox in this browser was ready.'
-        : tabFailure !== null
-        ? `${/[.!?]$/.test(tabFailure) ? tabFailure : `${tabFailure}.`} This run was not started. Choose another environment, or try again later.`
-        : `The sandbox in this browser did not start (${e instanceof Error ? e.message : String(e)}), so this run was not started. Reload the page and try again, or choose Cloud.`,
-    );
+    if (opts.signal?.aborted) throw new SandboxRunError('The run was stopped before the sandbox in this browser was ready.', '');
+    if (tabFailure !== null) throw new SandboxRunError(/[.!?]$/.test(tabFailure) ? tabFailure : `${tabFailure}.`, 'This run was not started. Choose another environment, or try again later.');
+    throw new SandboxRunError(`The sandbox in this browser did not start (${e instanceof Error ? e.message : String(e)}).`, 'This run was not started. Reload the page and try again, or choose Cloud.');
   } finally {
     opts.signal?.removeEventListener('abort', onAbort);
     transport.off('sandbox:failed', onFailed);

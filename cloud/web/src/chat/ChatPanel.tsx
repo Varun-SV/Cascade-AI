@@ -10,7 +10,8 @@ import Message, { splitThinking } from './Message.js';
 import Composer, { type WorkspacePicker } from './Composer.js';
 import WorkspaceRunCard from './WorkspaceRunCard.js';
 import { LocalFileContext, LocalFilesListContext, type ListLocalFiles, type OpenLocalFile } from '../components/localFileLinks.js';
-import type { WorkspaceRunView } from '../lib/workspaceRun.js';
+import type { SandboxOffer, WorkspaceRunView } from '../lib/workspaceRun.js';
+import SandboxOfferCard from './SandboxOfferCard.js';
 import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import type { ThinkingLevel } from '../lib/prefs.js';
 import PlanNotice from './PlanNotice.js';
@@ -35,7 +36,7 @@ interface Props {
   /** The environment picker in the composer; absent when the server has no workspace relay. */
   workspace?: WorkspacePicker;
   /** The run working in a folder on the user's computer, if this conversation has one. */
-  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null };
+  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null; offer?: SandboxOffer; onAnswerOffer?: (on: boolean) => void };
   /** Saves a file a reply links to from this chat's sandbox; absent when there is none. */
   openLocalFile?: OpenLocalFile;
   /** Every file in this chat's sandboxes now: a reply's backticked paths that are there get a card. */
@@ -347,6 +348,7 @@ export default function ChatPanel({
                 {browserRefusedNotice && (
                   <div role="status" className={note}><AlertTriangle size={14} className="shrink-0 text-warning-500" /><span>{browserRefusedNotice}</span></div>
                 )}
+                {workspaceRun?.offer && <SandboxOfferCard offer={workspaceRun.offer} onAnswer={workspaceRun.onAnswerOffer ?? (() => {})} />}
                 {workspaceRun && (
                   <WorkspaceRunCard view={workspaceRun.view} awaitingConsent={workspaceRun.awaitingConsent} awaitingDeviceName={workspaceRun.awaitingDeviceName} {...(workspaceRun.sandboxFor ? { sandboxFor: workspaceRun.sandboxFor } : {})} />
                 )}

@@ -15,6 +15,8 @@ Object.assign(process.env, {
   LISTEN_HOST: '127.0.0.1',
   PORT: port,
   WEB_ORIGIN: `http://127.0.0.1:${port}`,
+  // The Python sandbox runs on a site of its own, which this server is, too, by another name.
+  PYTHON_SANDBOX_ORIGIN: `http://localhost:${port}`,
   CLOUD_DEV_BYPASS: '1',
   SESSION_SECRET: randomBytes(32).toString('hex'),
   DATA_DIR: data,

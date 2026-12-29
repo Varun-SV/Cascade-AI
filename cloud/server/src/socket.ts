@@ -77,7 +77,7 @@ const NOTIFIED_GRACE_MS = 15 * 60_000;
 /** A quicker answer is seen by whoever is waiting for it. */
 const WORTH_TELLING_MS = 20_000;
 /** The run waits for its owner: nothing goes on until they answer. */
-const NEEDS_ANSWER = new Set(['permission:user-required', 'clarification:required', 'escalation:decision-required', 'context:approval-required']);
+const NEEDS_ANSWER = new Set(['permission:user-required', 'clarification:required', 'escalation:decision-required', 'context:approval-required', 'sandbox:offer']);
 /** Where everything meant for all of a user's open tabs goes. */
 export const userRoom = (userId: string): string => `user:${userId}`;
 
@@ -327,6 +327,8 @@ export interface LiveRun {
    * was spent, and then it was spent without them.
    */
   contextApproval?: Record<string, unknown>;
+  /** The question whether to turn a sandbox on (sandbox-offer.ts), until it is closed: a page that reloads has to be able to answer it. */
+  sandboxOffer?: Record<string, unknown>;
   /**
    * Or its ENDING, when that is the last thing that happened to it.
    *
@@ -592,6 +594,8 @@ export function rememberForReplay(run: LiveRun, event: string, payload: unknown)
     run.contextApprovalClosed = p;
     return;
   }
+  if (event === 'sandbox:offer') { run.sandboxOffer = p; return; }
+  if (event === 'sandbox:offer-closed') { delete run.sandboxOffer; return; }
   if (event === 'permission:user-required') {
     const id = p['id'] ?? p['requestId'];
     if (typeof id !== 'string') return;
@@ -710,6 +714,7 @@ function replayRunState(run: LiveRun, socket: Pick<Socket, 'emit'>): void {
   // taken down; a page that reloaded gets it put back.
   if (run.contextApprovalClosed) socket.emit('context:approval-closed', run.contextApprovalClosed);
   if (run.contextApproval) socket.emit('context:approval-required', run.contextApproval);
+  if (run.sandboxOffer) socket.emit('sandbox:offer', run.sandboxOffer);
   // In the order they happened: a result after its call, a wait before what answered it.
   if (run.workspaceAttached) socket.emit('workspace:attached', run.workspaceAttached);
   for (const said of run.unsteered?.values() ?? []) socket.emit('chat:unsteered', said);

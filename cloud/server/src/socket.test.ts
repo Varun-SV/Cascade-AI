@@ -1652,6 +1652,19 @@ describe('rememberForReplay / replaySupervision — what a reload gets back', ()
     expect(ids.at(-1)).toBe('k599');
   });
 
+  it('gives back the question whether to turn a sandbox on, until it is answered', () => {
+    const run = freshRun();
+    const offer = { conversationId: 'c1', runId: 'r1', requestId: 'q1', runtime: 'python', why: 'to draw the chart' };
+    rememberForReplay(run, 'sandbox:offer', offer);
+    const first = recorder();
+    replaySupervision(run, first.socket);
+    expect(first.emitted).toEqual([{ event: 'sandbox:offer', payload: offer }]);
+    rememberForReplay(run, 'sandbox:offer-closed', { conversationId: 'c1', requestId: 'q1', outcome: 'on' });
+    const second = recorder();
+    replaySupervision(run, second.socket);
+    expect(second.emitted).toEqual([]);
+  });
+
   it('replays a browser refusal the reconnecting page missed', () => {
     // Said once per run — the bridge suppresses repeats — so a page that
     // reconnected across it never saw that the run was going on without one.

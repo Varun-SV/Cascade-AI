@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A skill holds only for the part of the work it is for. "Only the message, nothing else" in a skill for customer replies doesn't make Cascade leave out the other thing you asked for. A single worker can follow one for each part, up to three.
   - What you ask for wins over a skill. A skill you pick by hand applies to the whole chat, and to that chat only: the next one starts with Automatic skill again. Chats you had before keep what they have, and General assistant is there for no skill at all.
   - In the SDK: `run({ skills })`, and `skill:used` says which were.
+- **Auto, for the sandbox in your browser.** On the website you no longer have to know beforehand that a request needs Python or Linux. A chat starts on Auto, without a sandbox. When a request needs something to be run, Cascade says what for and gives you a button to turn the Python sandbox or the Linux VM on. The chat then stays in it.
+  - Nothing starts unasked. "Answer without it", or no answer for three minutes, and you get the answer that can be given without.
+  - It is decided while Cascade judges how big the request is, so nothing takes longer. A greeting or a short question isn't checked at all.
+  - **Attached documents are in the sandbox, too,** as text under `attached/`: a CSV as it is, a PDF or a Word file as the text in it. Only pictures were, though the agents were told that every file is.
+  - In the SDK: `run({ workspaceOffer })`, for a host with a place to run things that it opens only when needed.
 
 ### Fixed
 - **All three arches of the logo light up while a run works,** one after the other. On the website only the one of the level at work did, and the other two stayed pale for as long as that took. The level at work still glows. The light begins at the top, also at the very start, and goes on when the next level takes over. In the desktop app, too, it used to begin in the middle.
