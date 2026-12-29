@@ -719,21 +719,20 @@ describe('the desktop window', () => {
       await w.getByText(`Delete the project "${name}" and all its chats? The folder and its files stay on your computer.`).waitFor();
       await w.getByRole('button', { name: 'Delete', exact: true }).click();
     };
-    await send(w, 'Fix it');
+    backend.works('fix');
     await remove('cascade');
     await side.getByText('Cascade is at work in cascade. Stop that first.').waitFor();
-    expect(backend.wasTold('DELETE chats')).toEqual([]);
-    backend.run('fix').ends('Fixed.');
-    await w.locator('.cx-facts').waitFor();
+    expect(backend.wasTold('DELETE project')).toEqual([]);
+    backend.works('');
     // The one that is open: the app goes on in the other one.
     await remove('cascade');
     await expect.poll(() => side.getByRole('button', { name: 'cascade', exact: true }).count()).toBe(0);
-    expect(backend.wasTold('DELETE chats').flatMap((d) => d['ids'] as string[]).sort()).toEqual(['docs', 'fix']);
+    expect(backend.wasTold('DELETE project')).toEqual([{ folder: '/home/v/cascade', ids: ['fix', 'docs'] }]);
     await w.getByRole('heading', { name: 'What are we building in audio?' }).waitFor();
     // The last one: its chats go, and its folder is still the one that is open.
     await remove('audio');
     await side.getByText('audio is the folder that is open, so it stays listed').waitFor();
-    expect(backend.wasTold('DELETE chats').at(-1)).toEqual({ ids: ['audio'] });
+    expect(backend.wasTold('DELETE project').at(-1)).toEqual({ folder: '/home/v/audio', ids: ['audio'] });
   }, 30_000);
 
   it('gives every section of the settings all the height there is', async () => {

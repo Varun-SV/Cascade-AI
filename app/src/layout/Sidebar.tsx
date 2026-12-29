@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   useAppDispatch, useAppSelector, openSettingsAt, removeSession, setBeside, setBesideTab, setShowContinue, setShowPalette, setShowSettings, setView,
-  store, type RuntimeSession, type ViewMode,
+  type RuntimeSession, type ViewMode,
 } from '../store/index.js';
 import type { CloudUser } from '../App.js';
 import { CascadeMark } from '../components/CascadeMark.js';
@@ -34,7 +34,7 @@ const key = (k: string): string => ((window.cascade?.platform ?? 'darwin') === '
  */
 export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean }) {
   const dispatch = useAppDispatch();
-  const { sessions, activeSessionId, sessionId, workspacePath, view, backendPort, authToken, runActive, runSessionId } = useAppSelector((s) => s.app);
+  const { sessions, activeSessionId, sessionId, workspacePath, view, backendPort, authToken } = useAppSelector((s) => s.app);
   const { openChat: open, emptyChat, newChat, newChatIn, goToFolder, chooseFolder } = useChats(socket);
   /** From here a chat opens in the chat view, from beside the code too: that is the way back to it. */
   const openChat = (chat: RuntimeSession) => { dispatch(setView('chat')); return open(chat); };
@@ -45,7 +45,7 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
   const [spread, setSpread] = useState<Record<string, boolean>>({});
 
   const api = (path: string, init: RequestInit = {}) =>
-    fetch(`http://localhost:${backendPort}/api${path}`, { ...init, headers: { Authorization: `Bearer ${authToken}` } });
+    fetch(`http://localhost:${backendPort}/api${path}`, { ...init, headers: { ...init.headers, Authorization: `Bearer ${authToken}` } });
   const say = (text: string) => { setNote(text); setTimeout(() => setNote(''), 6000); };
 
   // Said here as well as in the panel beside the chat, which reads them anew.
@@ -55,25 +55,22 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
     dispatch(removeSession(chat.sessionId));
     if (chat.sessionId === here) emptyChat();
   };
-  /** The project with its chats, all of them: the list holds only the latest. Its folder stays as it is on the disk. */
+  /** The project with all its chats, those not listed any more as well. Its folder stays as it is on the disk. */
   const removeProject = async (project: Project) => {
-    const inside = (s: { workspacePath?: string }) => sameFolder(s.workspacePath ?? '', project.folder);
-    if (store.getState().app.sessions.some((s) => inside(s) && s.status === 'ACTIVE') || (runActive && project.chats.some((c) => c.sessionId === runSessionId))) { say(`Cascade is at work in ${project.name}. Stop that first.`); return; }
     // The app always works in some folder: another project's, where there is one.
     const next = project.open ? projects.find((p) => p.folder && !p.open) : undefined;
-    if (next && !await goToFolder(next.folder)) return;
+    let res: Response;
     try {
-      for (let round = 0; round < 50; round++) {
-        const res = await api('/runtime?scope=workspace');
-        if (!res.ok) throw new Error();
-        const ids = ((await res.json()) as { sessions: RuntimeSession[] }).sessions.filter(inside).map((s) => s.sessionId);
-        if (!ids.length) break;
-        const gone = await api('/sessions', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
-        if (!gone.ok) throw new Error();
-        for (const id of ids) dispatch(removeSession(id));
-        if (here && ids.includes(here)) emptyChat();
-      }
-    } catch { say(`Not all of ${project.name} could be deleted. Try again.`); return; }
+      res = await fetch(`http://localhost:${backendPort}/api/projects`, {
+        method: 'DELETE', headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: project.folder }),
+      });
+    } catch { say(`${project.name} could not be deleted. Try again.`); return; }
+    if (res.status === 409) { say(`Cascade is at work in ${project.name}. Stop that first.`); return; }
+    if (!res.ok) { say(`${project.name} could not be deleted. Try again.`); return; }
+    const { ids } = (await res.json()) as { ids: string[] };
+    for (const id of ids) dispatch(removeSession(id));
+    if (here && ids.includes(here)) emptyChat();
+    if (next) await goToFolder(next.folder);
     forgetFolder(project.folder);
     say(project.open && !next ? `Its chats are deleted. ${project.name} is the folder that is open, so it stays listed until you open another one.` : `${project.name} is deleted. Its folder is still on your computer.`);
   };

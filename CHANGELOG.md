@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Markdown files are shown as the page they make,** with the pictures beside them, tables, diagrams and links to other files. **Text** shows what is written there, to change it.
 - **A menu of its own for the right button** in the desktop app: for chats, projects, tabs, links, chosen words and everything that is typed in.
 - **Projects can be deleted** in the desktop app, with all their chats, by that menu or the dots beside the name. The folder and its files stay on your computer.
+  - Deleting all chats has to be asked for by itself: a request that names none, or that did not arrive whole, deletes nothing.
 
 ### Fixed
 - **The desktop app's settings, sidebar and account.** Every section of the settings has all the height there is: Advanced stopped halfway down the window. Save stands only where something waits for it.

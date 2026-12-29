@@ -1,0 +1,90 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryStore } from '../memory/store.js';
+import type { CascadeConfig } from '../types.js';
+import { openSqlite } from '../utils/sqlite.js';
+import { DashboardServer } from './server.js';
+
+const hasSqlite = (() => { try { openSqlite(':memory:').close(); return true; } catch { return false; } })();
+const config = {
+  version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false },
+  hooks: {}, dashboard: { port: 0, auth: false, teamMode: 'single' }, telemetry: { enabled: false }, memory: { maxSessionMessages: 10, autoSummarizeAt: 1000, retentionDays: 1 }, theme: 'cascade',
+  workspace: { cascadeMdPath: 'CASCADE.md', configPath: '.cascade/config.json', keystorePath: '.cascade/keystore.enc', auditLogPath: '.cascade/audit.log' },
+} as unknown as CascadeConfig;
+
+describe.skipIf(!hasSqlite)('deleting chats', () => {
+  let dir = '';
+  let store: MemoryStore;
+  let server: DashboardServer;
+  let listening: http.Server;
+  let at = '';
+  const chat = (id: string, folder: string, when: number) => {
+    const time = new Date(when).toISOString();
+    store.createSession({ id, title: id, createdAt: time, updatedAt: time, identityId: 'default', workspacePath: folder, messages: [], metadata: { totalTokens: 0, totalCostUsd: 0, modelsUsed: [], toolsUsed: [], taskCount: 0 } });
+    store.addMessage({ id: `m-${id}`, sessionId: id, role: 'user', content: 'hi', timestamp: time });
+    store.upsertRuntimeSession({ sessionId: id, title: id, workspacePath: folder, status: 'COMPLETED', startedAt: time, updatedAt: time });
+  };
+  const settle = () => new Promise((r) => { setTimeout(r, 60); });
+  const left = () => store.chatsIn(() => true).sort();
+  const ask = async (route: string, body?: string, headers: Record<string, string> = { 'Content-Type': 'application/json' }) => {
+    const res = await fetch(`${at}${route}`, { method: 'DELETE', headers, ...(body === undefined ? {} : { body }) });
+    await settle();
+    return [res.status, await res.json()] as [number, Record<string, unknown>];
+  };
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-delete-'));
+    vi.spyOn(os, 'homedir').mockReturnValue(dir);
+    fs.mkdirSync(path.join(dir, '.cascade-ai'));
+    store = new MemoryStore(path.join(dir, 'memory.db'));
+    server = new DashboardServer(config, store, dir);
+    listening = http.createServer((server as unknown as { app: http.RequestListener }).app);
+    await new Promise<void>((r) => { listening.listen(0, '127.0.0.1', r); });
+    at = `http://127.0.0.1:${(listening.address() as AddressInfo).port}/api`;
+    chat('a1', '/work/shop', 1_000);
+    chat('a2', '/work/shop/', 2_000);
+    chat('b1', '/work/shop-old', 3_000);
+    chat('none', '', 4_000);
+    await settle();
+  });
+  afterEach(async () => {
+    await new Promise((r) => { listening.close(r); });
+    await server.stop().catch(() => { /* its own server never listened */ });
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('of a project takes those of its folder and no others, also the ones too old to be listed', async () => {
+    for (let i = 0; i < 230; i++) chat(`new-${i}`, '/work/other', 10_000 + i);
+    await settle();
+    expect(store.listRuntimeSessions(200).some((s) => s.sessionId.startsWith('a'))).toBe(false);
+    const [status, said] = await ask('/projects', JSON.stringify({ folder: '/work/shop' }));
+    expect([status, (said['ids'] as string[]).sort()]).toEqual([200, ['a1', 'a2']]);
+    expect(left().filter((id) => !id.startsWith('new-'))).toEqual(['b1', 'none']);
+    expect(left()).toHaveLength(232);
+    expect(store.getSessionMessages('a1')).toEqual([]);
+  });
+
+  it('never takes a request that did not arrive whole for one to delete everything', async () => {
+    // A list that is not called JSON is not read: what came of that was that all chats went.
+    expect((await ask('/sessions', JSON.stringify({ ids: ['a1'] }), { 'Content-Type': 'text/plain' }))[0]).toBe(400);
+    expect((await ask('/sessions', JSON.stringify({ ids: [] })))[0]).toBe(400);
+    expect((await ask('/projects', JSON.stringify({ folder: '/work/shop' }), { 'Content-Type': 'text/plain' }))[0]).toBe(400);
+    expect((await ask('/projects'))[0]).toBe(400);
+    expect(left()).toEqual(['a1', 'a2', 'b1', 'none']);
+    expect((await ask('/sessions', JSON.stringify({ ids: ['a1'] })))[0]).toBe(200);
+    expect(left()).toEqual(['a2', 'b1', 'none']);
+  });
+
+  it('leaves a project alone that is being worked in, and takes the chats without a folder by themselves', async () => {
+    (server as unknown as { activeSessions: Map<string, unknown> }).activeSessions.set('a2', {});
+    expect((await ask('/projects', JSON.stringify({ folder: '/work/shop' })))[0]).toBe(409);
+    expect(left()).toEqual(['a1', 'a2', 'b1', 'none']);
+    expect(await ask('/projects', JSON.stringify({ folder: '' }))).toEqual([200, { ok: true, ids: ['none'] }]);
+    expect(left()).toEqual(['a1', 'a2', 'b1']);
+  });
+});

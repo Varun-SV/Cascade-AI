@@ -69,6 +69,8 @@ export async function startWindow(dist: string, browser: Browser) {
   let chats: Promise<void> = Promise.resolve();
   let lost = '';
   const deleted = new Set<string>();
+  /** A chat that is being worked on. */
+  let busy = '';
   let insights: 'some' | 'none' = 'some';
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
@@ -80,13 +82,17 @@ export async function startWindow(dist: string, browser: Browser) {
       return;
     }
     if (pathname === '/api/runtime') { res.end(JSON.stringify({ sessions: CHATS.filter((c) => !deleted.has(c.sessionId)) })); return; }
-    if (pathname === '/api/sessions' && req.method === 'DELETE') {
+    if (pathname === '/api/projects' && req.method === 'DELETE') {
       let body = '';
       req.on('data', (part: Buffer) => { body += part.toString(); }).on('end', () => {
-        const { ids } = JSON.parse(body) as { ids: string[] };
-        told.push({ event: 'DELETE chats', data: { ids } });
+        // As Express does: what is not called JSON is not read as that.
+        const { folder } = (req.headers['content-type'] === 'application/json' ? JSON.parse(body) : {}) as { folder?: string };
+        if (folder === undefined) { res.statusCode = 400; res.end('{}'); return; }
+        const ids = CHATS.filter((c) => c.workspacePath === folder && !deleted.has(c.sessionId)).map((c) => c.sessionId);
+        if (ids.some((id) => id === busy)) { res.statusCode = 409; res.end('{}'); return; }
+        told.push({ event: 'DELETE project', data: { folder, ids } });
         for (const id of ids) deleted.add(id);
-        res.end('{"ok":true}');
+        res.end(JSON.stringify({ ok: true, ids }));
       });
       return;
     }
@@ -227,5 +233,6 @@ export async function startWindow(dist: string, browser: Browser) {
     };
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
-  return { open, run, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
+  const works = (id: string): void => { busy = id; };
+  return { open, run, works, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
 }
