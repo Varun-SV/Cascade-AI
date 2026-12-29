@@ -148,7 +148,7 @@ test('.gitignore is read as git reads it', t => {
   execFileSync('git', ['init', '-q', root]);
   const all = Object.keys(files);
   const lists = ['*.log', 'foo', '/foo', 'foo/', 'top/*', 'top/*\n!top/foo', 'd/**/foo', '**/foo', 'd/foo/**', '**/efoo/foo', 'top/[ab]', 'top/[!ab]', 'top/[a-c].log', 'top/\\[x\\]',
-    'top/a\\ b', 'top/a b   ', '# foo', '\\#foo', 'd/*/foo', 'd/?', 'd/??o', 'top/f*o', 'd/foo\n!d/foo/efoo', '*\n!*/\n!*.txt', 'top/**', 'd/**', 'a.log/', 'top/[a', 'top/{a,b}', '/d/a/../foo', 'top/a.*', 'top/[[]x]', 'top/[]x]', '**', '!foo', 'd/**foo', 'top/é*', 'top/[^a]*', 'd/x[[:alpha:]]o', 'top/[[:alpha:]]*', 'top/[![:upper:]]*', 'top/?.log', 'top/??.log', 'd/ef**/foo'];
+    'top/a\\ b', 'top/a b   ', '# foo', '\\#foo', 'd/*/foo', 'd/?', 'd/??o', 'top/f*o', 'd/foo\n!d/foo/efoo', '*\n!*/\n!*.txt', 'top/**', 'd/**', 'a.log/', 'top/[a', 'top/{a,b}', '/d/a/../foo', 'top/a.*', 'top/[[]x]', 'top/[]x]', '**', '!foo', 'd/**foo', 'top/é*', 'top/[^a]*', 'd/x[[:alpha:]]o', 'top/[[:alpha:]]*', 'top/[![:upper:]]*', 'top/?.log', 'top/??.log'];
   let hits = 0;
   for (const list of lists) {
     fs.writeFileSync(path.join(root, '.gitignore'), list + '\n');
@@ -206,7 +206,7 @@ test('random rules mean the same as in Git', t => {
   const bits = ['a', 'b', 'a', 'b', '1', '.', '.txt', '*', '*', '?', '/', '/', '**', '**/', '/**', '/**/', '[ab]', '[!a]', '[^b]', '[a-b]', '[]a]', '[a', ']', '\\', '\\*', '\\ ', ' ', '-', '!', '#',
     '[[:digit:]]', '[[:alpha:]b]', '[![:alnum:]]', '[[:nope:]]', '[[:digit:]', '[a[:]', '[\\]]', '[a-]', '[b-a]', '[a\\-b]', 'é', '[é]', '{a,b}', '\t', '(a)', '$', '\r'];
   const make = () => (random(6) ? '' : '!') + Array.from({ length: 1 + random(5) }, () => bits[random(bits.length)]).join('') + (random(6) ? '' : '/');
-  const lists = Array.from({ length: 600 }, () => Array.from({ length: random(4) ? 1 : 3 }, make).join('\n') + '\n');
+  const lists = Array.from({ length: 1500 }, () => Array.from({ length: random(4) ? 1 : 3 }, make).join('\n') + '\n');
   const names = ['a', 'b', 'ab', 'a1', '1', 'a.txt', '.txt', 'a b', 'b ', '[a', ']', '[', '*', 'é', 'aé', '-', '!a', '#', '{a,b}', '(a)', '$', 'a\t', ':', '\\'];
   const all = [...names, ...Array.from({ length: 120 }, () => Array.from({ length: 2 + random(3) }, () => names[random(names.length)]).join('/'))];
   const root = folder(Object.fromEntries(lists.map((list, n) => ['r' + n + '/.gitignore', list])), t);
@@ -214,12 +214,27 @@ test('random rules mean the same as in Git', t => {
   const asked = lists.flatMap((_, n) => all.map(name => 'r' + n + '/' + name));
   const git = new Set(execFileSync('git', ['-c', 'core.excludesFile=', '-c', 'core.ignoreCase=' + ['win32', 'darwin'].includes(process.platform), 'check-ignore', '-z', '--no-index', '--stdin'],
     { cwd: root, input: asked.join('\0'), stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1e8 }).toString().split('\0'));
-  assert.ok(git.size > 5000, 'Git ignored many of them: ' + git.size);
+  assert.ok(git.size > 12000, 'Git ignored many of them: ' + git.size);
+  const wrong = [];
   for (const [n, list] of lists.entries()) {
     const rules = ignoreRules(list);
     const ours = all.filter(name => name.split('/').some((_, i, parts) => ignoredBy(rules, parts.slice(0, i + 1).join('/'), i < parts.length - 1)));
-    assert.deepEqual(ours, all.filter(name => git.has('r' + n + '/' + name)), JSON.stringify(list));
+    const theirs = all.filter(name => git.has('r' + n + '/' + name));
+    // Versions of Git differ in what "**" right behind other characters means. There we leave out what any of them does.
+    const differs = /^!?[^*?[\\\n]*[^*?[\\\n/]\*\*/m.test(list);
+    const off = [...theirs.filter(name => !ours.includes(name)).map(name => 'only Git: ' + name), ...(differs ? [] : ours.filter(name => !theirs.includes(name)).map(name => 'only we: ' + name))];
+    if (off.length) wrong.push([list, ...off.slice(0, 3)]);
   }
+  // All at once: another version of Git may see several things in its own way.
+  assert.deepEqual(wrong.slice(0, 25), [], execFileSync('git', ['--version']).toString().trim() + ', ' + wrong.length + ' lists');
+});
+
+test('where versions of Git differ, what one of them ignores is left out', () => {
+  const says = (list, name) => ignoredBy(ignoreRules(list), name, false);
+  // Up to 2.43 at least "**" stood for any number of folders here, in 2.56 for a part of one name.
+  for (const name of ['d/ax/b', 'd/a/b', 'd/ab', 'd/ax/y/b']) assert.equal(says('d/a**/b', name), true, name);
+  assert.equal(says('d/**\n!d/a**/b', 'd/ax/b'), false);
+  for (const name of ['d/ab', 'd/ax/y/b']) assert.equal(says('d/**\n!d/a**/b', name), true, name);
 });
 
 test('a folder that has become a link is not listed, nor is a project that was replaced by one', async t => {

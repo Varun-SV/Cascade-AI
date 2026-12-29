@@ -95,10 +95,12 @@ function setSource(glob, at) {
 /**
  * A glob pattern as a regular expression. `braces`: {a,b} is a choice, as in a search. In a
  * .gitignore those are ordinary characters. Undefined: it fits nothing.
+ *
+ * `wide`: older versions of Git take "a**" + "/b" for any number of folders, newer ones for a single
+ * one. Then it fits all that one of them means.
  */
-function globSource(glob, braces) {
-  // Git compares up to the first special character by itself, and what follows is a beginning again.
-  const special = braces ? 0 : glob.search(/[*?[\\]/);
+function globSource(glob, braces, wide) {
+  const special = wide ? glob.search(/[*?[\\]/) : 0;
   let out = '', depth = 0;
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
@@ -150,7 +152,8 @@ function ignoreRules(content) {
     if (folder) line = line.slice(0, -1);
     const fixed = line.includes('/');
     line = line.replace(/^\//, '');
-    const source = line && globSource(line, false);
+    // Where versions of Git differ, a file is left out if one of them ignores it, and let in only if all do.
+    const source = line && globSource(line, false, !not);
     if (source) rules.push({ not, folder, is: new RegExp('^' + (fixed ? '' : '(?:.*/)?') + source + '$', caseless) });
   }
   return rules;
