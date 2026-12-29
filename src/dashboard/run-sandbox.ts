@@ -31,6 +31,10 @@ export function forSandbox(config: CascadeConfig): CascadeConfig {
     hooks: {},
     // A tool an agent writes for itself would run here, in a process of the app's.
     enableToolCreation: false,
+    // The index can be a file of the project's: searched, it gives its text away, and refreshed from an empty folder, it is emptied.
+    codeIndex: { enabled: false },
+    // Code of the person's own, which would run here. (The tools below have a list of their own.)
+    plugins: [],
     tools: {
       ...config.tools,
       enabledTools: ['web_search', 'web_fetch'].filter((name) => config.tools.enabledTools?.includes(name) ?? true),
@@ -38,6 +42,7 @@ export function forSandbox(config: CascadeConfig): CascadeConfig {
       // only pictures are copied into the sandbox, so what was paid for could not be had.
       disabledTools: [...new Set([...(config.tools.disabledTools ?? []), 'generate_document', 'generate_speech', 'generate_video'])],
       browserEnabled: false,
+      agentBrowserControl: false,
       mcpServers: [],
       plugins: [],
     },

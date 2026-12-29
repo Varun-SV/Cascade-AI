@@ -260,7 +260,7 @@ export class AnnotateImageTool extends WorkspaceImageTool {
     required: ['image', 'marks'],
   };
 
-  constructor(private readonly deps: Pick<ReportImageDeps, 'assets' | 'sink'>) { super(); }
+  constructor(private readonly deps: Pick<ReportImageDeps, 'assets' | 'sink' | 'mirror'>) { super(); }
 
   async execute(input: Record<string, unknown>, options: ToolExecuteOptions): Promise<string> {
     const locator = typeof input['image'] === 'string' ? input['image'].trim() : '';
@@ -305,7 +305,9 @@ export class AnnotateImageTool extends WorkspaceImageTool {
     }
     try {
       const out = await annotateImage(image, marks);
-      const saved = await this.deps.sink({ data: out.bytes, mimeType: 'image/png', filename: name });
+      const marked = { data: out.bytes, mimeType: 'image/png', filename: name };
+      const saved = await this.deps.sink(marked);
+      const copy = this.deps.mirror ? await this.deps.mirror(marked).catch(() => null) : null;
       // The marked copy keeps the original's source, for its caption, and its refs.
       this.deps.assets.set(saved, {
         bytes: out.bytes, mime: 'image/png', width: out.width, height: out.height,
@@ -316,6 +318,7 @@ export class AnnotateImageTool extends WorkspaceImageTool {
       const caption = captionFor(image.source);
       return [
         `Saved the marked-up copy: ${saved} (${out.width}×${out.height}, ${marks.length} mark${marks.length > 1 ? 's' : ''}).`,
+        ...(copy ? [`A copy is in the workspace at ${copy}: use that path in code there.`] : []),
         `![${alt}](${saved})`,
         ...(caption ? [`*${caption}*`] : []),
       ].join('\n');

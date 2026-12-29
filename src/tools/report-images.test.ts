@@ -163,6 +163,15 @@ describe('annotate_image', () => {
     expect(assets.get(`generated/${saved[0]!.name}`)?.source?.page).toBe('https://www.rtings.com/x');
   });
 
+  it('puts the marked copy into a workspace elsewhere as well, and says where', async () => {
+    const assets = new ImageAssets();
+    assets.set('generated/a.jpg', { bytes: await picture(80, 60), mime: 'image/jpeg', width: 80, height: 60 });
+    const copied: string[] = [];
+    const tool = new AnnotateImageTool({ assets, sink: sinkInto().sink, mirror: async (a) => { copied.push(a.mimeType); return `images/${a.filename}`; } });
+    const out = await tool.execute({ image: 'generated/a.jpg', marks: [{ shape: 'box', box: [1, 1, 20, 20] }] }, {} as never);
+    expect([copied, /A copy is in the workspace at images\/a-marked-\w+\.png/.test(out)]).toEqual([['image/png'], true]);
+  });
+
   it('marks up a photo whose EXIF turns it on its side, as it is seen (Codex on 53a9cae)', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'annot-'));
     // Stored 400×200, shown 200×400: orientation 6 is "turn 90° clockwise".

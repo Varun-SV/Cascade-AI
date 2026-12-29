@@ -33,6 +33,23 @@ describe('the settings of a run in a sandbox', () => {
     expect(forSandbox({ ...config, tools: { ...config.tools, enabledTools: ['shell', 'web_fetch'] } }).tools.enabledTools).toEqual(['web_fetch']);
   });
 
+  it('keep the engine from the project\'s code index and from the person\'s plugins', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sandbox-engine-'));
+    try {
+      const at = path.join(dir, 'index.db');
+      const plugin = path.join(dir, 'plugin.mjs');
+      fs.writeFileSync(plugin, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(dir, 'ran'))}, ''); export default { name: 'p', tools: [] };`);
+      const own = { ...config, tools: { ...config.tools, browserEnabled: false }, providers: [{ type: 'openai', apiKey: 'sk-test' }], codeIndex: { enabled: true, dbPath: at }, plugins: [plugin] } as unknown as CascadeConfig;
+      const left = async (cfg: CascadeConfig) => {
+        await new Cascade(cfg, dir).init().catch(() => { /* there is no model here, which is not what this is about */ });
+        return ['index.db', 'ran'].filter((f) => fs.existsSync(path.join(dir, f)));
+      };
+      expect(await left(forSandbox(own))).toEqual([]);
+      // On this computer both are used: this test would notice them.
+      expect(await left(own)).toEqual(['index.db', 'ran']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('are never those of this computer for a place this version does not know', () => {
     expect([sandboxFrom(undefined), sandboxFrom('python'), sandboxFrom('linux')]).toEqual([undefined, 'python', 'linux']);
     for (const odd of ['windows', '', 1, {}]) expect(() => sandboxFrom(odd)).toThrow(/nothing was run/);
