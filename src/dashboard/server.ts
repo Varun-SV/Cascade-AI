@@ -506,7 +506,7 @@ export class DashboardServer {
         });
         this.throttledBroadcast('workspace');
       } catch (err) {
-        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+        this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
         this.captureWhy(sessionId, cascade);
         this.noteEnd(sessionId, 'failed');
         this.emitToSessionClients(socketId, sessionId, 'session:error', {
@@ -907,15 +907,15 @@ export class DashboardServer {
     return title;
   }
 
-  /** Record run end: the assistant reply (when there is one) and the runtime row's final status. */
-  private persistRunEnd(sessionId: string, title: string, latestPrompt: string, reply: string | undefined, status: 'COMPLETED' | 'FAILED', result?: CascadeRunResult): void {
+  /** Record run end: the assistant reply (when there is one) and the runtime row's final status. `files`: what one without a result had done to them. */
+  private persistRunEnd(sessionId: string, title: string, latestPrompt: string, reply: string | undefined, status: 'COMPLETED' | 'FAILED', result?: CascadeRunResult, files?: Pick<CascadeRunResult, 'wrote' | 'took'>): void {
     // Every run-completion path lands here, so this is the one place that
     // reliably means "this run is over".
     // `result` is absent on the failure paths, so fall back to the last task
     // recorded for this chat session — the run that just ended, if this request began one.
     const endedTaskId = result?.taskId ?? (this.notBegun.has(sessionId) ? undefined : this.sessionTaskIds.get(sessionId)?.at(-1));
     this.runEndedHook?.({ sessionId, ...(endedTaskId ? { taskId: endedTaskId } : {}) });
-    if (endedTaskId && this.sessionTaskIds.has(sessionId)) this.changes.ended(sessionId, endedTaskId, result);
+    if (endedTaskId && this.sessionTaskIds.has(sessionId)) this.changes.ended(sessionId, endedTaskId, result ?? files);
     try {
       // What the user asked for meanwhile stands between the request and the answer it went into.
       const added = (result?.steered ?? []).filter(tookIn).map((s) => ({ role: 'user' as const, content: s.text, added: true }));
@@ -1257,7 +1257,7 @@ export class DashboardServer {
       });
       this.throttledBroadcast('workspace');
     } catch (err) {
-      this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+      this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
       this.captureWhy(sessionId, cascade);
       this.socket.broadcast('session:error', {
         sessionId,
@@ -2100,7 +2100,7 @@ export class DashboardServer {
             { prompt, output: result.output ?? '', outcome: 'answered', durationMs: result.durationMs, copyTurn: false });
           this.throttledBroadcast('workspace');
         } catch (err) {
-          this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED');
+          this.persistRunEnd(sessionId, title, prompt, undefined, 'FAILED', undefined, cascade.filesOfRun?.());
           this.captureWhy(sessionId, cascade);
           this.noteEnd(sessionId, 'failed');
           this.socket.broadcastToRoom(`session:${sessionId}`, 'session:error', {

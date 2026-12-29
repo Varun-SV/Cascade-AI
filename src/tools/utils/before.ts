@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { FileBefore, FileContent } from '../../types.js';
-import { realPathOf } from '../../utils/real-path.js';
+import { leavesBase, realPathOf } from '../../utils/real-path.js';
 
 /** A file of more bytes than this is not kept: that it was there is, and that it can't be put back. */
 const MOST = 32 * 1024 * 1024;
@@ -37,6 +38,15 @@ export const leadsTo = (absPath: string, real: string): boolean => realPathOf(ab
 /** A file that was kept, where it was then. Another one that its path leads to by now is not looked into. */
 export async function lookWhereKept(absPath: string, real: string): Promise<Found> {
   return leadsTo(absPath, real) ? lookAt(real, { here: true }) : { other: true };
+}
+
+/**
+ * The one name that a file at this place is kept by, whatever link it was come by. Under each of its names
+ * it would be kept as it was at another time, and be put back as often. Outside of the project it is the place itself.
+ */
+export function oneNameOf(real: string, root: string): string {
+  const inIt = path.relative(realPathOf(root), real);
+  return leavesBase(inIt) ? real : path.join(root, inIt);
 }
 
 /** Two of the same mark have the same in them. */

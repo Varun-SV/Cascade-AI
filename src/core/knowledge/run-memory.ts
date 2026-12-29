@@ -557,6 +557,7 @@ export class RunMemory {
   private commandsOpen = 0;
   /** Those of them that went while such a command ran. */
   private readonly took = new Set<string>();
+  private readonly wrote = new Set<string>();
   /** When commands ran that can write files. */
   private readonly commandSpans: Array<{ from: number; to: number }> = [];
   /**
@@ -960,6 +961,12 @@ export class RunMemory {
       return mine;
     };
   }
+
+  /** What the run's workers wrote by their own account (T3Result.wrote), whatever became of them. By its path in the project. */
+  noteWrote(file: string): void { this.wrote.add(file); }
+
+  /** The files a run changed, as far as it is known by now. */
+  filesOfRun(): { wrote: string[]; took: string[] } { return { wrote: [...this.wrote], took: this.tookAway() }; }
 
   private goneSince(): string[] {
     const gone = [...(this.there ?? [])].filter((abs) => !fs.existsSync(abs));

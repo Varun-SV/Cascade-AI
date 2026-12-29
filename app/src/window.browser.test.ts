@@ -245,6 +245,21 @@ describe('the desktop window', () => {
     expect([backend.wasTold('revert-file'), backend.wasTold('rollback')]).toEqual([[], [{}]]);
   }, 30_000);
 
+  it('is up to date, too, when they were undone from the list of chats', async () => {
+    const w = await open();
+    backend.changed.set('fix', [...CHANGES]);
+    await openChat(w);
+    await w.getByRole('button', { name: 'Review changes' }).click();
+    const beside = w.getByRole('complementary', { name: 'Changes' });
+    expect(await beside.getByRole('option').count()).toBe(3);
+    await w.getByRole('button', { name: 'More for Fix session refresh' }).click();
+    await w.getByRole('menuitem', { name: 'Undo its file changes' }).click();
+    await w.getByRole('button', { name: 'Undo changes' }).click();
+    await w.getByRole('navigation').getByText('2 files put back.').waitFor();
+    await expect.poll(() => beside.getByRole('option').count()).toBe(0);
+    expect(await w.getByRole('region', { name: 'Changed files' }).count()).toBe(0);
+  }, 30_000);
+
   it('goes on from a change: a word on it, in the message box', async () => {
     const w = await open();
     backend.changed.set('fix', [...CHANGES]);
