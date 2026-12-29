@@ -413,7 +413,8 @@ export function SettingsView({ socket }: Props) {
   const readSaved = () => window.cascade?.getSettings?.().then(applyConfig).catch(() => { /* no backend yet */ });
   useEffect(() => { void readSaved(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Settings came from the account: what the forms hold is the old ones, which a save must not write over them.
-  const broughtHere = () => { hydratedSections.current.clear(); void readSaved(); void fetchModels(); };
+  // Nor what was typed into them and not saved: a section is saved whole, with the old values beside it.
+  const broughtHere = () => { commitSections(); hydratedSections.current.clear(); void readSaved(); void fetchModels(); };
 
   // Pull the user's REAL available models from their configured endpoints. This
   // runs a fresh discovery over the saved config (no backend restart needed), so
