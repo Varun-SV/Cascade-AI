@@ -235,6 +235,8 @@ export class DashboardServer {
    * of runs the session performed in this server's lifetime.
    */
   private sessionTaskIds = new Map<string, string[]>();
+  /** Chats whose last request has begun no run yet. It may fail before it does, and the last of those above is then the run before. */
+  private readonly notBegun = new Set<string>();
   /** What the runs of each chat did to the files. */
   private readonly changes = new Changes(() => this.store, (sessionId) => this.isBusy(sessionId));
   /**
@@ -880,6 +882,7 @@ export class DashboardServer {
 
   /** Record run start: session row (if new), the user message, and an ACTIVE runtime row. Returns the session title. */
   private persistRunStart(sessionId: string, prompt: string, attachmentIds: string[] = []): string {
+    this.notBegun.add(sessionId);
     const now = new Date().toISOString();
     let title = prompt.replace(/\s+/g, ' ').trim().slice(0, 40);
     try {
@@ -909,8 +912,8 @@ export class DashboardServer {
     // Every run-completion path lands here, so this is the one place that
     // reliably means "this run is over".
     // `result` is absent on the failure paths, so fall back to the last task
-    // recorded for this chat session — the run that just ended.
-    const endedTaskId = result?.taskId ?? this.sessionTaskIds.get(sessionId)?.at(-1);
+    // recorded for this chat session — the run that just ended, if this request began one.
+    const endedTaskId = result?.taskId ?? (this.notBegun.has(sessionId) ? undefined : this.sessionTaskIds.get(sessionId)?.at(-1));
     this.runEndedHook?.({ sessionId, ...(endedTaskId ? { taskId: endedTaskId } : {}) });
     if (endedTaskId && this.sessionTaskIds.has(sessionId)) this.changes.ended(sessionId, endedTaskId, result);
     try {
@@ -1159,6 +1162,7 @@ export class DashboardServer {
   }
 
   private recordSessionTask(sessionId: string, taskId: string, folder: string): void {
+    this.notBegun.delete(sessionId);
     this.changes.began(sessionId, taskId, folder);
     const list = this.sessionTaskIds.get(sessionId) ?? [];
     list.push(taskId);

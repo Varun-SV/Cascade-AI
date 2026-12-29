@@ -204,6 +204,33 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect([store.getLatestFileSnapshots('t1'), [...store.filesLeft('t1')], store.getLatestFileSnapshots('t2').length, store.filesLeft('t2').size]).toEqual([[], [], 1, 1]);
   });
 
+  it('stays as it is when the next request of the chat fails before its run has begun', async () => {
+    const config = { version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, tools: {}, hooks: {}, dashboard: { port: 0, auth: false, teamMode: 'single' }, telemetry: { enabled: false }, memory: {}, workspace: {} } as unknown as CascadeConfig;
+    const server = new DashboardServer(config, store, project()) as unknown as {
+      persistRunStart(sessionId: string, prompt: string): string; recordSessionTask(sessionId: string, taskId: string, folder: string): void;
+      persistRunEnd(...of: unknown[]): void; onRunEnded(hook: (ids: { taskId?: string }) => void): void;
+    };
+    // Nothing of this computer's own list of chats, and nobody to tell of it a moment later.
+    Object.assign(server, { globalStore: store, throttledBroadcast: () => {} });
+    const ended: Array<string | undefined> = [];
+    server.onRunEnded(({ taskId }) => ended.push(taskId));
+    await fs.writeFile(file('built.js'), 'built');
+    server.persistRunStart('chat', 'Build it');
+    server.recordSessionTask('chat', 't1', project());
+    server.persistRunEnd('chat', 'title', 'Build it', 'Built.', 'COMPLETED', { taskId: 't1', wrote: ['built.js'], usage: { totalTokens: 1, estimatedCostUsd: 0 } });
+    expect((await listed()).map(([name]) => name)).toEqual(['built.js']);
+    // A hook refuses it, say, or there is no provider to ask.
+    server.persistRunStart('chat', 'And now test it');
+    server.persistRunEnd('chat', 'title', 'And now test it', undefined, 'FAILED');
+    expect((await listed()).map(([name]) => name)).toEqual(['built.js']);
+    // One that fails after it has begun is that very run.
+    server.persistRunStart('chat', 'Once more');
+    server.recordSessionTask('chat', 't3', project());
+    server.persistRunEnd('chat', 'title', 'Once more', undefined, 'FAILED');
+    expect(ended).toEqual(['t1', undefined, 't3']);
+    expect((await listed()).map(([name]) => name)).toEqual(['built.js']);
+  });
+
   it('is gone from the disk after a week without Cascade being opened again', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     const config = { version: '1.0', defaultIdentityId: 'default', providers: [], models: {}, tools: {}, hooks: {}, dashboard: { port: 0, auth: false, teamMode: 'single' }, telemetry: { enabled: false }, memory: {}, workspace: {} } as unknown as CascadeConfig;
