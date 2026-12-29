@@ -29,8 +29,9 @@ Want a look first? The account icon has **Preview agent activity** and an offlin
 - Nothing is sent until you do. You choose what to attach, and are asked before attached code goes out. There is no indexing in the background, and the extension collects no usage data.
 - Your message, what you attached and the recent messages of that chat go to cascadeai.in and to the AI providers you use there. They can charge you for it.
 - The extension reads what you attach. It does not change files or run commands.
-- Sign-ins and provider keys are kept in VS Code's secret storage. The keys go to cascadeai.in with each request, are used for that run and are not saved there. Signing out leaves them in VS Code: remove them under **Provider keys**.
-- Chats are kept in this workspace. You can clear them at any time under **Chat history**.
+- Sign-ins and provider keys are kept in VS Code's secret storage. The keys go to cascadeai.in with each request, are used for that run and are not saved there.
+- **Sign out** ends the sign-in and leaves your provider keys in VS Code: remove them under **Provider keys**. An app key that you remove here stays valid until you revoke it on [cascadeai.in](https://cascadeai.in) under **Settings → Connected apps**.
+- Chats are kept in this workspace, and answers in them can quote your code. **Chat history → Clear local history** deletes them from VS Code only. Your Cascade account keeps the chats too, on [cascadeai.in](https://cascadeai.in), where you can delete them.
 - Some files that usually hold secrets, and text that looks like a key, are refused. That cannot catch everything, so check what you attach.
 
 ## Good to know
@@ -46,6 +47,6 @@ Want a look first? The account icon has **Preview agent activity** and an offlin
 - **The browser does not come back to VS Code.** Use the browser on the same computer, and allow it to open the local address. Then cancel and sign in again.
 - **You are signed in, but a chat fails.** Open **Provider keys**, choose the key and then **Check**. See on the provider's website that it has credit left.
 - **You saved keys on the website for your apps.** Cascade uses those as long as there are none in VS Code.
-- **You had a test version before.** That one was named `cascade-ai-local.cascade-ai-vscode`. Uninstall it, or you see Cascade twice. You sign in once more, and its chats stay behind.
+- **You had a test version before.** That one was named `cascade-ai-local.cascade-ai-vscode`, and this one cannot reach its sign-in or chats. So first, in the old one, clear the local history of each project you do not want to keep and sign out, or remove your app key and revoke it on the website. Then uninstall it, or you see Cascade twice. You sign in once more here.
 
 Cascade also runs [on the web](https://cascadeai.in), on the desktop and in the terminal. It is [open source](https://github.com/Varun-SV/Cascade-AI) under the MIT licence.
