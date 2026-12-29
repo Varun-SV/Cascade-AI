@@ -105,7 +105,7 @@ All surfaces share one Cascade account. Settings can follow you between them thr
 | Surface | What it is | Get it | Docs |
 |---|---|---|---|
 | **Web app** | Hosted chat at [cascadeai.in](https://cascadeai.in): bring your own keys, files, memories, skills, connectors, spend report, your own Chrome as a browser, workspaces. | Sign in with GitHub or Google | [docs](https://cascadeai.in/docs) |
-| **Desktop app** | Chat, a live **Cockpit** of the agent tree, a code editor with terminal, an in-app browser, and the bridge that lets cloud runs use your folders and browser. | [cascadeai.in/download](https://cascadeai.in/download) | [docs](https://cascadeai.in/docs) |
+| **Desktop app** | Chats by project with the **agents at work beside them**, a code editor with terminal, an in-app browser, and the bridge that lets cloud runs use your folders and browser. | [cascadeai.in/download](https://cascadeai.in/download) | [docs](https://cascadeai.in/docs) |
 | **CLI** | Interactive REPL and one-shot runs in your terminal. | `npm install -g cascade-ai` | [docs](https://cascadeai.in/docs/cli) |
 | **SDK** | `runCascade()`, `createCascade()`, `streamCascade()` from Node. | `import … from 'cascade-ai'` | [SDK](#sdk) |
 | **OpenAI-compatible API** | `POST /v1/chat/completions` and `GET /v1/models` so any OpenAI SDK can call Cascade. | Your Cascade server | [below](#openai-compatible-api) |
@@ -566,7 +566,7 @@ The question says who asks, exactly what, why, and whether `/undo` can take it b
 
 Download from [cascadeai.in/download](https://cascadeai.in/download). Highlights:
 
-- **Cockpit:** the live agent graph. Click a node to inspect its output, model, thinking and peer messages. Tool-approval modal, tier override, boardroom plan review, escalation cards for paused sections.
+- **Chats by project:** each folder is a project, with the agents at work beside the chat. Click one to read its output, model, thinking and messages to others. What a run needs from you (a tool to allow, a plan to check, a part that stopped) is asked right in its chat.
 - **Code view:** a Monaco editor with file tree and an integrated **terminal**. Previews open images (PNG, JPG, GIF, WebP, SVG, BMP, ICO, AVIF), PDFs (built-in viewer), audio and video; other binaries offer "Open in default app" and "Show in folder". Previews are read-only.
 - **Comms panel:** a live feed of worker-to-worker messages, broadcasts, file locks and the changes you ask for mid-run.
 - **Why panel** and a **Models used** section; **diff review** with per-file revert of what a session changed.

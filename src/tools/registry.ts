@@ -388,6 +388,12 @@ export class ToolRegistry extends EventEmitter {
     return Array.from(this.tools.values()).map((t) => t.getDefinition());
   }
 
+  /** Those that may run at all: with commands set to "never", the tools for them are there, and refuse each call. */
+  usableTools(): ToolDefinition[] {
+    const never = commandsMode(this.config.commands) === 'never'; // as the jail reads it
+    return this.getToolDefinitions().filter((tool) => !never || !COMMAND_TOOLS.has(tool.name) || tool.name === 'git');
+  }
+
   getTool(name: string): BaseTool | undefined {
     return this.tools.get(name);
   }
