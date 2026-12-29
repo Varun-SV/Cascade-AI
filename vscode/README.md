@@ -6,7 +6,7 @@ Ask questions in the sidebar, watch answers arrive, and pick up a chat later in 
 
 ## 1. Install or upgrade
 
-1. Download the test ZIP linked in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506) and extract it. GitHub may ask you to sign in. Skip extraction if you already have the VSIX.
+1. Download the test ZIP linked in [PR #526](https://github.com/Varun-SV/Cascade-AI/pull/526) and extract it. GitHub may ask you to sign in. Skip extraction if you already have the VSIX.
 2. In desktop VS Code open **Extensions → … → Install from VSIX…** and choose `cascade-ai-vscode-0.4.0.vsix`. For a clean test you can use an empty VS Code profile. To upgrade an earlier version, install in the same profile and keep the existing extension ID.
 3. Run **Developer: Reload Window** in the Command Palette. In Extensions, search for `@id:cascade-ai-local.cascade-ai-vscode` and check that version **0.4.0** is enabled for this profile.
 4. Choose **File → Open Folder…** and open your project. Only trust a project you know. The extension is disabled in Restricted Mode.
@@ -54,7 +54,7 @@ Use **Shift+Enter** for a new line. **Balanced** lets Cascade choose how to dele
 5. A run may take as long as its agents are at work. The server shows a sign of life every few seconds, and the extension gives up only once nothing has arrived for five minutes. Reviews of a selection work the same way, and tell in their notification how many agents are at work. You can stop either at any time.
 6. When Cascade corrects its answer after checking it, the corrected answer takes the place of the text that streamed.
 
-**Server compatibility.** The extension requests activity with the `X-Cascade-Activity: 1` header on streaming chat requests. Live agent details require the server update in [PR #506](https://github.com/Varun-SV/Cascade-AI/pull/506). An older server still streams the answer. You'll see elapsed time and reported usage with no agent tree, a long silent run may be cut off, and an answer that was corrected at the end is reported as incomplete. An extension upgrade preserves sign-in and existing history. Earlier replies can't acquire activity retroactively.
+**Server compatibility.** The extension requests activity with the `X-Cascade-Activity: 1` header on streaming chat requests. Live agent details require the server update in [PR #526](https://github.com/Varun-SV/Cascade-AI/pull/526). An older server still streams the answer. You'll see elapsed time and reported usage with no agent tree, a long silent run may be cut off, and an answer that was corrected at the end is reported as incomplete. An extension upgrade preserves sign-in and existing history. Earlier replies can't acquire activity retroactively.
 
 ### Data and limits
 
