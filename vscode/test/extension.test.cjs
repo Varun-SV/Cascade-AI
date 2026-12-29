@@ -64,6 +64,8 @@ test('the answer to a review preserves cost, model, tier and token count', async
     return success();
   });
   const html = report({ ...input, ...result });
+  assert.doesNotMatch(html, /Not all of the selection was read/);
+  assert.match(report({ ...input, ...result, info: { ...result.info, partial: true } }), /Not all of the selection was read/);
   for (const expected of ['Try an empty list.', 'T2', 'sample-model', '$0.0023', '124']) assert.ok(html.includes(expected));
   assert.ok(!html.includes(key));
 });

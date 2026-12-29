@@ -76,7 +76,8 @@ function withoutLead(text) {
   const at = text.search(/<\/think>/i);
   if (at === -1) return text;
   const before = text.slice(0, at), after = text.slice(at + 8);
-  if (/^\s*[{[<`]/.test(before) || /<think>/i.test(before)) return text;
+  // One in a code example is the answer's own.
+  if (/^\s*[{[<`]/.test(before) || /<think>/i.test(before) || (before.match(/^ {0,3}(?:```|~~~)/gm) || []).length % 2) return text;
   return /\n[ \t]*$/.test(before) || /^[ \t]*(?:\n|$)/.test(after) ? after.trimStart() : text;
 }
 
@@ -189,11 +190,13 @@ async function stream(body, access, signal, onText, send = fetch, onActivity, on
       if (frame.cascade.replace.length > limit) throw new CascadeError(tooLong);
       onText(answer = frame.cascade.replace);
     } else if (frame.cascade) {
-      const { tier, model, cost_usd } = frame.cascade;
+      const { tier, model, cost_usd, input } = frame.cascade;
       info = {
         tier: typeof tier === 'string' ? tier.slice(0, 30) : undefined,
         model: typeof model === 'string' ? model.slice(0, 140) : undefined,
         cost_usd: Number.isFinite(cost_usd) ? cost_usd : undefined,
+        // Too long for its model: part of it was not read at all.
+        ...(input === 'partial' ? { partial: true } : {}),
       };
     }
     if (Number.isSafeInteger(frame.usage?.total_tokens)) tokens = frame.usage.total_tokens;

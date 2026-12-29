@@ -257,7 +257,7 @@ print(reply.cascade)   # the tier and model that served it, its cost, and the al
       ),
       p('Any other name returns `404 model_not_found`, rather than quietly running something you did not ask for. `GET /v1/models` lists these three.'),
       h2('What a reply carries'),
-      p('The usual fields, plus a `cascade` object with `conversation_id`, `tier`, `model`, `cost_usd`, `saved_usd`, `saved_pct` and `cancelled`. On a stream, the same object rides the final chunk. Token usage on a stream is sent only if you ask for it with `stream_options: {"include_usage": true}`.'),
+      p('The usual fields, plus a `cascade` object with `conversation_id`, `tier`, `model`, `cost_usd`, `saved_usd`, `saved_pct` and `cancelled`. Where a request was too long for its model, `input` says so: `shortened`, or `partial` if part of it was not read at all. On a stream, the same object rides the final chunk. Token usage on a stream is sent only if you ask for it with `stream_options: {"include_usage": true}`.'),
       h2('Provider keys'),
       p('Keys reach the run in one of three ways, first found wins:'),
       ul(

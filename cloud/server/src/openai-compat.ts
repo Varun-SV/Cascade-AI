@@ -524,6 +524,8 @@ export function reconcileStream(streamed: string, output: string): StreamReconci
 export class HttpRunSink implements RunSocket {
   /** The run's real token counts, captured from `session:complete`. */
   usage: TokenUsage | null = null;
+  /** What became of a request too long for its model: told in short, or in part not read at all. */
+  input: 'shortened' | 'partial' | undefined;
 
   constructor(
     private readonly onToken: (text: string, begins?: 'marked' | 'unmarked') => void,
@@ -537,6 +539,11 @@ export class HttpRunSink implements RunSocket {
       // Only the presenter tier's stream is the answer; background workers
       // interleave and would corrupt the delta sequence.
       if (e.primary === true && typeof e.text === 'string') this.onToken(e.text, e.begins);
+      return true;
+    }
+    if (event === 'context:compacted') {
+      const e = payload as { kind?: unknown; truncated?: unknown };
+      if (e.kind === 'input' && this.input !== 'partial') this.input = e.truncated === true ? 'partial' : 'shortened';
       return true;
     }
     if (event === 'session:complete') {
@@ -572,7 +579,7 @@ export function usageBlock(usage: TokenUsage | null, result: ChatRunResult) {
  * see WHICH model actually served their request — the `model` field has to
  * echo the routing mode they asked for.
  */
-export function cascadeExtra(result: ChatRunResult) {
+export function cascadeExtra(result: ChatRunResult, input?: HttpRunSink['input']) {
   return {
     conversation_id: result.conversationId,
     tier: result.tier,
@@ -581,6 +588,8 @@ export function cascadeExtra(result: ChatRunResult) {
     saved_usd: result.savedUsd,
     saved_pct: result.savedPct,
     cancelled: result.cancelled,
+    // Only where it was too long: a caller that shows a review has to say that not all of the file was read.
+    ...(input ? { input } : {}),
   };
 }
 
@@ -772,7 +781,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
           id, object: 'chat.completion', created, model: request.model,
           choices: [{ index: 0, message: { role: 'assistant', content: result.output }, finish_reason: 'stop' }],
           usage: usageBlock(sink.usage, result),
-          cascade: cascadeExtra(result),
+          cascade: cascadeExtra(result, sink.input),
         });
       } catch (err) {
         const { status, body } = runFailure(err);
@@ -864,11 +873,11 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
         }
         // The `cascade` block rides the terminal frame, which still has a
         // choices[0] — so what the run cost is available on EVERY stream…
-        res.write(streamChunk(id, created, request.model, {}, 'stop', { cascade: cascadeExtra(result) }));
+        res.write(streamChunk(id, created, request.model, {}, 'stop', { cascade: cascadeExtra(result, sink.input) }));
         // …while the choices-less usage frame stays opt-in, as the streaming
         // shape defines it.
         if (request.includeUsage) {
-          res.write(usageChunk(id, created, request.model, usageBlock(sink.usage, result), cascadeExtra(result)));
+          res.write(usageChunk(id, created, request.model, usageBlock(sink.usage, result), cascadeExtra(result, sink.input)));
         }
       }
     } catch (err) {

@@ -47,6 +47,17 @@ test('real SSE boundaries, UTF-8, keepalives, terminal metadata and usage', asyn
   assert.deepEqual(result, { answer: 'One 🍉', info: { model: 'test', tier: 'fast', cost_usd: .0003 }, tokens: 23 });
 });
 
+test('says when part of what was sent was not read, and nothing where all of it was', async () => {
+  const about = async input => (await streamChat({ mode: 'cascade-fast', question: 'How?', turns: [], context: [] }, 'test', signal, () => {},
+    async () => response(delta('Yes') + frame({ choices: [{ delta: {}, finish_reason: 'stop' }], cascade: { model: 'test', input } }) + done))).info.partial;
+  assert.deepEqual([await about('partial'), await about('shortened'), await about(undefined), await about({})], [true, undefined, undefined, undefined]);
+});
+
+test('an older server: a closing tag in a code example is the answer\'s', async () => {
+  const example = 'It ends like this:\n```xml\n</think>\n```\nThat is all.';
+  assert.equal((await streamChat({ mode: 'cascade-fast', question: 'How?', turns: [], context: [] }, 'test', signal, () => {}, async () => response(delta(example) + finish + done))).answer, example);
+});
+
 test('a corrected answer takes the place of what streamed', async () => {
   const shown = [];
   const result = await streamChat(input, 'key', signal, text => shown.push(text), () => response(
