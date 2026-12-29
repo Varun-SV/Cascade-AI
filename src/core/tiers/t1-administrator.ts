@@ -49,7 +49,7 @@ import { withChanges } from '../steering/changes.js';
 import type { Steerable, UserChange, WorkPart } from '../steering/steering.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { SECOND_LOOK_SECTION_ID, isLeftBehind, isToRead, lookedThrough, mayLookAgain, secondLookIsOn, secondLookSection, settledLine, theWork, triedIt, unfinishedNote, workTouched } from './second-look.js';
-import { choiceRule, followsNote, sharedSkill, skillBlock } from '../skills/choice.js';
+import { KEEP_PARTS, choiceRule, followsNote, partNote, sharedSkill, skillBlock } from '../skills/choice.js';
 import { MAX_IMPLIED_REQUIREMENTS, impliedRequirementsPrompt, parseImpliedRequirements, withImpliedRequirements } from './implied-requirements.js';
 import { checklistRules, latestMessage, looksLikeBuildRequest } from './domain-checklists.js';
 import { factMayLeave } from '../knowledge/world-state.js';
@@ -682,6 +682,7 @@ Create a CORRECTION PLAN that contains only the new sections needed to fix the i
       dir: acceptanceDirFor(this.taskId),
       files: workTouched(this.router, this.toolRegistry),
       ...(fix && before ? { since: fix.reason } : {}),
+      skills: this.router.getSkills?.()?.used(),
     }, fix ? `-fix-${fix.pass}` : '');
     if (fix) section.sectionTitle = fixTitle(fix.pass, section.sectionTitle);
     // It is not handed what the sections say of themselves, nor told that it builds on them: it sees for itself.
@@ -1888,9 +1889,13 @@ ${JSON.stringify(opts.draft, null, 1)}` : '';
       return `Task failed — ${topReason}\n\nAll ${t2Results.length} ${sectionWord} encountered errors.${files} Run \`/logs\` for details.`;
     }
 
+    // One skill for all of it is the whole's, too. Of different ones, or where some has none, each part keeps to its own.
+    const followed = completedSections.map((r) => this.t2Managers.get(r.sectionId)?.follows() ?? []);
+    const shared = sharedSkill(followed);
+    const mixed = !shared && followed.flat().some(Boolean);
     const sectionsText = completedSections
       // The same work the review read.
-      .map((r) => `**${r.sectionTitle}**\n${r.sectionSummary}\n\nOutputs:\n${piecesOf(r).map((t) => `• ${t}`).join('\n')}`)
+      .map((r) => `**${r.sectionTitle}**\n${r.sectionSummary}\n\nOutputs:\n${piecesOf(r, (t) => (mixed ? partNote(this.t2Managers.get(r.sectionId)?.follows([t.subtaskId])[0]) : '')).map((t) => `• ${t}`).join('\n')}`)
       .join('\n\n---\n\n');
 
     const openIssues = t2Results.flatMap((r) => r.issues).filter(Boolean);
@@ -1905,14 +1910,14 @@ ${sectionsText}
 ${openIssues.length ? `Open issues:\n${openIssues.map((i) => `- ${i}`).join('\n')}` : ''}
 
 ${written}
-${skillBlock(sharedSkill(completedSections.map((r) => this.t2Managers.get(r.sectionId)?.follows() ?? [])))}
+${skillBlock(shared)}
 Instructions:
 - Write the complete final output in natural language
 - Integrate all section outputs coherently
 - Note any partial failures clearly
 - Keep the pictures, charts, tables and links to files that belong in it, each written exactly as it is there
 - A file listed under FILES THIS RUN WROTE exists: never say it was not created. If its section failed its checks, say the file is there but unverified
-- Do NOT expose JSON or tier internals`;
+- Do NOT expose JSON or tier internals${mixed ? `\n${KEEP_PARTS}` : ''}`;
 
     const messages: ConversationMessage[] = [{ role: 'user', content: compilePrompt }];
     try {

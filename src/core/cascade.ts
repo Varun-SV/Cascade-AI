@@ -2856,7 +2856,7 @@ ${prompt}`
       if (toolCreator) look.setToolCreator(toolCreator);
       bindTierEvents(look);
       const result = await look.execute({
-        ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router, this.toolRegistry) }),
+        ...secondLookSubtask({ request: withChanges(rootPrompt, this.steering?.changes()), rules: checklistRules(latestMessage(withChanges(routingPrompt, this.steering?.changes()))), dir: acceptanceDirFor(taskId), files: workTouched(this.router, this.toolRegistry), skills: this.router.getSkills()?.used() }),
         parentT2: 'root', askedFor: '',
       }, taskId, options.signal);
       for (const file of result.wrote ?? []) wrote.add(file);

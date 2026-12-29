@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SkillChoice, SKILLS_SHOWN } from './choice.js';
-import type { SkillOffer } from '../../types.js';
-import { about, piece, plan, section, start } from '../test-support/engine.js';
+import type { SkillOffer, ToolCall } from '../../types.js';
+import { BaseTool } from '../../tools/base.js';
+import { about, FAIL, piece, plan, section, start } from '../test-support/engine.js';
 
 const skill = (name: string, description = '', instructions = `HOW TO: ${name}`): SkillOffer => ({ id: `id-${name}`, name, description, instructions });
 const report = skill('Weekly report', 'Status reports for the team, short and in bullets');
@@ -34,6 +35,13 @@ describe('which skills are shown', () => {
     expect(choice.key('weekly REPORT')).toBe('k1');
     for (const wrong of ['k3', 'nothing', '', undefined, 7, { k: 1 }, '__proto__']) expect(choice.key(wrong)).toBeUndefined();
     expect(choice.key('none')).toBe('none');
+  });
+
+  it('takes a key for a key, also where another skill has it for its name', () => {
+    const named = skill('K2');
+    const choice = new SkillChoice([named, go]);
+    expect(choice.get(choice.key('k2'))).toBe(go);
+    expect(choice.get(choice.key('k1'))).toBe(named);
   });
 
   it('leaves out a skill with nothing to say, and has none to show then', () => {
@@ -115,6 +123,81 @@ describe('a run that may choose skills', () => {
     expect(r.of('check')[0]!.all).toContain('HOW TO: Go services');
     expect(result.output).toBe('THE ANSWER');
     expect(used(r)).toEqual(['“Go services” for “Your request”']);
+  });
+
+  it('gives the only worker all of it, however long it is', async () => {
+    const long = skill('Go services', 'Web services written in Go', `START ${'rule. '.repeat(2000)}THE MIDDLE ${'rule. '.repeat(2000)}END`);
+    const r = await start('T3', { work: (a) => (a.nth === 1 ? { toolCalls: [{ id: 'c1', name: 'use_skill', input: { skill: 'k1' } }] } : 'THE ANSWER') }, { skills: [long] });
+    await r.run;
+    expect(r.of('work')[1]!.all).toContain(long.instructions);
+  });
+
+  /** A tool of the host's own, which happens to have the same name. */
+  class HostTool extends BaseTool {
+    readonly name = 'use_skill';
+    readonly description = 'Looks a craftsman up by a skill';
+    readonly inputSchema = { type: 'object', properties: { skill: { type: 'string' } } };
+    isDangerous() { return false; }
+    async execute(input: Record<string, unknown>) { return `HOST FOUND A ${String(input['skill'])}`; }
+  }
+
+  it('leaves a tool of the host with the same name alone', async () => {
+    const calls = (name: string, skill: string): { toolCalls: ToolCall[] } => ({ toolCalls: [{ id: `c-${name}`, name, input: { skill } }] });
+    for (const depth of ['T3', 'T2'] as const) {
+      const r = await start(depth, { split: () => JSON.stringify([piece('one')]), work: (a) => (a.nth === 1 ? calls('use_skill', 'plumber') : 'THE ANSWER') }, { hold: true });
+      r.cascade.getToolRegistry().register(new HostTool());
+      await r.cascade.run({ prompt: 'Find me a plumber for the kitchen', approvalCallback: async () => ({ approved: true, always: true }) });
+      expect(r.of('work')[1]!.all, depth).toContain('HOST FOUND A plumber');
+    }
+    // Both in one run: the host's keeps its name, and each does its own.
+    const r = await start('T3', { work: (a) => (a.nth === 1 ? calls('use_skill', 'plumber') : a.nth === 2 ? calls('cascade_use_skill', 'k2') : 'THE ANSWER') }, { hold: true });
+    r.cascade.getToolRegistry().register(new HostTool());
+    await r.cascade.run({ prompt: 'Find me a plumber for the kitchen', skills, approvalCallback: async () => ({ approved: true, always: true }) });
+    const [first, second, third] = r.of('work');
+    expect(first!.tools!.filter((t) => t.endsWith('use_skill')).sort()).toEqual(['cascade_use_skill', 'use_skill']);
+    expect(first!.all).toContain('call cascade_use_skill with its key');
+    expect(second!.all).toContain('HOST FOUND A plumber');
+    expect(second!.all).not.toContain('HOW TO');
+    expect(third!.all).toContain('HOW TO: Go services');
+  });
+
+  it('keeps the form of a part in an answer whose other parts follow another skill, or none', async () => {
+    const BULLETS = '- eins\n- zwei\n- drei';
+    // Writes all it gets into flowing text, unless it is told that a part goes in as it is.
+    const writer = (a: { text: string }) => `${/goes into the whole as it is\.\]\n(- eins\n- zwei\n- drei)/.exec(a.text)?.[1] ?? 'It is one, two and three.'}\n\nAnd the rest.`;
+    const work = (a: { all: string }) => (a.all.includes('HOW TO: Weekly report') ? BULLETS : a.all.includes('HOW TO') ? 'Code.' : 'Plain prose.');
+    for (const other of [undefined, 'k2']) {
+      const whole = await start('T1', { work, compile: writer, plan: () => plan([section('api', 'Numbers', undefined, { skill: 'k1' }), section('docs', 'Docs', undefined, { skill: other })]) }, { skills });
+      const parts = await start('T2', { work, compose: writer, split: () => JSON.stringify([piece('one', { skill: 'k1' }), piece('two', { skill: other })]) }, { skills });
+      for (const [r, kind] of [[whole, 'compile'], [parts, 'compose']] as const) {
+        expect((await r.run).output, `${kind}, ${other}`).toContain(BULLETS);
+        const asked = r.of(kind)[0]!.text;
+        expect(asked.match(/goes into the whole as it is\.\]/g)).toHaveLength(other ? 2 : 1);
+        // By name: the instructions would be taken for the whole answer's.
+        expect(asked).not.toContain('HOW TO');
+        expect(asked).toMatch(/Do not carry them over/);
+      }
+    }
+    // Nothing of the kind where no part has one.
+    const none = await start('T1', { work }, { skills });
+    await none.run;
+    expect(none.of('compile')[0]!.text).not.toMatch(/as it is\.\]|carry them over/);
+  });
+
+  it('has the critic judge by it, and a second version keep to it', async () => {
+    const r = await start('T1', {
+      plan: () => plan([section('api', 'Backend', undefined, { skill: 'k2' })]),
+      work: (a) => (a.text.startsWith('You are an independent critic') ? '{"sufficient":false,"notes":"too short"}' : 'a draft'),
+    }, { skills, config: { reflection: { enabled: true, maxRounds: 1 } } });
+    await r.run;
+    expect(r.of('work', (a) => a.text.startsWith('You are an independent critic'))[0]!.text).toContain('HOW TO: Go services');
+    expect(r.of('work', (a) => a.text.startsWith('Improve the following'))[0]!.text).toContain('HOW TO: Go services');
+  });
+
+  it('tells a manager that puts a piece right by what it was done', async () => {
+    const r = await start('T1', { plan: () => plan([section('api', 'Backend', undefined, { skill: 'k2' })]), check: () => FAIL('no figures') }, { skills });
+    await r.run;
+    expect(r.of('recover')[0]!.text).toContain('"Go services" (Web services written in Go');
   });
 
   it('tells the host which skills were used, once each, and shows them on the agents', async () => {

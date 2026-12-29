@@ -22,7 +22,7 @@ import type { ToolRegistry } from '../../tools/registry.js';
 import { BaseTier } from './base.js';
 import { T3Worker, canProduceFiles, canProduceNonDiskDeliverables } from './t3-worker.js';
 import { originalRequestBlock } from './original-request.js';
-import { choiceRule, sharedSkill, skillBlock } from '../skills/choice.js';
+import { KEEP_PARTS, choiceRule, partNote, sharedSkill, skillBlock } from '../skills/choice.js';
 import { adjustPrompt, baseFirst, readAdjustment, tellEveryone, type Adjustment, type Piece } from '../steering/adjust.js';
 import { changesBlock, withChanges } from '../steering/changes.js';
 import { WHOLE_RUN, type UserChange, type WorkPart } from '../steering/steering.js';
@@ -945,7 +945,7 @@ Return ONLY the JSON array.`;
         const worker = this.t3Workers.get(result.subtaskId);
         const own = worker?.getAssignment?.();
         return canRevise(result) && !unrecoverableIssue(result.issues) && !questions.has(result.subtaskId) && worker && own
-          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded() }] : [];
+          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded(), skill: this.follows([result.subtaskId])[0] }] : [];
       });
       if (!stuck.length) break;
       this.throwIfCancelled();
@@ -1690,7 +1690,11 @@ Return ONLY the JSON array.`;
     });
     const short = shortOf(included);
     const request = withChanges(assignment.description?.trim() ?? '', this.router.getSteering?.()?.changes());
-    const parts = included.map((r) => `---\n${text(r)}`).join('\n\n');
+    // One skill for all of it is the answer's, too. Otherwise each part keeps to its own.
+    const followed = this.follows(included.map((r) => r.subtaskId));
+    const shared = sharedSkill([followed]);
+    const mixed = !shared && followed.some(Boolean);
+    const parts = included.map((r, i) => `---\n${mixed ? partNote(followed[i]) : ''}${text(r)}`).join('\n\n');
     const prompt = `Write the final answer to the user's request from the work below.${request ? `\n\nTHE USER'S REQUEST:\n${request}` : ''}
 
 WORK DONE:
@@ -1702,7 +1706,7 @@ Write it for the user, as the answer itself:
 - Keep the pictures, charts, tables and links to files that belong in it, each written exactly as it is there.
 - Say each thing once. Where two parts overlap, merge them.
 - Never describe how the work was divided or done: no mention of workers, subtasks, sections, managers, "outputs" or "results", and no internal labels.
-${skillBlock(sharedSkill([this.follows(included.map((r) => r.subtaskId))]))}`;
+${mixed ? `${KEEP_PARTS}\n` : ''}${skillBlock(shared)}`;
 
     // What has streamed: a pass cut off midway is followed by the fallback, said
     // as such, and the returned answer is that same text.

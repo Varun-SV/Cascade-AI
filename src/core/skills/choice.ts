@@ -29,6 +29,7 @@ export interface ShownSkill { key: string; skill: SkillOffer }
 export class SkillChoice {
   private readonly all: Array<ShownSkill & { words: Set<string>; name: Set<string> }>;
   private readonly noted = new Set<string>();
+  private readonly usedOnes = new Set<SkillOffer>();
 
   /** `skills`: the most used first. `asked`: the person's own words. `onUse` is told once for each piece of work done by one. */
   constructor(skills: readonly SkillOffer[], private readonly asked = '', private readonly onUse: (skill: SkillOffer, title: string) => void = () => {}) {
@@ -56,7 +57,8 @@ export class SkillChoice {
     if (typeof said !== 'string') return undefined;
     const what = said.trim().toLowerCase();
     if (what === NONE) return NONE;
-    return this.all.find((s) => s.key === what || s.skill.name.trim().toLowerCase() === what)?.key;
+    // A key is what was asked for. A person may have named another skill just so.
+    return (this.all.find((s) => s.key === what) ?? this.all.find((s) => s.skill.name.trim().toLowerCase() === what))?.key;
   }
 
   get(key: string | undefined): SkillOffer | undefined {
@@ -66,11 +68,17 @@ export class SkillChoice {
   /** An agent works by this one from now on. */
   use(key: string | undefined, title: string): SkillOffer | undefined {
     const skill = this.get(key);
+    if (skill) this.usedOnes.add(skill);
     if (skill && !this.noted.has(`${key} ${title}`)) {
       this.noted.add(`${key} ${title}`);
       this.onUse(skill, title);
     }
     return skill;
+  }
+
+  /** Those that some of the work was done by so far. */
+  used(): SkillOffer[] {
+    return [...this.usedOnes];
   }
 }
 
@@ -117,26 +125,36 @@ ${skill.instructions.trim()}
 ` : '';
 }
 
-/** For whoever checks the whole: which skills a section was done by. */
+/** For whoever writes the whole from parts done by different skills, before such a part. By name: the instructions would be taken for all of it. */
+export function partNote(skill: SkillOffer | undefined): string {
+  return skill ? `[Written the way the user wants such work, by their skill "${line(skill.name, 80)}": goes into the whole as it is.]\n` : '';
+}
+
+/** What that means, for its instructions. */
+export const KEEP_PARTS = '- A part marked as written by a skill of the user\'s goes in as it is: keep its form, length, language and tone, also where the rest is written differently. Do not carry them over to the other parts, and leave the mark out';
+
+/** For whoever goes over finished work: by which skills it was done. */
 export function followsNote(skills: ReadonlyArray<SkillOffer | undefined>): string {
   const names = [...new Set(skills.flatMap((s) => (s ? [`"${line(s.name, 80)}"${s.description.trim() ? ` (${line(s.description, 200)})` : ''}`] : [])))];
-  return names.length ? `\n[Done by the user's own way of doing such work: ${names.join(', ')}. Its form, length, language and tone follow that. They are no reason to reject.]` : '';
+  return names.length ? `\n[Done by the user's own way of doing such work: ${names.join(', ')}. Its form, length, language and tone follow that and are right as they are.]` : '';
 }
 
 /** What the only worker of a run is told of them. */
-export function offerToWorker(choice: SkillChoice | undefined): string {
-  const list = choice?.block();
+export function offerToWorker(choice: SkillChoice | undefined, tool: string | undefined): string {
+  const list = tool && choice?.block();
   return list ? `
-SKILLS the user has, each a way of doing some kind of work. If one clearly fits what is asked, call ${USE_SKILL} with its key before you start, and follow what it says. Most work needs none: when in doubt, go on without, and say nothing about them.
+SKILLS the user has, each a way of doing some kind of work. If one clearly fits what is asked, call ${tool} with its key before you start, and follow what it says. Most work needs none: when in doubt, go on without, and say nothing about them.
 ${list}
 ` : '';
 }
 
 /** The only worker of a run has nobody to choose for it: it takes one up itself. */
-export const USE_SKILL = 'use_skill';
-export function useSkillTool(keys: readonly string[]) {
+export function useSkillTool(keys: readonly string[], taken: ReadonlySet<string>) {
+  // A host may have a tool of its own by that name, which stays what it is.
+  let name = 'use_skill';
+  while (taken.has(name)) name = `cascade_${name}`;
   return {
-    name: USE_SKILL,
+    name,
     description: 'Read the instructions of one of the user\'s skills listed in your first message, to do this work the way it says. Only when one clearly fits what is asked; call it before you start, and at most once.',
     inputSchema: { type: 'object', properties: { skill: { type: 'string', enum: [...keys], description: 'The key of the skill, as listed.' } }, required: ['skill'] },
   };
