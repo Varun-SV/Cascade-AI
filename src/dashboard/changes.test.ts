@@ -502,7 +502,7 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     let folder = '';
     const next = async (tools: Array<{ name: string; input: Record<string, unknown> }>, meanwhile?: () => void) => {
       const { cascade, dir: at } = await start('T3', { work: (a) => (tools[a.nth - 1] ? { toolCalls: [{ id: `${a.nth}`, ...tools[a.nth - 1]! }] } : 'Done.') }, { hold: true, ...(folder ? { dir: folder } : {}), config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
-      if (!folder) { folder = at; await fs.writeFile(path.join(folder, 'a.txt'), 'one\n'); await fs.writeFile(path.join(folder, 'build.js'), 'require("fs").writeFileSync("out.js", "built");'); }
+      if (!folder) { folder = at; await fs.writeFile(path.join(folder, 'a.txt'), 'one\n'); const build = path.join(folder, 'build.js'); await fs.writeFile(build, 'require("fs").writeFileSync("out.js", "built");'); await fs.utimes(build, 1, 1); /* long there: what is as new as the command counts as its work */ }
       const tools_ = (cascade as unknown as { toolRegistry: { execute(name: string, ...of: unknown[]): Promise<unknown> } }).toolRegistry;
       const execute = tools_.execute.bind(tools_);
       tools_.execute = async (name, ...of) => { const said = await execute(name, ...of); if (name === 'shell') meanwhile?.(); return said; };
