@@ -13,8 +13,9 @@ const callLimit = 25000;
 function openFolders(workspace) {
   const names = new Set();
   return (workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => {
-    let name = f.name.replaceAll(/[\\/\r\n]/g, ' ').trim() || 'project';
-    for (let n = 2; names.has(name); n++) name = f.name + ' ' + n;
+    const own = f.name.replaceAll(/[\\/\r\n]/g, ' ').trim() || 'project';
+    let name = own;
+    for (let n = 2; names.has(name); n++) name = own + ' ' + n;
     names.add(name);
     return { name, path: f.uri.fsPath };
   });
@@ -66,11 +67,11 @@ function projectSession({ workspace, account, owner, send, signal, onSeen = () =
     const started = worker = new Worker(path.join(__dirname, file), { workerData: { folders }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
     started.on('message', ({ id, ok, output, error, seen }) => {
       if (worker !== started || !calls.has(id)) return;
-      if (ok && seen?.length) onSeen([seen].flat());
+      if (ok && seen?.length && !calls.get(id).cancelled) onSeen([seen].flat());
       settle(id, ok ? { ok, output } : { ok: false, error });
     });
-    // One that broke, for want of memory perhaps: what it was asked last is the likely reason.
-    const gone = () => { if (worker === started) restart([...calls.keys()].at(0)); };
+    // One that broke, for want of memory perhaps: what it has worked on longest is the likely reason.
+    const gone = () => { if (worker === started) restart([...calls.values()].find(call => call.ready)?.message.id); };
     started.on('error', gone);
     started.on('exit', gone);
     for (const call of calls.values()) if (call.ready) post(call);
@@ -80,6 +81,8 @@ function projectSession({ workspace, account, owner, send, signal, onSeen = () =
     worker = undefined;
     void old?.terminate();
     if (over) return;
+    // What nobody waits for any more is not begun again.
+    for (const [id, call] of calls) if (call.cancelled) settle(id);
     if (culprit) settle(culprit, { ok: false, error: 'This took too long or needed too much memory. Search for something simpler, or in one folder.' });
     if (calls.size) start();
   }

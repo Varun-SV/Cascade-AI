@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { ignoreRules, masked, projectReader } = require('../project');
-const { projectAccess, projectSession } = require('../access');
+const { openFolders, projectAccess, projectSession } = require('../access');
 
 const key = 'sk-ant-' + 'a1B2'.repeat(8);
 /** A folder with these files: the text by the path. */
@@ -261,6 +261,28 @@ test('a search that never ends is stopped, and the others are answered', async t
   const by = id => s.sent.find(one => one.frame.id === id).frame;
   assert.match(by('slow').error, /took too long/);
   assert.equal(by('quick').output, '1\tfine');
+});
+
+test('a cancelled search is stopped, too, and neither answered nor begun again', async t => {
+  const root = folder({ 'a.txt': 'a'.repeat(60) + '!', 'b.txt': 'fine' }, t);
+  const s = session(root, { limit: 900 }, t);
+  s.read.take({ key: 'k', open: true });
+  s.call('slow', 'grep', { pattern: '^(a+)+$' });
+  await new Promise(resolve => setTimeout(resolve, 200));
+  s.read.take({ key: 'k', frame: '{"v":1,"t":"cancel","id":"slow"}' });
+  const from = Date.now();
+  s.call('quick', 'file_read', { path: 'b.txt' });
+  await s.until(2);
+  assert.equal(s.sent[1].frame.output, '1\tfine');
+  assert.ok(Date.now() - from < 1600, 'after one time limit, not two');
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  assert.equal(s.sent.length, 2);
+  assert.deepEqual(s.seen, ['b.txt']);
+});
+
+test('folders with the same name are told apart', () => {
+  const named = name => ({ name, uri: uri('/x') });
+  assert.deepEqual(openFolders({ workspaceFolders: [named('a/b'), named('a/b'), named('a b 2'), { name: 'far', uri: { scheme: 'vscode-remote' } }] }).map(f => f.name), ['a b', 'a b 2', 'a b 2 2']);
 });
 
 test('a reader that breaks is said, not waited for', async t => {
