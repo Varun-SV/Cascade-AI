@@ -10,13 +10,15 @@ const privateNames = ['.env', '.npmrc', '.netrc', 'credential', 'credentials', '
 const privateExtensions = new Set(['pem', 'key', 'crt', 'p12', 'pfx', 'keystore', 'kdbx',
   'env', 'jks', 'ppk', 'ovpn', 'asc', 'gpg', 'tfvars', 'tfstate']);
 // Data whose name says what is in it: client_secret_123.json, prod-credentials.yaml, passwords.txt.
-const privateData = /(?:^|[-_. ])(?:secrets?|credentials?|passwords?|serviceaccount|service[-_]account|firebase-adminsdk)(?:[-_. ].*)?\.(?:json|ya?ml|toml|ini|cfg|conf|properties|xml|csv|txt)$/i;
+const data = new Set(['json', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'properties', 'xml', 'csv', 'txt']);
+const telling = /(?:^|[-_. ])(?:secrets?|credentials?|passwords?|service[-_]?account|firebase-adminsdk)(?:[-_. ]|$)/;
 const binary = /\.(?:png|jpg|gif|jpeg|webp|zip|ico|pdf|mp4|wav|gz|bin|so|wasm|exe|dll|class|woff2?|sqlite|db)$/i;
 
 function privateFile(name) {
   const base = path.posix.basename(name).toLowerCase();
+  const extension = path.posix.extname(base).slice(1);
   return privateNames.some(stem => base === stem || base.startsWith(stem + '.')) ||
-    privateExtensions.has(path.posix.extname(base).slice(1)) || privateData.test(base);
+    privateExtensions.has(extension) || (data.has(extension) && telling.test(base));
 }
 
 function eligible(name) {

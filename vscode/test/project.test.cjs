@@ -6,6 +6,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
+const { privateFile } = require('../private');
 const { ignoreRules, masked, projectReader } = require('../project');
 const { openFolders, projectAccess, projectSession } = require('../access');
 
@@ -50,6 +51,14 @@ test('the agents see the project without what is hidden, ignored or private', as
   }
   await refused(read('file_list', { path: 'config/secrets' }), /not shown/);
   await refused(read('glob', { pattern: '*', path: 'local' }), /not shown/);
+});
+
+test('files are private by what their name says, however long it is', () => {
+  for (const name of ['client_secret_123.json', 'prod-credentials.yaml', 'passwords.txt', 'my secret notes.txt', 'app-service_account.json', 'x-firebase-adminsdk-ab12.json', 'Secret.JSON', 'config.env', 'a.tfvars', 'id_rsa']) assert.ok(privateFile('conf/' + name), name);
+  for (const name of ['password-reset.ts', 'secretary.txt', 'passwords.js', 'accounts.json', 'service.json', 'keys.ts', 'credentialed.md']) assert.ok(!privateFile('src/' + name), name);
+  const from = Date.now();
+  privateFile('secret ' + ' credential '.repeat(40000));
+  assert.ok(Date.now() - from < 500);
 });
 
 test('nothing outside the project is reached, by a path or by a link', async t => {
