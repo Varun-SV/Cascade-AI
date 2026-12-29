@@ -39,7 +39,7 @@ export function kindOf(c: FileChange): string | null {
 /** Whether it can be put back as it was, and why not. */
 export const canUndo = (c: FileChange): boolean => !c.byCommand && !c.lost && !c.moved;
 export function whyNot(c: FileChange): string | null {
-  if (c.byCommand) return 'A command changed this file. Cascade did not keep what was in it before, so it can’t be shown or undone here.';
+  if (c.byCommand) return `A command ${c.gone ? 'deleted' : 'changed'} this file. Cascade did not keep what was in it before, so it can’t be shown or undone here.`;
   if (c.moved) return 'This file’s place leads somewhere else now, over a link that was not there before. It is neither read nor undone there.';
   if (c.lost) return 'This file was too large to keep as it was, so it can’t be undone here.';
   if (c.noText) return 'This file can’t be compared line by line. It can be undone all the same.';

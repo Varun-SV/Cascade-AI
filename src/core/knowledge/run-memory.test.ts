@@ -1109,6 +1109,33 @@ describe('the files a run made', () => {
     expect(mem.filesTouched()).toEqual({ sure: ['new.py', 'edited.py'], maybe: ['touched.csv', 'out/rota.csv'] });
   });
 
+  it('are told apart from those a command took away that were there before the run', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-took-'));
+    try {
+      const at = (file: string) => path.join(dir, file);
+      const write = (...files: string[]) => { for (const file of files) fs.writeFileSync(at(file), 'x'); };
+      const take = (...files: string[]) => { for (const file of files) fs.rmSync(at(file)); };
+      write('a', 'b', 'c', 'd', 'secret', '.env');
+      const mem = new RunMemory(dir, undefined, () => true, () => ({ hasPolicies: () => true, coversFile: (abs: string) => abs.endsWith('secret') }) as never);
+      expect(mem.tookAway()).toEqual([]);
+      write('own'); mem.noteAuthor('w1', at('own'), true);
+      let over = mem.noteCommandRan();
+      take('a', 'own', 'secret', '.env'); write('made');
+      over();
+      expect(mem.tookAway().sort()).toEqual(['.env', 'a']);
+      // By somebody else, while nothing of the run goes on, or while it only looks around.
+      take('b');
+      over = mem.noteCommandRan(true); take('c'); over();
+      over = mem.noteCommandRan(); take('made'); over();
+      expect(mem.tookAway().sort()).toEqual(['.env', 'a']);
+      // Two at once: the second begins when the first has taken something already.
+      const one = mem.noteCommandRan(); take('d'); const two = mem.noteCommandRan();
+      two(); one();
+      write('a');
+      expect(mem.tookAway().sort()).toEqual(['.env', 'd']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('are not what somebody else writes while nothing of the run runs, or while it only looks around', async () => {
     const mem = new RunMemory(root);
     const looking = mem.noteCommandRan(true);

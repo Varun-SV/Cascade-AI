@@ -1612,6 +1612,8 @@ export interface CascadeRunResult {
   wrote?: string[];
   /** The limit that stopped the run, or had it write its answer from what was done. */
   limit?: 'run' | 'day' | 'chat' | 'tokens';
+  /** The files that were there before it and went while a command of its agents ran. */
+  took?: string[];
   durationMs: number;
   /** Per-tier cost breakdown (USD). Available when the router tracked stats. */
   costByTier?: Record<string, number>;

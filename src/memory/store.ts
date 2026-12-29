@@ -23,6 +23,9 @@ import type {
   StoredMessage,
 } from '../types.js';
 
+/** A file that a run changed, or took away, without keeping what was in it. */
+export interface Besides { file: string; gone?: true }
+
 export class MemoryStore {
   private db: SqliteDatabase;
 
@@ -758,15 +761,15 @@ export class MemoryStore {
     return new Map(rows.map((r) => [r.file_path, { ...(r.mixed === 0 ? { mark: r.mark } : r.mixed === 2 ? { unsure: r.mark } : {}), ...(r.found === null ? {} : { found: r.found }) }]));
   }
 
-  /** Files a run changed that nothing was kept of. */
-  noteBesides(runId: string, files: string[]): void {
+  /** Files a run changed, or took away, that nothing was kept of. */
+  noteBesides(runId: string, files: Besides[]): void {
     this.db.prepare('UPDATE chat_runs SET besides = ? WHERE run_id = ?').run(JSON.stringify(files), runId);
   }
 
   /** The runs of a chat in the last week, in the order they were begun. */
-  chatRuns(chatId: string): Array<{ runId: string; folder: string; besides: string[] }> {
+  chatRuns(chatId: string): Array<{ runId: string; folder: string; besides: Besides[] }> {
     const rows = this.db.prepare('SELECT run_id, folder, besides FROM chat_runs WHERE chat_id = ? AND at >= ? ORDER BY rowid').all(chatId, this.weekAgo()) as Array<{ run_id: string; folder: string; besides: string | null }>;
-    return rows.map((r) => ({ runId: r.run_id, folder: r.folder, besides: r.besides === null ? [] : JSON.parse(r.besides) as string[] }));
+    return rows.map((r) => ({ runId: r.run_id, folder: r.folder, besides: r.besides === null ? [] : JSON.parse(r.besides) as Besides[] }));
   }
 
   forgetChatRuns(chatId: string): void { this.db.prepare('DELETE FROM chat_runs WHERE chat_id = ?').run(chatId); }
