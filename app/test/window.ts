@@ -117,6 +117,8 @@ export async function startWindow(dist: string, browser: Browser) {
     page.on('pageerror', (e) => { page.problems.push(e.message); });
     await page.addInitScript((set) => {
       const calls: unknown[] = [];
+      /** What is saved on this computer, until the account's is brought here. */
+      let budget = { maxCostPerRun: 1 };
       const disk: Record<string, string> = { '/home/v/cascade/a.ts': 'export const a = 1;\n', '/home/v/cascade/b.ts': 'export const b = 2;\n' };
       Object.assign(window, {
         calls, disk,
@@ -127,9 +129,10 @@ export async function startWindow(dist: string, browser: Browser) {
           setWorkspace: async (folder: string) => { calls.push(['setWorkspace', folder]); await new Promise((r) => { setTimeout(r, set.slow); }); return { ok: folder !== set.refuses }; },
           onBackendStatus: () => {},
           getConfig: async () => ({ provider: 'anthropic', hasCredential: true, workspace: '/home/v/cascade', onboardingDone: true }),
-          getSettings: async () => ({ providersWithKey: ['anthropic'] }),
+          getSettings: async () => ({ providersWithKey: ['anthropic'], budget }),
+          updateSettings: async (what: { budget?: object }) => { calls.push(['updateSettings', what.budget]); return { ok: true }; },
           listModels: async () => ({ models: [] }),
-          cloud: { status: async () => ({ signedIn: !!set.user, user: set.user, serverUrl: 'https://cascadeai.in', storage: 'keychain' }), logout: async () => { set.user = null; return { ok: true }; }, syncPush: async () => ({ ok: true }), syncPull: async () => ({ ok: true }) },
+          cloud: { status: async () => ({ signedIn: !!set.user, user: set.user, serverUrl: 'https://cascade.example.org', storage: 'keychain' }), logout: async () => { set.user = null; return { ok: true }; }, syncPush: async () => ({ ok: true }), syncPull: async () => { budget = { maxCostPerRun: 7 }; return { ok: true }; } },
           selectDirectory: async () => '/home/v/notes',
           // A folder of its own, that a test can look into and write to.
           fs: {

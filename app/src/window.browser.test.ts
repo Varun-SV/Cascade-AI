@@ -636,13 +636,49 @@ describe('the desktop window', () => {
     const settings = w.getByRole('dialog', { name: 'Settings' });
     await settings.getByRole('heading', { name: 'Account' }).waitFor();
     for (const text of ['ada@example.com', 'Open Cascade on the web', 'Continue a chat on another device']) await settings.getByText(text).waitFor();
+    // The account's own server, which need not be ours.
+    await settings.getByRole('button', { name: 'Open Cascade on the web' }).click();
+    const opens = () => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.filter(([name]) => name === 'browser.openExternal').map(([, url]) => url));
+    expect(await opens()).toEqual(['https://cascade.example.org']);
     await settings.getByRole('button', { name: 'Sign out' }).click();
     await settings.getByText('Sign in to Cascade Cloud').waitFor();
     await settings.getByRole('button', { name: 'Close' }).click();
     await side.getByRole('button', { name: 'Account: Not signed in' }).waitFor();
     await side.getByRole('button', { name: 'Documentation' }).click();
-    expect(await w.evaluate(() => (window as unknown as { calls: unknown[] }).calls)).toEqual([['browser.openExternal', 'https://cascadeai.in/docs']]);
+    expect(await opens()).toEqual(['https://cascade.example.org', 'https://cascadeai.in/docs']);
     expect(await w.getByRole('button', { name: 'Help' }).count()).toBe(0);
+  }, 30_000);
+
+  it('shows the account also where another section of the settings is open, each time it is asked for', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    for (const from of ['Budget', 'Data']) {
+      await settings.getByRole('navigation').getByRole('button', { name: from }).click();
+      await w.keyboard.press('Control+k');
+      const search = w.getByPlaceholder(/search/i);
+      await search.fill('Your account');
+      await search.press('Enter');
+      await settings.getByRole('heading', { name: 'Account' }).waitFor();
+    }
+  }, 30_000);
+
+  it('has the settings that were brought from the account in its forms, and does not save the old ones over them', async () => {
+    const w = await open({ user: { id: 'u', name: 'Ada', email: null } });
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    const to = (name: string) => settings.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('1');
+    await to('Account');
+    await settings.getByRole('button', { name: /^Sync your keys/ }).click();
+    await settings.getByPlaceholder('Passphrase').fill('a passphrase');
+    await settings.getByRole('button', { name: 'Pull' }).click();
+    await settings.getByText('Applied your synced settings here.').waitFor();
+    await to('Budget');
+    await expect.poll(() => settings.getByLabel('For one run', { exact: true }).inputValue()).toBe('7');
+    await settings.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.find(([name]) => name === 'updateSettings')?.[1])).toMatchObject({ maxCostPerRun: 7 });
   }, 30_000);
 
   it('starts the new chat asked for beside the code, though another one was still being opened there', async () => {
