@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - It is decided while Cascade judges how big the request is, so nothing takes longer. A greeting or a short question isn't checked at all.
   - **Attached documents are in the sandbox, too,** under `attached/`: a CSV as it is, a PDF or a Word file as the text in it. Only pictures were, though the agents were told that every file is.
   - In the SDK: `run({ workspaceOffer })`, for a host with a place to run things that it opens only when needed.
-- **VS Code preview 0.4.0.** Sign in through Cascade, Google or GitHub. Attach code in chat and expand a reply to follow its agents, timings and available model summaries. Reopen past runs in the same workspace or try the [offline preview](vscode/README.md). Other streaming clients keep their current behavior unless they opt into activity.
+- **VS Code preview 0.4.1,** the first for the Marketplace, by `varunsv`. Sign in through Cascade, Google or GitHub. Attach code in chat and expand a reply to follow its agents, timings and available model summaries. Reopen past runs in the same workspace or try the [offline preview](vscode/README.md). Test versions had another ID: clear their history and sign out there, then uninstall them. Other streaming clients keep their current behavior unless they opt into activity.
   - A run may take as long as its agents are at work. It was cut off after five minutes in the chat, and after three in a review.
   - An answer that Cascade corrects after checking it takes the place of the first one, where it used to end as an error.
   - Answers show tables and rules, and links with their address.

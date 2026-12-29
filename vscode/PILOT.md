@@ -4,7 +4,7 @@
 
 ## Week 1 · First use and trust
 
-- Install the same VSIX in a fresh profile. Ask each person to sign in, start a chat, and follow up about a selection from the [test guide](README.md). Record time to first useful answer and where they got stuck.
+- Install the same VSIX in a fresh profile. Ask each person to sign in, start a chat, and follow up about a selection from the [test guide](TESTING.md). Record time to first useful answer and where they got stuck.
 - Try a real change they have permission to send. Ask them to predict what will leave their editor and how routing affects cost before they confirm.
 - Use a mix of Windows, macOS and Linux. Try a narrow sidebar, a high-contrast theme, keyboard-only use and a screen reader. Fix any setup or accessibility blocker before adding features.
 
@@ -49,6 +49,6 @@ Ask each tester to use their normal workflow on one small review and the extensi
 
 ## Before Marketplace publication
 
-Review the final diff and pilot results, confirm the publisher identity, replace the local test publisher in the manifest and workflow, test upgrades and uninstallation, and review privacy disclosures and accessibility. Publish only with a separate release decision.
+Review the final diff and pilot results, test upgrades and uninstallation, and review privacy disclosures and accessibility. Publish only with a separate release decision.
 
 A useful bug report includes the extension and VS Code versions, OS, route, safe reproduction steps, expected and actual behavior, and whether the issue repeated. Redact file paths and all sensitive data.
