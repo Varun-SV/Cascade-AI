@@ -2185,11 +2185,15 @@ export class T3Worker extends BaseTier implements Steerable {
     // Most of what git does is with its own store: `add`, `commit` and `push` leave the files as they are.
     const gitWrites = tc.name === 'git' && ['checkout', 'pull', 'stash'].includes(String(tc.input['operation']));
     const mayWriteAny = !this.isFileOperation(tc.name) && !callReadsOnly(tc.name, tc.input) && (tc.name === 'git' ? gitWrites : runsCommand || risk.level !== 'safe');
-    /** What it says it writes, or takes away; git, by the arguments that can be files, in the folder it runs in. */
+    /**
+     * What it says it writes, or takes away. Git's words are files only after `--`, in the folder it runs in: any
+     * other may as well be a branch, a commit, a remote or a message, even where there is a file of that name.
+     */
     const args = gitWrites && tc.input['operation'] !== 'pull' && Array.isArray(tc.input['args']) ? (tc.input['args'] as unknown[]).map(String) : [];
+    const gitFiles = args.includes('--') ? args.slice(args.indexOf('--') + 1) : [];
     const gitIn = path.resolve(this.artifactRoot(), typeof tc.input['cwd'] === 'string' ? tc.input['cwd'] : '.');
     const named = {
-      writes: [...(risk.writes ?? []), ...args.slice(args.indexOf('--') + 1).filter((a) => a && !a.startsWith('-')).map((a) => path.resolve(gitIn, a))],
+      writes: [...(risk.writes ?? []), ...gitFiles.filter(Boolean).map((a) => path.resolve(gitIn, a))],
       deletes: risk.deletes ?? [],
     };
     const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
