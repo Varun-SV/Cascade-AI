@@ -316,6 +316,17 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     expect(await listed()).toEqual([]);
   });
 
+  it.skipIf(process.platform === 'win32')('puts a private file back without it being open to others in between', async () => {
+    await fs.chmod(file('a.ts'), 0o600);
+    await begin('t1').edit('a.ts', 'one', 'two');
+    const chmod = fs.chmod.bind(fs);
+    const before: string[] = [];
+    const spy = vi.spyOn(fs, 'chmod').mockImplementation(async (at, mode) => { before.push(((await fs.stat(at)).mode & 0o777).toString(8)); await chmod(at, mode); });
+    try { expect(await changes.undo('chat')).toMatchObject({ restored: 1 }); } finally { spy.mockRestore(); }
+    expect(before).toEqual(['600']);
+    expect([(await fs.stat(file('a.ts'))).mode & 0o777, await fs.readFile(file('a.ts'), 'utf-8')]).toEqual([0o600, 'one\n']);
+  });
+
   it.skipIf(process.platform === 'win32')('asks before it gives a file back the permissions that somebody has taken from it since', async () => {
     await fs.chmod(file('a.ts'), 0o644);
     await begin('t1').edit('a.ts', 'one', 'two');

@@ -202,9 +202,10 @@ async function putBack({ content, real, mode }: FileBefore, is: Found): Promise<
   await fs.mkdir(folder, { recursive: true });
   const beside = path.join(folder, `.cascade-undo-${randomUUID()}`);
   try {
-    await fs.writeFile(beside, content, { flag: 'wx' });
-    const as = mode ?? ('mode' in is ? is.mode : undefined);
-    if (as !== undefined) await fs.chmod(beside, as & 0o777);
+    // For nobody else to read before it has the permissions it is to have.
+    await fs.writeFile(beside, content, { flag: 'wx', mode: 0o600 });
+    const as = mode ?? ('mode' in is ? is.mode : undefined) ?? 0o666 & ~process.umask();
+    await fs.chmod(beside, as & 0o777);
     await fs.rename(beside, real);
   } catch (err) {
     await fs.rm(beside, { force: true });
