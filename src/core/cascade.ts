@@ -3172,6 +3172,7 @@ ${prompt}`
 
     const stats = this.router.getRunStats();
     const durationMs = Date.now() - startMs;
+    const limit = this.router.limitHit();
     finalOutput = plainFileLinks(finalOutput);
 
     // Opt-in: distill this finished session into durable project knowledge so
@@ -3196,7 +3197,7 @@ ${prompt}`
         ...(stats.untrackedCostCalls > 0 ? { costUnknown: true } : {}),
       },
       t2Results,
-      ...(this.router.limitHit() ? { limit: this.router.limitHit() } : {}),
+      ...(limit ? { limit } : {}),
       wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote])],
       durationMs,
       costByTier: stats.costByTier,

@@ -161,6 +161,14 @@ describe('the limits of a day and of a chat', () => {
     expect((await run(of === 'day' ? { sessionBudgetUsd: 5 } : { dailyBudgetUsd: 50 }, log.for('chat'))).said).toBe('Done.');
   });
 
+  it('are not named by a run that comes near one, and does all it meant to', async () => {
+    const { said, files, spent, limit } = await run({ maxCostPerRunUsd: 0.72 }, undefined);
+    expect([said, files, limit]).toEqual(['Done.', FILES, undefined]);
+    // Past the four fifths that are for the work, with its last call.
+    expect(spent).toBeGreaterThan(0.72 * 0.8);
+    expect(spent).toBeLessThan(0.72);
+  });
+
   it('stop a run that reaches them, and count what runs beside it, too', async () => {
     const log = new SpendLog(':memory:');
     log.for('other').add(1, 4, 1);
