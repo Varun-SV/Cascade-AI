@@ -81,6 +81,7 @@ function report(result) {
     (offline ? 'Offline demo' : 'Cascade Cloud') + '</span></header>' +
     '<h1>' + tasks[task].label + '</h1>' + (question ? '<p>' + escape(question) + '</p>' : '') +
     (offline ? '<p class="hint">Sample answer · No network request or charge</p>' : runDetails(result)) +
+    (result.info?.partial ? '<p class="warning" role="alert">Not all of the selection was read: it is too long for this model. Review a smaller part, or choose Balanced or Quality.</p>' : '') +
     '<details' + (offline ? ' open' : '') + '><summary>' +
     (offline ? 'Sample' : 'Sent selection') + ' · ' + escape(context) + '</summary><pre><code>' +
     escape(code) + '</code></pre></details><article>' + renderAnswer(answer) + '</article>' +
@@ -100,6 +101,7 @@ const css = [
   'pre,code{font-family:var(--vscode-editor-font-family);font-size:var(--vscode-editor-font-size);background:var(--vscode-textCodeBlock-background)}',
   'pre{white-space:pre-wrap;tab-size:2;line-height:1.55;padding:14px 16px;border-left:2px solid var(--accent);border-radius:2px}',
   'details pre{border-color:var(--rule)}dl{display:flex;flex-wrap:wrap;gap:12px 28px}dd{margin:0;font-variant-numeric:tabular-nums;font-weight:600}',
+  '.warning{border-left:2px solid var(--vscode-editorWarning-foreground,#cca700);padding:4px 12px}',
   'dt,.hint,footer{color:var(--muted);font-size:.93em}footer{border-top:1px solid var(--rule);margin-top:30px;padding-top:14px}',
 ].join('\n');
 

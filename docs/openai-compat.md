@@ -91,7 +91,7 @@ one run, each optional and within the website's bounds:
 | `max_cost_usd` | 0.05 to 25. With the keys a user saved for apps it can only lower the server's limit |
 | `max_tokens_per_run` | 1,000 to 2,000,000, over all agents |
 | `web_search` | `false` leaves the web out. Together with `workspace` it is out unless this is `true` |
-| `extended_context` | `true` shortens an input that is over the model's window, where it would fail |
+| `extended_context` | `true` shortens an input that is over the model's window, where it would fail. The answer's `cascade` object then has `input`: `shortened`, or `partial` if part of it was not read at all |
 | `workspace` | `true`: the app has a project open that the run may read (below) |
 
 An unknown field is a 400, not ignored: nobody should believe in a limit that is not there.

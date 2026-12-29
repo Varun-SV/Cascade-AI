@@ -2669,9 +2669,10 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   if (interactive) {
     cascade.on('context:approval-required', onContextApproval);
     cascade.on('context:approval-closed', onContextClosed);
-    cascade.on('context:compacted', onCompacted);
     socket.on('context:decision', onContextDecision);
   }
+  // No question, only what was done: a client that nobody can be asked through has to be able to say it, too.
+  cascade.on('context:compacted', onCompacted);
 
   // A section that escalated is asking a real question, and until now nobody
   // was ever asked it — the run just stopped at "needs a decision" having spent

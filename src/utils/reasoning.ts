@@ -82,13 +82,41 @@ export function splitReasoning(text: string): Split {
  * Whether a close-only `</think>` is one a chat template's reasoning ends
  * with: what comes before it reads as prose (not JSON, markup or code), and
  * there is a real line break on one side of it, which JSON strings never
- * contain.
+ * contain. One in a code example, in a fence or indented as code, is the answer's.
  */
 function templateClose(text: string, close: RegExpExecArray): boolean {
   const before = text.slice(0, close.index);
-  if (/^\s*[{[<`]/.test(before)) return false;
+  if (/^\s*[{[<`]/.test(before) || /(?:^|\n)(?: {4,}| *\t)[ \t]*$/.test(before)) return false;
   const after = text.slice(close.index + close[0].length);
+  if (fenced(before, after)) return false;
   return /\n[ \t]*$/.test(before) || /^[ \t]*(?:\n|$)/.test(after);
+}
+
+/** The code fence that is open at the end of a text, as its marks: "```". */
+function openFence(text: string): string | undefined {
+  let open: string | undefined;
+  for (const line of text.split('\n')) {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!mark) continue;
+    if (!open) { if (mark[1]![0] !== '`' || !mark[2]!.includes('`')) open = mark[1]; }
+    else if (closes(open, line)) open = undefined;
+  }
+  return open;
+}
+const closes = (open: string, line: string): boolean => {
+  const mark = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+  return !!mark && mark[0] === open[0] && mark.length >= open.length;
+};
+/** Whether what stands between these two is in a code fence. Thinking can leave one open: the next fence then opens another. */
+function fenced(before: string, after: string): boolean {
+  const open = openFence(before);
+  if (!open) return false;
+  // Shorter marks are part of the example: they can neither end it nor begin another one.
+  const next = after.split('\n').slice(1).find((line) => {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    return !!mark && mark[0] === open[0] && mark.length >= open.length;
+  });
+  return !!next && closes(open, next);
 }
 
 /** A reply without its reasoning. */
@@ -111,6 +139,8 @@ function thoughtEnd(text: string): number | undefined {
   if (!close) return undefined;
   // The line break that tells may still come after the tag.
   if (!/\n[ \t]*$/.test(text.slice(0, close.index)) && !/\S|\n/.test(text.slice(close.index + close[0].length))) return undefined;
+  // In a code fence that is open: whether it is an example shows only with all of it.
+  if (openFence(text.slice(0, close.index))) return undefined;
   return templateClose(text, close) ? close.index : -1;
 }
 

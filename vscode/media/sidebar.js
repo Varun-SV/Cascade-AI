@@ -232,6 +232,7 @@ function renderTurn(turn) {
   }
   body.append(markdown(turn.answer));
   if (turn.error) article.append(node('div', turn.error, 'warning'));
+  if (turn.info?.partial) article.append(node('div', 'Not all of what you sent was read: it is too long for this model. Ask about a smaller part, or choose Balanced or Quality.', 'warning'));
   const info = node('div', '', 'info');
   info.append(node('span', metadata(turn), 'small'));
   if (turn.error) {

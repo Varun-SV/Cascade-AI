@@ -6,9 +6,11 @@ import type { AddressInfo } from 'node:net';
 // before the reader has asked for it, neither for a picture nor for a diagram.
 
 const ANSWER = [
-  'Here it is.', '![Mine](/api/files/mine.png)', '![A chart](https://pictures.test/chart.png?q=1)',
+  'Here it is.', '![Mine](/api/files/mine)', '![A chart](https://pictures.test/chart.png?q=1)',
   '```mermaid\nflowchart TD\n A[One] --> B[Two]\n```', '```mermaid\nflowchart TD\n A@{ img: "https://pictures.test/in-a-diagram.png", label: "x", w: 60, h: 60 }\n```',
   '```mermaid\n%%{init: {"themeCSS": ".node rect{background:url(https://pictures.test/in-a-style.png)}"}}%%\nflowchart TD\n C[Three]\n```',
+  // An address of this very site that leads on to another one.
+  '![A way out](/leads/on?q=1)',
 ].join('\n\n');
 
 /** A model on this computer that gives this answer, and finds nothing wrong with it. */
@@ -34,11 +36,12 @@ test('an answer fetches nothing from another site before the reader asks for it'
   const asked: string[] = [];
   const image = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120"><rect width="300" height="120" fill="teal"/></svg>';
   try {
-    await page.route('**/api/files/mine.png', (route) => route.fulfill({ contentType: 'image/svg+xml', body: image }));
+    await page.route('**/api/files/mine', (route) => route.fulfill({ contentType: 'image/svg+xml', body: image }));
     await page.route('https://pictures.test/**', (route) => {
       asked.push(`${new URL(route.request().url()).pathname}${route.request().headers()['referer'] ? ' with referer' : ''}`);
       return route.fulfill({ contentType: 'image/svg+xml', headers: { 'Access-Control-Allow-Origin': '*' }, body: image });
     });
+    await page.route('**/leads/on**', (route) => { asked.push('/leads/on'); return route.fulfill({ status: 302, headers: { Location: 'https://pictures.test/led-on.png' } }); });
     await page.goto('/');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByPlaceholder('Your name').fill(`Pictures ${Date.now()}`);
@@ -61,11 +64,12 @@ test('an answer fetches nothing from another site before the reader asks for it'
     await expect(answer.locator('.mermaid-diagram svg')).toHaveCount(1);
     await expect(answer.getByText('pictures.test', { exact: true })).toBeVisible();
     await expect(answer.getByRole('button', { name: 'Show diagram' })).toHaveCount(2);
+    await expect(answer.getByText('A way out ·')).toBeVisible();
     await page.waitForTimeout(300);
     expect(asked).toEqual([]);
     if (process.env.CAPTURE_DIR) await answer.screenshot({ path: `${process.env.CAPTURE_DIR}/pictures.png` });
 
-    await answer.getByRole('button', { name: 'Show picture' }).click();
+    await answer.getByRole('button', { name: 'Show picture' }).first().click();
     await expect(answer.getByAltText('A chart')).toBeVisible();
     await expect.poll(() => asked).toEqual(['/chart.png']);
     await answer.getByRole('button', { name: 'Show diagram' }).first().click();

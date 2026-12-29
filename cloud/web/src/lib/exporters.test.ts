@@ -121,7 +121,7 @@ describe('exporters — embedded images', () => {
 
     // Recognised as a picture rather than prose — it was fetched at all — and
     // fetched the way /api/files/:id expects: same-origin with the session cookie.
-    expect(f).toHaveBeenCalledWith('/api/files/abc-123', { credentials: 'include' });
+    expect(f).toHaveBeenCalledWith('/api/files/abc-123', { credentials: 'include', redirect: 'error' });
     // …and the bytes landed in the deck as a real media part.
     expect(await entryNames(blob)).toContain('ppt/media/image');
   }, 30_000);
@@ -129,7 +129,7 @@ describe('exporters — embedded images', () => {
   it('accepts the image as a list item, the way models usually write it', async () => {
     const f = servesPng();
     const blob = await renderExport('pptx', '# Slide\n\n- ![a cat](/api/files/xyz)\n', 'deck.pptx');
-    expect(f).toHaveBeenCalledWith('/api/files/xyz', { credentials: 'include' });
+    expect(f).toHaveBeenCalledWith('/api/files/xyz', { credentials: 'include', redirect: 'error' });
     expect(await entryNames(blob)).toContain('ppt/media/image');
   }, 30_000);
 
@@ -172,7 +172,7 @@ describe('exporters — embedded images', () => {
     const md = '# Report\n\nIntro paragraph.\n\n![a chart](/api/files/chart-1)\n';
     const blob = await renderExport('docx', md, 'doc.docx');
 
-    expect(f).toHaveBeenCalledWith('/api/files/chart-1', { credentials: 'include' });
+    expect(f).toHaveBeenCalledWith('/api/files/chart-1', { credentials: 'include', redirect: 'error' });
     expect(await entryNames(blob)).toContain('word/media/');
   }, 30_000);
 
