@@ -631,6 +631,8 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     ['git add of that file', { name: 'git', input: { operation: 'add', args: ['src/a.txt'] } }],
     ['git checkout of its folder', { name: 'git', input: { operation: 'checkout', args: ['--', 'src'] } }],
     ['git checkout of one with that name in another folder', { name: 'git', input: { operation: 'checkout', cwd: 'other', args: ['--', 'src/a.txt'] } }],
+    ['git checkout of a new branch with its name', { name: 'git', input: { operation: 'checkout', args: ['-b', 'src/a.txt'] } }],
+    ['git stash with its name for a message', { name: 'git', input: { operation: 'stash', args: ['push', '-m', 'src/a.txt'] } }],
     ['a command that names its folder', { name: 'shell', input: { command: 'mkdir -p src' } }],
     ['a command for one with that name in another folder', { name: 'shell', input: { command: 'touch src/a.txt', cwd: 'other' } }],
   ])('asks before it undoes what somebody saved in a file of the run while it did something else: %s', async (_, call) => {
