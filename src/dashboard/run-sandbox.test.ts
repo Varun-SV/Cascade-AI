@@ -9,7 +9,7 @@ import { MemoryStore } from '../memory/store.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { CascadeConfig, CascadeRunOptions, CascadeRunResult, ToolExecuteOptions } from '../types.js';
 import { openSqlite } from '../utils/sqlite.js';
-import { forSandbox, sandboxFrom } from './run-sandbox.js';
+import { dropSandboxFolder, forSandbox, sandboxFrom } from './run-sandbox.js';
 import { DashboardServer } from './server.js';
 
 const hasSqlite = (() => { try { openSqlite(':memory:').close(); return true; } catch { return false; } })();
@@ -109,6 +109,16 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(run!.tools).toEqual(expect.arrayContaining(['shell', 'web_search', 'web_fetch']));
     expect(run!.folder).toBe(path.join(dir, 'global', 'sandbox', 'chat'));
     expect(run!.prompt).toMatch(/^You have a sandbox in the Cascade app .*Add these up$/s);
+    // Nothing was put there, so nothing is left. What a run keeps there goes with its chat.
+    await expect.poll(() => fs.existsSync(run!.folder)).toBe(false);
+    during = async () => { fs.writeFileSync(path.join(run!.folder, 'made.png'), 'x'); return 'made'; };
+    await send('python');
+    expect(fs.existsSync(path.join(run!.folder, 'made.png'))).toBe(true);
+    dropSandboxFolder('another chat');
+    expect(fs.existsSync(run!.folder)).toBe(true);
+    dropSandboxFolder('chat');
+    expect(fs.existsSync(run!.folder)).toBe(false);
+    runs = [runs[0]!];
     // The next message can work on this computer again.
     during = async () => 'here';
     await send();

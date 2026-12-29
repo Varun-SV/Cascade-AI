@@ -24,7 +24,7 @@ import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { globalDir, statePath, STATE } from '../config/project-state.js';
 import { Checkpoints } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
-import { DELIVERY_IN_APP, forSandbox, sandboxFolder } from './run-sandbox.js';
+import { DELIVERY_IN_APP, dropSandboxFolder, forSandbox, sandboxFolder, tidySandboxFolder } from './run-sandbox.js';
 import { IN_THE_APP, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
 import { remoteWorkspaceMedia } from '../workspace/remote-media.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
@@ -532,6 +532,7 @@ export class DashboardServer {
           { prompt, output: '', outcome: abortController.signal.aborted ? 'stopped' : 'failed', durationMs: 0, copyTurn: true });
       } finally {
         place?.release('the run is over');
+        if (sandbox) tidySandboxFolder(sessionId);
         checkpoint.end();
         this.activeSessions.delete(sessionId);
         this.progress.delete(sessionId);
@@ -1683,6 +1684,7 @@ export class DashboardServer {
       this.changes.keep(sessionId);
       this.store.deleteSession(sessionId);
       this.store.deleteRuntimeSession(sessionId);
+      dropSandboxFolder(sessionId);
 
       const globalDbPath = path.join(os.homedir(), GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE);
       const globalStore = new MemoryStore(globalDbPath);
@@ -1824,6 +1826,7 @@ export class DashboardServer {
           for (const id of body.ids) {
             this.changes.keep(id);
             this.store.deleteSession(id);
+            dropSandboxFolder(id);
             this.store.deleteRuntimeSession(id);
             globalStore.deleteRuntimeSession(id);
             this.socket.broadcast('session:deleted', { sessionId: id });
@@ -1835,6 +1838,7 @@ export class DashboardServer {
       } else {
         // Delete all sessions (original behavior)
         this.store.deleteAllSessions();
+        dropSandboxFolder();
         res.json({ ok: true });
       }
       this.socket.broadcast('runtime:refresh', { scope: 'workspace' });

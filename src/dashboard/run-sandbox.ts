@@ -47,9 +47,19 @@ export function forSandbox(config: CascadeConfig): CascadeConfig {
  * Cascade's own directory. Pictures a run makes are kept there, and copied into the sandbox.
  */
 export function sandboxFolder(chat: string): string {
-  const dir = path.join(globalDir(), 'sandbox', chat.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80));
+  const dir = folderOf(chat);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+const folderOf = (chat: string): string => path.join(globalDir(), 'sandbox', chat.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80));
+
+/** After a run: gone where nothing was put in it. */
+export function tidySandboxFolder(chat: string): void {
+  try { fs.rmdirSync(folderOf(chat)); } catch { /* something is in it, or it is gone */ }
+}
+/** What is kept there goes with its chat; without one, that of every chat. */
+export function dropSandboxFolder(chat?: string): void {
+  try { fs.rmSync(chat === undefined ? path.join(globalDir(), 'sandbox') : folderOf(chat), { recursive: true, force: true }); } catch { /* in use: it goes with the next clearing */ }
 }
 
 /** How a file made there reaches the person. */
