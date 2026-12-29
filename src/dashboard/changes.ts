@@ -5,8 +5,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { structuredPatch } from 'diff';
 import type { MemoryStore } from '../memory/store.js';
-import { leadsTo, lookAt, markOf, stateOf, type Found } from '../tools/utils/before.js';
+import { leadsTo, lookAt, markOf, oneNameOf, stateOf, type Found } from '../tools/utils/before.js';
 import type { CascadeRunResult, FileBefore } from '../types.js';
+import { realPathOf } from '../utils/real-path.js';
 
 export interface FileChange {
   filePath: string;
@@ -89,7 +90,8 @@ export class Changes {
     const kept = this.kept(sessionId);
     const took = new Set(result?.took);
     const files = [...new Set([...(result?.wrote ?? []), ...took])].filter((file) => !file.startsWith('.cascade/')); // its own notes and checks
-    this.store().noteBesides(runId, files.map((file) => ({ file: path.resolve(run.folder, file), ...(took.has(file) ? { gone: true as const } : {}) })).filter(({ file }) => !kept.has(file)));
+    const named = files.map((file) => ({ file: oneNameOf(realPathOf(path.resolve(run.folder, file)), run.folder), ...(took.has(file) ? { gone: true as const } : {}) }));
+    this.store().noteBesides(runId, named.filter(({ file }) => !kept.has(file)));
   }
 
   /**

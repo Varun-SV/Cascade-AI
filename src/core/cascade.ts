@@ -3198,8 +3198,8 @@ ${prompt}`
       },
       t2Results,
       ...(limit ? { limit } : {}),
-      wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote])],
-      took: this.router.peekRunMemory?.()?.tookAway?.() ?? [],
+      wrote: [...new Set([...(t2Results as T2Result[]).flatMap((section) => section.t3Results ?? []).flatMap((worker) => worker.wrote ?? []), ...wrote, ...this.filesOfRun().wrote])],
+      took: this.filesOfRun().took,
       durationMs,
       costByTier: stats.costByTier,
       tokensByTier: stats.tokensByTier,
@@ -3372,6 +3372,11 @@ ${prompt}`
       costByFeature: stats.costByFeature,
       costPercentByTier: this.router.getTierCostPercentages(stats),
     };
+  }
+
+  /** What the last run, or the one going on, has done to files so far: of one that failed there is no result to say so. */
+  filesOfRun(): { wrote: string[]; took: string[] } {
+    return this.router.peekRunMemory?.()?.filesOfRun?.() ?? { wrote: [], took: [] };
   }
 
   /**

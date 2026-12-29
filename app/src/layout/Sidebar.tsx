@@ -13,6 +13,7 @@ import { CascadeMark } from '../components/CascadeMark.js';
 import { Menu, useOpened } from '../components/Menu.js';
 import { PromptDialog } from '../components/PromptDialog.js';
 import { askedNow } from '../components/Questions.js';
+import { undoAll } from '../lib/changes.js';
 import { ago, foldersOpened, projectsOf, type Project } from '../lib/projects.js';
 import { useChats } from '../lib/useChats.js';
 
@@ -43,12 +44,8 @@ export function Sidebar({ socket, rail }: { socket: Socket | null; rail: boolean
     fetch(`http://localhost:${backendPort}/api${path}`, { ...init, headers: { Authorization: `Bearer ${authToken}` } });
   const say = (text: string) => { setNote(text); setTimeout(() => setNote(''), 6000); };
 
-  const undo = async (chat: RuntimeSession) => {
-    try {
-      const body = (await (await api(`/sessions/${chat.sessionId}/rollback`, { method: 'POST' })).json()) as { restored?: number; message?: string };
-      say(body.message ?? `Restored ${body.restored ?? 0} file${body.restored === 1 ? '' : 's'}.`);
-    } catch { say('The files could not be put back: Cascade is not connected.'); }
-  };
+  // Said here as well as in the panel beside the chat, which reads them anew.
+  const undo = async (chat: RuntimeSession) => { say(await undoAll(chat.sessionId)); };
   const remove = async (chat: RuntimeSession) => {
     try { await api(`/sessions/${chat.sessionId}`, { method: 'DELETE' }); } catch { /* not connected: gone from the list only */ }
     dispatch(removeSession(chat.sessionId));

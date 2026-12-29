@@ -13,7 +13,7 @@ import { openSqlite } from '../utils/sqlite.js';
 import { Changes } from './changes.js';
 import { DashboardServer } from './server.js';
 import { keepBefore, lookAt, stateOf } from '../tools/utils/before.js';
-import { start } from '../core/test-support/engine.js';
+import { piece, start } from '../core/test-support/engine.js';
 
 const hasSqlite = (() => { try { openSqlite(':memory:').close(); return true; } catch { return false; } })();
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -226,9 +226,11 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     // One that fails after it has begun is that very run.
     server.persistRunStart('chat', 'Once more');
     server.recordSessionTask('chat', 't3', project());
-    server.persistRunEnd('chat', 'title', 'Once more', undefined, 'FAILED');
+    await fs.writeFile(file('half.js'), 'half');
+    server.persistRunEnd('chat', 'title', 'Once more', undefined, 'FAILED', undefined, { wrote: ['half.js'], took: [] });
     expect(ended).toEqual(['t1', undefined, 't3']);
-    expect((await listed()).map(([name]) => name)).toEqual(['built.js']);
+    // What it had done by then is there, too.
+    expect((await listed()).map(([name]) => name)).toEqual(['built.js', 'half.js']);
   });
 
   it('is gone from the disk after a week without Cascade being opened again', async () => {
@@ -706,6 +708,52 @@ describe.skipIf(!hasSqlite)('what the runs of a chat did to the files', () => {
     await fs.rm(file('twin.ts'));
     expect(await changes.undo('chat')).toEqual({ restored: 1, failed: [], edited: [] });
     expect(await fs.readFile(file('a.ts'), 'utf-8')).toBe('one\n');
+  });
+
+  it.skipIf(process.platform === 'win32')('is one change where a run comes by one file by several names, and goes back to how it was before the first', async () => {
+    store.keepFiles();
+    let folder = '';
+    const edits = [['a.txt', 'one', 'two'], ['link.txt', 'two', 'three'], ['there/deep.txt', 'one', 'two'], ['src/deep.txt', 'two', 'three']];
+    const { cascade, dir: at } = await start('T3', { work: (w) => {
+      const [name, old_string, new_string] = edits[w.nth - 1] ?? [];
+      if (name) return { toolCalls: [{ id: `${w.nth}`, name: 'file_edit', input: { path: name, old_string, new_string } }] };
+      return w.nth === edits.length + 1 ? { toolCalls: [{ id: 'last', name: 'shell', input: { command: 'echo four >> there/deep.txt' } }] } : 'Done.';
+    } }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    await fs.mkdir(path.join(folder, 'src'));
+    for (const name of ['a.txt', 'src/deep.txt']) await fs.writeFile(path.join(folder, name), 'one\n');
+    await fs.symlink('a.txt', path.join(folder, 'link.txt'));
+    await fs.symlink('src', path.join(folder, 'there'));
+    cascade.setStore(store);
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    const result = await cascade.run({ prompt: 'Change them', approvalCallback: async () => ({ approved: true, always: true }) });
+    changes.ended('chat', result.taskId, result);
+    expect(await listed()).toEqual([['a.txt', { added: 1, removed: 1, lines: '-one +three' }], ['deep.txt', { added: 2, removed: 1, lines: '-one +three +four' }]]);
+    expect(await changes.undo('chat')).toEqual({ restored: 2, failed: [], edited: [] });
+    expect(await Promise.all(['link.txt', 'there/deep.txt'].map((name) => fs.readFile(path.join(folder, name), 'utf-8')))).toEqual(['one\n', 'one\n']);
+    expect((await fs.lstat(path.join(folder, 'link.txt'))).isSymbolicLink()).toBe(true);
+  });
+
+  it('has what a command wrote in a section that was done once more after that', async () => {
+    let folder = '';
+    let asked = 0;
+    const { cascade, dir: at } = await start('T2', {
+      split: () => JSON.stringify([piece('one')]),
+      work: (w) => {
+        if (w.nth === 1) return { toolCalls: [{ id: '1', name: 'shell', input: { command: 'echo x > made.txt' } }] };
+        if (!asked) throw new Error('the connection broke off');
+        return `draft ${w.nth}`;
+      },
+    }, { hold: true, config: { tools: { shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false } } });
+    folder = at;
+    cascade.setStore(store);
+    cascade.on('escalation:decision-required', (e: { requestId: string }) => { setTimeout(() => cascade.resolveEscalation(asked++ ? 'skip' : 'retry', undefined, e.requestId), 0); });
+    cascade.on('run:started', (e: { taskId: string }) => changes.began('chat', e.taskId, folder));
+    const result = await cascade.run({ prompt: 'Make a file', approvalCallback: async () => ({ approved: true, always: true }) });
+    // Nobody of those whose results are here wrote it.
+    expect([asked, result.output, result.t2Results.flatMap((section) => section.t3Results).flatMap((w) => w.wrote ?? [])]).toEqual([1, expect.stringContaining('draft'), []]);
+    changes.ended('chat', result.taskId, result);
+    expect((await listed()).map(([name]) => name)).toEqual(['made.txt']);
   });
 
   it('takes back a folder that the run removed', async () => {

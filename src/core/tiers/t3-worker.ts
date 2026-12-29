@@ -6,7 +6,7 @@ import { CUT_NOTE } from '../../workspace/protocol.js';
 import { splitChangedNote } from '../../workspace/remote.js';
 import { callReadsOnly, formatChangedFiles, formatRunFacts } from '../knowledge/run-memory.js';
 import { LinesSeen, SECOND_LOOK_SECTION_ID, asCommand, canBeTried, concernsTheWork, evidenceOf, isProgram, matters, mayHaveChangedIt, isLeftBehind, isToRead, noteSeen, plainReport, ranNoTests, removedBy, showsThatTestsRan, textsRead, theWork, tryItOnceMore, wasOnlyScratch, whoWroteData } from './second-look.js';
-import { lookWhereKept, stateOf } from '../../tools/utils/before.js';
+import { lookWhereKept, oneNameOf, stateOf } from '../../tools/utils/before.js';
 import { resolveInWorkspace } from '../../tools/utils/workspace-path.js';
 import { assessRisk, singleDelete } from '../permissions/risk.js';
 import { isSetting } from '../knowledge/project-settings.js';
@@ -51,7 +51,7 @@ import {
   buildTextToolReminder,
 } from '../../tools/text-tool-parser.js';
 import { truncateForContext } from '../../utils/truncate.js';
-import { leavesBase } from '../../utils/real-path.js';
+import { leavesBase, realPathOf } from '../../utils/real-path.js';
 import { classifyProviderError } from '../router/provider-errors.js';
 import {
   evaluateAcceptance, failures, undecided, type AcceptanceResult,
@@ -2193,8 +2193,8 @@ export class T3Worker extends BaseTier implements Steerable {
     const gitFiles = args.includes('--') ? args.slice(args.indexOf('--') + 1) : [];
     const gitIn = path.resolve(this.artifactRoot(), typeof tc.input['cwd'] === 'string' ? tc.input['cwd'] : '.');
     const named = {
-      writes: [...(risk.writes ?? []), ...gitFiles.filter(Boolean).map((a) => path.resolve(gitIn, a))],
-      deletes: risk.deletes ?? [],
+      writes: [...(risk.writes ?? []).map((file) => oneNameOf(realPathOf(file), this.artifactRoot())), ...gitFiles.filter(Boolean).map((a) => oneNameOf(realPathOf(path.resolve(gitIn, a)), this.artifactRoot()))],
+      deletes: (risk.deletes ?? []).map((file) => oneNameOf(realPathOf(file), this.artifactRoot())),
     };
     const commandEnded = runsCommand && (touches ?? assessRisk(tc.name, tc.input, this.artifactRoot())).level !== 'safe'
       ? noteRunCommand()
@@ -2214,7 +2214,12 @@ export class T3Worker extends BaseTier implements Steerable {
         mayRead: this.mayRead,
         noteRead: this.noteRead,
         isOffline: this.isOffline,
-        ...(this.store?.keepsFiles ? { saveSnapshot: async (file, before) => { this.store?.addFileSnapshot(this.taskId, file, before); kept.push(file); } } : {}),
+        ...(this.store?.keepsFiles ? { saveSnapshot: async (file, before) => {
+          // A link that is deleted goes alone, without the file it leads to.
+          const as = tc.name === 'file_delete' && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ? file : oneNameOf(before.real, this.artifactRoot());
+          this.store?.addFileSnapshot(this.taskId, as, before);
+          kept.push(as);
+        } } : {}),
         sendPeerSync: (to, syncType, content) => {
           // Peers may run on cloud models: what a local-only subtask knows stays here.
           if (this.localOnlyMatch) {
@@ -2286,7 +2291,7 @@ export class T3Worker extends BaseTier implements Steerable {
       const withdrawn = [...this.added].filter((file) => !this.isThere(file));
       this.noteTried(tc, wentWell, watched?.() ?? changed, [...gone.filter((file) => matters(file, gone)), ...await this.partsOf(withdrawn)], text);
       this.removed.push(...[...gone, ...goneThere].filter(isToRead), ...withdrawn.filter((file) => isToRead(file) && !isLeftBehind(file)));
-      for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.wrote.add(file);
+      for (const file of [...changed, ...(wentWell && this.isFileOperation(tc.name) && tc.name !== 'file_delete' ? [this.inProject(this.writtenBy(tc))] : [])]) if (file) this.didWrite(file);
       // Only a file the call really changed: a command that failed before
       // writing leaves an old file that is not this run's (Codex on #400).
       for (const p of writes) {
@@ -2294,7 +2299,7 @@ export class T3Worker extends BaseTier implements Steerable {
         if (!now || now === before.get(p)) continue;
         board?.noteAuthor(this.id, p, !before.get(p));
         // A document's tool says in words that it could not: what it wrote shows here.
-        if (!runsCommand && this.inProject(p)) this.wrote.add(this.inProject(p));
+        if (!runsCommand && this.inProject(p)) this.didWrite(this.inProject(p));
       }
       if (this.workThere) for (const file of this.wrote) if (!file.startsWith('.cascade/') && !this.workThere.includes(file) && this.isThere(file)) this.added.add(file);
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
@@ -3417,6 +3422,12 @@ Begin execution now.`;
   /** A path a tool was given, as it is in the project. '' outside of it. */
   private inProject(name: string): string {
     try { return name && path.relative(this.artifactRoot(), resolveInWorkspace(this.artifactRoot(), name)).split(path.sep).join('/'); } catch { return ''; }
+  }
+
+  /** Of this worker, and of the run: what a worker says at its end is lost where its section is done once more, or the run fails. */
+  private didWrite(file: string): void {
+    this.wrote.add(file);
+    if (!this.localOnlyMatch) this.router.getRunMemory?.(this.artifactRoot())?.noteWrote?.(file);
   }
 
   private isSecondLook(): boolean { return this.assignment?.subtaskId.startsWith(SECOND_LOOK_SECTION_ID) ?? false; }
