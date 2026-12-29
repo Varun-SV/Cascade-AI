@@ -22,6 +22,7 @@ import type { ToolRegistry } from '../../tools/registry.js';
 import { BaseTier } from './base.js';
 import { T3Worker, canProduceFiles, canProduceNonDiskDeliverables } from './t3-worker.js';
 import { originalRequestBlock } from './original-request.js';
+import { KEEP_PARTS, choiceRule, partNote, sharedSkill, skillBlock } from '../skills/choice.js';
 import { adjustPrompt, baseFirst, readAdjustment, tellEveryone, type Adjustment, type Piece } from '../steering/adjust.js';
 import { changesBlock, withChanges } from '../steering/changes.js';
 import { WHOLE_RUN, type UserChange, type WorkPart } from '../steering/steering.js';
@@ -30,7 +31,7 @@ import { PeerBus } from '../peer/bus.js';
 import type { PermissionEscalator } from '../permissions/escalator.js';
 import type { ToolCreator } from '../../tools/tool-creator.js';
 import { RunBreaker } from '../run-breaker.js';
-import type { EscalationDecision, TaskType } from '../../types.js';
+import type { EscalationDecision, SkillOffer, TaskType } from '../../types.js';
 import { RedactionLayer } from '../audit/redaction.js';
 import { MAX_RECOVERY_ROUNDS, canRevise, hasAnswer, readPlans, reasonForPerson, reviewPrompt, type RecoveryPlan, type StuckWork } from './recovery.js';
 import { sectionNeedsDecision, settledEscalationStatus, summaryLeadsRootAnswer, isInternalTaskLabel, joinWorkerOutputs, escalationCannotRecover, unrecoverableIssue } from './escalation-policy.js';
@@ -278,6 +279,7 @@ export class T2Manager extends BaseTier {
     this.assignment = assignment;
     this.taskId = taskId;
     this.setLabel(assignment.sectionTitle);
+    this.skill = this.router.getSkills?.()?.use(assignment.skill, assignment.sectionTitle);
     const m = this.router.getModelForTier('T2');
     if (m) this.setServingModel(`${m.provider}:${m.id}`);
     // A retry runs this again on the same instance: it starts with nothing done, and nobody told.
@@ -845,7 +847,7 @@ export class T2Manager extends BaseTier {
 ${originalRequestBlock(assignment.originalRequest, assignment.description, 'manager', assignment.impliedRequirements)}${isInternalTaskLabel(assignment.sectionTitle) ? '' : `Section: ${assignment.sectionTitle}\n`}Description: ${assignment.description}
 Expected output: ${assignment.expectedOutput}
 Constraints: ${assignment.constraints.join('; ')}
-${handoverBlock(withinRoom(assignment.handover, handoverRoom(this.router.getModelForTier?.('T2')?.contextWindow)), 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}
+${handoverBlock(withinRoom(assignment.handover, handoverRoom(this.router.getModelForTier?.('T2')?.contextWindow)), 'What it settled (names, figures, decisions) stands. Your workers are given it too: tell each which of it to use, and plan nothing that makes it again.')}${others?.length ? `\n${changesBlock(others)}\n` : ''}${asked.length ? `\nThe user has since asked for this change, and it falls to this section. Plan the section with it; it wins wherever it differs from anything above:\n${asked.map((c) => `- "${c.text}"${c.means ? ` (${c.means})` : ''}`).join('\n')}\n` : ''}${peerPlans ? `\nContext from sibling T2 plans (use this to align execution and avoid overlaps):\n${peerPlans}\n` : ''}${found.length ? `\n${formatPlannerFacts(found)}\n` : ''}${this.skill ? skillBlock(this.skill) : choiceRule(this.router.getSkills?.(), 'section', isInternalTaskLabel(assignment.sectionTitle) ? '' : `${assignment.sectionTitle} ${assignment.description}`)}
 Return a JSON array of subtask objects, each with:
 - subtaskId: string (unique)
 - subtaskTitle: string
@@ -879,7 +881,7 @@ Return ONLY the JSON array.`;
       // Same class of bug as T1's plan (see T1Administrator.validatePlan):
       // the LLM's JSON doesn't honor `constraints: string[]` being required,
       // and every T3 prompt builder calls `.join`/`.map` on it unguarded.
-      return parsed.map((a) => ({ ...a, sectionTitle: assignment.sectionTitle, constraints: a.constraints ?? [] }));
+      return parsed.map((a) => ({ ...a, sectionTitle: assignment.sectionTitle, constraints: a.constraints ?? [], skill: this.router.getSkills?.()?.key(a.skill) }));
     } catch {
       // Fallback: single subtask = the whole section
       return [{
@@ -903,14 +905,21 @@ Return ONLY the JSON array.`;
    * section builds on, always the section's one list (T1 keeps that up to date).
    * Spread into an assignment, so nothing is added where there is none.
    */
-  private contextFor(subtask: { originalRequest?: string; impliedRequirements?: string[] }): Pick<T2ToT3Assignment, 'originalRequest' | 'impliedRequirements' | 'handover'> {
+  private contextFor(subtask: { originalRequest?: string; impliedRequirements?: string[]; skill?: string }): Pick<T2ToT3Assignment, 'originalRequest' | 'impliedRequirements' | 'handover' | 'skill'> {
+    const skill = subtask.skill ?? this.assignment?.skill;
     const request = subtask.originalRequest ?? this.assignment?.originalRequest;
     const implied = subtask.impliedRequirements ?? this.assignment?.impliedRequirements;
     return {
       ...(request ? { originalRequest: request } : {}),
       ...(implied?.length ? { impliedRequirements: implied } : {}),
       ...(this.assignment?.handover ? { handover: this.assignment.handover } : {}),
+      ...(skill ? { skill } : {}),
     };
+  }
+
+  /** The skill of each piece of its work, or undefined for one done by none. */
+  follows(pieces: Iterable<string> = this.pieces.keys()): Array<SkillOffer | undefined> {
+    return [...pieces].map((id) => this.router.getSkills?.()?.get(this.pieces.get(id)?.skill));
   }
 
   /**
@@ -936,7 +945,7 @@ Return ONLY the JSON array.`;
         const worker = this.t3Workers.get(result.subtaskId);
         const own = worker?.getAssignment?.();
         return canRevise(result) && !unrecoverableIssue(result.issues) && !questions.has(result.subtaskId) && worker && own
-          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded() }] : [];
+          ? [{ worker, result, assignment: { ...own, changes: this.standing(own.changes ?? []) }, work: worker.describeWork(), tools: worker.toolNames(), given: worker.describeHanded(), skill: this.follows([result.subtaskId])[0] }] : [];
       });
       if (!stuck.length) break;
       this.throwIfCancelled();
@@ -1681,7 +1690,11 @@ Return ONLY the JSON array.`;
     });
     const short = shortOf(included);
     const request = withChanges(assignment.description?.trim() ?? '', this.router.getSteering?.()?.changes());
-    const parts = included.map((r) => `---\n${text(r)}`).join('\n\n');
+    // One skill for all of it is the answer's, too. Otherwise each part keeps to its own.
+    const followed = this.follows(included.map((r) => r.subtaskId));
+    const shared = sharedSkill([followed]);
+    const mixed = !shared && followed.some(Boolean);
+    const parts = included.map((r, i) => `---\n${mixed ? partNote(followed[i]) : ''}${text(r)}`).join('\n\n');
     const prompt = `Write the final answer to the user's request from the work below.${request ? `\n\nTHE USER'S REQUEST:\n${request}` : ''}
 
 WORK DONE:
@@ -1692,7 +1705,8 @@ Write it for the user, as the answer itself:
 - Keep every substantive detail the user needs — facts, figures, code, file names, steps. Do not shorten code or data.
 - Keep the pictures, charts, tables and links to files that belong in it, each written exactly as it is there.
 - Say each thing once. Where two parts overlap, merge them.
-- Never describe how the work was divided or done: no mention of workers, subtasks, sections, managers, "outputs" or "results", and no internal labels.`;
+- Never describe how the work was divided or done: no mention of workers, subtasks, sections, managers, "outputs" or "results", and no internal labels.
+${mixed ? `${KEEP_PARTS}\n` : ''}${skillBlock(shared)}`;
 
     // What has streamed: a pass cut off midway is followed by the fallback, said
     // as such, and the returned answer is that same text.

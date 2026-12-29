@@ -25,6 +25,16 @@ describe('mergeThinking', () => {
   });
 });
 
+describe('ActivityDrawer skills', () => {
+  it('says by which skill an agent works, and nothing for the others', () => {
+    render(<ActivityDrawer activity={[
+      { tierId: 'a', role: 'T3', label: 'Weekly numbers', model: 'openai:gpt-mid', status: 'ACTIVE', skill: 'Weekly report', order: 0 },
+      { tierId: 'b', role: 'T3', label: 'Suppliers', status: 'ACTIVE', order: 1 },
+    ]} />);
+    expect(screen.getAllByTitle(/^Works by the skill/).map((n) => [n.textContent, n.title])).toEqual([['· Weekly report', 'Works by the skill “Weekly report”']]);
+  });
+});
+
 describe('ActivityDrawer thinking', () => {
   it('folds each agent\'s thinking under its row until asked', () => {
     render(

@@ -7,6 +7,8 @@
 // tools, no code execution, nothing that touches the shared host. The
 // catalog is fixed server-side; the client only ever chooses an id.
 
+import type { SkillOffer } from '#cascade-ai';
+
 export interface Skill {
   id: string;
   name: string;
@@ -15,11 +17,20 @@ export interface Skill {
   systemPrompt: string;
 }
 
+/** Not one of them: the run chooses for each of its agents (the SDK's `skills`). */
+export const AUTO_SKILL = 'auto';
+
 export const SKILLS: Skill[] = [
   {
     id: 'general',
     name: 'General assistant',
     description: 'Balanced, helpful default. No special persona.',
+    systemPrompt: '',
+  },
+  {
+    id: AUTO_SKILL,
+    name: 'Automatic skill',
+    description: 'Gives each agent the skill that fits its part of the work, or none.',
     systemPrompt: '',
   },
   {
@@ -57,6 +68,12 @@ const SKILL_BY_ID = new Map(SKILLS.map((s) => [s.id, s]));
 export function getSkill(id: string | undefined | null): Skill | undefined {
   if (!id) return undefined;
   return SKILL_BY_ID.get(id);
+}
+
+/** What a run may choose from: the person's own, the most used first, then the built-in ones. */
+export function skillOffers(own: ReadonlyArray<Skill & { usageCount: number }>): SkillOffer[] {
+  return [...[...own].sort((a, b) => b.usageCount - a.usageCount), ...SKILLS.filter((s) => s.systemPrompt)]
+    .map(({ id, name, description, systemPrompt }) => ({ id, name, description, instructions: systemPrompt }));
 }
 
 /** Public catalog (system prompts stripped — the client only needs id/name/description). */

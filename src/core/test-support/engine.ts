@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach } from 'vitest';
 import { Cascade } from '../cascade.js';
 import type { SteerUpdate } from '../steering/steering.js';
-import type { CascadeConfig, CascadeRunResult, ModelInfo, ToolCall } from '../../types.js';
+import type { CascadeConfig, CascadeRunResult, ModelInfo, SkillOffer, ToolCall } from '../../types.js';
 
 export const model = (id: string): ModelInfo => ({
   id, name: id, provider: 'openai', contextWindow: 200_000, maxOutputTokens: 8_000, inputCostPer1kTokens: 0.001,
@@ -19,7 +19,7 @@ const KINDS = {
   recover: 'These pieces of work', tests: 'Before anyone builds this, write the acceptance tests', split: 'Decompose this section', summary: 'Summarize these T3', facts: 'Extract durable project facts',
 } as const;
 type Kind = keyof typeof KINDS | 'work';
-export interface Ask { kind: Kind; text: string; all: string; model: string; nth: number; maxTokens?: number; tools?: string[] }
+export interface Ask { kind: Kind; text: string; all: string; /** What it is told of its part. */ system: string; model: string; nth: number; maxTokens?: number; tools?: string[] }
 export type Say = string | { content?: string; toolCalls: ToolCall[] };
 export type Script = Partial<Record<Kind, (ask: Ask) => Say | Promise<Say>>>;
 
@@ -45,7 +45,7 @@ export function gate<T = void>() {
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
-export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean; /** One that is there already, for a next run in it. */ dir?: string } = {}) {
+export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more: { prompt?: string; config?: Record<string, unknown>; signal?: AbortSignal; local?: boolean; hold?: boolean; skills?: SkillOffer[]; /** One that is there already, for a next run in it. */ dir?: string } = {}) {
   const dir = more.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-steer-'));
   if (!more.dir) dirs.push(dir);
   const cascade = new Cascade({
@@ -62,11 +62,11 @@ export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more:
   const asked: Ask[] = [];
   const waiting: Array<{ fits: (a: Ask) => boolean; seen: (a: Ask) => void }> = [];
   router['getProvider'] = (m: ModelInfo) => ({
-    generate: async (options: { messages: Array<{ role: string; content: unknown }>; maxTokens?: number; tools?: Array<{ name: string }> }) => {
+    generate: async (options: { messages: Array<{ role: string; content: unknown }>; systemPrompt?: string; maxTokens?: number; tools?: Array<{ name: string }> }) => {
       const texts = options.messages.map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content)));
       const text = texts.at(-1)!;
       const kind = (Object.keys(KINDS) as Array<keyof typeof KINDS>).find((k) => text.startsWith(KINDS[k])) ?? 'work';
-      const ask: Ask = { kind, text, all: texts.join('\n---\n'), model: m.id, nth: asked.filter((a) => a.kind === kind).length + 1, maxTokens: options.maxTokens, tools: options.tools?.map((t) => t.name) };
+      const ask: Ask = { kind, text, all: texts.join('\n---\n'), system: options.systemPrompt ?? '', model: m.id, nth: asked.filter((a) => a.kind === kind).length + 1, maxTokens: options.maxTokens, tools: options.tools?.map((t) => t.name) };
       asked.push(ask);
       for (const w of [...waiting]) if (w.fits(ask)) { waiting.splice(waiting.indexOf(w), 1); w.seen(ask); }
       const said = await (script[kind] ?? USUAL[kind])(ask);
@@ -78,7 +78,7 @@ export async function start(forceTier: 'T1' | 'T2' | 'T3', script: Script, more:
   cascade.on('steer', (u: SteerUpdate) => updates.push(u));
   const actions: string[] = [];
   cascade.on('tier:status', (e: { role?: string; currentAction?: string }) => { if (e.role === 'T1' && e.currentAction) actions.push(e.currentAction); });
-  const run: Promise<CascadeRunResult> = more.hold ? new Promise(() => {}) : cascade.run({ prompt: more.prompt ?? 'Build me a small web service in Go, with documentation', approvalCallback: async () => ({ approved: true, always: true }), ...(more.signal ? { signal: more.signal } : {}) });
+  const run: Promise<CascadeRunResult> = more.hold ? new Promise(() => {}) : cascade.run({ prompt: more.prompt ?? 'Build me a small web service in Go, with documentation', approvalCallback: async () => ({ approved: true, always: true }), ...(more.signal ? { signal: more.signal } : {}), ...(more.skills ? { skills: more.skills } : {}) });
   run.catch(() => undefined);
   return {
     cascade, dir, run, asked, updates, actions, router,

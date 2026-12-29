@@ -35,7 +35,7 @@ import { resolveRunMcpServers } from './mcp-oauth.js';
 import { NotWaitingError, type CloudAttachment, type CloudStore } from './db.js';
 import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
-import { getSkill } from './skills.js';
+import { AUTO_SKILL, getSkill, skillOffers } from './skills.js';
 import { projectGuidance } from './projects.js';
 import { copilotAccounts } from './copilot.js';
 import { tenantScratchDir, tenantStateDir } from './paths.js';
@@ -886,6 +886,8 @@ export interface TraceNode {
   role: string;
   label?: string;
   model?: string;
+  /** The skill it worked by, when it had one. */
+  skill?: string;
   status: string;
   /** What the agent's model thought, its latest calls first cut; see traceThinking. */
   thinking?: string;
@@ -920,6 +922,7 @@ export function traceStatus(trace: Map<string, TraceNode>, e: unknown): void {
     role: (str('role') ?? prev?.role ?? '').toUpperCase(),
     ...(label ? { label: label.slice(0, MAX_TRACE_LABEL) } : {}),
     ...((str('model') ?? prev?.model) ? { model: str('model') ?? prev?.model } : {}),
+    ...((str('skill') ?? prev?.skill) ? { skill: str('skill') ?? prev?.skill } : {}),
     status: str('status') ?? prev?.status ?? 'ACTIVE',
     ...(prev?.thinking ? { thinking: prev.thinking } : {}),
   });
@@ -2222,6 +2225,12 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const fileGuidance = !workspace && wantsFileDelivery(asked, skillSystemPrompt, conversationHistory)
     ? FILE_DELIVERY_GUIDANCE
     : undefined;
+  // The run chooses for each of its agents. One that follows a skill which asks for a file is told
+  // how to hand it over, where the request itself did not say it.
+  const skills = payload.skillId === AUTO_SKILL
+    ? skillOffers(accountContext ? store.listUserSkills(userId) : []).map((s) => (!workspace && !fileGuidance && wantsFileDelivery('', s.instructions)
+      ? { ...s, instructions: `${s.instructions}\n\n${FILE_DELIVERY_GUIDANCE}` } : s))
+    : undefined;
   const sandboxPrefix = 'Files the user attached are in it at the paths the request names. Files already there are from earlier messages in this chat: change one only when the request asks for it, and create only the files the request needs. '
     + SANDBOX_FILE_DELIVERY;
   const workspaceGuidance = !workspace ? undefined : payload.sandbox === 'linux'
@@ -2737,6 +2746,9 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     emit: (event, payload) => socket.emit(event, payload),
   });
 
+  // Counted as one picked by hand is: the most used are offered first.
+  const onSkill = (e: { id: string }) => store.incrementSkillUsage(e.id, userId);
+  cascade.on('skill:used', onSkill);
   cascade.on('stream:token', onToken);
   cascade.on('stream:replace', onReplace);
   cascade.on('tier:status', onStatus);
@@ -2758,6 +2770,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       routingPrompt: asked,
       images: images.length ? images : undefined,
       conversationHistory,
+      ...(skills ? { skills } : {}),
       workspacePath: scratchDir,
       // On-device complexity verdict (opt-in browser model). Lets the
       // orchestrator skip its own classifier LLM call; a pinned tier overrides
@@ -2899,6 +2912,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   } finally {
     cascade.off('provider:exhausted', onProviderExhausted);
     cascade.off('log', onLog);
+    cascade.off('skill:used', onSkill);
     cascade.off('stream:token', onToken);
     cascade.off('stream:replace', onReplace);
     cascade.off('tier:status', onStatus);

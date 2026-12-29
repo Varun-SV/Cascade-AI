@@ -569,6 +569,8 @@ export interface T1ToT2Assignment {
   impliedRequirements?: string[];
   /** The work it builds on, done by now. */
   handover?: Handover[];
+  /** The skill it is done by, as the plan names it (core/skills/choice.ts). Its workers follow it too, unless they have their own. */
+  skill?: string;
 }
 
 export interface T3SubtaskSpec {
@@ -591,6 +593,8 @@ export interface T3SubtaskSpec {
   /** The ONLY background the worker needs — workers see nothing else, so the
    * planner must make it self-sufficient (keeps worker context minimal). */
   contextBrief?: string;
+  /** The skill it is done by, where that is not its section's: 'none' for none. */
+  skill?: string;
 }
 
 /** A change the user asked for while a run was going on, as a worker is told of it (core/steering/). */
@@ -626,6 +630,8 @@ export interface T2ToT3Assignment {
   /** See T3SubtaskSpec. */
   checkAs?: string;
   contextBrief?: string;
+  /** The skill it is done by (core/skills/choice.ts). */
+  skill?: string;
   /**
    * The user's request this run is doing, whole. Shown to the manager or
    * worker as context next to its own slice (cut to a bounded length when the
@@ -1525,8 +1531,23 @@ export interface WebhookConfig {
 
 // ── SDK ───────────────────────────────────────
 
+/** A way of doing some kind of work that a run may choose for a part of its own. */
+export interface SkillOffer {
+  id: string;
+  name: string;
+  /** What it is for: what it is chosen by. */
+  description: string;
+  /** Read only by the agents that work by it. */
+  instructions: string;
+}
+
 export interface CascadeRunOptions {
   prompt: string;
+  /**
+   * Skills to choose from, the most used first. Whoever plans the work gives a section or a
+   * subtask the one that fits it, or none. `skill:used` says which were used.
+   */
+  skills?: SkillOffer[];
   images?: ImageAttachment[];
   workspacePath?: string;
   identityId?: string;
