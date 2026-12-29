@@ -6,6 +6,7 @@ import parser from 'socket.io-msgpack-parser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cascade } from '../core/cascade.js';
 import { MemoryStore } from '../memory/store.js';
+import type { Checkpoints } from '../core/checkpoints.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { CascadeConfig, CascadeRunOptions, CascadeRunResult, ToolExecuteOptions } from '../types.js';
 import { openSqlite } from '../utils/sqlite.js';
@@ -85,6 +86,11 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     await new Promise<void>((r) => { window.on('connect', () => r()); });
   });
   afterEach(async () => {
+    // A run in auto mode on this computer is recorded once more after its answer went out, by git in the folder removed below.
+    await expect.poll(() => server.isWorking()).toBe(false);
+    const { checkpointEnds, checkpointsFor } = server as unknown as { checkpointEnds: Map<string, Promise<unknown>>; checkpointsFor: Map<string, Checkpoints> };
+    await Promise.all(checkpointEnds.values());
+    await Promise.all([...checkpointsFor.values()].map((c) => c.idle()));
     window.disconnect();
     await server.stop();
     vi.restoreAllMocks();
