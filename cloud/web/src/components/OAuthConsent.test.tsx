@@ -16,6 +16,25 @@ const SEARCH = '?client_id=client_1&redirect_uri=https%3A%2F%2Fwebui.example.com
 const ME = { user: { id: 'u1', name: 'Varun', email: null, avatar: null, provider: 'github' as const, plan: 'pro' } };
 
 describe('Sign in with Cascade consent page', () => {
+  it.each(['google', 'github', 'https://example.com'])('handles the %s sign-in hint without losing consent', async provider => {
+    vi.mocked(fetchMe).mockResolvedValue({ user: null });
+    const go = vi.fn();
+    const search = SEARCH + '&provider=' + encodeURIComponent(provider);
+    render(<OAuthConsent search={search} go={go} />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith(provider.startsWith('https') ? '/' : '/auth/' + provider));
+    expect(takeOAuthReturn()).toBe('/oauth/authorize' + search);
+    expect(decideOAuthRequest).not.toHaveBeenCalled();
+  });
+
+  it('keeps a signed-in user on the consent screen even with a provider hint', async () => {
+    vi.mocked(fetchMe).mockResolvedValue(ME as never);
+    vi.mocked(fetchOAuthRequest).mockResolvedValue({ client: { name: 'VS Code' }, host: '127.0.0.1:5000', redirectUri: 'http://127.0.0.1:5000/callback' });
+    const go = vi.fn();
+    render(<OAuthConsent search={SEARCH + '&provider=google'} go={go} />);
+    expect(await screen.findByRole('button', { name: 'Allow' })).toBeVisible();
+    expect(go).not.toHaveBeenCalled();
+  });
+
   it('saves the request and sends a signed-out user to sign in first', async () => {
     vi.mocked(fetchMe).mockResolvedValue({ user: null });
     const go = vi.fn();

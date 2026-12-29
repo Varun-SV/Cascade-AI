@@ -96,24 +96,50 @@ export function withoutReasoning(text: string): string {
   return splitReasoning(text).answer;
 }
 
+/**
+ * Where thinking ends that began before the reply did, by `splitReasoning`'s
+ * rule. -1: the reply opens with its answer. Undefined: that shows only with
+ * more of it.
+ */
+function thoughtEnd(text: string): number | undefined {
+  const start = text.trimStart().toLowerCase();
+  if ('</think>'.startsWith(start)) return undefined;
+  if (/^[{[<`]/.test(start) && !start.startsWith('</think>')) return -1;
+  const close = CLOSE.exec(text);
+  const open = OPEN.exec(text);
+  if (open && (!close || open.index < close.index)) return -1;
+  if (!close) return undefined;
+  // The line break that tells may still come after the tag.
+  if (!/\n[ \t]*$/.test(text.slice(0, close.index)) && !/\S|\n/.test(text.slice(close.index + close[0].length))) return undefined;
+  return templateClose(text, close) ? close.index : -1;
+}
+
 const TAG_OPEN = '<think>';
-const TAG_CLOSE = '</think>';
+/** What a reply may open with. The other names count only as its first block. */
+const FIRST_TAGS = [TAG_OPEN, '<thinking>', '<reasoning>'];
 
 /**
  * The same split, a streamed chunk at a time, for showing thinking while it
  * happens. A tag cut across two chunks is held back until it can be read.
  *
- * Only leading `<think>` blocks are seen here, as in `splitReasoning`: once
- * the answer has begun, a later tag is the answer's own text. A reply whose
- * thinking began before it did (an orphan `</think>`) can't be told apart
- * from an answer until the close arrives, so the caller settles on
- * `splitReasoning` of the whole reply when the call ends.
+ * Only leading blocks are seen here, as in `splitReasoning`: once the answer
+ * has begun, a later tag is the answer's own text. A reply whose thinking
+ * began before it did (an orphan `</think>`) can't be told apart from an
+ * answer until the close arrives. Where that can be (`unmarked`), the text is
+ * held back until it shows. Otherwise the caller settles on `splitReasoning`
+ * of the whole reply when the call ends.
+ *
+ * One of these reads one reply: the next one may open with thinking again.
  */
 export class ReasoningStream {
-  private inside = false;
+  /** The tag that ends the block it is in. */
+  private closing = '';
+  private first = true;
   private held = '';
   /** The answer has begun: no later tag opens reasoning. */
   private answered = false;
+
+  constructor(private unmarked = false) {}
 
   /** The answer and reasoning text in this chunk. */
   push(chunk: string): Split {
@@ -123,18 +149,18 @@ export class ReasoningStream {
     let reasoning = '';
     for (;;) {
       if (this.answered) { answer += text; break; }
-      if (this.inside) {
-        const at = text.toLowerCase().indexOf(TAG_CLOSE);
+      if (this.closing) {
+        const at = text.toLowerCase().indexOf(this.closing);
         if (at === -1) {
           // Keep back a tail that could be the start of the closing tag.
-          const keep = partialTagTail(text, TAG_CLOSE);
+          const keep = partialTagTail(text, this.closing);
           reasoning += text.slice(0, text.length - keep);
           this.held = text.slice(text.length - keep);
           break;
         }
         reasoning += text.slice(0, at);
-        text = text.slice(at + TAG_CLOSE.length);
-        this.inside = false;
+        text = text.slice(at + this.closing.length);
+        this.closing = '';
         continue;
       }
       // Outside a block, before any answer: whitespace, then maybe a tag.
@@ -142,14 +168,27 @@ export class ReasoningStream {
       const rest = text.slice(lead).toLowerCase();
       answer += text.slice(0, lead);
       if (!rest) break;
-      if (rest.startsWith(TAG_OPEN)) {
-        text = text.slice(lead + TAG_OPEN.length);
-        this.inside = true;
+      const tags = this.first ? FIRST_TAGS : [TAG_OPEN];
+      const tag = tags.find((t) => rest.startsWith(t));
+      if (tag) {
+        text = text.slice(lead + tag.length);
+        this.closing = `</${tag.slice(1)}`;
+        this.first = this.unmarked = false;
         continue;
       }
-      if (TAG_OPEN.startsWith(rest)) { this.held = text.slice(lead); break; }
-      this.answered = true;
+      if (tags.some((t) => t.startsWith(rest))) { this.held = text.slice(lead); break; }
       text = text.slice(lead);
+      if (this.unmarked) {
+        const end = thoughtEnd(text);
+        if (end === undefined) { this.held = text; break; }
+        this.first = this.unmarked = false;
+        if (end >= 0) {
+          reasoning += text.slice(0, end);
+          text = text.slice(end + '</think>'.length);
+          continue;
+        }
+      }
+      this.answered = true;
     }
     return { answer, reasoning };
   }
@@ -158,7 +197,8 @@ export class ReasoningStream {
   end(): Split {
     const rest = this.held;
     this.held = '';
-    return this.inside ? { answer: '', reasoning: rest } : { answer: rest, reasoning: '' };
+    if (this.closing) return { answer: '', reasoning: rest };
+    return this.unmarked ? splitReasoning(rest) : { answer: rest, reasoning: '' };
   }
 }
 

@@ -31,6 +31,7 @@ import type {
   ToolCall,
   ToolDefinition,
   ToolExecuteOptions,
+  StreamChunk,
 } from '../../types.js';
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
@@ -1719,10 +1720,10 @@ export class T3Worker extends BaseTier implements Steerable {
         ...(this.localOnlyMatch ? { forceLocal: true } : {}),
       };
 
-      const onChunk = (chunk: { text: string }): void => {
+      const onChunk = (chunk: StreamChunk): void => {
         // A local-only subtask's words stay out of the event stream.
         if (this.localOnlyMatch) return;
-        if (this.isPresenter && !this.answered) this.write(chunk.text);
+        if (this.isPresenter && !this.answered) this.write(chunk.text, chunk.begins);
         else this.emit('stream:token', { tierId: this.id, text: chunk.text, primary: false });
       };
       let result;

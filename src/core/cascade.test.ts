@@ -736,6 +736,24 @@ describe('Fast answer (direct single-model path)', () => {
     expect(generate.mock.calls[1]![1].systemPrompt).toContain('HOW TO');
   });
 
+  it('marks what a provider gives out as a summary of its thinking, and nothing else', async () => {
+    const cascade = new Cascade(baseConfig, process.cwd());
+    const generate = vi.fn(async (_tier: string, _opts: any, onChunk?: (c: { text: string; isThinkingSummary?: true; begins?: 'marked' }) => void) => {
+      onChunk?.({ text: '<think>', begins: 'marked' });
+      onChunk?.({ text: 'Looks at the leaves.', isThinkingSummary: true });
+      onChunk?.({ text: '</think>' });
+      onChunk?.({ text: 'Plants eat light.' });
+      return { content: 'Plants eat light.', usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8, estimatedCostUsd: 0.0001 }, finishReason: 'stop' };
+    });
+    (cascade as any).router = mockRouter(generate);
+    const summaries: Array<string | undefined> = [];
+    const begins: Array<string | undefined> = [];
+    cascade.on('stream:token', (e: { summaryDelta?: string; begins?: string }) => { summaries.push(e.summaryDelta); begins.push(e.begins); });
+    await (cascade as any).runFastAnswer({ prompt: 'What is photosynthesis?' }, Date.now(), 'task-fast');
+    expect(summaries).toEqual([undefined, 'Looks at the leaves.', undefined, undefined]);
+    expect(begins).toEqual(['marked', undefined, undefined, undefined]);
+  });
+
   it('forbids passing off an action it cannot take as one it took', async () => {
     // "You have no tools … do not claim to" was already here, and a model
     // still "simulated" the browse it could not do and presented the result.

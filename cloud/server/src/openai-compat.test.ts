@@ -31,6 +31,10 @@ const h = vi.hoisted(() => ({
   /** The prompt each run was given, and the MCP servers its config attached. */
   prompts: [] as string[],
   mcp: [] as unknown[],
+  /** Replies the next run writes its answer in. */
+  replies: [] as Array<{ begins: 'marked' | 'unmarked'; pieces: string[] }>,
+  /** Lets a run go on that was asked to be SLOW. */
+  go: () => {},
 }));
 
 vi.mock('#cascade-ai', async (importOriginal) => {
@@ -69,6 +73,7 @@ vi.mock('#cascade-ai', async (importOriginal) => {
       // A prompt-driven escape hatch for the one case that cannot be produced
       // by a well-behaved run: presenter tokens that are NOT a prefix of the
       // answer the run then returns.
+      if (options?.routingPrompt?.includes('SLOW')) await new Promise<void>((go) => { h.go = go; });
       if (options?.routingPrompt?.includes('DIVERGE')) {
         this.emit('stream:token', { tierId: 'T3', text: 'Hello there', primary: true });
         return {
@@ -76,6 +81,33 @@ vi.mock('#cascade-ai', async (importOriginal) => {
           sessionId: '', taskId: '', t2Results: [], durationMs: 12,
           usage: { inputTokens: 11, outputTokens: 3, totalTokens: 14, estimatedCostUsd: 0.001 },
         };
+      }
+      // An answer in several replies: each is the pieces it comes in, and how it begins.
+      if (h.replies.length) {
+        const replies = h.replies.splice(0);
+        for (const { begins, pieces } of replies) {
+          pieces.forEach((text, i) => this.emit('stream:token', { tierId: 'T3', text, primary: true, ...(i ? {} : { begins }) }));
+        }
+        return {
+          output: replies.at(-1)!.pieces.join(''),
+          sessionId: '', taskId: '', t2Results: [], durationMs: 12,
+          usage: { inputTokens: 11, outputTokens: 3, totalTokens: 14, estimatedCostUsd: 0.001 },
+        };
+      }
+      this.emit('tier:status', { tierId: 'root', role: 'T1', status: 'ACTIVE', model: 'demo:model' });
+      if (options?.routingPrompt?.includes('ACTIVITY')) {
+        this.emit('tier:status', { tierId: 'root', role: 'T1', status: 'ACTIVE',
+          currentAction: 'Analyzing task and planning execution', label: 'hidden label', output: 'hidden draft' });
+        this.emit('tier:status', { tierId: 'child', role: 'T3', parentId: 'root', status: 'ACTIVE',
+          model: 'provider:model', currentAction: 'Using tool: hidden command' });
+        this.emit('tier:thinking', { tierId: 'child', role: 'T3', text: 'hidden reasoning', done: false });
+        this.emit('tier:thinking', { tierId: 'child', role: 'T3', text: 'hidden contents', done: false,
+          summaryDelta: 'Checking boundaries.', call: 1 });
+        this.emit('tier:thinking', { tierId: 'child', role: 'T3', text: 'hidden accumulated thoughts', done: true });
+        this.emit('tier:status', { tierId: 'child', role: 'T3', status: 'COMPLETED' });
+        for (const text of ['<th', 'ink>hidden', ' analysis</thin', 'k>\n\n']) {
+          this.emit('stream:token', { tierId: 'root', text, primary: true });
+        }
       }
       // Two presenter tokens plus one background-worker token: the background
       // one must NOT reach the caller's delta stream.
@@ -518,6 +550,27 @@ describe('/v1 routes', () => {
     expect(stops[0].cascade.conversation_id).toBeTruthy();
   });
 
+  it('streams opt-in activity with public summaries while preserving the answer and usage', async () => {
+    const res = await post({
+      model: 'cascade', messages: [{ role: 'user', content: 'ACTIVITY' }], stream: true,
+      stream_options: { include_usage: true },
+    }, { 'X-Cascade-Activity': '1' });
+    const raw = await res.text();
+    expect(raw).not.toMatch(/hidden|<think>|worker noise/);
+    const events = framesOf(raw);
+    const progress = events.filter(e => e.cascade?.activity);
+    expect(progress.every(e => !e.choices[0].delta.content && !e.choices[0].finish_reason)).toBe(true);
+    const agents = progress.map(e => e.cascade.activity);
+    expect(agents[0]).toMatchObject({ id: 1, role: 'T1', model: 'demo:model' });
+    expect(agents[1]).toMatchObject({ id: 1, role: 'T1', phase: 'planning' });
+    expect(agents[2]).toMatchObject({ id: 2, parent: 1, role: 'T3', model: 'provider:model', phase: 'tool' });
+    expect(agents.filter(e => e.summaryDelta).map(e => e.summaryDelta)).toEqual(['Checking boundaries.']);
+    expect(agents.at(-1)).toMatchObject({ id: 2, status: 'COMPLETED', thinking: false });
+    expect(events.map(e => e.choices[0]?.delta.content ?? '').join('')).toBe('Hello world.');
+    expect(events.at(-1).usage.total_tokens).toBe(14);
+    expect(events.at(-2).choices[0].finish_reason).toBe('stop');
+  });
+
   it('does NOT emit the choices-less usage frame unless it was asked for', async () => {
     // That frame is opt-in in the streaming shape. Forcing it into an ordinary
     // stream throws in any client that indexes chunk.choices[0] in its loop.
@@ -528,6 +581,7 @@ describe('/v1 routes', () => {
       const events = framesOf(await (await post(body)).text());
       expect(events.every((e) => Array.isArray(e.choices) && e.choices.length === 1), JSON.stringify(body)).toBe(true);
       expect(events.some((e) => e.usage)).toBe(false);
+      expect(events.some((e) => e.cascade?.activity)).toBe(false);
     }
   });
 
@@ -571,6 +625,82 @@ describe('/v1 routes', () => {
     const text = events.map((e) => e.choices?.[0]?.delta?.content ?? '').join('');
     expect(text).toBe('Hello there');
     expect(text).not.toContain('world.');
+  });
+
+  it('hands the answer that counts to a client that can put it in the place of what streamed', async () => {
+    const ask = { model: 'cascade', messages: [{ role: 'user', content: 'DIVERGE please' }], stream: true };
+    const events = framesOf(await (await post(ask, { 'X-Cascade-Activity': '1' })).text());
+    expect(events.some((e) => e.error)).toBe(false);
+    // Not among the text, which is the same as before for a client that only joins it.
+    expect(events.map((e) => e.choices?.[0]?.delta?.content ?? '').join('')).toBe('Hello there');
+    const replaced = events.findIndex((e) => e.cascade?.replace !== undefined);
+    expect(events[replaced].cascade).toEqual({ replace: 'Hello world.' });
+    expect(events.slice(replaced + 1).map((e) => e.choices[0]?.finish_reason)).toEqual(['stop']);
+  });
+
+  /** What an opted-in client gets for an answer in these replies: each frame's text, and what it has at the end. */
+  const readReplies = async (...replies: typeof h.replies) => {
+    h.replies = replies;
+    const raw = await (await post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], stream: true }, { 'X-Cascade-Activity': '1' })).text();
+    const texts: string[] = [];
+    let answer = '';
+    for (const e of framesOf(raw)) {
+      expect(e.error).toBeUndefined();
+      const text = e.choices[0]?.delta?.content;
+      if (text) { texts.push(text); answer += text; }
+      if (e.cascade?.replace !== undefined) answer = e.cascade.replace;
+    }
+    return { raw, texts, answer };
+  };
+
+  it('never sends thinking whose opening tag stood in the prompt', async () => {
+    const thought = ['SECRET ', 'I weigh it.', '\n</th', 'ink>', '\n\n', 'The ', 'answer.'];
+    const own = await readReplies({ begins: 'unmarked', pieces: thought });
+    expect(own.raw).not.toMatch(/SECRET|weigh|think>/);
+    // Written on, as it comes, once it is clear.
+    expect([own.texts, own.answer]).toEqual([['The ', 'answer.'], 'The answer.']);
+    // An answer that only might have been a thought comes whole.
+    const plain = await readReplies({ begins: 'unmarked', pieces: ['Just ', 'an answer.'] });
+    expect([plain.texts, plain.answer]).toEqual([['Just an answer.'], 'Just an answer.']);
+  });
+
+  it('never sends the thinking of a second reply, after words on the way to it', async () => {
+    for (const second of [['<think>SECRET', '</think>\n\n', 'Found it.'], ['<thinking>SECRET</think', 'ing>\n', 'Found it.']]) {
+      const { raw, answer } = await readReplies({ begins: 'marked', pieces: ["I'll look ", 'that up.'] }, { begins: 'marked', pieces: second });
+      expect(raw).not.toMatch(/SECRET|think/);
+      expect(answer).toBe('Found it.');
+    }
+    const own = await readReplies({ begins: 'unmarked', pieces: ["I'll look."] }, { begins: 'unmarked', pieces: ['SECRET\n', '</think>\nFound it.'] });
+    expect(own.raw).not.toMatch(/SECRET|think/);
+    expect(own.answer).toBe('Found it.');
+  });
+
+  it('keeps such a tag where it is part of the answer', async () => {
+    for (const pieces of [['Use `<think>` ', 'and </think>', ' for that.'], ['```\n<think>\n', '</think>\n```'], ['<think>a</think>', 'Then ', '<think>\nb\n</think>\n']]) {
+      for (const begins of ['marked', 'unmarked'] as const) {
+        const { answer } = await readReplies({ begins, pieces });
+        expect(answer.trim(), begins).toBe(pieces.join('').replace('<think>a</think>', '').trim());
+      }
+    }
+  });
+
+  it('shows a sign of life while the agents are at work and there is nothing to say yet', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const reading = post({ model: 'cascade', messages: [{ role: 'user', content: 'SLOW please' }], stream: true });
+      const res = await reading;
+      const reader = res.body!.getReader();
+      const read = async () => new TextDecoder().decode((await reader.read()).value);
+      expect(await read()).toContain('"role":"assistant"');
+      vi.advanceTimersByTime(15_000);
+      // A comment: every reader of such a stream leaves it out.
+      expect(await read()).toBe(': working\n\n');
+      h.go();
+      let rest = '';
+      for (;;) { const { done, value } = await reader.read(); if (done) break; rest += new TextDecoder().decode(value); }
+      expect(rest).toContain('[DONE]');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 
   // ── The regression this endpoint exists to avoid ──

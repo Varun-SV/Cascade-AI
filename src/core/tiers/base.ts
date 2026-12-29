@@ -10,6 +10,7 @@ import type {
   StatusUpdate,
   TierRole,
   TierStatus,
+  StreamChunk,
 } from '../../types.js';
 import { CascadeCancelledError } from '../../utils/retry.js';
 import { ReasoningStream, splitReasoning, withoutReasoning } from '../../utils/reasoning.js';
@@ -212,7 +213,9 @@ export abstract class BaseTier extends EventEmitter {
       ? (chunk: Parameters<NonNullable<typeof onChunk>>[0]) => {
           onChunk!(chunk);
           const part = live.push(chunk.text ?? '');
-          if (part.reasoning) this.emitThinking(call, part.reasoning, false);
+          if (part.reasoning || chunk.isThinkingSummary) {
+            this.emitThinking(call, part.reasoning, false, chunk.isThinkingSummary ? chunk.text : undefined);
+          }
         }
       : onChunk;
     const result = await this.router.generate(tier, options, relay, ...rest);
@@ -233,14 +236,14 @@ export abstract class BaseTier extends EventEmitter {
   /** Those were words on the way to it: whatever is written next takes their place. */
   private onTheWay = false;
 
-  /** Writes on. */
-  protected write(text: string): void {
+  /** Writes on. `begins`: with the first text of a model's reply (StreamChunk). */
+  protected write(text: string, begins?: StreamChunk['begins']): void {
     if (this.onTheWay) {
       if (!text.trim()) return;
       this.replaceWith('');
     }
     this.onScreen += text;
-    this.emit('stream:token', { tierId: this.id, text, primary: true });
+    this.emit('stream:token', { tierId: this.id, text, primary: true, ...(begins ? { begins } : {}) });
   }
 
   /** What was written since was said on the way ("I'll look that up"), and is no part of the answer. */
@@ -279,8 +282,9 @@ export abstract class BaseTier extends EventEmitter {
    * next piece of that call's thinking, and the `done` event carries all of
    * it, which replaces what streamed.
    */
-  private emitThinking(call: number, text: string, done: boolean): void {
-    this.emit('tier:thinking', { tierId: this.id, role: this.role, call, text, done });
+  private emitThinking(call: number, text: string, done: boolean, summaryDelta?: string): void {
+    this.emit('tier:thinking', { tierId: this.id, role: this.role, call, text, done,
+      ...(summaryDelta ? { summaryDelta } : {}) });
   }
 
   /**

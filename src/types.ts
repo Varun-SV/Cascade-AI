@@ -124,6 +124,14 @@ export interface ProviderConfig {
 
 export interface StreamChunk {
   text: string;
+  /** Only for a provider's explicit, user-facing summary delta. Never infer this from text or tags. */
+  isThinkingSummary?: true;
+  /**
+   * On the first text of a model's reply, so that a reader knows where one
+   * begins: a run's answer can be written in several calls, and each may think
+   * first. `unmarked`: this may be thinking that no tag opens (router/opening.ts).
+   */
+  begins?: 'marked' | 'unmarked';
   finishReason?: 'stop' | 'length' | 'tool_use' | null;
   usage?: TokenUsage;
 }

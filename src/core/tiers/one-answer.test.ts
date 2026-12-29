@@ -1,7 +1,7 @@
 // What the person has on screen while the run's presenter writes: one answer, at every moment. Corrected
 // after its check, it used to be written a second time below the first, and half of it vanished at the end.
 import { describe, expect, it, vi } from 'vitest';
-import type { CascadeConfig, GenerateResult, T1ToT2Assignment, T2Result, T2ToT3Assignment, ToolCall } from '../../types.js';
+import type { CascadeConfig, GenerateResult, StreamChunk, T1ToT2Assignment, T2Result, T2ToT3Assignment, ToolCall } from '../../types.js';
 import type { CascadeRouter } from '../router/index.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import { RunProgress } from '../run-progress.js';
@@ -105,6 +105,22 @@ describe('an answer on screen', () => {
     expect(seen).toContain("I'll look that up first."); // until there is something else
     for (const text of seen) expect(FIRST.startsWith(text) || "I'll look that up first.".startsWith(text)).toBe(true);
     expect(seen.at(-1)).toBe(FIRST);
+  });
+
+  it('says where each reply that writes it begins: the next one may think first as well', async () => {
+    const steps = [reply("I'll look that up.", [{ id: 't1', name: 'web_search', input: { query: 'x' } }]), reply(FIRST)];
+    const generate = vi.fn(async (_tier: string, options: { messages: Array<{ content: unknown }> }, onChunk?: (c: StreamChunk) => void) => {
+      if (String(options.messages.at(-1)?.content).startsWith('Self-test this output')) return reply(PASS);
+      const step = steps.shift()!;
+      (step.content.match(/[\s\S]{1,12}/g) ?? []).forEach((text, i) => onChunk?.({ text, ...(i ? {} : { begins: 'unmarked' }) }));
+      return step;
+    });
+    const worker = new T3Worker({ getModelForTier: () => undefined, generate } as unknown as CascadeRouter, registry(), 'root');
+    worker.setPresenter(true);
+    const starts: string[] = [];
+    worker.on('stream:token', (e: { text: string; begins?: string }) => { if (e.begins) starts.push(`${e.begins}: ${e.text}`); });
+    await worker.execute(subtask(), 'task');
+    expect(starts).toEqual(["unmarked: I'll look th", `unmarked: ${FIRST.slice(0, 12)}`]);
   });
 
   it('is no business of a worker that does not write it', async () => {
