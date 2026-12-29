@@ -24,10 +24,10 @@ exports.run = async function run() {
   for (let i = 0; i < 60 && !hasDemo(); i++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.ok(hasDemo(), 'The offline report opened in an editor tab');
   // A run reads the open project: the installed files, VS Code's own workspace and a real thread.
-  const { projectSession } = require(path.join(extension.extensionPath, 'access.js'));
+  const { openFolders, projectSession } = require(path.join(extension.extensionPath, 'access.js'));
   const answers = [];
   const reading = projectSession({
-    workspace: vscode.workspace, owner: 'me', account: async () => ({ id: 'me', access: 'none' }), signal: new AbortController().signal,
+    folders: openFolders(vscode.workspace), workspace: vscode.workspace, owner: 'me', account: async () => ({ id: 'me', access: 'none' }), signal: new AbortController().signal,
     send: async (_, options) => { answers.push(JSON.parse(options.body).frame); return new Response(null, { status: 204 }); },
   });
   reading.take({ key: 'k', open: true });

@@ -145,12 +145,13 @@ function fixture(send = success, folders) {
     update: async (key, value) => { if (key === 'cascadeAi.chatHistory.v2') data = structuredClone(value); else other.set(key, value); },
   } };
   const workspace = { isTrusted: true, ...(folders ? { workspaceFolders: folders } : {}) };
+  const settings = { forRequest: async (characters, project) => ({ cascade: { ...(project ? { workspace: true } : {}) } }) };
   const config = {
     context, vscode: { window, workspace }, send, account,
-    settings: { forRequest: async (characters, project) => ({ cascade: { ...(project ? { workspace: true } : {}) } }) },
+    settings,
     update() {}, push(message) { notices.push(message); },
   };
-  return { window, workspace, account, session: chatSession(config), reload: () => chatSession(config), notices, saved: () => data };
+  return { window, workspace, settings, account, session: chatSession(config), reload: () => chatSession(config), notices, saved: () => data };
 }
 
 const ask = question => ({ type: 'send', mode: 'cascade', question });
@@ -474,6 +475,37 @@ test('the agents read the project once the user has allowed it, and the reply sa
   // Another folder is another project.
   f.workspace.workspaceFolders = [...folders, { name: 'more', uri: { scheme: 'file', fsPath: tmpdir() } }];
   assert.equal(f.session.state('account1').project, 'ask');
+});
+
+test('the project that is read is the one that was agreed to, whatever is opened meanwhile', async t => {
+  const make = async words => {
+    const root = await fs.mkdtemp(path.join(tmpdir(), 'cascade-chat-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await fs.writeFile(path.join(root, 'a.txt'), words);
+    return { name: words, uri: { scheme: 'file', fsPath: root } };
+  };
+  const [first, second] = [await make('agreed'), await make('other')];
+  const answers = [];
+  let stream;
+  const tell = text => stream.enqueue(new TextEncoder().encode(text));
+  const ws = workspace => tell(frame({ choices: [{ delta: {}, finish_reason: null }], cascade: { workspace } }));
+  const f = fixture(async (url, opts) => {
+    if (url.endsWith('/v1/chat/completions')) {
+      setTimeout(() => { tell(atWork); ws({ key: 'k', open: true }); });
+      return response(new ReadableStream({ start(c) { stream = c; } }));
+    }
+    const sent = JSON.parse(opts.body).frame;
+    answers.push(sent);
+    if (sent.t === 'ready') ws({ key: 'k', frame: JSON.stringify({ v: 1, t: 'call', id: '1', tool: 'file_read', input: { path: 'a.txt' } }) });
+    else { tell(delta('Done') + finish + usage + done); stream.close(); }
+    return new Response(null, { status: 204 });
+  }, [first]);
+  f.window.showWarningMessage = async (_, __, label) => label;
+  // Another folder is opened while the provider keys are read.
+  f.settings.forRequest = async () => { f.workspace.workspaceFolders = [second]; return { cascade: { workspace: true } }; };
+  await f.session.handle(ask('What is in it?'));
+  assert.equal(answers[0].label, 'agreed');
+  assert.equal(answers[1].output, '1\tagreed');
 });
 
 test('a frame that asks for the project is nothing to a run that may not read it', async () => {

@@ -777,6 +777,16 @@ describe('/v1 routes', () => {
       for (const body of [{}, { key: 'x', frame: {} }, { key: 5 }, []]) expect((await answer(body)).status).toBe(404);
     });
 
+    it('hears "ready" a second time when its answer got lost, and goes on', async () => {
+      h.looks = [['grep', { pattern: 'x' }], ['grep', { pattern: 'y' }]];
+      const { text } = await app(async (frame, key) => {
+        if (!frame.open) return { v: 1, t: 'result', id: frame.id, ok: true, output: frame.input.pattern };
+        for (let n = 0; n < 2; n++) expect((await answer({ key, frame: ready('grep') })).status).toBe(204);
+        return ready('grep');
+      });
+      expect(text).toBe('x | y');
+    });
+
     it('is refused where it cannot work, and a run is not started without it', async () => {
       const runs = h.made.length;
       for (const [over, headers] of [[{ stream: false }, { 'X-Cascade-Activity': '1' }], [{}, {}]] as const) {

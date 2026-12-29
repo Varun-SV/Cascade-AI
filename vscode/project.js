@@ -137,13 +137,26 @@ const notShown = name => new ProjectError(name + ' is not shown: it is hidden or
 function projectReader(folders) {
   const listed = new Map();
   const rulesOf = new Map();
+  let known = Date.now();
   const roots = Promise.all(folders.map(async folder => ({ ...folder, real: await fs.realpath(folder.path) })));
+
+  /** Where Git has the excludes that are not in the repository. A linked worktree shares them with the first one. */
+  async function ownExcludes(folder) {
+    let git = path.join(folder, '.git');
+    const text = file => fs.readFile(file, 'utf8').then(content => content.trim(), () => '');
+    const elsewhere = /^gitdir: (.+)$/m.exec(await text(git))?.[1];
+    if (elsewhere) {
+      git = path.resolve(folder, elsewhere);
+      git = path.resolve(git, await text(path.join(git, 'commondir')));
+    }
+    return path.join(git, 'info', 'exclude');
+  }
 
   async function rulesIn(folder) {
     if (!rulesOf.has(folder)) {
       // What only this copy of the repository ignores counts less than its .gitignore, so it comes first.
-      rulesOf.set(folder, Promise.all(['.git/info/exclude', '.gitignore'].map(name =>
-        fs.readFile(path.join(folder, name), 'utf8').then(ignoreRules, () => []))).then(lists => lists.flat()));
+      rulesOf.set(folder, Promise.all([ownExcludes(folder), path.join(folder, '.gitignore')].map(async file =>
+        fs.readFile(await file, 'utf8').then(ignoreRules, () => []))).then(lists => lists.flat()));
     }
     return rulesOf.get(folder);
   }
@@ -172,8 +185,7 @@ function projectReader(folders) {
   /** Every file under `at` that may be shown, or of the whole project. What is ignored is not looked into. */
   async function files(at) {
     const key = at.root ? label(at.root, at.way) : '';
-    const known = listed.get(key);
-    if (known && Date.now() - known.at < 20000) return known;
+    if (listed.has(key)) return listed.get(key);
     const all = [];
     let more = false;
     const starts = at.root ? [at] : await Promise.all((await roots).map(async root => ({ root, way: '', chain: [...await above(root.real), root.real] })));
@@ -191,7 +203,7 @@ function projectReader(folders) {
       }
     }
     all.sort((a, b) => a.name < b.name ? -1 : 1);
-    const found = { all, more, at: Date.now() };
+    const found = { all, more };
     listed.set(key, found);
     return found;
   }
@@ -334,6 +346,8 @@ function projectReader(folders) {
       for (const file of all) {
         if (full) break;
         if (!wanted(file.below)) continue;
+        // The list is some seconds old: a link may stand there by now, to anywhere.
+        if (await fs.realpath(file.full).catch(() => '') !== file.full) continue;
         const body = await content(file.full, drafts, limits.searchBytes).catch(() => undefined);
         if (body === null) skipped++;
         if (typeof body !== 'string') continue;
@@ -384,6 +398,12 @@ function projectReader(folders) {
   /** What a call finds: `output`, and in `seen` the files whose text it holds. */
   return async (tool, input, drafts = {}) => {
     if (!Object.hasOwn(actions, tool)) throw new ProjectError('This project can only be read: ' + Object.keys(actions).join(', ') + '.');
+    // What was listed, and what is ignored, holds for the calls that come one after the other.
+    if (Date.now() - known > 20000) {
+      listed.clear();
+      rulesOf.clear();
+      known = Date.now();
+    }
     try {
       return await actions[tool](input && typeof input === 'object' ? input : {}, drafts);
     } catch (err) {

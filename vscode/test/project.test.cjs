@@ -168,6 +168,41 @@ test('.gitignore is read as git reads it', t => {
   assert.ok(hits > 24, 'git ignored something for most of them: ' + hits);
 });
 
+test('a file that has become a link since it was listed is not searched', async t => {
+  const outside = folder({ 'key.txt': 'outside words' }, t);
+  const root = folder({ 'ok.txt': 'fine words', 'dir/a.txt': 'fine words', 'secrets.json': 'private words' }, t);
+  const read = reader(root);
+  assert.equal((await read('grep', { pattern: 'words' })).output, 'dir/a.txt:1:fine words\nok.txt:1:fine words');
+  fs.rmSync(path.join(root, 'ok.txt'));
+  fs.symlinkSync(path.join(outside, 'key.txt'), path.join(root, 'ok.txt'));
+  fs.rmSync(path.join(root, 'dir'), { recursive: true });
+  fs.symlinkSync(outside, path.join(root, 'dir'));
+  fs.writeFileSync(path.join(outside, 'a.txt'), 'outside words');
+  assert.match((await read('grep', { pattern: 'words' })).output, /^Nothing matches/);
+  fs.rmSync(path.join(root, 'ok.txt'));
+  fs.symlinkSync(path.join(root, 'secrets.json'), path.join(root, 'ok.txt'));
+  assert.match((await read('grep', { pattern: 'words' })).output, /^Nothing matches/);
+});
+
+test('a linked worktree and a submodule have their own excludes, as in Git', async t => {
+  const root = folder({ 'main/a.js': '1', 'main/local-data.txt': '1' }, t);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-C', path.join(root, 'main'), ...args], { stdio: 'ignore' });
+  git('init', '-q');
+  git('add', 'a.js');
+  git('commit', '-qm', 'one');
+  fs.mkdirSync(path.join(root, 'main/.git/info'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'main/.git/info/exclude'), 'local-data.txt\n');
+  git('worktree', 'add', '-q', path.join(root, 'linked'));
+  fs.writeFileSync(path.join(root, 'linked/local-data.txt'), '1');
+  for (const at of ['main', 'linked']) {
+    assert.equal((await reader(path.join(root, at))('glob', { pattern: '**' })).output, 'a.js', at);
+    await refused(reader(path.join(root, at))('file_read', { path: 'local-data.txt' }), /not shown/);
+  }
+  // A submodule: its metadata lies in the outer repository, by a relative path.
+  const files = { 'outer/.git/modules/sub/info/exclude': 'mine.txt\n', 'outer/sub/.git': 'gitdir: ../.git/modules/sub\n', 'outer/sub/mine.txt': '1', 'outer/sub/b.js': '1' };
+  assert.equal((await reader(path.join(folder(files, t), 'outer/sub'))('glob', { pattern: '**' })).output, 'b.js');
+});
+
 test('a folder inside a repository follows the rules above it, and several folders keep their names', async t => {
   const root = folder({ '.git/info/exclude': 'mine.txt\n', '.gitignore': '/app/gen/\nskip.js\n', 'app/a.js': '1', 'app/gen/b.js': '1', 'app/skip.js': '1', 'app/mine.txt': '1', 'other/skip.js': '1', 'other/c.js': '2' }, t);
   assert.equal((await reader(path.join(root, 'app'))('glob', { pattern: '**' })).output, 'a.js');
@@ -213,7 +248,7 @@ function session(root, over = {}, t) {
   const sent = [], seen = [], waiting = [];
   const stop = new AbortController();
   const read = projectSession({
-    workspace: { workspaceFolders: [{ name: 'shop', uri: uri(root) }], textDocuments: [] }, owner: 'me', signal: stop.signal,
+    folders: [{ name: 'shop', path: root }], workspace: { textDocuments: [] }, owner: 'me', signal: stop.signal,
     account: async () => ({ id: 'me', access: 'token' }), onSeen: names => seen.push(...names),
     send: async (url, options) => {
       assert.equal(url, 'https://cascadeai.in/v1/workspace');
@@ -232,7 +267,7 @@ function session(root, over = {}, t) {
 
 test('a run reads the project, unsaved changes too, and says which files', async t => {
   const root = folder({ 'a.js': 'saved', 'b.js': 'b' }, t);
-  const s = session(root, { workspace: { workspaceFolders: [{ name: 'shop', uri: uri(root) }], textDocuments: [
+  const s = session(root, { workspace: { textDocuments: [
     { isDirty: true, uri: uri(path.join(root, 'a.js')), getText: () => 'typed just now' }, { isDirty: true, uri: { scheme: 'untitled', fsPath: 'x' }, getText: () => 'other' }] } }, t);
   s.call('early', 'file_read', { path: 'a.js' });
   s.read.take({ key: 'k', open: true });

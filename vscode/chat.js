@@ -89,8 +89,9 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     const signedIn = await account.current();
     if (closed) return;
     if (signedIn?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
-    // Another folder may have been opened while a question was.
-    if (project && access.state(saved.id) !== 'on') throw new CascadeError('The open folders changed. Send your message again.');
+    // Another folder may have been opened while a question was. From here on it is these that were agreed to.
+    const folders = project ? access.agreed(saved.id) : undefined;
+    if (project && !folders) throw new CascadeError('The open folders changed. Send your message again.');
 
     const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0), project);
     if (closed) return;
@@ -111,7 +112,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     // receives the full turn through state(), even if it missed some events.
     let activityChanged = false;
     const reading = project ? projectSession({
-      workspace, account: account.current, owner: saved.id, send, signal: request.signal,
+      folders, workspace, account: account.current, owner: saved.id, send, signal: request.signal,
       onSeen: names => {
         turn.looked = [...new Set([...turn.looked || [], ...names])].slice(0, 200);
         activityChanged = true;

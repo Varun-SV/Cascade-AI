@@ -51,15 +51,18 @@ function projectAccess({ workspaceState }, { workspace, window }) {
     return choice === 'Allow';
   }
 
-  return { state, ask, off: owner => set(false, owner) };
+  /** The folders that were agreed to, as they are now. Undefined where they were not. */
+  const agreed = owner => state(owner) === 'on' ? openFolders(workspace) : undefined;
+
+  return { state, ask, agreed, off: owner => set(false, owner) };
 }
 
 /**
- * Answers what one run asks of the project. `account()` gives the sign-in of the run's owner, and
+ * Answers what one run asks of the project: of `folders`, those that were agreed to, whatever is
+ * opened meanwhile. `account()` gives the sign-in of the run's owner, and
  * `onSeen` hears which files were read. Nothing is answered once `signal` has fired.
  */
-function projectSession({ workspace, account, owner, send, signal, onSeen = () => {}, limit = callLimit, file = 'project-worker.js' }) {
-  const folders = openFolders(workspace);
+function projectSession({ folders, workspace, account, owner, send, signal, onSeen = () => {}, limit = callLimit, file = 'project-worker.js' }) {
   const calls = new Map();
   let key, worker, over = false;
 

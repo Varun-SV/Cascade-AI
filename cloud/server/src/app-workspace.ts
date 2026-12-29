@@ -31,7 +31,7 @@ export type AppWorkspaceFrame = { key: string; open: true } | { key: string; fra
 export class AppWorkspaceError extends Error {}
 
 export class AppWorkspaces {
-  private readonly runs = new Map<string, { owner: string; hear: EventEmitter }>();
+  private readonly runs = new Map<string, { owner: string; hear: EventEmitter; ready?: true }>();
 
   /** `owner`: the account and the app, as `ownerOf` names them. */
   async open(owner: string, send: (frame: AppWorkspaceFrame) => void, opts: { signal?: AbortSignal; readyTimeoutMs?: number; callTimeoutMs?: number } = {}): Promise<RunWorkspace> {
@@ -80,6 +80,11 @@ export class AppWorkspaces {
   take(owner: string, key: unknown, frame: unknown): boolean {
     const run = typeof key === 'string' ? this.runs.get(key) : undefined;
     if (!run || run.owner !== owner) return false;
+    // Sent again, as its answer got lost on the way. A second one would end the workspace.
+    if ((frame as { t?: unknown } | null)?.t === 'ready') {
+      if (run.ready) return true;
+      run.ready = true;
+    }
     run.hear.emit('sandbox:frame', { key, frame: JSON.stringify(frame) });
     return true;
   }
