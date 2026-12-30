@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **VS Code: a settings page in the sidebar**, under the account icon. New are: a model of your choice for planning, managing and working, picked from a list; what counts most when Cascade picks; what may be used on this computer, such as only your ChatGPT plan; a limit for what a day may cost; your own search service (Tavily, Brave or SearXNG); automatic skills; and the mode a new chat starts with. They work on cascadeai.in and on this computer alike.
+- **For apps that use Cascade's API:** `prefer`, `models`, `skills`, `max_cost_per_day_usd` and `web_search_service` in a request's `cascade` settings.
 - **A website is live in the chat while it is built** (website, in the Python sandbox or the Linux VM). A preview shows the page with its styles, scripts and pictures and follows links between its pages. You can see it as on a phone or in full size, click a part of it to ask for a change, and hand its errors on to be fixed. The agents see the same page: `view_image` gives them a picture of it, at any width, and what went wrong in it. The page runs apart from Cascade and has no network, unless you allow an address.
 
 ### Fixed

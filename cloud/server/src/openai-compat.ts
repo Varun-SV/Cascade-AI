@@ -27,15 +27,15 @@
 import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
-import { z, ZodError } from 'zod';
-import { AnswerStream, AppWorkspaceError, AppWorkspaces, reconcileStream, RunActivity, withoutReasoning } from '#cascade-ai';
+import { type z, ZodError } from 'zod';
+import { answeringModel, AnswerStream, AppWorkspaceError, AppWorkspaces, AUTO_SKILL, EditorSettingsSchema, isModelRefusal, reconcileStream, RunActivity, tierModels, withoutReasoning } from '#cascade-ai';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
 import { bearerToken } from './auth/session.js';
 import { authenticateV1, isOutsideApp, providerKeysEnabled, savedProvidersFor, type V1Caller } from './app-access.js';
 import {
-  formatZodError, parseChatRunPayload, runChatTurn, type ChatRunPayload, type ChatRunResult, type RunSocket,
+  DailySpendError, formatZodError, parseChatRunPayload, runChatTurn, type ChatRunPayload, type ChatRunResult, type RunSocket,
 } from './runs.js';
 
 // ── Models ────────────────────────────────────
@@ -160,26 +160,16 @@ export interface ParsedCompletionRequest {
 }
 
 /**
- * Cascade's own settings for one run: `cascade` in the body (the OpenAI SDK's
- * `extra_body`). They are the website's, within the same bounds. A name that is
- * not known here is refused: nobody should believe in a limit that is not there.
+ * Cascade's own settings for one run: `cascade` in the body (the OpenAI SDK's `extra_body`), within
+ * the website's bounds. `use` is of a computer with sign-ins of its own, and not known here.
  */
-const RunSettingsSchema = z.object({
-  thinking: z.enum(['auto', 'off', 'low', 'medium', 'high']),
-  max_cost_usd: z.number().min(0.05).max(25),
-  max_tokens_per_run: z.number().int().min(1_000).max(2_000_000),
-  web_search: z.boolean(),
-  /** An input over the model's window is shortened to fit, where it would fail. */
-  extended_context: z.boolean(),
-  /** The app has a project open that the agents may read (src/editor/app-workspace.ts). Only for a stream that carries the activity. */
-  workspace: z.boolean(),
-}).partial().strict();
+const RunSettingsSchema = EditorSettingsSchema.omit({ use: true });
 
 type RunSettings = z.infer<typeof RunSettingsSchema>;
 
 /** In a run's own terms. `ownKeys`: whoever asks pays with keys of their own, sent along. */
-export function runSettings(settings: RunSettings, ownKeys: boolean, defaultCostUsd: number): Partial<ChatRunPayload> {
-  const { thinking, max_cost_usd: cost, max_tokens_per_run: tokens, web_search: asked, extended_context: extended, workspace } = settings;
+export function runSettings(settings: RunSettings, ownKeys: boolean, defaultCostUsd: number, model: CascadeModelId = 'cascade'): Partial<ChatRunPayload> {
+  const { thinking, prefer, models, skills, max_cost_usd: cost, max_cost_per_day_usd: day, max_tokens_per_run: tokens, web_search: asked, web_search_service: service, extended_context: extended, workspace } = settings;
   // A search takes words to a search service, and with a project open they can be the user's code. So only where the app says so.
   const web = asked ?? (workspace ? false : undefined);
   return {
@@ -188,6 +178,13 @@ export function runSettings(settings: RunSettings, ownKeys: boolean, defaultCost
     ...(cost !== undefined ? { maxCostPerRunUsd: ownKeys ? cost : Math.min(cost, defaultCostUsd) } : {}),
     ...(tokens !== undefined ? { maxTokensPerRun: tokens } : {}),
     ...(web !== undefined ? { webSearch: web } : {}),
+    ...(service ? { webSearchConfig: { searxngUrl: service.searxng_url, braveApiKey: service.brave_key, tavilyApiKey: service.tavily_key } } : {}),
+    ...(day !== undefined ? { maxCostPerDayUsd: day } : {}),
+    ...(skills === 'auto' ? { skillId: AUTO_SKILL } : {}),
+    // One model answers a fast one: the manager's, if that was chosen.
+    ...(models ? { tierModels: tierModels(models), ...answeringModel(models) } : {}),
+    // The balanced route only: the other two are a choice of their own.
+    ...(prefer && prefer !== 'balanced' && model === 'cascade' ? { routingMode: prefer === 'cost' ? 'fast' as const : 'quality' as const } : {}),
     ...(extended ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}),
   };
 }
@@ -706,7 +703,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
         // reading of a stateless protocol.
         ...(request.history.length ? { seedHistory: request.history } : {}),
         ...runControlsForModel(request.model),
-        ...(request.settings ? runSettings(request.settings, request.providers !== undefined, env.MAX_COST_PER_RUN_USD) : {}),
+        ...(request.settings ? runSettings(request.settings, request.providers !== undefined, env.MAX_COST_PER_RUN_USD, request.model) : {}),
         ...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}),
         // temperature/max_tokens have an honest home: the per-tier generation
         // knobs. Applied uniformly across tiers, since one OpenAI-shaped value
@@ -863,6 +860,12 @@ function runFailure(err: unknown): { status: number; body: OpenAiError } {
   const message = err instanceof Error ? err.message : String(err);
   if (/daily run limit|concurrent runs/i.test(message)) {
     return { status: 429, body: openAiError(message, 'rate_limit_error', null, 'rate_limit_exceeded') };
+  }
+  if (err instanceof DailySpendError) {
+    return { status: 429, body: openAiError(message, 'rate_limit_error', 'cascade', 'daily_budget_reached') };
+  }
+  if (isModelRefusal(message)) {
+    return { status: 400, body: openAiError(message, 'invalid_request_error', 'cascade', 'model_unavailable') };
   }
   if (err instanceof AppWorkspaceError) {
     return { status: 409, body: openAiError(message, 'invalid_request_error', 'cascade', 'workspace_unavailable') };

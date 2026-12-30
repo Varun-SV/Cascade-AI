@@ -6,6 +6,7 @@ const { chromium } = require('playwright-core');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { report, demo } = require('../report');
+const { actionFor } = require('../sidebar');
 
 async function main() {
   const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
@@ -276,6 +277,48 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     await capture('computer-account');
     await click('#accountPage [data-action=where]');
     assert.equal((await last()).type, 'where');
+    // The settings page. What it shows comes from the extension, and what it sends is a name and a value.
+    const { options } = require('../options');
+    const manifest = require('../package.json').contributes.configuration.properties;
+    const values = Object.fromEntries(Object.entries(manifest).map(([key, { default: value }]) => [key.slice('cascadeAi.'.length), value]));
+    const view = async (more = {}) => options({ secrets: {} }, { window: {}, env: {}, workspace: { getConfiguration: () => ({ get: name => ({ ...values, ...more })[name], inspect: name => ({ globalValue: more[name] }) }) } },
+      { onComputer: () => true, place: () => ({ providers: ['chatgpt', 'openai'] }), keys: async () => [] }).view();
+    await post({ ...onComputer, place: { state: 'ready', providers: ['chatgpt', 'openai'], version: '1.9.0' }, settings: await view() });
+    await click('#account');
+    await click('#accountPage [data-page=settings]');
+    await capture('settings');
+    const option = name => page.locator('#option-' + name);
+    for (const [act, sent] of [
+      [() => option('startMode').selectOption('cascade-fast'), { type: 'set', name: 'startMode', value: 'cascade-fast' }],
+      [() => option('webSearch').click(), { type: 'set', name: 'webSearch', value: false }],
+      [() => option('modelPlan').click(), { type: 'model', name: 'modelPlan' }],
+      [() => page.locator('.some label', { hasText: 'ChatGPT plan' }).click(), { type: 'set', name: 'onlyUse', value: ['chatgpt'] }],
+      [async () => { await option('dailyLimit').fill('2.5'); await option('dailyLimit').press('Tab'); }, { type: 'set', name: 'dailyLimit', value: 2.5 }],
+    ]) {
+      await act();
+      assert.deepEqual(await last(), sent);
+      assert.ok(actionFor(sent), 'the extension takes it');
+    }
+    // An amount that cannot be is not sent.
+    await option('dailyLimit').fill('0.01');
+    await option('dailyLimit').press('Tab');
+    assert.equal((await last()).value, 2.5);
+    // An update meanwhile leaves the field that is in use, and what is typed in it.
+    await option('spendingLimit').fill('1.25');
+    await post({ ...onComputer, settings: await view({ modelPlan: 'chatgpt:gpt-5.4', onlyUse: ['chatgpt'] }) });
+    assert.equal(await option('spendingLimit').inputValue(), '1.25');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'option-spendingLimit');
+    assert.equal(await option('modelPlan').textContent(), 'gpt-5.4');
+    // What was never set here is as the terminal program has it.
+    assert.equal(await option('modelWork').textContent(), 'As in the terminal');
+    assert.equal(await option('thinking').inputValue(), 'inherit');
+    for (const width of [180, 240, 320, 460]) await widthCheck(width);
+    await page.locator('#option-searchService').scrollIntoViewIfNeeded();
+    await capture('settings-2');
+    await click('#back');
+    // A new chat begins with the mode that was chosen for it, and one that has begun keeps its own.
+    await post({ ...onComputer, chat: { ...chat, id: 'another' }, settings: await view({ startMode: 'cascade-fast' }) });
+    assert.equal(await page.locator('#mode').inputValue(), 'cascade-fast');
     await post({ chat });
     assert.equal(await page.locator('#turns').textContent(), '');
     await page.goto(root + '/report');
