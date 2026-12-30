@@ -14,8 +14,8 @@ export type Place = 'here' | SandboxRuntime;
 
 export const PLACES: Record<Place, { label: string; help: string }> = {
   here: { label: 'This computer', help: 'Works in the open folder. You are asked before anything risky.' },
-  python: { label: 'Python sandbox', help: 'Python and a small shell inside the app, for calculations, data and charts. It has no internet and can’t reach your files.' },
-  linux: { label: 'Linux VM', help: 'A small Linux inside the app, with bash and Python. It has no internet and can’t reach your files. Starting it takes about half a minute and 600 MB of memory.' },
+  python: { label: 'Python sandbox', help: 'Python and a small shell inside the app, for calculations, data and charts. Code there has no internet and can’t reach your files. The models you set up are used as always.' },
+  linux: { label: 'Linux VM', help: 'A small Linux inside the app, with bash and Python. Code there has no internet and can’t reach your files. The models you set up are used as always. Starting it takes about half a minute and 600 MB of memory.' },
 };
 
 let there: readonly Place[] = ['here'];

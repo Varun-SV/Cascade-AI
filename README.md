@@ -530,7 +530,7 @@ Every CLI and desktop run is **checkpointed** before and after, in a git reposit
 - `/undo` puts back the files the last run changed and removes the ones it made. `/undo 3` takes back three runs.
 - A file you changed by hand since is left alone unless you add `--force`.
 - `/checkpoints` lists runs. The last 50 are kept.
-- Files your `.gitignore` leaves out aren't recorded.
+- Files your `.gitignore` leaves out, and files that can't be read as the run begins, aren't recorded, and what happens to them can't be undone. In auto mode a command that names one as what it writes asks first. A build or a test run doesn't say what it writes, so it goes ahead.
 - `/rollback` undoes every run of this session (from the same checkpoints as `/undo`).
 
 ### Auto mode and approvals
@@ -567,7 +567,8 @@ The question says who asks, exactly what, why, and whether `/undo` can take it b
 Download from [cascadeai.in/download](https://cascadeai.in/download). Highlights:
 
 - **Chats by project:** each folder is a project, with the agents at work beside the chat. Click one to read its output, model, thinking and messages to others. What a run needs from you (a tool to allow, a plan to check, a part that stopped) is asked right in its chat.
-- **Code view:** a Monaco editor with file tree and an integrated **terminal**. Previews open images (PNG, JPG, GIF, WebP, SVG, BMP, ICO, AVIF), PDFs (built-in viewer), audio and video; other binaries offer "Open in default app" and "Show in folder". Previews are read-only.
+- **Choose where a request works:** on this computer in the open folder, in a **Python sandbox**, or in a small **Linux VM**. Both run inside the app: code there has no network and no way to your files. The agents still use the models you have set up, may search the web where that is on, and are sent what you attach. What they make is listed under the answer, to be saved.
+- **Code view:** a Monaco editor with file tree and an integrated **terminal**. One click looks at a file, a double click keeps it open, and a Markdown file shows as the page it makes. Previews open images (PNG, JPG, GIF, WebP, SVG, BMP, ICO, AVIF), PDFs (built-in viewer), audio and video; other binaries offer "Open in default app" and "Show in folder". Previews are read-only.
 - **Comms panel:** a live feed of worker-to-worker messages, broadcasts, file locks and the changes you ask for mid-run.
 - **Why panel** and a **Models used** section; **diff review** with per-file revert of what a session changed.
 - **Command palette** (Ctrl/Cmd+K) to jump to any view, action or past session.
