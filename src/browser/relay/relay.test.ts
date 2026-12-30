@@ -1008,3 +1008,135 @@ describe('a reply that arrives after its command was refused (Codex on a1819ec)'
     } finally { tab.close(); }
   });
 });
+
+describe('an agent that lets go of a child', () => {
+  const attached = (sessionId: string, on?: string, type = 'service_worker') => ({
+    method: 'Target.attachedToTarget', ...(on ? { sessionId: on } : {}),
+    params: { sessionId, waitingForDebugger: true, targetInfo: { targetId: `t-${sessionId}`, type, title: '', url: 'https://a.test/sw.js', attached: true } },
+  });
+  type Out = { id?: number; method?: string; sessionId?: string; params?: Record<string, unknown>; error?: { message: string } };
+  const all = (out: string[]) => out.map((s) => JSON.parse(s) as Out);
+  const answer = (out: string[], id: number) => vi.waitFor(() => { const m = all(out).find((x) => x.id === id); expect(m).toBeDefined(); return m!; });
+  const letGo = (id: number, params: object, sessionId = 'cascade-tab-1') => JSON.stringify({ id, method: 'Target.detachFromTarget', params, sessionId });
+
+  async function serving(...children: ReturnType<typeof attached>[]) {
+    const tab = await answeringTab(new Set());
+    const { lease, relay, agent } = setup(tab.url);
+    const out = sent(agent);
+    const served = relay.serve(agent as unknown as WebSocket);
+    agent.emit('message', evaluate(1));
+    await answer(out, 1);
+    for (const c of children) tab.emit(c);
+    await vi.waitFor(() => expect(attachments(out)).toHaveLength(children.length));
+    return { tab, lease, relay, agent, out, done: async () => { lease.revoke('done'); await served; tab.close(); } };
+  }
+  const resumed = (frames: object[]) => frames.filter((f) => (f as { method: string }).method === 'Runtime.runIfWaitingForDebugger').map((f) => (f as { sessionId?: string }).sessionId);
+
+  it('sets it going, and sends the browser no such command', async () => {
+    const s = await serving(attached('worker-1'));
+    s.agent.emit('message', letGo(2, { sessionId: 'worker-1' }));
+    expect((await answer(s.out, 2)).error).toBeUndefined();
+    await vi.waitFor(() => expect(resumed(s.tab.frames)).toEqual(['worker-1']));
+    expect(s.tab.frames.map((f) => (f as { method: string }).method)).not.toContain('Target.detachFromTarget');
+    expect([...s.relay.refusedMethods]).toEqual([]);
+    // The notice comes before the answer, as from a browser.
+    const last = all(s.out).slice(-2);
+    expect(last).toEqual([{ method: 'Target.detachedFromTarget', params: { sessionId: 'worker-1' }, sessionId: 'cascade-tab-1' }, { id: 2, sessionId: 'cascade-tab-1', result: {} }]);
+    await s.done();
+  });
+
+  it('never gets it back: no command reaches it, no event leaves it, and its real end is not told again', async () => {
+    const s = await serving(attached('worker-1'));
+    s.agent.emit('message', letGo(2, { sessionId: 'worker-1' }));
+    await answer(s.out, 2);
+    s.agent.emit('message', JSON.stringify({ id: 3, method: 'Runtime.evaluate', params: { expression: '1' }, sessionId: 'worker-1' }));
+    expect((await answer(s.out, 3)).error?.message).toContain('unknown session');
+    s.agent.emit('message', letGo(4, { sessionId: 'worker-1' }));
+    expect((await answer(s.out, 4)).error).toBeDefined();
+    const told = s.out.length;
+    s.tab.emit({ method: 'Runtime.executionContextCreated', sessionId: 'worker-1', params: { context: { id: 9, origin: 'https://a.test', name: 'LEAK' } } });
+    s.tab.emit({ method: 'Target.detachedFromTarget', params: { sessionId: 'worker-1', targetId: 't-worker-1' } });
+    await settle();
+    expect(s.out.slice(told)).toEqual([]);
+    expect(s.tab.frames).not.toContainEqual({ method: 'Runtime.evaluate', sessionId: 'worker-1' });
+    await s.done();
+  });
+
+  it('lets go of what hangs below it too, all of it running', async () => {
+    const s = await serving(attached('frame-1', undefined, 'iframe'), attached('worker-1', 'frame-1', 'worker'), attached('worker-2', 'worker-1', 'worker'), attached('other-1'));
+    s.agent.emit('message', letGo(2, { sessionId: 'frame-1' }));
+    await answer(s.out, 2);
+    await vi.waitFor(() => expect(resumed(s.tab.frames)).toEqual(['frame-1', 'worker-1', 'worker-2']));
+    for (const [id, child] of [[3, 'worker-1'], [4, 'worker-2']] as const) {
+      s.agent.emit('message', JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: '1' }, sessionId: child }));
+      expect((await answer(s.out, id)).error?.message).toContain('unknown session');
+    }
+    // One that is not below it stays.
+    s.agent.emit('message', JSON.stringify({ id: 5, method: 'Runtime.evaluate', params: { expression: '1' }, sessionId: 'other-1' }));
+    expect((await answer(s.out, 5)).error).toBeUndefined();
+    await s.done();
+  });
+
+  it('is refused for the tab, a stranger, a target by its id, and a child of another session', async () => {
+    const s = await serving(attached('frame-1', undefined, 'iframe'), attached('worker-1', 'frame-1', 'worker'));
+    const tries: [object, string?][] = [
+      [{ sessionId: 'cascade-tab-1' }], [{ sessionId: 'nobody' }], [{}], [{ targetId: 't-worker-1' }],
+      [{ sessionId: 'worker-1', targetId: 't-frame-1' }], [{ sessionId: 'worker-1' }], [{ sessionId: 'frame-1' }, 'frame-1'], [{ sessionId: 'frame-1' }, 'nobody'],
+    ];
+    for (const [i, [params, on]] of tries.entries()) {
+      s.agent.emit('message', letGo(10 + i, params, on));
+      expect((await answer(s.out, 10 + i)).error, JSON.stringify([params, on])).toBeDefined();
+    }
+    expect(resumed(s.tab.frames)).toEqual([]);
+    s.agent.emit('message', letGo(30, { sessionId: 'worker-1' }, 'frame-1'));
+    expect((await answer(s.out, 30)).error, 'the one it was announced on').toBeUndefined();
+    await s.done();
+  });
+
+  it('leaves nothing paused that attached below it at that very moment', async () => {
+    const s = await serving(attached('frame-1', undefined, 'iframe'));
+    s.agent.emit('message', letGo(2, { sessionId: 'frame-1' }));
+    await answer(s.out, 2);
+    const told = s.out.length;
+    s.tab.emit(attached('late-1', 'frame-1', 'worker'));
+    await vi.waitFor(() => expect(resumed(s.tab.frames)).toEqual(['frame-1', 'late-1']));
+    expect(s.out.slice(told)).toEqual([]);
+    await s.done();
+  });
+
+  it('hears nothing at the hand-back of what came and went below it during the takeover (Codex on ec18e6e)', async () => {
+    const s = await serving(attached('frame-1', undefined, 'iframe'), attached('worker-1', 'frame-1', 'worker'));
+    s.lease.suspend();
+    s.tab.emit(attached('worker-2', 'frame-1', 'worker'));
+    s.tab.emit({ method: 'Target.detachedFromTarget', sessionId: 'frame-1', params: { sessionId: 'worker-1', targetId: 't-worker-1' } });
+    s.tab.emit(attached('other-1'));
+    await settle();
+    s.agent.emit('message', letGo(2, { sessionId: 'frame-1' }));
+    expect((await answer(s.out, 2)).error).toBeUndefined();
+    const told = s.out.length;
+    s.lease.handBack();
+    // Only the one that is not below it.
+    await vi.waitFor(() => expect(attachments(s.out.slice(told))).toHaveLength(1));
+    await settle();
+    expect(all(s.out.slice(told)).map((m) => [m.method, m.params?.['sessionId']])).toEqual([['Target.attachedToTarget', 'other-1']]);
+    await s.done();
+  });
+
+  it('works while the user has the tab, whose page waits for it, but not for one that came meanwhile', async () => {
+    const s = await serving(attached('worker-1'));
+    s.lease.suspend();
+    s.agent.emit('message', letGo(2, { sessionId: 'worker-1' }));
+    expect((await answer(s.out, 2)).error).toBeUndefined();
+    await vi.waitFor(() => expect(resumed(s.tab.frames)).toEqual(['worker-1']));
+    s.tab.emit(attached('worker-2'));
+    await settle();
+    s.agent.emit('message', letGo(3, { sessionId: 'worker-2' }));
+    expect((await answer(s.out, 3)).error).toBeDefined();
+    // Handed back: the one it let go stays gone, the other is announced.
+    s.lease.handBack();
+    await vi.waitFor(() => expect(attachments(s.out).map((x) => (JSON.parse(x) as Out).params!['sessionId'])).toEqual(['worker-1', 'worker-2']));
+    s.agent.emit('message', JSON.stringify({ id: 4, method: 'Runtime.evaluate', params: { expression: '1' }, sessionId: 'worker-1' }));
+    expect((await answer(s.out, 4)).error?.message).toContain('unknown session');
+    await s.done();
+  });
+});

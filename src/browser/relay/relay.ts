@@ -305,6 +305,8 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
     const tab: CdpClient = reached;
     const knownSessions = new Set([TAB_SESSION]);
     const hiddenSessions = new Set<string>();
+    /** Which session each child was announced on: only that one may let it go, and what hangs below it goes too. */
+    const announcedOn = new Map<string, string>();
     const injected: { identifier: string; sessionId?: string }[] = [];
     // Registrations forwarded but not yet answered. A revoke can discard such a reply,
     // so its identifier is never known; the page step then closes the tab instead.
@@ -520,8 +522,16 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
       // Suspended: nothing reaches the agent. The bookkeeping below still runs, or a frame
       // that appeared during the takeover would be an unknown session for ever after.
       const suspended = lease.fence() === null;
-      if (msg.sessionId && (hiddenSessions.has(msg.sessionId) || !knownSessions.has(msg.sessionId))) return;
       const params = msg.params ?? {};
+      if (msg.sessionId && (hiddenSessions.has(msg.sessionId) || !knownSessions.has(msg.sessionId))) {
+        // Attached below one the agent has just let go, before the browser heard of it: hidden like it, and running.
+        if (msg.method === 'Target.attachedToTarget' && hiddenSessions.has(msg.sessionId)) {
+          const { sessionId: child, waitingForDebugger } = params as { sessionId: string; waitingForDebugger?: boolean };
+          hiddenSessions.add(child);
+          if (waitingForDebugger) void tab.send('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {});
+        }
+        return;
+      }
       if (msg.method === 'Target.attachedToTarget') {
         const { sessionId: child, targetInfo: info, waitingForDebugger } = params as { sessionId: string; targetInfo?: { url?: string }; waitingForDebugger?: boolean };
         // A frame or worker on a site without consent is never given to the agent.
@@ -531,6 +541,7 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
           return;
         }
         knownSessions.add(child);
+        announcedOn.set(child, msg.sessionId ?? TAB_SESSION);
         if (suspended) {
           // The agent can't resume it now, and the user's page needs it running.
           if (waitingForDebugger) void tab.send('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {});
@@ -540,6 +551,7 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
       }
       if (msg.method === 'Target.detachedFromTarget') {
         const child = (params as { sessionId: string }).sessionId;
+        announcedOn.delete(child);
         if (hiddenSessions.delete(child)) return;
         knownSessions.delete(child);
         // Came and went during the takeover: the agent never heard of it.
@@ -555,6 +567,28 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
       if (safe === null) { droppedEvents.add(msg.method); return; }
       sendInOrder({ method: msg.method, params: safe, sessionId: msg.sessionId ?? TAB_SESSION });
     });
+
+    /**
+     * The agent lets go of a child it was given. A child starts paused, and a client that wants
+     * nothing of it relies on this alone to set it going: Playwright does so with every service
+     * worker, and refused, the page waits for that worker for ever. The command doesn't go to the
+     * browser. The child is resumed, as the agent may ask anyway, and it and all below it are
+     * gone for the agent, for good. The policy watches it on a connection of its own, as before.
+     */
+    const letGo = (child: string): void => {
+      const gone = new Set([child]);
+      for (const g of gone) for (const [c, on] of announcedOn) if (on === g) gone.add(c); // a Set visits what is added meanwhile
+      for (const g of gone) {
+        knownSessions.delete(g);
+        hiddenSessions.add(g);
+        missedAttach.delete(g); // came below it during a takeover: not to be announced any more
+        // Nothing more is to attach through it, paused and with nobody to resume it.
+        void tab.send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }, g).catch(() => {});
+        void tab.send('Runtime.runIfWaitingForDebugger', {}, g).catch(() => {});
+      }
+      // Nor what went from below it, on a session the agent no longer has.
+      for (let i = missedDetach.length - 1; i >= 0; i--) if (gone.has(missedDetach[i]!.sessionId ?? '')) missedDetach.splice(i, 1);
+    };
 
     const handleRoot = (f: CommandFrame): void => {
       switch (f.method) {
@@ -599,6 +633,20 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
 
     const run = async (f: CommandFrame): Promise<void> => {
       const { id, method, params, sessionId } = f;
+      if (method === 'Target.detachFromTarget') {
+        const child = params.sessionId;
+        // By its session, and nothing else: a target's id would reach what this agent was never given.
+        // Also while the user has the tab: it only gives up, tells the agent nothing it doesn't know,
+        // and their page may be waiting for that worker. One that came meanwhile it hasn't heard of.
+        if (typeof child === 'string' && Object.keys(params).length === 1 && knownSessions.has(child)
+          && announcedOn.get(child) === sessionId && !missedAttach.has(child)) {
+          letGo(child);
+          // As the browser does it: the notice, then the answer.
+          sendInOrder({ method: 'Target.detachedFromTarget', params: { sessionId: child }, sessionId });
+          sendInOrder({ id, sessionId, result: {} });
+          return;
+        }
+      }
       const decision = checkCommand(f, { knownSessions, ...(consent.screenshots === true ? { screenshots: true } : {}) });
       if (!decision.forward) {
         refusals.push(decision.reason);
