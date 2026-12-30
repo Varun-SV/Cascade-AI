@@ -506,46 +506,56 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // Two of them may use the same names, so each gets its own in front.
   const collections = new Map<string, string>();
   const drawings = everywhere('svg use').map((el) => ({ el, from: entry }));
-  // It grows: a collection may take from another.
-  for (const { el, from } of drawings) {
-    for (const name of ['href', 'xlink:href']) {
-      const ref = el.getAttribute(name);
-      const path = ref ? find(ref, from) : null;
-      const part = ref?.split('#')[1];
-      if (path === null || !part) continue;
-      if (!sizes.has(path)) { missing.add(path); continue; }
-      if (!collections.has(path)) {
-        const front = `cascade-${collections.size + 1}-`;
-        collections.set(path, front);
-        const all = (await parsePage(await textOf(path))).querySelector('svg');
-        if (!all) continue;
-        const here = doc.importNode(all, true);
-        // What it names is meant from where it lies, not from the page.
-        for (const one of here.querySelectorAll('image')) for (const name of ['href', 'xlink:href']) { const its = one.getAttribute(name); if (its && find(its, path) !== null) one.setAttribute(name, await asData(its, path) ?? 'data:,'); }
-        for (const one of [here, ...here.querySelectorAll('*')]) {
-          const isStyle = /^style$/i.test(one.tagName);
-          if (isStyle && /url\(|image-set\(|@import/i.test(one.textContent ?? '')) one.textContent = await css(one.textContent ?? '', path);
-          for (const a of isStyle ? [] : [...one.attributes]) if (/url\(|image-set\(/i.test(a.value)) one.setAttribute(a.name, await css(a.value, path));
-        }
-        drawings.push(...[...here.querySelectorAll('use')].map((one) => ({ el: one, from: path })));
-        const names = new Set([here, ...here.querySelectorAll('[id]')].map((one) => one.id).filter(Boolean));
-        const named = (text: string): string => text.replace(/#([^\s"'(),;{}[\]>+~:.#]+)/g, (whole, id: string) => (names.has(id) ? `#${front}${id}` : whole));
-        for (const one of [here, ...here.querySelectorAll('*')]) {
-          for (const a of [...one.attributes]) {
-            if (a.name === 'id') one.setAttribute('id', front + a.value);
-            else if (a.value.includes('#') && (/href$/.test(a.name) || /url\(/i.test(a.value))) one.setAttribute(a.name, named(a.value));
-          }
-          // Its styles are for this collection alone: two of them, and the page, may use the same classes.
-          if (/^style$/i.test(one.tagName)) one.textContent = typeof (globalThis as { CSSScopeRule?: unknown }).CSSScopeRule !== 'undefined' ? `@scope ([data-cascade-drawings="${front}"]) {${named(one.textContent ?? '')}}` : named(one.textContent ?? '');
-        }
-        here.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden');
-        here.setAttribute('aria-hidden', 'true');
-        here.setAttribute('data-cascade-drawings', front);
-        doc.body.prepend(here);
-      }
-      el.setAttribute(name, `#${collections.get(path)!}${part}`);
+  /** Puts the collection into the page, unless it is there, and says what its names begin with. */
+  const collect = async (path: string): Promise<string> => {
+    const there = collections.get(path);
+    if (there !== undefined) return there;
+    const front = `cascade-${collections.size + 1}-`;
+    collections.set(path, front);
+    const all = (await parsePage(await textOf(path))).querySelector('svg');
+    if (!all) return front;
+    const here = doc.importNode(all, true);
+    // What it names is meant from where it lies, not from the page.
+    for (const one of here.querySelectorAll('image')) for (const name of ['href', 'xlink:href']) { const its = one.getAttribute(name); if (its && find(its, path) !== null) one.setAttribute(name, await asData(its, path) ?? 'data:,'); }
+    for (const one of [here, ...here.querySelectorAll('*')]) {
+      const isStyle = /^style$/i.test(one.tagName);
+      if (isStyle && /url\(|image-set\(|@import/i.test(one.textContent ?? '')) one.textContent = await css(one.textContent ?? '', path);
+      for (const a of isStyle ? [] : [...one.attributes]) if (/url\(|image-set\(/i.test(a.value)) one.setAttribute(a.name, await css(a.value, path));
     }
-  }
+    drawings.push(...[...here.querySelectorAll('use')].map((one) => ({ el: one, from: path })));
+    const names = new Set([here, ...here.querySelectorAll('[id]')].map((one) => one.id).filter(Boolean));
+    const named = (text: string): string => text.replace(/#([^\s"'(),;{}[\]>+~:.#]+)/g, (whole, id: string) => (names.has(id) ? `#${front}${id}` : whole));
+    for (const one of [here, ...here.querySelectorAll('*')]) {
+      for (const a of [...one.attributes]) {
+        if (a.name === 'id') one.setAttribute('id', front + a.value);
+        else if (a.value.includes('#') && (/href$/.test(a.name) || /url\(/i.test(a.value))) one.setAttribute(a.name, named(a.value));
+      }
+      // Its styles are for this collection alone: two of them, and the page, may use the same classes.
+      if (/^style$/i.test(one.tagName)) one.textContent = typeof (globalThis as { CSSScopeRule?: unknown }).CSSScopeRule !== 'undefined' ? `@scope ([data-cascade-drawings="${front}"]) {${named(one.textContent ?? '')}}` : named(one.textContent ?? '');
+    }
+    here.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden');
+    here.setAttribute('aria-hidden', 'true');
+    here.setAttribute('data-cascade-drawings', front);
+    // As a file it is only looked at.
+    for (const one of here.querySelectorAll('script')) one.remove();
+    put(here.outerHTML);
+    doc.body.prepend(here);
+    return front;
+  };
+  const settle = async (): Promise<void> => {
+    // It grows: a collection may take from another.
+    for (let one = drawings.shift(); one; one = drawings.shift()) {
+      for (const name of ['href', 'xlink:href']) {
+        const ref = one.el.getAttribute(name);
+        const path = ref ? find(ref, one.from) : null;
+        const part = ref?.split('#')[1];
+        if (path === null || !part) continue;
+        if (!sizes.has(path)) { missing.add(path); continue; }
+        one.el.setAttribute(name, `#${await collect(path)}${part}`);
+      }
+    }
+  };
+  await settle();
   // What a page does on a click or a load is code as well.
   for (const el of everywhere('*')) {
     for (const { name, value } of [...el.attributes]) if (/^on[a-z]/i.test(name) && value) el.setAttribute(name, await wire(value, entry));
@@ -595,7 +605,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const round = new Set(inCircle(wired));
     for (const name of round) {
       const it = telling(name, all, round);
-      if (it) circles[name] = { before: put(it.before), loads: it.loads, code: put(it.code), standIn: put(standIn(name, it.names)), changing: it.changing };
+      if (it) circles[name] = { before: put(it.before), loads: it.loads, code: put(it.code), standIn: put(standIn(name, it.names)), changing: it.changing, early: it.early };
     }
   }
   const data: Record<string, string> = {};
@@ -625,6 +635,9 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const around = pictures.filter((p) => !isGiven(p) && all.folder(p));
     const few = around.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
     for (const path of pictures) if (asked.has(path) || all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)]!)); }
+    // A script may put in drawings out of a collection: `<use href="icons.svg#cart">`.
+    if (collections.size || /<use\b|["'`]use["'`]|\.svg#/.test(texts.slice(itself.length))) for (const path of Object.keys(assets)) if (extension(path) === 'svg' && /\sid\s*=/.test(await textOf(path))) await collect(path);
+    await settle();
     // Any other file by its own path: a 3D model, WebAssembly, whatever a script reads itself.
     for (const path of near) if (!isPicture(path) && !isData(path) && !(path in assets) && !(moduleName(path) in modules) && !/\.(css|m?js)$/i.test(path) && (asked.has(path) || inCode.exactly(path))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
   }
@@ -661,7 +674,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (Object.keys(modules).length || Object.keys(imports).length || loose) {
     first('script', inScript(JSON.stringify({ imports: { ...byAddress, ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));

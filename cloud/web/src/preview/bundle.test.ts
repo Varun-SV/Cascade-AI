@@ -386,6 +386,16 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(await style(undefined)).toBe('#cascade-1-g{fill:blue} .a{color:#fff}');
   });
 
+  it('has the collections that a script takes drawings from', async () => {
+    const icons = '<svg xmlns="http://www.w3.org/2000/svg"><script>no()</script><symbol id="a"/></svg>';
+    const page = async (script: string) => parsed((await bundlePage('index.html', site({ 'index.html': `<script src="a.js"></script>`, 'a.js': script, 'icons.svg': icons, 'photo.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' }))).html);
+    const taken = await page("el.innerHTML = '<svg><use href=\"icons.svg#' + name + '\"></use></svg>'; x.src = 'photo.svg'");
+    expect([...taken.querySelectorAll('[data-cascade-drawings]')].map((el) => el.innerHTML)).toEqual(['<symbol id="cascade-1-a"></symbol>']);
+    expect(taken.querySelector('script')!.textContent).toContain('"drawings":{"icons.svg":"cascade-1-"}');
+    // A picture is only a picture.
+    expect((await page("x.src = 'icons.svg'")).querySelector('[data-cascade-drawings]')).toBeNull();
+  });
+
   it('finds what a collection of icons names from where it lies', async () => {
     const { html, missing } = await bundlePage('index.html', site({
       'index.html': '<svg><use href="icons/all.svg#photo"/></svg>',

@@ -101,6 +101,20 @@ export class Modules {
     return it;
   }
 
+  /** All that has to run before a module can, without what is only needed by way of `but`. */
+  needs(name: string, but: string): Set<string> {
+    const seen = new Set([name]);
+    for (const at of seen) {
+      const it = at === but ? null : this.of(at);
+      if (!it) continue;
+      spend(this.work, 0, 1 + it.imports.length);
+      for (const i of it.imports) if (i.d === -1) seen.add(nameIn(it.text.slice(i.s - 1, i.e + 1)));
+    }
+    seen.delete(name);
+    seen.delete(but);
+    return seen;
+  }
+
   /** Those of its exports that get another value later. */
   changing(name: string): string[] {
     const it = this.of(name);
@@ -122,9 +136,10 @@ export class Modules {
   }
 }
 
-/** An import of one in the same circle: as it stood, and as one that runs where it stands. Which it is depends on where a worker begins: what a stand-in has is not there yet, and must not be copied. */
+/** An import of one in the same circle, or of one that comes after such: as it stood, and as one that runs where it stands. Which it is depends on where a worker begins: what a stand-in has is not there yet, and must not be copied. */
 export interface Load { name: string; still: string; load: string }
-export interface Telling { before: string; loads: Load[]; code: string; changing: string[] }
+/** `early`: what it imports that runs earlier than in a browser. */
+export interface Telling { before: string; loads: Load[]; code: string; changing: string[]; early: string[] }
 
 /** The module as one that tells its stand-in what it exports, and the names of that. `changing` are variables that get another value later, which the stand-in may miss. Null: it cannot be read, or that is too much work. `round`: all that are in a circle. */
 export function telling(name: string, modules: Modules, round: ReadonlySet<string> = new Set()): (Telling & { names: string[] }) | null {
@@ -175,11 +190,18 @@ export function telling(name: string, modules: Modules, round: ReadonlySet<strin
     // them first, and loads from there on what is in a circle with it.
     const hoisted = exports.some((e) => e.ln !== undefined && new RegExp(`(?<![\\w$.])function\\s*\\*?\\s*${plain(e.ln)}\\s*\\(`).test(text)) || edits.some((e) => e.put === ` ${OURS}default ` && /function\s*\*?$/.test(text.slice(Math.max(0, e.at - 20), e.at)));
     const loads: Load[] = [];
+    const early: string[] = [];
+    /** What those need that come first: it runs before them, wherever it stands here. */
+    const needed = new Set<string>();
     for (const i of hoisted ? imports : []) {
       const its = i.d === -1 ? nameIn(text.slice(i.s - 1, i.e + 1)) : '';
-      const load = its !== name && round.has(its) ? loading(text, i) : null;
-      // One that is passed on stays as it is, and so does one that would only be copied and changes later.
-      if (!load || (load.names && modules.changing(its).some((n) => load.names!.includes(n)))) continue;
+      const inside = its !== name && round.has(its);
+      // What stands before the first of them runs before it in any case, and what they need as well.
+      if (!inside && (!loads.length || needed.has(its) || !modules.of(its) || text.slice(i.e + 1, i.se).trim())) continue;
+      if (inside) for (const one of modules.needs(its, name)) needed.add(one);
+      const load = loading(text, i);
+      // One that is passed on stays as it is, and so does one that would only be copied and changes later. Then it runs earlier than in a browser.
+      if (!load || (load.names && modules.changing(its).some((n) => load.names!.includes(n)))) { early.push(its); continue; }
       loads.push({ name: its, still: `${text.slice(i.ss, i.se).replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, ' ')};`, load: load.code });
       edits.push({ at: i.ss, to: i.se, put: text.slice(i.ss, i.se).replace(/[^\n]+/g, '') });
     }
@@ -191,7 +213,7 @@ export function telling(name: string, modules: Modules, round: ReadonlySet<strin
     before += `const ${OURS}tell = () => { globalThis.cascadeCircles?.[${key(name)}]?.([${all}].map((get) => { try { return get(); } catch { return undefined; } })); }; ${OURS}tell(); `;
     // Its stand-in has to be there before it is told anything.
     if (loads.length) before = `import ${JSON.stringify(name)};${before}`;
-    return { before, loads, code: `${code}\n;${OURS}tell();${after}`, names: [...gets.keys()], changing };
+    return { before, loads, code: `${code}\n;${OURS}tell();${after}`, names: [...gets.keys()], changing, early };
   } catch { return null; }
 }
 

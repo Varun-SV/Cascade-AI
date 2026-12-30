@@ -39,10 +39,18 @@ describe('modules in a circle', () => {
       e: 'import B, { a as b, c } from "cascade-site/o"; import * as o /* all */ from "cascade-site/o";import "cascade-site/o"; import z from "cascade-site/z"; import { n } from "cascade-site/o"; export { b as p } from "cascade-site/o";\nexport function f() {}',
       o: 'export let n = 0; n++;', z: '',
     })), new Set(['cascade-site/e', 'cascade-site/o']))!;
-    expect(early.loads.map((l) => l.load)).toEqual(['const { default: B, a: b, c } = await import("cascade-site/o");', 'const o = await import("cascade-site/o");', 'await import("cascade-site/o");']);
+    expect(early.loads.map((l) => l.load)).toEqual(['const { default: B, a: b, c } = await import("cascade-site/o");', 'const o = await import("cascade-site/o");', 'await import("cascade-site/o");', 'const { default: z } = await import("cascade-site/z");']);
+    // Nothing can be copied of what changes later, nor of what is passed on: told, and left as it was.
+    expect(early.early).toEqual(['cascade-site/o', 'cascade-site/o']);
     expect(early.loads[1]).toMatchObject({ name: 'cascade-site/o', still: 'import * as o   from "cascade-site/o";' });
     expect(early.before).toMatch(/^import "cascade-site\/e";/);
-    expect(early.code).toMatch(/^; ;; import z from "cascade-site\/z"; import \{ n \} from "cascade-site\/o"; export \{ b as p \}/);
+    expect(early.code).toMatch(/^; ;; ; import \{ n \} from "cascade-site\/o"; export \{ b as p \}/);
+    // What comes after the circle starts after it, unless the circle needs it: then it starts before.
+    const order = all({ a: 'import "cascade-site/w"; import "cascade-site/b"; import "cascade-site/c"; import "cascade-site/d"; import "https://a.test/x.js"; export function f() {}', b: 'import { f } from "cascade-site/a"; import "cascade-site/e"', c: '1', d: '2', e: 'import "cascade-site/d"', w: '0' });
+    const placed = telling('cascade-site/a', new Modules(order), new Set(inCircle(order)))!;
+    expect(placed.loads.map((l) => l.name)).toEqual(['cascade-site/b', 'cascade-site/c']);
+    expect(placed.code).toMatch(/^import "cascade-site\/w"; ; ; import "cascade-site\/d"; import "https:/);
+    expect(placed.early).toEqual([]);
     expect(telling('cascade-site/bad', new Modules(all({ bad: 'import {' })))).toBeNull();
     expect(standIn('cascade-site/a', ['b', 'default'])).toContain('export { x0 as "b", x1 as "default" };');
   });

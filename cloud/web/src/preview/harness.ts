@@ -11,6 +11,8 @@ import type { Telling } from './circle.js';
 export interface Kept { local: Record<string, string>; session: Record<string, string>; cookies: Record<string, string> }
 
 export interface HarnessInput {
+  /** Collections of drawings that are in the page, by their file, with what their names begin with there. */
+  drawings: Record<string, string>;
   /** Whether a script loads modules by names that it makes. */
   loose: boolean;
   /** Of modules that import each other in a circle, by name: the text for a worker, and what stands in for it. */
@@ -269,10 +271,17 @@ function run(input: HarnessInput): void {
   const takers: Array<[new () => Element, string]> = [
     [window.HTMLImageElement, 'src'], [window.HTMLImageElement, 'srcset'], [window.HTMLSourceElement, 'src'], [window.HTMLSourceElement, 'srcset'],
     [window.HTMLScriptElement, 'src'], [window.HTMLMediaElement, 'src'], [window.HTMLVideoElement, 'poster'], [window.HTMLTrackElement, 'src'], [window.HTMLInputElement, 'src'], [window.HTMLLinkElement, 'href'],
-    [window.SVGImageElement, 'href'], [window.SVGImageElement, 'xlink:href'],
+    [window.SVGImageElement, 'href'], [window.SVGImageElement, 'xlink:href'], [window.SVGUseElement, 'href'], [window.SVGUseElement, 'xlink:href'],
   ];
   const takes = (el: Element, name: string): boolean => takers.some(([kind, one]) => one === name && el instanceof kind);
-  const given = (name: string, value: string): string => (name === 'srcset' ? assetsIn(value) : asset(value));
+  /** A drawing out of a file, `icons.svg#cart`, as it is in the page: no browser takes one from data. */
+  const drawingOf = (value: string): string => {
+    const at = value.indexOf('#');
+    const path = at > 0 ? pathOf(value) : null;
+    const front = path === null ? undefined : input.drawings[path];
+    return front && at + 1 < value.length ? `#${front}${value.slice(at + 1)}` : value;
+  };
+  const given = (el: Element, name: string, value: string): string => (el instanceof SVGUseElement ? drawingOf(value) : name === 'srcset' ? assetsIn(value) : asset(value));
   /** The file that an address was made of: a script that asks which picture is there is told by name (`img.src.includes('off.png')`). */
   const files = new Map(Object.entries(input.assets).map(([path, url]) => [url, path]));
   const fileIn = (value: string): string | undefined => (value.startsWith('data:') ? files.get(value.split('#')[0]!) : undefined);
@@ -286,26 +295,29 @@ function run(input: HarnessInput): void {
     Object.defineProperty(prototype, name, {
       ...own,
       get(this: Element) { const value = String(own.get!.call(this)); const path = fileOn(this, name, value); return path === undefined ? value : input.site + path.split('/').map(encodeURIComponent).join('/'); },
-      set(this: Element, value: unknown) { forget(this, name); own.set!.call(this, given(name, String(value))); },
+      set(this: Element, value: unknown) { forget(this, name); own.set!.call(this, given(this, name, String(value))); },
     });
   }
   Element.prototype.setAttribute = function (this: Element, name: string, value: string): void {
     const small = String(name).toLowerCase();
     if (takes(this, small)) forget(this, small);
-    setAttribute.call(this, name, takes(this, small) ? given(small, String(value)) : value);
+    setAttribute.call(this, name, takes(this, small) ? given(this, small, String(value)) : value);
   };
   Element.prototype.setAttributeNS = function (this: Element, space: string | null, name: string, value: string): void {
     const small = String(name).toLowerCase();
     if (takes(this, small)) forget(this, small);
-    setAttributeNS.call(this, space, name, takes(this, small) ? given(small, String(value)) : value);
+    setAttributeNS.call(this, space, name, takes(this, small) ? given(this, small, String(value)) : value);
   };
   Element.prototype.getAttribute = function (this: Element, name: string): string | null {
     const value = getAttribute.call(this, name);
     const small = String(name).toLowerCase();
     const path = value === null || !takes(this, small) ? undefined : fileOn(this, small, value);
-    if (path === undefined) return value;
     const from = root.length ? `${root.join('/')}/` : '';
-    return path.startsWith(from) ? path.slice(from.length) : `/${path}`;
+    const called = (file: string): string => (file.startsWith(from) ? file.slice(from.length) : `/${file}`);
+    const drawn = value !== null && this instanceof SVGUseElement ? /^#(cascade-\d+-)(.*)$/s.exec(value) : null;
+    const file = drawn && Object.keys(input.drawings).find((one) => input.drawings[one] === drawn[1]);
+    if (file) return `${called(file)}#${drawn[2]!}`;
+    return path === undefined ? value : called(path);
   };
   // A module by a name that a script makes: import(name). In the page's import map it stands by its address alone, without what may follow that.
   Object.defineProperty(window, 'cascadeImport', { value: (ref: unknown, base: string): string => {
@@ -343,6 +355,8 @@ function run(input: HarnessInput): void {
     /** One of a circle, with what it imports as that has to be from here (circle.ts Load). */
     const inRound = (name: string, within: readonly string[]): string | undefined => {
       const it = input.circles[name];
+      const own = (one: string): string => one.replace(/^cascade-site\//, '');
+      if (it?.early.length) problem('error', `Modules of a worker import each other in a circle (${own(name)}). In the preview ${it.early.map(own).join(', ')} may start earlier than in a browser, and miss what others do first.`);
       return it && it.before + it.loads.map((one) => (within.includes(one.name) ? one.still : one.load)).join('') + it.code;
     };
     /** The code with an address for each module it names. `made` are those of this worker, by name, `within` those it is in the middle of. */
@@ -444,14 +458,31 @@ function run(input: HarnessInput): void {
     face.prototype = Face.prototype;
     window.FontFace = face as unknown as typeof FontFace;
   }
+  const XLINK = 'http://www.w3.org/1999/xlink';
+  /** The collections of drawings, also after a script has emptied the page. */
+  const homes = new Map<string, Element>();
+  /** A name leads to what is in the same tree: the page, or the inside of a component. So the collection has to be there. */
+  const near = (el: SVGUseElement): void => {
+    const front = /^#(cascade-\d+-)/.exec(el.href.baseVal)?.[1];
+    const home = front && homes.get(front);
+    if (!home) return;
+    const tree = el.getRootNode();
+    if (tree instanceof ShadowRoot) { if (!tree.querySelector(`[data-cascade-drawings="${front}"]`)) tree.append(home.cloneNode(true)); } else if (tree === document && !home.isConnected) document.body.append(home);
+  };
   const fill = (el: Element): void => {
     for (const name of ['src', 'srcset', 'poster', 'href']) {
       const value = takes(el, name) ? getAttribute.call(el, name) : null;
-      if (value && given(name, value) !== value) setAttribute.call(el, name, given(name, value));
+      if (value && given(el, name, value) !== value) setAttribute.call(el, name, given(el, name, value));
     }
     // The older way to name a picture in a drawing. A browser goes by `href` where both are there.
-    const older = el instanceof SVGImageElement && !el.hasAttribute('href') ? el.getAttributeNS('http://www.w3.org/1999/xlink', 'href') : null;
+    const older = el instanceof SVGImageElement && !el.hasAttribute('href') ? el.getAttributeNS(XLINK, 'href') : null;
     if (older && asset(older) !== older) setAttribute.call(el, 'href', asset(older));
+    if (el instanceof SVGSVGElement && el.hasAttribute('data-cascade-drawings') && !homes.has(getAttribute.call(el, 'data-cascade-drawings')!)) homes.set(getAttribute.call(el, 'data-cascade-drawings')!, el);
+    if (el instanceof SVGUseElement) {
+      const old = el.getAttributeNS(XLINK, 'href');
+      if (old && drawingOf(old) !== old) setAttributeNS.call(el, XLINK, 'xlink:href', drawingOf(old));
+      near(el);
+    }
     const style = getAttribute.call(el, 'style');
     if (style && inStyle(style) !== style) setAttribute.call(el, 'style', inStyle(style));
     if (el instanceof HTMLStyleElement && el.textContent && inStyle(el.textContent) !== el.textContent) el.textContent = inStyle(el.textContent);
@@ -459,7 +490,7 @@ function run(input: HarnessInput): void {
   const watcher = new MutationObserver((all) => {
     for (const m of all) {
       if (m.type === 'attributes' || m.target instanceof HTMLStyleElement) fill(m.target as Element);
-      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, image, audio, video, track, source, link, style, input, [style*=url], [style*=image-set]')) fill(one); }
+      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, image, use, [data-cascade-drawings], audio, video, track, source, link, style, input, [style*=url], [style*=image-set]')) fill(one); }
     }
   });
   const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] };
