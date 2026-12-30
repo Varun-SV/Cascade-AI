@@ -31,6 +31,13 @@ updates:
     # leave room for several of those WITHOUT crowding out the grouped
     # security PR — a withheld security update is the expensive failure here.
     open-pull-requests-limit: 10
+    ignore:
+      # Pinned on purpose: its Chromium has to pass the browser relay's tests first (src/browser/playwright.ts).
+      # In a group, it failed the other updates with it. Security updates still come.
+      - dependency-name: "playwright"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@playwright/test"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
     groups:
       # Patch and minor only. A group is worth having precisely because its
       # members cannot break an API, which makes one green CI run enough

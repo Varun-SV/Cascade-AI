@@ -33,9 +33,8 @@ import {
 } from '../../tools/browser-control.js';
 import type { RemoteBrowserProvider, RemoteBrowserSession, SessionHint } from './provider.js';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { BrowserLease } from '../lease.js';
+import { installedPlaywright } from '../playwright.js';
 import { describePage, wellFormed, withoutCredentials, type PageView, type Viewport } from './page-view.js';
 import { drawMarks } from './marks.js';
 import { PRIVATE_FIELDS, PRIVATE_LABEL, PRIVATE_PLACEHOLDER } from '../private-fields.js';
@@ -4409,22 +4408,6 @@ function scrollDelta(n: unknown): number {
  * kind of wrong advice that costs an afternoon.
  */
 type CdpConnectOptions = { headers?: Record<string, string> };
-
-/**
- * The version of the Playwright this package would load, or undefined when
- * there is none it can find. Read from its package.json, resolved from here
- * the way `import('playwright')` resolves it, in the CommonJS builds as well
- * as the ES module ones.
- */
-function installedPlaywright(): string | undefined {
-  try {
-    const from = typeof __filename === 'string' ? __filename : fileURLToPath(import.meta.url);
-    const version = (createRequire(from)('playwright/package.json') as { version?: unknown }).version;
-    return typeof version === 'string' ? version : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** Whether a Playwright of `version` writes the AI snapshot page views read: 1.60 or later. */
 export function pageViewsIn(version: string | undefined): boolean {

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { LM_STUDIO_BASE_URL, OLLAMA_BASE_URL } from '../../constants.js';
 import { statePath, STATE } from '../../config/project-state.js';
 import { ConfigManager } from '../../config/index.js';
+import { PLAYWRIGHT_VERSION } from '../../browser/playwright.js';
 import { discoverCredentials, type DiscoveredCredential } from '../../config/credential-discovery.js';
 import { willAdoptFromConfig } from './link.js';
 import type { ProviderConfig } from '../../types.js';
@@ -106,7 +107,7 @@ export async function doctorCommand(workspace = process.cwd()): Promise<void> {
     await import('playwright');
     playwrightOk = true;
   } catch { /* not installed */ }
-  checks.push({ label: 'Playwright (browser automation)', ok: playwrightOk, detail: playwrightOk ? 'Installed' : 'Optional — npm install playwright' });
+  checks.push({ label: 'Playwright (browser automation)', ok: playwrightOk, detail: playwrightOk ? 'Installed' : `Optional — npm install playwright@${PLAYWRIGHT_VERSION}` });
 
   const hasOpenAICompatible = config.providers.some((provider) => provider.type === 'openai-compatible');
   if (hasOpenAICompatible) {
