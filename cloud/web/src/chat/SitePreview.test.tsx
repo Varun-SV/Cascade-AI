@@ -60,6 +60,20 @@ describe('the preview of a website', () => {
     expect(container.querySelector('iframe')).toBeNull();
   });
 
+  it('reads no more of a page once the sandbox is another', async () => {
+    const reads: string[] = [];
+    let go!: () => void;
+    const files: Record<string, string> = { 'index.html': '<link rel="stylesheet" href="a.css"><script src="a.js"></script>', 'a.css': 'a{}', 'a.js': '1' };
+    const sandbox = { life: 0, files: async () => Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => { reads.push(path); await new Promise<void>((r) => { go = r; }); return new TextEncoder().encode(files[path]); } };
+    render(<SitePreview sandbox={sandbox as unknown as BrowserSandbox} version={1} />);
+    await waitFor(() => { expect(reads).toEqual(['index.html']); }, { timeout: 4_000 });
+    sandbox.life = 1;
+    go();
+    await act(async () => { await new Promise((r) => { setTimeout(r, 50); }); });
+    expect(reads).toEqual(['index.html']);
+    expect(screen.queryByTitle(/^Preview of/)).toBeNull();
+  });
+
   it('is gone with its page and every yes when a read makes the sandbox start anew', async () => {
     // The real sandbox, with a worker that answers until it is told to hang.
     const made: Array<{ hang: boolean; gone: boolean }> = [];

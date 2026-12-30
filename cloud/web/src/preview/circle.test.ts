@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inCircle, standIn, telling } from './circle';
+import { inCircle, Modules, standIn, telling } from './circle';
 
 const all = (texts: Record<string, string>) => new Map(Object.entries(texts).map(([name, text]) => [`cascade-site/${name}`, text]));
 
@@ -18,7 +18,7 @@ describe('modules in a circle', () => {
       count: 'export let n = 0; onmessage = () => { n++; };', set: 'export let n; n = 4;', pre: 'let n = 1; export { n as m }; --n;', not: 'export let n = 1, x = { n: 2 }; x.n = 3; if (n == 3 || n >= 4) f((n) => n);',
       own: 'export * from "cascade-site/own"; export let n = 0;',
     });
-    const of = (name: string) => telling(`cascade-site/${name}`, texts)!;
+    const of = (name: string) => telling(`cascade-site/${name}`, new Modules(texts))!;
     expect(of('a').names).toEqual(['one', 'two', 'three', 'four', 'default']);
     expect(of('a').code).toContain('export const one = 1, two = "x;"; cascade$tell();');
     expect(of('a').code).toContain('[() => one, () => two, () => three, () => x, () => x]');
@@ -31,10 +31,27 @@ describe('modules in a circle', () => {
     expect(of('many').code).toContain('export const list = [\n  1,\n];\n;cascade$tell();');
     expect(of('own').names).toEqual(['n']);
     expect(['a', 'own', 'count', 'set', 'pre', 'not'].map((n) => of(n).changing)).toEqual([[], [], ['n'], ['n'], ['m'], []]);
-    const odd = telling('cascade-site/</script>', all({ '</script>': 'export let $a = 0; $a++; export { $a as "</script>\u2028" };' }))!;
+    const odd = telling('cascade-site/</script>', new Modules(all({ '</script>': 'export let $a = 0; $a++; export { $a as "</script>\u2028" };' })))!;
     expect(odd.changing[0]).toBe('$a');
     expect(odd.code.replace('export { $a as "</script>', '') + standIn('cascade-site/</script>', odd.names)).not.toMatch(/<\/script|\u2028(?!")/);
-    expect(telling('cascade-site/bad', all({ bad: 'import {' }))).toBeNull();
+    expect(telling('cascade-site/bad', new Modules(all({ bad: 'import {' })))).toBeNull();
     expect(standIn('cascade-site/a', ['b', 'default'])).toContain('export { x0 as "b", x1 as "default" };');
+  });
+
+  it('look at each module once, however many ways lead to it, and stop where that is too much', () => {
+    // Forty levels of two that each pass on both of the next: 2 to the power of 40 ways.
+    const levels = 40;
+    const texts = all(Object.fromEntries(Array.from({ length: levels }, (_, n) => ['a', 'b'].map((side) => [`${side}${n}`,
+      `export const ${side}${n} = 1;${n + 1 < levels ? `export * from "cascade-site/a${n + 1}";export * from "cascade-site/b${n + 1}";` : 'import "cascade-site/a0";'}`])).flat()));
+    const modules = new Modules(texts);
+    expect(inCircle(texts)).toHaveLength(2 * levels - 1); // nobody imports b0
+    expect(telling('cascade-site/a0', modules)!.names).toHaveLength(2 * levels - 1);
+    expect(modules.work.parsed).toBe(2 * levels - 1);
+    expect(modules.work.steps).toBeLessThan(1_500);
+    // All of them, for which each is read once as well.
+    for (const name of inCircle(texts)) expect(telling(name, modules)).not.toBeNull();
+    expect(modules.work.parsed).toBe(2 * levels - 1);
+    const many = all({ big: `export { ${Array.from({ length: 700 }, (_, n) => `x${n}`).join(', ')} };${Array.from({ length: 700 }, (_, n) => `import "cascade-site/m${n}";`).join('')}` });
+    expect(telling('cascade-site/big', new Modules(many))).toBeNull();
   });
 });

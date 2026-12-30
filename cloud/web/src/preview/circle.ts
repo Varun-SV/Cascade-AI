@@ -14,20 +14,31 @@ const LINE = /^(?:[^;`/"'(){}[\]\n]|"[^"\\\n]*"|'[^'\\\n]*'|\((?:[^`/"'(){}[\]\n
 const QUOTED = /"cascade-site\/(?:[^"\\\n]|\\.)*"/g;
 const STAR = /^export\s*\*\s*from\b/;
 
-/** Those that lead back to themselves. */
+/** What all of this may cost: it runs on the app's own thread, before the page has its frame. */
+const MOST_CHARACTERS = 60_000_000;
+const MOST_STEPS = 200_000;
+export interface Work { characters: number; steps: number; parsed: number }
+const spend = (work: Work, characters: number, steps: number): void => {
+  work.characters += characters;
+  work.steps += steps;
+  if (work.characters > MOST_CHARACTERS || work.steps > MOST_STEPS) throw new Error('too much to look through');
+};
+
+/** Those in a circle, and any that lie between two of them, which does them no harm. The others go one by one: nobody imports them, or they import nobody. */
 export function inCircle(texts: ReadonlyMap<string, string>): string[] {
-  const next = new Map([...texts].map(([name, text]) => [name, [...new Set((text.match(QUOTED) ?? []).map((q) => JSON.parse(q) as string))]]));
-  return [...texts.keys()].filter((name) => {
-    const seen = new Set<string>();
-    const open = [...next.get(name)!];
-    for (let at = open.pop(); at !== undefined; at = open.pop()) {
-      if (at === name) return true;
-      if (seen.has(at)) continue;
-      seen.add(at);
-      open.push(...next.get(at) ?? []);
+  const next = new Map([...texts].map(([name, text]) => [name, new Set((text.match(QUOTED) ?? []).map((q) => JSON.parse(q) as string).filter((to) => texts.has(to)))]));
+  const by = new Map([...texts.keys()].map((name) => [name, new Set<string>()]));
+  for (const [name, all] of next) for (const to of all) by.get(to)!.add(name);
+  const left = new Set(texts.keys());
+  for (const [out, back] of [[next, by], [by, next]] as const) {
+    const free = [...left].filter((name) => !out.get(name)!.size);
+    for (let name = free.pop(); name !== undefined; name = free.pop()) {
+      left.delete(name);
+      for (const from of back.get(name)!) { const all = out.get(from)!; all.delete(name); if (!all.size && left.has(from)) free.push(from); }
+      for (const to of out.get(name)!) back.get(to)!.delete(name);
     }
-    return false;
-  });
+  }
+  return [...left];
 }
 
 /** A text as it stands in code, also where that is in a page. */
@@ -47,20 +58,47 @@ function changes(name: string, text: string): boolean {
     || [...text.matchAll(new RegExp(`(?<![\\w$.])${own}\\s*(?:\\+\\+|--|(?:[-+*/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?![=>]))`, 'g'))].some((m) => !declared(m.index));
 }
 
-/** All that a module exports, with what it passes on. */
-function exportsOf(name: string, texts: ReadonlyMap<string, string>, seen: readonly string[] = []): string[] {
-  const text = texts.get(name);
-  if (text === undefined || seen.includes(name)) return [];
-  const [imports, exports] = parse(text);
-  const on = imports.filter((i) => STAR.test(text.slice(i.ss, i.se))).flatMap((i) => exportsOf(nameIn(text.slice(i.s - 1, i.e + 1)), texts, [...seen, name]));
-  return [...new Set([...exports.map((e) => e.n), ...on.filter((n) => n !== 'default')])];
+/** Modules, each read once. */
+export class Modules {
+  readonly work: Work = { characters: 0, steps: 0, parsed: 0 };
+  private readonly read = new Map<string, { text: string; imports: ReturnType<typeof parse>[0]; exports: ReturnType<typeof parse>[1]; on: string[] } | null>();
+  constructor(private readonly texts: ReadonlyMap<string, string>) {}
+
+  /** Its text, with what it imports and exports, and `on`: those it passes all on from. */
+  of(name: string) {
+    let it = this.read.get(name);
+    if (it === undefined) {
+      const text = this.texts.get(name);
+      if (text === undefined) it = null; else {
+        spend(this.work, text.length, 1);
+        this.work.parsed++;
+        const [imports, exports] = parse(text);
+        it = { text, imports, exports, on: imports.filter((i) => STAR.test(text.slice(i.ss, i.ss + 200))).map((i) => nameIn(text.slice(i.s - 1, i.e + 1))) };
+      }
+      this.read.set(name, it);
+    }
+    return it;
+  }
+
+  /** All that a module exports, with what it passes on from others: each of those counts once, however many ways lead to it. */
+  exportsOf(name: string): string[] {
+    const names = new Set<string>();
+    const seen = new Set([name]);
+    for (const at of seen) {
+      const it = this.of(at);
+      if (!it) continue;
+      spend(this.work, 0, 1 + it.exports.length + it.on.length);
+      for (const e of it.exports) if (at === name || e.n !== 'default') names.add(e.n);
+      for (const to of it.on) seen.add(to);
+    }
+    return [...names];
+  }
 }
 
-/** The module as one that tells its stand-in what it exports, and the names of that. `changing` are variables that get another value later, which the stand-in may miss. Null: it cannot be read. */
-export function telling(name: string, texts: ReadonlyMap<string, string>): { code: string; names: string[]; changing: string[] } | null {
+/** The module as one that tells its stand-in what it exports, and the names of that. `changing` are variables that get another value later, which the stand-in may miss. Null: it cannot be read, or that is too much work. */
+export function telling(name: string, modules: Modules): { code: string; names: string[]; changing: string[] } | null {
   try {
-    const text = texts.get(name)!;
-    const [imports, exports] = parse(text);
+    const { text, imports, exports } = modules.of(name)!;
     const gets = new Map<string, string>();
     const edits: Array<{ at: number; to: number; put: string }> = [];
     const changing: string[] = [];
@@ -72,12 +110,15 @@ export function telling(name: string, texts: ReadonlyMap<string, string>): { cod
       if (!others.has(i.ss)) { others.set(i.ss, `${OURS}${others.size}`); before += `import * as ${others.get(i.ss)!} from ${text.slice(i.s - 1, i.se)};`; }
       return others.get(i.ss)!;
     };
+    /** What a statement that passes something on calls it, and its name there. */
+    const called = new Map<number, Map<string, string>>();
     for (const e of exports) {
+      spend(modules.work, 0, 1 + imports.length);
       const passed = imports.find((i) => i.ss <= e.s && e.s < i.se);
       if (passed) {
         const from = other(passed);
-        const said = text.slice(passed.ss, passed.s);
-        const was = [...said.matchAll(/([\w$]+|\*)\s+as\s+([\w$]+)/g)].find((m) => m[2] === e.n)?.[1] ?? e.n;
+        if (!called.has(passed.ss)) called.set(passed.ss, new Map([...text.slice(passed.ss, passed.s).matchAll(/([\w$]+|\*)\s+as\s+([\w$]+)/g)].map((m) => [m[2]!, m[1]!])));
+        const was = called.get(passed.ss)!.get(e.n) ?? e.n;
         gets.set(e.n, was === '*' ? from : `${from}[${quoted(was)}]`);
         continue;
       }
@@ -90,13 +131,14 @@ export function telling(name: string, texts: ReadonlyMap<string, string>): { cod
         if (kind) edits.push({ at: e.e + kind[0].length, to: e.e + kind[0].length, put: ` ${own} ` });
         else { edits.push({ at: e.s - begin[0].length, to: e.e, put: `const ${own} =` }); after += `export { ${own} as default };`; }
       }
+      if (e.ln !== undefined) spend(modules.work, text.length, 1);
       if (e.ln !== undefined && changes(e.ln, text)) changing.push(e.n);
       const line = begin || /export\s+(?:const|let|var)\s+$/.test(text.slice(Math.max(0, e.s - 200), e.s)) ? LINE.exec(text.slice(e.s, e.s + 2000)) : null;
       if (line && e.ln !== undefined) edits.push({ at: e.s + line[0].length, to: e.s + line[0].length, put: ` ${OURS}tell();` });
     }
     for (const i of imports) {
       if (!STAR.test(text.slice(i.ss, i.se))) continue;
-      for (const n of exportsOf(nameIn(text.slice(i.s - 1, i.e + 1)), texts, [name])) if (n !== 'default' && !gets.has(n)) gets.set(n, `${other(i)}[${quoted(n)}]`);
+      for (const n of modules.exportsOf(nameIn(text.slice(i.s - 1, i.e + 1)))) if (n !== 'default' && !gets.has(n)) gets.set(n, `${other(i)}[${quoted(n)}]`);
     }
     let code = '';
     let at = 0;

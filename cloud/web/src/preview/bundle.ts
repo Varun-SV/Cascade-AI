@@ -6,7 +6,7 @@
 import { parse } from 'es-module-lexer/js';
 import type { SandboxFile } from '../sandbox/sandbox.js';
 import { isGiven } from '../../../../src/core/given-files.js';
-import { inCircle, standIn, telling } from './circle.js';
+import { inCircle, Modules, standIn, telling } from './circle.js';
 import { digest } from './digest.js';
 import { harness } from './harness.js';
 import { parsePage } from './parse.js';
@@ -21,6 +21,8 @@ const FRAMES = '<(\\/?)(?:[\\w.-]+:)?(?:iframe|frameset|frame|object|embed|porta
 /** The most a page may weigh with all it uses. */
 export const MAX_SITE_BYTES = 24 * 1024 * 1024;
 /** The most it may grow to: a file counts as often as it is used, and each use is copied into the page. */
+/** The most names of files looked for in one script. */
+const MAX_NAMES = 5_000;
 const MAX_MADE_BYTES = 64 * 1024 * 1024;
 const MAX_USES = 5000;
 /** Up to here a page's scripts get all pictures of a folder that the page names: many put the rest together from parts. */
@@ -50,6 +52,8 @@ export interface SiteSource {
   read(path: string): Promise<Uint8Array>;
   /** What the user gave (sandbox.ts). Without it, only what lies where such files are put is known as theirs. */
   given?(): Promise<ReadonlyMap<string, string>>;
+  /** Throws once the files are no longer those that were listed. Then nothing more is read: that could start a sandbox anew that is over. */
+  check?(): void;
 }
 
 const MIME: Record<string, string> = {
@@ -199,7 +203,10 @@ function afterNotes(code: string): string {
   }
 }
 
-/** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. Or its own address (OWN). */
+/** What importsOf says for a name that the script makes itself: import(name). */
+const MADE = '(';
+
+/** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. Or its own address (OWN), or a name that is only there when it runs (MADE). */
 function importsOf(code: string): Array<{ from: number; to: number; ref: string }> {
   if (!/\b(import|from)\b/.test(code)) return [];
   const out: Array<{ from: number; to: number; ref: string }> = [];
@@ -216,6 +223,7 @@ function importsOf(code: string): Array<{ from: number; to: number; ref: string 
       const text = afterNotes(code.slice(from, to));
       const said = /^(["'`])([^"'`\\\n$]+)\1/.exec(text);
       if (said && !afterNotes(text.slice(said[0].length))) out.push({ from, to, ref: said[2]! });
+      else if (d >= 0 && text) out.push({ from, to, ref: MADE });
     }
   } catch { /* It is broken, and will say so where it runs. */ }
   return out;
@@ -263,7 +271,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (!got) {
       weight += sizes.get(path) ?? 0;
       if (weight > MAX_SITE_BYTES) throw new Error(`This page uses more than ${MAX_SITE_BYTES / 1024 / 1024} MB of files, too much for a preview.`);
-      got = source.read(path);
+      source.check?.();
+      got = source.read(path).then((bytes) => { source.check?.(); return bytes; });
       cache.set(path, got);
     }
     return got;
@@ -353,6 +362,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const wired = new Map<string, string>();
   /** Files that a module names from its own address. */
   const asked = new Set<string>();
+  /** Whether a script loads modules by names that it makes. */
+  let loose = false;
   const wire = async (code: string, base: string): Promise<string> => {
     js.push(code);
     // What a worker loads, from its own folder.
@@ -362,9 +373,31 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
       }
     }
+    const imported = importsOf(code);
+    const makes = imported.some(({ ref }) => ref === MADE);
+    let most = MAX_NAMES;
+    // A script that is not beside the page may be a worker's, and that asks for files from its own folder.
+    // Another script only where one can be loaded by a name: what an import says, a map may lead elsewhere.
+    if (makes || base.replace(/[^/]*$/, '') !== entry.replace(/[^/]*$/, '')) {
+      for (const [, , ref] of code.matchAll(/(["'`])([^"'`\\\n$]{1,300}\.[a-z0-9]{1,8})\1/gi)) {
+        if (!most--) break;
+        const path = !makes && /\.m?js$/i.test(ref!) ? null : find(ref!, base);
+        if (path !== null && sizes.has(path)) asked.add(path);
+      }
+    }
+    // Names put together: './views/' + name + '.js', `./lang/${language}.js`, './views/cart' + end.
+    if (makes) {
+      for (const [, , ref] of code.matchAll(/(["'`])(\.{0,2}\/[^"'`\\\n$]{0,300})(?:\1|\$\{)/g)) {
+        if (!most--) break;
+        const part = find(`${ref!}x`, base)?.slice(0, -1);
+        if (part === undefined) continue;
+        // What the user gave has to be named in full.
+        for (const { path } of source.files) if (path.startsWith(part) && /^[^/]*\.m?js$/i.test(path.slice(part.length)) && isOwn(path) && !isGiven(path)) asked.add(path);
+      }
+    }
     let out = '';
     let at = 0;
-    for (const { from, to, ref } of importsOf(code)) {
+    for (const { from, to, ref } of imported) {
       if (ref === OWN) {
         // It would be the address of the data that the module is given as. Files are named from it: new URL('./a.png', import.meta.url).
         out += code.slice(at, from) + JSON.stringify(siteUrl(base));
@@ -372,6 +405,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         const named = /\bnew\s+URL\(\s*(["'`])([^"'`\\\n$]+)\1\s*,\s*$/.exec(code.slice(Math.max(0, from - 500), from))?.[2];
         const path = named === undefined ? null : find(named, base);
         if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
+        continue;
+      }
+      if (ref === MADE) {
+        loose = true;
+        out += `${code.slice(at, from)}globalThis.cascadeImport(${code.slice(from, to)}, ${JSON.stringify(siteUrl(base))})`;
+        at = to;
         continue;
       }
       const mapped = fromMap(ref, base);
@@ -466,10 +505,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // A drawing out of a collection, `<use href="icons.svg#cart">`: no browser takes that from data. The collection goes into the page.
   // Two of them may use the same names, so each gets its own in front.
   const collections = new Map<string, string>();
-  for (const el of everywhere('svg use')) {
+  const drawings = everywhere('svg use').map((el) => ({ el, from: entry }));
+  // It grows: a collection may take from another.
+  for (const { el, from } of drawings) {
     for (const name of ['href', 'xlink:href']) {
       const ref = el.getAttribute(name);
-      const path = ref ? find(ref, entry) : null;
+      const path = ref ? find(ref, from) : null;
       const part = ref?.split('#')[1];
       if (path === null || !part) continue;
       if (!sizes.has(path)) { missing.add(path); continue; }
@@ -479,6 +520,14 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         const all = (await parsePage(await textOf(path))).querySelector('svg');
         if (!all) continue;
         const here = doc.importNode(all, true);
+        // What it names is meant from where it lies, not from the page.
+        for (const one of here.querySelectorAll('image')) for (const name of ['href', 'xlink:href']) { const its = one.getAttribute(name); if (its && find(its, path) !== null) one.setAttribute(name, await asData(its, path) ?? 'data:,'); }
+        for (const one of [here, ...here.querySelectorAll('*')]) {
+          const isStyle = /^style$/i.test(one.tagName);
+          if (isStyle && /url\(|image-set\(|@import/i.test(one.textContent ?? '')) one.textContent = await css(one.textContent ?? '', path);
+          for (const a of isStyle ? [] : [...one.attributes]) if (/url\(|image-set\(/i.test(a.value)) one.setAttribute(a.name, await css(a.value, path));
+        }
+        drawings.push(...[...here.querySelectorAll('use')].map((one) => ({ el: one, from: path })));
         const names = new Set([here, ...here.querySelectorAll('[id]')].map((one) => one.id).filter(Boolean));
         const named = (text: string): string => text.replace(/#([^\s"'(),;{}[\]>+~:.#]+)/g, (whole, id: string) => (names.has(id) ? `#${front}${id}` : whole));
         for (const one of [here, ...here.querySelectorAll('*')]) {
@@ -487,7 +536,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
             else if (a.value.includes('#') && (/href$/.test(a.name) || /url\(/i.test(a.value))) one.setAttribute(a.name, named(a.value));
           }
           // Its styles are for this collection alone: two of them, and the page, may use the same classes.
-          if (/^style$/i.test(one.tagName)) one.textContent = 'CSSScopeRule' in globalThis ? `@scope ([data-cascade-drawings="${front}"]) {${named(one.textContent ?? '')}}` : named(one.textContent ?? '');
+          if (/^style$/i.test(one.tagName)) one.textContent = typeof (globalThis as { CSSScopeRule?: unknown }).CSSScopeRule !== 'undefined' ? `@scope ([data-cascade-drawings="${front}"]) {${named(one.textContent ?? '')}}` : named(one.textContent ?? '');
         }
         here.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden');
         here.setAttribute('aria-hidden', 'true');
@@ -541,10 +590,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const code = js.join('\n');
   // Only a worker needs these: on the page itself a browser sorts a circle out.
   const circles: Record<string, { code: string; standIn: string; changing: string[] }> = {};
-  if (/\bWorker\s*\(/.test(`${code}`)) {
+  if (/\bWorker\s*\(/.test(code)) {
+    const all = new Modules(wired);
     for (const name of inCircle(wired)) {
-      const it = telling(name, wired);
-      if (it) circles[name] = { code: put(it.code), standIn: standIn(name, it.names), changing: it.changing };
+      const it = telling(name, all);
+      if (it) circles[name] = { code: put(it.code), standIn: put(standIn(name, it.names)), changing: it.changing };
     }
   }
   const data: Record<string, string> = {};
@@ -581,7 +631,9 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // A run may have copied or moved a file of the user's to where the site has its own. It stays theirs, so it goes
   // by what is in it. Only what the page has is looked at, and that has been read.
   const inIt = [...cache.keys()];
+  source.check?.();
   const gave = await source.given?.() ?? new Map<string, string>();
+  source.check?.();
   const own = new Set<string>();
   const theirs = new Set<string>();
   for (const path of inIt) {
@@ -599,10 +651,16 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     el.textContent = text;
     doc.head.prepend(el);
   };
-  if (Object.keys(modules).length || Object.keys(imports).length) {
-    first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
+  // Where names are made while it runs, each module is there by its address as well (harness.ts cascadeImport).
+  const byAddress: Record<string, string> = {};
+  if (loose) {
+    const all = [...Object.entries(modules).map(([name, url]) => [name.slice(moduleName('').length), url] as const), ...Object.entries(assets).filter(([path]) => /\.m?js$/i.test(path))];
+    for (const [path, url] of all) byAddress[new URL(path.split('/').map((one) => one.replace(/[%?#]/g, encodeURIComponent)).join('/'), SITE).href] = put(url);
   }
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  if (Object.keys(modules).length || Object.keys(imports).length || loose) {
+    first('script', inScript(JSON.stringify({ imports: { ...byAddress, ...imports, ...modules } })), 'importmap');
+  }
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));

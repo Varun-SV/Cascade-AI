@@ -9,6 +9,8 @@
 export interface Kept { local: Record<string, string>; session: Record<string, string>; cookies: Record<string, string> }
 
 export interface HarnessInput {
+  /** Whether a script loads modules by names that it makes. */
+  loose: boolean;
   /** Of modules that import each other in a circle, by name: the text for a worker, and what stands in for it. */
   circles: Record<string, { code: string; standIn: string; changing: string[] }>;
   /** What the pages of the site kept so far, put in when the page is shown (hosts.ts withKept). A text: nothing. */
@@ -303,6 +305,13 @@ function run(input: HarnessInput): void {
     const from = root.length ? `${root.join('/')}/` : '';
     return path.startsWith(from) ? path.slice(from.length) : `/${path}`;
   };
+  // A module by a name that a script makes: import(name). In the page's import map it stands by its address alone, without what may follow that.
+  Object.defineProperty(window, 'cascadeImport', { value: (ref: unknown, base: string): string => {
+    const name = String(ref);
+    if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name)) return name;
+    const url = new URL(name, base).href;
+    return url.startsWith(input.site) ? url.split(/[?#]/)[0]! : url;
+  } });
   // A worker is a script of its own, without the page's import map and without all that is done here. So its
   // modules get addresses of their own, and it is told where the site's files are, for importScripts and fetch.
   const Worker_ = window.Worker;
@@ -310,7 +319,25 @@ function run(input: HarnessInput): void {
     const address = (bytes: BlobPart, type: string): string => URL.createObjectURL(new Blob([bytes], { type }));
     const siteUrl = (path: string): string => new URL(path.split('/').map((p) => p.replace(/[%?#]/g, encodeURIComponent)).join('/'), input.site).href;
     let files: Record<string, string> | undefined;
-    const allFiles = (): Record<string, string> => files ??= Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => { const file = fileOf(path)!; return [siteUrl(path), address(file.bytes, file.type)]; }));
+    /** The addresses of modules for all workers. One of its own where some import each other in a circle: there it matters who is asked first. */
+    const shared = new Map<string, string>();
+    const names = (): Record<string, string> => (JSON.parse(document.querySelector('script[type="importmap"]')?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
+    const allFiles = (): Record<string, string> => {
+      if (files) return files;
+      const map = names();
+      files = Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => {
+        const file = fileOf(path)!;
+        const name = `cascade-site/${path}`;
+        // What a script imports has a name, which a worker cannot look up.
+        let url = shared.get(name);
+        const text = !url && file.type === 'text/javascript' ? new TextDecoder().decode(file.bytes) : '';
+        if (text.includes('"cascade-site/')) shared.set(name, url = address(linked(text, map, shared, [name]), file.type));
+        return [siteUrl(path), url ?? address(file.bytes, file.type)];
+      }));
+      if (input.loose) for (const name of Object.keys(map)) if (name.startsWith('cascade-site/')) files[siteUrl(name.slice('cascade-site/'.length))] ??= JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string;
+      return files;
+    };
+    let unable = false;
     /** The code with an address for each module it names. `made` are those of this worker, by name, `within` those it is in the middle of. */
     const linked = (code: string, map: Record<string, string>, made: Map<string, string>, within: readonly string[]): string => code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
       const name = JSON.parse(quoted) as string;
@@ -322,7 +349,12 @@ function run(input: HarnessInput): void {
       let url = made.get(key);
       if (!url) {
         if (key !== name) {
-          if (!circle) return quoted;
+          if (!circle) {
+            // It could not be read, or there is too much of it.
+            unable = true;
+            problem('error', `The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
+            return quoted;
+          }
           url = address(circle.standIn, 'text/javascript');
           if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
         } else {
@@ -338,6 +370,7 @@ function run(input: HarnessInput): void {
       // It takes over the page's rules, and has no document that a frame could come into.
       const as = (x: string): string => x;
       (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
+      (self as unknown as { cascadeImport: (ref: unknown, base: string) => string }).cascadeImport = (ref, base) => { const name = String(ref); return /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name) ? to(new URL(name, base).href) : name; };
       const { importScripts, fetch: ask } = self;
       if (importScripts) self.importScripts = (...urls) => { importScripts.apply(self, urls.map((url) => to(String(url)))); };
       if (ask) self.fetch = (what, init) => ask.call(self as never, typeof what === 'string' || what instanceof URL ? to(String(what)) : what, init);
@@ -356,9 +389,12 @@ function run(input: HarnessInput): void {
       const path = pathOf(String(url));
       const file = path === null ? undefined : fileOf(path);
       if (!file) return new Worker_(url, how);
-      const map = (JSON.parse(document.querySelector('script[type="importmap"]')?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
+      const map = names();
       const name = `cascade-site/${path!}`;
-      const code = linked(how?.type === 'module' ? input.circles[name]?.code ?? new TextDecoder().decode(file.bytes) : new TextDecoder().decode(file.bytes), map, new Map(), [name]);
+      unable = false;
+      const code = linked(how?.type === 'module' ? input.circles[name]?.code ?? new TextDecoder().decode(file.bytes) : new TextDecoder().decode(file.bytes), map, Object.keys(input.circles).length ? new Map() : shared, [name]);
+      // That has been said, and it stays silent.
+      if (unable) return new Worker_(address('', 'text/javascript'));
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
       const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;

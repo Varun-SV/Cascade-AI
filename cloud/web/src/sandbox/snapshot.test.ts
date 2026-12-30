@@ -121,7 +121,7 @@ describe('snapshotFile', () => {
   });
 
   it('ends with the sandbox it is of, wherever it is just then', async () => {
-    const all = sandbox({ 'index.html': new TextEncoder().encode('<p>hi</p>') });
+    const all = sandbox({ 'index.html': new TextEncoder().encode('<link rel="stylesheet" href="a.css"><img src="a.png">'), 'a.css': new Uint8Array(1), 'a.png': new Uint8Array(1) });
     const told = new Set<(s: SandboxStatus) => void>();
     const box = { ...all, life: 0, onStatus: (fn: (s: SandboxStatus) => void) => { told.add(fn); return () => { told.delete(fn); }; } };
     const restart = () => { box.life++; for (const fn of told) fn('idle'); };
@@ -140,13 +140,17 @@ describe('snapshotFile', () => {
     for (const quiet of [false, true]) {
       const before = deps();
       let read!: () => void;
-      const held = { ...box, get life() { return box.life; }, ...(quiet ? { onStatus: undefined } : {}), read: async (path: string) => { await new Promise<void>((r) => { read = r; }); return all.read(path); } };
+      const reads: string[] = [];
+      const held = { ...box, get life() { return box.life; }, ...(quiet ? { onStatus: undefined } : {}), read: async (path: string) => { reads.push(path); await new Promise<void>((r) => { read = r; }); return all.read(path); } };
       const early = snapshotFile(held, { path: 'index.html' }, before);
       await vi.waitFor(() => { expect(read).toBeDefined(); });
       restart();
       read();
       await expect(early).rejects.toThrow('The sandbox stopped meanwhile');
       expect(before.webPage).not.toHaveBeenCalled();
+      // Nor is any other file of the page read: that could start the sandbox anew.
+      await new Promise((r) => { setTimeout(r, 50); });
+      expect(reads).toEqual(['index.html']);
     }
     // Only another state of the same one changes nothing.
     const fine = deps();

@@ -88,19 +88,20 @@ export async function snapshotFile(
   // It ends with the sandbox it is of: a page that is open then had leave from a user whose files are gone.
   const { life } = sandbox;
   const end = new AbortController();
-  const over = (): void => { if (sandbox.life !== life) end.abort(new Error('The sandbox stopped meanwhile, so there is no picture of it.')); };
-  const quiet = sandbox.onStatus?.(over);
+  const stopped = (): void => { if (sandbox.life !== life) end.abort(new Error('The sandbox stopped meanwhile, so there is no picture of it.')); };
+  const quiet = sandbox.onStatus?.(stopped);
   const ended = new Promise<never>((_, no) => { end.signal.addEventListener('abort', () => { no(end.signal.reason as Error); }, { once: true }); });
   ended.catch(() => {}); // nobody may be waiting just then
-  const still = async <T>(work: Promise<T>): Promise<T> => { const got = await Promise.race([work, ended]); over(); end.signal.throwIfAborted(); return got; };
+  const check = (): void => { stopped(); end.signal.throwIfAborted(); };
+  const still = async <T>(work: Promise<T>): Promise<T> => { const got = await Promise.race([work, ended]); check(); return got; };
   try {
-    return await still(look(sandbox, input, deps, still, end.signal));
+    return await still(look(sandbox, input, deps, still, check, end.signal));
   } finally { quiet?.(); }
 }
 
 async function look(
   sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'>, input: Record<string, unknown>, deps: SnapshotDeps,
-  still: <T>(work: Promise<T>) => Promise<T>, signal: AbortSignal,
+  still: <T>(work: Promise<T>) => Promise<T>, check: () => void, signal: AbortSignal,
 ): Promise<Snapshot> {
   const asked = typeof input['path'] === 'string' ? input['path'].trim() : '';
   if (!asked) throw new Error('path is required.');
@@ -111,7 +112,7 @@ async function look(
   const number = (name: string) => (typeof input[name] === 'number' && Number.isInteger(input[name]) && (input[name] as number) > 0 ? input[name] as number : undefined);
   if (/\.html?$/i.test(hit.path)) {
     // As the user has it before them, with what the site keeps.
-    const { html, missing, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
+    const { html, missing, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
     const width = number('width');
     const screen = number('page');
     const seen = await deps.webPage(html, { signal, hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });

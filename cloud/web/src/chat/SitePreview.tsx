@@ -59,7 +59,7 @@ function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Pro
           setPages((old) => (old.join('\n') === all.join('\n') ? old : all));
           const show = chosen && all.includes(chosen) ? chosen : all[0];
           if (!show) return;
-          const made = await bundlePage(show, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) });
+          const made = await bundlePage(show, { files, check: () => { if (over()) throw new Error('The files are not these any more.'); }, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) });
           if (over()) return;
           const { html, files: used, own, theirs } = withKept(sandbox, made);
           const hosts = allowedHosts(sandbox, own);

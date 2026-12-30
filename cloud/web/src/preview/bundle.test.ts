@@ -78,7 +78,7 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(atob(imports['cascade-site/a.js']!.split(',')[1]!)).toBe(code
       .replace("/* helper */ './x.js'", '/* helper */ "cascade-site/x.js"').replace('* from "./y.js"', '* from "cascade-site/y.js"')
       .replace('import(`./y.js`)', 'import("cascade-site/y.js")').replace(`"y" */ './y.js'`, '"y" */ "cascade-site/y.js"').replace('import.meta.url', '"https://site.invalid/a.js"')
-      .replace("data from './d.json'", 'data from "cascade-site/d.json"'));
+      .replace("data from './d.json'", 'data from "cascade-site/d.json"').replace('import(name)', 'import(globalThis.cascadeImport(name, "https://site.invalid/a.js"))'));
     expect(imports['cascade-site/d.json']).toMatch(/^data:application\/json/);
     expect(missing).toEqual([]);
   });
@@ -364,7 +364,7 @@ import(name); import('left-pad'); import.meta.url;`;
   });
 
   it('counts what is written into the page, also a stylesheet that is there already', async () => {
-    const links = (n: number) => bundlePage('index.html', site({ 'index.html': '<link rel="stylesheet" href="a.css">'.repeat(n), 'a.css': 'a{background:url(b.png)}', 'b.png': 'B'.repeat(3_000) }), 30_000);
+    const links = (n: number) => bundlePage('index.html', site({ 'index.html': '<link rel="stylesheet" href="a.css">'.repeat(n), 'a.css': 'a{background:url(b.png)}', 'b.png': 'B'.repeat(6_000) }), 60_000);
     expect((await links(3)).html.match(/data:text\/css/g)).toHaveLength(3);
     await expect(links(6)).rejects.toThrow(/grows too large/);
   });
@@ -377,7 +377,50 @@ import(name); import('left-pad'); import.meta.url;`;
     expect([...page.querySelectorAll('body > svg:last-of-type > use')].map((u) => u.getAttribute('href'))).toEqual(['#cascade-1-icon', '#cascade-2-icon']);
     const second = page.querySelector('#cascade-2-icon')!;
     expect([second.querySelector('path')!.getAttribute('fill'), ...[...second.querySelectorAll('use')].map((u) => u.getAttribute('href'))]).toEqual(['url(#cascade-2-g)', '#cascade-2-g', '#none']);
-    expect(second.parentElement!.querySelector('style')!.textContent).toBe('#cascade-2-g{fill:blue} .a{color:#fff}');
+    // Its styles for itself alone, where the browser can do that.
+    const style = async (can: unknown) => {
+      vi.stubGlobal('CSSScopeRule', can);
+      try { return parsed((await bundlePage('index.html', site({ 'index.html': '<svg><use href="b.svg#icon"/></svg>', 'b.svg': icons('blue') }))).html).querySelector('svg style')!.textContent; } finally { vi.unstubAllGlobals(); }
+    };
+    expect(await style(class {})).toBe('@scope ([data-cascade-drawings="cascade-1-"]) {#cascade-1-g{fill:blue} .a{color:#fff}}');
+    expect(await style(undefined)).toBe('#cascade-1-g{fill:blue} .a{color:#fff}');
+  });
+
+  it('finds what a collection of icons names from where it lies', async () => {
+    const { html, missing } = await bundlePage('index.html', site({
+      'index.html': '<svg><use href="icons/all.svg#photo"/></svg>',
+      'icons/all.svg': '<svg xmlns="http://www.w3.org/2000/svg"><style>.a{fill:url(dots.png)}</style><symbol id="photo"><image href="thumb.png"/><path style="mask:url(dots.png)"/><use href="more/other.svg#x"/></symbol></svg>',
+      'icons/more/other.svg': '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="x"><image href="../thumb.png"/></symbol></svg>',
+      'icons/thumb.png': 'T', 'icons/dots.png': 'D',
+    }));
+    const page = parsed(html);
+    const [t, d] = ['T', 'D'].map((x) => `data:image/png;base64,${btoa(x)}`);
+    expect([...page.querySelectorAll('image')].map((el) => el.getAttribute('href'))).toEqual([t, t]);
+    expect(page.querySelector('path')!.getAttribute('style')).toContain(d!);
+    expect(page.querySelector('svg style')!.textContent).toContain(d!);
+    expect(page.querySelector('#cascade-1-photo use')!.getAttribute('href')).toBe('#cascade-2-x');
+    expect(missing).toEqual([]);
+  });
+
+  it('has modules by their address where a script makes the name, and what a worker names from its own folder', async () => {
+    const { html, files } = await bundlePage('index.html', site({
+      'index.html': `<script>const path = './feature.js'; import(path)</script><script type="module" src="js/main.js"></script><script>new Worker('workers/work.js')</script>`,
+      'feature.js': 'export default 1', 'js/main.js': `import './part one.js'; import(new URL('./late.js', import.meta.url)); const other = './other.js'; import(other)`, 'js/part one.js': '1', 'js/late.js': '2', 'js/other.js': '3',
+      'workers/work.js': `fetch('engine.wasm')`, 'workers/engine.wasm': 'W', 'workers/other.wasm': 'O',
+    }));
+    const page = parsed(html);
+    const { imports } = JSON.parse(page.querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> };
+    expect(Object.keys(imports).filter((k) => k.startsWith('https:')).sort()).toEqual(['feature.js', 'js/late.js', 'js/main.js', 'js/other.js', 'js/part%20one.js', 'workers/work.js'].map((f) => `https://site.invalid/${f}`));
+    expect(html).toContain('import(globalThis.cascadeImport(path, "https://site.invalid/index.html"))');
+    expect(files).toContain('workers/engine.wasm');
+    // Names put together: all that they can be, and nothing of the user's.
+    const { files: all } = await bundlePage('index.html', site({
+      'index.html': '<script type="module" src="js/main.js"></script>',
+      'js/main.js': "import(`./lang/${l}.js`); import('./views/' + v + '.js'); import('../top' + '.js')",
+      'js/lang/en.js': '1', 'js/lang/de.mjs': '1', 'js/lang/old/fr.js': '1', 'js/views/cart.js': '1', 'js/other.js': '1', 'top.js': '1', 'attached/x.js': '1',
+    }));
+    expect(all.sort()).toEqual(['index.html', 'js/lang/de.mjs', 'js/lang/en.js', 'js/main.js', 'js/views/cart.js', 'top.js']);
+    expect(files).not.toContain('workers/other.wasm');
   });
 
   it('does not grow without end from few files', async () => {
