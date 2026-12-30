@@ -81,6 +81,10 @@ win:
     - target: portable  # single self-contained .exe, no install
       arch: [x64]
 
+# The packaging tool's own level is a middle one: the .deb would be 40 MB larger.
+deb:
+  fpm: ["--deb-compression-level=9"]
+
 linux:
   icon: assets/icon.png
   category: Development

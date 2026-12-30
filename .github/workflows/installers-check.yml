@@ -1,0 +1,29 @@
+# Builds the installers for a pull request that changes how they are built, on the three systems, and
+# publishes nothing. Without it, such a change is first tried by the release itself.
+name: Installers still build
+
+on:
+  pull_request:
+    paths:
+      # The builder and the native modules come from the root's lockfile, and may change with it alone.
+      - package.json
+      - package-lock.json
+      - app/electron-builder.yml
+      - app/package.json
+      - app/assets/**
+      - .github/workflows/installers.yml
+      - .github/workflows/installers-check.yml
+
+# A pull request's own code runs here (npm ci runs its install scripts): it may read, and nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installers:
+    uses: ./.github/workflows/installers.yml
+    with:
+      publish: false

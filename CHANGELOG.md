@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headings in Word files** bring their own font and spacing, so they look the same in every program that opens them.
 
 ### Security
-- **Libraries with known weaknesses updated**, among them axios, hono, parse5, es-toolkit, glob, shell-quote and the build tools esbuild and tsup.
+- **Libraries with known weaknesses updated**, among them axios, hono, parse5, es-toolkit, glob, shell-quote, Electron (45.8.2) and the build tools esbuild, tsup and electron-builder.
 
 ## 1.7.0 - 2026-12-30
 

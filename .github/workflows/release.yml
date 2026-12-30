@@ -123,116 +123,13 @@ jobs:
         run: npm publish
 
   build-desktop:
-    name: Build desktop app (${{ matrix.os }})
     needs: release
     # Runs after a new release is created, or on a manual dispatch so the
     # installers can be (re)built and attached to the current release without
     # bumping the version.
     if: needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            platform_flag: "--mac"
-          - os: windows-2022
-            platform_flag: "--win"
-          # Pinned: on ubuntu-latest (Ubuntu 26.04, rpm 6) the rpmbuild that
-          # electron-builder's bundled fpm 1.9.3 drives fails, so the Linux job
-          # stopped before latest-linux.yml was published and Linux users got no
-          # updates (0.99.10 to 0.99.14). Ubuntu 24.04's rpm 4.19 builds it.
-          - os: ubuntu-24.04
-            platform_flag: "--linux"
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-
-      # Python 3.11 still ships distutils, which node-gyp needs to compile
-      # node-pty for Electron (Python 3.12 removed it).
-      - name: Setup Python (node-gyp toolchain)
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        run: npm ci
-
-      # electron-builder's deb/rpm/pacman targets shell out to fpm, which needs
-      # rpmbuild for .rpm and bsdtar (libarchive-tools) + zstd for the Arch
-      # .pkg.tar.zst. AppImage needs no extra tooling.
-      - name: Install Linux packaging tools
-        if: matrix.os == 'ubuntu-24.04'
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd
-
-      # One macOS runner builds both arches, but npm installs sharp's libvips for
-      # the runner's arch only. Unpacked beside it, not installed, so the tree
-      # npm ci laid down is untouched: an Intel Mac gets its own binary.
-      - name: Add the other macOS arch of sharp's binaries
-        if: matrix.os == 'macos-latest'
-        shell: bash
-        run: |
-          set -euo pipefail
-          other=$([ "$(node -p process.arch)" = arm64 ] && echo x64 || echo arm64)
-          tmp=$(mktemp -d)
-          for p in sharp-darwin-$other sharp-libvips-darwin-$other; do
-            # Read from disk: sharp 0.35's "exports" no longer lets require() reach its package.json.
-            v=$(node -p "JSON.parse(require('fs').readFileSync('node_modules/sharp/package.json', 'utf8')).optionalDependencies['@img/$p']")
-            [ -n "$v" ] && [ "$v" != undefined ] || { echo "sharp lists no @img/$p"; exit 1; }
-            (cd "$tmp" && npm pack "@img/$p@$v" --silent)
-            mkdir -p "node_modules/@img/$p"
-            tar -xzf "$tmp"/img-"$p"-*.tgz -C "node_modules/@img/$p" --strip-components=1
-          done
-          ls node_modules/@img
-
-      - name: Build Cascade core (electron-builder extraResources)
-        run: npm run build:cli
-
-      - name: Build desktop renderer + main
-        # The website's build leaves the Linux VM out where its image can't be fetched. A release must have it.
-        run: npm run build -w app && ls app/dist-renderer/vm/*/bzImage app/dist-runner/runner.html
-        shell: bash
-
-      - name: Rebuild native modules for Electron
-        working-directory: app
-        # node-pty lives in app/node_modules. The embedded backend's database is
-        # Electron's own SQLite (node:sqlite), so there is nothing else to rebuild.
-        #
-        # IMPORTANT: use -o/--only, NOT -w/--which-module. `-w` maps to
-        # @electron/rebuild's `extraModules` — it does NOT restrict what gets
-        # rebuilt; the module walker still scans and rebuilds every prod +
-        # optional native dependency it finds (module-walker.js: types defaults
-        # to ['prod','optional']). Since isolated-vm is an optionalDependency at
-        # the repo root, the `-m ..` invocation walked into it and tried to
-        # rebuild it regardless of the `-w better-sqlite3` argument — which is
-        # what actually broke the v0.15.0 AND v0.15.1 Windows builds (it cannot
-        # link against Electron's V8 there). `-o` sets `onlyModules`, which the
-        # walker filters modulesToRebuild against directly — the only flag that
-        # truly scopes the rebuild. The desktop app uses the worker sandbox for
-        # dynamic tools by design; the hard isolate remains a CLI/npm (plain
-        # Node) feature via its prebuilds.
-        #
-        # The electron version is resolved by BARE specifier, not by the
-        # relative `./node_modules/electron/package.json` this used to use. A
-        # relative require reads one exact path and never searches a parent, so
-        # it only worked while npm happened to nest electron in
-        # app/node_modules. Whether it nests or hoists to the repo root is a
-        # property of the whole dependency tree, not of anything in app/ — a
-        # lockfile refresh moved it to the root and this line began failing with
-        # MODULE_NOT_FOUND, before any installer was built. A bare specifier
-        # walks up from app/ and finds it in either layout.
-        run: |
-          npx @electron/rebuild -f -o node-pty
-        shell: bash
-
-      - name: Package & publish installer
-        working-directory: app
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: npx electron-builder ${{ matrix.platform_flag }} --publish always
+    permissions:
+      contents: write
+    uses: ./.github/workflows/installers.yml
+    with:
+      publish: true
