@@ -153,9 +153,17 @@ export class CommandFenced extends Error {
   constructor(reason: string) { super(`Command refused: ${reason}`); this.name = 'CommandFenced'; }
 }
 
+/** Nobody wanted the command any more when it was about to be written: the browser never got it. */
+export class CommandDropped extends Error {
+  constructor() { super('Command dropped before it was sent'); this.name = 'CommandDropped'; }
+}
+
 export interface FencedForwarder<C, R> {
-  /** Queues a command under the current fence. Rejects if it can't be forwarded. */
-  dispatch(command: C, key: number): Promise<R>;
+  /**
+   * Queues a command under the current fence. Rejects if it can't be forwarded: with CommandDropped
+   * where `wanted` says no in the moment before the write.
+   */
+  dispatch(command: C, key: number, wanted?: () => boolean): Promise<R>;
   /** Delivers a browser reply, unless its command's fence has since changed. */
   deliver(key: number, reply: R): void;
 }
@@ -170,7 +178,7 @@ export function createFencedForwarder<C, R>(lease: TabLease, transport: CommandT
     inFlight.clear();
   });
   return {
-    async dispatch(command, key) {
+    async dispatch(command, key, wanted) {
       const fence = lease.fence();
       if (!fence) throw new CommandFenced('the lease is not active');
       if (generation !== undefined && fence.generation !== generation) throw new CommandFenced('the lease changed');
@@ -181,6 +189,7 @@ export function createFencedForwarder<C, R>(lease: TabLease, transport: CommandT
           // In the same synchronous step as the write: no await between them.
           if (!inFlight.has(key)) return;
           if (!lease.isCurrent(fence)) { inFlight.delete(key); reject(new CommandFenced('the lease changed')); return; }
+          if (wanted && !wanted()) { inFlight.delete(key); reject(new CommandDropped()); return; }
           transport.write(command);
         };
         forward().catch((e: unknown) => { inFlight.delete(key); reject(e instanceof Error ? e : new Error(String(e))); });
