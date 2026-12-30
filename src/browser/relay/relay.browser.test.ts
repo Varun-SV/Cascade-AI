@@ -327,7 +327,7 @@ suite('P1 in a real browser', { timeout: 60_000 }, () => {
     await r.page.evaluate('1 + 1');
     await sleep(100);
     expect(r.allowed.hits).toContain('GET /two');
-    expect([...r.relay.refusedMethods].filter((m) => m !== 'Target.detachFromTarget')).toEqual([]);
+    expect([...r.relay.refusedMethods]).toEqual([]);
   });
   it('refused methods get a refusal, and never reach the browser', async () => {
     const r = await startRig({ raw: true });
@@ -712,6 +712,26 @@ suite('P2: no request reaches a destination without consent', { timeout: 90_000 
     await sleep(800);
     expect(r.priv.accepts).toBe(0);
     expect(r.allowed.hits.filter((h) => h.includes('/beacon?ran')).length).toBeGreaterThan(0);
+  });
+
+  it('a service worker the agent only lets go of runs, inside the policy, and is out of its reach', async () => {
+    // What Playwright does from 1.66 on: no `runIfWaitingForDebugger`, just this. Refused, the page waited for ever.
+    const r = await startRig({ raw: true });
+    await r.command('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    const registered = r.command('Runtime.evaluate', { expression: "navigator.serviceWorker.register('/sw-import.js').then((x) => new Promise((res) => { const w = x.installing ?? x.waiting ?? x.active; const see = () => { if (w.state === 'activated') res('activated'); }; w.onstatechange = see; see(); }))", awaitPromise: true, returnByValue: true });
+    const attached = () => r.agentFrames.map((f) => JSON.parse(f) as { method?: string; params?: { sessionId: string; waitingForDebugger: boolean; targetInfo?: { type: string } } })
+      .find((m) => m.method === 'Target.attachedToTarget' && m.params?.targetInfo?.type === 'service_worker')?.params;
+    await expect.poll(attached, { timeout: 5000 }).toBeDefined();
+    const { sessionId, waitingForDebugger } = attached()!;
+    expect(waitingForDebugger).toBe(true);
+    expect(await r.command('Target.detachFromTarget', { sessionId })).toMatchObject({ result: {} });
+    expect(await registered).toMatchObject({ result: { result: { value: 'activated' } } });
+    // What it asked for off the consented site went through the policy, and is in its log.
+    expect(r.enforcer.children).toContainEqual({ type: 'service_worker', coverage: 'own-interception' });
+    expect(r.enforcer.decisions.some((d) => d.url.includes('sw-import.js') || d.url.includes('imported.js'))).toBe(true);
+    // The agent has it no more.
+    r.agent.send(JSON.stringify({ id: 9001, method: 'Runtime.evaluate', params: { expression: '1' }, sessionId }));
+    await expect.poll(() => r.agentFrames.find((f) => (JSON.parse(f) as { id?: number }).id === 9001)).toContain('unknown session');
   });
 
   it('the request policy itself blocks what each worker type sends, not only the proxy', async () => {

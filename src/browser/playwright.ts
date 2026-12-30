@@ -12,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * The version in package.json. Moving it is a change of its own: every test in
- * relay/relay.browser.test.ts has to pass with the Chromium it brings. 1.66 did not
- * (Chromium 161): behind the relay, a page's service worker never finished installing.
+ * relay/relay.browser.test.ts has to pass with the Chromium it brings. The relay runs on
+ * people's devices, and one from before 1.7.2 leaves a page's service worker paused when
+ * a client from 1.66 on steers it: the server moves there after the devices have.
  */
 export const PLAYWRIGHT_VERSION = '1.64.1';
 

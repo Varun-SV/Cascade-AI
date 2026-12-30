@@ -312,6 +312,11 @@ Runtime.runIfWaitingForDebugger
 Target.setAutoAttach
 ```
 
+`Target.detachFromTarget` is answered by the relay and never forwarded. For a child, named by its session on the
+session it was announced on, the relay resumes it and takes it, and all below it, from the agent for good. Playwright
+1.66 sends only this to a service worker it wants nothing of, and refused, the worker stayed paused and the page waited
+for it. It works during a takeover too, as it only gives access up. The policy's own connection to the child is untouched.
+
 ### Always denied
 
 Prefixes `Fetch.`, `Storage.`, `SystemInfo.`, `Browser.`, plus:
