@@ -11,6 +11,11 @@ describe('what the frame may do', () => {
     expect(rule('frame-src')).toBe("frame-src 'none'");
     expect(rule('form-action')).toBe("form-action 'none'");
     expect(outerPage('<p title="x">')).toContain('srcdoc="<p title=&quot;x&quot;>"');
+    expect(rule('require-trusted-types-for')).toBe("require-trusted-types-for 'script'");
+    expect(rule('trusted-types')).toBe('trusted-types default');
+    // Where they cannot be kept in, the page's scripts do not run.
+    expect(outerPage('', [], true)).toContain('sandbox="allow-scripts allow-forms"');
+    expect(outerPage('', [], false)).toContain('sandbox=""');
   });
 
   it('takes a host only as a name: never the app\'s own, and nothing that adds a rule', () => {

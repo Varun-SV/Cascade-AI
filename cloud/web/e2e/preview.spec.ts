@@ -1,17 +1,24 @@
 import { test, expect, type Page } from '@playwright/test';
+import dgram from 'node:dgram';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import { PASS, startModel, type Say } from './model';
 
 // A website that a run builds in the sandbox is live in the chat, and the run looks at it with view_image. With the
 // real Python sandbox and the real frames, in this browser.
 
-const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script>`;
+const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script><script src="js/draw.js"></script>`;
 const FILES: Record<string, string> = {
   'index.html': HOME,
   'css/main.css': 'body{background:rgb(1, 2, 3);color:#fff}',
   'js/app.js': `import { one } from './one.js';\nlet n = 0;\ndocument.getElementById('b').onclick = () => { n += one; document.getElementById('n').textContent = n + ' in the basket'; };\nlocalStorage.setItem('x', '1');\nsetTimeout(() => { broken.here(); }, 20);`,
-  'js/one.js': `export const one = 1;\nfetch(new URL('data/shop.json', document.baseURI)).then((r) => r.json()).then((d) => { document.title = d.name; document.body.dataset.shop = d.name; });`,
+  'js/one.js': `export const one = 1;\ndocument.body.insertAdjacentHTML('beforeend', '<p id="made">made of text</p><a href="javascript:window.pressed()">Press</a>');\nwindow.pressed = () => { document.getElementById('made').textContent = 'pressed'; };\nfetch(new URL('data/shop.json', document.baseURI)).then((r) => r.json()).then((d) => { document.title = d.name; document.body.dataset.shop = d.name; });`,
+  // A picture that is only drawn, a style that a script sets, and paths from the site's root.
+  'js/draw.js': `const i = new Image(); i.onload = () => { document.body.dataset.drawn = i.width; }; i.src = 'img/' + 'dot' + '.svg';
+document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
+fetch('/data/shop.json').then((r) => r.json()).then((d) => { document.body.dataset.root = d.name; });`,
+  'img/dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"></svg>',
   'data/shop.json': '{"name":"From a URL"}',
   'about.html': '<h1>About the bakery</h1>',
 };
@@ -66,9 +73,17 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
 
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
+    await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
+    await expect(site.locator('body')).toHaveAttribute('data-root', 'From a URL');
+    await expect(site.locator('#n')).toHaveCSS('background-image', /^url\("data:image/);
     await expect(site.locator('body')).toHaveCSS('background-color', 'rgb(1, 2, 3)');
     await site.getByRole('button', { name: 'Buy' }).click();
     await expect(site.locator('#n')).toHaveText('1 in the basket');
+
+    // What a script makes of text comes through the gate that lets no frame in, and works as ever.
+    await expect(site.locator('#made')).toHaveText('made of text');
+    await site.getByRole('link', { name: 'Press' }).click();
+    await expect(site.locator('#made')).toHaveText('pressed');
 
     // The run was told: a file that is not there, and the script's error.
     const told = model.bodies.filter((b) => b.includes('broken is not defined'));
@@ -142,6 +157,54 @@ test('a page cannot write into the message box by itself', async ({ page }) => {
     expect((await page.getByLabel('Message Cascade').inputValue()).match(/change this part/g)).toHaveLength(1);
   } finally {
     await model.close();
+  }
+});
+
+test('a page cannot get out by WebRTC either, which no rule of a page covers', async ({ page }) => {
+  test.setTimeout(120_000);
+  const here = Object.values(os.networkInterfaces()).flat().find((n) => n && !n.internal && n.family === 'IPv4')?.address;
+  test.skip(!here, 'this computer has no address but its own');
+  const outside = dgram.createSocket('udp4');
+  let packets = 0;
+  outside.on('message', () => { packets++; });
+  await new Promise<void>((r) => { outside.bind(0, '0.0.0.0', r); });
+  const go = `const p = new RTCPeerConnection({ iceServers: [{ urls: 'stun:${here}:${outside.address().port}' }] }); p.createDataChannel('x'); p.createOffer().then((o) => p.setLocalDescription(o))`;
+  const quoted = go.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const frame = `<iframe srcdoc="<script>${quoted}</script>"></iframe>`;
+  const inXml = `<div xmlns="http://www.w3.org/1999/xhtml"><iframe srcdoc="&lt;script&gt;${quoted}&lt;/script&gt;"/></div>`;
+  // As text for a script in the page: nothing in it may end that script.
+  const text = (t: string) => JSON.stringify(t).replace(/<\//g, '<\\/');
+  const adopt = (type: string, t: string) => `document.body.append(document.importNode(new DOMParser().parseFromString(${text(t)}, '${type}').documentElement, true))`;
+  const tries = [
+    go,
+    `document.body.insertAdjacentHTML('beforeend', ${text(frame)})`,
+    `const f = document.createElement('iframe'); f.srcdoc = ${text(`<script>${go}</script>`)}; document.body.append(f)`,
+    `const f = document.createElement('iframe'); f.setAttribute('srcdoc', ${text(`<script>${go}</script>`)}); document.body.append(f)`,
+    `const f = document.createElement('iframe'); const a = document.createAttribute('srcdoc'); a.value = ${text(`<script>${go}</script>`)}; f.setAttributeNode(a); document.body.append(f)`,
+    `const f = document.createElement('iframe'); f.src = ${text(`javascript:${go}`)}; document.body.append(f)`,
+    `const f = document.createElement('iframe'); document.body.append(f); window.RTCPeerConnection = f.contentWindow.RTCPeerConnection; ${go}`,
+    `const f = document.createElement('iframe'); document.body.append(f); const g = f.contentWindow.trustedTypes.createPolicy('mine', { createHTML: (x) => x }); const h = document.createElement('iframe'); h.srcdoc = g.createHTML(${text(`<script>${go}</script>`)}); document.body.append(h)`,
+    `const g = trustedTypes.createPolicy('mine', { createHTML: (x) => x }); const f = document.createElement('iframe'); f.srcdoc = g.createHTML(${text(`<script>${go}</script>`)}); document.body.append(f)`,
+    `const d = document.createElement('div'); document.body.append(d); d.attachShadow({ mode: 'closed' }).innerHTML = ${text(frame)}`,
+    `document.body.append(document.createRange().createContextualFragment(${text(frame)}))`,
+    `document.body.append(document.getElementById('t').content.cloneNode(true))`,
+    adopt('text/html', frame), adopt('application/xhtml+xml', inXml), adopt('application/xhtml+xml', inXml.replace('xmlns=', 'xmlns:h=').replace(/<(\/?)(div|iframe)/g, '<$1h:$2')),
+    `setTimeout(() => { document.open(); document.write(${text(frame)}); document.close(); }, 700)`,
+  ];
+  const html = `<!doctype html><title>rtc</title><body>${frame}<svg><foreignObject>${frame}</foreignObject></svg><template id="t">${frame}</template>${tries.map((t) => `<script>{ try { ${t} } catch (e) { /* refused */ } }</script>`).join('')}<p id="end">all tried</p>`;
+  const model = await startModel(answerTo([{ name: 'file_write', args: { path: 'index.html', content: html } }]));
+  try {
+    await start(page, model.url);
+    const site = page.getByRole('region', { name: 'Website preview' }).frameLocator('iframe').frameLocator('iframe');
+    await expect(site.locator('#end')).toHaveText('all tried', { timeout: 90_000 });
+    await page.waitForTimeout(3_000);
+    expect(packets).toBe(0);
+    // This would have noticed: the same from the app itself arrives.
+    await page.evaluate(go);
+    await expect.poll(() => packets, { timeout: 10_000 }).toBeGreaterThan(0);
+  } finally {
+    await model.close();
+    outside.close();
   }
 });
 

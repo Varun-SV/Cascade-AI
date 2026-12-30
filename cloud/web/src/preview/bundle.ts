@@ -8,8 +8,15 @@ import { parsePage } from './parse.js';
 
 /** The address a previewed page believes to be at. There is none: without it, its links would be the app's. */
 export const SITE = 'https://site.invalid/';
+/**
+ * What makes a frame, as it stands in HTML or XML. A page in the preview has none: one brings a page of its
+ * own, with all that harness.ts took from this one. Their addresses could not be loaded in any case.
+ */
+export const FRAMES = '<(\\/?)(?:[\\w.-]+:)?(?:iframe|frameset|frame|object|embed|portal|fencedframe)(?![\\w-])';
 /** The most a page may weigh with all it uses. */
 export const MAX_SITE_BYTES = 24 * 1024 * 1024;
+/** Up to here a page's scripts get all pictures there are: many put their names together from parts. */
+const ALL_PICTURES_BYTES = 4 * 1024 * 1024;
 /** The most text files handed to the page for its own fetch(). */
 const MAX_DATA_BYTES = 2 * 1024 * 1024;
 
@@ -52,6 +59,30 @@ export function resolveRef(ref: string, base: string): string | null {
     if (part === '..') { if (!out.length) return null; out.pop(); } else if (part && part !== '.') out.push(part);
   }
   return out.join('/') || null;
+}
+
+/** What stands behind an `@import`'s address, as rules around the sheet: its layer, what must be supported, and for which media. */
+export function aroundImport(rest: string, sheet: string): string {
+  let left = rest.trim();
+  let layer: string | null = null;
+  let supports = '';
+  /** What is in the brackets that `left` has at `from`. */
+  const inside = (from: number): string => {
+    let depth = 0;
+    for (let i = from; i < left.length; i++) {
+      if (left[i] === '(') depth++;
+      if (left[i] === ')' && --depth === 0) return left.slice(from + 1, i);
+    }
+    return left.slice(from + 1);
+  };
+  if (/^layer\(/i.test(left)) { layer = inside(5).trim(); left = left.slice(5 + inside(5).length + 2).trim(); }
+  else if (/^layer(?=\s|$)/i.test(left)) { layer = ''; left = left.slice(5).trim(); }
+  if (/^supports\(/i.test(left)) { supports = inside(8).trim(); left = left.slice(8 + inside(8).length + 2).trim(); }
+  let out = sheet;
+  if (layer !== null) out = `@layer ${layer}{${out}}`;
+  // One declaration alone stands in brackets, a condition has its own.
+  if (supports) out = `@supports ${/^[\w-]+\s*:/.test(supports) ? `(${supports})` : supports}{${out}}`;
+  return left ? `@media ${left}{${out}}` : out;
 }
 
 /** The pictures of a `srcset`. An address runs to the next space, commas in it included, but not those at its end. */
@@ -130,7 +161,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
       if (seen.includes(path)) return ''; // in a circle: it is there already
       if (!sizes.has(path)) { missing.add(path); return ''; }
       const inner = await css(await textOf(path), path, [...seen, path]);
-      return m[3]!.trim() ? `@media ${m[3]}{${inner}}` : inner;
+      return aroundImport(m[3]!, inner);
     });
     return replaceAll(whole, /url\(\s*(["']?)([^"')]+)\1\s*\)/gi, async (m) => {
       const url = await asData(m[2]!, base);
@@ -261,7 +292,9 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     const named = (path: string, text: string) => text.includes(path.split('/').pop()!);
     let texts = code;
     for (const path of near.filter(isData)) if (named(path, code)) texts += await loadText(path);
-    for (const path of near.filter(isPicture)) if (named(path, texts)) { known.add(path); assets[path] = dataUrl(await bytesOf(path), MIME[extension(path)]!); }
+    const pictures = near.filter(isPicture);
+    const all = pictures.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
+    for (const path of pictures) if (all || named(path, texts)) { known.add(path); assets[path] = dataUrl(await bytesOf(path), MIME[extension(path)]!); }
   }
 
   const first = (tag: string, text: string, type?: string): void => {
@@ -273,10 +306,12 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ site: SITE, entry, assets, data })));
+  first('script', inScript(harness({ site: SITE, frames: FRAMES, entry, assets, data, pages: sitePages(source.files).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = SITE + entry.split('/').slice(0, -1).map((part) => `${encodeURIComponent(part)}/`).join('');
   doc.head.prepend(base);
-  return { html: `<!doctype html>\n${doc.documentElement.outerHTML}`, missing: [...missing].slice(0, 20) };
+  // On the text and not on its elements: a template holds some that no selector finds.
+  const whole = doc.documentElement.outerHTML.replace(new RegExp(FRAMES, 'gi'), '<$1x-frame');
+  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20) };
 }

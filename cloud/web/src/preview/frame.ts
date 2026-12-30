@@ -33,7 +33,9 @@ export function framePolicy(hosts: readonly string[] = []): string {
   return [
     "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${out}`, `style-src 'unsafe-inline' data:${out}`,
     `img-src data: blob:${out}`, `media-src data: blob:${out}`, `font-src data:${out}`, `connect-src data: blob:${out}`, 'worker-src blob:',
-    "frame-src 'none'", "form-action 'none'", "webrtc 'block'", `base-uri ${SITE}`,
+    "frame-src 'none'", "form-action 'none'", "webrtc 'block'",
+    // Only the gate in harness.ts turns text into a part of the page, and no other one can be made.
+    "require-trusted-types-for 'script'", 'trusted-types default', `base-uri ${SITE}`,
   ].join('; ');
 }
 
@@ -41,10 +43,14 @@ const attribute = (text: string): string => text.replace(/&/g, '&amp;').replace(
 // Forms may be sent so that the page hears of it; form-action keeps them from going anywhere.
 const RIGHTS = 'allow-scripts allow-forms';
 
-/** The outer frame's page, with `html` in the inner frame. */
-export const outerPage = (html: string, hosts?: readonly string[]): string =>
+/** Whether this browser can keep a page's scripts in: Trusted Types, in all of them since 2026. */
+export const canContain = (): boolean => 'trustedTypes' in globalThis;
+export const TOO_OLD = 'This browser is too old to run the page\u2019s scripts safely, so they are off. Update it to see the page as it is.';
+
+/** The outer frame's page, with `html` in the inner frame. Its scripts run only where they can be kept in. */
+export const outerPage = (html: string, hosts?: readonly string[], scripts = canContain()): string =>
   `<!doctype html><meta http-equiv="Content-Security-Policy" content="${attribute(framePolicy(hosts))}"><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block;overflow:hidden;background:#fff}</style>`
-  + `<iframe title="Website" sandbox="${RIGHTS}" srcdoc="${attribute(html)}"></iframe>`;
+  + `<iframe title="Website" sandbox="${scripts ? RIGHTS : ''}" srcdoc="${attribute(html)}"></iframe>`;
 
 export interface Drawn { picture: string; width: number; height: number; screen: number; screens: number }
 export type PageMessage =
@@ -114,6 +120,7 @@ const SETTLE_MS = 700;
 
 /** Opens a page out of sight, waits until it stands, and takes a picture of one screen of it, and what went wrong. */
 export async function checkPage(html: string, opts: { width?: number; height?: number; screen?: number; hosts?: readonly string[] } = {}): Promise<PageLook> {
+  if (!canContain()) throw new Error('the browser is too old to run the page safely. Ask the user to update it, and go on without a look');
   const outer = document.createElement('iframe');
   outer.setAttribute('sandbox', RIGHTS);
   outer.setAttribute('aria-hidden', 'true');

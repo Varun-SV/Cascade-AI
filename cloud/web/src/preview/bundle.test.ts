@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_SITE_BYTES, SITE, bundlePage, candidates, resolveRef, sitePages } from './bundle';
+import { MAX_SITE_BYTES, SITE, aroundImport, bundlePage, candidates, resolveRef, sitePages } from './bundle';
 
 const site = (files: Record<string, string>) => ({
   files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })),
@@ -69,7 +69,13 @@ describe('one page out of a site', () => {
     expect(beside).toContain('"data/items.json"');
     expect(beside).toContain('"img/bread.png":"data:image/png');
     expect(beside).not.toContain('secret');
-    expect(beside).not.toContain('other.png');
+    // Pictures all, as long as they are few: a script may put a name together.
+    expect(beside).toContain('"img/other.png"');
+    const many = site({ 'index.html': '<script>"a.png"</script>', 'a.png': 'A', 'b.png': 'B' });
+    many.files[2]!.size = 5 * 1024 * 1024;
+    const some = parsed((await bundlePage('index.html', many)).html).querySelector('script')!.textContent!;
+    expect(some).toContain('"a.png"');
+    expect(some).not.toContain('"b.png"');
   });
 
   it('hands over what a page shares with others beside its folder', async () => {
@@ -107,6 +113,23 @@ describe('one page out of a site', () => {
     const [a, b, gone] = [...parsed(html).querySelectorAll('image')];
     expect([decoded(a!.getAttribute('href')!), decoded(b!.getAttribute('xlink:href')!), gone!.getAttribute('href')]).toEqual(['A', 'B', 'data:,']);
     expect(missing).toEqual(['gone.png']);
+  });
+
+  it('leaves no frame in it, wherever one stands', async () => {
+    const { html } = await bundlePage('index.html', site({ 'index.html': '<iframe srcdoc="<script>1</script>"></iframe><IFRAME src="https://a.test"></IFRAME><template><iframe></iframe></template><svg><foreignObject><iframe></iframe></foreignObject></svg><object data="x"></object><embed src="x"><p title="a"><iframe-like>stays</iframe-like>' }));
+    expect(html).not.toMatch(/<(iframe|object|embed)[\s>]/i);
+    expect(html).toContain('<iframe-like>stays</iframe-like>');
+    expect(html).toContain('<p title="a">');
+  });
+
+  it('keeps the layer, the condition and the media of an import', () => {
+    expect(aroundImport('', 'a{}')).toBe('a{}');
+    expect(aroundImport(' print and (color)', 'a{}')).toBe('@media print and (color){a{}}');
+    expect(aroundImport('layer(theme.base)', 'a{}')).toBe('@layer theme.base{a{}}');
+    expect(aroundImport('layer', 'a{}')).toBe('@layer {a{}}');
+    expect(aroundImport('supports(display: grid)', 'a{}')).toBe('@supports (display: grid){a{}}');
+    expect(aroundImport('supports(not (display: grid)) screen', 'a{}')).toBe('@media screen{@supports not (display: grid){a{}}}');
+    expect(aroundImport('layer(x) supports((a: b) and (c: d)) print', 'a{}')).toBe('@media print{@supports (a: b) and (c: d){@layer x{a{}}}}');
   });
 
   it('takes out what would break the frame\'s rules or tell a host early', async () => {

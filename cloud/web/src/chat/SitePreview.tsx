@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, Globe, Maximize2, Minimize2, MousePointerClick, RotateCw, Smartphone } from 'lucide-react';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import { bundlePage, sitePages } from '../preview/bundle.js';
-import { listen, outerPage, tell } from '../preview/frame.js';
+import { canContain, listen, outerPage, tell, TOO_OLD } from '../preview/frame.js';
 import { allowHosts, allowedHosts } from '../preview/hosts.js';
 import { useBackStep } from '../lib/back.js';
 
@@ -54,7 +54,7 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
           const { html, missing } = await bundlePage(show, { files, read: (path) => sandbox.read(path) });
           if (gone) return;
           const srcdoc = outerPage(html, allowedHosts(sandbox));
-          setFailed(null);
+          setFailed(canContain() ? null : TOO_OLD);
           // The same page again would only lose what the user did in it.
           setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, turn }));
         } catch (e) {

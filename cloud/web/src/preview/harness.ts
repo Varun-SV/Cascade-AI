@@ -6,6 +6,8 @@
 // but show text, a picture, or another page of the same site.
 
 export interface HarnessInput {
+  /** What a frame begins with in HTML (bundle.ts FRAMES). */
+  frames: string;
   /** The address the page believes to be at (bundle.ts SITE). */
   site: string;
   entry: string;
@@ -13,6 +15,8 @@ export interface HarnessInput {
   assets: Record<string, string>;
   /** Text files for the page's own fetch(), by path. */
   data: Record<string, string>;
+  /** The pages there are, for links. */
+  pages: string[];
 }
 
 /** Written as a function for the type checker; it is sent as text and may use nothing from outside. */
@@ -42,8 +46,21 @@ function run(input: HarnessInput): void {
     } catch { /* 'inline', 'eval': not an address */ }
   });
 
-  // No rule of a page covers this way out in every browser (frame.ts has the one that there is).
-  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) { try { Object.defineProperty(window, name, { value: undefined }); } catch { /* not in this browser */ } }
+  // No rule of a page keeps WebRTC in, so the page does not get it. A frame of its own would bring it a new
+  // one, so it gets none: all text that becomes a part of the page goes through this one gate (frame.ts has the
+  // rule that makes it so), which takes the frames out. Nobody can put another gate in its place.
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'XSLTProcessor']) { try { Object.defineProperty(window, name, { value: undefined }); } catch { /* not in this browser */ } }
+  const gates = (window as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes;
+  const frames = new RegExp(input.frames, 'gi');
+  gates?.createPolicy('default', {
+    // An entity could spell a tag that is not to be seen in the text. Of `srcdoc` nothing is left.
+    createHTML: (html: string, _type: string, sink: string) => (/srcdoc/i.test(sink) ? '' : html.replace(frames, '<$1x-frame').replace(/<!ENTITY/gi, '<!--')),
+    createScriptURL: (url: string) => url,
+    // An address that is a script would run in whatever frame it is given to. In a link it is run below.
+    createScript: (code: string, _type: string, sink: string) => (/location/i.test(sink) ? null : code),
+  });
+  // Libraries that have gates of their own take plain text where they find none, and it comes through this one.
+  try { Object.defineProperty(window, 'trustedTypes', { value: undefined }); } catch { /* as it is */ }
 
   // A frame of its own has no storage, and a page that asks for it would stop there.
   const storage = (): Storage => {
@@ -66,36 +83,71 @@ function run(input: HarnessInput): void {
 
   // The site's own files, by the path a script gives.
   const root = input.entry.split('/').slice(0, -1);
+  const has = (all: object, path: string): boolean => Object.prototype.hasOwnProperty.call(all, path);
+  const known = (path: string): boolean => has(input.assets, path) || has(input.data, path) || input.pages.includes(path) || input.pages.includes(`${path}/index.html`);
   const pathOf = (ref: string): string | null => {
     // An address made from the page's own, as `new URL('data.json', document.baseURI)`: its path is the file's.
     if (ref.startsWith(input.site)) { try { return decodeURIComponent(new URL(ref).pathname.slice(1)); } catch { return null; } }
     const bare = ref.split(/[?#]/)[0]!;
     if (!bare || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(bare)) return null;
-    const out = [...root];
     let name = bare;
     try { name = decodeURIComponent(bare); } catch { /* as it is */ }
-    for (const part of name.split('/')) { if (part === '..') out.pop(); else if (part && part !== '.') out.push(part); }
-    return out.join('/');
+    const from = (folder: readonly string[]): string => {
+      const out = [...folder];
+      for (const part of name.split('/')) { if (part === '..') out.pop(); else if (part && part !== '.') out.push(part); }
+      return out.join('/');
+    };
+    if (!name.startsWith('/')) return from(root);
+    // From the site's root: where all files begin, or a folder above the page that has it (as bundle.ts finds it).
+    for (let n = 0; n <= root.length; n++) if (known(from(n ? root.slice(0, root.length - n + 1) : []))) return from(n ? root.slice(0, root.length - n + 1) : []);
+    return from([]);
   };
   const fetched = window.fetch?.bind(window);
   window.fetch = (what: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const path = pathOf(typeof what === 'string' ? what : what instanceof URL ? what.href : what.url);
     if (path === null && fetched) return fetched(what, init);
-    const found = path !== null && Object.prototype.hasOwnProperty.call(input.data, path) ? input.data[path] : undefined;
+    const found = path !== null && has(input.data, path) ? input.data[path] : undefined;
     if (found === undefined) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
     return Promise.resolve(new Response(found ?? '', found === undefined ? { status: 404 } : { status: 200, headers: { 'content-type': /json$/.test(path!) ? 'application/json' : 'text/plain' } }));
   };
+  /** An address of a file of the site as what the file is. Any other stays. */
+  const asset = (ref: string): string => {
+    const path = pathOf(ref);
+    return path !== null && has(input.assets, path) ? input.assets[path]! : ref;
+  };
+  // At once where a script sets it: a picture for a canvas, or a sound, is never put into the page.
+  const plays = [window.HTMLImageElement, window.HTMLMediaElement, window.HTMLSourceElement];
+  const { setAttribute } = Element.prototype;
+  for (const { prototype } of plays) {
+    const src = Object.getOwnPropertyDescriptor(prototype, 'src');
+    if (src?.set && src.get) Object.defineProperty(prototype, 'src', { ...src, set(this: Element, value: unknown) { src.set!.call(this, asset(String(value))); } });
+  }
+  Element.prototype.setAttribute = function (this: Element, name: string, value: string): void {
+    setAttribute.call(this, name, /^src$/i.test(name) && plays.some((kind) => this instanceof kind) ? asset(String(value)) : value);
+  };
+  window.Audio = function (src?: string): HTMLAudioElement {
+    const sound = document.createElement('audio');
+    if (src !== undefined) sound.src = src;
+    return sound;
+  } as unknown as typeof Audio;
+  /** What came as text, by a parser: pictures, and those of a style. */
   const fill = (el: Element): void => {
-    const src = el.tagName === 'IMG' ? el.getAttribute('src') : null;
-    const path = src ? pathOf(src) : null;
-    if (path !== null && Object.prototype.hasOwnProperty.call(input.assets, path)) el.setAttribute('src', input.assets[path]!);
+    if (plays.some((kind) => el instanceof kind)) {
+      const src = el.getAttribute('src');
+      if (src && asset(src) !== src) setAttribute.call(el, 'src', asset(src));
+    }
+    const style = el.getAttribute('style');
+    if (style && /url\(/i.test(style)) {
+      const with_ = style.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (whole: string, _q: string, ref: string) => (asset(ref) === ref ? whole : `url("${asset(ref)}")`));
+      if (with_ !== style) setAttribute.call(el, 'style', with_);
+    }
   };
   new MutationObserver((all) => {
     for (const m of all) {
       if (m.type === 'attributes') fill(m.target as Element);
-      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const img of n.querySelectorAll('img')) fill(img); }
+      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, audio, video, source, [style*=url]')) fill(one); }
     }
-  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'style'] });
 
   // ── Pointing at a part, and links ──
   let picking = false;
@@ -142,7 +194,13 @@ function run(input: HarnessInput): void {
       to?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
-    if (/^javascript:/i.test(href)) return;
+    if (/^\s*javascript:/i.test(href)) {
+      e.preventDefault();
+      let code = href.replace(/^\s*javascript:/i, '');
+      try { code = decodeURIComponent(code); } catch { /* as it is */ }
+      (0, eval)(code);
+      return;
+    }
     e.preventDefault(); // it could lead nowhere from here
     const path = pathOf(href);
     if (path !== null) say({ t: 'link', path: path.slice(0, 500) });
