@@ -309,6 +309,13 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const asked = new Set<string>();
   const wire = async (code: string, base: string): Promise<string> => {
     js.push(code);
+    // What a worker loads, from its own folder.
+    for (const [, all] of code.matchAll(/\bimportScripts\s*\(([^()]{1,2000})\)/g)) {
+      for (const [, , ref] of all!.matchAll(/(["'`])([^"'`\\\n$]+)\1/g)) {
+        const path = find(ref!, base);
+        if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
+      }
+    }
     let out = '';
     let at = 0;
     for (const { from, to, ref } of importsOf(code)) {
@@ -445,7 +452,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const by = namedBy(words, entry);
     for (const path of source.files.map((f) => f.path)) {
       if (!/\.m?js$/i.test(path) || path in assets || moduleName(path) in modules || !(isOwn(path) || isGiven(path))) continue;
-      if (!by.exactly(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
+      if (!asked.has(path) && !by.exactly(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
       assets[path] = ''; // one of a circle finds it done
       assets[path] = put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
       more = true;

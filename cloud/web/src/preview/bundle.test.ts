@@ -266,9 +266,9 @@ import(name); import('left-pad'); import.meta.url;`;
   it('gives a page the scripts that it puts in later, with what those put in', async () => {
     const { html, files } = await bundlePage('index.html', site({
       'index.html': `<script src="main.js"></script><div id="app"></div>`, 'main.js': `const s = document.createElement('script'); s.src = './js/one.js'; document.getElementById("app").append(s)`,
-      'js/one.js': `load('js/' + 'two.js'); new Worker('js/work.js'); import('./three.js')`, 'js/two.js': `load('js/one.js')`, 'js/three.js': '', 'js/work.js': '', 'app.js': 'no', 'lib/other.js': 'no',
+      'js/one.js': `load('js/' + 'two.js'); new Worker('js/work.js'); import('./three.js')`, 'js/two.js': `load('js/one.js')`, 'js/three.js': '', 'js/work.js': 'importScripts("lib/a.js", `../b.js`)', 'js/lib/a.js': '', 'b.js': '', 'a.js': 'no', 'app.js': 'no', 'lib/other.js': 'no',
     }));
-    expect(files.sort()).toEqual(['index.html', 'js/one.js', 'js/three.js', 'js/two.js', 'js/work.js', 'main.js']);
+    expect(files.sort()).toEqual(['b.js', 'index.html', 'js/lib/a.js', 'js/one.js', 'js/three.js', 'js/two.js', 'js/work.js', 'main.js']);
     expect(parsed(html).querySelector('script:not([src]):not([type])')!.textContent).toContain('"js/one.js":"data:text/javascript;base64,');
   });
 

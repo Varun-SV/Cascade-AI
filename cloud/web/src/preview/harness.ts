@@ -247,13 +247,56 @@ function run(input: HarnessInput): void {
     const from = root.length ? `${root.join('/')}/` : '';
     return path.startsWith(from) ? path.slice(from.length) : `/${path}`;
   };
-  // A worker is a script of its own, and may only come from what the page itself has.
+  // A worker is a script of its own, without the page's import map and without all that is done here. So its
+  // modules get addresses of their own, and it is told where the site's files are, for importScripts and fetch.
   const Worker_ = window.Worker;
   if (Worker_) {
+    const address = (bytes: BlobPart, type: string): string => URL.createObjectURL(new Blob([bytes], { type }));
+    const siteUrl = (path: string): string => new URL(path.split('/').map((p) => p.replace(/[%?#]/g, encodeURIComponent)).join('/'), input.site).href;
+    let files: Record<string, string> | undefined;
+    const allFiles = (): Record<string, string> => files ??= Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => { const file = fileOf(path)!; return [siteUrl(path), address(file.bytes, file.type)]; }));
+    const modules = new Map<string, string>();
+    const linked = (code: string, map: Record<string, string>, within: readonly string[]): string => code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
+      const name = JSON.parse(quoted) as string;
+      const from = /^data:([^;,]+);base64,(.*)$/s.exec(map[name] ?? '');
+      if (!from || within.includes(name)) return quoted; // in a circle: an address is only there once its text is
+      let url = modules.get(name);
+      if (!url) {
+        const text = new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
+        url = address(from[1] === 'application/json' ? text : linked(text, map, [...within, name]), from[1]!);
+        modules.set(name, url);
+      }
+      return JSON.stringify(url);
+    });
+    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch }, all: Record<string, string>, own: string): void => {
+      const to = (url: string): string => { try { return all[new URL(url, own).href.split(/[?#]/)[0]!] ?? url; } catch { return url; } };
+      // It takes over the page's rules, and has no document that a frame could come into.
+      const as = (x: string): string => x;
+      (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
+      const { importScripts, fetch: ask } = self;
+      if (importScripts) self.importScripts = (...urls) => { importScripts.apply(self, urls.map((url) => to(String(url)))); };
+      if (ask) self.fetch = (what, init) => ask.call(self as never, typeof what === 'string' || what instanceof URL ? to(String(what)) : what, init);
+    };
+    /** What the page says to a module that is not there yet, is said to it once it is. */
+    const start = (self: EventTarget, there: Promise<unknown>): void => {
+      const early: MessageEvent[] = [];
+      const keep = (e: Event): void => { early.push(e as MessageEvent); e.stopImmediatePropagation(); };
+      self.addEventListener('message', keep);
+      there.then(() => {
+        self.removeEventListener('message', keep);
+        for (const e of early) self.dispatchEvent(new MessageEvent('message', { data: e.data as unknown, ports: [...e.ports] }));
+      }, (e: unknown) => { setTimeout(() => { throw e; }, 0); });
+    };
     const made = function (url: string | URL, how?: WorkerOptions): Worker {
       const path = pathOf(String(url));
       const file = path === null ? undefined : fileOf(path);
-      return new Worker_(file ? URL.createObjectURL(new Blob([file.bytes], { type: 'text/javascript' })) : url, how);
+      if (!file) return new Worker_(url, how);
+      const map = (JSON.parse(document.querySelector('script[type="importmap"]')?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
+      const code = linked(new TextDecoder().decode(file.bytes), map, []);
+      // Browsers start no module worker for a page without an origin. A plain one may load the module.
+      const module = how?.type === 'module';
+      const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!))});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;

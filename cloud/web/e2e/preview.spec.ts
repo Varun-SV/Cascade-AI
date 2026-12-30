@@ -18,6 +18,7 @@ const FILES: Record<string, string> = {
   'js/draw.js': `const i = new Image(); i.onload = () => { document.body.dataset.drawn = i.width; }; i.src = 'img/' + 'dot' + '.svg';
 const later = document.createElement('script'); later.src = './js/later.js'; document.head.append(later);
 const work = new Worker('js/work.js'); work.onmessage = (e) => { document.body.dataset.worked = e.data; }; work.postMessage(20);
+const own = new Worker('js/work/own.js', { type: 'module' }); own.postMessage('hello'); own.onmessage = (e) => { document.body.dataset.own = e.data; }; own.onerror = (e) => { document.body.dataset.own = e.message || 'failed'; };
 import('./late.js');
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
@@ -33,7 +34,11 @@ const card = document.createElement('div'); card.id = 'card'; const inside = car
 inside.innerHTML = '<img src="img/dot.svg">'; document.body.append(card);
 setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300);`,
   'js/later.js': `document.body.dataset.later = document.currentScript.getAttribute('src');`,
-  'js/work.js': `onmessage = (e) => postMessage(e.data + 1);`,
+  'js/work.js': `importScripts('work/add.js'); onmessage = (e) => postMessage(add(e.data));`,
+  'js/work/add.js': `self.add = (n) => n + 1;`,
+  'js/work/own.js': `import { name } from './name.js'; import { state } from './state.js'; onmessage = (e) => fetch('../../data/shop.json').then((r) => r.json()).then((d) => postMessage([e.data, name, state.n, d.name].join(' ')));`,
+  'js/work/name.js': `import { state } from './state.js'; state.n++; export const name = 'own';`,
+  'js/work/state.js': `export const state = { n: 1 };`,
   'css/night.css': '#n{color:rgb(9, 8, 7)}',
   'js/late.js': `const said = document.body.dataset;
 const ask = (url, kind, then) => { const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = kind; x.onload = () => then(x); x.send(); };
@@ -96,7 +101,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['later', 'js/later.js'], ['worked', '21'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');
