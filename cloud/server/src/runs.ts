@@ -35,7 +35,7 @@ import type { CloudEnv } from './env.js';
 import { resolveRunMcpServers } from './mcp-oauth.js';
 import { NotWaitingError, type CloudAttachment, type CloudStore } from './db.js';
 import { defaultChatTitle } from './chat-title.js';
-import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, heldCostUsd, holdCost, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
+import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, type CostHold, heldCostUsd, holdCost, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { AUTO_SKILL, getSkill, skillOffers } from './skills.js';
 import { projectGuidance } from './projects.js';
 import { copilotAccounts } from './copilot.js';
@@ -1828,17 +1828,17 @@ export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): P
   // Free/Pro allowance is claimed later, atomically, at actual session creation.
   const releaseRun = beginRun(userId, plan);
   // Every run's, with a limit for the day or not: they are all paid from the same day.
-  const releaseCost = holdCost(userId, payload.maxCostPerRunUsd ?? env.MAX_COST_PER_RUN_USD);
+  const cost = holdCost(userId, payload.maxCostPerRunUsd ?? env.MAX_COST_PER_RUN_USD);
 
   // What the run holds that must be let go however it ends — setup that
   // throws included, before the run's own cleanup is in place.
   const holds: Array<() => void> = [];
   try {
-    return await runChatTurnInner(payload, deps, holds);
+    return await runChatTurnInner(payload, deps, holds, cost);
   } finally {
     for (const release of holds) release();
     releaseRun();
-    releaseCost(); // what it did cost is in the ledger by now
+    cost.over();
   }
 }
 
@@ -2076,7 +2076,7 @@ export function sanitiseClarificationAnswers(raw: unknown[]): ClarificationAnswe
   });
 }
 
-async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, holds: Array<() => void>): Promise<ChatRunResult> {
+async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, holds: Array<() => void>, cost: CostHold): Promise<ChatRunResult> {
   const { env, store, userId, socket, signal } = deps;
   const interactive = deps.interactive !== false;
   const accountContext = deps.accountContext !== false;
@@ -2945,7 +2945,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
       : undefined;
     // The ledger takes the run's final figures, late calls included; the
     // reply keeps the /why it was answered with.
-    void recordSettledRunSpend(store, cascade.getRouter(), (settled, savedUsd) => spendEntryFromRun({
+    cost.until(recordSettledRunSpend(store, cascade.getRouter(), (settled, savedUsd) => spendEntryFromRun({
       id: assistantMessage.id, userId, conversationId: conversation.id, at: assistantMessage.createdAt,
       costUsd: Math.max(result.usage.estimatedCostUsd, settled.totalCostUsd),
       why: {
@@ -2955,7 +2955,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
         unpricedByModel: settled.untrackedByTierModel,
       },
       outcome: cancelled ? 'stopped' : 'answered',
-    }), remembered);
+    }), remembered), Math.max(result.usage.estimatedCostUsd, cascade.getRouter().getStats().totalCostUsd));
     socket.emit('run:why', { conversationId: conversation.id, messageId: assistantMessage.id, ...why });
     socket.emit('session:complete', { conversationId: conversation.id, result, cancelled });
 
@@ -2983,7 +2983,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     const failedAt = Date.now();
     // One id for the run: its row is written now and completed in place.
     const failedId = randomUUID();
-    void recordSettledRunSpend(store, cascade.getRouter(), (spent, savedUsd) =>
+    cost.until(recordSettledRunSpend(store, cascade.getRouter(), (spent, savedUsd) =>
       spent.totalCostUsd > 0 || spent.totalTokens > 0 || spent.untrackedCostCalls > 0
         ? spendEntryFromRun({
           id: failedId, userId, conversationId: conversation.id, at: failedAt, costUsd: spent.totalCostUsd,
@@ -2993,7 +2993,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
           },
           outcome: 'failed',
         })
-        : null);
+        : null), cascade.getRouter().getStats().totalCostUsd);
     socket.emit('session:error', { conversationId: conversation.id, error: message });
     throw err;
   } finally {

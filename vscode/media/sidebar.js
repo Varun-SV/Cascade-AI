@@ -310,10 +310,10 @@ function field(item) {
     return { control: box, id, note: item.note };
   }
   if (item.kind === 'model') {
-    const name = item.value && item.value !== 'auto' ? item.value : '';
-    const button = node('button', name ? name.slice(name.indexOf(':') + 1) : 'Automatic', 'pick truncate');
+    const name = item.value && !['auto', 'inherit'].includes(item.value) ? item.value : '';
+    const button = node('button', name ? name.slice(name.indexOf(':') + 1) : item.value === 'inherit' ? 'As in the terminal' : 'Automatic', 'pick truncate');
     button.type = 'button';
-    button.title = name || 'Cascade picks for each task';
+    button.title = name || (item.value === 'inherit' ? 'As it is set in Cascade’s own settings' : 'Cascade picks for each task');
     button.onclick = () => post('model', { name: item.name });
     return { control: button, id };
   }

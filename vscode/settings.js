@@ -45,8 +45,14 @@ const tokensOf = characters => Math.ceil(characters / 3.5);
 const searches = config => (config.get('webSearch') ?? true) === true;
 const searchesWithProject = config => searches(config) && config.get('webSearchWithProject') === true;
 
+/** Whether the user has set this, be it to what it is anyway. */
+const isSet = (config, name) => config.inspect?.(name)?.globalValue !== undefined;
+
 /** The settings as a request takes them. A limit that Cascade cannot keep is said, not left out: it would cost more than was allowed. */
 function runOptions(config, characters = 0, project = false, carried = false, { local = false, service } = {}) {
+  // On this computer the terminal program has settings of its own. Automatic, once chosen here, goes before them;
+  // what was never set here leaves them as they are. The website has none, and Automatic is what it does anyway.
+  const said = name => local && isSet(config, name);
   const thinking = config.get('thinking');
   const limit = config.get('spendingLimit') ?? 0;
   if (limit !== 0 && !(typeof limit === 'number' && limit >= 0.05 && limit <= 25)) {
@@ -58,7 +64,7 @@ function runOptions(config, characters = 0, project = false, carried = false, { 
   }
   const prefer = config.get('prefer');
   const chosen = Object.entries({ plan: 'modelPlan', manage: 'modelManage', work: 'modelWork' })
-    .map(([role, name]) => [role, config.get(name)]).filter(([, id]) => id && id !== 'auto');
+    .map(([role, name]) => [role, config.get(name), name]).filter(([, id, name]) => id && (id !== 'auto' || said(name))).map(([role, id]) => [role, id]);
   const only = config.get('onlyUse');
   // Several agents read what is attached, or look through the project. The usual 200,000 tokens of a run are gone at once with that.
   const tokens = Math.min(2_000_000, Math.max(project ? 1_000_000 : 0, tokensOf(characters) * 8));
@@ -66,8 +72,8 @@ function runOptions(config, characters = 0, project = false, carried = false, { 
   // What is only carried along gets none at all: such a run has nothing to look up, and no word of its own to the user.
   const web = project ? searchesWithProject(config) : carried ? false : searches(config) ? undefined : false;
   return {
-    ...(thinking !== 'auto' && thinkingLevels.includes(thinking) ? { thinking } : {}),
-    ...(['quality', 'cost'].includes(prefer) ? { prefer } : {}),
+    ...((thinking !== 'auto' || said('thinking')) && thinkingLevels.includes(thinking) ? { thinking } : {}),
+    ...(['quality', 'cost'].includes(prefer) || (prefer === 'balanced' && said('prefer')) ? { prefer } : {}),
     ...(chosen.length ? { models: Object.fromEntries(chosen) } : {}),
     ...(config.get('automaticSkills') === true ? { skills: 'auto' } : {}),
     ...(limit ? { max_cost_usd: limit } : {}),
@@ -215,4 +221,4 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
   return { count, forRequest, manage, read };
 }
 
-module.exports = { keysName, providerNames, providers, runOptions, runSettings, searchesWithProject, serviceAddress, tokensOf };
+module.exports = { isSet, keysName, providerNames, providers, runOptions, runSettings, searchesWithProject, serviceAddress, tokensOf };

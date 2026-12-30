@@ -89,7 +89,7 @@ one run, each optional and within the website's bounds:
 |---|---|
 | `thinking` | `auto`, `off`, `low`, `medium`, `high` |
 | `prefer` | `balanced`, `quality` or `cost`: what counts most when Cascade picks a model. For the model `cascade`; the other two are a choice of their own |
-| `models` | `{ "plan": …, "manage": …, "work": … }`, each a model as `provider:model`, for whoever plans, leads a part, or does the work. What is left out stays automatic. `cascade-fast` uses `manage`. A model that can't be had gives the error code `model_unavailable` |
+| `models` | `{ "plan": …, "manage": …, "work": … }`, each a model as `provider:model`, for whoever plans, leads a part, or does the work. What is left out, or `auto`, is picked by Cascade. `cascade-fast` uses `manage`. A model that can't be had gives the error code `model_unavailable` |
 | `skills` | `auto`: the run picks a skill for each of its agents where one fits, with one small extra call |
 | `max_cost_usd` | 0.05 to 25. With the keys a user saved for apps it can only lower the server's limit |
 | `max_cost_per_day_usd` | 0.05 to 1000. All runs of the account of today (UTC) together: a run gets what is left, and with nothing left none starts (`daily_budget_reached`) |

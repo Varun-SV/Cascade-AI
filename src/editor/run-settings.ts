@@ -5,7 +5,7 @@
 import { z } from 'zod';
 
 /** A model as `provider:model`. What stands after the provider is the provider's own name for it. */
-const Model = z.string().regex(/^[a-z][a-z-]{1,40}:\S{1,200}$/, 'as provider:model');
+const Model = z.union([z.literal('auto'), z.string().regex(/^[a-z][a-z-]{1,40}:\S{1,200}$/, 'as provider:model')]);
 
 /**
  * One definition for /v1 and for `cascade editor`, so that a setting means the same in both. A name
@@ -15,7 +15,10 @@ export const EditorSettingsSchema = z.object({
   thinking: z.enum(['auto', 'off', 'low', 'medium', 'high']),
   /** What counts most when a model is picked. For the balanced route. */
   prefer: z.enum(['balanced', 'quality', 'cost']),
-  /** Models of the user's own choice: who plans, who manages a section, who does the work. The others stay automatic. */
+  /**
+   * Models of the user's own choice: who plans, who manages a section, who does the work. 'auto' is a choice as
+   * well: on a computer of the user's it takes the place of a model set there. One left out changes nothing.
+   */
   models: z.object({ plan: Model, manage: Model, work: Model }).partial().strict(),
   /** 'auto': the run picks a skill for each of its agents where one fits. */
   skills: z.enum(['auto', 'none']),
@@ -39,6 +42,10 @@ export type EditorSettings = z.infer<typeof EditorSettingsSchema>;
 export const tierModels = ({ plan, manage, work }: NonNullable<EditorSettings['models']>): { t1?: string; t2?: string; t3?: string } => ({
   ...(plan ? { t1: plan } : {}), ...(manage ? { t2: manage } : {}), ...(work ? { t3: work } : {}),
 });
+
+/** The model that answers alone, if one was chosen for it. */
+export const answeringModel = (models: EditorSettings['models']): { fastAnswerModel?: string } =>
+  (models?.manage && models.manage !== 'auto' ? { fastAnswerModel: models.manage } : {});
 
 /** The search service of the user's choice, and no other: an empty entry keeps the environment's (SEARXNG_URL, …) out. */
 export const chosenSearch = ({ searxng_url, brave_key, tavily_key }: NonNullable<EditorSettings['web_search_service']>): { searxngUrl: string; braveApiKey: string; tavilyApiKey: string } =>

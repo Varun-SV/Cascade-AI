@@ -146,6 +146,21 @@ describe('cascade editor', () => {
     expect(asked!.skills!.map((s) => s.id)).toContain('code-reviewer');
   });
 
+  it('lets Automatic go before what is set here, one by one, and leaves the rest as it is', async () => {
+    const mine = { config: config({ models: { t1: 'openai:pin1', t2: 'openai:pin2' }, autoBias: 'cost', thinking: 'high' }) };
+    const run = async (cascade?: object) => {
+      let asked: CascadeRunOptions | undefined;
+      const e = start(async (o) => { asked = o; return { output: 'ok' }; }, mine);
+      e.say({ t: 'run', body: { model: 'cascade', messages, ...(cascade ? { cascade } : {}) } });
+      await e.done;
+      const c = e.seen.config!;
+      return [c.models.t1, c.models.t2, c.autoBias, c.thinking, asked!.fastAnswerModel];
+    };
+    expect(await run()).toEqual(['openai:pin1', 'openai:pin2', 'cost', 'high', undefined]);
+    expect(await run({ models: { plan: 'auto' }, prefer: 'balanced' })).toEqual(['auto', 'openai:pin2', 'balanced', 'high', undefined]);
+    expect(await run({ models: { manage: 'auto' }, thinking: 'auto' })).toEqual(['openai:pin1', 'auto', 'cost', 'auto', undefined]);
+  });
+
   it('uses the managing model for a short answer in Balanced as well', async () => {
     let asked: CascadeRunOptions | undefined;
     const e = start(async (o) => { asked = o; return { output: 'ok' }; });

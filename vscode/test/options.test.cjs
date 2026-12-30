@@ -19,7 +19,9 @@ function host({ values = {}, answers = [], here = false, there = ['chatgpt', 'op
     withProgress: async (_, work) => work(),
   };
   const secrets = { get: async k => saved.get(k), store: async (k, v) => { saved.set(k, v); } };
-  const workspace = { getConfiguration: () => ({ get: name => all[name], update: async (name, value, target) => { targets.push(target); all[name] = value; } }) };
+  const set = new Set(Object.keys(values));
+  const workspace = { getConfiguration: () => ({ get: name => all[name], inspect: name => ({ globalValue: set.has(name) ? all[name] : undefined }),
+    update: async (name, value, target) => { targets.push(target); if (value === undefined) { set.delete(name); all[name] = usual[name]; } else { set.add(name); all[name] = value; } } }) };
   const vscode = { window, workspace, env: { openExternal: async () => {} }, Uri: { parse: u => u }, ProgressLocation: {}, ConfigurationTarget: { Global: 1 } };
   const page = options({ secrets }, vscode, { onComputer: () => here, place: () => here ? { providers: there } : undefined, local: { models: async () => models }, keys: async () => keys, send });
   const settings = runSettings({ secrets }, vscode, send, page.searchService);
@@ -114,7 +116,7 @@ test('all that the page shows is a setting of the user alone, with a default it 
     assert.equal(setting?.scope, 'application', item.name);
     if (item.kind === 'model') assert.equal(setting.default, 'auto');
     else assert.ok(fits(item.name, setting.default), item.name);
-    if (item.kind === 'choice') assert.deepEqual(item.choices.map(c => c.value), setting.enum, item.name);
+    if (item.kind === 'choice') assert.deepEqual(item.choices.map(c => c.value).filter(v => v !== 'inherit'), setting.enum, item.name);
   }
   assert.ok(!(await host().page.view()).some(({ items }) => items.some(i => i.name === 'onlyUse')));
 });
@@ -133,5 +135,23 @@ test('on this computer with keys only in VS Code, the list comes from their prov
   // Where something is set up there, the program uses that and not these keys.
   const own = host({ here: true, keys, send: () => assert.fail('not asked'), answers: [undefined] });
   await own.page.pickModel('modelWork');
-  assert.deepEqual(own.asked[0].items, ['auto', '$(edit) Type a name…']);
+  assert.deepEqual(own.asked[0].items, ['inherit', 'auto', '$(edit) Type a name…']);
+});
+
+test('on this computer Automatic goes before what the terminal program is set to, and what is not set here leaves it', async () => {
+  const h = host({ here: true, answers: ['auto', 'inherit'] });
+  const items = async () => Object.fromEntries((await h.page.view()).flatMap(({ items: all }) => all).map(i => [i.name, i]));
+  assert.deepEqual([(await items()).prefer.value, (await items()).modelPlan.value, (await items()).thinking.choices[0].value], ['inherit', 'inherit', 'inherit']);
+  assert.deepEqual(await h.cascade(false, false, true), { skills: 'auto', extended_context: true });
+  await h.page.pickModel('modelPlan');
+  await h.page.set('prefer', 'balanced');
+  await h.page.set('thinking', 'auto');
+  assert.deepEqual([(await items()).prefer.value, (await items()).modelPlan.value], ['balanced', 'auto']);
+  assert.deepEqual(await h.cascade(false, false, true), { thinking: 'auto', prefer: 'balanced', models: { plan: 'auto' }, skills: 'auto', extended_context: true });
+  // The website has nothing of its own to go before.
+  assert.deepEqual(await h.cascade(), { skills: 'auto', extended_context: true });
+  await h.page.pickModel('modelPlan');
+  await h.page.set('prefer', 'inherit');
+  assert.deepEqual(await h.cascade(false, false, true), { thinking: 'auto', skills: 'auto', extended_context: true });
+  assert.ok(!(await host().page.view()).flatMap(({ items: all }) => all).some(i => i.value === 'inherit' || i.choices?.some(c => c.value === 'inherit')));
 });

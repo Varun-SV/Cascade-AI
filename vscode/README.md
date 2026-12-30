@@ -62,8 +62,9 @@ This is about cascadeai.in, where Cascade runs unless you change it. **On this c
 - It needs a desktop version of VS Code, 1.95 or newer. It has been tested on Linux. Windows and macOS are not confirmed yet.
 - Only folders on this computer can be read, not those of a remote window. A file can have up to 8 MB, and the agents read long ones in parts.
 - You can attach up to 20 items to a message, with 400,000 characters each and 1,000,000 together. That is about 10,000 lines of code in one file. What is too long for the model is shortened first.
-- A request stops at 50 cents, unless you set another limit under **Settings → Costs**. There you can also limit what all runs of a day cost together.
-- **Never want to pay for keys?** On this computer, tick only **ChatGPT plan** under **Settings → Models**. Then nothing else is used, even where it is set up. A big file, or a question about a large project, can need more.
+- A request stops at 50 cents, unless you set another limit under **Settings → Costs**. A big file, or a question about a large project, can need more. There you can also limit what all runs of a day cost together.
+- **Never want to pay for keys?** On this computer, tick only **ChatGPT plan** under **Settings → Models**. Then nothing else is used, even where it is set up.
+- **As in the terminal** in the settings means: what Cascade is set to on this computer holds. **Automatic** goes before it, for VS Code only.
 
 ## If something does not work
 

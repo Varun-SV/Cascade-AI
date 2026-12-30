@@ -28,7 +28,7 @@ import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import { type z, ZodError } from 'zod';
-import { AnswerStream, AppWorkspaceError, AppWorkspaces, AUTO_SKILL, EditorSettingsSchema, isModelRefusal, reconcileStream, RunActivity, tierModels, withoutReasoning } from '#cascade-ai';
+import { answeringModel, AnswerStream, AppWorkspaceError, AppWorkspaces, AUTO_SKILL, EditorSettingsSchema, isModelRefusal, reconcileStream, RunActivity, tierModels, withoutReasoning } from '#cascade-ai';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
@@ -182,7 +182,7 @@ export function runSettings(settings: RunSettings, ownKeys: boolean, defaultCost
     ...(day !== undefined ? { maxCostPerDayUsd: day } : {}),
     ...(skills === 'auto' ? { skillId: AUTO_SKILL } : {}),
     // One model answers a fast one: the manager's, if that was chosen.
-    ...(models ? { tierModels: tierModels(models), ...(models.manage ? { fastAnswerModel: models.manage } : {}) } : {}),
+    ...(models ? { tierModels: tierModels(models), ...answeringModel(models) } : {}),
     // The balanced route only: the other two are a choice of their own.
     ...(prefer && prefer !== 'balanced' && model === 'cascade' ? { routingMode: prefer === 'cost' ? 'fast' as const : 'quality' as const } : {}),
     ...(extended ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}),

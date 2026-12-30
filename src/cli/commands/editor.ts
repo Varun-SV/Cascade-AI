@@ -36,7 +36,7 @@ import { SpendLog } from '../../core/router/spending.js';
 import { skillOffers } from '../../skills/catalog.js';
 import { AnswerStream, reconcileStream } from '../../editor/answer-stream.js';
 import { AppWorkspaceError, AppWorkspaces, projectGuidance } from '../../editor/app-workspace.js';
-import { chosenSearch, EditorSettingsSchema, isModelRefusal, tierModels } from '../../editor/run-settings.js';
+import { answeringModel, chosenSearch, EditorSettingsSchema, isModelRefusal, tierModels } from '../../editor/run-settings.js';
 import { RunActivity } from '../../editor/run-activity.js';
 import type { BaseTool } from '../../tools/base.js';
 import { withoutReasoning } from '../../utils/reasoning.js';
@@ -145,7 +145,7 @@ export function editorConfig(config: CascadeConfig, body: EditorBody): CascadeCo
     cascadeAuto: true,
     autoBias: body.model === 'cascade-quality' ? 'quality' : asked.prefer ?? config.autoBias,
     ...(asked.models ? { models: { ...config.models, ...tierModels(asked.models) } } : {}),
-    ...(asked.thinking && asked.thinking !== 'auto' ? { thinking: asked.thinking } : {}),
+    ...(asked.thinking ? { thinking: asked.thinking } : {}),
     ...(asked.extended_context ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}),
     tools: {
       ...tools,
@@ -255,7 +255,7 @@ async function runForEditor(raw: unknown, deps: EditorDeps, projects: AppWorkspa
       ...(project ? { projectOpen: true } : {}),
       ...(body.model === 'cascade-fast' ? { fastAnswer: true } : {}),
       // Balanced answers something short by one model, too.
-      ...(body.cascade?.models?.manage ? { fastAnswerModel: body.cascade.models.manage } : {}),
+      ...answeringModel(body.cascade?.models),
       ...(body.cascade?.skills === 'auto' ? { skills: skillOffers([]) } : {}),
       signal,
       // Nothing here needs a yes: what could change something is not there to be called.

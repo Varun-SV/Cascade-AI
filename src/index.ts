@@ -16,7 +16,7 @@ export { ReasoningStream, withoutReasoning } from './utils/reasoning.js';
 export { AnswerStream, reconcileStream } from './editor/answer-stream.js';
 export type { StreamReconciliation } from './editor/answer-stream.js';
 export { RunActivity } from './editor/run-activity.js';
-export { EditorSettingsSchema, isModelRefusal, tierModels } from './editor/run-settings.js';
+export { answeringModel, EditorSettingsSchema, isModelRefusal, tierModels } from './editor/run-settings.js';
 export type { EditorSettings } from './editor/run-settings.js';
 export { AUTO_SKILL, SKILLS, getSkill, skillCatalog, skillOffers } from './skills/catalog.js';
 export type { Skill } from './skills/catalog.js';

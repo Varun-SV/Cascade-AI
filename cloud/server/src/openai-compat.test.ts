@@ -41,6 +41,8 @@ const h = vi.hoisted(() => ({
   looks: [] as Array<[string, Record<string, unknown>]>,
   /** Replies the next run writes its answer in. */
   replies: [] as Array<{ begins: 'marked' | 'unmarked'; pieces: string[] }>,
+  /** While this is pending, the calls of a run that has answered are still going. */
+  settles: undefined as Promise<void> | undefined,
   /** Lets a run go on that was asked to be SLOW. */
   go: () => {},
 }));
@@ -72,6 +74,7 @@ vi.mock('#cascade-ai', async (importOriginal) => {
     getDecisionLog(): unknown[] { return []; }
     getRouter() {
       return {
+        whenRunSettled: async () => { await h.settles; return true; },
         getStats: () => ({ costByTier: { T3: 0.001 }, tokensByTier: { T3: 5 }, totalCostUsd: 0.001, totalTokens: 5 }),
         getDelegationSavings: () => ({ savedUsd: 0.02, savedPct: 40 }),
         generate: async () => ({ content: '' }),
@@ -1184,11 +1187,44 @@ describe('/v1 routes', () => {
     const refused = await ask(1.5);
     expect(refused.status).toBe(429);
     expect((await refused.json()).error.message).toContain('still running');
-    done();
-    done();
+    done.over();
+    done.over();
     // The run above has let go of its own as well.
-    expect(heldCostUsd(userId)).toBe(0);
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
     expect((await ask(1.5)).status).toBe(200);
+  });
+
+  it('holds what a run may still cost until its late calls are in the ledger, and counts none of it twice', async () => {
+    const ask = () => post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { max_cost_per_day_usd: 2 }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    const entry = (costUsd: number) => ({ id: 'late', userId, conversationId: null, at: Date.now(), costUsd, savedUsd: 0, tokens: 1, outcome: 'answered' as const, lines: [] });
+    // A run that may cost 1.50 has answered: 0.40 is written down, and one call is still going.
+    let final!: () => void;
+    const settled = new Promise<void>((r) => { final = r; });
+    const run = holdCost(userId, 1.5);
+    store.recordSpend(entry(0.4));
+    run.until(settled.then(() => { store.replaceSpend(entry(1.3)); }), 0.4);
+    run.over();
+    expect((await ask()).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBeCloseTo(0.5, 2); // 2 - 0.4 - 1.1, not 2 - 0.4 - 1.5
+    final();
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
+    expect((await ask()).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBeCloseTo(0.7, 2);
+    // It lets go as well where the ledger could not be completed.
+    const broken = holdCost(userId, 1);
+    broken.until(Promise.reject(new Error('no')), 0);
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
+  });
+
+  it('keeps holding for a real run whose router has not settled', async () => {
+    let settle!: () => void;
+    h.settles = new Promise<void>((r) => { settle = r; });
+    const res = await post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { max_cost_usd: 0.6 }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    expect(res.status).toBe(200);
+    expect(heldCostUsd(userId)).toBeGreaterThan(0.5);
+    settle();
+    h.settles = undefined;
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
   });
 
   it('says that a chosen model cannot be had, so that the app can say where to change it', async () => {

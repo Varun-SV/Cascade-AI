@@ -1,7 +1,7 @@
 'use strict';
 
 const { CascadeError, modes } = require('./cascade');
-const { providerNames, providers } = require('./settings');
+const { isSet, providerNames, providers } = require('./settings');
 
 // The settings page of the sidebar. It shows and changes VS Code's own settings, the user's and not a
 // project's, so that both places always agree. What is said here of each is all the page knows.
@@ -16,20 +16,22 @@ const services = {
 const amount = (most, note) => ({ kind: 'amount', most, note });
 const choice = (...choices) => ({ kind: 'choice', choices: choices.map(([value, label]) => ({ value, label })) });
 const toggle = { kind: 'toggle' };
-const model = { kind: 'model' };
+// `there`: the terminal program has a setting of its own for it, which holds until something is chosen here.
+const model = { kind: 'model', there: true };
+const asThere = { value: 'inherit', label: 'As in the terminal' };
 
 const table = [
   { group: 'Answers', items: [
     { name: 'startMode', label: 'A new chat starts with', help: 'Fast uses one model. Quality can spend more for a more thorough result.',
       ...choice(['last', 'As last time'], ...modes.map(m => [m.id, m.label])) },
-    { name: 'thinking', label: 'Thinking', help: 'How much the models think before they answer. More takes longer and costs more.',
+    { name: 'thinking', there: true, label: 'Thinking', help: 'How much the models think before they answer. More takes longer and costs more.',
       ...choice(['auto', 'Automatic'], ['off', 'Off'], ['low', 'A little'], ['medium', 'More'], ['high', 'The most']) },
     { name: 'automaticSkills', label: 'Automatic skills', help: 'Where one fits, an agent works by a skill, such as reviewing code. One small extra call decides it.', ...toggle },
     { name: 'memory', label: 'Send my notes along', help: 'What you keep under Memory, and CASCADE.md once Cascade may read the project.', ...toggle },
     { name: 'extendedContext', label: 'Shorten what is too long', help: 'Without this, a message that is too long for the model fails.', ...toggle },
   ] },
   { group: 'Models', items: [
-    { name: 'prefer', label: 'Automatic picks for', help: 'What counts most when Cascade picks a model. For Balanced.',
+    { name: 'prefer', there: true, label: 'Automatic picks for', help: 'What counts most when Cascade picks a model. For Balanced.',
       ...choice(['balanced', 'Quality and cost'], ['quality', 'Quality'], ['cost', 'Low cost']) },
     { name: 'modelPlan', label: 'Planning', help: 'Plans a big task and checks the result.', ...model },
     { name: 'modelManage', label: 'Managing', help: 'Leads a part of the work. Fast uses this one, too.', ...model },
@@ -54,7 +56,7 @@ function fits(name, value) {
   const item = items.get(name);
   switch (item?.kind) {
     case 'toggle': return typeof value === 'boolean';
-    case 'choice': return item.choices.some(c => c.value === value);
+    case 'choice': return item.choices.some(c => c.value === value) || (item.there === true && value === asThere.value);
     case 'amount': return value === 0 || (typeof value === 'number' && value >= 0.05 && value <= item.most);
     case 'some': return Array.isArray(value) && value.length <= 20 && value.every(one => Object.hasOwn(providerNames, one));
     default: return false; // a model is picked from a list of its own
@@ -74,12 +76,13 @@ function options({ secrets }, vscode, { onComputer, place, local, keys, send }) 
     // What the program has, and the keys kept in VS Code, which it is given where it has none.
     const there = here ? [...place()?.providers || [], ...(await keys().catch(() => [])).map(k => k.type)] : [];
     return table.map(({ group, items: all }) => ({ group, items: all.filter(item => !item.local || here).map(item => ({
-      ...item, value: now.get(item.name),
+      ...item, value: here && item.there && !isSet(now, item.name) ? asThere.value : now.get(item.name),
+      ...(here && item.there && item.choices ? { choices: [asThere, ...item.choices] } : {}),
       ...(item.kind === 'some' ? { choices: [...new Set([...there, ...now.get(item.name) || []])].filter(p => Object.hasOwn(providerNames, p)).map(value => ({ value, label: providerNames[value] })) } : {}),
     })) }));
   }
 
-  const store = (name, value) => config().update(name, value, ConfigurationTarget.Global);
+  const store = (name, value) => config().update(name, value === asThere.value ? undefined : value, ConfigurationTarget.Global);
 
   async function set(name, value) {
     if (!fits(name, value)) throw new CascadeError('This setting does not take that value.');
@@ -153,18 +156,21 @@ function options({ secrets }, vscode, { onComputer, place, local, keys, send }) 
   async function pickModel(name) {
     const item = items.get(name);
     if (item?.kind !== 'model') return;
-    const now = config().get(name) || 'auto';
+    const here = onComputer(), unset = here && !isSet(config(), name);
+    const now = unset ? asThere.value : config().get(name) || 'auto';
+    const named = !['auto', asThere.value].includes(now);
     const found = (await window.withProgress({ location: ProgressLocation.Notification, title: 'Looking for your models…' }, models))
       .filter(m => isModel(m.id) && !notForChat.test(m.id)).sort((a, b) => a.id.localeCompare(b.id));
     const row = ({ id, name: label }) => ({ label: id.slice(id.indexOf(':') + 1), description: providerNames[id.slice(0, id.indexOf(':'))] || '', detail: label && !id.endsWith(label) && !label.startsWith('models/') ? String(label).slice(0, 120) : undefined, id });
     const picked = await window.showQuickPick([
+      ...(here ? [{ label: asThere.label, description: unset ? 'in use' : '', detail: 'The model that is set in Cascade’s own settings, if there is one.', id: asThere.value }] : []),
       { label: 'Automatic', description: now === 'auto' ? 'in use' : '', detail: 'Cascade picks for each task, by benchmarks and price.', id: 'auto' },
-      ...(now !== 'auto' && !found.some(m => m.id === now) ? [{ ...row({ id: now }), detail: 'In use, and not in the list right now' }] : []),
+      ...(named && !found.some(m => m.id === now) ? [{ ...row({ id: now }), detail: 'In use, and not in the list right now' }] : []),
       ...found.map(m => ({ ...row(m), ...(m.id === now ? { detail: 'In use' } : {}) })),
       { label: '$(edit) Type a name…', type: true },
     ], { title: 'Cascade AI · ' + item.label, matchOnDescription: true, matchOnDetail: true, placeHolder: found.length ? found.length + ' models. Type to search.' : 'No list could be had. You can type a name.' });
     if (!picked) return;
-    const id = picked.type ? (await window.showInputBox({ title: 'Cascade AI · ' + item.label, value: now === 'auto' ? '' : now, placeHolder: 'anthropic:claude-sonnet-5-6', ignoreFocusOut: true,
+    const id = picked.type ? (await window.showInputBox({ title: 'Cascade AI · ' + item.label, value: named ? now : '', placeHolder: 'anthropic:claude-sonnet-5-6', ignoreFocusOut: true,
       prompt: 'The provider, a colon, and the name the provider gives the model.',
       validateInput: text => isModel(text.trim()) ? undefined : 'Like openai:gpt-5.4 or openrouter:maker/model.' }))?.trim() : picked.id;
     if (id) await store(name, id);
