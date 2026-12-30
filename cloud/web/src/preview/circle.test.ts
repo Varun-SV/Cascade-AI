@@ -21,19 +21,28 @@ describe('modules in a circle', () => {
     const of = (name: string) => telling(`cascade-site/${name}`, new Modules(texts))!;
     expect(of('a').names).toEqual(['one', 'two', 'three', 'four', 'default']);
     expect(of('a').code).toContain('export const one = 1, two = "x;"; cascade$tell();');
-    expect(of('a').code).toContain('[() => one, () => two, () => three, () => x, () => x]');
+    expect(of('a').before).toContain('[() => one, () => two, () => three, () => x, () => x]');
     expect(of('d').code).toContain('export default class cascade$default  { run()');
     expect(of('e').code).toMatch(/const cascade\$default = \[1, 2\]\n;cascade\$tell\(\);export \{ cascade\$default as default \};$/);
-    expect(of('f').code).toContain('[() => named]');
+    expect(of('f').before).toContain('[() => named]');
     const index = of('index');
     expect(index.names).toEqual(['five', 'one', 'six', 'seven', 'two', 'three', 'four']);
-    expect(index.code).toContain('["four"], () => cascade$0["one"], () => cascade$1, () => cascade$2["default"], () => cascade$3["two"]');
+    expect(index.before).toContain('["four"], () => cascade$0["one"], () => cascade$1, () => cascade$2["default"], () => cascade$3["two"]');
     expect(of('many').code).toContain('export const list = [\n  1,\n];\n;cascade$tell();');
     expect(of('own').names).toEqual(['n']);
     expect(['a', 'own', 'count', 'set', 'pre', 'not'].map((n) => of(n).changing)).toEqual([[], [], ['n'], ['n'], ['m'], []]);
     const odd = telling('cascade-site/</script>', new Modules(all({ '</script>': 'export let $a = 0; $a++; export { $a as "</script>\u2028" };' })))!;
     expect(odd.changing[0]).toBe('$a');
-    expect(odd.code.replace('export { $a as "</script>', '') + standIn('cascade-site/</script>', odd.names)).not.toMatch(/<\/script|\u2028(?!")/);
+    expect(odd.before + odd.code.replace('export { $a as "</script>', '') + standIn('cascade-site/</script>', odd.names)).not.toMatch(/<\/script|\u2028(?!")/);
+    // One with functions tells them before what it imports runs. That is said in both ways: where the other one is only stood in for, it stays as it was.
+    const early = telling('cascade-site/e', new Modules(all({
+      e: 'import B, { a as b, c } from "cascade-site/o"; import * as o /* all */ from "cascade-site/o";import "cascade-site/o"; import z from "cascade-site/z"; import { n } from "cascade-site/o"; export { b as p } from "cascade-site/o";\nexport function f() {}',
+      o: 'export let n = 0; n++;', z: '',
+    })), new Set(['cascade-site/e', 'cascade-site/o']))!;
+    expect(early.loads.map((l) => l.load)).toEqual(['const { default: B, a: b, c } = await import("cascade-site/o");', 'const o = await import("cascade-site/o");', 'await import("cascade-site/o");']);
+    expect(early.loads[1]).toMatchObject({ name: 'cascade-site/o', still: 'import * as o   from "cascade-site/o";' });
+    expect(early.before).toMatch(/^import "cascade-site\/e";/);
+    expect(early.code).toMatch(/^; ;; import z from "cascade-site\/z"; import \{ n \} from "cascade-site\/o"; export \{ b as p \}/);
     expect(telling('cascade-site/bad', new Modules(all({ bad: 'import {' })))).toBeNull();
     expect(standIn('cascade-site/a', ['b', 'default'])).toContain('export { x0 as "b", x1 as "default" };');
   });

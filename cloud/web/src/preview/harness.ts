@@ -5,6 +5,8 @@
 // words of a page: the app checks each message's shape (frame.ts), and none of them does anything
 // but show text, a picture, or another page of the same site.
 
+import type { Telling } from './circle.js';
+
 /** What a page keeps in localStorage, sessionStorage and its cookies, by name. */
 export interface Kept { local: Record<string, string>; session: Record<string, string>; cookies: Record<string, string> }
 
@@ -12,7 +14,7 @@ export interface HarnessInput {
   /** Whether a script loads modules by names that it makes. */
   loose: boolean;
   /** Of modules that import each other in a circle, by name: the text for a worker, and what stands in for it. */
-  circles: Record<string, { code: string; standIn: string; changing: string[] }>;
+  circles: Record<string, Telling & { standIn: string }>;
   /** What the pages of the site kept so far, put in when the page is shown (hosts.ts withKept). A text: nothing. */
   kept: Kept | string | null;
   /** The attribute that names the file an element's address was made of (bundle.ts). */
@@ -338,6 +340,11 @@ function run(input: HarnessInput): void {
       return files;
     };
     let unable = false;
+    /** One of a circle, with what it imports as that has to be from here (circle.ts Load). */
+    const inRound = (name: string, within: readonly string[]): string | undefined => {
+      const it = input.circles[name];
+      return it && it.before + it.loads.map((one) => (within.includes(one.name) ? one.still : one.load)).join('') + it.code;
+    };
     /** The code with an address for each module it names. `made` are those of this worker, by name, `within` those it is in the middle of. */
     const linked = (code: string, map: Record<string, string>, made: Map<string, string>, within: readonly string[]): string => code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
       const name = JSON.parse(quoted) as string;
@@ -358,7 +365,7 @@ function run(input: HarnessInput): void {
           url = address(circle.standIn, 'text/javascript');
           if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
         } else {
-          const text = circle?.code ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
+          const text = inRound(name, [...within, name]) ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
           url = address(from[1] === 'application/json' ? text : linked(text, map, made, [...within, name]), from[1]!);
         }
         made.set(key, url);
@@ -392,7 +399,7 @@ function run(input: HarnessInput): void {
       const map = names();
       const name = `cascade-site/${path!}`;
       unable = false;
-      const code = linked(how?.type === 'module' ? input.circles[name]?.code ?? new TextDecoder().decode(file.bytes) : new TextDecoder().decode(file.bytes), map, Object.keys(input.circles).length ? new Map() : shared, [name]);
+      const code = linked(how?.type === 'module' ? inRound(name, [name]) ?? new TextDecoder().decode(file.bytes) : new TextDecoder().decode(file.bytes), map, Object.keys(input.circles).length ? new Map() : shared, [name]);
       // That has been said, and it stays silent.
       if (unable) return new Worker_(address('', 'text/javascript'));
       // Browsers start no module worker for a page without an origin. A plain one may load the module.

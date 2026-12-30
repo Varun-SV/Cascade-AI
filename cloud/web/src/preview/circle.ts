@@ -48,9 +48,30 @@ const key = (name: string): string => quoted(name.replace(/^cascade-site\//, '')
 
 const nameIn = (quoted: string): string => { try { return JSON.parse(quoted) as string; } catch { return ''; } };
 
+/** A name as it stands in an expression. */
+const plain = (name: string): string => name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+/** An import as one that runs where it stands, and the names it takes; null: it is no plain import. All of a module (`* as x`) takes none. */
+function loading(text: string, i: { ss: number; s: number; e: number; se: number }): { code: string; names: string[] | null } | null {
+  const said = text.slice(i.ss, i.s - 1).replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, ' ');
+  // What stands behind the address says how to read it: such a file is in no circle.
+  const what = /^import(?![\w$.])([^]*?)(?:(?<![\w$])from\s*)?$/.exec(said.trim())?.[1]?.trim();
+  if (what === undefined || text.slice(i.e + 1, i.se).trim()) return null;
+  const load = `await import(${text.slice(i.s - 1, i.e + 1)});`;
+  if (!what) return { code: load, names: [] };
+  const alone = /^([^\s,{}*]+)\s*(?:,|$)/.exec(what)?.[1];
+  const all = /\*\s*as\s+([^\s,{}*]+)$/.exec(what)?.[1];
+  const some = /\{([^{}]*)\}$/.exec(what)?.[1];
+  if (alone === undefined && all === undefined && some === undefined) return null;
+  const names = (some ?? '').split(',').map((one) => one.trim()).filter(Boolean).map((one) => { const [was, as] = one.split(/\s+as\s+/); return [was!, as ?? was!] as const; });
+  if (alone !== undefined) names.unshift(['default', alone]);
+  if (all !== undefined) return { code: `const ${all} = ${load}${alone === undefined ? '' : `const ${alone} = ${all}.default;`}`, names: alone === undefined ? null : ['default'] };
+  return { code: `const { ${names.map(([was, as]) => (was === as ? was : `${was}: ${as}`)).join(', ')} } = ${load}`, names: names.map(([was]) => nameIn(was) || was) };
+}
+
 /** Whether the text gives a variable another value after its first. */
 function changes(name: string, text: string): boolean {
-  const own = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  const own = plain(name);
   if (!new RegExp(`\\b(?:let|var)\\s[^;]{0,500}?(?<![\\w$.])${own}(?![\\w$])`).test(text)) return false;
   const first = text.search(new RegExp(`(?<![\\w$.])${own}(?![\\w$])`));
   const declared = (at: number): boolean => { const before = text.slice(Math.max(0, at - 500), at); return /(?:let|var)\s+$/.test(before) || (at === first && /(?:let|var)\s[^;]*$/.test(before)); };
@@ -80,6 +101,12 @@ export class Modules {
     return it;
   }
 
+  /** Those of its exports that get another value later. */
+  changing(name: string): string[] {
+    const it = this.of(name);
+    return (it?.exports ?? []).filter((e) => { if (e.ln === undefined) return false; spend(this.work, it!.text.length, 1); return changes(e.ln, it!.text); }).map((e) => e.n);
+  }
+
   /** All that a module exports, with what it passes on from others: each of those counts once, however many ways lead to it. */
   exportsOf(name: string): string[] {
     const names = new Set<string>();
@@ -95,8 +122,12 @@ export class Modules {
   }
 }
 
-/** The module as one that tells its stand-in what it exports, and the names of that. `changing` are variables that get another value later, which the stand-in may miss. Null: it cannot be read, or that is too much work. */
-export function telling(name: string, modules: Modules): { code: string; names: string[]; changing: string[] } | null {
+/** An import of one in the same circle: as it stood, and as one that runs where it stands. Which it is depends on where a worker begins: what a stand-in has is not there yet, and must not be copied. */
+export interface Load { name: string; still: string; load: string }
+export interface Telling { before: string; loads: Load[]; code: string; changing: string[] }
+
+/** The module as one that tells its stand-in what it exports, and the names of that. `changing` are variables that get another value later, which the stand-in may miss. Null: it cannot be read, or that is too much work. `round`: all that are in a circle. */
+export function telling(name: string, modules: Modules, round: ReadonlySet<string> = new Set()): (Telling & { names: string[] }) | null {
   try {
     const { text, imports, exports } = modules.of(name)!;
     const gets = new Map<string, string>();
@@ -140,13 +171,27 @@ export function telling(name: string, modules: Modules): { code: string; names: 
       if (!STAR.test(text.slice(i.ss, i.se))) continue;
       for (const n of modules.exportsOf(nameIn(text.slice(i.s - 1, i.e + 1)))) if (n !== 'default' && !gets.has(n)) gets.set(n, `${other(i)}[${quoted(n)}]`);
     }
+    // What a module imports runs before it, and may call a function of it already. So one that has such functions tells
+    // them first, and loads from there on what is in a circle with it.
+    const hoisted = exports.some((e) => e.ln !== undefined && new RegExp(`(?<![\\w$.])function\\s*\\*?\\s*${plain(e.ln)}\\s*\\(`).test(text)) || edits.some((e) => e.put === ` ${OURS}default ` && /function\s*\*?$/.test(text.slice(Math.max(0, e.at - 20), e.at)));
+    const loads: Load[] = [];
+    for (const i of hoisted ? imports : []) {
+      const its = i.d === -1 ? nameIn(text.slice(i.s - 1, i.e + 1)) : '';
+      const load = its !== name && round.has(its) ? loading(text, i) : null;
+      // One that is passed on stays as it is, and so does one that would only be copied and changes later.
+      if (!load || (load.names && modules.changing(its).some((n) => load.names!.includes(n)))) continue;
+      loads.push({ name: its, still: `${text.slice(i.ss, i.se).replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, ' ')};`, load: load.code });
+      edits.push({ at: i.ss, to: i.se, put: text.slice(i.ss, i.se).replace(/[^\n]+/g, '') });
+    }
     let code = '';
     let at = 0;
     for (const edit of edits.sort((a, b) => a.at - b.at)) { code += text.slice(at, edit.at) + edit.put; at = edit.to; }
     code += text.slice(at);
     const all = [...gets.values()].map((get) => `() => ${get}`).join(', ');
     before += `const ${OURS}tell = () => { globalThis.cascadeCircles?.[${key(name)}]?.([${all}].map((get) => { try { return get(); } catch { return undefined; } })); }; ${OURS}tell(); `;
-    return { code: `${before}${code}\n;${OURS}tell();${after}`, names: [...gets.keys()], changing };
+    // Its stand-in has to be there before it is told anything.
+    if (loads.length) before = `import ${JSON.stringify(name)};${before}`;
+    return { before, loads, code: `${code}\n;${OURS}tell();${after}`, names: [...gets.keys()], changing };
   } catch { return null; }
 }
 

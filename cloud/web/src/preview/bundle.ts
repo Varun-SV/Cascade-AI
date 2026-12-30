@@ -8,7 +8,7 @@ import type { SandboxFile } from '../sandbox/sandbox.js';
 import { isGiven } from '../../../../src/core/given-files.js';
 import { inCircle, Modules, standIn, telling } from './circle.js';
 import { digest } from './digest.js';
-import { harness } from './harness.js';
+import { harness, type HarnessInput } from './harness.js';
 import { parsePage } from './parse.js';
 
 /** The address a previewed page believes to be at. There is none: without it, its links would be the app's. */
@@ -589,12 +589,13 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   }
   const code = js.join('\n');
   // Only a worker needs these: on the page itself a browser sorts a circle out.
-  const circles: Record<string, { code: string; standIn: string; changing: string[] }> = {};
+  const circles: HarnessInput['circles'] = {};
   if (/\bWorker\s*\(/.test(code)) {
     const all = new Modules(wired);
-    for (const name of inCircle(wired)) {
-      const it = telling(name, all);
-      if (it) circles[name] = { code: put(it.code), standIn: put(standIn(name, it.names)), changing: it.changing };
+    const round = new Set(inCircle(wired));
+    for (const name of round) {
+      const it = telling(name, all, round);
+      if (it) circles[name] = { before: put(it.before), loads: it.loads, code: put(it.code), standIn: put(standIn(name, it.names)), changing: it.changing };
     }
   }
   const data: Record<string, string> = {};

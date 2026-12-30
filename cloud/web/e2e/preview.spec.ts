@@ -60,9 +60,9 @@ setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300
   'js/work/far.js': `const at = '../lazy/';\nconst [m, r] = await Promise.all([import(at + 'more.js'), fetch('far.bin')]);\npostMessage(m.default + ' ' + (await r.arrayBuffer()).byteLength);`,
   'js/work/far.bin': 'four',
   // Modules that import each other in a circle, one of them through a list of them all.
-  'js/work/round.js': `import { run } from './all.js';\nexport const by = 2;\nonmessage = (e) => postMessage(run(e.data));`,
+  'js/work/round.js': `import { run } from './all.js';\nexport const by = 2;\nexport function twice(n) { return 2 * n; }\nonmessage = (e) => postMessage(run(e.data));`,
   'js/work/all.js': `export * from './run.js';\nexport { default as plus } from './plus.js';`,
-  'js/work/run.js': `import { by } from './round.js';\nimport { plus } from './all.js';\nexport const run = (n) => n * by + plus;`,
+  'js/work/run.js': `import { by, twice } from './round.js';\nconst early = twice(500);\nimport { plus } from './all.js';\nexport const run = (n) => n * by + plus + early;`,
   'js/work/plus.js': `export default 100`,
   'js/work/own.js': `import { name } from './name.js'; import { state } from './state.js'; onmessage = (e) => fetch('../../data/shop.json').then((r) => r.json()).then((d) => postMessage([e.data, name, state.n, d.name].join(' ')));`,
   'js/work/name.js': `import { state } from './state.js'; state.n++; export const name = 'own';`,
@@ -131,7 +131,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '106'], ['lazy', 'lazy 12'], ['far', '2 4'], ['url', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '1106'], ['lazy', 'lazy 12'], ['far', '2 4'], ['url', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');
