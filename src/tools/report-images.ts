@@ -417,7 +417,7 @@ export class ViewImageTool extends WorkspaceImageTool {
       if (typeof read === 'string') return read;
       image = read.image;
     }
-    if (!options.showImage) return `The model working on this subtask cannot see images, so this is only what could be read of the page. Do not guess how it looks.\n${image.notes ?? 'It loaded, and nothing in it went wrong.'}`;
+    if (!options.showImage) return `The page was opened, but the model of this subtask sees no images. This is what could be read of it; do not guess how it looks, and say that nobody looked.\n${image.notes ?? 'It loaded, and nothing in it went wrong.'}`;
     try {
       const enhance = input['enhance'] === true;
       const view = await viewImage(image, { ...(region ? { region } : {}), grid: input['grid'] === true, enhance });

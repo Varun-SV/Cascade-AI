@@ -365,7 +365,7 @@ describe('view_image', () => {
     expect(await tool.execute({ image: 'site/index.html', width: 390.4, page: 2 }, { showImage } as never)).toMatch(/^Showing the whole image[^]*- x is not defined$/);
     expect(views).toHaveLength(1);
     const blind = await tool.execute({ image: 'site/index.html', width: 99999 }, {} as never);
-    expect(blind).toMatch(/cannot see images[^]*Do not guess how it looks\.[^]*- x is not defined$/);
+    expect(blind).toMatch(/^The page was opened[^]*do not guess how it looks[^]*- x is not defined$/);
     // A width is of a web page only.
     await tool.execute({ image: 'a.png', width: 390 }, { showImage } as never);
     expect(asked).toEqual([['site/index.html', 2, 390], ['site/index.html', undefined, 1920], ['a.png', undefined, undefined]]);
