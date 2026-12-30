@@ -9,6 +9,11 @@ on:
     paths: ['vscode/**', '.github/workflows/vscode-preview.yml']
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: The commit to test and pack. A release's own, or else the one the run is for.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -23,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:

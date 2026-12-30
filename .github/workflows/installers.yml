@@ -9,6 +9,10 @@ on:
         description: Attach the installers to the GitHub release of this version.
         type: boolean
         required: true
+      ref:
+        description: The commit to build. A release's own, or else the one the run is for.
+        type: string
+        default: ''
 
 jobs:
   build:
@@ -31,6 +35,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7

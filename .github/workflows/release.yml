@@ -25,6 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       created: ${{ steps.check.outputs.exists == 'false' }}
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -44,6 +45,22 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+
+      # Started by hand for a release that is there, this builds that release once more: from the commit
+      # its tag names, whatever has come to main since under the same version.
+      - name: Which commit the release is of
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          EXISTS: ${{ steps.check.outputs.exists }}
+        run: |
+          set -euo pipefail
+          commit="$GITHUB_SHA"
+          if [ "$EXISTS" = true ]; then commit=$(gh api "repos/$GH_REPO/commits/tags/v$VERSION" --jq .sha); fi
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The commit of v$VERSION could not be told."; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Extract release notes from CHANGELOG.md
         if: steps.check.outputs.exists == 'false'
@@ -134,6 +151,7 @@ jobs:
     uses: ./.github/workflows/installers.yml
     with:
       publish: true
+      ref: ${{ needs.release.outputs.commit }}
 
   # The VS Code extension, tested and packed as for a pull request. This part runs other people's
   # packages, and may only read.
@@ -143,6 +161,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/vscode-preview.yml
+    with:
+      ref: ${{ needs.release.outputs.commit }}
 
   attach-vscode-extension:
     name: Attach the VS Code extension
@@ -159,23 +179,29 @@ jobs:
           VERSION: ${{ needs.release.outputs.version }}
         run: |
           set -euo pipefail
+          file="cascade-ai-vscode-$VERSION.vsix"
+          # One that is there stays: people have it, and the Marketplace may, too. Packed again, the same code gives other bytes.
+          if gh release view "v$VERSION" --json assets --jq '.assets[].name' | grep -Fx "$file"; then
+            echo "::notice::$file is attached already and was left as it is."
+            exit 0
+          fi
           gh run download "$GITHUB_RUN_ID" --name cascade-ai-vscode --dir vsix
           # Named with the version, or it is not this release's.
-          test -f "vsix/cascade-ai-vscode-$VERSION.vsix"
-          gh release upload "v$VERSION" "vsix/cascade-ai-vscode-$VERSION.vsix" --clobber
+          test -f "vsix/$file"
+          gh release upload "v$VERSION" "vsix/$file"
 
-  # The same file goes to the Visual Studio Marketplace. No token is kept anywhere: GitHub vouches for this
+  # The file that is attached to the release goes to the Visual Studio Marketplace, that very one. No token is kept anywhere: GitHub vouches for this
   # workflow, and the Marketplace knows it from the publisher's page, under Trusted Publishing: this
   # repository, this file's name and this environment. Renaming one of them means changing it there, too.
   publish-vscode-extension:
     name: Publish the VS Code extension
-    needs: [release, vscode-extension]
+    needs: [release, attach-vscode-extension]
     runs-on: ubuntu-latest
     environment:
       name: marketplace
       url: https://marketplace.visualstudio.com/items?itemName=varunsv.cascade-ai-vscode
     permissions:
-      actions: read
+      contents: read
       id-token: write
     steps:
       - name: Setup Node.js
@@ -189,6 +215,6 @@ jobs:
           VERSION: ${{ needs.release.outputs.version }}
         run: |
           set -euo pipefail
-          gh run download "$GITHUB_RUN_ID" --name cascade-ai-vscode --dir vsix
+          gh release download "v$VERSION" --pattern "cascade-ai-vscode-$VERSION.vsix" --dir vsix
           # A version that is there already is left alone: a repeated run is not a failure.
           npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath "vsix/cascade-ai-vscode-$VERSION.vsix"
