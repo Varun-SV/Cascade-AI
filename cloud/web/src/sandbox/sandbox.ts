@@ -39,6 +39,8 @@ export interface BrowserSandbox {
   files(): Promise<SandboxFile[]>;
   read(path: string): Promise<Uint8Array>;
   onStatus(fn: (s: SandboxStatus, detail?: string) => void): () => void;
+  /** Told after each call that can have changed files: a script or a command does, as well as file_write. */
+  onWork?(fn: () => void): () => void;
   dispose(): void;
 }
 
@@ -110,6 +112,7 @@ function createWorkerSandbox(spec: {
   let seq = 0;
   const pending = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>();
   const listeners = new Set<(s: SandboxStatus, detail?: string) => void>();
+  const workers = new Set<() => void>();
   // One call at a time: the worker runs one thing at once anyway, and order matters to a shell.
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -192,6 +195,9 @@ function createWorkerSandbox(spec: {
         return r.ok ? { ok: true, output: String(r.output) } : { ok: false, error: String(r.error) };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        // One that failed can have written something before it did.
+        if (tool !== 'file_read' && tool !== 'file_list') for (const fn of workers) fn();
       }
     }),
     files: () => serial(async () => {
@@ -203,6 +209,7 @@ function createWorkerSandbox(spec: {
       return ask<Uint8Array>({ type: 'read', path }, spec.readLimitMs ?? 30_000);
     }),
     onStatus: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    onWork: (fn) => { workers.add(fn); return () => { workers.delete(fn); }; },
     dispose: () => { stop('The sandbox was closed.'); setStatus('idle'); },
   };
 }

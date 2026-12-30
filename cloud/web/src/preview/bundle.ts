@@ -29,11 +29,13 @@ const extension = (path: string): string => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.t
 const isPicture = (path: string): boolean => /^(image|video|audio)\//.test(MIME[extension(path)] ?? '');
 const isData = (path: string): boolean => /\.(json|csv|tsv|txt|md|xml|svg|html?|geojson)$/i.test(path);
 
+const isOwn = (p: string): boolean => !/(^|\/)(node_modules|\.[^/]+|site-packages|__pycache__)\//.test(p);
+
 /** Pages of the sandbox to show: what is a page, not what a package brought along. */
 export function sitePages(files: readonly SandboxFile[]): string[] {
   const depth = (p: string) => p.split('/').length;
   return files.map((f) => f.path)
-    .filter((p) => /\.html?$/i.test(p) && !/(^|\/)(node_modules|\.[^/]+|site-packages|__pycache__)\//.test(p))
+    .filter((p) => /\.html?$/i.test(p) && isOwn(p))
     .sort((a, b) => Number(!/(^|\/)index\.html?$/i.test(a)) - Number(!/(^|\/)index\.html?$/i.test(b)) || depth(a) - depth(b) || a.localeCompare(b));
 }
 
@@ -49,6 +51,23 @@ export function resolveRef(ref: string, base: string): string | null {
     if (part === '..') { if (!out.length) return null; out.pop(); } else if (part && part !== '.') out.push(part);
   }
   return out.join('/') || null;
+}
+
+/** The pictures of a `srcset`. An address runs to the next space, commas in it included, but not those at its end. */
+export function candidates(srcset: string): Array<{ ref: string; size: string }> {
+  const out: Array<{ ref: string; size: string }> = [];
+  let rest = srcset;
+  for (;;) {
+    rest = rest.replace(/^[\s,]+/, '');
+    const word = /^\S+/.exec(rest)?.[0];
+    if (!word) return out;
+    rest = rest.slice(word.length);
+    const ref = word.replace(/,+$/, '');
+    if (ref !== word) { out.push({ ref, size: '' }); continue; }
+    const size = /^[^,]*/.exec(rest)![0];
+    rest = rest.slice(size.length);
+    out.push({ ref, size: size.trim() });
+  }
 }
 
 const IMPORT = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(["'])([^"'\n]+)\2/g;
@@ -118,6 +137,21 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     });
   };
 
+  const doc = new DOMParser().parseFromString(await textOf(entry), 'text/html');
+  const ownMap = doc.querySelector('script[type="importmap"]');
+  let imports: Record<string, string> = {};
+  try {
+    const all = (JSON.parse(ownMap?.textContent ?? '{}') as { imports?: Record<string, unknown> }).imports ?? {};
+    imports = Object.fromEntries(Object.entries(all).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch { /* the page's own is broken: it is no use to it either way */ }
+  ownMap?.remove();
+  /** Where the page's own map leads a name, or null: by the name itself, else by the longest beginning with a / at its end. */
+  const fromMap = (ref: string): string | null => {
+    if (Object.hasOwn(imports, ref)) return imports[ref]!;
+    const prefix = Object.keys(imports).filter((k) => k.endsWith('/') && ref.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+    return prefix === undefined ? null : imports[prefix]! + ref.slice(prefix.length);
+  };
+
   // Modules find each other by name through an import map.
   const modules: Record<string, string> = {};
   const moduleName = (path: string): string => `cascade-site/${path}`;
@@ -125,9 +159,11 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const wire = async (code: string, base: string): Promise<string> => {
     js.push(code);
     return replaceAll(code, IMPORT, async (m) => {
-      const ref = m[3]!;
-      if (!/^\.{0,2}\//.test(ref)) return m[0];
-      const path = find(ref, base);
+      const given = m[3]!;
+      const mapped = fromMap(given);
+      if (mapped === null && !/^\.{0,2}\//.test(given)) return m[0];
+      // What the map says is meant from the page, not from the module.
+      const path = mapped === null ? find(given, base) : find(mapped, entry);
       if (path === null) return m[0];
       if (!sizes.has(path)) { missing.add(path); return m[0]; }
       await addModule(path);
@@ -140,7 +176,6 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     modules[moduleName(path)] = dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript');
   };
 
-  const doc = new DOMParser().parseFromString(await textOf(entry), 'text/html');
   // The frame's own rules apply. One of the page's could only break the preview, and a <base> its links.
   for (const el of doc.querySelectorAll('meta[http-equiv], base')) if (el.tagName === 'BASE' || /^(content-security-policy|refresh)$/i.test(el.getAttribute('http-equiv') ?? '')) el.remove();
 
@@ -160,7 +195,10 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     style.textContent = (await css(await textOf(path), path, [path])).replace(/<\/style/gi, '<\\/style');
     el.replaceWith(style);
   }
-  for (const el of [...doc.querySelectorAll('[style*="url("]')]) el.setAttribute('style', await css(el.getAttribute('style')!, entry));
+  for (const el of [...doc.querySelectorAll('[style]')]) {
+    const style = el.getAttribute('style')!;
+    if (/url\(/i.test(style)) el.setAttribute('style', await css(style, entry));
+  }
 
   for (const el of [...doc.querySelectorAll('script')]) {
     const module = el.getAttribute('type') === 'module';
@@ -193,10 +231,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     }
   }
   for (const el of [...doc.querySelectorAll('[srcset]')]) {
-    const parts = await Promise.all(el.getAttribute('srcset')!.split(/,\s+/).map(async (one) => {
-      const [ref = '', ...size] = one.trim().split(/\s+/);
-      return [await asData(ref, entry) ?? ref, ...size].join(' ');
-    }));
+    const parts = await Promise.all(candidates(el.getAttribute('srcset')!).map(async ({ ref, size }) => `${await asData(ref, entry) ?? ref} ${size}`.trim()));
     el.setAttribute('srcset', parts.join(', '));
   }
 
@@ -205,7 +240,6 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const assets: Record<string, string> = {};
   const data: Record<string, string> = {};
   let dataLeft = MAX_DATA_BYTES;
-  const siteRoot = entry.split('/').slice(0, -1).join('/');
   const known = new Set<string>();
   const loadText = async (path: string): Promise<string> => {
     if (path in data) return data[path]!;
@@ -215,7 +249,8 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     return data[path] = await textOf(path);
   };
   if (code.trim()) {
-    const near = source.files.map((f) => f.path).filter((p) => p !== entry && (!siteRoot || p.startsWith(`${siteRoot}/`)));
+    // Anywhere: what several pages share is often beside the page's own folder, not in it.
+    const near = source.files.map((f) => f.path).filter((p) => p !== entry && isOwn(p));
     const named = (path: string, text: string) => text.includes(path.split('/').pop()!);
     let texts = code;
     for (const path of near.filter(isData)) if (named(path, code)) texts += await loadText(path);
@@ -228,11 +263,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     el.textContent = text;
     doc.head.prepend(el);
   };
-  if (Object.keys(modules).length) {
-    const own = doc.querySelector('script[type="importmap"]');
-    let imports: Record<string, string> = {};
-    try { imports = (JSON.parse(own?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {}; } catch { /* the page's own is broken: it is no use to it either way */ }
-    own?.remove();
+  if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
   first('script', inScript(harness({ entry, assets, data })));

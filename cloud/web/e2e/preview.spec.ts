@@ -94,6 +94,27 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
   }
 });
 
+test('a website that a script writes appears while the run still works', async ({ page }) => {
+  test.setTimeout(120_000);
+  let go!: () => void;
+  const held = new Promise<void>((r) => { go = r; });
+  const model = await startModel(answerTo([{ name: 'run_code', args: { language: 'python', code: "open('index.html', 'w').write('<h1>Written by a script</h1>')" } }]),
+    // Once the script has run, the model takes its time.
+    (body) => (body.includes('"role":"tool"') && body.includes('Written by a script') ? held : undefined));
+  try {
+    await start(page, model.url, 'preview-script');
+    const card = page.getByRole('region', { name: 'Website preview' });
+    await expect(card.frameLocator('iframe').frameLocator('iframe').getByRole('heading')).toHaveText('Written by a script', { timeout: 90_000 });
+    // It is still at it: nothing has been answered yet.
+    await expect(page.getByLabel('Stop')).toBeVisible();
+    go();
+    await expect(page.locator('[data-role="assistant"]').last()).toContainText('The website is ready.', { timeout: 60_000 });
+  } finally {
+    go();
+    await model.close();
+  }
+});
+
 test('a page in the preview cannot send anything out, whatever it tries', async ({ page }) => {
   test.setTimeout(120_000);
   const hits: string[] = [];

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderOpen, FileText, ChevronRight, Loader2, Info, ShieldQuestion } from 'lucide-react';
 import {
   changedSinceReadFiles, collectChangedFiles, editDiff,
@@ -14,7 +14,7 @@ interface Props {
   awaitingConsent: boolean;
   awaitingDeviceName: string;
   /** The chat's sandbox in this tab, for a run that works in it (App passes it; null: none). */
-  sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null;
+  sandboxFor?: (runId: string, runtime: SandboxRuntime) => OwnSandbox | null;
   /** Puts words into the message box (a part of the previewed page to change). */
   onAsk?: (text: string) => void;
 }
@@ -77,17 +77,23 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
         </>
       )}
       {changed.length > 0 && <ChangedFiles files={changed} title={inSandbox ? 'Files changed in the sandbox' : 'Files changed in your workspace'} />}
-      {view && inSandbox && (() => {
-        const sandbox = sandboxFor(view.runId, runtime);
-        const version = `${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`;
-        return (
-          <>
-            <SitePreview sandbox={sandbox} version={version} {...(onAsk ? { onAsk } : {})} />
-            <SandboxFiles sandbox={sandbox} version={version} />
-          </>
-        );
-      })()}
+      {view && inSandbox && <InSandbox sandbox={sandboxFor(view.runId, runtime)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} {...(onAsk ? { onAsk } : {})} />}
     </div>
+  );
+}
+
+type OwnSandbox = Pick<BrowserSandbox, 'files' | 'read' | 'onWork'>;
+
+/** What the run makes in this tab's sandbox: a website, live, and the files. Looked up again after each of its calls. */
+function InSandbox({ sandbox, version, onAsk }: { sandbox: OwnSandbox | null; version: string; onAsk?: (text: string) => void }) {
+  const [calls, setCalls] = useState(0);
+  useEffect(() => sandbox?.onWork?.(() => setCalls((n) => n + 1)), [sandbox]);
+  const now = `${version}:${calls}`;
+  return (
+    <>
+      <SitePreview sandbox={sandbox} version={now} {...(onAsk ? { onAsk } : {})} />
+      <SandboxFiles sandbox={sandbox} version={now} />
+    </>
   );
 }
 

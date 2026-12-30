@@ -4,8 +4,11 @@ import type { AddressInfo } from 'node:net';
 export const PASS = JSON.stringify({ completeness: 'pass', correctness: 'pass', compliance: 'pass', notes: '' });
 export type Say = string | { name: string; args: object };
 
-/** A model on this computer: `answerTo` says what it answers to the last message, or which tool it calls. */
-export function startModel(answerTo: (last: string, tools: string[], all: string) => Say): Promise<{ url: string; asked: string[]; bodies: string[]; close: () => Promise<void> }> {
+/**
+ * A model on this computer: `answerTo` says what it answers to the last message, or which tool it calls.
+ * `wait`: what an answer waits for, by the request.
+ */
+export function startModel(answerTo: (last: string, tools: string[], all: string) => Say, wait: (body: string) => Promise<void> | undefined = () => undefined): Promise<{ url: string; asked: string[]; bodies: string[]; close: () => Promise<void> }> {
   const asked: string[] = [];
   const bodies: string[] = [];
   const server = http.createServer((req, res) => {
@@ -16,8 +19,9 @@ export function startModel(answerTo: (last: string, tools: string[], all: string
     }
     let body = '';
     req.on('data', (d) => { body += d; });
-    req.on('end', () => {
+    req.on('end', async () => {
       bodies.push(body);
+      await wait(body);
       const { messages, tools = [], stream } = JSON.parse(body) as { messages: Array<{ content: unknown }>; tools?: Array<{ function: { name: string } }>; stream?: boolean };
       const text = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: { text?: string }) => p.text ?? '').join('') : '');
       asked.push(text(messages.at(-1)!.content));

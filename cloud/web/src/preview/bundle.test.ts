@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_SITE_BYTES, SITE, bundlePage, resolveRef, sitePages } from './bundle';
+import { MAX_SITE_BYTES, SITE, bundlePage, candidates, resolveRef, sitePages } from './bundle';
 
 const site = (files: Record<string, string>) => ({
   files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })),
@@ -70,6 +70,36 @@ describe('one page out of a site', () => {
     expect(beside).toContain('"img/bread.png":"data:image/png');
     expect(beside).not.toContain('secret');
     expect(beside).not.toContain('other.png');
+  });
+
+  it('hands over what a page shares with others beside its folder', async () => {
+    const { html } = await bundlePage('site/pages/about.html', site({
+      'site/pages/about.html': '<img id="i"><script>fetch("../data.json"); i.src = "../img/logo.png"</script>', 'site/data.json': '{}', 'site/img/logo.png': 'L', 'site/node_modules/x/data.json': 'no',
+    }));
+    const beside = parsed(html).querySelector('script')!.textContent!;
+    expect(beside).toContain('"site/data.json"');
+    expect(beside).toContain('"site/img/logo.png":"data:image/png');
+    expect(beside).not.toContain('node_modules');
+  });
+
+  it('reads a srcset with and without spaces, and leaves commas within an address', () => {
+    expect(candidates('small.png 1x,large.png 2x')).toEqual([{ ref: 'small.png', size: '1x' }, { ref: 'large.png', size: '2x' }]);
+    expect(candidates(' a.png, b.png 300w ,data:image/png;base64,AA== 2x')).toEqual([{ ref: 'a.png', size: '' }, { ref: 'b.png', size: '300w' }, { ref: 'data:image/png;base64,AA==', size: '2x' }]);
+    expect(candidates('')).toEqual([]);
+  });
+
+  it('follows the names of the page\'s own import map to files of the site', async () => {
+    const { html, missing } = await bundlePage('site/index.html', site({
+      'site/index.html': '<script type="importmap">{"imports":{"helper":"./js/helper.js","lib/":"./vendor/","far":"https://cdn.test/far.js"}}</script><script type="module">import { h } from "helper"; import "lib/a.js"; import "far"; import "unknown";</script>',
+      'site/js/helper.js': 'import "lib/a.js"; export const h = 1', 'site/vendor/a.js': 'export {}',
+    }));
+    const doc = parsed(html);
+    expect(doc.querySelectorAll('script[type=importmap]')).toHaveLength(1);
+    const { imports } = JSON.parse(doc.querySelector('script[type=importmap]')!.textContent!) as { imports: Record<string, string> };
+    expect(imports['far']).toBe('https://cdn.test/far.js');
+    expect(decoded(imports['cascade-site/site/js/helper.js']!)).toBe('import "cascade-site/site/vendor/a.js"; export const h = 1');
+    expect(doc.querySelector('script[type=module]')!.textContent).toBe('import { h } from "cascade-site/site/js/helper.js"; import "cascade-site/site/vendor/a.js"; import "far"; import "unknown";');
+    expect(missing).toEqual([]);
   });
 
   it('takes out what would break the frame\'s rules or tell a host early', async () => {
