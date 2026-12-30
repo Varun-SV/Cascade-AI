@@ -97,3 +97,15 @@ it('takes back as many letters as Backspace was held for, also when they arrive 
   await t.type('x');
   expect(t.value()).toBe('x');
 });
+
+it('lives through colour codes, the mouse and window focus, and types none of them', async () => {
+  const t = setup();
+  await settle();
+  // Ink 6 took the whole terminal down at a colour code, as in output copied from another program.
+  await t.type('a\u001b[31mred\u001b[0mb');
+  await t.type('\u001b[I');
+  await t.type('\u001b[<0;10;20M');
+  await t.type('\u001b[O');
+  await t.type('c');
+  expect(t.value()).toBe('aredbc');
+});

@@ -376,7 +376,8 @@ const TERMINAL = 'terminal';
 
 export function Repl({ config, workspacePath, themeName, initialPrompt, identityName, startupNotice, altScreen = false }: ReplProps): React.ReactElement {
   const { exit } = useApp();
-  const { stdout, write: writeToTerminal } = useStdout();
+  const { stdout: out, write: writeToTerminal } = useStdout();
+  const stdout = out as NodeJS.WriteStream | undefined; // Ink says only that it is a stream
   const [theme, setTheme] = useState<Theme>(() => getTheme(themeName));
   const [input, setInput] = useState('');
   const [inputHistory, setInputHistory] = useState<string[]>([]);

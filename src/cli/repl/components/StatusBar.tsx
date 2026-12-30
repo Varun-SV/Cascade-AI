@@ -49,8 +49,8 @@ export function shortModel(id: string | undefined): string {
 function StatusBarInternal({
   theme, tierModels, tokens, costUsd, savedUsd = 0, isExecuting, autonomy = 'manual', checkpoint, elapsedMs, unpricedCalls = 0, usingChatGptPlan = false,
 }: StatusBarProps): React.ReactElement {
-  const { stdout } = useStdout();
-  const width = stdout?.columns ?? 100;
+  // Ink says only that it is a stream; without a terminal there are no columns.
+  const width = (useStdout().stdout as NodeJS.WriteStream | undefined)?.columns ?? 100;
 
   const mode = autonomy === 'auto' ? 'AUTO' : 'ASKS FIRST';
   const left = ` ◆ CASCADE · ${mode}${checkpoint ? ` · ↺ #${checkpoint}` : ''}${usingChatGptPlan ? ` · ${USING_PLAN_LABEL}` : ''} `;
