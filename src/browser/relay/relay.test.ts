@@ -27,10 +27,10 @@ function fakeAgent() {
   return agent;
 }
 
-function setup(tabWs: string, over: Partial<RequestEnforcer> = {}) {
+function setup(tabWs: string, over: Partial<RequestEnforcer> = {}, more: Partial<Parameters<typeof createDeviceRelay>[0]> = {}) {
   const lease = createTabLease();
   lease.promote(lease.reserve()!, { expiresAt: Date.now() + 60_000 });
-  const relay = createDeviceRelay({ tabWs, consent: makeConsent(['https://a.test']), lease, enforcer: { ...enforcer, ...over }, pageEnd: 'close' });
+  const relay = createDeviceRelay({ tabWs, consent: makeConsent(['https://a.test']), lease, enforcer: { ...enforcer, ...over }, pageEnd: 'close', ...more });
   return { lease, relay, agent: fakeAgent() };
 }
 
@@ -1019,9 +1019,11 @@ describe('an agent that lets go of a child', () => {
   const answer = (out: string[], id: number) => vi.waitFor(() => { const m = all(out).find((x) => x.id === id); expect(m).toBeDefined(); return m!; });
   const letGo = (id: number, params: object, sessionId = 'cascade-tab-1') => JSON.stringify({ id, method: 'Target.detachFromTarget', params, sessionId });
 
-  async function serving(...children: ReturnType<typeof attached>[]) {
-    const tab = await answeringTab(new Set());
-    const { lease, relay, agent } = setup(tab.url);
+  const serving = (...children: ReturnType<typeof attached>[]) => servingWith(new Set(), {}, ...children);
+  const servingWith = (held: Set<string>, results: Record<string, object>, ...children: ReturnType<typeof attached>[]) => servingOn({}, held, results, ...children);
+  async function servingOn(opts: { over?: Partial<RequestEnforcer>; more?: Parameters<typeof setup>[2] }, held: Set<string>, results: Record<string, object>, ...children: ReturnType<typeof attached>[]) {
+    const tab = await answeringTab(held, results);
+    const { lease, relay, agent } = setup(tab.url, opts.over, opts.more);
     const out = sent(agent);
     const served = relay.serve(agent as unknown as WebSocket);
     agent.emit('message', evaluate(1));
@@ -1120,6 +1122,94 @@ describe('an agent that lets go of a child', () => {
     await settle();
     expect(all(s.out.slice(told)).map((m) => [m.method, m.params?.['sessionId']])).toEqual([['Target.attachedToTarget', 'other-1']]);
     await s.done();
+  });
+
+  it('gives up what was still asked there: an error at once, and never the value that comes later (review of #562)', async () => {
+    const held = new Set(['Runtime.callFunctionOn']);
+    const s = await servingWith(held, { 'Runtime.callFunctionOn': { result: { type: 'string', value: 'LATE' } } },
+      attached('frame-1', undefined, 'iframe'), attached('worker-1', 'frame-1', 'worker'), attached('other-1'));
+    const call = (id: number, sessionId: string) => JSON.stringify({ id, method: 'Runtime.callFunctionOn', params: { functionDeclaration: 'function(){}', executionContextId: 1 }, sessionId });
+    for (const [id, on] of [[2, 'frame-1'], [3, 'worker-1'], [4, 'other-1']] as const) s.agent.emit('message', call(id, on));
+    await vi.waitFor(() => expect(s.tab.methods.filter((m) => m === 'Runtime.callFunctionOn')).toHaveLength(3));
+    const told = s.out.length;
+    s.agent.emit('message', letGo(5, { sessionId: 'frame-1' }));
+    await answer(s.out, 5);
+    // Before the browser has said a word, and before the notice, as for any command of a session that ends.
+    expect(all(s.out.slice(told)).map((m) => [m.id, m.method, m.error?.message.includes('let go')])).toEqual([
+      [2, undefined, true], [3, undefined, true], [undefined, 'Target.detachedFromTarget', undefined], [5, undefined, undefined],
+    ]);
+    s.tab.release();
+    // The one that is not below it gets its answer, and nothing stands in its way.
+    expect((await answer(s.out, 4)) as object).toMatchObject({ result: { result: { value: 'LATE' } } });
+    await settle();
+    expect(all(s.out).filter((m) => m.id === 2 || m.id === 3)).toHaveLength(2);
+    expect(JSON.stringify(all(s.out).filter((m) => m.id !== 4))).not.toContain('LATE');
+    await s.done();
+  });
+
+  it('takes no further step of a command it has given up', async () => {
+    const s = await servingWith(new Set(['Page.getNavigationHistory']), { 'Page.getNavigationHistory': { currentIndex: 1, entries: [{ id: 7, url: 'https://a.test/before' }] } }, attached('frame-1', undefined, 'iframe'));
+    s.agent.emit('message', JSON.stringify({ id: 2, method: 'Page.navigateToHistoryEntry', params: { entryId: 7 }, sessionId: 'frame-1' }));
+    await vi.waitFor(() => expect(s.tab.methods).toContain('Page.getNavigationHistory'));
+    s.agent.emit('message', letGo(3, { sessionId: 'frame-1' }));
+    expect((await answer(s.out, 2)).error?.message).toContain('let go');
+    s.tab.release();
+    await settle();
+    expect(s.tab.methods).not.toContain('Page.navigateToHistoryEntry');
+    expect(all(s.out).filter((m) => m.id === 2)).toHaveLength(1);
+    await s.done();
+  });
+
+  const evaluateOn = (id: number, sessionId: string) => JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: '1' }, sessionId });
+  const register = (id: number, sessionId: string) => JSON.stringify({ id, method: 'Page.addScriptToEvaluateOnNewDocument', params: { source: '1' }, sessionId });
+
+  it('sends nothing for a command it gives up before the browser had it (review of #569)', async () => {
+    let atBarrier = 0;
+    let open!: () => void;
+    const barrier = new Promise<void>((r) => { open = r; });
+    const beforeForward = async (c: unknown) => { if ((c as { sessionId?: string }).sessionId) { atBarrier++; await barrier; } };
+    const ends: string[] = [];
+    const s = await servingOn({ more: { beforeForward, pageEnd: 'blank' }, over: { endPageActivity: async (mode) => { ends.push(mode); return true; } } },
+      new Set(), {}, attached('frame-1', undefined, 'iframe'), attached('other-1'));
+    s.agent.emit('message', evaluateOn(2, 'frame-1'));
+    s.agent.emit('message', register(3, 'frame-1'));
+    s.agent.emit('message', evaluateOn(4, 'other-1'));
+    await vi.waitFor(() => expect(atBarrier).toBe(3));
+    s.agent.emit('message', letGo(5, { sessionId: 'frame-1' }));
+    for (const id of [2, 3]) expect((await answer(s.out, id)).error?.message).toContain('let go');
+    open();
+    expect((await answer(s.out, 4)).error).toBeUndefined();
+    await settle();
+    expect(s.tab.frames.filter((f) => f.sessionId === 'frame-1').map((f) => f.method).filter((m) => m === 'Runtime.evaluate' || m.startsWith('Page.'))).toEqual([]);
+    expect(all(s.out).filter((m) => m.id === 2 || m.id === 3)).toHaveLength(2);
+    await s.done();
+    // It never had the script either. One that it may have keeps the page from being used again.
+    expect(ends).toEqual(['blank']);
+  });
+
+  it('nor for one that is let go in the same breath, with nothing held up', async () => {
+    const s = await serving(attached('frame-1', undefined, 'iframe'), attached('other-1'));
+    s.agent.emit('message', evaluateOn(2, 'frame-1'));
+    s.agent.emit('message', evaluateOn(3, 'other-1'));
+    s.agent.emit('message', letGo(4, { sessionId: 'frame-1' }));
+    expect((await answer(s.out, 2)).error?.message).toContain('let go');
+    expect((await answer(s.out, 3)).error).toBeUndefined();
+    await settle();
+    expect(s.tab.frames).not.toContainEqual({ method: 'Runtime.evaluate', sessionId: 'frame-1' });
+    expect(s.tab.frames).toContainEqual({ method: 'Runtime.evaluate', sessionId: 'other-1' });
+    await s.done();
+  });
+
+  it('still knows of a script that was being registered there, whose name only the late reply tells', async () => {
+    const s = await servingWith(new Set(['Page.addScriptToEvaluateOnNewDocument']), {}, attached('frame-1', undefined, 'iframe'));
+    s.agent.emit('message', JSON.stringify({ id: 2, method: 'Page.addScriptToEvaluateOnNewDocument', params: { source: '1' }, sessionId: 'frame-1' }));
+    await vi.waitFor(() => expect(s.tab.methods).toContain('Page.addScriptToEvaluateOnNewDocument'));
+    s.agent.emit('message', letGo(3, { sessionId: 'frame-1' }));
+    expect((await answer(s.out, 2)).error?.message).toContain('let go');
+    s.tab.release();
+    await settle();
+    await s.done();
+    expect(s.tab.frames).toContainEqual({ method: 'Page.removeScriptToEvaluateOnNewDocument', sessionId: 'frame-1' });
   });
 
   it('works while the user has the tab, whose page waits for it, but not for one that came meanwhile', async () => {
