@@ -15,9 +15,9 @@ import { build } from 'tsup';
 
 const dir = fileURLToPath(new URL('./src/tools/sandbox/', import.meta.url));
 const bundle = `${dir}wasm-sandbox-worker.cjs`;
-/** A folder for each run that uses the bundle, named by its process. */
-const runs = `${dir}.runs`;
-const mine = path.join(runs, String(process.pid));
+/** Each run that uses the bundle has a folder of its own beside it, named by its process: the runs share nothing else. */
+const RUN = 'wasm-sandbox-worker.run-';
+const mine = `${dir}${RUN}${process.pid}`;
 
 export async function setup(): Promise<void> {
   fs.mkdirSync(mine, { recursive: true });
@@ -42,12 +42,13 @@ export async function setup(): Promise<void> {
 
 export function teardown(): void {
   fs.rmSync(mine, { recursive: true, force: true });
-  if (fs.readdirSync(runs).some((pid) => alive(Number(pid)))) return;
+  const others = fs.readdirSync(dir).filter((name) => name.startsWith(RUN));
+  if (others.some((name) => alive(Number(name.slice(RUN.length))))) return;
+  // What is left is of runs that were killed.
+  for (const name of others) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   fs.rmSync(bundle, { force: true });
-  fs.rmSync(runs, { recursive: true, force: true });
 }
 
-/** A run that was killed leaves its folder behind, and is not waited for. */
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
