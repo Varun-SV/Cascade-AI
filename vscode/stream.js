@@ -180,6 +180,8 @@ async function stream(body, access, signal, onText, send = fetch, onActivity, on
       // Only the program on this computer says these, and its words are for the user.
       if (reason === 'local_failure' && typeof frame.error.message === 'string') throw new CascadeError(frame.error.message.slice(0, 600));
       if (reason === 'no_provider_keys') throw new CascadeError('Cascade on this computer has no AI provider yet. Choose one with Cascade AI: Where Cascade Runs, or add a key with Cascade AI: Provider Keys.');
+      if (reason === 'daily_budget_reached') throw new CascadeError('Your spending limit for today is reached. Raise it in the settings, or go on tomorrow.');
+      if (reason === 'model_unavailable') throw new CascadeError('A model that you chose cannot be used right now. Open the settings and pick another, or Automatic.');
       if (reason === 'rate_limit_exceeded') throw new CascadeError(responseError(429));
       throw new CascadeError('Cascade stopped the run. Check your provider settings and usage limits.');
     }

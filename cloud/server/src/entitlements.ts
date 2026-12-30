@@ -267,7 +267,43 @@ export function beginRun(userId: string, plan: string): () => void {
   };
 }
 
+// What the runs that are going may still cost: a day's limit counts it as spent, or runs side by side
+// would each be given all that is left. In memory, like activeRuns, and for the same reason.
+const heldCost = new Map<string, number>();
+export const heldCostUsd = (userId: string): number => heldCost.get(userId) ?? 0;
+export interface CostHold {
+  /**
+   * The run has answered, and `spentUsd` of it is in the ledger. Calls that were still going can add to
+   * that: the rest stays held until `settled`, when the ledger has the final figure, however that ends.
+   */
+  until(settled: Promise<unknown>, spentUsd: number): void;
+  /** The run is over. Lets go, unless its spending is still being settled. */
+  over(): void;
+}
+/** Holds what a run may cost, for as long as it can still cost something the ledger does not know of. */
+export function holdCost(userId: string, usd: number): CostHold {
+  let mine = 0;
+  const hold = (next: number): void => {
+    const all = heldCostUsd(userId) - mine + next;
+    mine = next;
+    if (all > 1e-9) heldCost.set(userId, all); else heldCost.delete(userId);
+  };
+  hold(Math.max(0, usd));
+  let settling = false;
+  return {
+    until(settled, spentUsd) {
+      if (settling) return;
+      settling = true;
+      hold(Math.max(0, mine - Math.max(0, spentUsd)));
+      const done = (): void => hold(0);
+      settled.then(done, done);
+    },
+    over() { if (!settling) hold(0); },
+  };
+}
+
 /** Test-only escape hatch — activeRuns is module-level state that otherwise leaks between tests. */
 export function _resetActiveRunsForTests(): void {
   activeRuns.clear();
+  heldCost.clear();
 }

@@ -34,6 +34,13 @@ Already saved keys for apps? Check **Settings → Connected apps → Provider ke
 4. Press **Stop** during an answer. No `cascade editor` process may be left a few seconds later.
 5. **Where Cascade Runs → cascadeai.in** goes back. Each place asks for the project separately.
 
+### Settings
+
+1. Open the account icon → **Settings**. Change a few, and compare with **All in VS Code’s settings**: both show the same.
+2. Under **Models**, click **Working** and pick a model. The next answer in Balanced names it below.
+3. On this computer, tick only **ChatGPT plan**. Each answer costs $0, and signing out of ChatGPT gives an error and no answer by a key.
+4. Set **Most a day may cost** to 0.05 and ask until it is used up. The next message is refused, with the reason.
+
 ## 3. Test with your own project
 
 Live messages can incur charges. Start small. The offline demo in **Account and tools** opens a built-in sample report without a network call.

@@ -12,7 +12,7 @@ exports.run = async function run() {
   const fs = require('node:fs');
   const path = require('node:path');
   for (const file of ['media/sidebar.html', 'media/sidebar.css', 'media/sidebar.js', 'media/icon.png',
-    'auth.js', 'activity.js', 'media/activity.js', 'chat.js', 'context.js', 'stream.js', 'private.js', 'project.js', 'project-worker.js', 'access.js', 'memory.js', 'local.js', 'place.js', 'network.js']) {
+    'auth.js', 'activity.js', 'media/activity.js', 'chat.js', 'context.js', 'stream.js', 'private.js', 'project.js', 'project-worker.js', 'access.js', 'memory.js', 'local.js', 'place.js', 'network.js', 'options.js']) {
     assert.ok(fs.existsSync(path.join(extension.extensionPath, file)), 'Installed ' + file);
   }
   assert.equal(extension.packageJSON.version, manifest.version);

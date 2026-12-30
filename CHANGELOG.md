@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- **VS Code: a settings page in the sidebar**, under the account icon. New are: a model of your choice for planning, managing and working, picked from a list; what counts most when Cascade picks; what may be used on this computer, such as only your ChatGPT plan; a limit for what a day may cost; your own search service (Tavily, Brave or SearXNG); automatic skills; and the mode a new chat starts with. They work on cascadeai.in and on this computer alike.
+- **For apps that use Cascade's API:** `prefer`, `models`, `skills`, `max_cost_per_day_usd` and `web_search_service` in a request's `cascade` settings.
+
 ### Fixed
 - **VS Code on a company network:** when cascadeai.in cannot be reached, the message says what was in the way (the proxy, a certificate of the company's own, a sign-in or block page) and what to try. **Details** shows a log for your IT, without keys or anything you sent.
 - **VS Code on this computer:** the terminal program gets the proxy from VS Code's settings and trusts the certificates that this computer trusts.

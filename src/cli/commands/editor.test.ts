@@ -16,7 +16,7 @@ const messages = [{ role: 'user' as const, content: 'What is the VAT rate?' }];
 type Frame = { choices?: Array<{ delta: { content?: string }; finish_reason: string | null }>; error?: { code: string; message: string }; cascade?: Record<string, any>; usage?: { total_tokens: number } };
 type Message = { v: number; t: string; frame?: Frame; [k: string]: unknown };
 
-function start(run: (options: CascadeRunOptions, on: EventEmitter & { tools: BaseTool[] }) => Promise<Partial<CascadeRunResult>>, opts: { config?: CascadeConfig; ollama?: boolean } = {}) {
+function start(run: (options: CascadeRunOptions, on: EventEmitter & { tools: BaseTool[] }) => Promise<Partial<CascadeRunResult>>, opts: { config?: CascadeConfig; ollama?: boolean; models?: Array<{ provider: string; id: string; name: string }> } = {}) {
   const input = new PassThrough();
   const said: Message[] = [];
   const seen: { config?: CascadeConfig; closed?: true } = {};
@@ -28,6 +28,7 @@ function start(run: (options: CascadeRunOptions, on: EventEmitter & { tools: Bas
     flushed: async () => { await new Promise((r) => setTimeout(r, 20)); written = said.length; },
     loadConfig: async () => opts.config ?? config(),
     ollamaAnswers: async () => opts.ollama === true,
+    models: async (c) => { seen.config = c; return opts.models ?? []; },
     createCascade: (c) => {
       seen.config = c;
       const fake = Object.assign(new EventEmitter(), { tools: [] as BaseTool[] });
@@ -130,6 +131,65 @@ describe('cascade editor', () => {
     e.say({ t: 'status' });
     await e.done;
     expect(e.said).toEqual([{ v: 1, t: 'status', version: expect.any(String), ready: true, providers: ['openai', 'openai-compatible'] }, { v: 1, t: 'end' }]);
+  });
+
+  it('takes the user\'s settings: models, what counts, limits, skills, the search service', async () => {
+    let asked: CascadeRunOptions | undefined;
+    const e = start(async (o) => { asked = o; return { output: 'ok' }; }, { config: config({ budget: { dailyBudgetUsd: 5 } }) });
+    e.say({ t: 'run', body: { model: 'cascade-fast', messages, cascade: { prefer: 'cost', models: { plan: 'openai:big', manage: 'openai:mid' }, max_cost_per_day_usd: 2, skills: 'auto', web_search_service: { tavily_key: 'tvly' } } } });
+    await e.done;
+    const c = e.seen.config!;
+    expect([c.autoBias, c.models.t1, c.models.t2, c.models.t3, c.budget.dailyBudgetUsd, c.tools.webSearch?.tavilyApiKey]).toEqual(['cost', 'openai:big', 'openai:mid', undefined, 2, 'tvly']);
+    expect(asked!.fastAnswerModel).toBe('openai:mid');
+    // The service of the user's choice alone: one in the environment would be asked first.
+    expect([c.tools.webSearch?.searxngUrl, c.tools.webSearch?.braveApiKey]).toEqual(['', '']);
+    expect(asked!.skills!.map((s) => s.id)).toContain('code-reviewer');
+  });
+
+  it('lets Automatic go before what is set here, one by one, and leaves the rest as it is', async () => {
+    const mine = { config: config({ models: { t1: 'openai:pin1', t2: 'openai:pin2' }, autoBias: 'cost', thinking: 'high' }) };
+    const run = async (cascade?: object) => {
+      let asked: CascadeRunOptions | undefined;
+      const e = start(async (o) => { asked = o; return { output: 'ok' }; }, mine);
+      e.say({ t: 'run', body: { model: 'cascade', messages, ...(cascade ? { cascade } : {}) } });
+      await e.done;
+      const c = e.seen.config!;
+      return [c.models.t1, c.models.t2, c.autoBias, c.thinking, asked!.fastAnswerModel];
+    };
+    expect(await run()).toEqual(['openai:pin1', 'openai:pin2', 'cost', 'high', undefined]);
+    expect(await run({ models: { plan: 'auto' }, prefer: 'balanced' })).toEqual(['auto', 'openai:pin2', 'balanced', 'high', undefined]);
+    expect(await run({ models: { manage: 'auto' }, thinking: 'auto' })).toEqual(['openai:pin1', 'auto', 'cost', 'auto', undefined]);
+  });
+
+  it('uses the managing model for a short answer in Balanced as well', async () => {
+    let asked: CascadeRunOptions | undefined;
+    const e = start(async (o) => { asked = o; return { output: 'ok' }; });
+    e.say({ t: 'run', body: { model: 'cascade', messages, cascade: { models: { manage: 'openai:mid' } } } });
+    await e.done;
+    expect([asked!.fastAnswer, asked!.fastAnswerModel]).toEqual([undefined, 'openai:mid']);
+  });
+
+  it('never uses what the settings rule out, not even where nothing else is there', async () => {
+    const run = async (own: object[], use: string[], providers?: unknown) => {
+      const e = start(async () => ({ output: 'ok' }), { config: config({ providers: own }) });
+      e.say({ t: 'run', body: { model: 'cascade', messages, cascade: { use }, ...(providers ? { providers } : {}) } });
+      await e.done;
+      return e.seen.config?.providers.map((p) => p.type) ?? e.frames()[0]!.error!.message;
+    };
+    const both = [{ type: 'openai', apiKey: 'sk-own' }, { type: 'anthropic', apiKey: 'sk-ant' }];
+    expect(await run(both, ['anthropic'])).toEqual(['anthropic']);
+    expect(await run(both, ['chatgpt'])).toMatch(/Nothing that your settings allow/);
+    // The keys in VS Code fall under it as well.
+    expect(await run([], ['chatgpt'], [{ type: 'openai', apiKey: 'sk-vscode' }])).toMatch(/Nothing that your settings allow/);
+    expect(await run([], ['openai'], [{ type: 'openai', apiKey: 'sk-vscode' }])).toEqual(['openai']);
+  });
+
+  it('lists the models of what is set up, and none of what is not', async () => {
+    const e = start(async () => ({}), { models: [{ provider: 'openai', id: 'gpt', name: 'GPT' }, { provider: 'ollama', id: 'llama', name: 'Llama' }], config: config({ providers: [{ type: 'ollama' }, { type: 'openai', apiKey: 'sk-own' }] }) });
+    e.say({ t: 'models' });
+    await e.done;
+    expect(e.said[0]).toEqual({ v: 1, t: 'models', models: [{ id: 'openai:gpt', name: 'GPT' }] });
+    expect(JSON.stringify(e.said)).not.toContain('sk-own');
   });
 
   it('an unknown setting is refused, in words for the user', async () => {

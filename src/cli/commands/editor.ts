@@ -8,10 +8,11 @@
 //  and no key: only the program that started it can reach it, and it ends with that program.
 //
 //    in   { v: 1, t: 'status' }                 what is set up here; no model is called
+//         { v: 1, t: 'models' }                 the models that can be chosen; none is called
 //         { v: 1, t: 'run', body }              the body the extension would send to /v1
 //         { v: 1, t: 'workspace', key, frame }  what the run asked of the open project
 //         the end of the input                  stop
-//    out  { v: 1, t: 'status', … }
+//    out  { v: 1, t: 'status', … } or { v: 1, t: 'models', … }
 //         { v: 1, t: 'frame', frame }           a frame as /v1 streams it
 //         { v: 1, t: 'end' }
 //
@@ -29,9 +30,13 @@ import { CASCADE_VERSION, OLLAMA_BASE_URL } from '../../constants.js';
 import { ConfigManager, hasUsableProvider } from '../../config/index.js';
 import { globalDir } from '../../config/project-state.js';
 import { Cascade } from '../../core/cascade.js';
+import { azureModelForDeployment } from '../../providers/azure.js';
+import { CascadeRouter } from '../../core/router/index.js';
 import { SpendLog } from '../../core/router/spending.js';
+import { skillOffers } from '../../skills/catalog.js';
 import { AnswerStream, reconcileStream } from '../../editor/answer-stream.js';
 import { AppWorkspaceError, AppWorkspaces, projectGuidance } from '../../editor/app-workspace.js';
+import { answeringModel, chosenSearch, EditorSettingsSchema, isModelRefusal, tierModels } from '../../editor/run-settings.js';
 import { RunActivity } from '../../editor/run-activity.js';
 import type { BaseTool } from '../../tools/base.js';
 import { withoutReasoning } from '../../utils/reasoning.js';
@@ -40,14 +45,7 @@ import { cliProviderText, explainStartupError } from '../net-error.js';
 const Body = z.object({
   model: z.enum(['cascade', 'cascade-fast', 'cascade-quality']),
   messages: z.array(z.object({ role: z.enum(['system', 'user', 'assistant']), content: z.string() })).min(1),
-  cascade: z.object({
-    thinking: z.enum(['auto', 'off', 'low', 'medium', 'high']),
-    max_cost_usd: z.number().min(0.05).max(25),
-    max_tokens_per_run: z.number().int().min(1_000).max(2_000_000),
-    web_search: z.boolean(),
-    extended_context: z.boolean(),
-    workspace: z.boolean(),
-  }).partial().strict().optional(),
+  cascade: EditorSettingsSchema.optional(),
   /** Keys that the extension keeps. For a computer where nothing is set up. */
   providers: z.array(z.object({
     type: z.enum(['anthropic', 'openai', 'gemini', 'openrouter', 'openai-compatible']), apiKey: z.string().min(1), baseUrl: z.string().url().optional(),
@@ -69,6 +67,8 @@ export interface EditorDeps {
   loadConfig(): Promise<CascadeConfig>;
   createCascade(config: CascadeConfig): EditorCascade;
   ollamaAnswers(baseUrl: string | undefined): Promise<boolean>;
+  /** Those the providers list. Asks each for its list, which costs nothing. */
+  models(config: CascadeConfig): Promise<Array<{ provider: string; id: string; name: string }>>;
   input: NodeJS.ReadableStream;
   /** One line of output. */
   out(line: string): void;
@@ -107,6 +107,15 @@ export function defaultEditorDeps(): EditorDeps {
     ollamaAnswers: async (baseUrl = OLLAMA_BASE_URL) => {
       try { return (await fetch(new URL('/api/tags', baseUrl), { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     },
+    models: async (config) => {
+      // Azure has no list to ask, and whether it is there is tried with a paid call. Its models are the ones set up.
+      const azure = config.providers.flatMap((p) => azureModelForDeployment(p) ?? []);
+      const others = config.providers.filter((p) => p.type !== 'azure');
+      if (!others.length) return azure;
+      const router = new CascadeRouter();
+      await router.init({ ...config, providers: others, models: {} });
+      return [...azure, ...router.getAvailableModels().filter((m) => m.provider !== 'azure')];
+    },
     input: process.stdin,
     out: (line) => { write(line + '\n'); },
     flushed: () => new Promise((resolve) => { write('', () => { resolve(); }); }),
@@ -127,17 +136,20 @@ export function editorConfig(config: CascadeConfig, body: EditorBody): CascadeCo
   const web = asked.web_search ?? !asked.workspace;
   const { mcpServers: _servers, mcpTrusted: _trusted, remoteBrowser: _browser, ...tools } = config.tools;
   const least = (a: number | undefined, b: number | undefined) => (a === undefined ? b : b === undefined ? a : Math.min(a, b));
+  const day = least(config.budget?.dailyBudgetUsd, asked.max_cost_per_day_usd);
   const cost = least(config.budget?.maxCostPerRunUsd, asked.max_cost_usd) ?? USUAL_COST_USD;
   return {
     ...config,
     hooks: {},
     keysPlace: 'VS Code, with "Cascade AI: Where Cascade Runs"',
     cascadeAuto: true,
-    ...(body.model === 'cascade-quality' ? { autoBias: 'quality' as const } : {}),
-    ...(asked.thinking && asked.thinking !== 'auto' ? { thinking: asked.thinking } : {}),
+    autoBias: body.model === 'cascade-quality' ? 'quality' : asked.prefer ?? config.autoBias,
+    ...(asked.models ? { models: { ...config.models, ...tierModels(asked.models) } } : {}),
+    ...(asked.thinking ? { thinking: asked.thinking } : {}),
     ...(asked.extended_context ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}),
     tools: {
       ...tools,
+      ...(asked.web_search_service ? { webSearch: chosenSearch(asked.web_search_service) } : {}),
       shellAllowlist: [],
       browserEnabled: false,
       enabledTools: web ? ['web_search', ...(asked.workspace ? [] : ['web_fetch'])] : [],
@@ -149,6 +161,7 @@ export function editorConfig(config: CascadeConfig, body: EditorBody): CascadeCo
     budget: {
       ...config.budget,
       maxCostPerRunUsd: cost,
+      ...(day !== undefined ? { dailyBudgetUsd: day } : {}),
       ...(asked.max_tokens_per_run !== undefined ? { maxTokensPerRun: asked.max_tokens_per_run } : {}),
     },
   };
@@ -183,8 +196,15 @@ async function runForEditor(raw: unknown, deps: EditorDeps, projects: AppWorkspa
 
   const here = await deps.loadConfig();
   const own = await usable(here, deps);
-  const saved: CascadeConfig = { ...here, providers: own.length ? own : body.providers ?? [] };
-  if (!saved.providers.length) {
+  // What the user has ruled out is never used, not even where nothing else is left.
+  const use = body.cascade?.use;
+  const allowed = (own.length ? own : body.providers ?? []).filter((p) => !use || use.includes(p.type));
+  const saved: CascadeConfig = { ...here, providers: allowed };
+  if (!allowed.length && use) {
+    frame(failed('Nothing that your settings allow is set up on this computer. Sign in to it, or allow more in the settings.', 'local_failure'));
+    return;
+  }
+  if (!allowed.length) {
     frame(failed('No AI provider is set up on this computer.', 'no_provider_keys'));
     return;
   }
@@ -199,7 +219,8 @@ async function runForEditor(raw: unknown, deps: EditorDeps, projects: AppWorkspa
     try {
       await cascade.init();
     } catch (e) {
-      frame(failed(await explainStartupError(e instanceof Error ? e.message : String(e), config.providers), 'local_failure'));
+      const message = e instanceof Error ? e.message : String(e);
+      frame(isModelRefusal(message) ? failed(message, 'model_unavailable') : failed(await explainStartupError(message, config.providers), 'local_failure'));
       return;
     }
 
@@ -233,6 +254,9 @@ async function runForEditor(raw: unknown, deps: EditorDeps, projects: AppWorkspa
       conversationHistory: body.messages.slice(0, -1).filter((m) => m.role !== 'system') as ConversationMessage[],
       ...(project ? { projectOpen: true } : {}),
       ...(body.model === 'cascade-fast' ? { fastAnswer: true } : {}),
+      // Balanced answers something short by one model, too.
+      ...answeringModel(body.cascade?.models),
+      ...(body.cascade?.skills === 'auto' ? { skills: skillOffers([]) } : {}),
       signal,
       // Nothing here needs a yes: what could change something is not there to be called.
       approvalCallback: async () => false,
@@ -286,6 +310,13 @@ export async function editorCommand(deps: EditorDeps = defaultEditorDeps()): Pro
       if (m.t === 'workspace') { projects.take('here', m.key, m.frame); return; }
       if (begun) return;
       if (m.t === 'status') answer(deps.loadConfig().then(async (config) => { say(editorStatus(await usable(config, deps))); }));
+      if (m.t === 'models') answer((async () => {
+        const config = await deps.loadConfig();
+        const providers = await usable(config, deps);
+        const models = providers.length ? await deps.models({ ...config, providers }) : [];
+        const kinds = new Set<string>(providers.map((p) => p.type));
+        say({ v: 1, t: 'models', models: models.filter((one) => kinds.has(one.provider)).map((one) => ({ id: `${one.provider}:${one.id}`, name: one.name })) });
+      })());
       if (m.t === 'run') answer(runForEditor(m.body, deps, projects, stop.signal, (f) => { say({ v: 1, t: 'frame', frame: f }); }));
     });
     // Whoever asked is gone, or has had enough. Nothing more is spent.

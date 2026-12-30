@@ -1,3 +1,4 @@
+import { heldCostUsd, holdCost } from './entitlements.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -40,6 +41,8 @@ const h = vi.hoisted(() => ({
   looks: [] as Array<[string, Record<string, unknown>]>,
   /** Replies the next run writes its answer in. */
   replies: [] as Array<{ begins: 'marked' | 'unmarked'; pieces: string[] }>,
+  /** While this is pending, the calls of a run that has answered are still going. */
+  settles: undefined as Promise<void> | undefined,
   /** Lets a run go on that was asked to be SLOW. */
   go: () => {},
 }));
@@ -71,6 +74,7 @@ vi.mock('#cascade-ai', async (importOriginal) => {
     getDecisionLog(): unknown[] { return []; }
     getRouter() {
       return {
+        whenRunSettled: async () => { await h.settles; return true; },
         getStats: () => ({ costByTier: { T3: 0.001 }, tokensByTier: { T3: 5 }, totalCostUsd: 0.001, totalTokens: 5 }),
         getDelegationSavings: () => ({ savedUsd: 0.02, savedPct: 40 }),
         generate: async () => ({ content: '' }),
@@ -98,6 +102,7 @@ vi.mock('#cascade-ai', async (importOriginal) => {
         this.emit('context:compacted', { kind: 'history', foldedTurns: 3 });
         if (cut !== 'history') this.emit('context:compacted', { kind: 'input', chunks: 9, calls: 9, truncated: cut === 'part' });
       }
+      if (options?.routingPrompt?.includes('MODEL-GONE')) throw new Error('Configured model "openai:gone" for T1 cannot be used: provider \'openai\' is not available or unreachable. Check that the provider is running and accessible.');
       if (h.looks.length) {
         const found: string[] = [];
         for (const [name, input] of h.looks.splice(0)) {
@@ -1139,6 +1144,93 @@ describe('/v1 routes', () => {
       expect((await res.json()).error.param).toBe('cascade');
     }
     expect(h.configs).toHaveLength(runs);
+  });
+
+  it('takes the models, what counts, the skills and the search service of the user', async () => {
+    const ask = async (model: string, cascade: unknown) => {
+      expect((await post({ model, messages: [{ role: 'user', content: 'hi' }], cascade, providers: [{ type: 'openai', apiKey: 'sk-caller' }] })).status).toBe(200);
+      return h.configs.at(-1)!;
+    };
+    const c = await ask('cascade', { prefer: 'cost', models: { plan: 'openai:big', work: 'openai:small' }, skills: 'auto', web_search_service: { tavily_key: 'tvly' } });
+    expect([c.autoBias, c.models, c.tools.webSearch.tavilyApiKey]).toEqual(['cost', { t1: 'openai:big', t3: 'openai:small' }, 'tvly']);
+    expect((await ask('cascade', { prefer: 'quality' })).autoBias).toBe('quality');
+    // The other two routes are a choice of their own.
+    expect((await ask('cascade-quality', { prefer: 'cost' })).autoBias).toBe('quality');
+    // What a computer has set up is not known here, so nobody is to believe in it.
+    const use = await post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { use: ['chatgpt'] }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    expect(use.status).toBe(400);
+  });
+
+  it('keeps the user\'s own limit for a day: a run gets what is left, and none starts once it is gone', async () => {
+    const ask = (day: number, more: object = {}) => post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { max_cost_per_day_usd: day, ...more }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    const spent = (id: string, at: number, costUsd: number, who = userId) => store.recordSpend({ id, userId: who, conversationId: null, at, costUsd, savedUsd: 0, tokens: 1, outcome: 'answered', lines: [] });
+    const midnight = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    spent('yesterday', midnight - 1, 50);
+    spent('today', midnight + 1, 1.7);
+    expect((await ask(2)).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBeCloseTo(0.3, 2);
+    // What the run itself may cost still counts where it is less.
+    expect((await ask(20, { max_cost_usd: 0.1 })).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBe(0.1);
+    const runs = h.configs.length;
+    const over = await ask(1.5);
+    expect(over.status).toBe(429);
+    expect((await over.json()).error.code).toBe('daily_budget_reached');
+    expect(h.configs).toHaveLength(runs);
+  });
+
+  it('counts what is still running towards the limit for a day', async () => {
+    const ask = (day: number) => post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { max_cost_per_day_usd: day }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    const done = holdCost(userId, 1.8);
+    expect((await ask(2)).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBeCloseTo(0.2, 2);
+    const refused = await ask(1.5);
+    expect(refused.status).toBe(429);
+    expect((await refused.json()).error.message).toContain('still running');
+    done.over();
+    done.over();
+    // The run above has let go of its own as well.
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
+    expect((await ask(1.5)).status).toBe(200);
+  });
+
+  it('holds what a run may still cost until its late calls are in the ledger, and counts none of it twice', async () => {
+    const ask = () => post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { max_cost_per_day_usd: 2 }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    const entry = (costUsd: number) => ({ id: 'late', userId, conversationId: null, at: Date.now(), costUsd, savedUsd: 0, tokens: 1, outcome: 'answered' as const, lines: [] });
+    // A run that may cost 1.50 has answered: 0.40 is written down, and one call is still going.
+    let final!: () => void;
+    const settled = new Promise<void>((r) => { final = r; });
+    const run = holdCost(userId, 1.5);
+    store.recordSpend(entry(0.4));
+    run.until(settled.then(() => { store.replaceSpend(entry(1.3)); }), 0.4);
+    run.over();
+    expect((await ask()).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBeCloseTo(0.5, 2); // 2 - 0.4 - 1.1, not 2 - 0.4 - 1.5
+    final();
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
+    expect((await ask()).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBeCloseTo(0.7, 2);
+    // It lets go as well where the ledger could not be completed.
+    const broken = holdCost(userId, 1);
+    broken.until(Promise.reject(new Error('no')), 0);
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
+  });
+
+  it('keeps holding for a real run whose router has not settled', async () => {
+    let settle!: () => void;
+    h.settles = new Promise<void>((r) => { settle = r; });
+    const res = await post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { max_cost_usd: 0.6 }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    expect(res.status).toBe(200);
+    expect(heldCostUsd(userId)).toBeGreaterThan(0.5);
+    settle();
+    h.settles = undefined;
+    await vi.waitFor(() => expect(heldCostUsd(userId)).toBe(0));
+  });
+
+  it('says that a chosen model cannot be had, so that the app can say where to change it', async () => {
+    const res = await post({ model: 'cascade', messages: [{ role: 'user', content: 'MODEL-GONE' }], cascade: { models: { plan: 'openai:gone' } }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe('model_unavailable');
   });
 
   it('turns a daily-cap refusal into a 429, not a 500', async () => {
