@@ -39,43 +39,34 @@ case "$(basename "$0") $*" in
 esac`;
   for (const name of ['gh', 'npx']) fs.writeFileSync(path.join(at, 'bin', name), stand, { mode: 0o755 });
   const calls = path.join(at, 'calls');
-  const output = path.join(at, 'output');
-  fs.writeFileSync(calls, ''); fs.writeFileSync(output, '');
+  fs.writeFileSync(calls, '');
   let ok = true;
   try {
     execFileSync('bash', ['-e', '-c', script(step)], { cwd: at, stdio: 'pipe', env: {
-      PATH: `${path.join(at, 'bin')}:${process.env['PATH']}`, CALLS: calls, GITHUB_OUTPUT: output, GH_REPO: 'me/it', VERSION: '1.8.0', GITHUB_RUN_ID: '1', ATTACHED: attached.join(' '), ...env,
+      PATH: `${path.join(at, 'bin')}:${process.env['PATH']}`, CALLS: calls, GH_REPO: 'me/it', VERSION: '1.8.0', GITHUB_RUN_ID: '1', ATTACHED: attached.join(' '), ...env,
     } });
   } catch { ok = false; }
-  return { ok, calls: fs.readFileSync(calls, 'utf-8'), output: fs.readFileSync(output, 'utf-8').trim() };
+  return { ok, calls: fs.readFileSync(calls, 'utf-8') };
 }
 
 const tagged = 'a'.repeat(40);
 const later = 'b'.repeat(40);
 
 describe.skipIf(process.platform === 'win32')('a release that is started again by hand', () => {
-  const which = 'Which commit the release is of';
-  it('is built from the commit of its tag, also when main has moved on under the same version', () => {
-    expect(run(which, { EXISTS: 'true', GITHUB_SHA: later, TAGGED: tagged }).output).toBe(`commit=${tagged}`);
-    expect(run(which, { EXISTS: 'true', GITHUB_SHA: tagged, TAGGED: tagged }).output).toBe(`commit=${tagged}`);
+  const own = 'A release is built again from its own commit alone';
+  it('goes on for the commit of its tag, and stops for a later one with the same version', () => {
+    expect(run(own, { GITHUB_SHA: tagged, TAGGED: tagged }).ok).toBe(true);
+    expect(run(own, { GITHUB_SHA: later, TAGGED: tagged }).ok).toBe(false);
+    expect(run(own, { GITHUB_SHA: later, TAGGED: '{"message":"Not Found"}' }).ok).toBe(false);
   });
 
-  it('a new one is built from the commit that brought it, and none at all where the tag can\'t be read', () => {
-    const made = run(which, { EXISTS: 'false', GITHUB_SHA: later, TAGGED: tagged });
-    expect([made.output, made.calls]).toEqual([`commit=${later}`, '']);
-    const unread = run(which, { EXISTS: 'true', GITHUB_SHA: later, TAGGED: '{"message":"Not Found"}' });
-    expect([unread.ok, unread.output]).toEqual([false, '']);
-  });
-
-  it('every job that builds takes that commit', () => {
+  it('is asked before anything is built, and only then: a push to main under the same version is no restart', () => {
     const release = read('release.yml');
-    const calls = release.match(/uses: \.\/\.github\/workflows\/\S+\n(?: {4}with:\n(?: {6}.*\n)+)?/g) ?? [];
-    expect(calls).toHaveLength(2);
-    for (const call of calls) expect(call).toContain('      ref: ${{ needs.release.outputs.commit }}\n');
-    for (const name of ['installers.yml', 'vscode-preview.yml']) {
-      const checkouts = read(name).match(/uses: actions\/checkout@.*\n +with:\n +ref: \$\{\{ inputs\.ref \}\}\n/g) ?? [];
-      expect(checkouts.length, name).toBe(read(name).match(/uses: actions\/checkout@/g)!.length);
-    }
+    const job = release.slice(release.indexOf('\n  release:'), release.indexOf('\n  build-desktop:'));
+    expect(job).toContain(`- name: ${own}\n        if: github.event_name == 'workflow_dispatch' && steps.check.outputs.exists == 'true'\n`);
+    // All that builds waits for that job, and builds the commit the run is for.
+    for (const name of ['build-desktop', 'vscode-extension']) expect(release).toMatch(new RegExp(`\\n  ${name}:\\n    needs: release\\n`));
+    for (const name of ['release.yml', 'installers.yml', 'vscode-preview.yml']) expect(read(name), name).not.toMatch(/^ +ref:/m);
   });
 
   it('leaves the extension that is attached as it is, and attaches one that is missing', () => {

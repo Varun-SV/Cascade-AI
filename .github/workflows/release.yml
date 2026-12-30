@@ -25,7 +25,6 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       created: ${{ steps.check.outputs.exists == 'false' }}
-      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -46,21 +45,21 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Started by hand for a release that is there, this builds that release once more: from the commit
-      # its tag names, whatever has come to main since under the same version.
-      - name: Which commit the release is of
-        id: commit
+      # Started by hand for a release that is there, this builds that release once more, so it has to run
+      # on the commit its tag names. Main can have moved on under the same version.
+      - name: A release is built again from its own commit alone
+        if: github.event_name == 'workflow_dispatch' && steps.check.outputs.exists == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.ver.outputs.version }}
-          EXISTS: ${{ steps.check.outputs.exists }}
         run: |
           set -euo pipefail
-          commit="$GITHUB_SHA"
-          if [ "$EXISTS" = true ]; then commit=$(gh api "repos/$GH_REPO/commits/tags/v$VERSION" --jq .sha); fi
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The commit of v$VERSION could not be told."; exit 1; }
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          tagged=$(gh api "repos/$GH_REPO/commits/tags/v$VERSION" --jq .sha)
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::v$VERSION was released from another commit than this one. Start the workflow on the tag: Run workflow, Use workflow from, Tags, v$VERSION."
+            exit 1
+          fi
 
       - name: Extract release notes from CHANGELOG.md
         if: steps.check.outputs.exists == 'false'
@@ -151,7 +150,6 @@ jobs:
     uses: ./.github/workflows/installers.yml
     with:
       publish: true
-      ref: ${{ needs.release.outputs.commit }}
 
   # The VS Code extension, tested and packed as for a pull request. This part runs other people's
   # packages, and may only read.
@@ -161,8 +159,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/vscode-preview.yml
-    with:
-      ref: ${{ needs.release.outputs.commit }}
 
   attach-vscode-extension:
     name: Attach the VS Code extension
