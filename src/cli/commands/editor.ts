@@ -72,6 +72,8 @@ export interface EditorDeps {
   input: NodeJS.ReadableStream;
   /** One line of output. */
   out(line: string): void;
+  /** Once all of the output has gone out: only on Linux does writing to a pipe wait for that. */
+  flushed(): Promise<void>;
   /** How long a stopped run may take to wind down. */
   windDownMs?: number;
 }
@@ -87,6 +89,8 @@ export function defaultEditorDeps(): EditorDeps {
   // Whatever else writes to the output would stand between the lines.
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(process.stderr) as typeof process.stdout.write;
+  // Whoever asked may be gone. What is left to say is then for nobody.
+  process.stdout.on('error', () => undefined);
   const folder = ownFolder();
   return {
     loadConfig: async () => {
@@ -105,6 +109,7 @@ export function defaultEditorDeps(): EditorDeps {
     },
     input: process.stdin,
     out: (line) => { write(line + '\n'); },
+    flushed: () => new Promise((resolve) => { write('', () => { resolve(); }); }),
   };
 }
 
@@ -291,4 +296,5 @@ export async function editorCommand(deps: EditorDeps = defaultEditorDeps()): Pro
     });
   });
   lines.close();
+  await deps.flushed();
 }

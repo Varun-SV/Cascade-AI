@@ -21,9 +21,11 @@ function start(run: (options: CascadeRunOptions, on: EventEmitter & { tools: Bas
   const said: Message[] = [];
   const seen: { config?: CascadeConfig; closed?: true } = {};
   const heard = new EventEmitter();
+  let written = 0;
   const done = editorCommand({
     input, windDownMs: 200,
     out: (line) => { said.push(JSON.parse(line) as Message); heard.emit('said'); },
+    flushed: async () => { await new Promise((r) => setTimeout(r, 20)); written = said.length; },
     loadConfig: async () => opts.config ?? config(),
     ollamaAnswers: async () => opts.ollama === true,
     createCascade: (c) => {
@@ -38,7 +40,7 @@ function start(run: (options: CascadeRunOptions, on: EventEmitter & { tools: Bas
     },
   });
   return {
-    input, said, seen, done,
+    input, said, seen, done, written: () => written,
     say: (m: object) => { input.write(JSON.stringify({ v: 1, ...m }) + '\n'); },
     frames: () => said.filter((m) => m.t === 'frame').map((m) => m.frame!),
     until: async (test: (m: Message) => boolean) => { while (!said.some(test)) await new Promise((r) => heard.once('said', r)); return said.find(test)!; },
@@ -66,6 +68,8 @@ describe('cascade editor', () => {
     expect(frames.find((f) => f.choices?.[0]?.finish_reason === 'stop')!.cascade).toEqual({ tier: 'T3', model: 'openai:gpt', cost_usd: 0 });
     expect(frames.at(-1)!.usage).toEqual({ total_tokens: 3 });
     expect(e.said.at(-1)).toEqual({ v: 1, t: 'end' });
+    // The program is ended after this, and what has not gone out by then is lost.
+    expect(e.written()).toBe(e.said.length);
     expect(e.seen.closed).toBe(true);
   });
 
