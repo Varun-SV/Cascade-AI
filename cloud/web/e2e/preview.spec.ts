@@ -16,11 +16,14 @@ const FILES: Record<string, string> = {
   'js/one.js': `export const one = 1;\ndocument.body.insertAdjacentHTML('beforeend', '<p id="made">made of text</p><a href="javascript:window.pressed()">Press</a>');\nwindow.pressed = () => { document.getElementById('made').textContent = 'pressed'; };\nfetch(new URL('data/shop.json', document.baseURI)).then((r) => r.json()).then((d) => { document.title = d.name; document.body.dataset.shop = d.name; });`,
   // A picture that is only drawn, a style that a script sets, and paths from the site's root.
   'js/draw.js': `const i = new Image(); i.onload = () => { document.body.dataset.drawn = i.width; }; i.src = 'img/' + 'dot' + '.svg';
+import('./late.js');
+fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
 fetch('/data/shop.json').then((r) => r.json()).then((d) => { document.body.dataset.root = d.name; });`,
+  'js/late.js': `document.body.dataset.late = 'yes';`,
   'img/dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"></svg>',
   'data/shop.json': '{"name":"From a URL"}',
-  'about.html': '<h1>About the bakery</h1>',
+  'about.html': '<h1>About the bakery</h1><a href="/">Home</a>',
 };
 
 const answerTo = (steps: Array<{ name: string; args: object }>) => {
@@ -74,6 +77,8 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
+    await expect(site.locator('body')).toHaveAttribute('data-late', 'yes');
+    await expect(site.locator('body')).toHaveAttribute('data-blob', /^image\/svg\+xml \d\d/);
     await expect(site.locator('body')).toHaveAttribute('data-root', 'From a URL');
     await expect(site.locator('#n')).toHaveCSS('background-image', /^url\("data:image/);
     await expect(site.locator('body')).toHaveCSS('background-color', 'rgb(1, 2, 3)');
@@ -102,6 +107,10 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
 
     // Links between its pages work, and it can be made large without starting again.
     await site.getByRole('link', { name: 'About us' }).click();
+    await expect(site.getByRole('heading')).toHaveText('About the bakery');
+    await site.getByRole('link', { name: 'Home' }).click();
+    await expect(site.getByRole('heading')).toHaveText('Bakery');
+    await card.getByLabel('Page', { exact: true }).selectOption('about.html');
     await expect(site.getByRole('heading')).toHaveText('About the bakery');
     await card.getByLabel('Page', { exact: true }).selectOption('index.html');
     await site.getByRole('button', { name: 'Buy' }).click();

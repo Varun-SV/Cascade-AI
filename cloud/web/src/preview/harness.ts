@@ -117,7 +117,7 @@ function run(input: HarnessInput): void {
   // The site's own files, by the path a script gives.
   const root = input.entry.split('/').slice(0, -1);
   const has = (all: object, path: string): boolean => Object.prototype.hasOwnProperty.call(all, path);
-  const known = (path: string): boolean => has(input.assets, path) || has(input.data, path) || input.pages.includes(path) || input.pages.includes(`${path}/index.html`);
+  const known = (path: string): boolean => has(input.assets, path) || has(input.data, path) || input.pages.includes(path) || input.pages.includes(path ? `${path}/index.html` : 'index.html');
   const pathOf = (ref: string): string | null => {
     // An address made from the page's own, as `new URL('data.json', document.baseURI)`: its path is the file's.
     if (ref.startsWith(input.site)) { try { return decodeURIComponent(new URL(ref).pathname.slice(1)); } catch { return null; } }
@@ -139,6 +139,9 @@ function run(input: HarnessInput): void {
   window.fetch = (what: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const path = pathOf(typeof what === 'string' ? what : what instanceof URL ? what.href : what.url);
     if (path === null && fetched) return fetched(what, init);
+    // A picture or a sound as its bytes, with what it is: `fetch(…).then((r) => r.blob())`.
+    const whole = path !== null && has(input.assets, path) ? /^data:([^;,]+);base64,(.*)$/s.exec(input.assets[path]!) : null;
+    if (whole) return Promise.resolve(new Response(Uint8Array.from(atob(whole[2]!), (c) => c.charCodeAt(0)), { status: 200, headers: { 'content-type': whole[1]! } }));
     const found = path !== null && has(input.data, path) ? input.data[path] : undefined;
     if (found === undefined) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
     return Promise.resolve(new Response(found ?? '', found === undefined ? { status: 404 } : { status: 200, headers: { 'content-type': /json$/.test(path!) ? 'application/json' : 'text/plain' } }));

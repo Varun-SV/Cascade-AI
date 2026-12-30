@@ -93,10 +93,10 @@ export async function snapshotFile(
   if (!hit) throw new Error(`No such file in the sandbox: ${asked}`);
   const number = (name: string) => (typeof input[name] === 'number' && Number.isInteger(input[name]) && (input[name] as number) > 0 ? input[name] as number : undefined);
   if (/\.html?$/i.test(hit.path)) {
-    const { html, missing } = await bundlePage(hit.path, { files, read: (path) => sandbox.read(path) });
+    const { html, missing, files: used } = await bundlePage(hit.path, { files, read: (path) => sandbox.read(path) });
     const width = number('width');
     const screen = number('page');
-    const look = await deps.webPage(html, { hosts: allowedHosts(sandbox), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });
+    const look = await deps.webPage(html, { hosts: allowedHosts(sandbox, used), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });
     const drawn = await deps.image(Uint8Array.from(atob(look.picture.split(',')[1]!), (c) => c.charCodeAt(0)));
     const fit = await encodeToFit(drawn);
     return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: look.screens, notes: pageNotes(look, missing) };

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { canonicalHost, framePolicy, isHost, outerPage, readMessage } from './frame';
-import { allowHosts, allowedHosts } from './hosts';
+import { allowHosts, allowedHosts, inIt } from './hosts';
 import { pageNotes } from './notes';
 
 describe('what the frame may do', () => {
@@ -29,9 +29,21 @@ describe('what the frame may do', () => {
     for (const none of ['site.invalid', 'site.invalid.', 'site.invalid:443']) expect(canonicalHost(none), none).toBeNull();
     expect(framePolicy(['cdn.test', 'cdn.test:443', 'CDN.test.']).match(/https:\/\/cdn\.test/g)).toHaveLength(6); // once in each of its rules
     const sandbox = {};
-    allowHosts(sandbox, ['CDN.test', 'cdn.test:443', '*.evil.test']);
-    expect(allowedHosts(sandbox)).toEqual(['cdn.test']);
-    expect(allowedHosts({})).toEqual([]);
+    allowHosts(sandbox, ['CDN.test', 'cdn.test:443', '*.evil.test'], ['index.html']);
+    expect(allowedHosts(sandbox, ['index.html', 'new.png'])).toEqual(['cdn.test']);
+    expect(allowedHosts({}, [])).toEqual([]);
+  });
+
+  it('asks again once a file that the user attached is in the page', () => {
+    const sandbox = {};
+    allowHosts(sandbox, ['a.test'], ['index.html']);
+    const now = ['index.html', 'attached/me.jpg'];
+    expect(allowedHosts(sandbox, now)).toEqual([]);
+    // What was allowed for the page without it is not allowed along with the next.
+    allowHosts(sandbox, ['b.test'], now);
+    expect(allowedHosts(sandbox, now)).toEqual(['b.test']);
+    expect(allowedHosts(sandbox, [...now, 'attached/two.jpg'])).toEqual([]);
+    expect(inIt(['index.html', 'a.css', 'b.png', 'c.png', 'd.png', 'attached/me.jpg'])).toBe('attached/me.jpg, index.html, a.css, b.png and 2 more');
   });
 });
 

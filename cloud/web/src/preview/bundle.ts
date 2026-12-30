@@ -2,6 +2,8 @@
 // scripts and pictures are put into the HTML. The preview runs it in a frame that can reach
 // neither the app nor the network (frame.ts), so there is no server it could ask for them.
 
+// The build without eval and without WebAssembly: it only reads, and the app's own rules allow it.
+import { parse } from 'es-module-lexer/js';
 import type { SandboxFile } from '../sandbox/sandbox.js';
 import { harness } from './harness.js';
 import { parsePage } from './parse.js';
@@ -15,7 +17,7 @@ export const SITE = 'https://site.invalid/';
 const FRAMES = '<(\\/?)(?:[\\w.-]+:)?(?:iframe|frameset|frame|object|embed|portal|fencedframe)(?![\\w-])';
 /** The most a page may weigh with all it uses. */
 export const MAX_SITE_BYTES = 24 * 1024 * 1024;
-/** Up to here a page's scripts get all pictures there are: many put their names together from parts. */
+/** Up to here a page's scripts get all pictures of a folder that the page names: many put the rest together from parts. */
 const ALL_PICTURES_BYTES = 4 * 1024 * 1024;
 /** The most text files handed to the page for its own fetch(). */
 const MAX_DATA_BYTES = 2 * 1024 * 1024;
@@ -24,6 +26,8 @@ export interface SitePage {
   html: string;
   /** What the page names and the sandbox does not have. */
   missing: string[];
+  /** All files that are in it: what it could send to a host that it may load from. */
+  files: string[];
 }
 
 export interface SiteSource { files: readonly SandboxFile[]; read(path: string): Promise<Uint8Array> }
@@ -39,6 +43,46 @@ const isData = (path: string): boolean => /\.(json|csv|tsv|txt|md|xml|svg|html?|
 
 const isOwn = (p: string): boolean => !/(^|\/)(node_modules|\.[^/]+|site-packages|__pycache__)\//.test(p);
 
+/** What the user attached lies here (cloud/server/src/sandbox-offer.ts). It is in the sandbox for the run, and in a page only where that names it. */
+export const isAttached = (path: string): boolean => path.startsWith('attached/');
+
+/**
+ * What a page asks for by the words of it and its scripts. The sandbox holds more than the site: files of the
+ * user, and of other work. `file`: its path is there. `folder`: one it lies in is, with a / or as a word of its own.
+ */
+export function namedBy(words: string, entry: string): { file(path: string): boolean; folder(path: string): boolean } {
+  const from = entry.split('/').slice(0, -1);
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Where a path begins: not in the middle of another one, or of an address.
+  const said = new Map<string, boolean>();
+  const says = (what: string, then = '', before = `(?:^|[^\\w./%-]|\\./|["'\`(=\\s]/)`): boolean => {
+    const key = `${before}\n${what}\n${then}`;
+    let yes = said.get(key);
+    if (yes === undefined) {
+      const coded = encodeURI(what);
+      // The plain search first: there may be thousands of files, and few are named.
+      yes = (words.includes(what) || words.includes(coded)) && new RegExp(`${before}(?:${literal(what)}|${literal(coded)})${then}`).test(words);
+      said.set(key, yes);
+    }
+    return yes;
+  };
+  /** As it stands in the sandbox, and as it is from the page, without the steps up. */
+  const ways = (path: string): string[] => {
+    const to = path.split('/');
+    let same = 0;
+    while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
+    return [...new Set([path, to.slice(same).join('/')])];
+  };
+  return {
+    // Beside the page also without its ending, as a word of its own: `name + '.png'`.
+    file: (path) => ways(path).some((way) => says(way) || (!way.includes('/') && !isAttached(path) && says(way.replace(/\.[^.]+$/, ''), '["\'`]', '["\'`]'))),
+    folder: (path) => ways(path).some((way) => {
+      const parts = way.split('/').slice(0, -1);
+      return parts.some((_, n) => says(parts.slice(0, n + 1).join('/'), '["\'`/]'));
+    }),
+  };
+}
+
 /** Pages of the sandbox to show: what is a page, not what a package brought along. */
 export function sitePages(files: readonly SandboxFile[]): string[] {
   const depth = (p: string) => p.split('/').length;
@@ -46,6 +90,10 @@ export function sitePages(files: readonly SandboxFile[]): string[] {
     .filter((p) => /\.html?$/i.test(p) && isOwn(p))
     .sort((a, b) => Number(!/(^|\/)index\.html?$/i.test(a)) - Number(!/(^|\/)index\.html?$/i.test(b)) || depth(a) - depth(b) || a.localeCompare(b));
 }
+
+/** The page a link leads to, by its path without the site's address: a page, a folder with one, or the site's root (''). */
+export const pageFor = (pages: readonly string[], path: string): string | undefined =>
+  pages.find((p) => p === path || p === (path ? `${path}/index.html` : 'index.html') || (path !== '' && p === `${path}.html`));
 
 /** The file that `ref` names from `base`'s folder. Null: an address elsewhere, or nothing to load. */
 export function resolveRef(ref: string, base: string): string | null {
@@ -102,7 +150,22 @@ export function candidates(srcset: string): Array<{ ref: string; size: string }>
   }
 }
 
-const IMPORT = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(["'])([^"'\n]+)\2/g;
+/** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. */
+function importsOf(code: string): Array<{ from: number; to: number; ref: string }> {
+  if (!/\b(import|from)\b/.test(code)) return [];
+  const out: Array<{ from: number; to: number; ref: string }> = [];
+  try {
+    for (const { s, e, d } of parse(code)[0]) {
+      if (d === -2) continue; // import.meta
+      const from = d === -1 ? s - 1 : s;
+      const to = d === -1 ? e + 1 : e;
+      // Notes for a bundler may stand before it: import(\/* name *\/ './a.js').
+      const said = /^(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*(["'`])([^"'`\\\n$]+)\1(?:\s|\/\*[^]*?\*\/)*$/.exec(code.slice(from, to));
+      if (said) out.push({ from, to, ref: said[2]! });
+    }
+  } catch { /* It is broken, and will say so where it runs. */ }
+  return out;
+}
 
 function dataUrl(bytes: Uint8Array, mime: string): string {
   let raw = '';
@@ -190,22 +253,26 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const js: string[] = [];
   const wire = async (code: string, base: string): Promise<string> => {
     js.push(code);
-    return replaceAll(code, IMPORT, async (m) => {
-      const given = m[3]!;
-      const mapped = fromMap(given);
-      if (mapped === null && !/^\.{0,2}\//.test(given)) return m[0];
+    let out = '';
+    let at = 0;
+    for (const { from, to, ref } of importsOf(code)) {
+      const mapped = fromMap(ref);
+      if (mapped === null && !/^\.{0,2}\//.test(ref)) continue;
       // What the map says is meant from the page, not from the module.
-      const path = mapped === null ? find(given, base) : find(mapped, entry);
-      if (path === null) return m[0];
-      if (!sizes.has(path)) { missing.add(path); return m[0]; }
+      const path = mapped === null ? find(ref, base) : find(mapped, entry);
+      if (path === null) continue;
+      if (!sizes.has(path)) { missing.add(path); continue; }
       await addModule(path);
-      return `${m[1]}${m[2]}${moduleName(path)}${m[2]}`;
-    });
+      out += code.slice(at, from) + JSON.stringify(moduleName(path));
+      at = to;
+    }
+    return out + code.slice(at);
   };
   const addModule = async (path: string): Promise<void> => {
     if (moduleName(path) in modules) return;
     modules[moduleName(path)] = '';
-    modules[moduleName(path)] = dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript');
+    modules[moduleName(path)] = extension(path) === 'json' ? dataUrl(await bytesOf(path), 'application/json')
+      : dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript');
   };
 
   // The frame's own rules apply. One of the page's could only break the preview, and a <base> its links.
@@ -236,7 +303,8 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     const module = el.getAttribute('type') === 'module';
     const src = el.getAttribute('src');
     if (src === null) {
-      if (module) el.textContent = inScript(await wire(el.textContent ?? '', entry)); else js.push(el.textContent ?? '');
+      // A plain script can load modules as well, with import().
+      if (module || !el.getAttribute('type') || /javascript/i.test(el.getAttribute('type')!)) el.textContent = inScript(await wire(el.textContent ?? '', entry)); else js.push(el.textContent ?? '');
       continue;
     }
     const path = find(src, entry);
@@ -248,8 +316,8 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
       el.textContent = `import ${JSON.stringify(moduleName(path))};`;
     } else {
       // From an address, not inline: so `defer` still waits for the page.
-      js.push(await textOf(path));
-      el.setAttribute('src', dataUrl(await bytesOf(path), 'text/javascript'));
+      // Its own import() begins at the script, as in a module.
+      el.setAttribute('src', dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
       el.removeAttribute('integrity');
     }
   }
@@ -287,14 +355,19 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     return data[path] = await textOf(path);
   };
   if (code.trim()) {
-    // Anywhere: what several pages share is often beside the page's own folder, not in it.
+    // Beside the page's own folder as well: what several pages share is often there.
     const near = source.files.map((f) => f.path).filter((p) => p !== entry && isOwn(p));
-    const named = (path: string, text: string) => text.includes(path.split('/').pop()!);
-    let texts = code;
-    for (const path of near.filter(isData)) if (named(path, code)) texts += await loadText(path);
+    const itself = await textOf(entry);
+    const called = (path: string, text: string) => text.includes(path.split('/').pop()!);
+    let texts = `${itself}\n${code}`;
+    const site = namedBy(texts, entry);
+    for (const path of near.filter(isData)) if (site.file(path) || (!isAttached(path) && site.folder(path) && called(path, code))) texts += `\n${await loadText(path)}`;
+    // With what the data name: often that is a list of the pictures.
+    const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);
-    const all = pictures.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
-    for (const path of pictures) if (all || named(path, texts)) { known.add(path); assets[path] = dataUrl(await bytesOf(path), MIME[extension(path)]!); }
+    const around = pictures.filter((p) => !isAttached(p) && all.folder(p));
+    const few = around.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
+    for (const path of pictures) if (all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = dataUrl(await bytesOf(path), MIME[extension(path)]!); }
   }
 
   const first = (tag: string, text: string, type?: string): void => {
@@ -306,12 +379,12 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ site: SITE, entry, assets, data, pages: sitePages(source.files).slice(0, 500) })));
+  first('script', inScript(harness({ site: SITE, entry, assets, data, pages: sitePages(source.files).filter((p) => !isAttached(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = SITE + entry.split('/').slice(0, -1).map((part) => `${encodeURIComponent(part)}/`).join('');
   doc.head.prepend(base);
   // On the text and not on its elements: a template holds some that no selector finds.
   const whole = doc.documentElement.outerHTML.replace(new RegExp(FRAMES, 'gi'), '<$1x-frame');
-  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20) };
+  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...cache.keys()] };
 }

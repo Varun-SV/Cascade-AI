@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, Globe, Maximize2, Minimize2, MousePointerClick, RotateCw, Smartphone } from 'lucide-react';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
-import { bundlePage, sitePages } from '../preview/bundle.js';
+import { bundlePage, pageFor, sitePages } from '../preview/bundle.js';
 import { canContain, listen, outerPage, tell, TOO_OLD } from '../preview/frame.js';
-import { allowHosts, allowedHosts } from '../preview/hosts.js';
+import { allowHosts, allowedHosts, inIt } from '../preview/hosts.js';
 import { useBackStep } from '../lib/back.js';
 
 interface Props {
@@ -26,7 +26,7 @@ const tool = 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-
 export default function SitePreview({ sandbox, version, onAsk }: Props) {
   const [pages, setPages] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; turn: number } | null>(null);
+  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; turn: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
@@ -51,12 +51,12 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
           setPages((old) => (old.join('\n') === all.join('\n') ? old : all));
           const show = chosen && all.includes(chosen) ? chosen : all[0];
           if (!show) return;
-          const { html, missing } = await bundlePage(show, { files, read: (path) => sandbox.read(path) });
+          const { html, missing, files: used } = await bundlePage(show, { files, read: (path) => sandbox.read(path) });
           if (gone) return;
-          const srcdoc = outerPage(html, allowedHosts(sandbox));
+          const srcdoc = outerPage(html, allowedHosts(sandbox, used));
           setFailed(canContain() ? null : TOO_OLD);
           // The same page again would only lose what the user did in it.
-          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, turn }));
+          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, turn }));
         } catch (e) {
           if (!gone) setFailed(e instanceof Error ? e.message : String(e));
         }
@@ -83,7 +83,7 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
     return listen(el, (m) => {
       if (m.t === 'problem') setProblems((all) => (all.includes(m.text) || all.length >= 20 ? all : [...all, m.text]));
       if (m.t === 'blocked') setBlocked((all) => (all.includes(m.host) || all.length >= 20 ? all : [...all, m.host]));
-      if (m.t === 'link') setPages((all) => { const to = all.find((p) => p === m.path || p === `${m.path}/index.html` || p === `${m.path}.html`); if (to) setChosen(to); return all; });
+      if (m.t === 'link') setPages((all) => { const to = pageFor(all, m.path); if (to) setChosen(to); return all; });
       if (m.t === 'outside' && /^https?:\/\//i.test(m.href)) setOutside(m.href);
       if (m.t === 'picked' && armed.current) {
         armed.current = false;
@@ -157,8 +157,8 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
       )}
       {blocked.length > 0 && (
         <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12.5px] text-ink-300">
-          <span className="min-w-0 flex-1">The page wants to load from <b className="font-medium [overflow-wrap:anywhere]">{blocked.join(', ')}</b>. It could also send there what is in it.</span>
-          <button type="button" onClick={() => { allowHosts(sandbox, blocked); setTurn((n) => n + 1); }} className="cz-chip shrink-0">Allow</button>
+          <span className="min-w-0 flex-1">The page wants to load from <b className="font-medium [overflow-wrap:anywhere]">{blocked.join(', ')}</b>. It could also send there what is in it: <span title={(made?.files ?? []).join('\n')} className="[overflow-wrap:anywhere]">{inIt(made?.files ?? [])}</span>.</span>
+          <button type="button" onClick={() => { allowHosts(sandbox, blocked, made?.files ?? []); setTurn((n) => n + 1); }} className="cz-chip shrink-0">Allow</button>
         </div>
       )}
       {outside && (

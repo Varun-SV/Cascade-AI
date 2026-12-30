@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_SITE_BYTES, SITE, aroundImport, bundlePage, candidates, resolveRef, sitePages } from './bundle';
+import { MAX_SITE_BYTES, SITE, aroundImport, bundlePage, candidates, pageFor, resolveRef, sitePages } from './bundle';
 
 const site = (files: Record<string, string>) => ({
   files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })),
@@ -61,6 +61,40 @@ describe('one page out of a site', () => {
     expect(order.slice(0, 2)).toEqual(['', 'importmap']);
   });
 
+  it('finds imports as a browser does, and changes no other text', async () => {
+    const code = `import { x } from /* helper */ './x.js';
+export * from "./y.js";
+const label = 'import "./x.js"'; // import './x.js'
+const all = \`from './x.js' \${import(\`./y.js\`)}\`;
+const re = /["'] import '.\\/x.js'/;
+import(/* webpackChunkName: "y" */ './y.js');
+import data from './d.json' with { type: 'json' };
+import(name); import('left-pad'); import.meta.url;`;
+    const { html, missing } = await bundlePage('index.html', site({ 'index.html': '<script type="module" src="a.js"></script>', 'a.js': code, 'x.js': 'export const x = 1', 'y.js': '', 'd.json': '{"a":1}' }));
+    const { imports } = JSON.parse(parsed(html).querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> };
+    expect(atob(imports['cascade-site/a.js']!.split(',')[1]!)).toBe(code
+      .replace("/* helper */ './x.js'", '/* helper */ "cascade-site/x.js"').replace('* from "./y.js"', '* from "cascade-site/y.js"')
+      .replace('import(`./y.js`)', 'import("cascade-site/y.js")').replace(`"y" */ './y.js'`, '"y" */ "cascade-site/y.js"')
+      .replace("data from './d.json'", 'data from "cascade-site/d.json"'));
+    expect(imports['cascade-site/d.json']).toMatch(/^data:application\/json/);
+    expect(missing).toEqual([]);
+  });
+
+  it('gives plain scripts the modules they load, and leaves a broken one as it is', async () => {
+    const { html } = await bundlePage('index.html', site({ 'index.html': `<script>import('./app.js')</script><script src="js/main.js"></script><script>import( './app.js' </script>`, 'app.js': '1', 'js/main.js': 'import("./more.js")', 'js/more.js': '2' }));
+    const page = parsed(html);
+    expect(Object.keys((JSON.parse(page.querySelector('script[type="importmap"]')!.textContent!) as { imports: object }).imports).sort()).toEqual(['cascade-site/app.js', 'cascade-site/js/more.js']);
+    expect(html).toContain('<script>import("cascade-site/app.js")</script>');
+    expect(html).toContain("<script>import( './app.js' </script>");
+    expect(atob(page.querySelector('script[src]')!.getAttribute('src')!.split(',')[1]!)).toBe('import("cascade-site/js/more.js")');
+  });
+
+  it('finds the page that a link means', () => {
+    const pages = ['index.html', 'about.html', 'blog/index.html'];
+    expect(['', 'about', 'about.html', 'blog', 'gone'].map((p) => pageFor(pages, p))).toEqual(['index.html', 'about.html', 'about.html', 'blog/index.html', undefined]);
+    expect(pageFor(['.html', 'x.html'], '')).toBeUndefined();
+  });
+
   it('hands over the pictures and data that scripts name, and only those', async () => {
     const { html } = await bundlePage('index.html', site({
       'index.html': '<script src="app.js"></script>', 'app.js': 'fetch("data/items.json")', 'data/items.json': '[{"img":"img/bread.png"}]', 'data/secret.json': '{"k":1}', 'img/bread.png': 'B', 'img/other.png': 'O',
@@ -69,13 +103,27 @@ describe('one page out of a site', () => {
     expect(beside).toContain('"data/items.json"');
     expect(beside).toContain('"img/bread.png":"data:image/png');
     expect(beside).not.toContain('secret');
-    // Pictures all, as long as they are few: a script may put a name together.
+    // All of a folder that the page names, as long as they are few: a script may put the rest together.
     expect(beside).toContain('"img/other.png"');
-    const many = site({ 'index.html': '<script>"a.png"</script>', 'a.png': 'A', 'b.png': 'B' });
+    const many = site({ 'index.html': '<script>"img/" + "a.png"</script>', 'img/a.png': 'A', 'img/b.png': 'B' });
     many.files[2]!.size = 5 * 1024 * 1024;
     const some = parsed((await bundlePage('index.html', many)).html).querySelector('script')!.textContent!;
-    expect(some).toContain('"a.png"');
-    expect(some).not.toContain('"b.png"');
+    expect(some).toContain('"img/a.png"');
+    expect(some).not.toContain('"img/b.png"');
+  });
+
+  it('takes nothing of the sandbox that the page does not name, and says what it took', async () => {
+    const all = { 'attached/me.jpg': 'M', 'attached/hero.png': 'H', 'attached/notes.json': 'N', 'charts/x.png': 'X', 'private.png': 'P', 'hero.png': 'S', 'cat.png': 'C', 'sprites/run1.png': 'R', 'notes.json': '{}' };
+    const code = 'hero.src = "hero.png"; fetch("notes.json"); for (const n of ["cat"]) add(n + ".png"); run.src = "sprites/run" + 1 + ".png"';
+    const taken = async (entry: string, text: string, more = {}) => (await bundlePage(entry, site({ ...all, ...more, [entry]: `<script>${text}</script>` }))).files.sort();
+    expect(await taken('index.html', code)).toEqual(['cat.png', 'hero.png', 'index.html', 'notes.json', 'sprites/run1.png']);
+    // An attachment by its own path alone, not with its folder, nor because another file has its name.
+    expect(await taken('index.html', 'a.src = "attached/me.jpg"')).toEqual(['attached/me.jpg', 'index.html']);
+    expect(await taken('site/index.html', 'a.src = "../attached/me.jpg"')).toEqual(['attached/me.jpg', 'site/index.html']);
+    expect(await taken('index.html', 'a.src = "attached/" + name')).toEqual(['index.html']);
+    // A page of its own folder takes nothing from around it, and an address elsewhere names no file here.
+    expect(await taken('site/index.html', 'a.src = "logo.png"; b = "https://x.test/charts/x.png"', { 'site/logo.png': 'L' })).toEqual(['site/index.html', 'site/logo.png']);
+    expect((await bundlePage('index.html', site({ ...all, 'index.html': '<a href="attached/a.html"></a><script>1</script>', 'attached/a.html': '' }))).html).toContain('"pages":["index.html"]');
   });
 
   it('hands over what a page shares with others beside its folder', async () => {
