@@ -8,7 +8,7 @@ import { PASS, startModel, type Say } from './model';
 // A website that a run builds in the sandbox is live in the chat, and the run looks at it with view_image. With the
 // real Python sandbox and the real frames, in this browser.
 
-const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script><script src="js/draw.js"></script>`;
+const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script><script src="js/draw.js"></script><script src="js/swap.js"></script>`;
 const FILES: Record<string, string> = {
   'index.html': HOME,
   'css/main.css': 'body{background:rgb(1, 2, 3);color:#fff}',
@@ -20,6 +20,17 @@ import('./late.js');
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
 fetch('/data/shop.json').then((r) => r.json()).then((d) => { document.body.dataset.root = d.name; });`,
+  // What generated pages do with styles and pictures: turn them on, swap them, and ask which one is there.
+  'js/swap.js': `const see = document.body.dataset;
+const theme = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'css/night.css', disabled: false });
+theme.onload = () => { see.night = getComputedStyle(document.getElementById('n')).color; see.theme = theme.getAttribute('href'); theme.disabled = true; see.day = getComputedStyle(document.getElementById('n')).color; };
+document.head.append(theme);
+const lamp = new Image(); lamp.src = 'img/dot.svg'; see.lamp = lamp.src.includes('img/dot.svg') + ' ' + lamp.getAttribute('src');
+const wide = new Image(); wide.onload = () => { see.wide = wide.width; }; wide.srcset = 'img/dot.svg 1x, img/dot.svg 2x';
+const card = document.createElement('div'); card.id = 'card'; const inside = card.attachShadow({ mode: 'closed' });
+inside.innerHTML = '<img src="img/dot.svg">'; document.body.append(card);
+setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300);`,
+  'css/night.css': '#n{color:rgb(9, 8, 7)}',
   'js/late.js': `const said = document.body.dataset;
 const ask = (url, kind, then) => { const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = kind; x.onload = () => then(x); x.send(); };
 ask('data/shop.json', 'json', (x) => { said.asked = x.status + ' ' + x.response.name + ' ' + x.getResponseHeader('Content-Type'); });
@@ -81,6 +92,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');

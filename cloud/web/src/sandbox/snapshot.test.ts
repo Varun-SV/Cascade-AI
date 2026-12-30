@@ -74,7 +74,7 @@ describe('snapshotFile', () => {
     const text = (s: string) => new TextEncoder().encode(s);
     const snap = await snapshotFile(sandbox({ 'site/index.html': text('<link rel="stylesheet" href="a.css"><img src="no.png">'), 'site/a.css': text('h1{color:red}') }), { path: 'site/index.html', width: 390, page: 2 }, d);
     const [html, opts] = vi.mocked(d.webPage).mock.calls[0]!;
-    expect(html).toContain('<style>h1{color:red}</style>');
+    expect(html).toContain(`href="data:text/css;base64,${btoa('h1{color:red}')}"`);
     expect(opts).toEqual({ hosts: [], width: 390, screen: 2 });
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 3 });
     expect(snap.notes).toContain('site/no.png');

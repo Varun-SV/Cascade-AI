@@ -29,8 +29,9 @@ describe('one page out of a site', () => {
       'site/css/base.css': '@import "main.css"; body{margin:0}', 'site/a.png': 'AAA', 'site/b.png': 'BBB',
     }));
     const doc = parsed(html);
-    const css = doc.querySelector('style')!;
-    expect(css.media).toBe('screen');
+    const link = doc.querySelector('link')!;
+    expect(link.media).toBe('screen');
+    const css = { textContent: decoded(link.href) };
     expect(css.textContent).toContain('@media print{');
     expect(css.textContent).toContain('body{margin:0}');
     expect(css.textContent).toContain(`url("data:image/png;base64,${btoa('AAA')}")`);
@@ -233,6 +234,19 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(page.querySelectorAll('symbol#cart')).toHaveLength(1);
     expect([...page.querySelectorAll('use')].map((u) => u.getAttribute('href') ?? u.getAttribute('xlink:href'))).toEqual(['#cart', '#x', '#own', 'gone.svg#a']);
     expect(missing).toEqual(['gone.svg']);
+  });
+
+  it('leaves a stylesheet its switches, and gives scripts those that they name', async () => {
+    const { html, files } = await bundlePage('index.html', site({
+      'index.html': '<link id="theme" rel="stylesheet" href="css/light.css" integrity="x"><link rel="alternate stylesheet" title="Big" href="big.css"><link rel="stylesheet" href="dark.css" disabled><script>theme.href = "css/night.css"</script>',
+      'css/light.css': 'a{}', 'css/night.css': 'b{background:url(n.png)}', 'css/n.png': 'N', 'big.css': 'c{}', 'dark.css': 'd{}', 'other.css': 'e{}',
+    }));
+    const links = [...parsed(html).querySelectorAll('link')];
+    expect(links.map((l) => [l.id, l.rel, l.title, l.hasAttribute('disabled'), decoded(l.getAttribute('href')!)])).toEqual([['theme', 'stylesheet', '', false, 'a{}'], ['', 'alternate stylesheet', 'Big', false, 'c{}'], ['', 'stylesheet', '', true, 'd{}']]);
+    expect(links[0]!.hasAttribute('integrity')).toBe(false);
+    expect(files).toContain('css/n.png');
+    expect(files).not.toContain('other.css');
+    expect(parsed(html).querySelector('script')!.textContent).toContain('"css/night.css":"data:text/css');
   });
 
   it('does not grow without end from few files', async () => {

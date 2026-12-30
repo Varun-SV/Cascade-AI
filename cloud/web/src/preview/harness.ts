@@ -201,15 +201,51 @@ function run(input: HarnessInput): void {
     const part = ref.indexOf('#'); // `icons.svg#check`
     return path !== null && has(input.assets, path) ? input.assets[path]! + (part < 0 ? '' : ref.slice(part)) : ref;
   };
+  /** All addresses of a `srcset`: each runs to the next space, commas in it included, but not those at its end. */
+  const assetsIn = (srcset: string): string => {
+    const out: string[] = [];
+    let rest = srcset;
+    for (;;) {
+      rest = rest.replace(/^[\s,]+/, '');
+      const word = /^\S+/.exec(rest)?.[0];
+      if (!word) return out.join(', ');
+      rest = rest.slice(word.length);
+      const ref = word.replace(/,+$/, '');
+      const size = ref === word ? /^[^,]*/.exec(rest)![0] : '';
+      rest = rest.slice(size.length);
+      out.push(`${asset(ref)} ${size.trim()}`.trim());
+    }
+  };
   // At once where a script sets it: a picture for a canvas, or a sound, is never put into the page.
-  const plays = [window.HTMLImageElement, window.HTMLMediaElement, window.HTMLSourceElement];
-  const { setAttribute } = Element.prototype;
-  for (const { prototype } of plays) {
-    const src = Object.getOwnPropertyDescriptor(prototype, 'src');
-    if (src?.set && src.get) Object.defineProperty(prototype, 'src', { ...src, set(this: Element, value: unknown) { src.set!.call(this, asset(String(value))); } });
+  const { getAttribute, setAttribute } = Element.prototype;
+  const takers: Array<[new () => Element, string]> = [
+    [window.HTMLImageElement, 'src'], [window.HTMLImageElement, 'srcset'], [window.HTMLSourceElement, 'src'], [window.HTMLSourceElement, 'srcset'],
+    [window.HTMLMediaElement, 'src'], [window.HTMLVideoElement, 'poster'], [window.HTMLInputElement, 'src'], [window.HTMLLinkElement, 'href'],
+  ];
+  const takes = (el: Element, name: string): boolean => takers.some(([kind, one]) => one === name && el instanceof kind);
+  const given = (name: string, value: string): string => (name === 'srcset' ? assetsIn(value) : asset(value));
+  /** The file that an address was made of: a script that asks which picture is there is told by name (`img.src.includes('off.png')`). */
+  const files = new Map(Object.entries(input.assets).map(([path, url]) => [url, path]));
+  const fileIn = (value: string): string | undefined => (value.startsWith('data:') ? files.get(value.split('#')[0]!) : undefined);
+  for (const [{ prototype }, name] of takers) {
+    const own = Object.getOwnPropertyDescriptor(prototype, name);
+    if (!own?.set || !own.get) continue;
+    Object.defineProperty(prototype, name, {
+      ...own,
+      get(this: Element) { const value = String(own.get!.call(this)); const path = fileIn(value); return path === undefined ? value : input.site + path.split('/').map(encodeURIComponent).join('/'); },
+      set(this: Element, value: unknown) { own.set!.call(this, given(name, String(value))); },
+    });
   }
   Element.prototype.setAttribute = function (this: Element, name: string, value: string): void {
-    setAttribute.call(this, name, /^src$/i.test(name) && plays.some((kind) => this instanceof kind) ? asset(String(value)) : value);
+    const small = String(name).toLowerCase();
+    setAttribute.call(this, name, takes(this, small) ? given(small, String(value)) : value);
+  };
+  Element.prototype.getAttribute = function (this: Element, name: string): string | null {
+    const value = getAttribute.call(this, name);
+    const path = value === null || !takes(this, String(name).toLowerCase()) ? undefined : fileIn(value);
+    if (path === undefined) return value;
+    const from = root.length ? `${root.join('/')}/` : '';
+    return path.startsWith(from) ? path.slice(from.length) : `/${path}`;
   };
   window.Audio = function (src?: string): HTMLAudioElement {
     const sound = document.createElement('audio');
@@ -217,23 +253,33 @@ function run(input: HarnessInput): void {
     return sound;
   } as unknown as typeof Audio;
   /** What came as text, by a parser: pictures, and those of a style. */
+  const inStyle = (css: string): string => (/url\(/i.test(css) ? css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (whole: string, _q: string, ref: string) => (asset(ref) === ref ? whole : `url("${asset(ref)}")`)) : css);
   const fill = (el: Element): void => {
-    if (plays.some((kind) => el instanceof kind)) {
-      const src = el.getAttribute('src');
-      if (src && asset(src) !== src) setAttribute.call(el, 'src', asset(src));
+    for (const name of ['src', 'srcset', 'poster', 'href']) {
+      const value = takes(el, name) ? getAttribute.call(el, name) : null;
+      if (value && given(name, value) !== value) setAttribute.call(el, name, given(name, value));
     }
-    const style = el.getAttribute('style');
-    if (style && /url\(/i.test(style)) {
-      const with_ = style.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (whole: string, _q: string, ref: string) => (asset(ref) === ref ? whole : `url("${asset(ref)}")`));
-      if (with_ !== style) setAttribute.call(el, 'style', with_);
-    }
+    const style = getAttribute.call(el, 'style');
+    if (style && inStyle(style) !== style) setAttribute.call(el, 'style', inStyle(style));
+    if (el instanceof HTMLStyleElement && el.textContent && inStyle(el.textContent) !== el.textContent) el.textContent = inStyle(el.textContent);
   };
-  new MutationObserver((all) => {
+  const watcher = new MutationObserver((all) => {
     for (const m of all) {
-      if (m.type === 'attributes') fill(m.target as Element);
-      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, audio, video, source, [style*=url]')) fill(one); }
+      if (m.type === 'attributes' || m.target instanceof HTMLStyleElement) fill(m.target as Element);
+      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, audio, video, source, link, style, input, [style*=url]')) fill(one); }
     }
-  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'style'] });
+  });
+  const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] };
+  watcher.observe(document, everything);
+  // The inside of a component is a tree of its own, and one that is closed can only be had here.
+  const insides = new WeakMap<Element, ShadowRoot>();
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (this: Element, how: ShadowRootInit): ShadowRoot {
+    const inside = attachShadow.call(this, how);
+    insides.set(this, inside);
+    watcher.observe(inside, everything);
+    return inside;
+  };
 
   // ── Pointing at a part, and links ──
   let picking = false;
@@ -336,7 +382,10 @@ function run(input: HarnessInput): void {
           pseudo += `[data-cp="${count}"]${which}{${styleOf(ps)}}`;
         }
       }
-      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of from.childNodes) { const k = copy(c); if (k) to.appendChild(k); }
+      // As it is seen: a component's inside, with what the page puts into its slots.
+      const inside = insides.get(from) ?? from.shadowRoot;
+      const slotted = from instanceof HTMLSlotElement ? from.assignedNodes({ flatten: true }) : [];
+      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) to.appendChild(k); }
       return to;
     };
     const rootStyle = getComputedStyle(document.documentElement);
@@ -351,7 +400,14 @@ function run(input: HarnessInput): void {
         else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules);
       }
     };
-    for (const sheet of document.styleSheets) { try { faces(sheet.cssRules); } catch { /* another site's */ } }
+    for (const sheet of document.styleSheets) {
+      if (sheet.disabled || (sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches)) continue;
+      try { faces(sheet.cssRules); } catch {
+        // One of the site's own files came as data, and a browser takes that for another site's.
+        const data = /^data:text\/css;base64,(.*)$/s.exec(sheet.href ?? '')?.[1];
+        if (data) { const own = new CSSStyleSheet(); own.replaceSync(new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))); faces(own.cssRules); }
+      }
+    }
     const style = document.createElement('style');
     style.textContent = fonts + pseudo;
     body.prepend(style);

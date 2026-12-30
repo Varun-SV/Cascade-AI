@@ -262,6 +262,14 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     });
   };
 
+  /** A stylesheet with all that it uses, as an address. */
+  const sheets = new Map<string, string>();
+  const sheet = async (path: string): Promise<string> => {
+    const done = sheets.get(path) ?? dataUrl(new TextEncoder().encode(await css(await textOf(path), path, [path])), 'text/css');
+    sheets.set(path, done);
+    return done;
+  };
+
   const doc = await parsePage(await textOf(entry));
   const ownMap = doc.querySelector('script[type="importmap"]');
   let imports: Record<string, string> = {};
@@ -330,10 +338,9 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     if (path === null) continue;
     if (!rel.split(/\s+/).includes('stylesheet')) { el.remove(); continue; }
     if (!sizes.has(path)) { missing.add(path); el.remove(); continue; }
-    const style = doc.createElement('style');
-    if (el.getAttribute('media')) style.setAttribute('media', el.getAttribute('media')!);
-    style.textContent = (await css(await textOf(path), path, [path])).replace(/<\/style/gi, '<\\/style');
-    el.replaceWith(style);
+    // It stays a link, with its id, its media and whether it is on: scripts find it, and switch it.
+    el.setAttribute('href', await sheet(path));
+    el.removeAttribute('integrity');
   }
   for (const el of [...doc.querySelectorAll('[style]')]) {
     const style = el.getAttribute('style')!;
@@ -434,6 +441,9 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     let texts = `${itself}\n${code}`;
     const site = namedBy(texts, entry);
     for (const path of near.filter(isData)) if (asked.has(path) || site.file(path) || (!isAttached(path) && site.folder(path) && called(path, code))) texts += `\n${await loadText(path)}`;
+    // Styles that a script puts in or changes for others.
+    const inCode = namedBy(code, entry);
+    for (const path of near.filter((p) => extension(p) === 'css')) if (inCode.file(path) || (!isAttached(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);
