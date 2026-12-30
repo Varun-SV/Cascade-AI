@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Auto mode says what it can't undo.** When a file can't be read as a run begins, such as a database in use, the desktop app and the terminal name it before the work starts. A build or a test run may change it, and `/undo` could not put it back. It is said once in a chat, and again when it is another file.
 
+### Fixed
+- **Headings in Word files** bring their own font and spacing, so they look the same in every program that opens them.
+
 ### Security
 - **Libraries with known weaknesses updated**, among them axios, hono, parse5, es-toolkit, glob, shell-quote and the build tools esbuild and tsup.
 

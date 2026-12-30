@@ -152,6 +152,18 @@ describe('documents — real Office binaries', () => {
     expect(entryNames(bytes)).toContain('word/document.xml');
   }, 30_000);
 
+  it('says the font and the spacing of every heading itself, and leaves neither to the program that opens it', async () => {
+    const zip = await JSZip.loadAsync(await renderDocx([1, 2, 3, 4, 5, 6].map((n) => `${'#'.repeat(n)} Heading ${n}\n\ntext\n`).join('\n')));
+    const styles = await zip.file('word/styles.xml')!.async('string');
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      const style = styles.match(new RegExp(`<w:style [^>]*w:styleId="Heading${n}".*?</w:style>`, 's'))?.[0] ?? '';
+      expect(style, `Heading ${n}`).toMatch(/<w:rFonts [^>]*w:ascii="Arial"/);
+      expect(style, `Heading ${n}`).toMatch(/<w:spacing [^>]*w:before="[1-9]/);
+      expect(style, `Heading ${n}`).toMatch(/<w:spacing [^>]*w:after="120"/);
+      expect(style, `Heading ${n}`).toMatch(/<w:color w:val="[0-9A-F]{6}"/);
+    }
+  }, 30_000);
+
   it('renders a Markdown deck into a real .pptx ZIP', async () => {
     const bytes = await renderPptx('# Slide one\n\n- point A\n\n---\n\n# Slide two\n\n- point B\n');
     expect(isZip(bytes)).toBe(true);
