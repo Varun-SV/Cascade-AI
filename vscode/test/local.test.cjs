@@ -160,6 +160,22 @@ test('on Windows the script behind the batch file is started, with the Node besi
   assert.equal(findProgram({ env: {}, platform: 'win32', chosen: 'cascade.cmd' }), undefined);
 });
 
+test('the program is not here yet: the terminal that installs it starts in a folder that is there', async () => {
+  const on = setup({ settings: { program: path.join(dir, 'nowhere') } });
+  on.context.globalStorageUri = { fsPath: path.join(dir, 'fresh', 'storage') };
+  let started;
+  Object.assign(on.window, {
+    showInformationMessage: async (message, options, ...buttons) => buttons[0],
+    withProgress: async (_, work) => work(),
+    // As VS Code does: no terminal in a folder that is missing.
+    createTerminal: options => { assert.ok(fs.statSync(options.cwd).isDirectory()); return { show() {}, sendText(text) { started = text; } }; },
+  });
+  const local = localCascade(on.context, { workspace: on.workspace });
+  const place = places(on.context, { window: on.window, workspace: on.workspace, commands: {}, env: {}, Uri: {}, ProgressLocation: {}, ConfigurationTarget: { Global: 1 } }, local, { idle() {}, update() {} });
+  await place.use('computer');
+  assert.equal(started, 'npm install -g cascade-ai');
+});
+
 test('versions', () => {
   assert.ok(older('1.7.9', '1.8.0') && older('0.9.0', '1.0.0') && older('', '1.0.0'));
   assert.ok(!older('1.8.0', '1.8.0') && !older('1.10.0', '1.8.0') && !older('2.0.0', '1.8.0'));

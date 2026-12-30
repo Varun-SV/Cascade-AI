@@ -81,10 +81,15 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     folders: (workspace.workspaceFolders || []).map(folder => folder.uri.fsPath),
   });
 
+  /** The extension's own, to start the program in: it would read settings from the one it is in. VS Code only names it. */
+  function folder() {
+    const at = context.globalStorageUri.fsPath;
+    fs.mkdirSync(at, { recursive: true });
+    return at;
+  }
+
   function start({ command, args }, more) {
-    // A folder of the extension's own: the program would read settings from the one it starts in.
-    const cwd = context.globalStorageUri.fsPath;
-    fs.mkdirSync(cwd, { recursive: true });
+    const cwd = folder();
     const env = { ...process.env };
     // VS Code's own, which would change what Node does in there.
     for (const name of Object.keys(env)) if (/^(?:ELECTRON_|VSCODE_|NODE_OPTIONS$)/.test(name)) delete env[name];
@@ -200,7 +205,7 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'text/event-stream' }), body: answer(run, signal || new AbortController().signal) };
   }
 
-  return { program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
+  return { folder, program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
 }
 
 module.exports = { findProgram, here, localCascade, older, packageName, since, usagePage };

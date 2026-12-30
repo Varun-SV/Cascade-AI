@@ -42,7 +42,7 @@ function places(context, vscode, local, { idle, keys, update }) {
 
   /** One that stays until it is done, and then what is set up is looked at again. */
   function terminal(options, text) {
-    const opened = window.createTerminal({ name: 'Cascade', cwd: context.globalStorageUri.fsPath, ...options });
+    const opened = window.createTerminal({ name: 'Cascade', cwd: local.folder(), ...options });
     terminals.add(opened);
     opened.show();
     if (text) opened.sendText(text);
