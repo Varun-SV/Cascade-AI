@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const { CascadeError, endpoint, workspaceEndpoint } = require('./cascade');
+const { networkEnv } = require('./network');
 
 // The first version that answers an editor.
 const since = '1.8.0';
@@ -22,7 +23,8 @@ const signOfLife = 15000;
 const isFile = file => { try { return fs.statSync(file).isFile(); } catch { return false; } };
 const inside = (dir, folder) => {
   const way = path.relative(folder, dir);
-  return !way || (!way.startsWith('..') && !path.isAbsolute(way));
+  // A folder can be called "..more", and is inside all the same.
+  return !way || (way !== '..' && !way.startsWith('..' + path.sep) && !path.isAbsolute(way));
 };
 
 const real = file => { try { return fs.realpathSync.native(file); } catch { return file; } };
@@ -93,8 +95,8 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
 
   const folders = () => (workspace.workspaceFolders || []).map(folder => folder.uri.fsPath);
   const program = () => find({ chosen: String(workspace.getConfiguration?.('cascadeAi')?.get('program') || '').trim(), folders: folders() });
-  /** PATH for all that is started here, without the open project. */
-  const searchPath = () => safeDirs(folders()).join(path.delimiter);
+  /** For all that is started here: PATH without the open project, and VS Code's way through the network. */
+  const environment = () => ({ PATH: safeDirs(folders()).join(path.delimiter), ...networkEnv(workspace) });
 
   /** The extension's own, to start the program in: it would read settings from the one it is in. VS Code only names it. */
   function folder() {
@@ -108,7 +110,7 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     const env = { ...process.env };
     // VS Code's own, which would change what Node does in there.
     for (const name of Object.keys(env)) if (/^(?:ELECTRON_|VSCODE_|NODE_OPTIONS$|PATH$)/i.test(name)) delete env[name];
-    env.PATH = searchPath();
+    Object.assign(env, environment());
     return spawn(command, [...args, ...more], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   }
 
@@ -221,7 +223,7 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'text/event-stream' }), body: answer(run, signal || new AbortController().signal) };
   }
 
-  return { folder, program, searchPath, send, status, dispose() { for (const run of [...runs]) finish(run); } };
+  return { environment, folder, program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
 }
 
 module.exports = { findProgram, here, localCascade, older, packageName, since, usagePage };

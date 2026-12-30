@@ -198,6 +198,28 @@ test('on this computer everything goes to the program there, without an account,
   assert.deepEqual([sent.length, h.calls.length], [2, 1]);
 });
 
+test('a sign-in that does not get through says why, and leads to the settings and the details', async () => {
+  const h = host({ globalState: { get() {}, update: async () => {} } });
+  const lines = [], shown = [], opened = [];
+  h.ui.createOutputChannel = () => ({ appendLine: line => lines.push(line), show: () => opened.push('details') });
+  h.net.send = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('self-signed certificate in certificate chain'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' }) }); };
+  for (const answer of ['Network settings', 'Details']) {
+    h.ui.showErrorMessage = async (message, ...buttons) => { shown.push([message, buttons]); return answer; };
+    await h.run('signIn');
+  }
+  assert.match(shown[0][0], /certificate it was shown for cascadeai\.in \(SELF_SIGNED_CERT_IN_CHAIN\)/);
+  assert.deepEqual(shown[0][1], ['Network settings', 'Details']);
+  assert.match(h.commands.find(([id]) => id === 'workbench.action.openSettings')[1], /http\.electronFetch/);
+  assert.deepEqual(opened, ['details']);
+  assert.match(lines.join('\n'), /Sign-in, first step: certificate, SELF_SIGNED_CERT_IN_CHAIN, TypeError < Error/);
+  // Anything else that was not foreseen: not a word of it in the message, but in the details.
+  h.api.workspace.getConfiguration = () => { throw new Error('Unable to write csk_abcdef into user settings'); };
+  h.ui.showErrorMessage = async (message, ...buttons) => { shown.push([message, buttons]); };
+  await h.run('where');
+  assert.deepEqual(shown.at(-1)[1], ['Details', 'Setup guide']);
+  assert.match(lines.at(-1), /An action: Error, (?:place|extension)\.js line \d+$/);
+});
+
 test('what was confirmed for one place goes there, whatever another window sets meanwhile', async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'cascade-two-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

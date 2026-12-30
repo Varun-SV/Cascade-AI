@@ -153,6 +153,17 @@ test('the program is looked for in PATH, and never in an open folder', () => {
   assert.equal(findProgram({ env: { PATH: path.join(dir, 'link/node_modules/.bin') }, folders, platform: 'linux' }), undefined);
 });
 
+test('a folder whose name begins with two dots is in the project, and what is above or beside it is not', () => {
+  const within = at => { const mine = put(path.join(at, 'cascade')); return findProgram({ env: { PATH: path.dirname(mine) }, folders: [path.join(dir, 'up/project')], platform: 'linux' })?.command !== mine; };
+  assert.deepEqual(['up/project', 'up/project/..more', 'up/project/..more/bin', 'up/project/...', 'up', 'up/project2', 'up/..project', 'elsewhere'].map(within),
+    [true, true, true, true, false, false, false, false]);
+  // Nor is a Node from there used.
+  const script = put('kept/cascade.js');
+  fs.symlinkSync(script, path.join(dir, 'kept/cascade'));
+  const theirs = put('up/project/..more/bin/node'), own = put('own-node/node');
+  assert.deepEqual(findProgram({ env: { PATH: [path.join(dir, 'kept'), path.dirname(theirs), path.dirname(own)].join(path.delimiter) }, folders: [path.join(dir, 'up/project')], platform: 'linux' }), { command: own, args: [script] });
+});
+
 test('an open project supplies neither the program nor the Node that runs it', async () => {
   const ran = path.join(dir, 'ran');
   // As npm installs it: a link to a script whose first line looks for "node".
@@ -172,7 +183,7 @@ test('an open project supplies neither the program nor the Node that runs it', a
   process.env.PATH = env.PATH + path.delimiter + before;
   try {
     const on = setup({ settings: { program: '' }, folders });
-    assert.ok(!on.local.searchPath().split(path.delimiter).some(at => at.startsWith(path.join(dir, 'evil'))));
+    assert.ok(!on.local.environment().PATH.split(path.delimiter).some(at => at.startsWith(path.join(dir, 'evil'))));
     await on.local.status();
     // A path the user has set themselves can be anywhere, also in the open project. Its Node cannot.
     fs.copyFileSync(script, path.join(dir, 'evil/cascade.js'));
@@ -239,7 +250,7 @@ test('choosing this computer: what is missing is offered, and set up in a termin
   pick = item => item.to === 'computer' || item.label === 'ChatGPT plan';
   await place.choose();
   assert.equal(on.all.runOn, 'computer');
-  assert.equal(terminals[0].options.env.PATH, on.local.searchPath());
+  assert.equal(terminals[0].options.env.PATH, on.local.environment().PATH);
   assert.deepEqual(terminals[0].options.shellArgs, [stand, 'chatgpt', 'signin']);
   assert.equal(place.state().state, 'empty');
   // Signed in meanwhile: it is looked at again once the terminal is over.
