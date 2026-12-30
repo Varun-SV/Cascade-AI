@@ -9,7 +9,7 @@ import { Message, type RunFacts } from './Message.js';
 import { Composer } from './Composer.js';
 import { StartPage } from './StartPage.js';
 import { QuestionInChat } from './Questions.js';
-import { StoppedCard } from './StoppedCard.js';
+import { StoppedCard, UnrecordedCard } from './StoppedCard.js';
 import { ChangesCard } from './ChangesPanel.js';
 import { useAppDispatch, useAppSelector, clearComposerDraft, setBeside, setBesideTab, setShowWhyPanel } from '../store/index.js';
 import { useAsk } from '../lib/useAsk.js';
@@ -191,6 +191,7 @@ export function ChatPanel({ socket, compact }: Props) {
               {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
             </Message>
           ))}
+          {currentSessionId && <UnrecordedCard sessionId={currentSessionId} />}
           {!streaming && currentSessionId && <StoppedCard sessionId={currentSessionId} onAgain={asked && !opening ? () => ask(asked.content, { files: asked.attachments ?? [] }) : undefined} />}
           {!streaming && messages.length > 0 && currentSessionId && <ChangesCard sessionId={currentSessionId} />}
           {!streaming && messages.length > 0 && <SandboxFiles key={`${currentSessionId} ${messages.length}`} chat={currentSessionId} />}

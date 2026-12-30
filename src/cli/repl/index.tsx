@@ -33,14 +33,14 @@ import { applyProxyConfig } from '../../utils/proxy.js';
 import { SpendLog } from '../../core/router/spending.js';
 import { meterBar } from './meter.js';
 import { Cascade, type DecisionLogEntry } from '../../core/cascade.js';
-import { Checkpoints, type Checkpoint } from '../../core/checkpoints.js';
+import { Checkpoints, MissedNotice, type Checkpoint } from '../../core/checkpoints.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { CascadeView, stepSelection } from './cascade-view/CascadeView.js';
 import { ActivityLog } from './cascade-view/activity.js';
 import { SECTIONS, changedText, findSetting, isProxySetting, parseValue, redactSecrets, tryChange, type SectionId, type SettingItem } from '../settings/spec.js';
 import { accountLine, pullSettings, pushSettings, signIn, signOut } from '../commands/cloud.js';
 import { ConfigManager } from '../../config/index.js';
-import { describeCheckpoints, describeUndo } from './checkpoint-text.js';
+import { describeCheckpoints, describeMissed, describeUndo } from './checkpoint-text.js';
 import { conversationHistory, formatRunReceipt, fromStore, lastAnswer, lastPrompt, rollbackCount, rootLabel, sessionTitleFrom, withoutCancelNote, type TranscriptMessage } from './transcript.js';
 import { explainStartupError } from '../net-error.js';
 import { READ_ONLY_GUIDANCE, isWritableFolder, readOnlyWorkspaceNotice } from '../workspace-arg.js';
@@ -518,6 +518,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   }, [ensureSessionSaved]);
   /** The runs (checkpoint numbers) this session made: what /rollback takes back. */
   const sessionCheckpointsRef = useRef(new Set<number>());
+  const missedNoticeRef = useRef(new MissedNotice());
   /** The workspace can't be written to: said once at launch, and told to each run's workers. */
   const readOnlyRef = useRef(false);
 
@@ -1087,6 +1088,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         hydrateResumeState(snapshot, { dispatch, treeNodesRef, nodeLogsRef, sessionIdRef, startedAtRef, setInputHistory, setHistoryIndex, setCurrentIdentityId, storeRef });
         sessionSavedRef.current = true;
         sessionCheckpointsRef.current = new Set();
+        missedNoticeRef.current.forget();
         return `Restored session ${snapshot.session.title} with ${snapshot.messages.length} messages.`;
       },
       onMcpList: async () => {
@@ -1487,6 +1489,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       checkpoint = await checkpointsRef.current!.begin(trimmed).catch(() => null);
       if (checkpoint) sessionCheckpointsRef.current.add(checkpoint.n);
       setLastCheckpoint(checkpoint);
+      // Otherwise it asks before each change, and there is nothing that happens unseen.
+      const missed = cascade.getAutonomy() === 'auto' ? missedNoticeRef.current.of('here', checkpoint) : null;
+      if (missed) dispatch({ type: 'ADD_NOTICE', message: { id: randomUUID(), role: 'system', content: describeMissed(missed), timestamp: new Date().toISOString() } });
       if (readOnlyRef.current) cascade.injectGuidance(READ_ONLY_GUIDANCE);
       const running = cascade.run({
         prompt: trimmed,

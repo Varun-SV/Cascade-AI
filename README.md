@@ -530,7 +530,7 @@ Every CLI and desktop run is **checkpointed** before and after, in a git reposit
 - `/undo` puts back the files the last run changed and removes the ones it made. `/undo 3` takes back three runs.
 - A file you changed by hand since is left alone unless you add `--force`.
 - `/checkpoints` lists runs. The last 50 are kept.
-- Files your `.gitignore` leaves out, and files that can't be read as the run begins, aren't recorded, and what happens to them can't be undone. In auto mode a command that names one as what it writes asks first. A build or a test run doesn't say what it writes, so it goes ahead.
+- Files your `.gitignore` leaves out, and files that can't be read as the run begins, aren't recorded, and what happens to them can't be undone. In auto mode a command that names one as what it writes asks first. A build or a test run doesn't say what it writes, so it goes ahead. Files that couldn't be read are named before the work starts.
 - `/rollback` undoes every run of this session (from the same checkpoints as `/undo`).
 
 ### Auto mode and approvals

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -169,6 +170,38 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(runs[1]).toMatchObject({ folder: path.join(dir, 'project'), prompt: expect.not.stringContaining('sandbox') as string });
     expect(runs[1]!.tools).toEqual(expect.arrayContaining(['file_write', 'git']));
   });
+
+  it('on this computer says once what can\'t be undone, and in a sandbox, where nothing is touched, never', async () => {
+    serve();
+    const told: unknown[] = [];
+    window.on('run:unrecorded', (e: unknown) => told.push(e));
+    const begun = (name: string) => execFileSync('git', ['init', '-q', path.join(dir, 'project', name)]);
+    // Chosen by somebody to be left out: no news.
+    fs.writeFileSync(path.join(dir, 'project', '.gitignore'), 'left-out/\n');
+    begun('left-out');
+    await send();
+    expect(told).toEqual([]);
+    // A repository without a commit, which git can't take in.
+    begun('vendor');
+    await send('python');
+    expect(told).toEqual([]);
+    // Before the work, not after it.
+    during = async () => { await expect.poll(() => told.length).toBe(1); return 'done'; };
+    await send();
+    during = async () => 'done';
+    expect(told).toEqual([{ sessionId: 'chat', files: ['vendor/'], count: 1 }]);
+    await send();
+    expect(told).toHaveLength(1);
+    for (const n of [1, 2, 3, 4, 5, 6]) begun(`lib${n}`);
+    await send();
+    expect(told[1]).toEqual({ sessionId: 'chat', files: ['lib1/', 'lib2/', 'lib3/', 'lib4/', 'lib5/'], count: 7 });
+    // All there again, then one lost anew: news once more.
+    for (const n of ['vendor', 'lib1', 'lib2', 'lib3', 'lib4', 'lib5', 'lib6']) fs.rmSync(path.join(dir, 'project', n), { recursive: true });
+    await send();
+    begun('vendor');
+    await send();
+    expect(told).toHaveLength(3);
+  }, 20_000);
 
   it('ends, and leaves nothing behind that looks like work, where its folder can\'t be made', async () => {
     const ran = serve();

@@ -176,6 +176,8 @@ export interface AppState {
   /** What its last run cost by its parts, and whether that is all of it: by chat, as the report is. Not there while one goes on. */
   finished: Record<string, { parts: Record<string, number> | null; costUnknown: boolean }>;
   /** By chat: why its last run has no answer, or only part of one. Not there while one goes on. */
+  /** What a run could not record as it began, so that it can't be undone: a few of the files, and how many. By chat. */
+  unrecorded: Record<string, { files: string[]; count: number }>;
   stops: Record<string, { of: 'failed' | 'run' | 'day' | 'chat' | 'tokens'; why: string }>;
   /** The Why panel (run inspector) slide-over is open. */
   showWhyPanel: boolean;
@@ -328,6 +330,7 @@ const initialState: AppState = {
   pendingEscalations: [],
   whyBySession: {},
   finished: {},
+  unrecorded: {},
   stops: {},
   showWhyPanel: false,
   commsEvents: [],
@@ -418,6 +421,10 @@ const appSlice = createSlice({
       // Of the run before, wherever this one was started.
       delete state.stops[sessionId];
     },
+    runUnrecorded(state, action: PayloadAction<{ sessionId: string; files: string[]; count: number }>) {
+      const { sessionId, files, count } = action.payload;
+      state.unrecorded[sessionId] = { files, count };
+    },
     runStopped(state, action: PayloadAction<{ sessionId: string; of: AppState['stops'][string]['of']; why?: string }>) {
       const { sessionId, of, why = '' } = action.payload;
       state.stops[sessionId] = { of, why };
@@ -479,6 +486,7 @@ const appSlice = createSlice({
       state.crews[sessionId] = { ids: [], before: last.length };
       delete state.finished[sessionId];
       delete state.stops[sessionId];
+      delete state.unrecorded[sessionId];
       state.runActive = true;
       state.runSessionId = sessionId;
       state.answerSoFar = '';
@@ -692,7 +700,7 @@ export const {
   setWorkspacePath, toggleTerminal, openTerminalAt, toggleCodeChat, setTheme, setActiveModel, setActiveModelT1, setActiveModelChat,
   setSessions, setActiveSessionId, removeSession, toggleSessionSidebar, setSessionSidebarCollapsed,
   enqueueApproval, dequeueApproval, clearQuestions,
-  appendAgentStream, mergeAgentThinking, runFinished, runStopped, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, setPlace, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
+  appendAgentStream, mergeAgentThinking, runFinished, runStopped, runUnrecorded, setOpening, setBeside, selectNode, dismissCompletedNodes, addPeerEdge, expirePeerEdges, setForceTier, setPlace, runStarted, answerGrew, answerReplaced, runShown, runEnded, saidChanged,
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,

@@ -17,7 +17,7 @@ import { BottomPanel } from './layout/BottomPanel.js';
 import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
-  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, upsertAgent, answerGrew, answerReplaced, runShown, runFinished, runStopped,
+  setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, upsertAgent, answerGrew, answerReplaced, runShown, runFinished, runStopped, runUnrecorded,
   setSessions, removeSession, setOnboardingDone,
   enqueueApproval, clearQuestions, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, appendCommsEvent,
@@ -563,6 +563,7 @@ export function App() {
     socket.on('run:accounting', (data: AccountedRun) => {
       void mirrorAndConfirm(cloudMirror, data, (id) => socket.emit('run:accounting:ack', { id }));
     });
+    socket.on('run:unrecorded', (data: { sessionId: string; files: string[]; count: number }) => { dispatch(runUnrecorded(data)); });
     socket.on('session:error', (data: { sessionId?: string; error?: string }) => {
       // The plan's own limit: say so with Manage usage first, besides the run's error line.
       if (isUsageLimitMessage(data?.error)) window.dispatchEvent(new CustomEvent('cascade:chatgpt-usage-limit'));

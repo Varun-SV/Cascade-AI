@@ -629,6 +629,25 @@ describe('the desktop window', () => {
     await expect.poll(wide).toBe(256);
   }, 30_000);
 
+  it('says as a run begins what it could not record, and not again with the next one', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Build it');
+    backend.unrecorded('fix', ['data/shop.db', 'vendor/'], 4);
+    const card = w.getByRole('status').filter({ hasText: 'Some changes can’t be undone here' });
+    await card.waitFor();
+    expect(await card.innerText()).toMatch(/could not read data\/shop\.db, vendor\/ and 2 more before it began\. .* A build or a test run goes ahead/);
+    backend.run('fix').ends('Built.');
+    await w.getByText('Built.').waitFor();
+    expect(await card.count()).toBe(1);
+    // Of another chat it says nothing.
+    await openChat(w, 'Write release notes');
+    expect(await card.count()).toBe(0);
+    await openChat(w);
+    await send(w, 'Once more');
+    expect(await card.count()).toBe(0);
+  }, 30_000);
+
   it('works in the Python sandbox where that is chosen, says that it starts, and has its files to be saved', async () => {
     const w = await open({ python: true });
     await openChat(w);

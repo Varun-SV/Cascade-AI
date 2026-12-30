@@ -1,6 +1,6 @@
 // Why there is no answer, or only part of one, where that is looked for: in the chat, with what to do about it.
 
-import { CircleAlert, Gauge, RotateCw } from 'lucide-react';
+import { CircleAlert, Gauge, RotateCw, Undo2 } from 'lucide-react';
 import { openSettingsAt, useAppDispatch, useAppSelector } from '../store/index.js';
 
 const LIMITS = {
@@ -31,6 +31,19 @@ export function StoppedCard({ sessionId, onAgain }: { sessionId: string; onAgain
     <section className="cx-stop is-failed" role="alert">
       <CircleAlert size={17} /><div><h3>This didn’t work</h3><p>{stop.why || 'The run stopped, and gave no reason.'}</p>
         <footer>{again}{ofModels(stop.why) && <button type="button" className="cx-btn" onClick={() => dispatch(openSettingsAt('keys'))}>Look at the providers</button>}</footer></div>
+    </section>
+  );
+}
+
+/** What this run can't take back, told as it begins. Auto mode goes on: it is for the person to stop it, or not. */
+export function UnrecordedCard({ sessionId }: { sessionId: string }) {
+  const it = useAppSelector((s) => s.app.unrecorded[sessionId]);
+  if (!it) return null;
+  const more = it.count - it.files.length;
+  return (
+    <section className="cx-stop" role="status">
+      <Undo2 size={17} /><div><h3>Some changes can’t be undone here</h3>
+        <p>Cascade could not read {it.files.map((f, i) => <span key={f}>{i > 0 && ', '}<code>{f}</code></span>)}{more > 0 && ` and ${more} more`} before it began. It asks before a command that names {it.count === 1 ? 'this file' : 'one of them'}. A build or a test run goes ahead, and what that changes there stays.</p></div>
     </section>
   );
 }

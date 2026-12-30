@@ -5,7 +5,12 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 1.7.0 - 2026-12-29
+## Unreleased
+
+### Added
+- **Auto mode says what it can't undo.** When a file can't be read as a run begins, such as a database in use, the desktop app and the terminal name it before the work starts. A build or a test run may change it, and `/undo` could not put it back. It is said once in a chat, and again when it is another file.
+
+## 1.7.0 - 2026-12-30
 
 ### Added
 - **Cascade chooses the skill, for each agent by itself.** On the website a new chat starts with **Automatic skill**. Before the work begins one small call decides which of your own and the built-in skills your request calls for, often none. Each goes to the part of the work it is for. The agents view says who works by which.

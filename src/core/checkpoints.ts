@@ -46,6 +46,11 @@ export interface Checkpoint {
    */
   ignored?: string[];
   /**
+   * Those of them that nobody chose to leave out: they could not be read (a database in use, a folder
+   * that is closed). A person has to hear of them, as a build may change them and /undo can't help then.
+   */
+  missed?: string[];
+  /**
    * The files this run itself wrote, made or removed (project paths, with /),
    * as the run board recorded them (see checkpoints-authorship.ts). When
    * present, /undo touches only these: anything else that changed while the
@@ -90,6 +95,26 @@ export interface UndoResult {
    * are unless forced.
    */
   ambiguous?: string[];
+}
+
+/**
+ * What a run in auto mode leaves unrecorded without anybody's choice, to be told as it begins: once
+ * in a chat, and again when it is something else. With a file that is always in use it would be said
+ * before every single message otherwise, and read by nobody.
+ */
+export class MissedNotice {
+  private readonly told = new Map<string, string>();
+
+  /** The files to tell of now, for this chat. Null where there are none, or they have been told. */
+  of(chat: string, cp: Pick<Checkpoint, 'missed'> | null): string[] | null {
+    const missed = [...(cp?.missed ?? [])].sort();
+    const key = missed.join('\0');
+    if (key === (this.told.get(chat) ?? '')) return null;
+    if (key) this.told.set(chat, key); else this.told.delete(chat);
+    return key ? missed : null;
+  }
+
+  forget(chat?: string): void { if (chat === undefined) this.told.clear(); else this.told.delete(chat); }
 }
 
 /** Whether a project path (with /) is one of these left-out paths, inside one, or a folder holding one. */
@@ -159,10 +184,12 @@ export class Checkpoints {
     const ignored = (await this.git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']).catch(() => ''))
       .split('\0').filter(Boolean);
     // What could not be read is not in it either: a write to it asks, and /undo leaves it be.
-    ignored.push(...missed.filter((p) => !ignored.includes(p)));
+    const unforeseen = missed.filter((p) => !ignored.includes(p));
+    ignored.push(...unforeseen);
     const cp: Checkpoint = {
       n: (all.at(-1)?.n ?? 0) + 1, label: oneLine(label, 80), at: new Date().toISOString(), before,
       ...(ignored.length ? { ignored } : {}),
+      ...(unforeseen.length ? { missed: unforeseen } : {}),
     };
     await this.git(['update-ref', `refs/cascade/${cp.n}`, before]);
     this.save([...all, cp]);

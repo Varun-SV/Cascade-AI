@@ -211,6 +211,9 @@ export async function startWindow(dist: string, browser: Browser) {
     return (tool: string, input: object) => io.emit('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'c1', tool, input }) });
   };
 
+  /** What a run could not record as it began. */
+  const unrecorded = (sessionId: string, files: string[], count: number) => io.emit('run:unrecorded', { sessionId, files, count });
+
   /** A run in a chat, as the backend tells of it. */
   const run = (sessionId: string) => {
     const agent = (tierId: string, role: string, label: string, status: string, parentId?: string, currentAction?: string) =>
@@ -254,5 +257,5 @@ export async function startWindow(dist: string, browser: Browser) {
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
   const works = (id: string): void => { busy = id; };
-  return { open, run, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
+  return { open, run, unrecorded, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
 }

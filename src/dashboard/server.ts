@@ -22,7 +22,7 @@ import { writeProjectConfig } from '../config/write-config.js';
 import type { RuntimeNode, RuntimeNodeLog, RuntimeSession } from '../types.js';
 import { GLOBAL_CONFIG_DIR, GLOBAL_RUNTIME_DB_FILE } from '../constants.js';
 import { globalDir, statePath, STATE } from '../config/project-state.js';
-import { Checkpoints } from '../core/checkpoints.js';
+import { Checkpoints, MissedNotice } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DELIVERY_IN_APP, dropSandboxFolder, forSandbox, sandboxFolder, tidySandboxFolder } from './run-sandbox.js';
 import { IN_THE_APP, SandboxRunError, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
@@ -497,6 +497,7 @@ export class DashboardServer {
       await this.undoing;
       const checkpoint: Awaited<ReturnType<DashboardServer['beginCheckpoint']>> = sandbox ? { options: {}, end: () => undefined } : await this.beginCheckpoint(cfg, folder, prompt);
       unrecorded = checkpoint.problem;
+      if (!sandbox) this.tellMissed(sessionId, checkpoint.missed, (event, data) => this.emitToSessionClients(socketId, sessionId, event, data));
       let place: Awaited<ReturnType<typeof openPageSandbox>> | undefined;
       try {
         if (sandbox) {
@@ -780,6 +781,7 @@ export class DashboardServer {
         store.deleteRuntimeSession(id);
       }
       dropSandboxFolder(id);
+      this.missedNotice.forget(id);
       this.getGlobalStore().deleteRuntimeSession(id);
       this.socket.broadcast('session:deleted', { sessionId: id });
     }
@@ -841,6 +843,13 @@ export class DashboardServer {
     return cascade;
   }
 
+  private readonly missedNotice = new MissedNotice();
+  /** Auto mode goes ahead all the same, so the person hears what /undo can't put back. In the chat, before the work. */
+  private tellMissed(sessionId: string, missed: string[] | undefined, send: (event: string, data: unknown) => void): void {
+    const files = this.missedNotice.of(sessionId, missed ? { missed } : null);
+    if (files) send('run:unrecorded', { sessionId, files: files.slice(0, 5), count: files.length });
+  }
+
   /**
    * In auto mode, record the project before a run, as the CLI does: the run is
    * then undoable, and auto mode lets a change the checkpoint can put back go
@@ -852,6 +861,8 @@ export class DashboardServer {
     end: () => void;
     /** In auto mode, why the project could not be recorded. */
     problem?: string;
+    /** What could not be recorded, though nobody chose to leave it out. */
+    missed?: string[];
   }> {
     const none = { options: {}, end: () => undefined };
     if (cfg.autonomy !== 'auto') return none;
@@ -869,6 +880,7 @@ export class DashboardServer {
     if (!cp) return { ...none, problem: chosen.problem ?? 'something went wrong' };
     return {
       options: { undoable: true, checkpointed: (paths: string[]) => chosen.covers(paths) },
+      ...(cp.missed ? { missed: cp.missed } : {}),
       end: () => { this.checkpointEnds.set(workspacePath, chosen.end(cp).catch(() => undefined)); },
     };
   }
@@ -2170,6 +2182,7 @@ export class DashboardServer {
 
         await this.undoing;
         const checkpoint = await this.beginCheckpoint(this.config, folder, prompt);
+        this.tellMissed(sessionId, checkpoint.missed, (event, data) => this.socket.broadcastToRoom(`session:${sessionId}`, event, data));
         try {
           const running = cascade.run({
             prompt: runPrompt,
