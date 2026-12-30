@@ -280,7 +280,12 @@ function run(input: HarnessInput): void {
     const linked = (code: string, map: Record<string, string>, within: readonly string[]): string => code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
       const name = JSON.parse(quoted) as string;
       const from = /^data:([^;,]+);base64,(.*)$/s.exec(map[name] ?? '');
-      if (!from || within.includes(name)) return quoted; // in a circle: an address is only there once its text is
+      if (!from) return quoted;
+      if (within.includes(name)) {
+        // An address is only there once its text is, so two that name each other cannot both have one.
+        problem('error', `The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
+        return quoted;
+      }
       let url = modules.get(name);
       if (!url) {
         const text = new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));

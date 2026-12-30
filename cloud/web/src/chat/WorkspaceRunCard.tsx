@@ -4,6 +4,7 @@ import {
   changedSinceReadFiles, collectChangedFiles, editDiff,
   type ChangeOp, type ChangedFile, type WorkspaceRunView,
 } from '../lib/workspaceRun.js';
+import { idOf } from '../sandbox/id.js';
 import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import SandboxFiles from './SandboxFiles.js';
 import SitePreview from './SitePreview.js';
@@ -92,7 +93,7 @@ function InSandbox({ sandbox, version, onAsk }: { sandbox: OwnSandbox | null; ve
   return (
     <>
       <SitePreview sandbox={sandbox} version={now} {...(onAsk ? { onAsk } : {})} />
-      <SandboxFiles sandbox={sandbox} version={now} />
+      <SandboxFiles key={sandbox ? idOf(sandbox) : 0} sandbox={sandbox} version={now} />
     </>
   );
 }

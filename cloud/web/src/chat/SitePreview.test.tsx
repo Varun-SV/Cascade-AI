@@ -47,6 +47,17 @@ describe('the preview of a website', () => {
     expect(rules()).not.toContain('https://a.test');
   });
 
+  it('shows nothing of another chat when its own page cannot be shown', async () => {
+    const one = { files: async () => [{ path: 'index.html', size: 1 }], read: async () => new TextEncoder().encode('<p>of the first chat</p>') } as unknown as BrowserSandbox;
+    const two = { files: async () => [{ path: 'index.html', size: 1 }], read: async () => { throw new Error('It cannot be read.'); } } as unknown as BrowserSandbox;
+    const { rerender, container } = render(<SitePreview sandbox={one} version={1} />);
+    await screen.findByTitle('Preview of index.html', {}, { timeout: 5_000 });
+    rerender(<SitePreview sandbox={two} version={1} />);
+    expect(container.querySelector('iframe')).toBeNull();
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('It cannot be read.'); }, { timeout: 5_000 });
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
   it('goes to a part of another page only by a name that is there', async () => {
     const files: Record<string, string> = { 'index.html': '<p>home</p>', 'about.html': '<h2 id="team">Team</h2><a name="old">x</a>' };
     const sandbox = { files: async () => Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => new TextEncoder().encode(files[path]) } as unknown as BrowserSandbox;

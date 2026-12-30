@@ -103,4 +103,14 @@ describe('SandboxFiles', () => {
     rerender(<SandboxFiles sandbox={{ files: async () => { throw new Error('The sandbox was closed.'); }, read: async () => new Uint8Array() }} version="a" />);
     expect(await screen.findByText('The sandbox was closed.')).toBeInTheDocument();
   });
+  it('lists no files of another chat when its own cannot be read', async () => {
+    const view = viewOf({ type: 'attached', runId: 'r1', label: 'Python', device: { id: 'sandbox', name: 'this browser' } });
+    const one = { files: async () => [{ path: 'secret.csv', size: 1 }], read: async () => new Uint8Array() };
+    const two = { files: async () => { throw new Error('gone'); }, read: async () => new Uint8Array() };
+    const card = (sandbox: typeof one | typeof two) => <WorkspaceRunCard view={view} awaitingConsent={false} awaitingDeviceName="x" sandboxFor={() => sandbox} />;
+    const { rerender } = render(card(one));
+    await screen.findByText('secret.csv');
+    rerender(card(two));
+    await waitFor(() => { expect(screen.queryByText('secret.csv')).toBeNull(); });
+  });
 });

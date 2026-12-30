@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, Globe, Maximize2, Minimize2, MousePointerClick, RotateCw, Smartphone } from 'lucide-react';
+import { idOf } from '../sandbox/id.js';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import { bundlePage, pageFor, sitePages } from '../preview/bundle.js';
 import { canContain, listen, outerPage, tell, TOO_OLD } from '../preview/frame.js';
@@ -23,7 +24,11 @@ const tool = 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-
  * The website a run is building in this tab's sandbox, live in the chat. It runs in a frame that
  * reaches neither the app nor the network (preview/frame.ts); the run sees the same page with view_image.
  */
-export default function SitePreview({ sandbox, version, onAsk }: Props) {
+export default function SitePreview({ sandbox, ...more }: Props) {
+  return sandbox && <Preview key={idOf(sandbox)} sandbox={sandbox} {...more} />;
+}
+
+function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Props['sandbox']> }) {
   const [pages, setPages] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
   const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; own: string[]; parts: string[]; turn: number } | null>(null);
