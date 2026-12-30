@@ -101,7 +101,8 @@ describe('Cascade on a phone', () => {
     const sheet = screen.getByRole('dialog', { name: 'Account' });
     expect(within(sheet).getByText('3 of 20')).toBeInTheDocument();
     await waitFor(() => expect(within(sheet).getByText('$1.11')).toBeInTheDocument());
-    expect(within(sheet).getByRole('button', { name: 'Memory 2' })).toBeInTheDocument();
+    // The space comes from the layout (flex), which jsdom does not load; Chrome names it with one.
+    expect(within(sheet).getByRole('button', { name: /^Memory\s*2$/ })).toBeInTheDocument();
     for (const group of ['Your data', 'Setup', 'More']) expect(within(sheet).getByRole('group', { name: group })).toBeInTheDocument();
     fireEvent.click(within(sheet).getByRole('button', { name: /Spend & savings/ }));
     expect(calls.onOpenSpend).toHaveBeenCalled();
