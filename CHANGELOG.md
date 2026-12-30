@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Auto mode says what it can't undo.** When a file can't be read as a run begins, such as a database in use, the desktop app and the terminal name it before the work starts. A build or a test run may change it, and `/undo` could not put it back. It is said once in a chat, and again when it is another file.
 
 ### Fixed
+- **Terminal:** pasting text with colour codes in it, such as the output of another program, no longer ends Cascade. Enter on the number pad works, and what a terminal reports about its mouse and window focus is not typed.
 - **Headings in Word files** bring their own font and spacing, so they look the same in every program that opens them.
 
 ### Security
