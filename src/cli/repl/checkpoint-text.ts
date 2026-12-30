@@ -51,3 +51,9 @@ export function describeCheckpoints(all: Checkpoint[], now = Date.now()): string
   const open = all.filter((c) => !c.undone).length;
   return [`Checkpoints, newest first (${open} can be undone):`, ...rows, '', '/undo takes back the newest; /undo 3 the last three.'].join('\n');
 }
+
+/** Before a run in auto mode: what it can't take back, as it could not be read. */
+export function describeMissed(files: string[]): string {
+  return `Not recorded, as Cascade could not read ${files.length === 1 ? 'it' : 'them'} just now (${files.length}):\n${list(files, 5)}\n`
+    + `/undo can't put ${files.length === 1 ? 'this' : 'these'} back. Auto mode asks before a command that names ${files.length === 1 ? 'it' : 'one'}, but a build or a test run goes ahead and may change ${files.length === 1 ? 'it' : 'them'}.`;
+}

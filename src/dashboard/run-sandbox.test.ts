@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -169,6 +170,58 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(runs[1]).toMatchObject({ folder: path.join(dir, 'project'), prompt: expect.not.stringContaining('sandbox') as string });
     expect(runs[1]!.tools).toEqual(expect.arrayContaining(['file_write', 'git']));
   });
+
+  it('on this computer says once what can\'t be undone, and in a sandbox, where nothing is touched, never', async () => {
+    serve();
+    const told: unknown[] = [];
+    window.on('run:unrecorded', (e: { count: number }) => { if (e.count) told.push(e); });
+    const begun = (name: string) => execFileSync('git', ['init', '-q', path.join(dir, 'project', name)]);
+    // Chosen by somebody to be left out: no news.
+    fs.writeFileSync(path.join(dir, 'project', '.gitignore'), 'left-out/\n');
+    begun('left-out');
+    await send();
+    expect(told).toEqual([]);
+    // A repository without a commit, which git can't take in.
+    begun('vendor');
+    await send('python');
+    expect(told).toEqual([]);
+    // Before the work, not after it.
+    during = async () => { await expect.poll(() => told.length).toBe(1); return 'done'; };
+    await send();
+    during = async () => 'done';
+    expect(told).toEqual([{ sessionId: 'chat', files: ['vendor/'], count: 1 }]);
+    // Another window of the same chat: as it comes to it, it hears what stands now, also that nothing does.
+    const { port } = (server as unknown as { httpServer: { address(): { port: number } } }).httpServer.address();
+    const other = io(`http://127.0.0.1:${port}`, { transports: ['websocket'], parser });
+    const none = { sessionId: 'chat', files: [], count: 0 };
+    let shown: unknown = 'nothing heard';
+    other.on('run:unrecorded', (e: unknown) => { shown = e; });
+    const joins = async () => { shown = 'nothing heard'; other.emit('join:session', { sessionId: 'chat' }); await expect.poll(() => shown).not.toBe('nothing heard'); return shown; };
+    try {
+      await new Promise<void>((r) => { other.on('connect', () => r()); });
+      expect(await joins()).toEqual(told[0]);
+      // The next run is begun by the first window. The card goes in this one, too, and stays away.
+      await send();
+      await expect.poll(() => shown).toEqual(none);
+      expect([told.length, await joins()]).toEqual([1, none]);
+      // So it does with one in a sandbox.
+      begun('lib0');
+      await send();
+      await expect.poll(() => shown).toEqual(told[1]);
+      await send('python');
+      await expect.poll(() => shown).toEqual(none);
+    } finally { other.disconnect(); }
+    fs.rmSync(path.join(dir, 'project', 'lib0'), { recursive: true });
+    for (const n of [1, 2, 3, 4, 5, 6]) begun(`lib${n}`);
+    await send();
+    expect(told[2]).toEqual({ sessionId: 'chat', files: ['lib1/', 'lib2/', 'lib3/', 'lib4/', 'lib5/'], count: 7 });
+    // All there again, then one lost anew: news once more.
+    for (const n of ['vendor', 'lib1', 'lib2', 'lib3', 'lib4', 'lib5', 'lib6']) fs.rmSync(path.join(dir, 'project', n), { recursive: true });
+    await send();
+    begun('vendor');
+    await send();
+    expect(told).toHaveLength(4);
+  }, 20_000);
 
   it('ends, and leaves nothing behind that looks like work, where its folder can\'t be made', async () => {
     const ran = serve();
