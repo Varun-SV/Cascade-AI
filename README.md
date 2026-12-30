@@ -106,7 +106,7 @@ All surfaces share one Cascade account. Settings can follow you between them thr
 |---|---|---|---|
 | **Web app** | Hosted chat at [cascadeai.in](https://cascadeai.in): bring your own keys, files, memories, skills, connectors, spend report, your own Chrome as a browser, workspaces. | Sign in with GitHub or Google | [docs](https://cascadeai.in/docs) |
 | **Desktop app** | Chats by project with the **agents at work beside them**, a code editor with terminal, an in-app browser, and the bridge that lets cloud runs use your folders and browser. | [cascadeai.in/download](https://cascadeai.in/download) | [docs](https://cascadeai.in/docs) |
-| **VS Code extension** (preview) | Ask about the open project in the sidebar: the agents search and read it, and you see them at work. | The `.vsix` of a [release](https://github.com/Varun-SV/Cascade-AI/releases) from 1.7.2 on, with **Extensions → … → Install from VSIX…** | [readme](vscode/README.md) |
+| **VS Code extension** (preview) | Ask about the open project in the sidebar: the agents search and read it, and you see them at work. | [Marketplace](https://marketplace.visualstudio.com/items?itemName=varunsv.cascade-ai-vscode), or the `.vsix` of a [release](https://github.com/Varun-SV/Cascade-AI/releases) from 1.7.2 on | [readme](vscode/README.md) |
 | **CLI** | Interactive REPL and one-shot runs in your terminal. | `npm install -g cascade-ai` | [docs](https://cascadeai.in/docs/cli) |
 | **SDK** | `runCascade()`, `createCascade()`, `streamCascade()` from Node. | `import … from 'cascade-ai'` | [SDK](#sdk) |
 | **OpenAI-compatible API** | `POST /v1/chat/completions` and `GET /v1/models` so any OpenAI SDK can call Cascade. | Your Cascade server | [below](#openai-compatible-api) |

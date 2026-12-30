@@ -1,6 +1,6 @@
 # Testing Cascade AI for VS Code
 
-For people who try a version before it is published, or work on the extension. What it does stands in the [readme](README.md).
+For people who try a version before it is published, or work on the extension. A release publishes it on the Marketplace by itself (`.github/workflows/release.yml`), under the version in `package.json`, which is that of the whole repository. What it does stands in the [readme](README.md).
 
 ## 1. Install or upgrade
 

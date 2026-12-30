@@ -144,7 +144,6 @@ jobs:
       contents: read
     uses: ./.github/workflows/vscode-preview.yml
 
-  # The Marketplace takes the same file, by hand: https://marketplace.visualstudio.com/manage
   attach-vscode-extension:
     name: Attach the VS Code extension
     needs: [release, vscode-extension]
@@ -164,3 +163,32 @@ jobs:
           # Named with the version, or it is not this release's.
           test -f "vsix/cascade-ai-vscode-$VERSION.vsix"
           gh release upload "v$VERSION" "vsix/cascade-ai-vscode-$VERSION.vsix" --clobber
+
+  # The same file goes to the Visual Studio Marketplace. No token is kept anywhere: GitHub vouches for this
+  # workflow, and the Marketplace knows it from the publisher's page, under Trusted Publishing: this
+  # repository, this file's name and this environment. Renaming one of them means changing it there, too.
+  publish-vscode-extension:
+    name: Publish the VS Code extension
+    needs: [release, vscode-extension]
+    runs-on: ubuntu-latest
+    environment:
+      name: marketplace
+      url: https://marketplace.visualstudio.com/items?itemName=varunsv.cascade-ai-vscode
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Publish the VSIX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name cascade-ai-vscode --dir vsix
+          # A version that is there already is left alone: a repeated run is not a failure.
+          npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath "vsix/cascade-ai-vscode-$VERSION.vsix"
