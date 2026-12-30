@@ -33,7 +33,7 @@ export interface SnapshotDeps {
   /** Renders one page (1 = first) of a PDF, its longest edge about SNAPSHOT_EDGE; with the page count. */
   pdfPage(bytes: Uint8Array, page: number): Promise<{ page: Drawable; pages: number }>;
   /** Opens a web page out of sight and takes a picture of one screen of it (preview/frame.ts). */
-  webPage(html: string, opts: { width?: number; screen?: number; hosts?: readonly string[] }): Promise<PageLook>;
+  webPage(html: string, opts: { width?: number; screen?: number; hosts?: readonly string[]; signal?: AbortSignal }): Promise<PageLook>;
 }
 
 const IMAGE_TYPES: Array<[RegExp, string]> = [
@@ -81,26 +81,43 @@ export async function encodeToFit(d: Drawable): Promise<{ bytes: Uint8Array; wid
  * has none there, which the server reads as "not in this workspace".
  */
 export async function snapshotFile(
-  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'>,
+  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> & Partial<Pick<BrowserSandbox, 'onStatus'>>,
   input: Record<string, unknown>,
   deps: SnapshotDeps = browserDeps,
+): Promise<Snapshot> {
+  // It ends with the sandbox it is of: a page that is open then had leave from a user whose files are gone.
+  const { life } = sandbox;
+  const end = new AbortController();
+  const over = (): void => { if (sandbox.life !== life) end.abort(new Error('The sandbox stopped meanwhile, so there is no picture of it.')); };
+  const quiet = sandbox.onStatus?.(over);
+  const ended = new Promise<never>((_, no) => { end.signal.addEventListener('abort', () => { no(end.signal.reason as Error); }, { once: true }); });
+  ended.catch(() => {}); // nobody may be waiting just then
+  const still = async <T>(work: Promise<T>): Promise<T> => { const got = await Promise.race([work, ended]); over(); end.signal.throwIfAborted(); return got; };
+  try {
+    return await still(look(sandbox, input, deps, still, end.signal));
+  } finally { quiet?.(); }
+}
+
+async function look(
+  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'>, input: Record<string, unknown>, deps: SnapshotDeps,
+  still: <T>(work: Promise<T>) => Promise<T>, signal: AbortSignal,
 ): Promise<Snapshot> {
   const asked = typeof input['path'] === 'string' ? input['path'].trim() : '';
   if (!asked) throw new Error('path is required.');
   // Exactly the listed file the path names: never another one whose path it ends with.
-  const files = await sandbox.files();
+  const files = await still(sandbox.files());
   const hit = resolveSandboxFile(files, asked);
   if (!hit) throw new Error(`No such file in the sandbox: ${asked}`);
   const number = (name: string) => (typeof input[name] === 'number' && Number.isInteger(input[name]) && (input[name] as number) > 0 ? input[name] as number : undefined);
   if (/\.html?$/i.test(hit.path)) {
     // As the user has it before them, with what the site keeps.
-    const { html, missing, own } = withKept(sandbox, await bundlePage(hit.path, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) }));
+    const { html, missing, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
     const width = number('width');
     const screen = number('page');
-    const look = await deps.webPage(html, { hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });
-    const drawn = await deps.image(Uint8Array.from(atob(look.picture.split(',')[1]!), (c) => c.charCodeAt(0)));
+    const seen = await deps.webPage(html, { signal, hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });
+    const drawn = await deps.image(Uint8Array.from(atob(seen.picture.split(',')[1]!), (c) => c.charCodeAt(0)));
     const fit = await encodeToFit(drawn);
-    return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: look.screens, notes: pageNotes(look, missing) };
+    return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens, notes: pageNotes(seen, missing) };
   }
   const bytes = await sandbox.read(hit.path);
 

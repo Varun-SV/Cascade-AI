@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { inCircle, standIn, telling } from './circle';
+
+const all = (texts: Record<string, string>) => new Map(Object.entries(texts).map(([name, text]) => [`cascade-site/${name}`, text]));
+
+describe('modules in a circle', () => {
+  it('are those that lead back to themselves', () => {
+    expect(inCircle(all({ a: 'import "cascade-site/b"', b: 'import "cascade-site/c"; import "cascade-site/d"', c: 'export * from "cascade-site/a"', d: '1', e: 'import "cascade-site/a"', f: 'import "cascade-site/f"' })))
+      .toEqual(['a', 'b', 'c', 'f'].map((n) => `cascade-site/${n}`));
+  });
+
+  it('tell what they export, each as early as it is there', () => {
+    const texts = all({
+      a: 'import { b } from "cascade-site/b"; export const one = 1, two = "x;"; b();\nexport function three() {}\nconst x = 2; export { x as four, x as default };',
+      d: 'export default class { run() { return 1; } }', e: 'export default [1, 2]', f: 'export default async function named() {}',
+      index: 'export * from "cascade-site/a"; export { four as five, one } from "cascade-site/a"; export * as six from "cascade-site/d"; export { default as seven } from "cascade-site/d";',
+      many: 'export const list = [\n  1,\n];',
+      count: 'export let n = 0; onmessage = () => { n++; };', set: 'export let n; n = 4;', pre: 'let n = 1; export { n as m }; --n;', not: 'export let n = 1, x = { n: 2 }; x.n = 3; if (n == 3 || n >= 4) f((n) => n);',
+      own: 'export * from "cascade-site/own"; export let n = 0;',
+    });
+    const of = (name: string) => telling(`cascade-site/${name}`, texts)!;
+    expect(of('a').names).toEqual(['one', 'two', 'three', 'four', 'default']);
+    expect(of('a').code).toContain('export const one = 1, two = "x;"; cascade$tell();');
+    expect(of('a').code).toContain('[() => one, () => two, () => three, () => x, () => x]');
+    expect(of('d').code).toContain('export default class cascade$default  { run()');
+    expect(of('e').code).toMatch(/const cascade\$default = \[1, 2\]\n;cascade\$tell\(\);export \{ cascade\$default as default \};$/);
+    expect(of('f').code).toContain('[() => named]');
+    const index = of('index');
+    expect(index.names).toEqual(['five', 'one', 'six', 'seven', 'two', 'three', 'four']);
+    expect(index.code).toContain('["four"], () => cascade$0["one"], () => cascade$1, () => cascade$2["default"], () => cascade$3["two"]');
+    expect(of('many').code).toContain('export const list = [\n  1,\n];\n;cascade$tell();');
+    expect(of('own').names).toEqual(['n']);
+    expect(['a', 'own', 'count', 'set', 'pre', 'not'].map((n) => of(n).changing)).toEqual([[], [], ['n'], ['n'], ['m'], []]);
+    expect(telling('cascade-site/bad', all({ bad: 'import {' }))).toBeNull();
+    expect(standIn('cascade-site/a', ['b', 'default'])).toContain('export { x0 as "b", x1 as "default" };');
+  });
+});

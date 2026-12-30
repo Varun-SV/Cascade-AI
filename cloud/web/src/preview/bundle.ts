@@ -6,6 +6,7 @@
 import { parse } from 'es-module-lexer/js';
 import type { SandboxFile } from '../sandbox/sandbox.js';
 import { isGiven } from '../../../../src/core/given-files.js';
+import { inCircle, standIn, telling } from './circle.js';
 import { digest } from './digest.js';
 import { harness } from './harness.js';
 import { parsePage } from './parse.js';
@@ -348,6 +349,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const modules: Record<string, string> = {};
   const moduleName = (path: string): string => `cascade-site/${path}`;
   const js: string[] = [];
+  /** The text of each module, for those that import each other in a circle. */
+  const wired = new Map<string, string>();
   /** Files that a module names from its own address. */
   const asked = new Set<string>();
   const wire = async (code: string, base: string): Promise<string> => {
@@ -390,16 +393,29 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const addModule = async (path: string): Promise<void> => {
     if (moduleName(path) in modules) return;
     modules[moduleName(path)] = '';
-    modules[moduleName(path)] = put(extension(path) === 'json' ? dataUrl(await bytesOf(path), 'application/json')
-      : dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
+    if (extension(path) === 'json') { modules[moduleName(path)] = put(dataUrl(await bytesOf(path), 'application/json')); return; }
+    const text = await wire(await textOf(path), path);
+    wired.set(moduleName(path), text);
+    modules[moduleName(path)] = put(dataUrl(new TextEncoder().encode(text), 'text/javascript'));
+  };
+
+  /** Also what is in templates, and in those within them: a script puts it into the page as it is. */
+  const everywhere = (selector: string): Element[] => {
+    const found: Element[] = [];
+    const roots: ParentNode[] = [doc];
+    for (const root of roots) {
+      found.push(...root.querySelectorAll(selector));
+      for (const t of root.querySelectorAll('template')) roots.push((t as HTMLTemplateElement).content);
+    }
+    return found;
   };
 
   // The frame's own rules apply. One of the page's could only break the preview, and a <base> its links.
-  for (const el of doc.querySelectorAll('meta[http-equiv], base')) if (el.tagName === 'BASE' || /^(content-security-policy|refresh)$/i.test(el.getAttribute('http-equiv') ?? '')) el.remove();
+  for (const el of everywhere('meta[http-equiv], base')) if (el.tagName === 'BASE' || /^(content-security-policy|refresh)$/i.test(el.getAttribute('http-equiv') ?? '')) el.remove();
 
   // The page's own styles first: those that come from files below are done by then.
-  for (const el of [...doc.querySelectorAll('style')]) if (/url\(|image-set\(|@import/i.test(el.textContent ?? '')) el.textContent = await css(el.textContent ?? '', entry);
-  for (const el of [...doc.querySelectorAll('link[href]')]) {
+  for (const el of everywhere('style')) if (/url\(|image-set\(|@import/i.test(el.textContent ?? '')) el.textContent = await css(el.textContent ?? '', entry);
+  for (const el of everywhere('link[href]')) {
     const rel = (el.getAttribute('rel') ?? '').toLowerCase();
     const href = el.getAttribute('href')!;
     const path = find(href, entry);
@@ -413,12 +429,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     el.setAttribute(FILE_MARK, path);
     el.removeAttribute('integrity');
   }
-  for (const el of [...doc.querySelectorAll('[style]')]) {
+  for (const el of everywhere('[style]')) {
     const style = el.getAttribute('style')!;
     if (/url\(|image-set\(/i.test(style)) el.setAttribute('style', await css(style, entry));
   }
 
-  for (const el of [...doc.querySelectorAll('script')]) {
+  for (const el of everywhere('script')) {
     const module = el.getAttribute('type') === 'module';
     const src = el.getAttribute('src');
     if (src === null) {
@@ -450,7 +466,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // A drawing out of a collection, `<use href="icons.svg#cart">`: no browser takes that from data. The collection goes into the page.
   // Two of them may use the same names, so each gets its own in front.
   const collections = new Map<string, string>();
-  for (const el of [...doc.querySelectorAll('svg use')]) {
+  for (const el of everywhere('svg use')) {
     for (const name of ['href', 'xlink:href']) {
       const ref = el.getAttribute(name);
       const path = ref ? find(ref, entry) : null;
@@ -480,10 +496,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     }
   }
   // What a page does on a click or a load is code as well.
-  for (const el of [...doc.querySelectorAll('*')]) {
+  for (const el of everywhere('*')) {
     for (const { name, value } of [...el.attributes]) if (/^on[a-z]/i.test(name) && value) el.setAttribute(name, await wire(value, entry));
   }
-  for (const el of [...doc.querySelectorAll('img[src], source[src], video[src], audio[src], input[src], video[poster]')]) {
+  for (const el of everywhere('img[src], source[src], video[src], audio[src], input[src], video[poster]')) {
     for (const name of ['src', 'poster']) {
       const ref = el.getAttribute(name);
       if (!ref) continue;
@@ -494,13 +510,13 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (name === 'src' && url && path !== null) el.setAttribute(FILE_MARK, path);
     }
   }
-  for (const el of [...doc.querySelectorAll('svg image')]) {
+  for (const el of everywhere('svg image')) {
     for (const name of ['href', 'xlink:href']) {
       const ref = el.getAttribute(name);
       if (ref && find(ref, entry) !== null) el.setAttribute(name, await asData(ref, entry) ?? 'data:,');
     }
   }
-  for (const el of [...doc.querySelectorAll('[srcset]')]) {
+  for (const el of everywhere('[srcset]')) {
     const parts = await Promise.all(candidates(el.getAttribute('srcset')!).map(async ({ ref, size }) => `${await asData(ref, entry) ?? ref} ${size}`.trim()));
     el.setAttribute('srcset', parts.join(', '));
   }
@@ -521,6 +537,14 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     }
   }
   const code = js.join('\n');
+  // Only a worker needs these: on the page itself a browser sorts a circle out.
+  const circles: Record<string, { code: string; standIn: string; changing: string[] }> = {};
+  if (/\bWorker\s*\(/.test(`${code}`)) {
+    for (const name of inCircle(wired)) {
+      const it = telling(name, wired);
+      if (it) circles[name] = { code: put(it.code), standIn: standIn(name, it.names), changing: it.changing };
+    }
+  }
   const data: Record<string, string> = {};
   let dataLeft = MAX_DATA_BYTES;
   const known = new Set<string>();
@@ -576,7 +600,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));

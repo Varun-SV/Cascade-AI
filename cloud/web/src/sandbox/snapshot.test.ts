@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { digest } from '../preview/digest';
 import { allowHosts, keep } from '../preview/hosts';
 import { MAX_SNAPSHOT_BYTES, SNAPSHOT_EDGE, encodeToFit, isPdf, sniffImage, snapshotFile, type Drawable, type SnapshotDeps } from './snapshot';
+import type { SandboxStatus } from './sandbox';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const bytes = (head: number[] | string, size = 16) => {
@@ -76,7 +77,7 @@ describe('snapshotFile', () => {
     const snap = await snapshotFile(sandbox({ 'site/index.html': text('<link rel="stylesheet" href="a.css"><img src="no.png">'), 'site/a.css': text('h1{color:red}') }), { path: 'site/index.html', width: 390, page: 2 }, d);
     const [html, opts] = vi.mocked(d.webPage).mock.calls[0]!;
     expect(html).toContain(`href="data:text/css;base64,${btoa('h1{color:red}')}"`);
-    expect(opts).toEqual({ hosts: [], width: 390, screen: 2 });
+    expect(opts).toEqual({ hosts: [], width: 390, screen: 2, signal: expect.any(AbortSignal) as AbortSignal });
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 3 });
     expect(snap.notes).toContain('site/no.png');
     expect(snap.notes).toContain('ReferenceError: x');
@@ -117,6 +118,40 @@ describe('snapshotFile', () => {
     // It started anew: nothing of before holds.
     box.life = 1;
     expect(await all('one.html', 'plain.html')).toEqual([[], []]);
+  });
+
+  it('ends with the sandbox it is of, wherever it is just then', async () => {
+    const all = sandbox({ 'index.html': new TextEncoder().encode('<p>hi</p>') });
+    const told = new Set<(s: SandboxStatus) => void>();
+    const box = { ...all, life: 0, onStatus: (fn: (s: SandboxStatus) => void) => { told.add(fn); return () => { told.delete(fn); }; } };
+    const restart = () => { box.life++; for (const fn of told) fn('idle'); };
+    // While the page is open: its frame is told to go, and nobody waits for it.
+    const d = deps();
+    vi.mocked(d.webPage).mockReturnValue(new Promise(() => {}));
+    const open = snapshotFile(box, { path: 'index.html' }, d);
+    await vi.waitFor(() => { expect(d.webPage).toHaveBeenCalled(); });
+    const { signal } = vi.mocked(d.webPage).mock.calls[0]![1];
+    expect(signal!.aborted).toBe(false);
+    restart();
+    expect(signal!.aborted).toBe(true);
+    await expect(open).rejects.toThrow('The sandbox stopped meanwhile');
+    expect(told.size).toBe(0);
+    // While its files are read: it is not opened at all. Also where the sandbox says nothing.
+    for (const quiet of [false, true]) {
+      const before = deps();
+      let read!: () => void;
+      const held = { ...box, get life() { return box.life; }, ...(quiet ? { onStatus: undefined } : {}), read: async (path: string) => { await new Promise<void>((r) => { read = r; }); return all.read(path); } };
+      const early = snapshotFile(held, { path: 'index.html' }, before);
+      await vi.waitFor(() => { expect(read).toBeDefined(); });
+      restart();
+      read();
+      await expect(early).rejects.toThrow('The sandbox stopped meanwhile');
+      expect(before.webPage).not.toHaveBeenCalled();
+    }
+    // Only another state of the same one changes nothing.
+    const fine = deps();
+    vi.mocked(fine.webPage).mockImplementation(async () => { for (const fn of told) fn('idle'); return deps().webPage('', {}); });
+    await expect(snapshotFile(box, { path: 'index.html' }, fine)).resolves.toMatchObject({ pages: 3 });
   });
 
   it('shows exactly the file named, with a file of the same name at the top level too, and nothing for a missing nested one', async () => {

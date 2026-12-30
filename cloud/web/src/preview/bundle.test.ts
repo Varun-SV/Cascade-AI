@@ -293,6 +293,20 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed(html).querySelector('p')!.getAttribute('style')).toContain('data:image/png');
   });
 
+  it('takes in what a template names, also one within another', async () => {
+    const { html, missing } = await bundlePage('index.html', site({
+      'index.html': '<template id="t"><link rel="stylesheet" href="theme.css"><img src="a.png"><template><p style="background:url(a.png)"></p><script src="late.js"></script></template></template>',
+      'theme.css': 'p{color:red}', 'a.png': 'A', 'late.js': 'go()',
+    }));
+    const outer = (page: ParentNode) => page.querySelector('template')!.content;
+    const t = outer(parsed(html));
+    expect(decoded(t.querySelector('link')!.getAttribute('href')!)).toBe('p{color:red}');
+    expect(t.querySelector('img')!.getAttribute('src')).toBe(`data:image/png;base64,${btoa('A')}`);
+    expect(outer(t).querySelector('p')!.getAttribute('style')).toContain(`data:image/png;base64,${btoa('A')}`);
+    expect(decoded(outer(t).querySelector('script')!.getAttribute('src')!)).toBe('go()');
+    expect(missing).toEqual([]);
+  });
+
   it('takes in the pictures a stylesheet lets the screen choose from', async () => {
     const { html, missing } = await bundlePage('index.html', site({
       'index.html': `<style>a{background:image-set("a.png" 1x, 'b (2).png' type("image/png") 2x, url("a.png") 3x, linear-gradient(rgb(1,2,3), red) 4x)}</style><p style="background:-webkit-image-set('a.png' 1x)">"no.png"</p><i style="quotes:'(' ')'">`,

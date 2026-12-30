@@ -9,6 +9,8 @@
 export interface Kept { local: Record<string, string>; session: Record<string, string>; cookies: Record<string, string> }
 
 export interface HarnessInput {
+  /** Of modules that import each other in a circle, by name: the text for a worker, and what stands in for it. */
+  circles: Record<string, { code: string; standIn: string; changing: string[] }>;
   /** What the pages of the site kept so far, put in when the page is shown (hosts.ts withKept). A text: nothing. */
   kept: Kept | string | null;
   /** The attribute that names the file an element's address was made of (bundle.ts). */
@@ -309,21 +311,25 @@ function run(input: HarnessInput): void {
     const siteUrl = (path: string): string => new URL(path.split('/').map((p) => p.replace(/[%?#]/g, encodeURIComponent)).join('/'), input.site).href;
     let files: Record<string, string> | undefined;
     const allFiles = (): Record<string, string> => files ??= Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => { const file = fileOf(path)!; return [siteUrl(path), address(file.bytes, file.type)]; }));
-    const modules = new Map<string, string>();
-    const linked = (code: string, map: Record<string, string>, within: readonly string[]): string => code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
+    /** The code with an address for each module it names. `made` are those of this worker, by name, `within` those it is in the middle of. */
+    const linked = (code: string, map: Record<string, string>, made: Map<string, string>, within: readonly string[]): string => code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
       const name = JSON.parse(quoted) as string;
       const from = /^data:([^;,]+);base64,(.*)$/s.exec(map[name] ?? '');
       if (!from) return quoted;
-      if (within.includes(name)) {
-        // An address is only there once its text is, so two that name each other cannot both have one.
-        problem('error', `The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
-        return quoted;
-      }
-      let url = modules.get(name);
+      const circle = input.circles[name];
+      // An address is only there once its text is. Where a circle closes, something stands in for the module (circle.ts).
+      const key = within.includes(name) ? `stand-in ${name}` : name;
+      let url = made.get(key);
       if (!url) {
-        const text = new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
-        url = address(from[1] === 'application/json' ? text : linked(text, map, [...within, name]), from[1]!);
-        modules.set(name, url);
+        if (key !== name) {
+          if (!circle) return quoted;
+          url = address(circle.standIn, 'text/javascript');
+          if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
+        } else {
+          const text = circle?.code ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
+          url = address(from[1] === 'application/json' ? text : linked(text, map, made, [...within, name]), from[1]!);
+        }
+        made.set(key, url);
       }
       return JSON.stringify(url);
     });
@@ -351,7 +357,8 @@ function run(input: HarnessInput): void {
       const file = path === null ? undefined : fileOf(path);
       if (!file) return new Worker_(url, how);
       const map = (JSON.parse(document.querySelector('script[type="importmap"]')?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
-      const code = linked(new TextDecoder().decode(file.bytes), map, []);
+      const name = `cascade-site/${path!}`;
+      const code = linked(how?.type === 'module' ? input.circles[name]?.code ?? new TextDecoder().decode(file.bytes) : new TextDecoder().decode(file.bytes), map, new Map(), [name]);
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
       const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
@@ -492,7 +499,8 @@ function run(input: HarnessInput): void {
       try { name = decodeURIComponent(part); } catch { /* as above */ }
       say({ t: 'link', path: path.slice(0, 500), part: name.slice(0, 200) });
     }
-    else say({ t: 'outside', href: href.slice(0, 500) });
+    // `//docs.test/x` begins as the page does, which has https.
+    else say({ t: 'outside', href: href.trim().replace(/^\/\//, 'https://').slice(0, 500) });
   });
 
   // ── The picture ──
@@ -541,11 +549,47 @@ function run(input: HarnessInput): void {
       if (cs.display === 'inline' && cs.position === 'static') style.cssText += `position:relative;left:${-x}px;top:${-y}px;`; else style.cssText += `translate:${-x}px ${-y}px;`;
       return to;
     };
+    const hidden: Element[] = [];
+    const inherited = /^(clip-rule|color|cursor|direction|fill|font|image-rendering|letter|line-height|marker|paint-order|pointer-events|shape-rendering|stroke|text-(align|anchor|indent|rendering|shadow|transform)|visibility|white-space|word|writing-mode)/;
+    /**
+     * What an icon is drawn from, `<use href="#cart">`. It gets its colours from there and not from here, so its copy
+     * says only what is said of it itself. To tell that, colours that are nobody's come from above meanwhile.
+     */
+    const drawing = (from: Element, own?: string): Element | null => {
+      const all = [from, ...from.querySelectorAll('*')];
+      if ((count += all.length) > 6000) return null;
+      const above = own === undefined ? from.parentElement : from;
+      if (!(above instanceof SVGElement)) return null;
+      const to = from.cloneNode(true) as Element;
+      const copies = [to, ...to.querySelectorAll('*')];
+      const was = getAttribute.call(above, 'style');
+      const HERE = 'rgb(1, 2, 3)';
+      for (const [name, color] of [['color', HERE], ['fill', 'rgb(1, 2, 4)'], ['stroke', 'rgb(1, 2, 5)']] as const) above.style.setProperty(name, color, 'important');
+      for (let i = own === undefined ? 0 : 1; i < all.length; i++) {
+        const cs = getComputedStyle(all[i]!);
+        const up = getComputedStyle(all[i]!.parentElement!);
+        let css = '';
+        for (const p of props) {
+          const v = cs.getPropertyValue(p);
+          if (inherited.test(p) ? v !== up.getPropertyValue(p) : v !== base.get(p)) css += `${p}:${v.split(HERE).join('currentcolor')};`;
+        }
+        setAttribute.call(copies[i]!, 'style', css);
+      }
+      if (was === null) above.removeAttribute('style'); else setAttribute.call(above, 'style', was);
+      if (own !== undefined) setAttribute.call(to, 'style', own);
+      for (const one of copies) if (/^(script|style)$/.test(one.localName)) one.remove();
+      return to;
+    };
     const copy = (from: Node): Node | null => {
       if (from.nodeType === 3) return from.cloneNode();
       if (!(from instanceof Element) || from === plain || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed)$/i.test(from.tagName)) return null;
       const cs = getComputedStyle(from);
-      if (cs.display === 'none') return null;
+      if (cs.display === 'none') {
+        // Hidden itself, and yet what a page draws its icons from.
+        for (const svg of from.matches('svg') ? [from] : from.querySelectorAll('svg')) if (svg.querySelector('[id]') && !svg.parentElement?.closest('svg')) { const k = drawing(svg, `${styleOf(getComputedStyle(svg))}display:none;`); if (k) hidden.push(k); }
+        return null;
+      }
+      if (from instanceof SVGElement && /^(defs|symbol)$/.test(from.localName)) return drawing(from);
       let to: Element;
       if (from instanceof HTMLCanvasElement || from instanceof HTMLVideoElement) {
         to = document.createElement('img');
@@ -616,7 +660,7 @@ function run(input: HarnessInput): void {
     }
     const style = document.createElement('style');
     style.textContent = fonts + pseudo;
-    body.prepend(style);
+    body.prepend(style, ...hidden);
     // The ground is html's, or body's where html has none, and goes behind all of the page.
     const clear = 'rgba(0, 0, 0, 0)';
     const has = (cs: CSSStyleDeclaration): boolean => cs.backgroundImage !== 'none' || cs.backgroundColor !== clear;

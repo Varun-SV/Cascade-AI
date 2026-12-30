@@ -138,8 +138,9 @@ const DRAW_MS = 12_000;
 /** After it has loaded: for what its scripts then build. */
 const SETTLE_MS = 700;
 
-/** Opens a page out of sight, waits until it stands, and takes a picture of one screen of it, and what went wrong. */
-export async function checkPage(html: string, opts: { width?: number; height?: number; screen?: number; hosts?: readonly string[] } = {}): Promise<PageLook> {
+/** Opens a page out of sight, waits until it stands, and takes a picture of one screen of it, and what went wrong. At `signal` it is gone at once. */
+export async function checkPage(html: string, opts: { width?: number; height?: number; screen?: number; hosts?: readonly string[]; signal?: AbortSignal } = {}): Promise<PageLook> {
+  opts.signal?.throwIfAborted();
   if (!canContain()) throw new Error('the browser is too old to run the page safely. Ask the user to update it, and go on without a look');
   const outer = document.createElement('iframe');
   outer.setAttribute('sandbox', RIGHTS);
@@ -162,16 +163,21 @@ export async function checkPage(html: string, opts: { width?: number; height?: n
     if (m.t === 'drawn') drawn(m);
   });
   const timers: ReturnType<typeof setTimeout>[] = [];
-  const within = <T>(work: Promise<T>, ms: number, why: string): Promise<T> => Promise.race([work, new Promise<T>((_, no) => { timers.push(setTimeout(() => no(new Error(why)), ms)); })]);
+  let stop: (() => void) | undefined;
+  const stopped = new Promise<never>((_, no) => { stop = () => { outer.remove(); no(opts.signal!.reason as Error); }; });
+  stopped.catch(() => {}); // nobody may be waiting just then
+  opts.signal?.addEventListener('abort', stop!, { once: true });
+  const within = <T>(work: Promise<T>, ms: number, why: string): Promise<T> => Promise.race([work, stopped, new Promise<T>((_, no) => { timers.push(setTimeout(() => no(new Error(why)), ms)); })]);
   try {
     document.body.append(outer);
     await within(isLoaded, LOAD_MS, 'The page did not finish loading. One of its scripts may never come to an end.');
-    await new Promise((r) => { timers.push(setTimeout(r, SETTLE_MS)); });
+    await Promise.race([stopped, new Promise((r) => { timers.push(setTimeout(r, SETTLE_MS)); })]);
     tell(outer, { t: 'draw', id: 1, ...(opts.screen ? { screen: opts.screen } : {}) });
     const got = await within(isDrawn, DRAW_MS, 'The page did not answer. One of its scripts may never come to an end.');
     if ('error' in got) throw new Error(got.error);
     return { ...got, title, problems: [...problems], blocked: [...blocked] };
   } finally {
+    opts.signal?.removeEventListener('abort', stop!);
     timers.forEach(clearTimeout);
     quiet();
     outer.remove();

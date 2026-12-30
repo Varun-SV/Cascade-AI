@@ -13,12 +13,13 @@ const FILES: Record<string, string> = {
   'index.html': HOME,
   'css/main.css': 'body{background:rgb(1, 2, 3);color:#fff}',
   'js/app.js': `import { one } from './one.js';\nlet n = 0;\ndocument.getElementById('b').onclick = () => { n += one; document.getElementById('n').textContent = n + ' in the basket'; };\nlocalStorage.setItem('x', '1');\nsetTimeout(() => { broken.here(); }, 20);`,
-  'js/one.js': `export const one = 1;\ndocument.body.insertAdjacentHTML('beforeend', '<p id="made">made of text</p><a href="javascript:window.pressed()">Press</a>');\nwindow.pressed = () => { document.getElementById('made').textContent = 'pressed'; };\nfetch(new URL('data/shop.json', document.baseURI)).then((r) => r.json()).then((d) => { document.title = d.name; document.body.dataset.shop = d.name; });`,
+  'js/one.js': `export const one = 1;\ndocument.body.insertAdjacentHTML('beforeend', '<p id="made">made of text</p><a href="javascript:window.pressed()">Press</a><a href="//docs.example.org/guide">Guide</a>');\nwindow.pressed = () => { document.getElementById('made').textContent = 'pressed'; };\nfetch(new URL('data/shop.json', document.baseURI)).then((r) => r.json()).then((d) => { document.title = d.name; document.body.dataset.shop = d.name; });`,
   // A picture that is only drawn, a style that a script sets, and paths from the site's root.
   'js/draw.js': `const i = new Image(); i.onload = () => { document.body.dataset.drawn = i.width; }; i.src = 'img/' + 'dot' + '.svg';
 const later = document.createElement('script'); later.src = './js/later.js'; document.head.append(later);
 const work = new Worker('js/work.js'); work.onmessage = (e) => { document.body.dataset.worked = e.data; }; work.postMessage(20);
 const own = new Worker('js/work/own.js', { type: 'module' }); own.postMessage('hello'); own.onmessage = (e) => { document.body.dataset.own = e.data; }; own.onerror = (e) => { document.body.dataset.own = e.message || 'failed'; };
+const round = new Worker('js/work/round.js', { type: 'module' }); round.postMessage(3); round.onmessage = (e) => { document.body.dataset.round = e.data; }; round.onerror = (e) => { document.body.dataset.round = e.message || 'failed'; };
 import('./late.js');
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
@@ -46,6 +47,11 @@ setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300
   'js/later.js': `document.body.dataset.later = document.currentScript.getAttribute('src');`,
   'js/work.js': `importScripts('work/add.js'); onmessage = (e) => postMessage(add(e.data));`,
   'js/work/add.js': `self.add = (n) => n + 1;`,
+  // Modules that import each other in a circle, one of them through a list of them all.
+  'js/work/round.js': `import { run } from './all.js';\nexport const by = 2;\nonmessage = (e) => postMessage(run(e.data));`,
+  'js/work/all.js': `export * from './run.js';\nexport { default as plus } from './plus.js';`,
+  'js/work/run.js': `import { by } from './round.js';\nimport { plus } from './all.js';\nexport const run = (n) => n * by + plus;`,
+  'js/work/plus.js': `export default 100`,
   'js/work/own.js': `import { name } from './name.js'; import { state } from './state.js'; onmessage = (e) => fetch('../../data/shop.json').then((r) => r.json()).then((d) => postMessage([e.data, name, state.n, d.name].join(' ')));`,
   'js/work/name.js': `import { state } from './state.js'; state.n++; export const name = 'own';`,
   'js/work/state.js': `export const state = { n: 1 };`,
@@ -112,7 +118,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '106'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');
@@ -127,6 +133,10 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     await expect(site.locator('#made')).toHaveText('made of text');
     await site.getByRole('link', { name: 'Press' }).click();
     await expect(site.locator('#made')).toHaveText('pressed');
+
+    // A link to elsewhere is the user's to open, also one that names no protocol.
+    await site.getByRole('link', { name: 'Guide' }).click();
+    await expect(card.getByRole('link', { name: 'Open' })).toHaveAttribute('href', 'https://docs.example.org/guide');
 
     await site.getByRole('link', { name: 'Settings' }).click();
     await expect(site.locator('body')).toHaveAttribute('data-views', '#set%20up');
