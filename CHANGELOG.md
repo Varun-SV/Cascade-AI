@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.7.2 - 2026-12-30
 
 ### Added
 - **VS Code extension:** it is on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=varunsv.cascade-ai-vscode), and each release updates it there and brings it as a file, `cascade-ai-vscode-<version>.vsix`. From now on it has the same version as the rest of Cascade.
