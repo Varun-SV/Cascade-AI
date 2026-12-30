@@ -10,13 +10,14 @@ const { chatSession } = require('./chat');
 const { keysName, runSettings } = require('./settings');
 const { here, localCascade, usagePage } = require('./local');
 const { places } = require('./place');
+const { NetworkError, log, reachable, settingsQuery } = require('./network');
 const setupGuide = 'https://cascadeai.in/docs/other-apps';
 
 function activate(context) {
   register(context, require('vscode'));
 }
 
-function register(context, vscode, send = fetch, local = localCascade(context, vscode)) {
+function register(context, vscode, connect = fetch, local = localCascade(context, vscode)) {
   const { window, workspace, commands, env, Uri } = vscode;
   const { secrets, subscriptions } = context;
   let active = false;
@@ -27,6 +28,8 @@ function register(context, vscode, send = fetch, local = localCascade(context, v
   let completed = 0;
   let login;
   let loginPending = false;
+  const trouble = log(vscode, context.extension?.packageJSON?.version);
+  const send = reachable(connect, trouble.failed);
   const cloud = account(context, send);
   const settings = runSettings(context, vscode, send);
   const idle = () => {
@@ -81,6 +84,7 @@ function register(context, vscode, send = fetch, local = localCascade(context, v
     login?.abort();
     chat.dispose();
     local.dispose();
+    trouble.dispose();
     panel?.dispose();
   } });
 
@@ -93,10 +97,15 @@ function register(context, vscode, send = fetch, local = localCascade(context, v
       await action();
     } catch (err) {
       if (closed) return;
-      const message = err instanceof CascadeError ? err.message : 'Could not complete this action. Check your network connection and VS Code settings.';
+      const known = err instanceof CascadeError;
+      if (!known) trouble.failed('An action', err);
+      const message = known ? err.message : 'Could not complete this action. “Details” says what went wrong.';
       push({ type: 'notice', message });
       const keys = message.includes('Provider Keys');
-      const choice = await window.showErrorMessage(message, keys ? 'Add a key' : 'Setup guide');
+      const network = err instanceof NetworkError;
+      const choice = await window.showErrorMessage(message, ...(keys ? ['Add a key'] : network ? ['Network settings', 'Details'] : known ? ['Setup guide'] : ['Details', 'Setup guide']));
+      if (choice === 'Network settings') await commands.executeCommand('workbench.action.openSettings', settingsQuery);
+      if (choice === 'Details') trouble.show();
       if (choice === 'Add a key') await settings.manage();
       if (choice === 'Setup guide') await env.openExternal(Uri.parse(setupGuide));
     }
