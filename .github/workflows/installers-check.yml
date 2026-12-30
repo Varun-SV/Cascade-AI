@@ -5,6 +5,9 @@ name: Installers still build
 on:
   pull_request:
     paths:
+      # The builder and the native modules come from the root's lockfile, and may change with it alone.
+      - package.json
+      - package-lock.json
       - app/electron-builder.yml
       - app/package.json
       - app/assets/**
