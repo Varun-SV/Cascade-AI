@@ -197,7 +197,8 @@ describe('the composer menus', () => {
 
   it('shows the chosen depth by name beside the routing', () => {
     renderComposer({ forceTier: 'T3' });
-    expect(screen.getByRole('button', { name: /^Auto · Quick/ })).toBeInTheDocument();
+    // The space comes from the layout (flex), which jsdom does not load; Chrome names it with one.
+    expect(screen.getByRole('button', { name: /^Auto\s*· Quick/ })).toBeInTheDocument();
   });
 });
 
