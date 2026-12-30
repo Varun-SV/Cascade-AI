@@ -3,7 +3,8 @@
 # creates a release only if one doesn't already exist, so merging a version bump
 # (or this workflow itself) publishes the release automatically.
 # After creating the release, builds native desktop installers (macOS/Windows/Linux)
-# and attaches them to the release alongside the auto-generated source archives.
+# and the VS Code extension, and attaches them to the release alongside the
+# auto-generated source archives.
 name: Release on version change
 
 on:
@@ -133,3 +134,61 @@ jobs:
     uses: ./.github/workflows/installers.yml
     with:
       publish: true
+
+  # The VS Code extension, tested and packed as for a pull request. This part runs other people's
+  # packages, and may only read.
+  vscode-extension:
+    needs: release
+    if: needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/vscode-preview.yml
+
+  attach-vscode-extension:
+    name: Attach the VS Code extension
+    needs: [release, vscode-extension]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach the VSIX to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name cascade-ai-vscode --dir vsix
+          # Named with the version, or it is not this release's.
+          test -f "vsix/cascade-ai-vscode-$VERSION.vsix"
+          gh release upload "v$VERSION" "vsix/cascade-ai-vscode-$VERSION.vsix" --clobber
+
+  # The same file goes to the Visual Studio Marketplace. No token is kept anywhere: GitHub vouches for this
+  # workflow, and the Marketplace knows it from the publisher's page, under Trusted Publishing: this
+  # repository, this file's name and this environment. Renaming one of them means changing it there, too.
+  publish-vscode-extension:
+    name: Publish the VS Code extension
+    needs: [release, vscode-extension]
+    runs-on: ubuntu-latest
+    environment:
+      name: marketplace
+      url: https://marketplace.visualstudio.com/items?itemName=varunsv.cascade-ai-vscode
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Publish the VSIX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name cascade-ai-vscode --dir vsix
+          # A version that is there already is left alone: a repeated run is not a failure.
+          npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath "vsix/cascade-ai-vscode-$VERSION.vsix"
