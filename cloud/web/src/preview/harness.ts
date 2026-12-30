@@ -259,10 +259,11 @@ function run(input: HarnessInput): void {
     }
   };
   // At once where a script sets it: a picture for a canvas, or a sound, is never put into the page.
-  const { getAttribute, setAttribute } = Element.prototype;
+  const { getAttribute, setAttribute, setAttributeNS } = Element.prototype;
   const takers: Array<[new () => Element, string]> = [
     [window.HTMLImageElement, 'src'], [window.HTMLImageElement, 'srcset'], [window.HTMLSourceElement, 'src'], [window.HTMLSourceElement, 'srcset'],
     [window.HTMLScriptElement, 'src'], [window.HTMLMediaElement, 'src'], [window.HTMLVideoElement, 'poster'], [window.HTMLInputElement, 'src'], [window.HTMLLinkElement, 'href'],
+    [window.SVGImageElement, 'href'], [window.SVGImageElement, 'xlink:href'],
   ];
   const takes = (el: Element, name: string): boolean => takers.some(([kind, one]) => one === name && el instanceof kind);
   const given = (name: string, value: string): string => (name === 'srcset' ? assetsIn(value) : asset(value));
@@ -286,6 +287,11 @@ function run(input: HarnessInput): void {
     const small = String(name).toLowerCase();
     if (takes(this, small)) forget(this, small);
     setAttribute.call(this, name, takes(this, small) ? given(small, String(value)) : value);
+  };
+  Element.prototype.setAttributeNS = function (this: Element, space: string | null, name: string, value: string): void {
+    const small = String(name).toLowerCase();
+    if (takes(this, small)) forget(this, small);
+    setAttributeNS.call(this, space, name, takes(this, small) ? given(small, String(value)) : value);
   };
   Element.prototype.getAttribute = function (this: Element, name: string): string | null {
     const value = getAttribute.call(this, name);
@@ -391,6 +397,9 @@ function run(input: HarnessInput): void {
       const value = takes(el, name) ? getAttribute.call(el, name) : null;
       if (value && given(name, value) !== value) setAttribute.call(el, name, given(name, value));
     }
+    // The older way to name a picture in a drawing. A browser goes by `href` where both are there.
+    const older = el instanceof SVGImageElement && !el.hasAttribute('href') ? el.getAttributeNS('http://www.w3.org/1999/xlink', 'href') : null;
+    if (older && asset(older) !== older) setAttribute.call(el, 'href', asset(older));
     const style = getAttribute.call(el, 'style');
     if (style && inStyle(style) !== style) setAttribute.call(el, 'style', inStyle(style));
     if (el instanceof HTMLStyleElement && el.textContent && inStyle(el.textContent) !== el.textContent) el.textContent = inStyle(el.textContent);
@@ -398,7 +407,7 @@ function run(input: HarnessInput): void {
   const watcher = new MutationObserver((all) => {
     for (const m of all) {
       if (m.type === 'attributes' || m.target instanceof HTMLStyleElement) fill(m.target as Element);
-      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, audio, video, source, link, style, input, [style*=url]')) fill(one); }
+      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, image, audio, video, source, link, style, input, [style*=url]')) fill(one); }
     }
   });
   const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] };
@@ -508,6 +517,25 @@ function run(input: HarnessInput): void {
     };
     let count = 0;
     let pseudo = '';
+    /** Where an element is scrolled, what is in it has moved by as much. A copy cannot be scrolled, so its contents move. */
+    const moved = (to: Node, child: Node, within: Element): Node => {
+      const x = within === document.body ? 0 : within.scrollLeft;
+      const y = within === document.body ? 0 : within.scrollTop;
+      if (!x && !y) return to;
+      if (!(child instanceof Element)) {
+        if (!child.textContent?.trim()) return to;
+        const line = document.createElement('span');
+        line.style.cssText = `position:relative;left:${-x}px;top:${-y}px`;
+        line.append(to);
+        return line;
+      }
+      const cs = getComputedStyle(child);
+      // What sticks to an edge does not move, and stands there in the copy as well.
+      if (cs.position === 'fixed' || cs.position === 'sticky') return to;
+      const { style } = to as HTMLElement;
+      if (cs.display === 'inline' && cs.position === 'static') style.cssText += `position:relative;left:${-x}px;top:${-y}px;`; else style.cssText += `translate:${-x}px ${-y}px;`;
+      return to;
+    };
     const copy = (from: Node): Node | null => {
       if (from.nodeType === 3) return from.cloneNode();
       if (!(from instanceof Element) || from === plain || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed)$/i.test(from.tagName)) return null;
@@ -549,7 +577,7 @@ function run(input: HarnessInput): void {
       // As it is seen: a component's inside, with what the page puts into its slots.
       const inside = insides.get(from) ?? from.shadowRoot;
       const slotted = from instanceof HTMLSlotElement ? from.assignedNodes({ flatten: true }) : [];
-      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) to.appendChild(k); }
+      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) to.appendChild(moved(k, c, from)); }
       return to;
     };
     const rootStyle = getComputedStyle(document.documentElement);

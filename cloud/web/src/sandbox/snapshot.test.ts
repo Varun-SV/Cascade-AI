@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { digest } from '../preview/digest';
-import { allowHosts } from '../preview/hosts';
+import { allowHosts, keep } from '../preview/hosts';
 import { MAX_SNAPSHOT_BYTES, SNAPSHOT_EDGE, encodeToFit, isPdf, sniffImage, snapshotFile, type Drawable, type SnapshotDeps } from './snapshot';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -107,6 +107,13 @@ describe('snapshotFile', () => {
     // A picture that the user pasted, moved to where the site has its own.
     files['hero.png'] = photo!;
     expect(await all('hero.html')).toEqual([[]]);
+    // What the site keeps is there for the look as well, with what it may hold of the user's.
+    keep(box, { local: { cart: 'two loaves' }, session: {}, cookies: {} }, { own: [await digest(y!)], theirs: ['attached/y.png'] });
+    const d = deps();
+    await snapshotFile(box, { path: 'plain.html' }, d);
+    const [html, opts] = vi.mocked(d.webPage).mock.calls[0]!;
+    expect(html).toContain('"cart":"two loaves"');
+    expect(opts.hosts).toEqual(['b.test']);
     // It started anew: nothing of before holds.
     box.life = 1;
     expect(await all('one.html', 'plain.html')).toEqual([[], []]);

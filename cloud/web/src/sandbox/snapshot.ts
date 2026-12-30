@@ -9,7 +9,7 @@ import type { BrowserSandbox } from './sandbox.js';
 import { resolveSandboxFile } from './paths.js';
 import { bundlePage } from '../preview/bundle.js';
 import { checkPage, type PageLook } from '../preview/frame.js';
-import { allowedHosts } from '../preview/hosts.js';
+import { allowedHosts, withKept } from '../preview/hosts.js';
 import { pageNotes } from '../preview/notes.js';
 
 /** The most bytes a picture sent back may be: as base64 it stays under the protocol's 256K-character result. */
@@ -93,7 +93,8 @@ export async function snapshotFile(
   if (!hit) throw new Error(`No such file in the sandbox: ${asked}`);
   const number = (name: string) => (typeof input[name] === 'number' && Number.isInteger(input[name]) && (input[name] as number) > 0 ? input[name] as number : undefined);
   if (/\.html?$/i.test(hit.path)) {
-    const { html, missing, own } = await bundlePage(hit.path, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) });
+    // As the user has it before them, with what the site keeps.
+    const { html, missing, own } = withKept(sandbox, await bundlePage(hit.path, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) }));
     const width = number('width');
     const screen = number('page');
     const look = await deps.webPage(html, { hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });
