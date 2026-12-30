@@ -397,15 +397,27 @@ function run(input: HarnessInput): void {
       }
       return JSON.stringify(url);
     });
-    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch }, all: Record<string, string>, own: string): void => {
-      const to = (url: string): string => { try { return all[new URL(url, own).href.split(/[?#]/)[0]!] ?? url; } catch { return url; } };
+    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest }, all: Record<string, string>, own: string): void => {
+      const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
+      const to = (url: string): string => all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
       // It takes over the page's rules, and has no document that a frame could come into.
       const as = (x: string): string => x;
       (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
       (self as unknown as { cascadeImport: (ref: unknown, base: string) => string }).cascadeImport = (ref, base) => { const name = String(ref); return /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name) ? to(new URL(name, base).href) : name; };
-      const { importScripts, fetch: ask } = self;
+      // Where it is, by which many look for what lies beside them.
+      try { Object.defineProperty(self, 'location', { value: new URL(own), configurable: true }); } catch { /* this browser does not let that be changed */ }
+      const { importScripts, fetch: ask, Request: Asked, XMLHttpRequest: Older } = self;
       if (importScripts) self.importScripts = (...urls) => { importScripts.apply(self, urls.map((url) => to(String(url)))); };
-      if (ask) self.fetch = (what, init) => ask.call(self as never, typeof what === 'string' || what instanceof URL ? to(String(what)) : what, init);
+      if (Asked) self.Request = new Proxy(Asked, { construct: (it, [what, ...how]: unknown[], by) => Reflect.construct(it, [Asked.prototype.isPrototypeOf(what as object) ? what : whole(String(what)), ...how], by) as object });
+      if (ask) self.fetch = (what, init) => {
+        if (!Asked?.prototype.isPrototypeOf(what as object)) return ask.call(self as never, to(String(what)), init);
+        const { url } = what as Request;
+        return ask.call(self as never, to(url) === url ? what : new Asked(to(url), what as Request), init);
+      };
+      if (Older) {
+        const { open } = Older.prototype;
+        Older.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...how: unknown[]) { (open as (...all: unknown[]) => void).call(this, method, to(String(url)), ...how); } as typeof open;
+      }
     };
     /** What the page says to a module that is not there yet, is said to it once it is. */
     const start = (self: EventTarget, there: Promise<unknown>): void => {
@@ -430,7 +442,7 @@ function run(input: HarnessInput): void {
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
       const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!))});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!) + (/[?#].*$/s.exec(String(url))?.[0] ?? ''))});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;
@@ -506,13 +518,21 @@ function run(input: HarnessInput): void {
   });
   const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] };
   watcher.observe(document, everything);
+  /** An open dialog, or what pops up: it is in front of all else, wherever it stands in the page. */
+  const inFront = (from: Element): boolean => [':modal', ':popover-open'].some((what) => { try { return from.matches(what); } catch { return false; /* not in this browser */ } });
   // Dialogs and what pops up lie over each other as they were opened, which nobody can ask for later.
   const opened = new WeakMap<Element, number>();
   let openings = 0;
   const isOpened = (el: Element): void => { opened.set(el, ++openings); };
   for (const [proto, name] of [[window.HTMLDialogElement?.prototype, 'showModal'], [HTMLElement.prototype, 'showPopover']] as const) {
     const own = (proto as unknown as Record<string, unknown> | undefined)?.[name];
-    if (typeof own === 'function') Object.defineProperty(proto, name, { value(this: HTMLElement, ...how: unknown[]) { const got: unknown = own.apply(this, how); isOpened(this); return got; }, configurable: true, writable: true });
+    if (typeof own === 'function') Object.defineProperty(proto, name, { value(this: HTMLElement, ...how: unknown[]) {
+      // One that is open already stays where it is. The event below has told of most others, just before they came in front.
+      const [open, before] = [inFront(this), opened.get(this)];
+      const got: unknown = own.apply(this, how);
+      if (!open && opened.get(this) === before) isOpened(this);
+      return got;
+    }, configurable: true, writable: true });
   }
   // Also those that a button opens by itself.
   const onToggle = (e: Event): void => { if ((e as ToggleEvent).newState === 'open' && e.target instanceof Element) isOpened(e.target); };
@@ -696,7 +716,17 @@ function run(input: HarnessInput): void {
     const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
     const plain = document.createElement('div');
     plain.style.cssText = 'all:initial';
-    document.documentElement.append(plain);
+    // In a place of its own: html may be a grid, which moves what is right in it and makes blocks of it.
+    const aside = document.createElement('div');
+    aside.style.cssText = 'all:initial!important;display:block!important;position:absolute!important;width:0!important;height:0!important;overflow:hidden!important';
+    aside.append(plain);
+    document.documentElement.append(aside);
+    // What the browser puts under a page that has no ground of its own: dark, if the page says that it is.
+    const scheme = getComputedStyle(document.documentElement).colorScheme;
+    aside.style.setProperty('color-scheme', scheme, 'important');
+    aside.style.setProperty('background-color', 'Canvas', 'important');
+    const paper = getComputedStyle(aside).backgroundColor;
+    const dark = paper !== 'rgb(255, 255, 255)';
     const usual = getComputedStyle(plain);
     // The old name for a border made of a picture says a little more than the page did: it fills the middle.
     const props = [...usual].filter((p) => !p.startsWith('--') && p !== '-webkit-border-image');
@@ -705,7 +735,7 @@ function run(input: HarnessInput): void {
     base.delete('direction');
     base.delete('unicode-bidi');
     const styleOf = (cs: CSSStyleDeclaration): string => {
-      let css = 'all:initial;';
+      let css = `all:initial;${dark && scheme === 'normal' ? 'color-scheme:dark;' : ''}`; // as a page says of itself in a <meta>
       for (const p of props) { const v = cs.getPropertyValue(p); if (v !== base.get(p)) css += `${p}:${v};`; }
       return css;
     };
@@ -741,8 +771,6 @@ function run(input: HarnessInput): void {
       for (let up = from.parentElement ?? (from.getRootNode() as ShadowRoot).host; up; up = up.parentElement ?? (up.getRootNode() as ShadowRoot).host) if (holds(getComputedStyle(up))) return '';
       return at;
     };
-    /** An open dialog, or what pops up: it is in front of all else, wherever it stands in the page. */
-    const inFront = (from: Element): boolean => [':modal', ':popover-open'].some((what) => { try { return from.matches(what); } catch { return false; /* not in this browser */ } });
     const front: Array<{ at: number; all: Element[] }> = [];
     /** How far an element that sticks has moved for that, down here also from within others. Its copy has no edge to stick to, so it is put there. */
     const stuck = (from: Element, cs: CSSStyleDeclaration): string => {
@@ -767,7 +795,7 @@ function run(input: HarnessInput): void {
         for (const name of ['type', 'multiple']) { const value = getAttribute.call(from, name); if (value !== null) setAttribute.call(same, name, value); }
         if (from.matches(':disabled')) setAttribute.call(same, 'disabled', '');
         setAttribute.call(same, 'style', `all:revert !important;color-scheme:${cs.colorScheme} !important`);
-        document.documentElement.append(same);
+        aside.append(same);
         looks.set(key, own = look(getComputedStyle(same)));
         same.remove();
       }
@@ -780,6 +808,41 @@ function run(input: HarnessInput): void {
         return data === undefined || /:first-(?:letter|line)/.test(atob(data));
       }
     });
+    /** Grounds that stand still while the page moves over them: in a picture they are gone, unless they are told where they are. */
+    const still: Array<() => Promise<void>> = [];
+    /** As text: a browser writes a changed style anew, and loses borders that are only there in parts. */
+    const add = (to: Element, css: string): void => { to.setAttribute('style', `${to.getAttribute('style') ?? ''}${css}`); };
+    const layers = (list: string): string[] => {
+      const all = [''];
+      let deep = 0;
+      for (const c of list) { if (c === '(') deep++; if (c === ')') deep--; if (c === ',' && !deep) all.push(''); else all[all.length - 1] += c; }
+      return all.map((one) => one.trim());
+    };
+    const standing = (from: Element, to: Element, cs: CSSStyleDeclaration): void => {
+      const [images, sizes, xs, ys, origins, moves] = ['image', 'size', 'position-x', 'position-y', 'origin', 'attachment'].map((p) => layers(cs.getPropertyValue(`background-${p}`))) as [string[], string[], string[], string[], string[], string[]];
+      const box = from.getBoundingClientRect();
+      const [left, top] = [box.left + parseFloat(cs.borderLeftWidth), box.top + parseFloat(cs.borderTopWidth)];
+      still.push(async () => {
+        const at = (list: string[], n: number): string => list[n % list.length]!;
+        const out = await Promise.all(images.map(async (image, n) => {
+          if (at(moves, n) !== 'fixed' || image === 'none') return [at(sizes, n), at(xs, n), at(ys, n), at(origins, n)];
+          // As large as the window, or in the shape of the picture.
+          const url = /^url\("?(.*?)"?\)$/s.exec(image)?.[1];
+          const own = new Image();
+          if (url) await Promise.race([new Promise<unknown>((ok) => { own.onload = own.onerror = ok; own.src = url; }), wait(1000)]);
+          const shape = own.naturalWidth && own.naturalHeight ? own.naturalWidth / own.naturalHeight : 0;
+          const size = at(sizes, n);
+          const long = (value: string | undefined, of: number): number | undefined => (!value || value === 'auto' ? undefined : [...value.matchAll(/(?:([+-])\s+)?(-?[\d.]+)(px|%)/g)].reduce((sum, [, sign, much, unit]) => sum + (sign === '-' ? -1 : 1) * Number(much) * (unit === '%' ? of / 100 : 1), 0));
+          let [w, h] = size.split(/\s+(?![^(]*\))/).map((one, k) => long(one, k ? innerHeight : innerWidth)) as [number | undefined, number | undefined];
+          if (/^(cover|contain)$/.test(size)) { w = shape ? Math[size === 'cover' ? 'max' : 'min'](innerWidth, innerHeight * shape) : innerWidth; h = shape ? w / shape : innerHeight; }
+          if (w === undefined && h === undefined) [w, h] = shape ? [own.naturalWidth, own.naturalHeight] : [innerWidth, innerHeight];
+          w ??= shape ? h! * shape : innerWidth;
+          h ??= shape ? w / shape : innerHeight;
+          return [`${w}px ${h}px`, `${long(at(xs, n), innerWidth - w)! - left}px`, `${long(at(ys, n), innerHeight - h)! - top}px`, 'padding-box'];
+        }));
+        add(to, `background-attachment:scroll;${['size', 'position-x', 'position-y', 'origin'].map((p, k) => `background-${p}:${out.map((one) => one[k]!).join(', ')};`).join('')}`);
+      });
+    };
     const unread = new Set<string>();
     const hidden: Element[] = [];
     const inherited = /^(clip-rule|color|cursor|direction|fill|font|image-rendering|letter|line-height|marker|paint-order|pointer-events|shape-rendering|stroke|text-(align|anchor|indent|rendering|shadow|transform)|visibility|white-space|word|writing-mode)/;
@@ -814,7 +877,7 @@ function run(input: HarnessInput): void {
     };
     const copy = (from: Node): Node | null => {
       if (from.nodeType === 3) return from.cloneNode();
-      if (!(from instanceof Element) || from === plain || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed|source|track)$/i.test(from.tagName)) return null;
+      if (!(from instanceof Element) || from === aside || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed|source|track)$/i.test(from.tagName)) return null;
       const cs = getComputedStyle(from);
       if (cs.display === 'none') {
         // Hidden itself, and yet what a page draws its icons from.
@@ -859,6 +922,7 @@ function run(input: HarnessInput): void {
       // Text that is cut after some lines needs to be laid out as it was. A table's own height counts its caption, which it then has twice.
       const more = `${cs.webkitLineClamp && cs.webkitLineClamp !== 'none' ? 'display:-webkit-box;-webkit-box-orient:vertical;' : ''}${from instanceof HTMLTableElement && from.caption ? 'height:auto;' : ''}`;
       to.setAttribute('style', styleOf(cs) + native(from, cs) + more + stuck(from, cs) + pinned(from, cs));
+      if (cs.backgroundAttachment.includes('fixed') && cs.backgroundImage !== 'none' && from !== document.body) standing(from, to, cs);
       const rule = (which: string, css: string): void => { to.setAttribute('data-cp', String(at)); pseudo += `[data-cp="${at}"]${which}{${css}}`; };
       for (const which of ['::before', '::after']) {
         const ps = getComputedStyle(from, which);
@@ -887,7 +951,8 @@ function run(input: HarnessInput): void {
     const rootStyle = getComputedStyle(document.documentElement);
     const bodyStyle = getComputedStyle(document.body);
     const body = copy(document.body) as Element;
-    plain.remove();
+    for (const one of still) await one();
+    aside.remove();
     if (scrollY !== was) scrollTo({ top: was, behavior: 'instant' });
     let fonts = '';
     /** A font from elsewhere comes in many parts, of which a page loads those that it has letters for. */
@@ -975,17 +1040,59 @@ function run(input: HarnessInput): void {
     const has = (cs: CSSStyleDeclaration): boolean => cs.backgroundImage !== 'none' || cs.backgroundColor !== clear;
     const from = has(rootStyle) ? rootStyle : bodyStyle;
     const ground = document.createElement('div');
-    ground.style.cssText = `all:initial;display:flow-root;width:${width}px;min-height:${Math.max(full, innerHeight)}px;isolation:isolate;direction:${rootStyle.direction};`;
-    for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) ground.style.setProperty(p, from.getPropertyValue(p));
-    if (from === bodyStyle) (body as HTMLElement).style.background = 'none';
+    ground.style.cssText = `all:initial;display:flow-root;width:${width}px;min-height:${Math.max(full, innerHeight)}px;isolation:isolate;direction:${rootStyle.direction};color-scheme:${dark ? 'dark' : 'light'};`;
+    if (from === bodyStyle) add(body, 'background:none;');
+    // Said of body, it is the window that cuts off what is too large.
+    if (rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible') add(body, 'overflow:visible;');
+    // Where html has its body: with room or a line around it, narrower than the window, or as the only part of a grid.
+    const box = document.documentElement.getBoundingClientRect();
+    const [px, x0, y0] = [(name: string): number => parseFloat(rootStyle.getPropertyValue(name)) || 0, box.left + scrollX, box.top + scrollY];
+    if (/^(absolute|fixed)$/.test(bodyStyle.position)) { /* that goes by the window */ } else if (/^(block|flow-root)$/.test(rootStyle.display)) {
+      const [left, top, right] = [x0 + px('border-left-width') + px('padding-left'), y0 + px('border-top-width') + px('padding-top'), width - x0 - box.width + px('border-right-width') + px('padding-right')];
+      ground.style.cssText += `box-sizing:border-box;padding:${Math.max(0, top)}px ${Math.max(0, right)}px 0 ${Math.max(0, left)}px;`;
+    } else {
+      // Without what moves it from there, which its copy does as well.
+      const was = getAttribute.call(document.body, 'style');
+      const moved = bodyStyle.position === 'relative' || ['transform', 'translate', 'rotate', 'scale'].some((p) => !/^(none|)$/.test(bodyStyle.getPropertyValue(p)));
+      if (moved) for (const [name, value] of [['transition', 'none'], ['inset', 'auto'], ['transform', 'none'], ['translate', 'none'], ['rotate', 'none'], ['scale', 'none']] as const) document.body.style.setProperty(name, value, 'important');
+      const at = document.body.getBoundingClientRect();
+      if (moved) { if (was === null) document.body.removeAttribute('style'); else setAttribute.call(document.body, 'style', was); }
+      ground.style.direction = 'ltr';
+      // What is in a grid keeps the margins of its own parts within it.
+      add(body, `margin:${at.top + scrollY}px auto 0 ${at.left + scrollX}px;${bodyStyle.display === 'block' ? 'display:flow-root;' : ''}`);
+    }
+    // The ground is all over the page, and yet begins and is as large as html, or as the window where it stands still.
+    const sheet = document.createElement('div');
+    sheet.style.cssText = 'all:initial;position:absolute;z-index:-2;box-sizing:border-box;border:0 solid transparent;';
+    const high = Math.max(full, innerHeight);
+    const area = from.backgroundAttachment.startsWith('fixed') ? { left: scrollX, top: scrollY, width: innerWidth, height: innerHeight } : { left: x0, top: y0, width: box.width, height: box.height };
+    const within = from.backgroundAttachment.startsWith('fixed') || from.backgroundOrigin.startsWith('border-box') ? 0 : 1;
+    const edge = (side: string): number => within * (px(`border-${side}-width`) + (from.backgroundOrigin.startsWith('content-box') ? px(`padding-${side}`) : 0));
+    const [l, t] = [area.left + edge('left'), area.top + edge('top')];
+    const [r, b] = [width - area.left - area.width + edge('right'), high - area.top - area.height + edge('bottom')];
+    sheet.style.cssText += `left:${Math.min(0, l)}px;top:${Math.min(0, t)}px;width:${width - Math.min(0, l) - Math.min(0, r)}px;height:${high - Math.min(0, t) - Math.min(0, b)}px;border-width:${[t, r, b, l].map((one) => `${Math.max(0, one)}px`).join(' ')};`;
+    for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-blend-mode']) sheet.style.setProperty(p, from.getPropertyValue(p));
+    ground.append(sheet);
+    if (['top', 'right', 'bottom', 'left'].some((side) => px(`border-${side}-width`))) {
+      const line = document.createElement('div');
+      line.style.cssText = `all:initial;position:absolute;z-index:-1;box-sizing:border-box;left:${x0}px;top:${y0}px;width:${box.width}px;height:${box.height}px;`;
+      for (const p of props) if (/^border-/.test(p)) line.style.setProperty(p, rootStyle.getPropertyValue(p));
+      ground.append(line);
+    }
+    // Some pages become dark by this.
+    for (const p of ['filter', 'opacity']) ground.style.setProperty(p, rootStyle.getPropertyValue(p));
     ground.append(body);
+    const whole = document.createElement('div');
+    whole.style.cssText = 'all:initial;display:block;position:relative;';
+    whole.append(ground);
     if (front.length) {
       const over = document.createElement('div');
       over.style.cssText = 'all:initial;position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647';
       over.append(...front.sort((a, b) => a.at - b.at).flatMap((one) => one.all));
-      ground.append(over);
+      // Beside the page: what is done to all of it is not done to them.
+      whole.append(over);
     }
-    let xml = new XMLSerializer().serializeToString(ground);
+    let xml = new XMLSerializer().serializeToString(whole);
     // The picture is a document of its own: what only this one has an address for goes into it.
     const got = new Map<string, string>();
     const made = 'a picture or font that a script made';
@@ -1021,7 +1128,7 @@ function run(input: HarnessInput): void {
     c.width = width;
     c.height = height;
     const x = c.getContext('2d')!;
-    x.fillStyle = '#fff';
+    x.fillStyle = paper;
     x.fillRect(0, 0, width, height);
     x.drawImage(img, 0, 0);
     return { picture: c.toDataURL('image/png'), width, height, full, without: without.slice(0, 20) };

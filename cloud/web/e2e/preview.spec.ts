@@ -28,7 +28,7 @@ for (const mode of ['open', 'closed']) customElements.define('nav-' + mode, clas
 document.body.insertAdjacentHTML('beforeend', '<nav-open></nav-open><nav-closed></nav-closed><a href="cart">Cart</a><p onclick="event.stopPropagation()"><a href="about.html">Stopped</a></p>');
 addEventListener('click', (e) => { const to = e.target.closest?.('a[href="cart"]'); if (to && !e.defaultPrevented) { e.preventDefault(); document.body.dataset.routed = to.getAttribute('href'); } });
 const mapped = 'app/' + 'extra'; import(mapped).then((m) => { document.body.dataset.mapped = m.default; }, (e) => { document.body.dataset.mapped = e.message; });
-const far = new Worker('js/work/far.js', { type: 'module' }); far.onmessage = (e) => { document.body.dataset.far = e.data; }; far.onerror = (e) => { document.body.dataset.far = e.message || 'failed'; };
+const far = new Worker('js/work/far.js?of=2', { type: 'module' }); far.onmessage = (e) => { document.body.dataset.far = e.data; }; far.onerror = (e) => { document.body.dataset.far = e.message || 'failed'; };
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
 fetch('/data/shop.json').then((r) => r.json()).then((d) => { document.body.dataset.root = d.name; });`,
@@ -59,7 +59,9 @@ setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300
   // Modules by names that are made while it runs, with what they import, in the page and in a worker. And a file that lies beside the worker.
   'js/lazy.js': `import { sub } from './lazy/sub.js';\nconst name = 'more';\nexport const what = 'lazy ' + sub + (await import('./lazy/' + name + '.js')).default;`,
   'js/lazy/where.js': `export default './lazy/more.js'`, 'js/lazy/sub.js': 'export const sub = 1;', 'js/lazy/more.js': `import { sub } from './sub.js'; export default sub + 1;`,
-  'js/work/far.js': `const at = '../lazy/';\nconst [m, r] = await Promise.all([import(at + 'more.js'), fetch('far.bin')]);\npostMessage(m.default + ' ' + (await r.arrayBuffer()).byteLength);`,
+  'js/work/far.js': `const at = '../lazy/';\nconst [m, r] = await Promise.all([import(at + 'more.js'), fetch('far.bin')]);\nconst ways = [new Request(new URL('./far.bin', import.meta.url)), new Request('far.bin', { cache: 'no-store' }), new URL('far.bin', self.location.href)].map(async (what) => (await (await fetch(what)).arrayBuffer()).byteLength);
+ways.push(new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open('GET', 'far.bin'); x.responseType = 'arraybuffer'; x.onload = () => ok(x.response.byteLength); x.onerror = () => no(new Error('XMLHttpRequest')); x.send(); }));
+postMessage([m.default, (await r.arrayBuffer()).byteLength, ...await Promise.all(ways), new Request('far.bin').url.split('/').pop(), new URL(self.location.href).search].join(' '));`,
   'js/work/far.bin': 'four',
   // Modules that import each other in a circle, one of them through a list of them all.
   'js/work/round.js': `import { run } from './all.js';\nexport const by = 2;\nexport function twice(n) { return 2 * n; }\nonmessage = (e) => postMessage(run(e.data));`,
@@ -133,7 +135,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '1106'], ['lazy', 'lazy 12'], ['far', '2 4'], ['url', '2'], ['mapped', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '1106'], ['lazy', 'lazy 12'], ['far', '2 4 4 4 4 4 far.bin ?of=2'], ['url', '2'], ['mapped', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');

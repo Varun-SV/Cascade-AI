@@ -67,6 +67,21 @@ const extension = (path: string): string => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.t
 const isPicture = (path: string): boolean => /^(image|video|audio|font)\//.test(MIME[extension(path)] ?? '');
 const isData = (path: string): boolean => /\.(json|csv|tsv|txt|md|xml|svg|html?|geojson)$/i.test(path);
 
+/** Other files that name some: a 3D model its parts and pictures, a playlist its pieces, a drawn font its letters. */
+const isList = (path: string): boolean => /\.(gltf|obj|mtl|dae|fnt|atlas|tmx|m3u8?|mpd|ya?ml|toml|webmanifest)$/i.test(path);
+/** The words of one that may name others. A model is mostly numbers. */
+function namesIn(path: string, text: string): string {
+  if (/\.gltf$/i.test(path)) {
+    try {
+      const all = JSON.parse(text) as { buffers?: Array<{ uri?: unknown }>; images?: Array<{ uri?: unknown }> };
+      return JSON.stringify([...all.buffers ?? [], ...all.images ?? []].map((one) => one.uri).filter((uri) => typeof uri === 'string' && !uri.startsWith('data:')));
+    } catch { return ''; }
+  }
+  if (/\.obj$/i.test(path)) return (text.match(/^mtllib .*$/gm) ?? []).join('\n');
+  if (/\.dae$/i.test(path)) return (text.match(/<init_from>[^<]*/g) ?? []).join('\n');
+  return text;
+}
+
 const isOwn = (p: string): boolean => !/(^|\/)(node_modules|\.[^/]+|site-packages|__pycache__)\//.test(p);
 
 /**
@@ -585,6 +600,41 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // What a script may ask for while the page runs: other scripts that it puts in, with what those ask for,
   // pictures it names, and data for its fetch().
   const assets: Record<string, string> = {};
+  const data: Record<string, string> = {};
+  let dataLeft = MAX_DATA_BYTES;
+  const known = new Set<string>();
+  const loadText = async (path: string): Promise<string> => {
+    if (path in data) return data[path]!;
+    const size = sizes.get(path) ?? 0;
+    if (size > dataLeft) return '';
+    dataLeft -= size;
+    return data[path] = await textOf(path);
+  };
+  // Beside the page's own folder as well: what several pages share is often there.
+  const near = source.files.map((f) => f.path).filter((p) => p !== entry && (isOwn(p) || isGiven(p)));
+  const itself = await textOf(entry);
+  const called = (path: string, text: string) => text.includes(path.split('/').pop()!);
+  // What the data say, and what that names, by a path from the page or from where they lie: a list often leads to more, and that on.
+  const told: string[] = [];
+  const inData: Array<ReturnType<typeof namedBy>> = [];
+  const byData = (path: string): boolean => inData.some((one) => one.exactly(path));
+  const rest = new Set(near.filter((p) => isData(p) || isList(p)));
+  const follow = async (code: string): Promise<boolean> => {
+    if (!code.trim()) return false;
+    const before = rest.size;
+    const take = async (path: string): Promise<void> => {
+      rest.delete(path);
+      const text = isData(path) ? await loadText(path) : namesIn(path, await textOf(path));
+      if (!text) return;
+      told.push(text);
+      inData.push(namedBy(text, entry));
+      if (path.replace(/[^/]*$/, '') !== entry.replace(/[^/]*$/, '')) inData.push(namedBy(text, path));
+    };
+    const [site, inCode] = [namedBy(`${itself}\n${code}`, entry), namedBy(code, entry)];
+    for (const path of rest) if (asked.has(path) || (isData(path) ? site.file(path) || (!isGiven(path) && site.folder(path) && called(path, code)) : inCode.exactly(path))) await take(path);
+    for (let n = 0; n < inData.length; n++) for (const path of rest) if (inData[n]!.exactly(path)) await take(path);
+    return rest.size < before;
+  };
   let mapped: HarnessInput['names'] | undefined;
   for (let more = true; more;) {
     more = false;
@@ -604,11 +654,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         mapped.push([where, leads]);
       }
     }
+    if (await follow(js.join('\n'))) more = true;
     const words = js.join('\n');
     const by = namedBy(words, entry);
     for (const path of source.files.map((f) => f.path)) {
       if (!/\.m?js$/i.test(path) || path in assets || moduleName(path) in modules || !(isOwn(path) || isGiven(path))) continue;
-      if (!asked.has(path) && !by.exactly(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
+      if (!asked.has(path) && !by.exactly(path) && !byData(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
       assets[path] = ''; // one of a circle finds it done
       assets[path] = put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
       more = true;
@@ -625,37 +676,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (it) circles[name] = { before: put(it.before), loads: it.loads, code: put(it.code), standIn: put(standIn(name, it.names)), changing: it.changing, early: it.early };
     }
   }
-  const data: Record<string, string> = {};
-  let dataLeft = MAX_DATA_BYTES;
-  const known = new Set<string>();
-  const loadText = async (path: string): Promise<string> => {
-    if (path in data) return data[path]!;
-    const size = sizes.get(path) ?? 0;
-    if (size > dataLeft) return '';
-    dataLeft -= size;
-    return data[path] = await textOf(path);
-  };
   if (code.trim()) {
-    // Beside the page's own folder as well: what several pages share is often there.
-    const near = source.files.map((f) => f.path).filter((p) => p !== entry && (isOwn(p) || isGiven(p)));
-    const itself = await textOf(entry);
-    const called = (path: string, text: string) => text.includes(path.split('/').pop()!);
-    let texts = `${itself}\n${code}`;
-    const site = namedBy(texts, entry);
-    // What the data name, by a path from the page or from where they lie: a list often leads to more data, and those on.
-    const inData: Array<ReturnType<typeof namedBy>> = [];
-    const take = async (path: string): Promise<void> => {
-      const text = await loadText(path);
-      texts += `\n${text}`;
-      if (text) inData.push(namedBy(text, entry), ...(path.replace(/[^/]*$/, '') === entry.replace(/[^/]*$/, '') ? [] : [namedBy(text, path)]));
-    };
-    const rest = new Set(near.filter(isData));
-    for (const path of rest) if (asked.has(path) || site.file(path) || (!isGiven(path) && site.folder(path) && called(path, code))) { rest.delete(path); await take(path); }
-    for (let n = 0; n < inData.length; n++) for (const path of rest) if (inData[n]!.exactly(path)) { rest.delete(path); await take(path); }
-    const byData = (path: string): boolean => inData.some((one) => one.exactly(path));
-    // Styles that a script puts in or changes for others.
+    const texts = `${itself}\n${code}\n${told.join('\n')}`;
+    // Styles that a script puts in or changes for others, or takes out of a list.
     const inCode = namedBy(code, entry);
-    for (const path of near.filter((p) => extension(p) === 'css')) if (inCode.exactly(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
+    for (const path of near.filter((p) => extension(p) === 'css')) if (inCode.exactly(path) || byData(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);

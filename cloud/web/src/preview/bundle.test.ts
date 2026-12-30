@@ -302,6 +302,23 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(files.sort()).toEqual(['data/items.json', 'data/last.json', 'index.html', 'lists/all.json', 'lists/more.csv', 'models/robot.glb', 'photos/a.png']);
   });
 
+  it('follows a list to styles, scripts and what those name', async () => {
+    const { files } = await bundlePage('index.html', site({
+      'index.html': '<script>fetch("site.json")</script>', 'site.json': '{"theme":"themes/dark.css","plugin":"plugins/clock.js"}', 'themes/dark.css': 'b{color:red}', 'themes/light.css': 'b{}',
+      'plugins/clock.js': 'fetch("plugins/times.csv")', 'plugins/times.csv': '1', 'plugins/other.js': '',
+    }));
+    expect(files.sort()).toEqual(['index.html', 'plugins/clock.js', 'plugins/times.csv', 'site.json', 'themes/dark.css']);
+  });
+
+  it('takes the parts of a model and of a playlist with it', async () => {
+    const { files } = await bundlePage('index.html', site({
+      'index.html': '<script>load("models/scene.gltf"); load("models/car.obj"); play("film/all.m3u8")</script>',
+      'models/scene.gltf': '{"buffers":[{"uri":"scene.bin"},{"uri":"data:;base64,AAAA"}],"images":[{"uri":"maps/my%20wall.png"}]}', 'models/scene.bin': 'B', 'models/maps/my wall.png': 'P', 'models/unnamed.bin': 'U',
+      'models/car.obj': 'mtllib car.mtl\nv 0 0 0', 'models/car.mtl': 'map_Kd maps/red.jpg', 'models/maps/red.jpg': 'R', 'film/all.m3u8': '#EXTINF:1\none.ts', 'film/one.ts': 'T',
+    }));
+    expect(files.sort()).toEqual(['film/all.m3u8', 'film/one.ts', 'index.html', 'models/car.mtl', 'models/car.obj', 'models/maps/my wall.png', 'models/maps/red.jpg', 'models/scene.bin', 'models/scene.gltf']);
+  });
+
   it('takes in the captions of a video', async () => {
     const { html, missing } = await bundlePage('index.html', site({ 'index.html': '<video src="a.mp4"><track src="a.vtt" kind="captions" default><track src="no.vtt"></video>', 'a.mp4': 'V', 'a.vtt': 'WEBVTT' }));
     expect(parsed(html).querySelector('track')!.getAttribute('src')).toBe(`data:text/vtt;base64,${btoa('WEBVTT')}`);
