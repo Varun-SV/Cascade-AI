@@ -1,0 +1,57 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { build, type Rollup } from 'vite';
+
+/**
+ * What the agents see of a page is a copy, drawn as a picture. Each of these pages has to look in it exactly like
+ * another one that says the same in the plainest way, and unlike one that does not.
+ */
+const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '../src/preview');
+
+const row = (n: number): string => `<div style="height:30px;background:${n % 2 ? '#c33' : '#36c'};color:#fff">Line ${n}</div>`;
+const rows = (from: number, to: number): string => Array.from({ length: to - from }, (_, n) => row(from + n)).join('');
+const box = (inner: string): string => `<div id="b" style="width:200px;height:90px;overflow:hidden;position:relative">${inner}</div>`;
+const text = '<p>שלום world, 123!</p><div style="display:flex;gap:5px"><i style="width:40px;height:20px;background:red"></i><i style="width:40px;height:20px;background:blue"></i></div>';
+const dot = '<div style="width:90px;height:90px" id="d"></div>';
+const css = 'h2{color:#a00;margin:10px}';
+const face = '@font-face{font-family:Mine;src:url(mine.woff2)}';
+const mine = '<style>p{font:30px Mine,monospace}</style><p>Fonts differ</p>';
+
+const same: Array<[name: string, html: string, plain: string, other: string]> = [
+  ['a page from right to left', `<html dir="rtl"><body>${text}`, `<html><body dir="rtl">${text}`, `<html><body>${text}`],
+  ['a narrow page from right to left', `<html dir="rtl"><body style="max-width:200px;margin:0">${text}`, `<html><body dir="rtl" style="max-width:200px;margin:0 0 0 auto">${text}`, `<html dir="rtl"><body>${text}`],
+  ['a list that is scrolled', `${box(rows(0, 20))}<script>b.scrollTop = 300</script>`, box(rows(10, 20)), box(rows(0, 20))],
+  ['a scrolled list with a header that stays', `${box(`<div style="position:sticky;top:0;height:30px;background:#222;z-index:1"></div>${rows(0, 20)}`)}<script>b.scrollTop = 300</script>`, box(`<div style="height:30px;background:#222"></div>${rows(10, 20)}`), box(rows(10, 20))],
+  ['a choice of pictures', `<style>#d{background:image-set("dot.svg" 1x)}</style>${dot}`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
+  ['a choice of pictures that a script makes', `${dot}<script>const s = document.createElement('style'); s.textContent = '#d{background:image-set("dot.svg" 1x)}'; document.head.append(s)</script>`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
+  ['a component with insides of its own', `<x-card><b>slotted</b></x-card><script>customElements.define('x-card', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<style>${css}</style><h2>Inside</h2><slot></slot>'; } })</script>`, `<style>${css}</style><h2>Inside</h2><b>slotted</b>`, '<b>slotted</b>'],
+  ['a font from a stylesheet without an element', `<script>const s = new CSSStyleSheet(); s.replaceSync('${face}'); document.adoptedStyleSheets = [s]</script>${mine}`, `<style>${face}</style>${mine}`, mine],
+];
+
+test('the picture of a page shows it as it is', async ({ page }) => {
+  const made = await build({
+    configFile: false, logLevel: 'silent',
+    plugins: [{ name: 'entry', resolveId: (id) => (id.endsWith('pictures.ts') ? join(SOURCE, 'pictures.ts') : null), load: (id) => (id === join(SOURCE, 'pictures.ts') ? "export { bundlePage } from './bundle.ts'; export { checkPage } from './frame.ts';" : null) }],
+    build: { write: false, minify: false, lib: { entry: 'pictures.ts', formats: ['iife'], name: 'preview' } },
+  }) as Rollup.RollupOutput[];
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: made[0]!.output[0].code });
+  // One of the app's own fonts.
+  const fonts = join(dirname(createRequire(import.meta.url).resolve('@fontsource-variable/source-serif-4/package.json')), 'files');
+  const font = readFileSync(join(fonts, readdirSync(fonts).find((f) => /-latin-wght-normal\.woff2$/.test(f))!)).toString('base64');
+  const picture = (html: string): Promise<string> => page.evaluate(async ({ html, font }) => {
+    const files: Record<string, string> = { 'mine.woff2': font, 'index.html': `<!doctype html>${html}<!-- dot.svg -->`, 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle r="40" fill="green"/></svg>' };
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string }> } }).preview;
+    const bundled = await bundlePage('index.html', { files: Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => (path === 'mine.woff2' ? Uint8Array.from(atob(font), (c) => c.charCodeAt(0)) : new TextEncoder().encode(files[path])) });
+    return (await checkPage(bundled.html, { width: 400, height: 220 })).picture;
+  }, { html, font });
+  for (const [name, html, plain, other] of same) {
+    const [it, as, not] = [await picture(html), await picture(plain), await picture(other)];
+    expect(it === as, `${name}: looks as it should`).toBe(true);
+    expect(it !== not, `${name}: and that can be told`).toBe(true);
+  }
+});

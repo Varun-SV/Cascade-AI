@@ -293,6 +293,21 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed(html).querySelector('p')!.getAttribute('style')).toContain('data:image/png');
   });
 
+  it('takes in the pictures a stylesheet lets the screen choose from', async () => {
+    const { html, missing } = await bundlePage('index.html', site({
+      'index.html': `<style>a{background:image-set("a.png" 1x, 'b (2).png' type("image/png") 2x, url("a.png") 3x, linear-gradient(rgb(1,2,3), red) 4x)}</style><p style="background:-webkit-image-set('a.png' 1x)">"no.png"</p><i style="quotes:'(' ')'">`,
+      'a.png': 'A', 'b (2).png': 'B',
+    }));
+    const a = `url("data:image/png;base64,${btoa('A')}")`;
+    expect(html).toContain(`a{background:image-set(${a} 1x, url("data:image/png;base64,${btoa('B')}") type("image/png") 2x, ${a} 3x, linear-gradient(rgb(1,2,3), red) 4x)}`);
+    expect(parsed(html).querySelector('p')!.getAttribute('style')).toBe(`background:-webkit-image-set(${a} 1x)`);
+    expect(missing).toEqual([]);
+    // Many of them unclosed take no longer than they should.
+    const from = Date.now();
+    await bundlePage('index.html', site({ 'index.html': `<style>${'image-set(("a" '.repeat(20_000)}</style>` }));
+    expect(Date.now() - from).toBeLessThan(3_000);
+  });
+
   it('gives a page the scripts that it puts in later, with what those put in', async () => {
     const { html, files } = await bundlePage('index.html', site({
       'index.html': `<script src="main.js"></script><div id="app"></div>`, 'main.js': `const s = document.createElement('script'); s.src = './js/one.js'; document.getElementById("app").append(s)`,

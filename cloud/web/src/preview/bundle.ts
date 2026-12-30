@@ -130,6 +130,9 @@ export function resolveRef(ref: string, base: string): string | null {
 
 /** An address in a style. In quotes it may have brackets in it: url("hero (1).png"). */
 const CSS_URL = /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi;
+/** A choice of pictures by the screen. In it, an address may stand in quotes alone, which is the same as within url(). What stands in type() is none. */
+const CSS_SET = /image-set\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\([^()]*\))*\))*\)/gi;
+const inSets = (css: string): string => css.replace(CSS_SET, (all) => all.replace(/([(,]\s*)("[^"\n]*"|'[^'\n]*')/g, (whole, before: string, name: string, at: number) => (/type$/i.test(all.slice(0, at)) || /url$/i.test(all.slice(0, at)) ? whole : `${before}url(${name})`)));
 const CSS_IMPORT = /@import\s+(?:url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)|"([^"\n]*)"|'([^'\n]*)')([^;{}]{0,1000})(?:;|$)/gi;
 
 /** What stands behind an `@import`'s address, as rules around the sheet: its layer, what must be supported, and for which media. */
@@ -281,7 +284,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     return out + text.slice(at);
   };
   const css = async (text: string, base: string, seen: readonly string[] = []): Promise<string> => {
-    const whole = await replaceAll(text, CSS_IMPORT, async (m) => {
+    const whole = await replaceAll(inSets(text), CSS_IMPORT, async (m) => {
       const path = find(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!, base);
       if (path === null) return m[0];
       if (seen.includes(path)) return ''; // in a circle: it is there already
@@ -395,7 +398,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   for (const el of doc.querySelectorAll('meta[http-equiv], base')) if (el.tagName === 'BASE' || /^(content-security-policy|refresh)$/i.test(el.getAttribute('http-equiv') ?? '')) el.remove();
 
   // The page's own styles first: those that come from files below are done by then.
-  for (const el of [...doc.querySelectorAll('style')]) if (/url\(|@import/i.test(el.textContent ?? '')) el.textContent = await css(el.textContent ?? '', entry);
+  for (const el of [...doc.querySelectorAll('style')]) if (/url\(|image-set\(|@import/i.test(el.textContent ?? '')) el.textContent = await css(el.textContent ?? '', entry);
   for (const el of [...doc.querySelectorAll('link[href]')]) {
     const rel = (el.getAttribute('rel') ?? '').toLowerCase();
     const href = el.getAttribute('href')!;
@@ -412,7 +415,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   }
   for (const el of [...doc.querySelectorAll('[style]')]) {
     const style = el.getAttribute('style')!;
-    if (/url\(/i.test(style)) el.setAttribute('style', await css(style, entry));
+    if (/url\(|image-set\(/i.test(style)) el.setAttribute('style', await css(style, entry));
   }
 
   for (const el of [...doc.querySelectorAll('script')]) {

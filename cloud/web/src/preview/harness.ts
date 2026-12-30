@@ -366,10 +366,12 @@ function run(input: HarnessInput): void {
     return sound;
   } as unknown as typeof Audio;
   /** What came as text, by a parser: pictures, and those of a style. */
-  const inStyle = (css: string): string => inUrls(/@import/i.test(css) ? css.replace(/(@import\s+)(?:"([^"\n]*)"|'([^'\n]*)')/gi, (whole: string, begin: string, a?: string, b?: string) => {
+  const inStyle = (css: string): string => inUrls(inSets(/@import/i.test(css) ? css.replace(/(@import\s+)(?:"([^"\n]*)"|'([^'\n]*)')/gi, (whole: string, begin: string, a?: string, b?: string) => {
     const ref = a ?? b ?? '';
     return asset(ref) === ref ? whole : `${begin}url("${asset(ref)}")`;
-  }) : css);
+  }) : css));
+  // As in bundle.ts (inSets): this function runs in the page, and has nothing but itself.
+  const inSets = (css: string): string => (/image-set\(/i.test(css) ? css.replace(/image-set\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\([^()]*\))*\))*\)/gi, (all) => all.replace(/([(,]\s*)("[^"\n]*"|'[^'\n]*')/g, (whole: string, before: string, name: string, at: number) => (/type$/i.test(all.slice(0, at)) || /url$/i.test(all.slice(0, at)) ? whole : `${before}url(${name})`))) : css);
   const inUrls = (css: string): string => (/url\(/i.test(css) ? css.replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi, (whole: string, a?: string, b?: string, c?: string) => {
     const ref = a ?? b ?? c ?? '';
     return asset(ref) === ref ? whole : `url("${asset(ref)}")`;
@@ -407,7 +409,7 @@ function run(input: HarnessInput): void {
   const watcher = new MutationObserver((all) => {
     for (const m of all) {
       if (m.type === 'attributes' || m.target instanceof HTMLStyleElement) fill(m.target as Element);
-      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, image, audio, video, source, link, style, input, [style*=url]')) fill(one); }
+      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, image, audio, video, source, link, style, input, [style*=url], [style*=image-set]')) fill(one); }
     }
   });
   const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] };
@@ -510,6 +512,9 @@ function run(input: HarnessInput): void {
     const usual = getComputedStyle(plain);
     const props = [...usual].filter((p) => !p.startsWith('--'));
     const base = new Map(props.map((p) => [p, usual.getPropertyValue(p)]));
+    // `all` leaves these two as they are, and here that is what the page's root says, which the picture has not.
+    base.delete('direction');
+    base.delete('unicode-bidi');
     const styleOf = (cs: CSSStyleDeclaration): string => {
       let css = 'all:initial;';
       for (const p of props) { const v = cs.getPropertyValue(p); if (v !== base.get(p)) css += `${p}:${v};`; }
@@ -592,7 +597,7 @@ function run(input: HarnessInput): void {
         else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules);
       }
     };
-    for (const sheet of document.styleSheets) {
+    for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
       if (sheet.disabled || (sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches)) continue;
       try { faces(sheet.cssRules); } catch {
         // One of the site's own files came as data, and a browser takes that for another site's.
@@ -617,7 +622,7 @@ function run(input: HarnessInput): void {
     const has = (cs: CSSStyleDeclaration): boolean => cs.backgroundImage !== 'none' || cs.backgroundColor !== clear;
     const from = has(rootStyle) ? rootStyle : bodyStyle;
     const ground = document.createElement('div');
-    ground.style.cssText = `all:initial;display:flow-root;width:${width}px;min-height:${Math.max(full, innerHeight)}px;`;
+    ground.style.cssText = `all:initial;display:flow-root;width:${width}px;min-height:${Math.max(full, innerHeight)}px;direction:${rootStyle.direction};`;
     for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) ground.style.setProperty(p, from.getPropertyValue(p));
     if (from === bodyStyle) (body as HTMLElement).style.background = 'none';
     ground.append(body);
