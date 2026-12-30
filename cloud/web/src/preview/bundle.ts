@@ -642,7 +642,17 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const called = (path: string, text: string) => text.includes(path.split('/').pop()!);
     let texts = `${itself}\n${code}`;
     const site = namedBy(texts, entry);
-    for (const path of near.filter(isData)) if (asked.has(path) || site.file(path) || (!isGiven(path) && site.folder(path) && called(path, code))) texts += `\n${await loadText(path)}`;
+    // What the data name, by a path from the page or from where they lie: a list often leads to more data, and those on.
+    const inData: Array<ReturnType<typeof namedBy>> = [];
+    const take = async (path: string): Promise<void> => {
+      const text = await loadText(path);
+      texts += `\n${text}`;
+      if (text) inData.push(namedBy(text, entry), ...(path.replace(/[^/]*$/, '') === entry.replace(/[^/]*$/, '') ? [] : [namedBy(text, path)]));
+    };
+    const rest = new Set(near.filter(isData));
+    for (const path of rest) if (asked.has(path) || site.file(path) || (!isGiven(path) && site.folder(path) && called(path, code))) { rest.delete(path); await take(path); }
+    for (let n = 0; n < inData.length; n++) for (const path of rest) if (inData[n]!.exactly(path)) { rest.delete(path); await take(path); }
+    const byData = (path: string): boolean => inData.some((one) => one.exactly(path));
     // Styles that a script puts in or changes for others.
     const inCode = namedBy(code, entry);
     for (const path of near.filter((p) => extension(p) === 'css')) if (inCode.exactly(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
@@ -651,12 +661,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const pictures = near.filter(isPicture);
     const around = pictures.filter((p) => !isGiven(p) && all.folder(p));
     const few = around.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
-    for (const path of pictures) if (asked.has(path) || all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)]!)); }
+    for (const path of pictures) if (asked.has(path) || all.file(path) || byData(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)]!)); }
     // A script may put in drawings out of a collection: `<use href="icons.svg#cart">`.
     if (collections.size || /<use\b|["'`]use["'`]|\.svg#/.test(texts.slice(itself.length))) for (const path of Object.keys(assets)) if (extension(path) === 'svg' && /\sid\s*=/.test(await textOf(path))) await collect(path);
     await settle();
     // Any other file by its own path: a 3D model, WebAssembly, whatever a script reads itself.
-    for (const path of near) if (!isPicture(path) && !isData(path) && !(path in assets) && !(moduleName(path) in modules) && !/\.(css|m?js)$/i.test(path) && (asked.has(path) || inCode.exactly(path))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
+    for (const path of near) if (!isPicture(path) && !isData(path) && !(path in assets) && !(moduleName(path) in modules) && !/\.(css|m?js)$/i.test(path) && (asked.has(path) || inCode.exactly(path) || byData(path))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
   }
 
   // A run may have copied or moved a file of the user's to where the site has its own. It stays theirs, so it goes

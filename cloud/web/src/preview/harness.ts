@@ -506,6 +506,17 @@ function run(input: HarnessInput): void {
   });
   const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] };
   watcher.observe(document, everything);
+  // Dialogs and what pops up lie over each other as they were opened, which nobody can ask for later.
+  const opened = new WeakMap<Element, number>();
+  let openings = 0;
+  const isOpened = (el: Element): void => { opened.set(el, ++openings); };
+  for (const [proto, name] of [[window.HTMLDialogElement?.prototype, 'showModal'], [HTMLElement.prototype, 'showPopover']] as const) {
+    const own = (proto as unknown as Record<string, unknown> | undefined)?.[name];
+    if (typeof own === 'function') Object.defineProperty(proto, name, { value(this: HTMLElement, ...how: unknown[]) { const got: unknown = own.apply(this, how); isOpened(this); return got; }, configurable: true, writable: true });
+  }
+  // Also those that a button opens by itself.
+  const onToggle = (e: Event): void => { if ((e as ToggleEvent).newState === 'open' && e.target instanceof Element) isOpened(e.target); };
+  document.addEventListener('beforetoggle', onToggle, true);
   // The inside of a component is a tree of its own, and one that is closed can only be had here.
   const insides = new WeakMap<Element, ShadowRoot>();
   /** The link that was clicked, as its component knows it. */
@@ -515,6 +526,7 @@ function run(input: HarnessInput): void {
   Element.prototype.attachShadow = function (this: Element, how: ShadowRootInit): ShadowRoot {
     const inside = attachShadow.call(this, how);
     insides.set(this, inside);
+    inside.addEventListener('beforetoggle', onToggle, true);
     // From outside, a click in here is one on the component.
     inside.addEventListener('click', (e) => { if (!clicked.has(e)) clicked.set(e, linkOf(e)); });
     watcher.observe(inside, everything);
@@ -677,6 +689,8 @@ function run(input: HarnessInput): void {
     // Further down, the page is scrolled there, as somebody would who looks at it: what sticks or listens to that is where it is then.
     const was = scrollY;
     if (top !== was) { scrollTo({ top, behavior: 'instant' }); await wait(150); }
+    // The last screen is often less than one. A window cannot go further than the end of the page, so it shows some of the one before.
+    if (top && scrollY && scrollY !== top) { top = scrollY; height = innerHeight; }
     for (const a of document.getAnimations?.() ?? []) { try { a.finish(); } catch { a.cancel(); } }
     const width = innerWidth;
     const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
@@ -729,7 +743,7 @@ function run(input: HarnessInput): void {
     };
     /** An open dialog, or what pops up: it is in front of all else, wherever it stands in the page. */
     const inFront = (from: Element): boolean => [':modal', ':popover-open'].some((what) => { try { return from.matches(what); } catch { return false; /* not in this browser */ } });
-    const front: Element[][] = [];
+    const front: Array<{ at: number; all: Element[] }> = [];
     /** How far an element that sticks has moved for that, down here also from within others. Its copy has no edge to stick to, so it is put there. */
     const stuck = (from: Element, cs: CSSStyleDeclaration): string => {
       if (cs.position !== 'sticky' || !(from instanceof HTMLElement || from instanceof SVGElement)) return '';
@@ -860,14 +874,12 @@ function run(input: HarnessInput): void {
       // As it is seen: a component's inside, with what the page puts into its slots.
       const inside = insides.get(from) ?? from.shadowRoot;
       const slotted = from instanceof HTMLSlotElement ? from.assignedNodes({ flatten: true }) : [];
-      // Before those within it, which are in front of it in turn.
-      const mine = inFront(from) ? front.push([]) - 1 : -1;
       const into = scrolled(from, to, cs);
       if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) into.appendChild(k); }
-      if (mine >= 0) {
+      if (inFront(from)) {
         const behind = document.createElement('div');
         behind.setAttribute('style', `${styleOf(getComputedStyle(from, '::backdrop'))}display:block;position:fixed;inset:auto;left:0;top:${scrollY}px;width:${innerWidth}px;height:${innerHeight}px;`);
-        front[mine] = [behind, to];
+        front.push({ at: opened.get(from) ?? 0, all: [behind, to] });
         return null;
       }
       return to;
@@ -970,7 +982,7 @@ function run(input: HarnessInput): void {
     if (front.length) {
       const over = document.createElement('div');
       over.style.cssText = 'all:initial;position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647';
-      over.append(...front.flat());
+      over.append(...front.sort((a, b) => a.at - b.at).flatMap((one) => one.all));
       ground.append(over);
     }
     let xml = new XMLSerializer().serializeToString(ground);

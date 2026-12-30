@@ -43,10 +43,15 @@ const same: Array<[name: string, html: string, plain: string, other: string]> = 
   ['a font from a stylesheet that another imports', `<style>@import url("https://pics.test/all.css") screen;</style>${mine}`, `<style>${face}</style>${mine}`, mine],
   ['pictures from a host that was allowed', '<style>p{width:40px;height:40px;background:url(https://pics.test/dot.svg?a=1&b=2)}</style><img src="https://pics.test/dot.svg"><p></p>', '<style>p{width:40px;height:40px;background:url(dot.svg)}</style><img src="dot.svg"><p></p>', '<img width="40" height="40"><p></p>'],
   ['a choice of pictures from a host that was allowed', '<picture><source media="(max-width: 10px)" srcset="none.png"><source srcset="https://pics.test/dot.svg?wide 1x"><img src="none.png"></picture>', '<img src="dot.svg">', '<img width="40" height="40">'],
-  ['a dialog in front of all else', '<style>dialog{border:0;padding:0;width:100px;height:60px;background:#c33}dialog::backdrop{background:rgb(0, 0, 0, .5)}</style><div style="position:relative;z-index:9"><dialog id="d"></dialog></div><div style="position:relative;z-index:10;height:220px;background:#3c3"></div><script>d.showModal()</script>', '<div style="height:220px;background:#3c3"></div><div style="position:absolute;inset:0;background:rgb(0, 0, 0, .5)"></div><div style="position:absolute;left:150px;top:80px;width:100px;height:60px;background:#c33"></div>', '<div style="height:220px;background:#3c3"></div>'],
+  ['a dialog in front of all else', '<style>dialog{border:0;outline:0;padding:0;width:100px;height:60px;background:#c33}dialog::backdrop{background:rgb(0, 0, 0, .4)}</style><div style="position:relative;z-index:9"><dialog id="d"></dialog></div><div style="position:relative;z-index:10;height:220px;background:#3c3"></div><script>d.showModal()</script>', '<div style="height:220px;background:#3c3"></div><div style="position:absolute;inset:0;background:rgb(0, 0, 0, .4)"></div><div style="position:absolute;left:150px;top:80px;width:100px;height:60px;background:#c33"></div>', '<div style="height:220px;background:#3c3"></div>'],
   ['a page with names that XML does not know', '<div @click="go()" :class="x" v-on:click.prevent="go()" x-on:click="go()" "odd" style="width:40px;height:40px;background:#c33"></div><x:y style="display:block;width:40px;height:40px;background:#36c"></x:y>&#1;', '<div style="width:40px;height:40px;background:#c33"></div><div style="width:40px;height:40px;background:#36c"></div>', '<p></p>'],
   ['a large first letter', '<style>p::first-letter{font-size:50px;color:#c33;float:left}</style><p style="font:20px serif">Once upon a time</p>', '<p style="font:20px serif"><span style="font-size:50px;color:#c33;float:left">O</span>nce upon a time</p>', '<p style="font:20px serif">Once upon a time</p>'],
   ['a text that is cut after two lines', '<p style="font:20px monospace;margin:0;width:125px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">aaaa bbbb cccc dddd eeee ffff</p>', '<p style="font:20px monospace;margin:0;width:125px">aaaa bbbb<br>cccc dddd<span>…</span></p>', '<p style="font:20px monospace;margin:0;width:125px">aaaa bbbb<br>cccc dddd</p>'],
+  ...(['a.showModal(); b.showModal()', 'b.showModal(); a.showModal()', 'b.showModal(); a.showPopover()', 'a.showModal(); a.close(); b.showModal(); a.showModal()'].map((open, n): [string, string, string, string] => {
+    const lying = (first: string, second: string) => `<style>i{position:absolute;width:100px;height:100px}</style><i style="left:${first === 'red' ? 20 : 70}px;top:20px;background:${first}"></i><i style="left:${second === 'red' ? 20 : 70}px;top:20px;background:${second}"></i>`;
+    const both = [lying('red', 'blue'), lying('blue', 'red')] as const;
+    return [`two dialogs, by ${open}`, `<style>dialog{margin:0;border:0;padding:0;outline:0;width:100px;height:100px;top:20px}dialog::backdrop{background:none}</style><dialog id="a" ${n === 2 ? 'popover' : ''} style="left:20px;background:red"></dialog><dialog id="b" style="left:70px;background:blue"></dialog><script>${open}</script>`, both[n ? 1 : 0], both[n ? 0 : 1]];
+  })),
   ['the hint in a field', '<style>input{border:0;padding:0;font:20px serif;width:200px;height:30px}input::placeholder{color:#c33;opacity:1}</style><input placeholder="Your name">', '<style>input{border:0;padding:0;font:20px serif;width:200px;height:30px;color:#c33}</style><input value="Your name">', '<input style="border:0;padding:0;font:20px serif;width:200px;height:30px;color:#c33">'],
   ['the marks of a list', '<style>li::marker{color:#c33;content:"> "}</style><ul><li>one<li>two</ul>', `<ul style="list-style-type:'> '"><li style="color:#c33"><span style="color:#000">one</span><li style="color:#c33"><span style="color:#000">two</span></ul>`, '<ul><li>one<li>two</ul>'],
   ['drawings with pictures from a host that was allowed', '<svg width="90" height="40"><image href="https://pics.test/dot.svg?new" width="40" height="40"/><image xlink:href="https://pics.test/dot.svg?old" x="45" width="40" height="40"/></svg>', '<svg width="90" height="40"><image href="dot.svg" width="40" height="40"/><image href="dot.svg" x="45" width="40" height="40"/></svg>', '<svg width="90" height="40"></svg>'],
@@ -121,8 +126,16 @@ for (const [name, html, plain, other] of same) test(`the picture shows ${name} a
   const it = await answered(asked, html.includes('crossorigin') ? ['/files/latin.woff2'] : html.includes('.css') ? [...from, '/fonts.css', '/files/latin.woff2'] : from, () => picture(html));
   expect([...asked.keys()].filter((path) => path.includes('greek'))).toEqual([]);
   const [as, not] = [await picture(plain), await picture(other)];
+  const where = it === as ? '' : await page.evaluate(async ([a, b]) => {
+    const points = async (src: string) => { const img = new Image(); img.src = src; await img.decode(); const c = Object.assign(document.createElement('canvas'), { width: 400, height: 220 }); const x = c.getContext('2d')!; x.drawImage(img, 0, 0); return x.getImageData(0, 0, 400, 220).data; };
+    const [p, q] = [await points(a), await points(b)];
+    const off = [...Array(400 * 220).keys()].filter((n) => [0, 1, 2].some((k) => Math.abs(p[n * 4 + k]! - q[n * 4 + k]!) > 2));
+    if (!off.length) return ''; // Half-transparent colours are rounded by the computer's graphics, not always the same way.
+    const at = (d: Uint8ClampedArray, n: number) => [...d.slice(n * 4, n * 4 + 3)].join();
+    return `${off.length} points, from ${Math.min(...off.map((n) => n % 400))},${Math.floor(off[0]! / 400)} to ${Math.max(...off.map((n) => n % 400))},${Math.floor(off.at(-1)! / 400)}; the first is ${at(p, off[0]!)} and should be ${at(q, off[0]!)}`;
+  }, [it, as] as const);
   if (it !== as) for (const [which, one] of [['it', it], ['as', as]] as const) await test.info().attach(which, { contentType: 'image/png', body: Buffer.from(one.split(',')[1]!, 'base64') });
-  expect(it === as, 'looks as it should').toBe(true);
+  expect(where, 'looks as it should').toBe('');
   expect(it !== not, 'and that can be told').toBe(true);
 });
 
@@ -239,6 +252,7 @@ for (const [name, html] of own) test(`the picture shows ${name} as the browser d
   const off = await page.evaluate(async ({ html, photo }) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string }> } }).preview;
     const { picture } = await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { width: 400, height: 220 });
+    // Four by four points as one: how the edges of letters are smoothed differs from one computer to another.
     const points = async (src: string) => {
       const img = new Image();
       img.src = src;
@@ -246,15 +260,18 @@ for (const [name, html] of own) test(`the picture shows ${name} as the browser d
       const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 220 });
       const x = canvas.getContext('2d')!;
       x.drawImage(img, 0, 0);
-      return x.getImageData(0, 0, 400, 220).data;
+      const all = x.getImageData(0, 0, 400, 220).data;
+      return Array.from({ length: 100 * 55 * 3 }, (_, n) => {
+        const [k, at] = [n % 3, Math.floor(n / 3)];
+        let sum = 0;
+        for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4; dx++) sum += all[((Math.floor(at / 100) * 4 + dy) * 400 + (at % 100) * 4 + dx) * 4 + k]!;
+        return sum / 16;
+      });
     };
     const [a, b] = [await points(picture), await points(`data:image/png;base64,${photo}`)];
-    let n = 0;
-    for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!) > 120) n++;
-    return n;
+    return a.filter((one, n) => Math.abs(one - b[n]!) > 24).length;
   }, { html: `<!doctype html>${html}`, photo });
-  // Edges of letters may fall a little differently.
-  expect(off).toBeLessThan(100);
+  expect(off).toBeLessThan(12);
 });
 
 test('further down, what stays on screen is on that screen', async ({ page }) => {
@@ -269,6 +286,9 @@ test('further down, what stays on screen is on that screen', async ({ page }) =>
   const it = await picture(`<header style="position:sticky;top:0;height:30px;margin-bottom:-30px;background:#36c"></header>${floor}<i id="i" style="position:fixed;right:10px;bottom:10px;width:40px;height:40px;background:#c33"></i><script>addEventListener('scroll', () => { i.style.background = '#3c3'; })</script>`, 2);
   expect(it).toBe(await picture(`${floor}<header style="position:absolute;top:200px;left:0;width:400px;height:30px;background:#36c"></header><i style="position:absolute;left:350px;top:350px;width:40px;height:40px;background:#3c3"></i>`, 2));
   expect(it).not.toBe(await picture(floor, 2));
+  // The end of the page is less than a screen away: the window stops there, and what stays on screen with it.
+  const most = floor.replace('height:200px;background:#ccc', 'height:100px;background:#ccc');
+  expect(await picture(`<header style="position:fixed;top:0;left:0;width:400px;height:30px;background:#36c"></header>${most}`, 3)).toBe(await picture(`<style>html{overflow:hidden}</style><div style="height:100px;background:#ddd"></div><div style="height:100px;background:#ccc"></div><header style="position:absolute;top:0;left:0;width:400px;height:30px;background:#36c"></header>`, 1));
 });
 
 test('a page begins in a window that has a size, also where its frame gets one later', async ({ page }) => {

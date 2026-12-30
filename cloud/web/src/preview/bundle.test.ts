@@ -293,6 +293,15 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed(html).querySelector('p')!.getAttribute('style')).toContain('data:image/png');
   });
 
+  it('follows data from one list to the next', async () => {
+    const { files } = await bundlePage('index.html', site({
+      'index.html': '<script>fetch("lists/all.json")</script>', 'lists/all.json': '{"path":"data/items.json","near":"more.csv"}',
+      'data/items.json': '[{"model":"models/robot.glb","photo":"photos/a.png","next":"data/last.json"}]', 'lists/more.csv': 'x', 'data/last.json': '{"back":"lists/all.json"}',
+      'models/robot.glb': 'G', 'models/other.glb': 'O', 'photos/a.png': 'P', 'data/unnamed.json': '1', 'attached/secret.json': '2',
+    }));
+    expect(files.sort()).toEqual(['data/items.json', 'data/last.json', 'index.html', 'lists/all.json', 'lists/more.csv', 'models/robot.glb', 'photos/a.png']);
+  });
+
   it('takes in the captions of a video', async () => {
     const { html, missing } = await bundlePage('index.html', site({ 'index.html': '<video src="a.mp4"><track src="a.vtt" kind="captions" default><track src="no.vtt"></video>', 'a.mp4': 'V', 'a.vtt': 'WEBVTT' }));
     expect(parsed(html).querySelector('track')!.getAttribute('src')).toBe(`data:text/vtt;base64,${btoa('WEBVTT')}`);
