@@ -522,8 +522,16 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
       // Suspended: nothing reaches the agent. The bookkeeping below still runs, or a frame
       // that appeared during the takeover would be an unknown session for ever after.
       const suspended = lease.fence() === null;
-      if (msg.sessionId && (hiddenSessions.has(msg.sessionId) || !knownSessions.has(msg.sessionId))) return;
       const params = msg.params ?? {};
+      if (msg.sessionId && (hiddenSessions.has(msg.sessionId) || !knownSessions.has(msg.sessionId))) {
+        // Attached below one the agent has just let go, before the browser heard of it: hidden like it, and running.
+        if (msg.method === 'Target.attachedToTarget' && hiddenSessions.has(msg.sessionId)) {
+          const { sessionId: child, waitingForDebugger } = params as { sessionId: string; waitingForDebugger?: boolean };
+          hiddenSessions.add(child);
+          if (waitingForDebugger) void tab.send('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {});
+        }
+        return;
+      }
       if (msg.method === 'Target.attachedToTarget') {
         const { sessionId: child, targetInfo: info, waitingForDebugger } = params as { sessionId: string; targetInfo?: { url?: string }; waitingForDebugger?: boolean };
         // A frame or worker on a site without consent is never given to the agent.
@@ -573,10 +581,13 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
       for (const g of gone) {
         knownSessions.delete(g);
         hiddenSessions.add(g);
+        missedAttach.delete(g); // came below it during a takeover: not to be announced any more
         // Nothing more is to attach through it, paused and with nobody to resume it.
         void tab.send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }, g).catch(() => {});
         void tab.send('Runtime.runIfWaitingForDebugger', {}, g).catch(() => {});
       }
+      // Nor what went from below it, on a session the agent no longer has.
+      for (let i = missedDetach.length - 1; i >= 0; i--) if (gone.has(missedDetach[i]!.sessionId ?? '')) missedDetach.splice(i, 1);
     };
 
     const handleRoot = (f: CommandFrame): void => {

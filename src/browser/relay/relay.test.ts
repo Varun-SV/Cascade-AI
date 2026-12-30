@@ -1093,6 +1093,35 @@ describe('an agent that lets go of a child', () => {
     await s.done();
   });
 
+  it('leaves nothing paused that attached below it at that very moment', async () => {
+    const s = await serving(attached('frame-1', undefined, 'iframe'));
+    s.agent.emit('message', letGo(2, { sessionId: 'frame-1' }));
+    await answer(s.out, 2);
+    const told = s.out.length;
+    s.tab.emit(attached('late-1', 'frame-1', 'worker'));
+    await vi.waitFor(() => expect(resumed(s.tab.frames)).toEqual(['frame-1', 'late-1']));
+    expect(s.out.slice(told)).toEqual([]);
+    await s.done();
+  });
+
+  it('hears nothing at the hand-back of what came and went below it during the takeover (Codex on ec18e6e)', async () => {
+    const s = await serving(attached('frame-1', undefined, 'iframe'), attached('worker-1', 'frame-1', 'worker'));
+    s.lease.suspend();
+    s.tab.emit(attached('worker-2', 'frame-1', 'worker'));
+    s.tab.emit({ method: 'Target.detachedFromTarget', sessionId: 'frame-1', params: { sessionId: 'worker-1', targetId: 't-worker-1' } });
+    s.tab.emit(attached('other-1'));
+    await settle();
+    s.agent.emit('message', letGo(2, { sessionId: 'frame-1' }));
+    expect((await answer(s.out, 2)).error).toBeUndefined();
+    const told = s.out.length;
+    s.lease.handBack();
+    // Only the one that is not below it.
+    await vi.waitFor(() => expect(attachments(s.out.slice(told))).toHaveLength(1));
+    await settle();
+    expect(all(s.out.slice(told)).map((m) => [m.method, m.params?.['sessionId']])).toEqual([['Target.attachedToTarget', 'other-1']]);
+    await s.done();
+  });
+
   it('works while the user has the tab, whose page waits for it, but not for one that came meanwhile', async () => {
     const s = await serving(attached('worker-1'));
     s.lease.suspend();
