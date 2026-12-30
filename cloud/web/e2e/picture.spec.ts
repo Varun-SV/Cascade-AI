@@ -49,6 +49,8 @@ const same: Array<[name: string, html: string, plain: string, other: string]> = 
   ['a text that is cut after two lines', '<p style="font:20px monospace;margin:0;width:125px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">aaaa bbbb cccc dddd eeee ffff</p>', '<p style="font:20px monospace;margin:0;width:125px">aaaa bbbb<br>cccc dddd<span>…</span></p>', '<p style="font:20px monospace;margin:0;width:125px">aaaa bbbb<br>cccc dddd</p>'],
   ['the hint in a field', '<style>input{border:0;padding:0;font:20px serif;width:200px;height:30px}input::placeholder{color:#c33;opacity:1}</style><input placeholder="Your name">', '<style>input{border:0;padding:0;font:20px serif;width:200px;height:30px;color:#c33}</style><input value="Your name">', '<input style="border:0;padding:0;font:20px serif;width:200px;height:30px;color:#c33">'],
   ['the marks of a list', '<style>li::marker{color:#c33;content:"> "}</style><ul><li>one<li>two</ul>', `<ul style="list-style-type:'> '"><li style="color:#c33"><span style="color:#000">one</span><li style="color:#c33"><span style="color:#000">two</span></ul>`, '<ul><li>one<li>two</ul>'],
+  ['drawings with pictures from a host that was allowed', '<svg width="90" height="40"><image href="https://pics.test/dot.svg?new" width="40" height="40"/><image xlink:href="https://pics.test/dot.svg?old" x="45" width="40" height="40"/></svg>', '<svg width="90" height="40"><image href="dot.svg" width="40" height="40"/><image href="dot.svg" x="45" width="40" height="40"/></svg>', '<svg width="90" height="40"></svg>'],
+  ['the cover of a video from a host that was allowed', '<video preload="none" width="40" height="40" poster="https://pics.test/dot.svg"></video><input type="image" src="https://pics.test/dot.svg?send">', '<img src="dot.svg"><span style="font-size:0"></span> <img src="dot.svg">'.replace('> <', '><'), '<img width="40" height="40">'],
   ['a font from a host that was allowed', `<link rel="stylesheet" href="https://pics.test/fonts.css">${mine}`, `<style>${face}</style>${mine}`, mine],
   ['a choice of pictures', `<style>#d{background:image-set("dot.svg" 1x)}</style>${dot}`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
   ['a choice of pictures that a script makes', `${dot}<script>const s = document.createElement('style'); s.textContent = '#d{background:image-set("dot.svg" 1x)}'; document.head.append(s)</script>`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
@@ -115,7 +117,7 @@ for (const [name, html, plain, other] of same) test(`the picture shows ${name} a
     const bundled = await bundlePage('index.html', { files: Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => (path === 'mine.woff2' ? Uint8Array.from(atob(font), (c) => c.charCodeAt(0)) : new TextEncoder().encode(files[path])) });
     return (await checkPage(bundled.html, { width: 400, height: 220, hosts: ['pics.test'] })).picture;
   }, { html, font, DOT });
-  const from = [...html.matchAll(/https:\/\/pics\.test([^"')\s]*)/g)].map((m) => m[1]!);
+  const from = [...html.matchAll(/https:\/\/pics\.test([^"')\s>]*)/g)].map((m) => m[1]!);
   const it = await answered(asked, html.includes('crossorigin') ? ['/files/latin.woff2'] : html.includes('.css') ? [...from, '/fonts.css', '/files/latin.woff2'] : from, () => picture(html));
   expect([...asked.keys()].filter((path) => path.includes('greek'))).toEqual([]);
   const [as, not] = [await picture(plain), await picture(other)];
@@ -214,6 +216,45 @@ test('stylesheets that import others share one queue and one time, and leave som
   // Some did not come in time and are named. The picture beside them did.
   expect(without.length).toBeGreaterThan(0);
   expect(without.filter((one) => !one.endsWith('.css (its fonts)'))).toEqual([]);
+});
+
+/** What only the browser itself can say how it looks. */
+const own: Array<[name: string, html: string]> = [
+  ['buttons and fields without a style', '<button>Press</button> <button disabled>No</button> <input value="Ann"> <select><option>One<option selected>Two</select> <input type="checkbox" checked> <input type="radio"> <progress value=".4"></progress><hr>'],
+  ['fields with one', '<style>input,button{border:1px solid #c33;border-radius:8px;padding:6px;background:#fee}</style><input value="Ann"><button>Go</button>'],
+  ['a table with a caption', '<table border="1" style="border-collapse:collapse"><caption>All of it</caption><tr><th>A<th>B<tr><td rowspan="2">1<td>2<tr><td>3</table>'],
+  ['a page in dark', '<style>:root{color-scheme:dark}body{background:#111;color:#eee}</style><p>Text</p><input value="x"><button>B</button>'],
+  ['a border that is a picture', '<div style="width:50px;height:20px;border:5px solid;border-image:linear-gradient(red,blue) 5"></div>'],
+  ['a layout in a grid', '<style>.g{display:grid;grid-template:"h h" 20px "s m" 60px/60px 1fr;gap:4px}.g i{background:#c33}.g :nth-child(1){grid-area:m}.g :nth-child(2){grid-area:h}</style><div class="g"><i>m</i><i>h</i><i>s</i></div>'],
+  ['open and shut details', '<details open><summary>Open</summary>Text</details><details><summary>Shut</summary>Text</details>'],
+];
+for (const [name, html] of own) test(`the picture shows ${name} as the browser does`, async ({ page, context }) => {
+  const live = await context.newPage();
+  await live.setViewportSize({ width: 400, height: 220 });
+  await live.setContent(`<!doctype html>${html}`);
+  const photo = (await live.screenshot({ scale: 'css' })).toString('base64');
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const off = await page.evaluate(async ({ html, photo }) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string }> } }).preview;
+    const { picture } = await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { width: 400, height: 220 });
+    const points = async (src: string) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 220 });
+      const x = canvas.getContext('2d')!;
+      x.drawImage(img, 0, 0);
+      return x.getImageData(0, 0, 400, 220).data;
+    };
+    const [a, b] = [await points(picture), await points(`data:image/png;base64,${photo}`)];
+    let n = 0;
+    for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!) > 120) n++;
+    return n;
+  }, { html: `<!doctype html>${html}`, photo });
+  // Edges of letters may fall a little differently.
+  expect(off).toBeLessThan(100);
 });
 
 test('further down, what stays on screen is on that screen', async ({ page }) => {

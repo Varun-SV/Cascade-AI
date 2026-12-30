@@ -766,6 +766,7 @@ function run(input: HarnessInput): void {
         return data === undefined || /:first-(?:letter|line)/.test(atob(data));
       }
     });
+    const unread = new Set<string>();
     const hidden: Element[] = [];
     const inherited = /^(clip-rule|color|cursor|direction|fill|font|image-rendering|letter|line-height|marker|paint-order|pointer-events|shape-rendering|stroke|text-(align|anchor|indent|rendering|shadow|transform)|visibility|white-space|word|writing-mode)/;
     /**
@@ -811,12 +812,15 @@ function run(input: HarnessInput): void {
       if (from instanceof HTMLCanvasElement || from instanceof HTMLVideoElement) {
         to = document.createElement('img');
         // Until it plays, a video shows its cover; it may not even have a picture of its own yet.
-        const cover = from instanceof HTMLVideoElement && from.paused && !from.played.length && !from.currentTime ? getAttribute.call(from, 'poster') : null;
-        if (cover?.startsWith('data:')) to.setAttribute('src', cover); else try {
+        const cover = from instanceof HTMLVideoElement && from.paused && !from.played.length && !from.currentTime ? getAttribute.call(from, 'poster')?.trim().replace(/^\/\//, 'https://') : null;
+        if (cover && /^(data|blob|https):/.test(cover)) to.setAttribute('src', cover); else try {
           let c = from as HTMLCanvasElement;
           if (from instanceof HTMLVideoElement) { c = document.createElement('canvas'); c.width = from.videoWidth; c.height = from.videoHeight; c.getContext('2d')!.drawImage(from, 0, 0); }
           to.setAttribute('src', c.toDataURL());
-        } catch { /* a picture of another site in it: left empty */ }
+        } catch {
+          // It has something of another host in it that the page itself may not read. Left empty, and told.
+          unread.add(from instanceof HTMLVideoElement && from.currentSrc.startsWith('https:') ? from.currentSrc.slice(0, 300) : `what a ${from.localName} shows from another host`);
+        }
       } else if (/^[a-z][\w.-]*$/i.test(from.localName)) to = from.cloneNode(false) as Element;
       else to = document.createElement('span');
       // The one it shows, and no choice any more: sources beside it would come before that, and are left out above.
@@ -832,6 +836,7 @@ function run(input: HarnessInput): void {
           } catch { /* it stays as it is, and is looked for below */ }
         }
       }
+      if (from instanceof HTMLInputElement && from.type === 'image' && from.src) to.setAttribute('src', from.src.startsWith('https:') && !from.src.startsWith(input.site) ? from.src : getAttribute.call(from, 'src')!);
       if (from instanceof HTMLOptionElement) to.toggleAttribute('selected', from.selected);
       if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
       const at = count;
@@ -889,6 +894,7 @@ function run(input: HarnessInput): void {
       }
     };
     const { take, each, put, without } = allowance();
+    without.push(...unread);
     const off = (sheet: CSSStyleSheet): boolean => sheet.disabled || Boolean(sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches);
     const rulesOf = (sheet: CSSStyleSheet): CSSRuleList | null => { try { return sheet.cssRules; } catch { return null; } };
     // One of the site's own files came as data, and a browser takes that for another site's.
@@ -977,7 +983,7 @@ function run(input: HarnessInput): void {
     });
     xml = xml.replace(own, (url) => (got.has(url) ? put(got.get(url)!, url, made) : url));
     // Nor does a picture load anything from elsewhere. What the page has from there goes into it, where the host lets a page read it.
-    const remote = /((?:\s(?:src|poster)="|<image\b[^>]*\shref="|url\((?:&quot;|["'])?))(https:\/\/[^"'()\s<>]*?)(?=&quot;|["')])/g;
+    const remote = /((?:\s(?:src|poster)="|<image\b[^>]*\s(?:xlink:)?href="|url\((?:&quot;|["'])?))(https:\/\/[^"'()\s<>]*?)(?=&quot;|["')])/g;
     const plainly = (as: string): string => as.replace(/&amp;/g, '&');
     await each([...new Set([...xml.matchAll(remote)].map((m) => m[2]!))], async (as) => {
       const url = plainly(as);
