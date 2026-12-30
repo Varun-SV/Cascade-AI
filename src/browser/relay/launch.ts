@@ -21,8 +21,9 @@ import { type EgressProxy, PROFILE_PREFERENCES, browserProxyArgs } from './egres
  * could change without notice. So another version is refused: moving this number is a
  * reviewed change that the speculative-load tests have to pass.
  */
-// 156 is what Playwright pins and CI runs; 153 is what the development sandbox has.
-export const TESTED_CHROMIUM_MAJORS: readonly number[] = [153, 156];
+// 161 is what Playwright pins and CI runs; 156 was that until Playwright 1.66, and 153 what the
+// development sandbox had. Both passed these tests, and are on devices still.
+export const TESTED_CHROMIUM_MAJORS: readonly number[] = [153, 156, 161];
 
 /**
  * The browser's own traffic, which no page asked for and the proxy would let out to

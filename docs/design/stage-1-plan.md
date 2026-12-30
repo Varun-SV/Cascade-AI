@@ -513,7 +513,7 @@ stage. The unused library adds no production overhead in stage 1.
   between our launch and our policy could add one. Desktop and the extension share a browser with the user and
   need their own scoped enforcer.
 - **The launch checks what the browser reports.** Before anything can take the browser, it refuses any Chromium
-  major version but the tested one (`TESTED_CHROMIUM_MAJORS`: 153, the development sandbox, and 156, which Playwright pins and CI runs), reads the settings in force from
+  major version but the tested ones (`TESTED_CHROMIUM_MAJORS`: 161, which Playwright pins and CI runs, and 156 and 153, which it ran before), reads the settings in force from
   `chrome://prefs-internals` rather than the file it wrote, and requires the tab to be the only target, apart from the browser's own `chrome://` interface (`browser_ui`), which can appear at any moment. A changed
   page or setting fails the launch. This shows the preference is set, not that it still works: that proof is the
   speculative-load tests, which is why a new version has to come through this number.
