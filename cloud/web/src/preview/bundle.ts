@@ -4,6 +4,7 @@
 
 import type { SandboxFile } from '../sandbox/sandbox.js';
 import { harness } from './harness.js';
+import { parsePage } from './parse.js';
 
 /** The address a previewed page believes to be at. There is none: without it, its links would be the app's. */
 export const SITE = 'https://site.invalid/';
@@ -137,7 +138,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     });
   };
 
-  const doc = new DOMParser().parseFromString(await textOf(entry), 'text/html');
+  const doc = await parsePage(await textOf(entry));
   const ownMap = doc.querySelector('script[type="importmap"]');
   let imports: Record<string, string> = {};
   try {
@@ -230,6 +231,12 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
       if (url || find(ref, entry) !== null) el.setAttribute(name, url ?? 'data:,');
     }
   }
+  for (const el of [...doc.querySelectorAll('svg image')]) {
+    for (const name of ['href', 'xlink:href']) {
+      const ref = el.getAttribute(name);
+      if (ref && find(ref, entry) !== null) el.setAttribute(name, await asData(ref, entry) ?? 'data:,');
+    }
+  }
   for (const el of [...doc.querySelectorAll('[srcset]')]) {
     const parts = await Promise.all(candidates(el.getAttribute('srcset')!).map(async ({ ref, size }) => `${await asData(ref, entry) ?? ref} ${size}`.trim()));
     el.setAttribute('srcset', parts.join(', '));
@@ -266,9 +273,10 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ entry, assets, data })));
+  first('script', inScript(harness({ site: SITE, entry, assets, data })));
   const base = doc.createElement('base');
-  base.href = SITE;
+  // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
+  base.href = SITE + entry.split('/').slice(0, -1).map((part) => `${encodeURIComponent(part)}/`).join('');
   doc.head.prepend(base);
   return { html: `<!doctype html>\n${doc.documentElement.outerHTML}`, missing: [...missing].slice(0, 20) };
 }

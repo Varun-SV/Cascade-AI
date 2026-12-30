@@ -74,6 +74,9 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
 
   const ask = useRef(onAsk);
   ask.current = onAsk;
+  // Kept here and not believed of the page: its code can say "picked" whenever it likes. Good for one, and gone with the page.
+  const armed = useRef(false);
+  useEffect(() => { armed.current = false; }, [made, sandbox]);
   useEffect(() => {
     const el = frame.current;
     if (!el || !made) return;
@@ -82,7 +85,8 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
       if (m.t === 'blocked') setBlocked((all) => (all.includes(m.host) || all.length >= 20 ? all : [...all, m.host]));
       if (m.t === 'link') setPages((all) => { const to = all.find((p) => p === m.path || p === `${m.path}/index.html` || p === `${m.path}.html`); if (to) setChosen(to); return all; });
       if (m.t === 'outside' && /^https?:\/\//i.test(m.href)) setOutside(m.href);
-      if (m.t === 'picked') {
+      if (m.t === 'picked' && armed.current) {
+        armed.current = false;
         setPicking(false);
         setLarge(false);
         ask.current?.(`In ${made.page}, change this part (${m.selector}${m.text ? `, “${m.text}”` : ''}): `);
@@ -100,6 +104,7 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
 
   const point = useCallback(() => {
     if (!frame.current) return;
+    armed.current = !picking;
     tell(frame.current, { t: picking ? 'unpick' : 'pick' });
     setPicking(!picking);
   }, [picking]);

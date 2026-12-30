@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { framePolicy, isHost, outerPage, readMessage } from './frame';
+import { describe, expect, it, vi } from 'vitest';
+import { canonicalHost, framePolicy, isHost, outerPage, readMessage } from './frame';
 import { allowHosts, allowedHosts } from './hosts';
 import { pageNotes } from './notes';
 
@@ -16,8 +16,15 @@ describe('what the frame may do', () => {
   it('takes a host only as a name: never the app\'s own, and nothing that adds a rule', () => {
     expect(framePolicy(['cdn.test', 'a.test; script-src *', "x.test 'unsafe-hashes'", '*', 'localhost', location.host, 'site.invalid'])).toContain('blob: https://cdn.test;');
     for (const bad of ['a.test; script-src *', "x.test 'self'", '*', '*.test', 'https://a.test', 'a.test/x', '', location.host]) expect(isHost(bad), bad).toBe(false);
+    // One host in many spellings is one host, and the app's own is refused in all of them.
+    for (const own of ['app.test', 'APP.test', 'app.test:443', 'app.test:8443', 'app.test.', 'app.test.:443']) { vi.stubGlobal('location', { host: 'app.test', hostname: 'app.test' }); expect(canonicalHost(own), own).toBeNull(); }
+    vi.unstubAllGlobals();
+    for (const same of ['cdn.test', 'CDN.test', 'cdn.test:443', 'cdn.test.', 'cdn.test.:443']) expect(canonicalHost(same), same).toBe('cdn.test');
+    expect(canonicalHost('cdn.test:8443')).toBe('cdn.test:8443');
+    for (const none of ['site.invalid', 'site.invalid.', 'site.invalid:443']) expect(canonicalHost(none), none).toBeNull();
+    expect(framePolicy(['cdn.test', 'cdn.test:443', 'CDN.test.']).match(/https:\/\/cdn\.test/g)).toHaveLength(6); // once in each of its rules
     const sandbox = {};
-    allowHosts(sandbox, ['CDN.test', '*.evil.test']);
+    allowHosts(sandbox, ['CDN.test', 'cdn.test:443', '*.evil.test']);
     expect(allowedHosts(sandbox)).toEqual(['cdn.test']);
     expect(allowedHosts({})).toEqual([]);
   });

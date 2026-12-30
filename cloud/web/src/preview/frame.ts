@@ -10,12 +10,26 @@ import { SITE } from './bundle.js';
 import { showAll } from './harness.js';
 
 /** A host as the user can allow it: a name, perhaps with a port. Nothing that could end the rule and begin another. */
-const HOST = /^[a-z0-9](?:[a-z0-9.-]{0,250}[a-z0-9])?(?::\d{1,5})?$/i;
-/** Never the app's own, and not the made-up one a previewed page has (bundle.ts SITE). */
-export const isHost = (host: string): boolean => HOST.test(host) && host.includes('.') && !/\.invalid(:\d+)?$/i.test(host) && host.toLowerCase() !== globalThis.location?.host;
+const HOST = /^[a-z0-9](?:[a-z0-9.-]{0,250}[a-z0-9])?\.?(?::\d{1,5})?$/i;
+const plainName = (name: string): string => name.toLowerCase().replace(/\.+$/, '');
+
+/**
+ * The one spelling of a host, as the browser takes it for an https address: small letters, no dot at its
+ * end, no port that goes without saying. Null for what may not be allowed: the app's own, by whatever
+ * spelling and port, and the made-up one a previewed page has (bundle.ts SITE).
+ */
+export function canonicalHost(host: string): string | null {
+  if (!HOST.test(host)) return null;
+  let url: URL;
+  try { url = new URL(`https://${host}/`); } catch { return null; }
+  const name = plainName(url.hostname);
+  if (!name.includes('.') || name.endsWith('.invalid') || name === plainName(globalThis.location?.hostname ?? '')) return null;
+  return name + (url.port ? `:${url.port}` : '');
+}
+export const isHost = (host: string): boolean => canonicalHost(host) !== null;
 
 export function framePolicy(hosts: readonly string[] = []): string {
-  const out = hosts.filter(isHost).map((h) => ` https://${h}`).join('');
+  const out = [...new Set(hosts.flatMap((h) => canonicalHost(h) ?? []))].map((h) => ` https://${h}`).join('');
   return [
     "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${out}`, `style-src 'unsafe-inline' data:${out}`,
     `img-src data: blob:${out}`, `media-src data: blob:${out}`, `font-src data:${out}`, `connect-src data: blob:${out}`, 'worker-src blob:',
@@ -52,7 +66,10 @@ export function readMessage(data: unknown): PageMessage | null {
   switch (m['t']) {
     case 'loaded': return words(m['title'], 200) ? { t: 'loaded', title: m['title'] } : null;
     case 'problem': return (m['kind'] === 'error' || m['kind'] === 'console' || m['kind'] === 'missing') && words(m['text'], 500) ? { t: 'problem', kind: m['kind'], text: m['text'] } : null;
-    case 'blocked': return words(m['host'], 260) && isHost(m['host']) ? { t: 'blocked', host: m['host'].toLowerCase() } : null;
+    case 'blocked': {
+      const host = words(m['host'], 260) ? canonicalHost(m['host']) : null;
+      return host ? { t: 'blocked', host } : null;
+    }
     case 'link': return words(m['path'], 500) ? { t: 'link', path: m['path'] } : null;
     case 'outside': return words(m['href'], 500) ? { t: 'outside', href: m['href'] } : null;
     case 'picked': return words(m['selector'], 300) && words(m['text'], 80) ? { t: 'picked', selector: m['selector'], text: m['text'] } : null;

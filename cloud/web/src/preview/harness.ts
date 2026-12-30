@@ -6,6 +6,8 @@
 // but show text, a picture, or another page of the same site.
 
 export interface HarnessInput {
+  /** The address the page believes to be at (bundle.ts SITE). */
+  site: string;
   entry: string;
   /** Pictures that scripts name, by path, as data addresses. */
   assets: Record<string, string>;
@@ -65,6 +67,8 @@ function run(input: HarnessInput): void {
   // The site's own files, by the path a script gives.
   const root = input.entry.split('/').slice(0, -1);
   const pathOf = (ref: string): string | null => {
+    // An address made from the page's own, as `new URL('data.json', document.baseURI)`: its path is the file's.
+    if (ref.startsWith(input.site)) { try { return decodeURIComponent(new URL(ref).pathname.slice(1)); } catch { return null; } }
     const bare = ref.split(/[?#]/)[0]!;
     if (!bare || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(bare)) return null;
     const out = [...root];
@@ -200,8 +204,17 @@ function run(input: HarnessInput): void {
     const style = document.createElement('style');
     style.textContent = fonts + pseudo;
     body.prepend(style);
-    const xml = new XMLSerializer().serializeToString(body);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${full}">${xml}</foreignObject></svg>`;
+    // The ground is html's, or body's where html has none, and goes behind all of the page.
+    const clear = 'rgba(0, 0, 0, 0)';
+    const has = (cs: CSSStyleDeclaration): boolean => cs.backgroundImage !== 'none' || cs.backgroundColor !== clear;
+    const from = has(rootStyle) ? rootStyle : bodyStyle;
+    const ground = document.createElement('div');
+    ground.style.cssText = `all:initial;display:flow-root;width:${width}px;min-height:${Math.max(full, innerHeight)}px;`;
+    for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) ground.style.setProperty(p, from.getPropertyValue(p));
+    if (from === bodyStyle) (body as HTMLElement).style.background = 'none';
+    ground.append(body);
+    const xml = new XMLSerializer().serializeToString(ground);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${Math.max(full, innerHeight)}">${xml}</foreignObject></svg>`;
     const img = new Image();
     await new Promise<void>((ok, no) => {
       img.onload = () => ok();
@@ -215,9 +228,6 @@ function run(input: HarnessInput): void {
     const x = c.getContext('2d')!;
     x.fillStyle = '#fff';
     x.fillRect(0, 0, width, height);
-    const clear = 'rgba(0, 0, 0, 0)';
-    const ground = rootStyle.backgroundColor !== clear ? rootStyle.backgroundColor : bodyStyle.backgroundColor;
-    if (ground !== clear) { x.fillStyle = ground; x.fillRect(0, 0, width, height); }
     x.drawImage(img, 0, 0);
     return { picture: c.toDataURL('image/png'), width, height, full };
   };
@@ -246,13 +256,14 @@ function run(input: HarnessInput): void {
 function atOnce(): void {
   // No class: a compiler could put a helper into it that the page does not have.
   window.IntersectionObserver = function (this: object, fn: IntersectionObserverCallback) {
-    return Object.assign(this, {
+    const self = Object.assign(this, {
       observe(el: Element): void {
         const box = el.getBoundingClientRect();
-        setTimeout(() => fn([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box, intersectionRect: box, rootBounds: null, time: performance.now() } as IntersectionObserverEntry], null as unknown as IntersectionObserver), 0);
+        setTimeout(() => fn([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box, intersectionRect: box, rootBounds: null, time: performance.now() } as IntersectionObserverEntry], self as unknown as IntersectionObserver), 0);
       },
       unobserve() { /* it is told once */ }, disconnect() { /* nothing goes on */ }, takeRecords: () => [],
     });
+    return self;
   } as unknown as typeof IntersectionObserver;
 }
 

@@ -102,12 +102,21 @@ describe('one page out of a site', () => {
     expect(missing).toEqual([]);
   });
 
+  it('puts in the pictures of a drawing', async () => {
+    const { html, missing } = await bundlePage('index.html', site({ 'index.html': '<svg><image href="a.png"/><image xlink:href="b.png"/><image href="gone.png"/><use href="#x"/></svg>', 'a.png': 'A', 'b.png': 'B' }));
+    const [a, b, gone] = [...parsed(html).querySelectorAll('image')];
+    expect([decoded(a!.getAttribute('href')!), decoded(b!.getAttribute('xlink:href')!), gone!.getAttribute('href')]).toEqual(['A', 'B', 'data:,']);
+    expect(missing).toEqual(['gone.png']);
+  });
+
   it('takes out what would break the frame\'s rules or tell a host early', async () => {
     const { html } = await bundlePage('index.html', site({
       'index.html': '<head><base href="https://evil.test/"><meta http-equiv="refresh" content="0;url=https://evil.test"><meta http-equiv="Content-Security-Policy" content="x"><link rel="dns-prefetch preconnect" href="https://evil.test"><link rel="preload" href="https://evil.test/x"></head><p>hi',
     }));
     const doc = parsed(html);
-    expect(doc.querySelector('base')!.href).toBe(SITE);
+    expect(doc.querySelector('base')!.getAttribute('href')).toBe(SITE);
+    // A page in a folder believes to be in it.
+    expect(parsed((await bundlePage('a b/c/x.html', site({ 'a b/c/x.html': '<p>' }))).html).querySelector('base')!.getAttribute('href')).toBe(`${SITE}a%20b/c/`);
     expect(doc.querySelectorAll('base')).toHaveLength(1);
     expect(doc.querySelectorAll('meta, link')).toHaveLength(0);
   });
