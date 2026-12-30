@@ -25,6 +25,8 @@ document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
 fetch('/data/shop.json').then((r) => r.json()).then((d) => { document.body.dataset.root = d.name; });`,
   // What generated pages do with styles and pictures: turn them on, swap them, and ask which one is there.
   'js/swap.js': `const see = document.body.dataset;
+see.self = new URL('../data/shop.json', document.currentScript.src).pathname + ' ' + document.currentScript.getAttribute('src');
+document.cookie = 'theme=light; path=/'; document.cookie = 'theme=dark; max-age=60'; document.cookie = 'gone=1'; document.cookie = 'gone=; expires=Thu, 01 Jan 1970 00:00:00 GMT'; document.cookie = 'n=a=b'; see.cookie = document.cookie;
 const theme = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'css/night.css', disabled: false });
 theme.onload = () => { see.night = getComputedStyle(document.getElementById('n')).color; see.theme = theme.getAttribute('href'); theme.disabled = true; see.day = getComputedStyle(document.getElementById('n')).color; };
 document.head.append(theme);
@@ -102,7 +104,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');

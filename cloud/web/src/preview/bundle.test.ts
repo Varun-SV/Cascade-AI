@@ -33,6 +33,7 @@ describe('one page out of a site', () => {
     const link = doc.querySelector('link')!;
     expect(link.media).toBe('screen');
     const css = { textContent: decoded(link.href) };
+    expect([...doc.querySelectorAll('[data-cascade-file]')].map((el) => [el.tagName, el.getAttribute('data-cascade-file')])).toEqual([['LINK', 'site/css/main.css'], ['IMG', 'site/a.png']]);
     expect(css.textContent).toContain('@media print{');
     expect(css.textContent).toContain('body{margin:0}');
     expect(css.textContent).toContain(`url("data:image/png;base64,${btoa('AAA')}")`);

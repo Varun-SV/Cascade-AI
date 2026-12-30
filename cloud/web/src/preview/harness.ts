@@ -6,6 +6,8 @@
 // but show text, a picture, or another page of the same site.
 
 export interface HarnessInput {
+  /** The attribute that names the file an element's address was made of (bundle.ts). */
+  mark: string;
   /** The address the page believes to be at (bundle.ts SITE). */
   site: string;
   entry: string;
@@ -111,8 +113,21 @@ function run(input: HarnessInput): void {
     }) as unknown as Storage;
   };
   for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(window, name, { value: storage(), configurable: true });
-  let cookie = '';
-  Object.defineProperty(document, 'cookie', { get: () => cookie, set: (v: string) => { const one = String(v).split(';')[0]!; cookie = cookie ? `${cookie}; ${one}` : one; }, configurable: true });
+  const cookies = new Map<string, string>();
+  Object.defineProperty(document, 'cookie', {
+    get: () => [...cookies].map(([name, value]) => (name ? `${name}=${value}` : value)).join('; '),
+    set: (all: unknown) => {
+      const [first = '', ...how] = String(all).split(';');
+      const at = first.indexOf('=');
+      const name = at < 0 ? '' : first.slice(0, at).trim();
+      const said = new Map(how.map((h) => { const eq = h.indexOf('='); return [h.slice(0, eq < 0 ? undefined : eq).trim().toLowerCase(), eq < 0 ? '' : h.slice(eq + 1).trim()] as const; }));
+      const age = said.get('max-age');
+      const until = said.get('expires');
+      const over = age !== undefined && /^-?\d+$/.test(age) ? Number(age) <= 0 : until !== undefined && Date.parse(until) <= Date.now();
+      if (over) cookies.delete(name); else cookies.set(name, first.slice(at + 1).trim());
+    },
+    configurable: true,
+  });
 
   // The site's own files, by the path a script gives.
   const root = input.entry.split('/').slice(0, -1);
@@ -227,22 +242,28 @@ function run(input: HarnessInput): void {
   /** The file that an address was made of: a script that asks which picture is there is told by name (`img.src.includes('off.png')`). */
   const files = new Map(Object.entries(input.assets).map(([path, url]) => [url, path]));
   const fileIn = (value: string): string | undefined => (value.startsWith('data:') ? files.get(value.split('#')[0]!) : undefined);
+  /** The file an element has there. What the page came with is named on the element itself. */
+  const fileOn = (el: Element, name: string, value: string): string | undefined =>
+    fileIn(value) ?? (value.startsWith('data:') && (name === 'src' || name === 'href') ? getAttribute.call(el, input.mark) ?? undefined : undefined);
+  const forget = (el: Element, name: string): void => { if (name === 'src' || name === 'href') el.removeAttribute(input.mark); };
   for (const [{ prototype }, name] of takers) {
     const own = Object.getOwnPropertyDescriptor(prototype, name);
     if (!own?.set || !own.get) continue;
     Object.defineProperty(prototype, name, {
       ...own,
-      get(this: Element) { const value = String(own.get!.call(this)); const path = fileIn(value); return path === undefined ? value : input.site + path.split('/').map(encodeURIComponent).join('/'); },
-      set(this: Element, value: unknown) { own.set!.call(this, given(name, String(value))); },
+      get(this: Element) { const value = String(own.get!.call(this)); const path = fileOn(this, name, value); return path === undefined ? value : input.site + path.split('/').map(encodeURIComponent).join('/'); },
+      set(this: Element, value: unknown) { forget(this, name); own.set!.call(this, given(name, String(value))); },
     });
   }
   Element.prototype.setAttribute = function (this: Element, name: string, value: string): void {
     const small = String(name).toLowerCase();
+    if (takes(this, small)) forget(this, small);
     setAttribute.call(this, name, takes(this, small) ? given(small, String(value)) : value);
   };
   Element.prototype.getAttribute = function (this: Element, name: string): string | null {
     const value = getAttribute.call(this, name);
-    const path = value === null || !takes(this, String(name).toLowerCase()) ? undefined : fileIn(value);
+    const small = String(name).toLowerCase();
+    const path = value === null || !takes(this, small) ? undefined : fileOn(this, small, value);
     if (path === undefined) return value;
     const from = root.length ? `${root.join('/')}/` : '';
     return path.startsWith(from) ? path.slice(from.length) : `/${path}`;
@@ -437,7 +458,9 @@ function run(input: HarnessInput): void {
       let to: Element;
       if (from instanceof HTMLCanvasElement || from instanceof HTMLVideoElement) {
         to = document.createElement('img');
-        try {
+        // Until it plays, a video shows its cover; it may not even have a picture of its own yet.
+        const cover = from instanceof HTMLVideoElement && from.paused && !from.played.length && !from.currentTime ? getAttribute.call(from, 'poster') : null;
+        if (cover?.startsWith('data:')) to.setAttribute('src', cover); else try {
           let c = from as HTMLCanvasElement;
           if (from instanceof HTMLVideoElement) { c = document.createElement('canvas'); c.width = from.videoWidth; c.height = from.videoHeight; c.getContext('2d')!.drawImage(from, 0, 0); }
           to.setAttribute('src', c.toDataURL());

@@ -174,6 +174,9 @@ export function candidates(srcset: string): Array<{ ref: string; size: string }>
 /** The address that a file of the site believes to be at. */
 const siteUrl = (path: string): string => SITE + path.split('/').map(encodeURIComponent).join('/');
 
+/** Which file an element's address was, for a script that asks (harness.ts). */
+const FILE_MARK = 'data-cascade-file';
+
 /** What importsOf says for `import.meta.url`. */
 const OWN = '';
 
@@ -400,6 +403,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (!sizes.has(path)) { missing.add(path); el.remove(); continue; }
     // It stays a link, with its id, its media and whether it is on: scripts find it, and switch it.
     el.setAttribute('href', await sheet(path));
+    el.setAttribute(FILE_MARK, path);
     el.removeAttribute('integrity');
   }
   for (const el of [...doc.querySelectorAll('[style]')]) {
@@ -432,6 +436,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       // From an address, not inline: so `defer` still waits for the page.
       // Its own import() begins at the script, as in a module.
       el.setAttribute('src', put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript')));
+      el.setAttribute(FILE_MARK, path);
       el.removeAttribute('integrity');
     }
   }
@@ -466,7 +471,9 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (!ref) continue;
       const url = await asData(ref, entry);
       // One that is not there shows as broken, and is told of once (`missing`).
-      if (url || find(ref, entry) !== null) el.setAttribute(name, url ?? 'data:,');
+      const path = find(ref, entry);
+      if (url || path !== null) el.setAttribute(name, url ?? 'data:,');
+      if (name === 'src' && url && path !== null) el.setAttribute(FILE_MARK, path);
     }
   }
   for (const el of [...doc.querySelectorAll('svg image')]) {
@@ -551,7 +558,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ site: SITE, entry, assets, data, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  first('script', inScript(harness({ site: SITE, mark: FILE_MARK, entry, assets, data, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));
