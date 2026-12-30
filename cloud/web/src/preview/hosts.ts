@@ -4,25 +4,29 @@
 import { isGiven } from '../../../../src/core/given-files.js';
 import { canonicalHost } from './frame.js';
 
-/** By host, one entry for each yes: the user's own files that the question named. */
-const allowed = new WeakMap<object, Map<string, ReadonlySet<string>[]>>();
+/** Of a sandbox, until it starts anew. By host, one entry for each yes: the fingerprints of the user's own files that the question named. */
+interface Allowed { life: number | undefined; hosts: Map<string, ReadonlySet<string>[]> }
+const allowed = new WeakMap<object, Allowed>();
+type Place = object & { readonly life?: number };
+const of = (place: Place): Allowed => {
+  let all = allowed.get(place);
+  if (!all || all.life !== place.life) { all = { life: place.life, hosts: new Map() }; allowed.set(place, all); }
+  return all;
+};
 
 /**
- * For a page with these files in it. The user allowed a host for a page that they saw, and its pictures and
- * scripts change as it is built. A file of their own is another matter: each host may get only those that one
- * yes to this very host named together.
+ * For a page with these files of the user's in it (bundle.ts `own`). The user allowed a host for a page that they
+ * saw, and its pictures and scripts change as it is built. A file of their own is another matter: each host may get
+ * only those that one yes to this very host named together, and that are the same still.
  */
-export function allowedHosts(sandbox: object, files: readonly string[]): string[] {
-  const own = files.filter(isGiven);
-  return [...allowed.get(sandbox) ?? []].filter(([, yeses]) => yeses.some((named) => own.every((f) => named.has(f)))).map(([host]) => host);
-}
+export const allowedHosts = (place: Place, own: readonly string[]): string[] =>
+  [...of(place).hosts].filter(([, yeses]) => yeses.some((named) => own.every((mark) => named.has(mark)))).map(([host]) => host);
 
-/** The user's yes to these hosts, for a page with these files in it. */
-export function allowHosts(sandbox: object, hosts: readonly string[], files: readonly string[]): void {
-  const all = allowed.get(sandbox) ?? new Map<string, ReadonlySet<string>[]>();
-  const named = new Set(files.filter(isGiven));
+/** The user's yes to these hosts, for a page with these files of theirs in it. */
+export function allowHosts(place: Place, hosts: readonly string[], own: readonly string[]): void {
+  const all = of(place).hosts;
+  const named = new Set(own);
   for (const given of hosts) { const host = canonicalHost(given); if (host) all.set(host, [...all.get(host) ?? [], named]); }
-  allowed.set(sandbox, all);
 }
 
 /** What a page has in it, for the question: the user's own files first, and by name. */

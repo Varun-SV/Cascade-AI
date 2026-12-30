@@ -82,7 +82,7 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
   );
 }
 
-type OwnSandbox = Pick<BrowserSandbox, 'files' | 'read' | 'onWork'>;
+type OwnSandbox = Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'>;
 
 /** What the run makes in this tab's sandbox: a website, live, and the files. Looked up again after each of its calls. */
 function InSandbox({ sandbox, version, onAsk }: { sandbox: OwnSandbox | null; version: string; onAsk?: (text: string) => void }) {

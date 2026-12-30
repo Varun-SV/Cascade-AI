@@ -29,29 +29,47 @@ describe('what the frame may do', () => {
     for (const none of ['site.invalid', 'site.invalid.', 'site.invalid:443']) expect(canonicalHost(none), none).toBeNull();
     expect(framePolicy(['cdn.test', 'cdn.test:443', 'CDN.test.']).match(/https:\/\/cdn\.test/g)).toHaveLength(6); // once in each of its rules
     const sandbox = {};
-    allowHosts(sandbox, ['CDN.test', 'cdn.test:443', '*.evil.test'], ['index.html']);
-    expect(allowedHosts(sandbox, ['index.html', 'new.png'])).toEqual(['cdn.test']);
+    allowHosts(sandbox, ['CDN.test', 'cdn.test:443', '*.evil.test'], []);
+    expect(allowedHosts(sandbox, [])).toEqual(['cdn.test']);
     expect(allowedHosts({}, [])).toEqual([]);
   });
 
+  it('asks again once a file that the user attached is in the page', () => {
+    const sandbox = {};
+    allowHosts(sandbox, ['a.test'], []);
+    expect(allowedHosts(sandbox, ['me'])).toEqual([]);
+    allowHosts(sandbox, ['b.test'], ['me']);
+    expect(allowedHosts(sandbox, ['me'])).toEqual(['b.test']);
+    expect(allowedHosts(sandbox, ['me', 'two'])).toEqual([]);
+    expect(inIt(['index.html', 'a.css', 'b.png', 'c.png', 'd.png', 'attached/me.jpg'])).toBe('attached/me.jpg, index.html, a.css, b.png and 2 more');
+  });
+
   it('gives a host only what the question for this very host named', () => {
-    const [x, y, plain] = [['index.html', 'attached/x.png'], ['two.html', 'attached/y.png'], ['three.html']];
-    const both = [...x!, ...y!];
     // Another host for another page: neither gets what the other one was asked about.
     const one = {};
-    allowHosts(one, ['a.test'], x!);
-    allowHosts(one, ['b.test'], y!);
-    expect([x, y, plain, both].map((files) => allowedHosts(one, files!))).toEqual([['a.test'], ['b.test'], ['a.test', 'b.test'], []]);
+    allowHosts(one, ['a.test'], ['x']);
+    allowHosts(one, ['b.test'], ['y']);
+    expect([['x'], ['y'], [], ['x', 'y']].map((own) => allowedHosts(one, own))).toEqual([['a.test'], ['b.test'], ['a.test', 'b.test'], []]);
     // A page without any of the user's files says nothing about those of before.
     const two = {};
-    allowHosts(two, ['a.test'], x!);
-    allowHosts(two, ['b.test'], plain!);
-    expect([x, plain].map((files) => allowedHosts(two, files!))).toEqual([['a.test'], ['a.test', 'b.test']]);
+    allowHosts(two, ['a.test'], ['x']);
+    allowHosts(two, ['b.test'], []);
+    expect([['x'], []].map((own) => allowedHosts(two, own))).toEqual([['a.test'], ['a.test', 'b.test']]);
     // The same host for two pages: each as it was asked, and not both files together.
     const three = {};
-    allowHosts(three, ['a.test'], x!);
-    allowHosts(three, ['a.test'], y!);
-    expect([x, y, both].map((files) => allowedHosts(three, files!))).toEqual([['a.test'], ['a.test'], []]);
+    allowHosts(three, ['a.test'], ['x']);
+    allowHosts(three, ['a.test'], ['y']);
+    expect([['x'], ['y'], ['x', 'y']].map((own) => allowedHosts(three, own))).toEqual([['a.test'], ['a.test'], []]);
+  });
+
+  it('forgets every yes when the sandbox starts anew', () => {
+    const sandbox = { life: 0 };
+    allowHosts(sandbox, ['a.test'], ['x']);
+    expect(allowedHosts(sandbox, [])).toEqual(['a.test']);
+    sandbox.life = 1;
+    expect(allowedHosts(sandbox, [])).toEqual([]);
+    allowHosts(sandbox, ['b.test'], []);
+    expect(allowedHosts(sandbox, [])).toEqual(['b.test']);
   });
 
   it('asks again once a file that the user attached is in the page', () => {

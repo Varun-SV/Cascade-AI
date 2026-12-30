@@ -8,7 +8,7 @@ import { useBackStep } from '../lib/back.js';
 
 interface Props {
   /** This tab's sandbox, or null when it has none. */
-  sandbox: Pick<BrowserSandbox, 'files' | 'read'> | null;
+  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> | null;
   /** Changes when the run does something, so the page is made again. */
   version: unknown;
   /** Puts words into the message box, for the user to go on with. */
@@ -26,7 +26,7 @@ const tool = 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-
 export default function SitePreview({ sandbox, version, onAsk }: Props) {
   const [pages, setPages] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; parts: string[]; turn: number } | null>(null);
+  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; own: string[]; parts: string[]; turn: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
@@ -51,12 +51,12 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
           setPages((old) => (old.join('\n') === all.join('\n') ? old : all));
           const show = chosen && all.includes(chosen) ? chosen : all[0];
           if (!show) return;
-          const { html, missing, files: used, parts } = await bundlePage(show, { files, read: (path) => sandbox.read(path) });
+          const { html, missing, files: used, own, parts } = await bundlePage(show, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) });
           if (gone) return;
-          const srcdoc = outerPage(html, allowedHosts(sandbox, used));
+          const srcdoc = outerPage(html, allowedHosts(sandbox, own));
           setFailed(canContain() ? null : TOO_OLD);
           // The same page again would only lose what the user did in it.
-          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, parts, turn }));
+          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, own, parts, turn }));
         } catch (e) {
           if (!gone) setFailed(e instanceof Error ? e.message : String(e));
         }
@@ -168,7 +168,7 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
       {blocked.length > 0 && (
         <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12.5px] text-ink-300">
           <span className="min-w-0 flex-1">The page wants to load from <b className="font-medium [overflow-wrap:anywhere]">{blocked.join(', ')}</b>. It could also send there what is in it: <span title={(made?.files ?? []).join('\n')} className="[overflow-wrap:anywhere]">{inIt(made?.files ?? [])}</span>.</span>
-          <button type="button" onClick={() => { allowHosts(sandbox, blocked, made?.files ?? []); setTurn((n) => n + 1); }} className="cz-chip shrink-0">Allow</button>
+          <button type="button" onClick={() => { allowHosts(sandbox, blocked, made?.own ?? []); setTurn((n) => n + 1); }} className="cz-chip shrink-0">Allow</button>
         </div>
       )}
       {outside && (

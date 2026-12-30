@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import '@testing-library/jest-dom/vitest';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import type { PageMessage } from '../preview/frame.js';
+import { digest } from '../preview/digest.js';
 import SitePreview from './SitePreview.js';
 
 let say: (m: PageMessage) => void = () => {};
@@ -13,8 +14,9 @@ afterEach(cleanup);
 describe('the preview of a website', () => {
   it('asks again for a host once a picture that the user gave is in the page', async () => {
     const image = '.cascade/inputs/r2/image-1.png';
+    const gave = new Map<string, string>();
     const files: Record<string, string> = { 'index.html': '<p>plain</p>' };
-    const sandbox = { files: async () => Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => new TextEncoder().encode(files[path]) } as unknown as BrowserSandbox;
+    const sandbox = { files: async () => Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => new TextEncoder().encode(files[path]), given: async () => gave } as unknown as BrowserSandbox;
     const { rerender } = render(<SitePreview sandbox={sandbox} version={1} />);
     const rules = () => (screen.getByTitle('Preview of index.html') as HTMLIFrameElement).getAttribute('srcdoc')!;
     await waitFor(() => { expect(rules()).toContain('plain'); }, { timeout: 5_000 });
@@ -25,7 +27,7 @@ describe('the preview of a website', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
     await waitFor(() => { expect(rules()).toContain('https://a.test'); }, { timeout: 5_000 });
 
-    files[image] = 'PHOTO';
+    gave.set(await digest(new TextEncoder().encode('PHOTO')), image);
     files['hero.png'] = 'PHOTO';
     files['index.html'] = '<img src="hero.png">';
     rerender(<SitePreview sandbox={sandbox} version={2} />);
@@ -34,6 +36,15 @@ describe('the preview of a website', () => {
     await act(async () => {}); // it listens to the new page
     act(() => { say({ t: 'blocked', host: 'a.test' }); });
     expect(screen.getByRole('status')).toHaveTextContent(`what is in it: ${image}, index.html, hero.png.`);
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    await waitFor(() => { expect(rules()).toContain('https://a.test'); }, { timeout: 5_000 });
+
+    // Another picture by the same name, as after a new upload.
+    gave.set(await digest(new TextEncoder().encode('OTHER')), image);
+    files['hero.png'] = 'OTHER';
+    rerender(<SitePreview sandbox={sandbox} version={3} />);
+    await waitFor(() => { expect(rules()).toContain(btoa('OTHER')); }, { timeout: 5_000 });
+    expect(rules()).not.toContain('https://a.test');
   });
 
   it('goes to a part of another page only by a name that is there', async () => {

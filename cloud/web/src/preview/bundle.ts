@@ -6,6 +6,7 @@
 import { parse } from 'es-module-lexer/js';
 import type { SandboxFile } from '../sandbox/sandbox.js';
 import { isGiven } from '../../../../src/core/given-files.js';
+import { digest } from './digest.js';
 import { harness } from './harness.js';
 import { parsePage } from './parse.js';
 
@@ -35,19 +36,28 @@ export interface SitePage {
    * named here as they gave it, also where the page has a copy of it by another name.
    */
   files: string[];
+  /** The fingerprints of those that are the user's: a yes to a host stands for these, not for whatever has their name later. */
+  own: string[];
   /** The names that a link can lead to within it: `about.html#team`. */
   parts: string[];
 }
 
-export interface SiteSource { files: readonly SandboxFile[]; read(path: string): Promise<Uint8Array> }
+export interface SiteSource {
+  files: readonly SandboxFile[];
+  read(path: string): Promise<Uint8Array>;
+  /** What the user gave (sandbox.ts). Without it, only what lies where such files are put is known as theirs. */
+  given?(): Promise<ReadonlyMap<string, string>>;
+}
 
 const MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml', ico: 'image/x-icon',
   woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg',
+  wasm: 'application/wasm', glb: 'model/gltf-binary', gltf: 'model/gltf+json', pdf: 'application/pdf', vtt: 'text/vtt',
   css: 'text/css', js: 'text/javascript', mjs: 'text/javascript', json: 'application/json',
 };
 const extension = (path: string): string => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? '';
-const isPicture = (path: string): boolean => /^(image|video|audio)\//.test(MIME[extension(path)] ?? '');
+/** Pictures, sounds and fonts. */
+const isPicture = (path: string): boolean => /^(image|video|audio|font)\//.test(MIME[extension(path)] ?? '');
 const isData = (path: string): boolean => /\.(json|csv|tsv|txt|md|xml|svg|html?|geojson)$/i.test(path);
 
 const isOwn = (p: string): boolean => !/(^|\/)(node_modules|\.[^/]+|site-packages|__pycache__)\//.test(p);
@@ -288,17 +298,40 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
 
   const doc = await parsePage(await textOf(entry));
   const ownMap = doc.querySelector('script[type="importmap"]');
-  let imports: Record<string, string> = {};
+  type Names = Record<string, string>;
+  const names = (all: unknown): Names => Object.fromEntries(Object.entries(all && typeof all === 'object' ? all : {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  let imports: Names = {};
+  let scopes: Array<[string, Names]> = [];
+  /** As the standard compares them: a path by where it leads, any other name as it is. */
+  const full = (ref: string, base: string): string => {
+    if (!/^\.{0,2}\//.test(ref)) return ref;
+    try { return decodeURIComponent(new URL(ref, siteUrl(base)).href); } catch { return ref; }
+  };
   try {
-    const all = (JSON.parse(ownMap?.textContent ?? '{}') as { imports?: Record<string, unknown> }).imports ?? {};
-    imports = Object.fromEntries(Object.entries(all).filter((e): e is [string, string] => typeof e[1] === 'string'));
+    const all = JSON.parse(ownMap?.textContent ?? '{}') as { imports?: unknown; scopes?: Record<string, unknown> };
+    imports = names(all.imports);
+    // The narrowest first.
+    scopes = Object.entries(all.scopes ?? {}).map(([where, some]): [string, Names] => [decodeURIComponent(new URL(where, siteUrl(entry)).href), names(some)]).sort(([a], [b]) => (a < b ? 1 : -1));
   } catch { /* the page's own is broken: it is no use to it either way */ }
   ownMap?.remove();
-  /** Where the page's own map leads a name, or null: by the name itself, else by the longest beginning with a / at its end. */
-  const fromMap = (ref: string): string | null => {
-    if (Object.hasOwn(imports, ref)) return imports[ref]!;
-    const prefix = Object.keys(imports).filter((k) => k.endsWith('/') && ref.startsWith(k)).sort((a, b) => b.length - a.length)[0];
-    return prefix === undefined ? null : imports[prefix]! + ref.slice(prefix.length);
+  /** Where a map leads a name, or null: by the name itself, else by the longest beginning with a / at its end. */
+  const inMap = (map: Names, ref: string): string | null => {
+    const all = Object.entries(map).map(([name, to]) => [full(name, entry), to] as const);
+    const same = all.find(([name]) => name === ref);
+    if (same) return same[1];
+    const begins = all.filter(([name]) => name.endsWith('/') && ref.startsWith(name)).sort(([a], [b]) => b.length - a.length)[0];
+    return begins ? begins[1] + ref.slice(begins[0].length) : null;
+  };
+  /** Where the page's own map leads what a module names. `scoped`: only for modules like this one. */
+  const fromMap = (ref: string, base: string): { to: string; scoped: boolean } | null => {
+    const name = full(ref, base);
+    const from = decodeURIComponent(siteUrl(base));
+    for (const [where, map] of scopes) {
+      const to = where === from || (where.endsWith('/') && from.startsWith(where)) ? inMap(map, name) : null;
+      if (to !== null) return { to, scoped: true };
+    }
+    const to = inMap(imports, name);
+    return to === null ? null : { to, scoped: false };
   };
 
   // Modules find each other by name through an import map.
@@ -328,11 +361,15 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
         continue;
       }
-      const mapped = fromMap(ref);
+      const mapped = fromMap(ref, base);
       if (mapped === null && !/^\.{0,2}\//.test(ref)) continue;
       // What the map says is meant from the page, not from the module.
-      const path = mapped === null ? find(ref, base) : find(mapped, entry);
-      if (path === null) continue;
+      const path = mapped === null ? find(ref, base) : find(mapped.to, entry);
+      if (path === null) {
+        // Elsewhere on the web. A name for all is in the new map as well, one for some modules is not.
+        if (mapped?.scoped) { out += code.slice(at, from) + JSON.stringify(mapped.to); at = to; }
+        continue;
+      }
       if (!sizes.has(path)) { missing.add(path); continue; }
       await addModule(path);
       out += code.slice(at, from) + JSON.stringify(moduleName(path));
@@ -486,18 +523,23 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const around = pictures.filter((p) => !isGiven(p) && all.folder(p));
     const few = around.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
     for (const path of pictures) if (asked.has(path) || all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)]!)); }
+    // Any other file by its own path: a 3D model, WebAssembly, whatever a script reads itself.
+    for (const path of near) if (!isPicture(path) && !isData(path) && !(path in assets) && !(moduleName(path) in modules) && !/\.(css|m?js)$/i.test(path) && (asked.has(path) || inCode.exactly(path))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
   }
 
-  // A run may have copied a file of the user's to where the site has its own: it stays theirs, so it goes by what is in it.
+  // A run may have copied or moved a file of the user's to where the site has its own. It stays theirs, so it goes
+  // by what is in it. Only what the page has is looked at, and that has been read.
   const inIt = [...cache.keys()];
-  const theirs = new Set(inIt.filter(isGiven));
-  for (const { path, size } of source.files) {
-    if (!isGiven(path) || theirs.has(path) || !size) continue;
-    for (const p of inIt) {
-      if (isGiven(p) || sizes.get(p) !== size) continue;
-      const [a, b] = await Promise.all([cache.get(p)!, source.read(path)]);
-      if (a.length === b.length && a.every((byte, n) => byte === b[n])) { theirs.add(path); break; }
-    }
+  const gave = await source.given?.() ?? new Map<string, string>();
+  const own = new Set<string>();
+  const theirs = new Set<string>();
+  for (const path of inIt) {
+    if (!gave.size && !isGiven(path)) continue;
+    const mark = await digest(await cache.get(path)!);
+    const from = gave.get(mark);
+    if (from === undefined && !isGiven(path)) continue;
+    own.add(mark);
+    theirs.add(from ?? path);
   }
 
   const first = (tag: string, text: string, type?: string): void => {
@@ -517,5 +559,5 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // On the text and not on its elements: a template holds some that no selector finds.
   const whole = doc.documentElement.outerHTML.replace(new RegExp(FRAMES, 'gi'), '<$1x-frame');
   if (whole.length > 2 * most) throw tooLarge();
-  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...new Set([...theirs, ...inIt])], parts: [...doc.querySelectorAll('[id], a[name]')].slice(0, 5000).map((el) => el.id || el.getAttribute('name')!) };
+  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...new Set([...theirs, ...inIt])], own: [...own], parts: [...doc.querySelectorAll('[id], a[name]')].slice(0, 5000).map((el) => el.id || el.getAttribute('name')!) };
 }

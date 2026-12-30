@@ -311,6 +311,17 @@ function run(input: HarnessInput): void {
     const ref = a ?? b ?? c ?? '';
     return asset(ref) === ref ? whole : `url("${asset(ref)}")`;
   }) : css);
+  // Styles and fonts that a script makes without an element.
+  for (const name of ['insertRule', 'replace', 'replaceSync'] as const) {
+    const own = CSSStyleSheet.prototype[name] as (this: CSSStyleSheet, css: string, ...more: unknown[]) => unknown;
+    Object.defineProperty(CSSStyleSheet.prototype, name, { value(this: CSSStyleSheet, css: string, ...more: unknown[]) { return own.call(this, inStyle(String(css)), ...more); }, configurable: true, writable: true });
+  }
+  const Face = window.FontFace;
+  if (Face) {
+    const face = function (family: string, source: string | BufferSource, how?: FontFaceDescriptors): FontFace { return new Face(family, typeof source === 'string' ? inStyle(source) : source, how); };
+    face.prototype = Face.prototype;
+    window.FontFace = face as unknown as typeof FontFace;
+  }
   const fill = (el: Element): void => {
     for (const name of ['src', 'srcset', 'poster', 'href']) {
       const value = takes(el, name) ? getAttribute.call(el, name) : null;

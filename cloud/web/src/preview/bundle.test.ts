@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { digest } from './digest';
 import { MAX_SITE_BYTES, SITE, aroundImport, bundlePage, candidates, pageFor, resolveRef, sitePages } from './bundle';
 
 const site = (files: Record<string, string>) => ({
@@ -249,6 +250,34 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed(html).querySelector('script')!.textContent).toContain('"css/night.css":"data:text/css');
   });
 
+  it('follows the scopes of an import map, the narrowest first', async () => {
+    const { html, missing, files } = await bundlePage('site/index.html', site({
+      'site/index.html': `<script type="importmap">${JSON.stringify({
+        imports: { helper: './top.js', './js/old.js': './js/new.js', 'far/': 'https://cdn.test/' },
+        scopes: { './js/': { helper: './js/helper.js', web: 'https://cdn.test/web.js' }, './js/deep/': { helper: './deep.js' }, './js/one.js': { helper: './one-only.js' } },
+      })}</script><script type="module" src="js/main.js"></script><script type="module">import 'helper'; import 'web'</script>`,
+      'site/js/main.js': "import 'helper'; import 'web'; import './deep/a.js'; import './one.js'; import './old.js'; import 'far/x.js'", 'site/js/deep/a.js': "import 'helper'", 'site/js/one.js': "import 'helper'",
+      'site/top.js': 't', 'site/js/helper.js': 'h', 'site/deep.js': 'd', 'site/one-only.js': 'o', 'site/js/new.js': 'n', 'site/js/old.js': 'no',
+    }));
+    const page = parsed(html);
+    const map = (JSON.parse(page.querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> }).imports;
+    const code = (name: string) => atob(map[`cascade-site/site/${name}`]!.split(',')[1]!);
+    expect(code('js/main.js')).toBe('import "cascade-site/site/js/helper.js"; import "https://cdn.test/web.js"; import "cascade-site/site/js/deep/a.js"; import "cascade-site/site/js/one.js"; import "cascade-site/site/js/new.js"; import \'far/x.js\'');
+    expect([code('js/deep/a.js'), code('js/one.js')]).toEqual(['import "cascade-site/site/deep.js"', 'import "cascade-site/site/one-only.js"']);
+    expect(page.querySelectorAll('script[type="module"]')[1]!.textContent).toBe(`import "cascade-site/site/top.js"; import 'web'`);
+    expect(map['far/']).toBe('https://cdn.test/');
+    expect(files).not.toContain('site/js/old.js');
+    expect(missing).toEqual([]);
+  });
+
+  it('gives scripts any file that they name by its path', async () => {
+    const { files } = await bundlePage('index.html', site({
+      'index.html': `<script>fetch('fonts/own.woff2'); load("models/cup.glb"); WebAssembly.instantiateStreaming(fetch('x.wasm')); fetch('notes.bin')</script>`,
+      'fonts/own.woff2': 'F', 'fonts/other.ttf': 'O', 'models/cup.glb': 'G', 'models/other.glb': 'no', 'x.wasm': 'W', 'notes.bin': 'B', 'other.bin': 'no', 'attached/x.bin': 'no',
+    }));
+    expect(files.sort()).toEqual(['fonts/other.ttf', 'fonts/own.woff2', 'index.html', 'models/cup.glb', 'notes.bin', 'x.wasm']);
+  });
+
   it('takes addresses in quotes with brackets in them', async () => {
     const { html, files, missing } = await bundlePage('index.html', site({
       'index.html': `<link rel="stylesheet" href="a.css"><p style="background:url('img/hero (1).png')">`,
@@ -272,15 +301,30 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed(html).querySelector('script:not([src]):not([type])')!.textContent).toContain('"js/one.js":"data:text/javascript;base64,');
   });
 
-  it('names the files of the user that are in it, also a copy by another name', async () => {
+  it('names the files of the user that are in it, by what is in them, and reads nothing for that', async () => {
     const image = '.cascade/inputs/r1/image-1.png';
-    const all = { [image]: 'PHOTO', 'attached/list.json': '[1,2]', 'attached/same-size.txt': 'photo', 'hero.png': 'PHOTO', 'data.json': '[1,2]', 'other.png': 'OTHER' };
-    const files = async (html: string) => (await bundlePage('index.html', site({ ...all, 'index.html': html }))).files.sort();
-    expect(await files(`<img src="${image}">`)).toEqual([image, 'index.html']);
-    expect(await files(`<script>a.src = "${image}"</script>`)).toEqual([image, 'index.html']);
-    expect(await files('<img src="hero.png">')).toEqual([image, 'hero.png', 'index.html']);
-    expect(await files('<script>fetch("data.json")</script>')).toEqual(['attached/list.json', 'data.json', 'index.html']);
-    expect(await files('<img src="other.png">')).toEqual(['index.html', 'other.png']);
+    const mark = (text: string) => digest(new TextEncoder().encode(text));
+    // Many of the same size, and what the user gave: two that lie there, and one that a run has moved.
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`img/${n}.png`, `PIC${String(n).padStart(2, '0')}`]));
+    const all = { [image]: 'PHOTO', 'attached/list.json': '[1,2]', 'hero.png': 'PHOTO', 'moved.png': 'GONE1', 'data.json': '[1,2]', ...many };
+    const gave = new Map([[await mark('PHOTO'), image], [await mark('[1,2]'), 'attached/list.json'], [await mark('GONE1'), 'attached/gone.png']]);
+    const look = async (html: string, given = true) => {
+      const source = site({ ...all, 'index.html': html });
+      const read: string[] = [];
+      const page = await bundlePage('index.html', { files: source.files, read: (path) => { read.push(path); return source.read(path); }, ...(given ? { given: async () => gave } : {}) });
+      expect(new Set(read).size).toBe(read.length);
+      return { files: page.files.sort(), own: page.own, read: read.sort() };
+    };
+    expect(await look(`<img src="${image}">`)).toEqual({ files: [image, 'index.html'], own: [await mark('PHOTO')], read: [image, 'index.html'] });
+    expect(await look('<img src="hero.png">')).toEqual({ files: [image, 'hero.png', 'index.html'], own: [await mark('PHOTO')], read: ['hero.png', 'index.html'] });
+    expect(await look('<img src="moved.png">')).toEqual({ files: ['attached/gone.png', 'index.html', 'moved.png'], own: [await mark('GONE1')], read: ['index.html', 'moved.png'] });
+    expect((await look('<script>fetch("data.json")</script>')).files).toEqual(['attached/list.json', 'data.json', 'index.html']);
+    const pictures = await look('<script>a.src = "img/" + n + ".png"</script>');
+    expect(pictures.own).toEqual([]);
+    expect(pictures.read).toEqual([...Object.keys(many), 'index.html'].sort());
+    // Where nobody knows what was given, by where it lies.
+    expect((await look(`<script>a.src = "${image}"</script>`, false)).own).toEqual([await mark('PHOTO')]);
+    expect((await look('<img src="hero.png">', false)).own).toEqual([]);
   });
 
   it('counts what is written into the page, also a stylesheet that is there already', async () => {

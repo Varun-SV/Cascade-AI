@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { digest } from '../preview/digest';
 import { createPythonSandbox, type WorkerLike } from './sandbox';
 
 /** A worker that boots and answers calls by script; `hang` never answers that tool. */
@@ -48,6 +49,19 @@ describe('createPythonSandbox', () => {
     expect(made).toHaveLength(2);
   });
 
+  it('knows the files that the user gave by what is in them, and counts its lives', async () => {
+    const { make } = fakeWorker({ hang: 'shell' });
+    const sandbox = createPythonSandbox({ runnerOrigin: 'https://run.test', makeWorker: make, callLimitMs: 30 });
+    await sandbox.call('file_write', { path: 'attached/list.csv', content: 'a,b\u00e9' });
+    await sandbox.call('file_write', { path: '.cascade/inputs/r/image-1.png', content: btoa('PIC'), encoding: 'base64' });
+    await sandbox.call('file_write', { path: 'index.html', content: '<p>' });
+    await sandbox.call('file_write', { path: 'attached/odd', content: '***', encoding: 'base64' });
+    const text = (t: string) => digest(new TextEncoder().encode(t));
+    expect(new Map(await sandbox.given!())).toEqual(new Map([[await text('a,b\u00e9'), 'attached/list.csv'], [await text('PIC'), '.cascade/inputs/r/image-1.png']]));
+    expect(sandbox.life).toBe(0);
+    expect((await sandbox.call('shell', {})).ok).toBe(false);
+    expect(sandbox.life).toBe(1);
+  });
   it('reports a sandbox that cannot start as the call\'s error', async () => {
     const { make } = fakeWorker({ failBoot: true });
     const sb = createPythonSandbox({ runnerOrigin: 'https://runner.test', makeWorker: make });

@@ -29,6 +29,7 @@ const theme = Object.assign(document.createElement('link'), { rel: 'stylesheet',
 theme.onload = () => { see.night = getComputedStyle(document.getElementById('n')).color; see.theme = theme.getAttribute('href'); theme.disabled = true; see.day = getComputedStyle(document.getElementById('n')).color; };
 document.head.append(theme);
 const lamp = new Image(); lamp.src = 'img/dot.svg'; see.lamp = lamp.src.includes('img/dot.svg') + ' ' + lamp.getAttribute('src');
+const sheet = new CSSStyleSheet(); sheet.replaceSync('#n{border-image-source:url("img/dot.svg")}'); document.adoptedStyleSheets = [sheet]; see.sheet = getComputedStyle(document.getElementById('n')).borderImageSource.slice(0, 15);
 const wide = new Image(); wide.onload = () => { see.wide = wide.width; }; wide.srcset = 'img/dot.svg 1x, img/dot.svg 2x';
 const card = document.createElement('div'); card.id = 'card'; const inside = card.attachShadow({ mode: 'closed' });
 inside.innerHTML = '<img src="img/dot.svg">'; document.body.append(card);
@@ -101,7 +102,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { digest } from '../preview/digest';
 import { allowHosts } from '../preview/hosts';
 import { MAX_SNAPSHOT_BYTES, SNAPSHOT_EDGE, encodeToFit, isPdf, sniffImage, snapshotFile, type Drawable, type SnapshotDeps } from './snapshot';
 
@@ -81,39 +82,34 @@ describe('snapshotFile', () => {
     expect(snap.notes).toContain('ReferenceError: x');
   });
 
-  it('opens each page with the hosts that the user allowed for what is in it', async () => {
-    const text = (t: string) => new TextEncoder().encode(t);
-    const box = sandbox({
-      'one.html': text('<img src="attached/x.png">'), 'two.html': text('<img src="attached/y.png">'), 'three.html': text('<p>none</p>'), 'both.html': text('<img src="attached/x.png"><img src="attached/y.png">'),
-      'attached/x.png': bytes(PNG), 'attached/y.png': bytes(PNG),
-    });
-    const hosts = async (path: string) => { const d = deps(); await snapshotFile(box, { path }, d); return vi.mocked(d.webPage).mock.calls[0]![1].hosts; };
-    allowHosts(box, ['a.test'], ['one.html', 'attached/x.png']);
-    allowHosts(box, ['b.test'], ['two.html', 'attached/y.png']);
-    expect(await Promise.all(['one.html', 'two.html', 'three.html', 'both.html'].map(hosts))).toEqual([['a.test'], ['b.test'], ['a.test', 'b.test'], []]);
-    allowHosts(box, ['c.test'], ['three.html']);
-    expect(await Promise.all(['one.html', 'three.html'].map(hosts))).toEqual([['a.test'], ['a.test', 'b.test', 'c.test']]);
-  });
-
-  it('does not take an earlier yes for a picture that the user gave since', async () => {
+  it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {
     const text = (t: string) => new TextEncoder().encode(t);
     const image = '.cascade/inputs/r2/image-1.png';
-    const given = new Uint8Array([...bytes(PNG), 7]);
-    const files: Record<string, Uint8Array> = { 'index.html': text('<p>plain</p>') };
-    const box = { files: async () => Object.entries(files).map(([path, b]) => ({ path, size: b.length })), read: async (path: string) => files[path]! };
-    const hosts = async () => { const d = deps(); await snapshotFile(box, { path: 'index.html' }, d); return vi.mocked(d.webPage).mock.calls[0]![1].hosts; };
-    allowHosts(box, ['a.test'], ['index.html']);
-    expect(await hosts()).toEqual(['a.test']);
-    files[image] = given;
-    expect(await hosts()).toEqual(['a.test']); // it is there, and not in the page
-    files['index.html'] = text(`<img src="${image}">`);
-    expect(await hosts()).toEqual([]);
-    // A copy of it by another name is still theirs.
-    files['hero.png'] = given;
-    files['index.html'] = text('<img src="hero.png">');
-    expect(await hosts()).toEqual([]);
-    allowHosts(box, ['a.test'], ['index.html', 'hero.png', image]);
-    expect(await hosts()).toEqual(['a.test']);
+    const [x, y, photo] = [text('X'), text('Y'), text('PHOTO')];
+    const files: Record<string, Uint8Array> = {
+      'one.html': text('<img src="attached/x.png">'), 'two.html': text('<img src="attached/y.png">'), 'plain.html': text('<p>none</p>'), 'both.html': text('<img src="attached/x.png"><img src="attached/y.png">'), 'hero.html': text('<img src="hero.png">'),
+      'attached/x.png': x!, 'attached/y.png': y!, 'hero.png': text('drawn'),
+    };
+    const gave = new Map([[await digest(x!), 'attached/x.png'], [await digest(y!), 'attached/y.png'], [await digest(photo!), image]]);
+    const box = { life: 0, files: async () => Object.entries(files).map(([path, b]) => ({ path, size: b.length })), read: async (path: string) => files[path]!, given: async () => gave };
+    const hosts = async (path: string) => { const d = deps(); await snapshotFile(box, { path }, d); return vi.mocked(d.webPage).mock.calls[0]![1].hosts; };
+    const all = (...paths: string[]) => Promise.all(paths.map(hosts));
+    allowHosts(box, ['a.test'], [await digest(x!)]);
+    allowHosts(box, ['b.test'], [await digest(y!)]);
+    expect(await all('one.html', 'two.html', 'plain.html', 'both.html', 'hero.html')).toEqual([['a.test'], ['b.test'], ['a.test', 'b.test'], [], ['a.test', 'b.test']]);
+    allowHosts(box, ['c.test'], []);
+    expect(await all('one.html', 'plain.html')).toEqual([['a.test'], ['a.test', 'b.test', 'c.test']]);
+    // Another file by the name that was allowed, of the same size.
+    files['attached/x.png'] = text('Z');
+    expect(await all('one.html')).toEqual([[]]);
+    files['attached/x.png'] = x!;
+    expect(await all('one.html')).toEqual([['a.test']]);
+    // A picture that the user pasted, moved to where the site has its own.
+    files['hero.png'] = photo!;
+    expect(await all('hero.html')).toEqual([[]]);
+    // It started anew: nothing of before holds.
+    box.life = 1;
+    expect(await all('one.html', 'plain.html')).toEqual([[], []]);
   });
 
   it('shows exactly the file named, with a file of the same name at the top level too, and nothing for a missing nested one', async () => {
