@@ -1,3 +1,4 @@
+import { heldCostUsd, holdCost } from './entitlements.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -1173,6 +1174,21 @@ describe('/v1 routes', () => {
     expect(over.status).toBe(429);
     expect((await over.json()).error.code).toBe('daily_budget_reached');
     expect(h.configs).toHaveLength(runs);
+  });
+
+  it('counts what is still running towards the limit for a day', async () => {
+    const ask = (day: number) => post({ model: 'cascade', messages: [{ role: 'user', content: 'hi' }], cascade: { max_cost_per_day_usd: day }, providers: [{ type: 'openai', apiKey: 'sk-caller' }] });
+    const done = holdCost(userId, 1.8);
+    expect((await ask(2)).status).toBe(200);
+    expect(h.configs.at(-1)!.budget.maxCostPerRunUsd).toBeCloseTo(0.2, 2);
+    const refused = await ask(1.5);
+    expect(refused.status).toBe(429);
+    expect((await refused.json()).error.message).toContain('still running');
+    done();
+    done();
+    // The run above has let go of its own as well.
+    expect(heldCostUsd(userId)).toBe(0);
+    expect((await ask(1.5)).status).toBe(200);
   });
 
   it('says that a chosen model cannot be had, so that the app can say where to change it', async () => {

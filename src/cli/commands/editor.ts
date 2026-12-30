@@ -30,12 +30,13 @@ import { CASCADE_VERSION, OLLAMA_BASE_URL } from '../../constants.js';
 import { ConfigManager, hasUsableProvider } from '../../config/index.js';
 import { globalDir } from '../../config/project-state.js';
 import { Cascade } from '../../core/cascade.js';
+import { azureModelForDeployment } from '../../providers/azure.js';
 import { CascadeRouter } from '../../core/router/index.js';
 import { SpendLog } from '../../core/router/spending.js';
 import { skillOffers } from '../../skills/catalog.js';
 import { AnswerStream, reconcileStream } from '../../editor/answer-stream.js';
 import { AppWorkspaceError, AppWorkspaces, projectGuidance } from '../../editor/app-workspace.js';
-import { EditorSettingsSchema, isModelRefusal, tierModels } from '../../editor/run-settings.js';
+import { chosenSearch, EditorSettingsSchema, isModelRefusal, tierModels } from '../../editor/run-settings.js';
 import { RunActivity } from '../../editor/run-activity.js';
 import type { BaseTool } from '../../tools/base.js';
 import { withoutReasoning } from '../../utils/reasoning.js';
@@ -107,9 +108,13 @@ export function defaultEditorDeps(): EditorDeps {
       try { return (await fetch(new URL('/api/tags', baseUrl), { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     },
     models: async (config) => {
+      // Azure has no list to ask, and whether it is there is tried with a paid call. Its models are the ones set up.
+      const azure = config.providers.flatMap((p) => azureModelForDeployment(p) ?? []);
+      const others = config.providers.filter((p) => p.type !== 'azure');
+      if (!others.length) return azure;
       const router = new CascadeRouter();
-      await router.init({ ...config, models: {} });
-      return router.getAvailableModels();
+      await router.init({ ...config, providers: others, models: {} });
+      return [...azure, ...router.getAvailableModels().filter((m) => m.provider !== 'azure')];
     },
     input: process.stdin,
     out: (line) => { write(line + '\n'); },
@@ -144,7 +149,7 @@ export function editorConfig(config: CascadeConfig, body: EditorBody): CascadeCo
     ...(asked.extended_context ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}),
     tools: {
       ...tools,
-      ...(asked.web_search_service ? { webSearch: { searxngUrl: asked.web_search_service.searxng_url, braveApiKey: asked.web_search_service.brave_key, tavilyApiKey: asked.web_search_service.tavily_key } } : {}),
+      ...(asked.web_search_service ? { webSearch: chosenSearch(asked.web_search_service) } : {}),
       shellAllowlist: [],
       browserEnabled: false,
       enabledTools: web ? ['web_search', ...(asked.workspace ? [] : ['web_fetch'])] : [],
@@ -248,7 +253,9 @@ async function runForEditor(raw: unknown, deps: EditorDeps, projects: AppWorkspa
       routingPrompt: asked,
       conversationHistory: body.messages.slice(0, -1).filter((m) => m.role !== 'system') as ConversationMessage[],
       ...(project ? { projectOpen: true } : {}),
-      ...(body.model === 'cascade-fast' ? { fastAnswer: true, ...(body.cascade?.models?.manage ? { fastAnswerModel: body.cascade.models.manage } : {}) } : {}),
+      ...(body.model === 'cascade-fast' ? { fastAnswer: true } : {}),
+      // Balanced answers something short by one model, too.
+      ...(body.cascade?.models?.manage ? { fastAnswerModel: body.cascade.models.manage } : {}),
       ...(body.cascade?.skills === 'auto' ? { skills: skillOffers([]) } : {}),
       signal,
       // Nothing here needs a yes: what could change something is not there to be called.

@@ -267,7 +267,24 @@ export function beginRun(userId: string, plan: string): () => void {
   };
 }
 
+// What the runs that are going may still cost: a day's limit counts it as spent, or runs side by side
+// would each be given all that is left. In memory, like activeRuns, and for the same reason.
+const heldCost = new Map<string, number>();
+export const heldCostUsd = (userId: string): number => heldCost.get(userId) ?? 0;
+/** Holds what a run may cost until it is over and its spending is in the ledger. */
+export function holdCost(userId: string, usd: number): () => void {
+  heldCost.set(userId, heldCostUsd(userId) + usd);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = heldCostUsd(userId) - usd;
+    if (left > 1e-9) heldCost.set(userId, left); else heldCost.delete(userId);
+  };
+}
+
 /** Test-only escape hatch — activeRuns is module-level state that otherwise leaks between tests. */
 export function _resetActiveRunsForTests(): void {
   activeRuns.clear();
+  heldCost.clear();
 }

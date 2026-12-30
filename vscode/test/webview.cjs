@@ -281,9 +281,9 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     const { options } = require('../options');
     const manifest = require('../package.json').contributes.configuration.properties;
     const values = Object.fromEntries(Object.entries(manifest).map(([key, { default: value }]) => [key.slice('cascadeAi.'.length), value]));
-    const view = (more = {}) => options({ secrets: {} }, { window: {}, env: {}, workspace: { getConfiguration: () => ({ get: name => ({ ...values, ...more })[name] }) } },
-      { onComputer: () => true, place: () => ({ providers: ['chatgpt', 'openai'] }) }).view();
-    await post({ ...onComputer, place: { state: 'ready', providers: ['chatgpt', 'openai'], version: '1.9.0' }, settings: view() });
+    const view = async (more = {}) => options({ secrets: {} }, { window: {}, env: {}, workspace: { getConfiguration: () => ({ get: name => ({ ...values, ...more })[name] }) } },
+      { onComputer: () => true, place: () => ({ providers: ['chatgpt', 'openai'] }), keys: async () => [] }).view();
+    await post({ ...onComputer, place: { state: 'ready', providers: ['chatgpt', 'openai'], version: '1.9.0' }, settings: await view() });
     await click('#account');
     await click('#accountPage [data-page=settings]');
     await capture('settings');
@@ -305,7 +305,7 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     assert.equal((await last()).value, 2.5);
     // An update meanwhile leaves the field that is in use, and what is typed in it.
     await option('spendingLimit').fill('1.25');
-    await post({ ...onComputer, settings: view({ modelPlan: 'chatgpt:gpt-5.4', onlyUse: ['chatgpt'] }) });
+    await post({ ...onComputer, settings: await view({ modelPlan: 'chatgpt:gpt-5.4', onlyUse: ['chatgpt'] }) });
     assert.equal(await option('spendingLimit').inputValue(), '1.25');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'option-spendingLimit');
     assert.equal(await option('modelPlan').textContent(), 'gpt-5.4');
@@ -314,7 +314,7 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     await capture('settings-2');
     await click('#back');
     // A new chat begins with the mode that was chosen for it, and one that has begun keeps its own.
-    await post({ ...onComputer, chat: { ...chat, id: 'another' }, settings: view({ startMode: 'cascade-fast' }) });
+    await post({ ...onComputer, chat: { ...chat, id: 'another' }, settings: await view({ startMode: 'cascade-fast' }) });
     assert.equal(await page.locator('#mode').inputValue(), 'cascade-fast');
     await post({ chat });
     assert.equal(await page.locator('#turns').textContent(), '');

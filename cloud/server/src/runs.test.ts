@@ -153,9 +153,9 @@ describe('buildCloudConfig', () => {
     const backend = { braveApiKey: 'brave-key' };
     // On + configured → webSearch config is set, under `tools`.
     expect(buildCloudConfig([], 0.5, { webSearch: true, webSearchConfig: backend }).tools?.webSearch).toEqual({
-      searxngUrl: undefined,
+      searxngUrl: '',
       braveApiKey: 'brave-key',
-      tavilyApiKey: undefined,
+      tavilyApiKey: '',
       guardSearxngUrl: true,
     });
     // On but no backend configured → left unset (tool uses keyless fallback).

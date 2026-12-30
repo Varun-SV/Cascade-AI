@@ -54,7 +54,7 @@ function register(context, vscode, connect = fetch, local = localCascade(context
   const { update, push } = installSidebar(context, vscode, async () => {
     const identity = await auth.read();
     return {
-      account: identity?.kind, place: place.state(), settings: page.view(), keys: await settings.count(), loginPending, busy: active, running: !!controller,
+      account: identity?.kind, place: place.state(), settings: await page.view(), keys: await settings.count(), loginPending, busy: active, running: !!controller,
       chat: identity ? chat.state(identity.id) : { turns: [], history: [], pins: [] }, completed,
       recent: last ? { title: last.title, meta: last.meta } : null,
     };

@@ -141,7 +141,17 @@ describe('cascade editor', () => {
     const c = e.seen.config!;
     expect([c.autoBias, c.models.t1, c.models.t2, c.models.t3, c.budget.dailyBudgetUsd, c.tools.webSearch?.tavilyApiKey]).toEqual(['cost', 'openai:big', 'openai:mid', undefined, 2, 'tvly']);
     expect(asked!.fastAnswerModel).toBe('openai:mid');
+    // The service of the user's choice alone: one in the environment would be asked first.
+    expect([c.tools.webSearch?.searxngUrl, c.tools.webSearch?.braveApiKey]).toEqual(['', '']);
     expect(asked!.skills!.map((s) => s.id)).toContain('code-reviewer');
+  });
+
+  it('uses the managing model for a short answer in Balanced as well', async () => {
+    let asked: CascadeRunOptions | undefined;
+    const e = start(async (o) => { asked = o; return { output: 'ok' }; });
+    e.say({ t: 'run', body: { model: 'cascade', messages, cascade: { models: { manage: 'openai:mid' } } } });
+    await e.done;
+    expect([asked!.fastAnswer, asked!.fastAnswerModel]).toEqual([undefined, 'openai:mid']);
   });
 
   it('never uses what the settings rule out, not even where nothing else is there', async () => {

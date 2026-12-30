@@ -69,9 +69,10 @@ function options({ secrets }, vscode, { onComputer, place, local, keys, send }) 
   const config = () => workspace.getConfiguration('cascadeAi');
 
   /** For the page. */
-  function view() {
+  async function view() {
     const now = config(), here = onComputer();
-    const there = place()?.providers || [];
+    // What the program has, and the keys kept in VS Code, which it is given where it has none.
+    const there = here ? [...place()?.providers || [], ...(await keys().catch(() => [])).map(k => k.type)] : [];
     return table.map(({ group, items: all }) => ({ group, items: all.filter(item => !item.local || here).map(item => ({
       ...item, value: now.get(item.name),
       ...(item.kind === 'some' ? { choices: [...new Set([...there, ...now.get(item.name) || []])].filter(p => Object.hasOwn(providerNames, p)).map(value => ({ value, label: providerNames[value] })) } : {}),

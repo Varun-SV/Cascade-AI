@@ -35,7 +35,7 @@ import type { CloudEnv } from './env.js';
 import { resolveRunMcpServers } from './mcp-oauth.js';
 import { NotWaitingError, type CloudAttachment, type CloudStore } from './db.js';
 import { defaultChatTitle } from './chat-title.js';
-import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
+import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, heldCostUsd, holdCost, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { AUTO_SKILL, getSkill, skillOffers } from './skills.js';
 import { projectGuidance } from './projects.js';
 import { copilotAccounts } from './copilot.js';
@@ -818,9 +818,9 @@ export function buildCloudConfig(
       ...(webSearchOn && hasBackend
         ? {
             webSearch: {
-              searxngUrl: wsc!.searxngUrl,
-              braveApiKey: wsc!.braveApiKey,
-              tavilyApiKey: wsc!.tavilyApiKey,
+              searxngUrl: wsc!.searxngUrl ?? '', // '' and not absent: the server's environment has no say in the user's choice
+              braveApiKey: wsc!.braveApiKey ?? '',
+              tavilyApiKey: wsc!.tavilyApiKey ?? '',
               guardSearxngUrl: true,
             },
           }
@@ -1812,8 +1812,13 @@ export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): P
   checkDailyLimit(store, userId, plan);
   if (payload.maxCostPerDayUsd !== undefined) {
     const spent = store.spend.spendTotals(userId, Date.parse(`${todayKey()}T00:00:00Z`)).spentUsd;
-    const left = payload.maxCostPerDayUsd - spent;
-    if (left < 0.01) throw new DailySpendError(`Today's spending limit of $${payload.maxCostPerDayUsd.toFixed(2)} is reached. It starts again at midnight UTC.`);
+    const left = payload.maxCostPerDayUsd - spent - heldCostUsd(userId);
+    if (left < 0.01) {
+      const limit = `Today's spending limit of $${payload.maxCostPerDayUsd.toFixed(2)}`;
+      throw new DailySpendError(payload.maxCostPerDayUsd - spent >= 0.01
+        ? `${limit} is taken up by what is still running. Try again once that is done.`
+        : `${limit} is reached. It starts again at midnight UTC.`);
+    }
     payload = { ...payload, maxCostPerRunUsd: Math.min(payload.maxCostPerRunUsd ?? deps.env.MAX_COST_PER_RUN_USD, left) };
   }
   // Browser quota is intentionally NOT checked here. Browser Mode only grants
@@ -1822,6 +1827,8 @@ export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): P
   // unrelated question merely because Browser was left enabled. The hosted
   // Free/Pro allowance is claimed later, atomically, at actual session creation.
   const releaseRun = beginRun(userId, plan);
+  // Every run's, with a limit for the day or not: they are all paid from the same day.
+  const releaseCost = holdCost(userId, payload.maxCostPerRunUsd ?? env.MAX_COST_PER_RUN_USD);
 
   // What the run holds that must be let go however it ends — setup that
   // throws included, before the run's own cleanup is in place.
@@ -1831,6 +1838,7 @@ export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): P
   } finally {
     for (const release of holds) release();
     releaseRun();
+    releaseCost(); // what it did cost is in the ledger by now
   }
 }
 

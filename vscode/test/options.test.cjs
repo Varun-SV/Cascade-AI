@@ -64,7 +64,7 @@ test('a search service is chosen with its key, kept hidden, and not without', as
   assert.ok(again.asked.at(-1).password);
   // In the user's settings, never in a project's, and the page is not given the key.
   assert.deepEqual(again.targets, [1]);
-  assert.doesNotMatch(JSON.stringify(again.page.view()), /BSA/);
+  assert.doesNotMatch(JSON.stringify(await again.page.view()), /BSA/);
 });
 
 test('a model is picked from what the providers list for the keys here, without those that cannot chat', async () => {
@@ -108,13 +108,18 @@ test('the page can set what it shows, and nothing else', () => {
   assert.equal(actionFor({ type: 'model', name: 'program' }), undefined);
 });
 
-test('all that the page shows is a setting of the user alone, with a default it can show', () => {
-  for (const { items } of host({ here: true }).page.view()) for (const item of items) {
+test('all that the page shows is a setting of the user alone, with a default it can show', async () => {
+  for (const { items } of await host({ here: true }).page.view()) for (const item of items) {
     const setting = manifest['cascadeAi.' + item.name];
     assert.equal(setting?.scope, 'application', item.name);
     if (item.kind === 'model') assert.equal(setting.default, 'auto');
     else assert.ok(fits(item.name, setting.default), item.name);
     if (item.kind === 'choice') assert.deepEqual(item.choices.map(c => c.value), setting.enum, item.name);
   }
-  assert.ok(!host().page.view().some(({ items }) => items.some(i => i.name === 'onlyUse')));
+  assert.ok(!(await host().page.view()).some(({ items }) => items.some(i => i.name === 'onlyUse')));
+});
+
+test('what may be used on this computer can be chosen among the keys in VS Code as well', async () => {
+  const some = async h => (await h.page.view()).flatMap(({ items }) => items).find(i => i.name === 'onlyUse').choices.map(c => c.value);
+  assert.deepEqual(await some(host({ here: true, keys: [{ type: 'anthropic', apiKey: 'k' }, { type: 'openai', apiKey: 'k' }] })), ['chatgpt', 'openai', 'anthropic']);
 });

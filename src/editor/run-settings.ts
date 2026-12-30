@@ -40,5 +40,9 @@ export const tierModels = ({ plan, manage, work }: NonNullable<EditorSettings['m
   ...(plan ? { t1: plan } : {}), ...(manage ? { t2: manage } : {}), ...(work ? { t3: work } : {}),
 });
 
+/** The search service of the user's choice, and no other: an empty entry keeps the environment's (SEARXNG_URL, …) out. */
+export const chosenSearch = ({ searxng_url, brave_key, tavily_key }: NonNullable<EditorSettings['web_search_service']>): { searxngUrl: string; braveApiKey: string; tavilyApiKey: string } =>
+  ({ searxngUrl: searxng_url ?? '', braveApiKey: brave_key ?? '', tavilyApiKey: tavily_key ?? '' });
+
 /** Whether a run could not start because a model of the user's choice can't be had. */
 export const isModelRefusal = (message: string): boolean => /^Configured model "|, which is chosen for T[123],/.test(message);
