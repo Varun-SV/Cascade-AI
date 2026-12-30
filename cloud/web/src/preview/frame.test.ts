@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { canonicalHost, framePolicy, isHost, outerPage, readMessage } from './frame';
-import { allowHosts, allowedHosts, inIt } from './hosts';
+import { KEPT_HERE } from './bundle';
+import { allowHosts, allowedHosts, inIt, keep, withKept } from './hosts';
 import { pageNotes } from './notes';
 
 describe('what the frame may do', () => {
@@ -62,6 +63,29 @@ describe('what the frame may do', () => {
     expect([['x'], ['y'], ['x', 'y']].map((own) => allowedHosts(three, own))).toEqual([['a.test'], ['a.test'], []]);
   });
 
+  it('gives the next page what the site kept, with what of the user\'s that may hold', () => {
+    const sandbox = { life: 0 };
+    const page = (own: string[], theirs: string[]) => ({ html: `<script>f({"kept":"${KEPT_HERE}"})</script><p>&quot;${KEPT_HERE}&quot;</p>`, files: ['index.html', ...theirs], own, theirs });
+    const none = { local: {}, session: {}, cookies: {} };
+    expect(withKept(sandbox, page([], []))).toMatchObject({ html: expect.stringContaining('{"kept":null}') as string, own: [], files: ['index.html'] });
+    // Kept by a page with a picture of the user's, read by one without it.
+    keep(sandbox, { ...none, local: { cart: '</script>"1"' } }, page(['me'], ['attached/me.jpg']));
+    const next = withKept(sandbox, page([], []));
+    expect(next.html).toContain('{"kept":{"local":{"cart":"\\u003c/script>\\"1\\""},"session":{},"cookies":{}}}');
+    expect(next.html).toContain(`<p>&quot;${KEPT_HERE}&quot;</p>`);
+    expect(next).toMatchObject({ own: ['me'], theirs: ['attached/me.jpg'], files: ['attached/me.jpg', 'index.html'] });
+    allowHosts(sandbox, ['a.test'], []);
+    expect(allowedHosts(sandbox, next.own)).toEqual([]);
+    // Written over by a page without it, it may be there still. Only when all is gone is it certain.
+    keep(sandbox, { ...none, cookies: { a: '1' } }, page([], []));
+    expect(withKept(sandbox, page([], [])).own).toEqual(['me']);
+    keep(sandbox, none, page([], []));
+    expect(withKept(sandbox, page([], []))).toMatchObject({ html: expect.stringContaining('{"kept":null}') as string, own: [] });
+    keep(sandbox, { ...none, local: { a: '1' } }, page(['me'], ['attached/me.jpg']));
+    sandbox.life = 1;
+    expect(withKept(sandbox, page([], []))).toMatchObject({ html: expect.stringContaining('{"kept":null}') as string, own: [] });
+  });
+
   it('forgets every yes when the sandbox starts anew', () => {
     const sandbox = { life: 0 };
     allowHosts(sandbox, ['a.test'], ['x']);
@@ -91,6 +115,9 @@ describe('what a page says', () => {
     expect(said({ t: 'blocked', host: 'CDN.test' })).toEqual({ t: 'blocked', host: 'cdn.test' });
     for (const bad of [{ t: 'problem', kind: 'other', text: 'x' }, { t: 'problem', kind: 'error', text: 'x'.repeat(501) }, { t: 'blocked', host: 'a.test; *' }, { t: 'picked', selector: 1, text: '' },
       { t: 'drawn', id: 1, picture: 'https://evil.test/x.png', width: 1, height: 1, screen: 1, screens: 1 }, { t: 'drawn', id: 1, picture: 'data:image/png;base64,AA==', width: 1e6, height: 1, screen: 1, screens: 1 }, { t: 'other' }]) expect(said(bad), JSON.stringify(bad)).toBeNull();
+    const keeping = (more: object) => readMessage({ cascadePreview: 1, t: 'kept', local: { a: '1' }, session: {}, cookies: {}, ...more });
+    expect(keeping({})).toEqual({ t: 'kept', kept: { local: { a: '1' }, session: {}, cookies: {} } });
+    for (const bad of [{ local: null }, { session: undefined }, { cookies: { a: 1 } }, { local: { a: 'x'.repeat(3_000_000) }, session: { b: 'x'.repeat(3_000_000) } }]) expect(keeping(bad)).toBeNull();
     for (const bad of [null, 'x', { t: 'loaded', title: '' }]) expect(readMessage(bad)).toBeNull();
   });
 

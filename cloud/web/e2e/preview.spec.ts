@@ -27,6 +27,8 @@ fetch('/data/shop.json').then((r) => r.json()).then((d) => { document.body.datas
   'js/swap.js': `const see = document.body.dataset;
 const views = []; addEventListener('hashchange', () => { views.push(location.hash); see.views = views.join(' '); });
 const go = Object.assign(document.createElement('a'), { textContent: 'Settings' }); go.setAttribute('href', '#set%20up'); document.body.append(go);
+const laid = document.createElement('style'); laid.textContent = '@import "css/late.css"; #n{outline-style:solid}'; document.head.append(laid); setTimeout(() => { see.late2 = getComputedStyle(document.getElementById('n')).outlineColor; }, 500);
+sessionStorage.s = 'here'; see.was = String(localStorage.x);
 history.pushState({ at: 1 }, '', '/shop/7'); see.state = history.state.at; history.replaceState({ at: 2 }, '', '#first'); see.state += ' ' + history.state.at + ' ' + location.hash;
 see.self = new URL('../data/shop.json', document.currentScript.src).pathname + ' ' + document.currentScript.getAttribute('src');
 document.cookie = 'theme=light; path=/'; document.cookie = 'theme=dark; max-age=60'; document.cookie = 'gone=1'; document.cookie = 'gone=; expires=Thu, 01 Jan 1970 00:00:00 GMT'; document.cookie = 'n=a=b'; see.cookie = document.cookie;
@@ -45,6 +47,7 @@ setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300
   'js/work/own.js': `import { name } from './name.js'; import { state } from './state.js'; onmessage = (e) => fetch('../../data/shop.json').then((r) => r.json()).then((d) => postMessage([e.data, name, state.n, d.name].join(' ')));`,
   'js/work/name.js': `import { state } from './state.js'; state.n++; export const name = 'own';`,
   'js/work/state.js': `export const state = { n: 1 };`,
+  'css/late.css': '#n{outline-color:rgb(4, 5, 6)}',
   'css/night.css': '#n{color:rgb(9, 8, 7)}',
   'js/late.js': `const said = document.body.dataset;
 const ask = (url, kind, then) => { const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = kind; x.onload = () => then(x); x.send(); };
@@ -53,7 +56,7 @@ ask('img/dot.svg', 'blob', (x) => { said.askedBlob = x.response.type; });
 const now = new XMLHttpRequest(); now.open('GET', new URL('../data/shop.json', import.meta.url), false); now.send(); said.late = JSON.parse(now.responseText).name;`,
   'img/dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"></svg>',
   'data/shop.json': '{"name":"From a URL"}',
-  'about.html': '<h1>About the bakery</h1><a href="/">Home</a><a href="about.html#top">Up</a><p style="height:3000px"></p><h2 id="team">Team</h2>',
+  'about.html': '<h1>About the bakery</h1><a href="/">Home</a><a href="about.html#top">Up</a><p style="height:3000px"></p><h2 id="team">Team</h2><p id="kept"></p><script>kept.textContent = [localStorage.x, sessionStorage.getItem("s"), document.cookie].join(" | "); localStorage.removeItem("x")</script>',
 };
 
 const answerTo = (steps: Array<{ name: string; args: object }>) => {
@@ -107,7 +110,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');
@@ -145,6 +148,8 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     await site.getByRole('link', { name: 'About us' }).click();
     await expect(site.getByRole('heading', { name: 'About the bakery' })).toHaveCount(1);
     await expect(site.getByRole('heading', { name: 'Team' })).toBeInViewport();
+    // What the first page kept is there on the second.
+    await expect(site.locator('#kept')).toHaveText('1 | here | theme=dark; n=a=b');
     await site.getByRole('link', { name: 'Up' }).evaluate((a: HTMLElement) => { a.click(); });
     await expect(site.getByRole('heading', { name: 'Team' })).not.toBeInViewport();
     await site.getByRole('link', { name: 'Home' }).click();

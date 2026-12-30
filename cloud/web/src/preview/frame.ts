@@ -7,7 +7,7 @@
 // does: it decides where the inner one may go, and that is nowhere.
 
 import { SITE } from './bundle.js';
-import { showAll } from './harness.js';
+import { showAll, type Kept } from './harness.js';
 
 /** A host as the user can allow it: a name, perhaps with a port. Nothing that could end the rule and begin another. */
 const HOST = /^[a-z0-9](?:[a-z0-9.-]{0,250}[a-z0-9])?\.?(?::\d{1,5})?$/i;
@@ -59,11 +59,30 @@ export type PageMessage =
   | { t: 'blocked'; host: string }
   | { t: 'link'; path: string; part: string }
   | { t: 'outside'; href: string }
+  | { t: 'kept'; kept: Kept }
   | { t: 'picked'; selector: string; text: string }
   | ({ t: 'drawn'; id: number } & (Drawn | { error: string }));
 
 const words = (v: unknown, most: number): v is string => typeof v === 'string' && v.length <= most;
 const whole = (v: unknown, most: number): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= most;
+
+/** The most a site may keep: as much as browsers allow one, with its names. */
+const MAX_KEPT = 5_000_000;
+function readKept(m: Record<string, unknown>): Kept | null {
+  let left = MAX_KEPT;
+  const read = (all: unknown): Record<string, string> | null => {
+    if (!all || typeof all !== 'object') return null;
+    // Without a prototype: a name such as __proto__ is one like any other.
+    const out = Object.create(null) as Record<string, string>;
+    for (const [name, value] of Object.entries(all)) {
+      if (typeof value !== 'string' || (left -= name.length + value.length) < 0) return null;
+      out[name] = value;
+    }
+    return out;
+  };
+  const [local, session, cookies] = [read(m['local']), read(m['session']), read(m['cookies'])];
+  return local && session && cookies ? { local, session, cookies } : null;
+}
 
 /** What a page said, if it has the shape of something it may say. */
 export function readMessage(data: unknown): PageMessage | null {
@@ -77,6 +96,7 @@ export function readMessage(data: unknown): PageMessage | null {
       return host ? { t: 'blocked', host } : null;
     }
     case 'link': return words(m['path'], 500) ? { t: 'link', path: m['path'], part: words(m['part'], 200) ? m['part'] : '' } : null;
+    case 'kept': { const kept = readKept(m); return kept && { t: 'kept', kept }; }
     case 'outside': return words(m['href'], 500) ? { t: 'outside', href: m['href'] } : null;
     case 'picked': return words(m['selector'], 300) && words(m['text'], 80) ? { t: 'picked', selector: m['selector'], text: m['text'] } : null;
     case 'drawn':

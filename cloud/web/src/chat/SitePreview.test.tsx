@@ -99,6 +99,37 @@ describe('the preview of a website', () => {
     expect(allowedHosts(sandbox, [])).toEqual([]);
   });
 
+  it('keeps what the site stores for its next page, and asks again where a file of the user\'s may be in it', async () => {
+    const image = 'attached/me.png';
+    const files: Record<string, string> = { 'index.html': '<p>plain</p>', 'photo.html': `<img src="${image}">`, [image]: 'PHOTO' };
+    const gave = new Map([[await digest(new TextEncoder().encode('PHOTO')), image]]);
+    const sandbox = { files: async () => Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => new TextEncoder().encode(files[path]), given: async () => gave } as unknown as BrowserSandbox;
+    render(<SitePreview sandbox={sandbox} version={1} />);
+    const show = async (path: string) => {
+      if (screen.queryByLabelText('Page')) fireEvent.change(screen.getByLabelText('Page'), { target: { value: path } });
+      await screen.findByTitle(`Preview of ${path}`, {}, { timeout: 4_000 });
+      await act(async () => {});
+      return screen.getByTitle(`Preview of ${path}`).getAttribute('srcdoc')!;
+    };
+    const kept = (text: string) => { act(() => { say({ t: 'kept', kept: { local: { cart: text }, session: {}, cookies: {} } }); }); };
+    await show('index.html');
+    act(() => { say({ t: 'blocked', host: 'a.test' }); });
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    await waitFor(() => { expect(screen.getByTitle('Preview of index.html').getAttribute('srcdoc')).toContain('https://a.test'); }, { timeout: 4_000 });
+    await act(async () => {});
+    kept('one');
+    const photo = await show('photo.html');
+    expect(photo).toContain('&quot;cart&quot;:&quot;one&quot;');
+    expect(photo).not.toContain('https://a.test');
+    kept('of the photo');
+    // The first page may load from a.test, but not with what the other one could have kept of the photo.
+    const back = await show('index.html');
+    expect(back).toContain('&quot;cart&quot;:&quot;of the photo&quot;');
+    expect(back).not.toContain('https://a.test');
+    act(() => { say({ t: 'blocked', host: 'a.test' }); });
+    expect(screen.getByRole('status')).toHaveTextContent(`what is in it: ${image}, index.html.`);
+  }, 15_000);
+
   it('goes to a part of another page only by a name that is there', async () => {
     const files: Record<string, string> = { 'index.html': '<p>home</p>', 'about.html': '<h2 id="team">Team</h2><a name="old">x</a>' };
     const sandbox = { files: async () => Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => new TextEncoder().encode(files[path]) } as unknown as BrowserSandbox;

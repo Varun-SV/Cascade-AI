@@ -5,7 +5,12 @@
 // words of a page: the app checks each message's shape (frame.ts), and none of them does anything
 // but show text, a picture, or another page of the same site.
 
+/** What a page keeps in localStorage, sessionStorage and its cookies, by name. */
+export interface Kept { local: Record<string, string>; session: Record<string, string>; cookies: Record<string, string> }
+
 export interface HarnessInput {
+  /** What the pages of the site kept so far, put in when the page is shown (hosts.ts withKept). A text: nothing. */
+  kept: Kept | string | null;
   /** The attribute that names the file an element's address was made of (bundle.ts). */
   mark: string;
   /** The address the page believes to be at (bundle.ts SITE). */
@@ -109,22 +114,32 @@ function run(input: HarnessInput): void {
   }
 
   // A frame of its own has no storage, and a page that asks for it would stop there.
-  const storage = (): Storage => {
-    const all = new Map<string, string>();
+  // What it keeps is told to the app, which gives it to the site's next page.
+  const before = input.kept && typeof input.kept === 'object' ? input.kept : null;
+  const keeps = { local: new Map(Object.entries(before?.local ?? {})), session: new Map(Object.entries(before?.session ?? {})), cookies: new Map(Object.entries(before?.cookies ?? {})) };
+  let telling = false;
+  const changed = (): void => {
+    if (telling) return;
+    telling = true;
+    queueMicrotask(() => { telling = false; say({ t: 'kept', local: Object.fromEntries(keeps.local), session: Object.fromEntries(keeps.session), cookies: Object.fromEntries(keeps.cookies) }); });
+  };
+  const storage = (all: Map<string, string>): Storage => {
+    const put = (k: string, v: string): void => { all.set(String(k), String(v)); changed(); };
+    const drop = (k: string): void => { if (all.delete(String(k))) changed(); };
     const api = {
-      getItem: (k: string) => all.get(String(k)) ?? null, setItem: (k: string, v: string) => { all.set(String(k), String(v)); },
-      removeItem: (k: string) => { all.delete(String(k)); }, clear: () => all.clear(), key: (i: number) => [...all.keys()][i] ?? null,
+      getItem: (k: string) => all.get(String(k)) ?? null, setItem: put, removeItem: drop,
+      clear: () => { all.clear(); changed(); }, key: (i: number) => [...all.keys()][i] ?? null,
     };
     return new Proxy(api, {
       get: (t, k) => (k === 'length' ? all.size : k in t ? t[k as keyof typeof api] : all.get(String(k))),
-      set: (_, k, v) => { all.set(String(k), String(v)); return true; },
-      deleteProperty: (_, k) => { all.delete(String(k)); return true; },
+      set: (_, k, v) => { put(String(k), v as string); return true; },
+      deleteProperty: (_, k) => { drop(String(k)); return true; },
       ownKeys: () => [...all.keys()],
       getOwnPropertyDescriptor: (_, k) => (all.has(String(k)) ? { configurable: true, enumerable: true, value: all.get(String(k)) } : undefined),
     }) as unknown as Storage;
   };
-  for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(window, name, { value: storage(), configurable: true });
-  const cookies = new Map<string, string>();
+  for (const [name, all] of [['localStorage', keeps.local], ['sessionStorage', keeps.session]] as const) Object.defineProperty(window, name, { value: storage(all), configurable: true });
+  const { cookies } = keeps;
   Object.defineProperty(document, 'cookie', {
     get: () => [...cookies].map(([name, value]) => (name ? `${name}=${value}` : value)).join('; '),
     set: (all: unknown) => {
@@ -136,6 +151,7 @@ function run(input: HarnessInput): void {
       const until = said.get('expires');
       const over = age !== undefined && /^-?\d+$/.test(age) ? Number(age) <= 0 : until !== undefined && Date.parse(until) <= Date.now();
       if (over) cookies.delete(name); else cookies.set(name, first.slice(at + 1).trim());
+      changed();
     },
     configurable: true,
   });
@@ -344,7 +360,11 @@ function run(input: HarnessInput): void {
     return sound;
   } as unknown as typeof Audio;
   /** What came as text, by a parser: pictures, and those of a style. */
-  const inStyle = (css: string): string => (/url\(/i.test(css) ? css.replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi, (whole: string, a?: string, b?: string, c?: string) => {
+  const inStyle = (css: string): string => inUrls(/@import/i.test(css) ? css.replace(/(@import\s+)(?:"([^"\n]*)"|'([^'\n]*)')/gi, (whole: string, begin: string, a?: string, b?: string) => {
+    const ref = a ?? b ?? '';
+    return asset(ref) === ref ? whole : `${begin}url("${asset(ref)}")`;
+  }) : css);
+  const inUrls = (css: string): string => (/url\(/i.test(css) ? css.replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi, (whole: string, a?: string, b?: string, c?: string) => {
     const ref = a ?? b ?? c ?? '';
     return asset(ref) === ref ? whole : `url("${asset(ref)}")`;
   }) : css);

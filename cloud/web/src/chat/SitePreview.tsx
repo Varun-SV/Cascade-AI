@@ -4,7 +4,7 @@ import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import { useSandboxKey } from '../sandbox/useSandboxKey.js';
 import { bundlePage, pageFor, sitePages } from '../preview/bundle.js';
 import { canContain, listen, outerPage, tell, TOO_OLD } from '../preview/frame.js';
-import { allowHosts, allowedHosts, inIt } from '../preview/hosts.js';
+import { allowHosts, allowedHosts, inIt, keep, withKept } from '../preview/hosts.js';
 import { useBackStep } from '../lib/back.js';
 
 interface Props {
@@ -32,7 +32,7 @@ export default function SitePreview({ sandbox, ...more }: Props) {
 function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Props['sandbox']> }) {
   const [pages, setPages] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; own: string[]; parts: string[]; turn: number; life: number | undefined } | null>(null);
+  const [made, setMade] = useState<{ same: string; srcdoc: string; page: string; missing: string[]; files: readonly string[]; own: readonly string[]; theirs: readonly string[]; parts: string[]; turn: number; life: number | undefined } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
@@ -59,12 +59,15 @@ function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Pro
           setPages((old) => (old.join('\n') === all.join('\n') ? old : all));
           const show = chosen && all.includes(chosen) ? chosen : all[0];
           if (!show) return;
-          const { html, missing, files: used, own, parts } = await bundlePage(show, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) });
+          const made = await bundlePage(show, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) });
           if (over()) return;
-          const srcdoc = outerPage(html, allowedHosts(sandbox, own));
+          const { html, files: used, own, theirs } = withKept(sandbox, made);
+          const hosts = allowedHosts(sandbox, own);
+          // By what the page is, and not by what it kept meanwhile.
+          const same = [made.html, ...hosts].join('\n');
           setFailed(canContain() ? null : TOO_OLD);
           // The same page again would only lose what the user did in it.
-          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, own, parts, turn, life }));
+          setMade((old) => (old && old.same === same && old.turn === turn ? old : { same, srcdoc: outerPage(html, hosts), page: show, missing: made.missing, files: used, own, theirs, parts: made.parts, turn, life }));
         } catch (e) {
           if (!over()) setFailed(e instanceof Error ? e.message : String(e));
         }
@@ -93,6 +96,7 @@ function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Pro
     return listen(el, (m) => {
       if (m.t === 'problem') setProblems((all) => (all.includes(m.text) || all.length >= 20 ? all : [...all, m.text]));
       if (m.t === 'blocked') setBlocked((all) => (all.includes(m.host) || all.length >= 20 ? all : [...all, m.host]));
+      if (m.t === 'kept' && made.life === sandbox.life) keep(sandbox, m.kept, made);
       if (m.t === 'link') {
         const to = pageFor(pages, m.path);
         if (to) { part.current = m.part; setChosen(to); }
@@ -110,7 +114,7 @@ function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Pro
         ask.current?.(`In ${made.page}, change this part (${m.selector}${m.text ? `, “${m.text}”` : ''}): `);
       }
     });
-  }, [made, pages]);
+  }, [made, pages, sandbox]);
 
   useBackStep(large, () => setLarge(false));
   useEffect(() => {

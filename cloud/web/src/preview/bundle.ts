@@ -36,6 +36,8 @@ export interface SitePage {
    * named here as they gave it, also where the page has a copy of it by another name.
    */
   files: string[];
+  /** Those of them that are the user's, by name. */
+  theirs: string[];
   /** The fingerprints of those that are the user's: a yes to a host stands for these, not for whatever has their name later. */
   own: string[];
   /** The names that a link can lead to within it: `about.html#team`. */
@@ -174,6 +176,8 @@ export function candidates(srcset: string): Array<{ ref: string; size: string }>
 /** The address that a file of the site believes to be at. */
 const siteUrl = (path: string): string => SITE + path.split('/').map(encodeURIComponent).join('/');
 
+/** Stands in the page where what the site kept goes (hosts.ts withKept). In quotes, it can be nowhere else before that. */
+export const KEPT_HERE = 'cascade-kept-here';
 /** Which file an element's address was, for a script that asks (harness.ts). */
 const FILE_MARK = 'data-cascade-file';
 
@@ -569,7 +573,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ site: SITE, mark: FILE_MARK, entry, assets, data, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));
@@ -577,5 +581,5 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // On the text and not on its elements: a template holds some that no selector finds.
   const whole = doc.documentElement.outerHTML.replace(new RegExp(FRAMES, 'gi'), '<$1x-frame');
   if (whole.length > 2 * most) throw tooLarge();
-  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...new Set([...theirs, ...inIt])], own: [...own], parts: [...doc.querySelectorAll('[id], a[name]')].slice(0, 5000).map((el) => el.id || el.getAttribute('name')!) };
+  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...new Set([...theirs, ...inIt])], theirs: [...theirs], own: [...own], parts: [...doc.querySelectorAll('[id], a[name]')].slice(0, 5000).map((el) => el.id || el.getAttribute('name')!) };
 }
