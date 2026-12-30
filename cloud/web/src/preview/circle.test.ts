@@ -31,6 +31,9 @@ describe('modules in a circle', () => {
     expect(of('many').code).toContain('export const list = [\n  1,\n];\n;cascade$tell();');
     expect(of('own').names).toEqual(['n']);
     expect(['a', 'own', 'count', 'set', 'pre', 'not'].map((n) => of(n).changing)).toEqual([[], [], ['n'], ['n'], ['m'], []]);
+    const odd = telling('cascade-site/</script>', all({ '</script>': 'export let $a = 0; $a++; export { $a as "</script>\u2028" };' }))!;
+    expect(odd.changing[0]).toBe('$a');
+    expect(odd.code.replace('export { $a as "</script>', '') + standIn('cascade-site/</script>', odd.names)).not.toMatch(/<\/script|\u2028(?!")/);
     expect(telling('cascade-site/bad', all({ bad: 'import {' }))).toBeNull();
     expect(standIn('cascade-site/a', ['b', 'default'])).toContain('export { x0 as "b", x1 as "default" };');
   });

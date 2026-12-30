@@ -293,6 +293,12 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed(html).querySelector('p')!.getAttribute('style')).toContain('data:image/png');
   });
 
+  it('takes in the captions of a video', async () => {
+    const { html, missing } = await bundlePage('index.html', site({ 'index.html': '<video src="a.mp4"><track src="a.vtt" kind="captions" default><track src="no.vtt"></video>', 'a.mp4': 'V', 'a.vtt': 'WEBVTT' }));
+    expect(parsed(html).querySelector('track')!.getAttribute('src')).toBe(`data:text/vtt;base64,${btoa('WEBVTT')}`);
+    expect(missing).toEqual(['no.vtt']);
+  });
+
   it('takes in what a template names, also one within another', async () => {
     const { html, missing } = await bundlePage('index.html', site({
       'index.html': '<template id="t"><link rel="stylesheet" href="theme.css"><img src="a.png"><template><p style="background:url(a.png)"></p><script src="late.js"></script></template></template>',

@@ -19,6 +19,7 @@ const FILES: Record<string, string> = {
 const later = document.createElement('script'); later.src = './js/later.js'; document.head.append(later);
 const work = new Worker('js/work.js'); work.onmessage = (e) => { document.body.dataset.worked = e.data; }; work.postMessage(20);
 const own = new Worker('js/work/own.js', { type: 'module' }); own.postMessage('hello'); own.onmessage = (e) => { document.body.dataset.own = e.data; }; own.onerror = (e) => { document.body.dataset.own = e.message || 'failed'; };
+const film = document.createElement('video'); film.innerHTML = '<track src="data/said.vtt" default>'; document.body.append(film); const lines = film.querySelector('track'); lines.track.mode = 'hidden'; lines.onload = () => { document.body.dataset.said = lines.track.cues.length + ' ' + lines.track.cues[0].text; }; lines.onerror = () => { document.body.dataset.said = 'failed'; };
 const round = new Worker('js/work/round.js', { type: 'module' }); round.postMessage(3); round.onmessage = (e) => { document.body.dataset.round = e.data; }; round.onerror = (e) => { document.body.dataset.round = e.message || 'failed'; };
 import('./late.js');
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
@@ -47,6 +48,7 @@ setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300
   'js/later.js': `document.body.dataset.later = document.currentScript.getAttribute('src');`,
   'js/work.js': `importScripts('work/add.js'); onmessage = (e) => postMessage(add(e.data));`,
   'js/work/add.js': `self.add = (n) => n + 1;`,
+  'data/said.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nHello',
   // Modules that import each other in a circle, one of them through a list of them all.
   'js/work/round.js': `import { run } from './all.js';\nexport const by = 2;\nonmessage = (e) => postMessage(run(e.data));`,
   'js/work/all.js': `export * from './run.js';\nexport { default as plus } from './plus.js';`,
@@ -118,7 +120,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '106'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '106'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');

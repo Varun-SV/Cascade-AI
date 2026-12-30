@@ -264,7 +264,7 @@ function run(input: HarnessInput): void {
   const { getAttribute, setAttribute, setAttributeNS } = Element.prototype;
   const takers: Array<[new () => Element, string]> = [
     [window.HTMLImageElement, 'src'], [window.HTMLImageElement, 'srcset'], [window.HTMLSourceElement, 'src'], [window.HTMLSourceElement, 'srcset'],
-    [window.HTMLScriptElement, 'src'], [window.HTMLMediaElement, 'src'], [window.HTMLVideoElement, 'poster'], [window.HTMLInputElement, 'src'], [window.HTMLLinkElement, 'href'],
+    [window.HTMLScriptElement, 'src'], [window.HTMLMediaElement, 'src'], [window.HTMLVideoElement, 'poster'], [window.HTMLTrackElement, 'src'], [window.HTMLInputElement, 'src'], [window.HTMLLinkElement, 'href'],
     [window.SVGImageElement, 'href'], [window.SVGImageElement, 'xlink:href'],
   ];
   const takes = (el: Element, name: string): boolean => takers.some(([kind, one]) => one === name && el instanceof kind);
@@ -416,7 +416,7 @@ function run(input: HarnessInput): void {
   const watcher = new MutationObserver((all) => {
     for (const m of all) {
       if (m.type === 'attributes' || m.target instanceof HTMLStyleElement) fill(m.target as Element);
-      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, image, audio, video, source, link, style, input, [style*=url], [style*=image-set]')) fill(one); }
+      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const one of n.querySelectorAll('img, image, audio, video, track, source, link, style, input, [style*=url], [style*=image-set]')) fill(one); }
     }
   });
   const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] };
@@ -719,6 +719,11 @@ function run(input: HarnessInput): void {
 
 /** In a check nobody scrolls: what would only appear on the way down is there at once. */
 function atOnce(): void {
+  // A 3D scene is gone from its canvas once it has been shown, unless it is kept from the beginning. The picture is taken later.
+  const { getContext } = HTMLCanvasElement.prototype;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, how?: object) {
+    return getContext.call(this, kind, /webgl/.test(kind) ? { ...how, preserveDrawingBuffer: true } : how);
+  } as typeof getContext;
   // No class: a compiler could put a helper into it that the page does not have.
   window.IntersectionObserver = function (this: object, fn: IntersectionObserverCallback) {
     const self = Object.assign(this, {

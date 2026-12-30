@@ -486,10 +486,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
             if (a.name === 'id') one.setAttribute('id', front + a.value);
             else if (a.value.includes('#') && (/href$/.test(a.name) || /url\(/i.test(a.value))) one.setAttribute(a.name, named(a.value));
           }
-          if (/^style$/i.test(one.tagName)) one.textContent = named(one.textContent ?? '');
+          // Its styles are for this collection alone: two of them, and the page, may use the same classes.
+          if (/^style$/i.test(one.tagName)) one.textContent = 'CSSScopeRule' in globalThis ? `@scope ([data-cascade-drawings="${front}"]) {${named(one.textContent ?? '')}}` : named(one.textContent ?? '');
         }
         here.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden');
         here.setAttribute('aria-hidden', 'true');
+        here.setAttribute('data-cascade-drawings', front);
         doc.body.prepend(here);
       }
       el.setAttribute(name, `#${collections.get(path)!}${part}`);
@@ -499,7 +501,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   for (const el of everywhere('*')) {
     for (const { name, value } of [...el.attributes]) if (/^on[a-z]/i.test(name) && value) el.setAttribute(name, await wire(value, entry));
   }
-  for (const el of everywhere('img[src], source[src], video[src], audio[src], input[src], video[poster]')) {
+  for (const el of everywhere('img[src], source[src], video[src], audio[src], track[src], input[src], video[poster]')) {
     for (const name of ['src', 'poster']) {
       const ref = el.getAttribute(name);
       if (!ref) continue;

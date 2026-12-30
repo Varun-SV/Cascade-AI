@@ -30,14 +30,16 @@ export function inCircle(texts: ReadonlyMap<string, string>): string[] {
   });
 }
 
+/** A text as it stands in code, also where that is in a page. */
+const quoted = (text: string): string => JSON.stringify(text).replace(/[<>/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 /** Under which a module and its stand-in find each other. Not its name: names in the text become addresses. */
-const key = (name: string): string => JSON.stringify(name.replace(/^cascade-site\//, ''));
+const key = (name: string): string => quoted(name.replace(/^cascade-site\//, ''));
 
 const nameIn = (quoted: string): string => { try { return JSON.parse(quoted) as string; } catch { return ''; } };
 
 /** Whether the text gives a variable another value after its first. */
 function changes(name: string, text: string): boolean {
-  const own = name.replace(/\$/g, '\\$');
+  const own = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   if (!new RegExp(`\\b(?:let|var)\\s[^;]{0,500}?(?<![\\w$.])${own}(?![\\w$])`).test(text)) return false;
   const first = text.search(new RegExp(`(?<![\\w$.])${own}(?![\\w$])`));
   const declared = (at: number): boolean => { const before = text.slice(Math.max(0, at - 500), at); return /(?:let|var)\s+$/.test(before) || (at === first && /(?:let|var)\s[^;]*$/.test(before)); };
@@ -76,7 +78,7 @@ export function telling(name: string, texts: ReadonlyMap<string, string>): { cod
         const from = other(passed);
         const said = text.slice(passed.ss, passed.s);
         const was = [...said.matchAll(/([\w$]+|\*)\s+as\s+([\w$]+)/g)].find((m) => m[2] === e.n)?.[1] ?? e.n;
-        gets.set(e.n, was === '*' ? from : `${from}[${JSON.stringify(was)}]`);
+        gets.set(e.n, was === '*' ? from : `${from}[${quoted(was)}]`);
         continue;
       }
       const begin = /export\s+$/.exec(text.slice(Math.max(0, e.s - 200), e.s));
@@ -94,7 +96,7 @@ export function telling(name: string, texts: ReadonlyMap<string, string>): { cod
     }
     for (const i of imports) {
       if (!STAR.test(text.slice(i.ss, i.se))) continue;
-      for (const n of exportsOf(nameIn(text.slice(i.s - 1, i.e + 1)), texts, [name])) if (n !== 'default' && !gets.has(n)) gets.set(n, `${other(i)}[${JSON.stringify(n)}]`);
+      for (const n of exportsOf(nameIn(text.slice(i.s - 1, i.e + 1)), texts, [name])) if (n !== 'default' && !gets.has(n)) gets.set(n, `${other(i)}[${quoted(n)}]`);
     }
     let code = '';
     let at = 0;
@@ -108,4 +110,4 @@ export function telling(name: string, texts: ReadonlyMap<string, string>): { cod
 
 /** The text of what stands in for it. */
 export const standIn = (name: string, names: readonly string[]): string =>
-  `let ${names.map((_, i) => `x${i}`).join(', ') || 'x'};\n(globalThis.cascadeCircles ??= {})[${key(name)}] = (all) => { [${names.map((_, i) => `x${i}`).join(', ')}] = all; };\nexport { ${names.map((n, i) => `x${i} as ${JSON.stringify(n)}`).join(', ')} };`;
+  `let ${names.map((_, i) => `x${i}`).join(', ') || 'x'};\n(globalThis.cascadeCircles ??= {})[${key(name)}] = (all) => { [${names.map((_, i) => `x${i}`).join(', ')}] = all; };\nexport { ${names.map((n, i) => `x${i} as ${quoted(n)}`).join(', ')} };`;
