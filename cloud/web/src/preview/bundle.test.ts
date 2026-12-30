@@ -434,6 +434,18 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(decoded(by['cascade-site/js/main.js']!)).toBe(`import("cascade-site/js/a.js").then(() => import(globalThis.cascadeImport(new URL('./b.js', ${own}), ${own}))); import(globalThis.cascadeImport(${own}, ${own})); import(globalThis.cascadeImport(at ? './a.js' : (await import("cascade-site/js/a.js")).other, ${own}) // or that\n); import(globalThis.cascadeImport(await import(globalThis.cascadeImport(name, ${own})), ${own}));`);
     expect(by).toHaveProperty(['https://site.invalid/js/b.js']);
 
+    // Names of the page's own map, also those for some modules only and those for a folder.
+    const byMap = await bundlePage('index.html', site({
+      'index.html': `<script type="importmap">{"imports":{"feature":"./feature.js","lib/":"./libs/","far":"https://a.test/far.js"},"scopes":{"./js/":{"feature":"./js/own.js"}}}</script><script>const name = 'feature'; import(name)</script>`,
+      'feature.js': '1', 'js/own.js': '2', 'libs/a.js': '3', 'libs/deep/b.js': '4', 'other.js': '5',
+    }));
+    const given = /"names":(\[.*?\]\]),"drawings"/.exec(byMap.html.replace(/&quot;/g, '"'))![1]!;
+    expect(JSON.parse(given)).toEqual([
+      ['https://site.invalid/js/', { feature: 'cascade-site/js/own.js' }],
+      ['', { feature: 'cascade-site/feature.js', 'lib/': 'https://site.invalid/libs/', far: 'https://a.test/far.js' }],
+    ]);
+    expect(byMap.files.sort()).toEqual(['feature.js', 'index.html', 'js/own.js', 'libs/a.js', 'libs/deep/b.js']);
+
     // Names put together: all that they can be, and nothing of the user's.
     const { files: all } = await bundlePage('index.html', site({
       'index.html': '<script type="module" src="js/main.js"></script>',

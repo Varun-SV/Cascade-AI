@@ -8,7 +8,7 @@ import { PASS, startModel, type Say } from './model';
 // A website that a run builds in the sandbox is live in the chat, and the run looks at it with view_image. With the
 // real Python sandbox and the real frames, in this browser.
 
-const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html#team">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script><script src="js/draw.js"></script><script src="js/swap.js"></script>`;
+const HOME = `<!doctype html><title>Bakery</title><script type="importmap">{"imports":{"app/extra":"./js/lazy/more.js"}}</script><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html#team">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script><script src="js/draw.js"></script><script src="js/swap.js"></script>`;
 const FILES: Record<string, string> = {
   'index.html': HOME,
   'css/main.css': 'body{background:rgb(1, 2, 3);color:#fff}',
@@ -27,6 +27,7 @@ import(/* webpackChunkName: "m" */ new URL('./lazy/more.js', new URL(document.ba
 for (const mode of ['open', 'closed']) customElements.define('nav-' + mode, class extends HTMLElement { connectedCallback() { this.attachShadow({ mode }).innerHTML = '<a href="about.html"><b>By ' + mode + '</b></a>'; this.style.display = 'block'; } });
 document.body.insertAdjacentHTML('beforeend', '<nav-open></nav-open><nav-closed></nav-closed><a href="cart">Cart</a><p onclick="event.stopPropagation()"><a href="about.html">Stopped</a></p>');
 addEventListener('click', (e) => { const to = e.target.closest?.('a[href="cart"]'); if (to && !e.defaultPrevented) { e.preventDefault(); document.body.dataset.routed = to.getAttribute('href'); } });
+const mapped = 'app/' + 'extra'; import(mapped).then((m) => { document.body.dataset.mapped = m.default; }, (e) => { document.body.dataset.mapped = e.message; });
 const far = new Worker('js/work/far.js', { type: 'module' }); far.onmessage = (e) => { document.body.dataset.far = e.data; }; far.onerror = (e) => { document.body.dataset.far = e.message || 'failed'; };
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
@@ -132,7 +133,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '1106'], ['lazy', 'lazy 12'], ['far', '2 4'], ['url', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '1106'], ['lazy', 'lazy 12'], ['far', '2 4'], ['url', '2'], ['mapped', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');

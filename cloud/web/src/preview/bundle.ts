@@ -585,8 +585,25 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // What a script may ask for while the page runs: other scripts that it puts in, with what those ask for,
   // pictures it names, and data for its fetch().
   const assets: Record<string, string> = {};
+  let mapped: HarnessInput['names'] | undefined;
   for (let more = true; more;) {
     more = false;
+    // Where a script makes the name, it may be one of the map. What that leads to is there as well then.
+    if (loose && !mapped) {
+      mapped = [];
+      for (const [where, map] of [...scopes, ['', imports] as [string, Names]]) {
+        const leads: Names = {};
+        for (const [name, to] of Object.entries(map)) {
+          const path = find(to.endsWith('/') ? `${to}x` : to, entry);
+          if (path === null) leads[full(name, entry)] = to;
+          else if (to.endsWith('/')) {
+            for (const { path: one } of source.files) if (one.startsWith(path.slice(0, -1)) && /\.m?js$/i.test(one) && isOwn(one) && !isGiven(one)) asked.add(one);
+            leads[full(name, entry)] = siteUrl(path.slice(0, -1));
+          } else if (sizes.has(path)) { await addModule(path); leads[full(name, entry)] = moduleName(path); }
+        }
+        mapped.push([where, leads]);
+      }
+    }
     const words = js.join('\n');
     const by = namedBy(words, entry);
     for (const path of source.files.map((f) => f.path)) {
@@ -674,7 +691,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (Object.keys(modules).length || Object.keys(imports).length || loose) {
     first('script', inScript(JSON.stringify({ imports: { ...byAddress, ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));

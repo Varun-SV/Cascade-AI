@@ -36,6 +36,10 @@ const same: Array<[name: string, html: string, plain: string, other: string]> = 
   ['a scrolled list with a heading that does not stick yet', `${box(`<div style="height:100px;background:#eee"></div><div style="position:sticky;top:0;height:30px;background:#222"></div>${rows(0, 20)}`)}<script>b.scrollTop = 60</script>`, box(`<div style="height:40px;background:#eee"></div><div style="height:30px;background:#222"></div>${rows(0, 20)}`), box(`<div style="height:100px;background:#eee"></div>${rows(0, 20)}`)],
   ['a scrolled list with a heading that sticks within a part', `${box(`<section>${rows(0, 4)}</section><section><div style="position:sticky;top:0;height:30px;background:#222"></div>${rows(4, 20)}</section>`)}<script>b.scrollTop = 240</script>`, box(`<div style="height:30px;background:#222"></div>${rows(8, 20)}`), box(rows(8, 20))],
   ['a scrolled list with something moved in it', `${box(`<div style="translate:40px 20px;height:30px;width:60px;background:#222"></div><div style="translate:50%;height:30px;width:60px;background:#c33"></div>${rows(0, 20)}`)}<script>b.scrollTop = 10</script>`, box(`<div style="margin:10px 0 0 40px;height:30px;width:60px;background:#222"></div><div style="margin:-20px 0 0 30px;height:30px;width:60px;background:#c33;position:relative"></div>${rows(0, 20)}`), box(rows(0, 20))],
+  ['a scrolled list whose parts are placed by it', `${box(`<section style="height:200px;background:#eee"><i style="position:absolute;left:20px;top:70px;width:30px;height:30px;background:#c33"></i></section>${rows(0, 9)}`)}<script>b.scrollTop = 50</script>`, box(`<section style="height:150px;background:#eee"><i style="position:absolute;left:20px;top:20px;width:30px;height:30px;background:#c33"></i></section>${rows(0, 9)}`), box(`<section style="height:150px;background:#eee"></section>`)],
+  ['a scrolled row that is laid out with flex', '<div id="b" style="display:flex;gap:10px;padding:5px;width:150px;overflow:hidden;border:2px solid">' + [1, 2, 3, 4].map((n) => `<i style="flex:0 0 80px;height:40px;background:${n % 2 ? 'red' : 'blue'}"></i>`).join('') + '</div><script>b.scrollLeft = 60</script>', '<div style="padding:5px;width:150px;height:40px;overflow:hidden;border:2px solid;position:relative">' + [1, 2, 3, 4].map((n) => `<i style="position:absolute;left:${5 + (n - 1) * 90 - 60}px;width:80px;height:40px;background:${n % 2 ? 'red' : 'blue'}"></i>`).join('') + '</div>', '<div style="width:150px;height:40px;border:2px solid;padding:5px"></div>'],
+  ['a button that stays on screen', '<div style="height:900px;background:#eee"></div><i style="position:fixed;bottom:20px;right:20px;width:40px;height:40px;background:#c33"></i><b style="position:fixed;inset:0;z-index:-1;background:#3c3"></b>', '<style>html{overflow:hidden}</style><div style="height:900px;background:#eee"></div><i style="position:absolute;top:160px;left:340px;width:40px;height:40px;background:#c33"></i><b style="position:absolute;left:0;top:0;width:400px;height:220px;z-index:-1;background:#3c3"></b>', '<div style="height:900px;background:#eee"></div>'],
+  ['a font from a stylesheet that lets a page read it', `<link rel="stylesheet" crossorigin="anonymous" href="https://pics.test/fonts.css">${mine}`, `<style>${face}</style>${mine}`, mine],
   ['a font from a stylesheet that another imports', `<style>@import url("https://pics.test/all.css") screen;</style>${mine}`, `<style>${face}</style>${mine}`, mine],
   ['pictures from a host that was allowed', '<style>p{width:40px;height:40px;background:url(https://pics.test/dot.svg?a=1&b=2)}</style><img src="https://pics.test/dot.svg"><p></p>', '<style>p{width:40px;height:40px;background:url(dot.svg)}</style><img src="dot.svg"><p></p>', '<img width="40" height="40"><p></p>'],
   ['a font from a host that was allowed', `<link rel="stylesheet" href="https://pics.test/fonts.css">${mine}`, `<style>${face}</style>${mine}`, mine],
@@ -105,7 +109,7 @@ for (const [name, html, plain, other] of same) test(`the picture shows ${name} a
     return (await checkPage(bundled.html, { width: 400, height: 220, hosts: ['pics.test'] })).picture;
   }, { html, font, DOT });
   const from = [...html.matchAll(/https:\/\/pics\.test([^"')]*)/g)].map((m) => m[1]!);
-  const it = await answered(asked, html.includes('.css') ? [...from, '/fonts.css', '/files/latin.woff2'] : from, () => picture(html));
+  const it = await answered(asked, html.includes('crossorigin') ? ['/files/latin.woff2'] : html.includes('.css') ? [...from, '/fonts.css', '/files/latin.woff2'] : from, () => picture(html));
   expect([...asked.keys()].filter((path) => path.includes('greek'))).toEqual([]);
   const [as, not] = [await picture(plain), await picture(other)];
   if (it !== as) for (const [which, one] of [['it', it], ['as', as]] as const) await test.info().attach(which, { contentType: 'image/png', body: Buffer.from(one.split(',')[1]!, 'base64') });
@@ -173,6 +177,50 @@ test('a picture comes in time and with what fits, however much the page has from
   expect(it.took).toBeLessThan(11_000);
   // The one that fits is there.
   expect(it.picture).not.toBe((await look('<img width="40" height="40"><img width="40" height="40"><img width="40" height="40">')).picture);
+});
+
+test('stylesheets that import others share one queue and one time, and leave some for the rest', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  const asked = new Map<string, number>();
+  let now = { open: 0, most: 0 };
+  // Five that each import five, and each of those a chain. For the picture each takes half a second.
+  await page.route('https://pics.test/**', async (r) => {
+    const { pathname } = new URL(r.request().url());
+    const again = count(asked, r.request().url()) > 1;
+    const depth = pathname.split('-').length;
+    const css = pathname.endsWith('.css');
+    if (again && css) { const mine = now; mine.most = Math.max(mine.most, ++mine.open); await new Promise((ok) => { setTimeout(ok, 500); }); mine.open--; }
+    const inner = depth === 1 ? [0, 1, 2, 3, 4] : depth < 4 ? [0] : [];
+    await r.fulfill({ contentType: css ? 'text/css' : 'image/svg+xml', headers: { 'access-control-allow-origin': '*' }, body: css ? `${inner.map((n) => `@import "${pathname.slice(1, -4)}-${n}.css";`).join('')}@font-face{font-family:Mine;src:url(data:font/woff2;base64,${font})}` : DOT }).catch(() => {});
+  });
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const { without, took } = await answered(asked, ['/dot.svg', '/s0.css', '/s4.css'], () => { now = { open: 0, most: 0 }; return page.evaluate(async (html) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ without?: string[] }> } }).preview;
+    const begun = performance.now();
+    const look = await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { hosts: ['pics.test'] });
+    return { without: look.without ?? [], took: performance.now() - begun };
+  }, `<!doctype html>${[0, 1, 2, 3, 4].map((n) => `<link rel="stylesheet" href="https://pics.test/s${n}.css">`).join('')}${mine}<img src="https://pics.test/dot.svg">`); });
+  expect(now.most).toBeGreaterThan(1);
+  expect(now.most).toBeLessThanOrEqual(6);
+  expect(took).toBeLessThan(8_000);
+  // Some did not come in time and are named. The picture beside them did.
+  expect(without.length).toBeGreaterThan(0);
+  expect(without.filter((one) => !one.endsWith('.css (its fonts)'))).toEqual([]);
+});
+
+test('further down, what stays on screen is on that screen', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const picture = (html: string, screen: number) => page.evaluate(async ({ html, screen }) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string }> } }).preview;
+    return (await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { width: 400, height: 200, screen })).picture;
+  }, { html: `<!doctype html><style>body{margin:0}</style>${html}`, screen });
+  const floor = '<div style="height:200px;background:#eee"></div><div style="height:200px;background:#ddd"></div><div style="height:200px;background:#ccc"></div>';
+  const it = await picture(`<header style="position:sticky;top:0;height:30px;margin-bottom:-30px;background:#36c"></header>${floor}<i id="i" style="position:fixed;right:10px;bottom:10px;width:40px;height:40px;background:#c33"></i><script>addEventListener('scroll', () => { i.style.background = '#3c3'; })</script>`, 2);
+  expect(it).toBe(await picture(`${floor}<header style="position:absolute;top:200px;left:0;width:400px;height:30px;background:#36c"></header><i style="position:absolute;left:350px;top:350px;width:40px;height:40px;background:#3c3"></i>`, 2));
+  expect(it).not.toBe(await picture(floor, 2));
 });
 
 test('a page begins in a window that has a size, also where its frame gets one later', async ({ page }) => {

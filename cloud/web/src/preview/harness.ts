@@ -15,6 +15,8 @@ export interface HarnessInput {
   drawings: Record<string, string>;
   /** Whether a script loads modules by names that it makes. */
   loose: boolean;
+  /** For those: where the page's import map leads. Each part with the address that it counts for, '' for all. */
+  names: Array<[where: string, map: Record<string, string>]>;
   /** Of modules that import each other in a circle, by name: the text for a worker, and what stands in for it. */
   circles: Record<string, Telling & { standIn: string }>;
   /** What the pages of the site kept so far, put in when the page is shown (hosts.ts withKept). A text: nothing. */
@@ -324,8 +326,15 @@ function run(input: HarnessInput): void {
   // A module by a name that a script makes: import(name). In the page's import map it stands by its address alone, without what may follow that.
   Object.defineProperty(window, 'cascadeImport', { value: (ref: unknown, base: string): string => {
     const name = String(ref);
-    if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name)) return name;
-    const url = new URL(name, base).href;
+    const address = /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name);
+    const url = address ? new URL(name, base).href : name;
+    // The page's own map first, the narrowest of its parts before the others.
+    for (const [where, map] of input.names) {
+      if (where && where !== base && !(where.endsWith('/') && base.startsWith(where))) continue;
+      const begin = url in map ? url : Object.keys(map).filter((one) => one.endsWith('/') && url.startsWith(one)).sort((a, b) => b.length - a.length)[0];
+      if (begin !== undefined) { const to = map[begin]! + url.slice(begin.length); return to.startsWith(input.site) ? to.split(/[?#]/)[0]! : to; }
+    }
+    if (!address) return name;
     return url.startsWith(input.site) ? url.split(/[?#]/)[0]! : url;
   } });
   // A worker is a script of its own, without the page's import map and without all that is done here. So its
@@ -612,10 +621,12 @@ function run(input: HarnessInput): void {
     // As text in the picture, once for each place that has it.
     let room = 64_000_000;
     const without: string[] = [];
-    /** Null: it is not there, so the page has not got it either. */
-    const take = async (url: string, most = 5_000): Promise<{ bytes: Uint8Array; type: string } | null> => {
+    /** Null: it is not there, so the page has not got it either. `last`: when it has to be there. */
+    const take = async (url: string, last = until): Promise<{ bytes: Uint8Array; type: string } | null> => {
+      const left = last - performance.now();
+      if (left <= 0) throw new Error('too late');
       const stop = new AbortController();
-      const late = setTimeout(() => stop.abort(), Math.max(0, Math.min(most, until - performance.now())));
+      const late = setTimeout(() => stop.abort(), left);
       let mine = 0;
       try {
         const answer = await fetch(url, { signal: stop.signal });
@@ -641,11 +652,16 @@ function run(input: HarnessInput): void {
         throw e;
       } finally { clearTimeout(late); }
     };
-    /** `fn` for each, a few at a time. */
-    const each = async <T>(all: readonly T[], fn: (one: T) => Promise<void>): Promise<void> => {
+    /** `fn` for each, six at a time. It may add to them. */
+    const each = <T>(all: readonly T[], fn: (one: T) => Promise<void>): Promise<void> => new Promise((ok) => {
       let next = 0;
-      await Promise.all(Array.from({ length: 6 }, async () => { while (next < all.length) await fn(all[next++]!); }));
-    };
+      let open = 0;
+      const go = (): void => {
+        while (open < 6 && next < all.length) { open++; void fn(all[next++]!).finally(() => { open--; go(); }); }
+        if (!open && next >= all.length) ok();
+      };
+      go();
+    });
     /** Puts data in place of an address, as long as there is room. */
     const put = (data: string, address: string, said: string): string => {
       if (room < data.length) { if (!without.includes(said)) without.push(said); return address; }
@@ -657,6 +673,9 @@ function run(input: HarnessInput): void {
   const draw = async (top: number, height: number): Promise<{ picture: string; width: number; height: number; full: number; without: string[] }> => {
     // A page counts as loaded while its fonts are still on their way.
     await Promise.race([document.fonts.ready, wait(3_000)]);
+    // Further down, the page is scrolled there, as somebody would who looks at it: what sticks or listens to that is where it is then.
+    const was = scrollY;
+    if (top !== was) { scrollTo({ top, behavior: 'instant' }); await wait(150); }
     for (const a of document.getAnimations?.() ?? []) { try { a.finish(); } catch { a.cancel(); } }
     const width = innerWidth;
     const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
@@ -676,27 +695,33 @@ function run(input: HarnessInput): void {
     };
     let count = 0;
     let pseudo = '';
-    /** Where an element is scrolled, what is in it has moved by as much. A copy cannot be scrolled, so its contents move. */
-    const moved = (to: Node, child: Node, within: Element): Node => {
-      const x = within === document.body ? 0 : within.scrollLeft;
-      const y = within === document.body ? 0 : within.scrollTop;
-      if (!x && !y) return to;
-      if (!(child instanceof Element)) {
-        if (!child.textContent?.trim()) return to;
-        const line = document.createElement('span');
-        line.style.cssText = `position:relative;left:${-x}px;top:${-y}px`;
-        line.append(to);
-        return line;
-      }
-      const cs = getComputedStyle(child);
-      if (cs.position === 'fixed') return to;
-      const { style } = to as HTMLElement;
-      if (cs.display === 'inline' && cs.position === 'static') style.cssText += `position:relative;left:${-x}px;top:${-y}px;`; else {
-        // With what it has of its own.
-        const [own = '0px', down = '0px', deep = ''] = cs.translate && cs.translate !== 'none' ? cs.translate.match(/(?:[^\s(]|\([^)]*\))+/g) ?? [] : [];
-        style.cssText += `translate:calc(${own} - ${x}px) calc(${down} - ${y}px) ${deep};`;
-      }
-      return to;
+    /**
+     * Where an element is scrolled, what is in it has moved by as much. A copy cannot be scrolled. So it gets one box
+     * within, as it is itself but without its edges, that has all of it and lies that much higher.
+     */
+    const scrolled = (from: Element, to: Element, cs: CSSStyleDeclaration): Element => {
+      const { scrollLeft: x, scrollTop: y } = from;
+      if ((!x && !y) || from === document.body || !(from instanceof HTMLElement) || from instanceof HTMLTextAreaElement || from instanceof HTMLSelectElement || from instanceof HTMLInputElement) return to;
+      const box = document.createElement('div');
+      // What is placed by this element has moved, and what is placed by one around it has not.
+      const places = cs.position !== 'static' || holds(cs);
+      const shift = places ? `position:relative;inset:auto;left:${-x}px;top:${-y}px;margin:0;` : `position:static;margin:${-y}px ${cs.direction === 'rtl' ? x : 0}px 0 ${cs.direction === 'rtl' ? 0 : -x}px;`;
+      box.setAttribute('style', `${styleOf(cs)}${/^(inline-)?(flex|grid)$/.test(cs.display) ? `display:${cs.display.replace('inline-', '')}` : 'display:flow-root'};${shift}box-sizing:border-box;width:${from.clientWidth}px;height:${from.clientHeight}px;min-width:0;max-width:none;min-height:0;max-height:none;border:0;overflow:visible;background:none;box-shadow:none;outline:none;float:none;z-index:auto;opacity:1;transform:none;translate:none;rotate:none;scale:none;perspective:none;filter:none;backdrop-filter:none;clip-path:none;mask:none;contain:none;will-change:auto;mix-blend-mode:normal;animation:none;transition:none;`);
+      // As text: a browser that reads and writes a style that begins with `all` leaves some of it out.
+      setAttribute.call(to, 'style', `${getAttribute.call(to, 'style')!}display:${cs.display.startsWith('inline') ? 'inline-block' : 'block'};box-sizing:border-box;width:${from.offsetWidth}px;height:${from.offsetHeight}px;padding:0;`);
+      const cp = getAttribute.call(to, 'data-cp');
+      if (cp !== null) { to.removeAttribute('data-cp'); setAttribute.call(box, 'data-cp', cp); }
+      to.append(box);
+      return box;
+    };
+    /** Whether an element is what others within it are placed by, also those that are otherwise by the window. */
+    const holds = (cs: CSSStyleDeclaration): boolean => [cs.transform, cs.translate, cs.rotate, cs.scale, cs.perspective, cs.filter, cs.backdropFilter].some((v) => Boolean(v) && v !== 'none')
+      || /paint|layout|strict|content/.test(cs.contain) || /transform|translate|rotate|scale|perspective|filter/.test(cs.willChange);
+    /** What is placed by the window stands where that is now. In the copy there is only the whole page. */
+    const pinned = (from: Element, cs: CSSStyleDeclaration): string => {
+      if (cs.position !== 'fixed') return '';
+      for (let up = from.parentElement ?? (from.getRootNode() as ShadowRoot).host; up; up = up.parentElement ?? (up.getRootNode() as ShadowRoot).host) if (holds(getComputedStyle(up))) return '';
+      return `inset:auto;left:${parseFloat(cs.left) || 0}px;top:${(parseFloat(cs.top) || 0) + scrollY}px;`;
     };
     /** How far an element that sticks has moved for that, down here also from within others. Its copy has no edge to stick to, so it is put there. */
     const stuck = (from: Element, cs: CSSStyleDeclaration): string => {
@@ -775,7 +800,7 @@ function run(input: HarnessInput): void {
       }
       if (from instanceof HTMLOptionElement) to.toggleAttribute('selected', from.selected);
       if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
-      to.setAttribute('style', styleOf(cs) + stuck(from, cs));
+      to.setAttribute('style', styleOf(cs) + stuck(from, cs) + pinned(from, cs));
       for (const which of ['::before', '::after']) {
         const ps = getComputedStyle(from, which);
         if (ps.content && ps.content !== 'none' && ps.content !== 'normal') {
@@ -786,13 +811,15 @@ function run(input: HarnessInput): void {
       // As it is seen: a component's inside, with what the page puts into its slots.
       const inside = insides.get(from) ?? from.shadowRoot;
       const slotted = from instanceof HTMLSlotElement ? from.assignedNodes({ flatten: true }) : [];
-      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) to.appendChild(moved(k, c, from)); }
+      const into = scrolled(from, to, cs);
+      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) into.appendChild(k); }
       return to;
     };
     const rootStyle = getComputedStyle(document.documentElement);
     const bodyStyle = getComputedStyle(document.body);
     const body = copy(document.body) as Element;
     plain.remove();
+    if (scrollY !== was) scrollTo({ top: was, behavior: 'instant' });
     let fonts = '';
     /** A font from elsewhere comes in many parts, of which a page loads those that it has letters for. */
     const inUse = (r: CSSFontFaceRule): boolean => [...document.fonts].some((f) => {
@@ -800,10 +827,13 @@ function run(input: HarnessInput): void {
       return f.status === 'loaded' && same('font-family', f.family) && same('font-style', f.style) && same('unicode-range', f.unicodeRange) && same('font-weight', f.weight);
     });
     // Also those within a layer, or a condition where that is met.
-    const faces = (rules: CSSRuleList): void => {
+    const faces = (rules: CSSRuleList, base: string | null): void => {
       for (const r of rules) {
-        if (r instanceof CSSFontFaceRule) { if (!r.cssText.includes('https://') || inUse(r)) fonts += r.cssText; }
-        else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules);
+        if (r instanceof CSSFontFaceRule) {
+          const css = base === null ? r.cssText : r.cssText.replace(/url\(\s*["']?(?!data:|blob:)([^"')\s]+)["']?\s*\)/gi, (whole, ref: string) => { try { return `url("${new URL(ref, base).href}")`; } catch { return whole; } });
+          if (!css.includes('https://') || inUse(r)) fonts += css;
+        }
+        else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules, base);
       }
     };
     const { take, each, put, without } = allowance();
@@ -825,25 +855,28 @@ function run(input: HarnessInput): void {
     };
     // From hosts that the user allowed, and that let a page read them. Not all of the time is for these.
     const texts = new Map<string, string | null>();
-    const load = async (href: string): Promise<void> => {
-      if (texts.has(href) || texts.size >= 40 || kept.has(new URL(href).host)) return;
+    const sheets = document.fonts.size ? [...document.styleSheets].flatMap(linked) : [];
+    // One time for all of them, also for what they import.
+    const last = performance.now() + 2_000;
+    await each(sheets, async (href) => {
+      if (texts.has(href) || kept.has(new URL(href).host)) return;
       texts.set(href, null);
       try {
-        const file = await take(href, 2_000);
+        if (texts.size > 60) throw new Error('too many');
+        const file = await take(href, last);
         if (!file) return;
         const css = new TextDecoder().decode(file.bytes);
         texts.set(href, css);
-        await each(importedBy(css, href), load);
+        sheets.push(...importedBy(css, href));
       } catch { if ([...document.fonts].some((f) => f.status === 'loaded')) without.push(`${href.slice(0, 280)} (its fonts)`); }
-    };
-    if (document.fonts.size) await each([...document.styleSheets].flatMap(linked), load);
+    });
     const seen = new Set<string>();
     const read = (css: string, base: string): void => {
       for (const href of importedBy(css, base)) { const other = seen.has(href) ? null : texts.get(href); seen.add(href); if (other) read(other, href); }
       try {
         const own = new CSSStyleSheet();
-        own.replaceSync(css.replace(/url\(\s*["']?(?!data:)([^"')\s]+)["']?\s*\)/gi, (_, ref: string) => `url("${new URL(ref, base).href}")`));
-        faces(own.cssRules);
+        own.replaceSync(css);
+        faces(own.cssRules, base);
       } catch { /* no stylesheet: it is drawn with the fonts there are */ }
     };
     const open = (sheet: CSSStyleSheet): void => {
@@ -851,7 +884,8 @@ function run(input: HarnessInput): void {
       const rules = rulesOf(sheet);
       if (!rules) { const own = textIn(sheet.href) ?? texts.get(sheet.href ?? ''); if (own) read(own, sheet.href!.startsWith('https:') ? sheet.href! : input.site); return; }
       for (const r of rules) if (r instanceof CSSImportRule && r.styleSheet) open(r.styleSheet);
-      faces(rules);
+      // What it names is meant from where it lies.
+      faces(rules, sheet.href?.startsWith('https:') ? sheet.href : null);
     };
     for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) open(sheet);
     for (const [face, from] of madeOf) {
@@ -871,7 +905,7 @@ function run(input: HarnessInput): void {
     const has = (cs: CSSStyleDeclaration): boolean => cs.backgroundImage !== 'none' || cs.backgroundColor !== clear;
     const from = has(rootStyle) ? rootStyle : bodyStyle;
     const ground = document.createElement('div');
-    ground.style.cssText = `all:initial;display:flow-root;width:${width}px;min-height:${Math.max(full, innerHeight)}px;direction:${rootStyle.direction};`;
+    ground.style.cssText = `all:initial;display:flow-root;width:${width}px;min-height:${Math.max(full, innerHeight)}px;isolation:isolate;direction:${rootStyle.direction};`;
     for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) ground.style.setProperty(p, from.getPropertyValue(p));
     if (from === bodyStyle) (body as HTMLElement).style.background = 'none';
     ground.append(body);
