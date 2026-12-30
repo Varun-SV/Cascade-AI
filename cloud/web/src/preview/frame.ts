@@ -52,7 +52,8 @@ export const outerPage = (html: string, hosts?: readonly string[], scripts = can
   `<!doctype html><meta http-equiv="Content-Security-Policy" content="${attribute(framePolicy(hosts))}"><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block;overflow:hidden;background:#fff}</style>`
   + `<iframe title="Website" sandbox="${scripts ? RIGHTS : ''}" srcdoc="${attribute(html)}"></iframe>`;
 
-export interface Drawn { picture: string; width: number; height: number; screen: number; screens: number }
+/** `without`: addresses that the page has something from which the picture cannot have. */
+export interface Drawn { picture: string; width: number; height: number; screen: number; screens: number; without?: string[] }
 export type PageMessage =
   | { t: 'loaded'; title: string }
   | { t: 'problem'; kind: 'error' | 'console' | 'missing'; text: string }
@@ -104,7 +105,7 @@ export function readMessage(data: unknown): PageMessage | null {
       if (words(m['error'], 1000)) return { t: 'drawn', id: m['id'], error: m['error'] };
       return words(m['picture'], 60_000_000) && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(m['picture'])
         && whole(m['width'], 4096) && whole(m['height'], 4096) && whole(m['screen'], 10_000) && whole(m['screens'], 10_000)
-        ? { t: 'drawn', id: m['id'], picture: m['picture'], width: m['width'], height: m['height'], screen: m['screen'], screens: m['screens'] } : null;
+        ? { t: 'drawn', id: m['id'], picture: m['picture'], width: m['width'], height: m['height'], screen: m['screen'], screens: m['screens'], ...(Array.isArray(m['without']) && m['without'].length ? { without: m['without'].slice(0, 20).filter((one) => words(one, 300)) } : {}) } : null;
     default: return null;
   }
 }

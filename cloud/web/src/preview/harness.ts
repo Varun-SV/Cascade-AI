@@ -52,10 +52,12 @@ function run(input: HarnessInput): void {
   addEventListener('unhandledrejection', (e) => problem('error', text(e.reason)));
   const { error } = console;
   console.error = (...args: unknown[]) => { problem('console', args.map(text).join(' ')); error.apply(console, args); };
+  /** Hosts that the page was kept from. */
+  const kept = new Set<string>();
   document.addEventListener('securitypolicyviolation', (e) => {
     try {
       const url = new URL(e.blockedURI);
-      if (url.protocol === 'https:' || url.protocol === 'http:' || url.protocol === 'wss:') say({ t: 'blocked', host: url.host });
+      if (url.protocol === 'https:' || url.protocol === 'http:' || url.protocol === 'wss:') { kept.add(url.host); say({ t: 'blocked', host: url.host }); }
     } catch { /* 'inline', 'eval': not an address */ }
   });
 
@@ -589,7 +591,7 @@ function run(input: HarnessInput): void {
     return `data:${type || 'application/octet-stream'};base64,${btoa(raw)}`;
   };
   const wait = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
-  const draw = async (top: number, height: number): Promise<{ picture: string; width: number; height: number; full: number }> => {
+  const draw = async (top: number, height: number): Promise<{ picture: string; width: number; height: number; full: number; without: string[] }> => {
     for (const a of document.getAnimations?.() ?? []) { try { a.finish(); } catch { a.cancel(); } }
     const width = innerWidth;
     const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
@@ -622,11 +624,21 @@ function run(input: HarnessInput): void {
         return line;
       }
       const cs = getComputedStyle(child);
-      // What sticks to an edge does not move, and stands there in the copy as well.
-      if (cs.position === 'fixed' || cs.position === 'sticky') return to;
+      if (cs.position === 'fixed') return to;
       const { style } = to as HTMLElement;
       if (cs.display === 'inline' && cs.position === 'static') style.cssText += `position:relative;left:${-x}px;top:${-y}px;`; else style.cssText += `translate:${-x}px ${-y}px;`;
       return to;
+    };
+    /** How far an element that sticks has moved for that, down here also from within others. Its copy has no edge to stick to, so it is put there. */
+    const stuck = (from: Element, cs: CSSStyleDeclaration): string => {
+      if (cs.position !== 'sticky' || !(from instanceof HTMLElement || from instanceof SVGElement)) return '';
+      const at = from.getBoundingClientRect();
+      const was = getAttribute.call(from, 'style');
+      from.style.setProperty('position', 'relative', 'important');
+      from.style.setProperty('inset', 'auto', 'important');
+      const own = from.getBoundingClientRect();
+      if (was === null) from.removeAttribute('style'); else setAttribute.call(from, 'style', was);
+      return `position:relative;inset:auto;left:${at.left - own.left}px;top:${at.top - own.top}px;`;
     };
     const hidden: Element[] = [];
     const inherited = /^(clip-rule|color|cursor|direction|fill|font|image-rendering|letter|line-height|marker|paint-order|pointer-events|shape-rendering|stroke|text-(align|anchor|indent|rendering|shadow|transform)|visibility|white-space|word|writing-mode)/;
@@ -680,7 +692,7 @@ function run(input: HarnessInput): void {
           to.setAttribute('src', c.toDataURL());
         } catch { /* a picture of another site in it: left empty */ }
       } else to = from.cloneNode(false) as Element;
-      if (from instanceof HTMLImageElement) { to.removeAttribute('srcset'); to.removeAttribute('loading'); if (from.currentSrc.startsWith('data:')) to.setAttribute('src', from.currentSrc);
+      if (from instanceof HTMLImageElement) { to.removeAttribute('srcset'); to.removeAttribute('loading'); if (/^(data|https):/.test(from.currentSrc)) to.setAttribute('src', from.currentSrc);
         // One that a script made is only known in this document, and often not even there any more once it is shown.
         if (from.currentSrc.startsWith('blob:') && from.naturalWidth) {
           try {
@@ -694,7 +706,7 @@ function run(input: HarnessInput): void {
       }
       if (from instanceof HTMLOptionElement) to.toggleAttribute('selected', from.selected);
       if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
-      to.setAttribute('style', styleOf(cs));
+      to.setAttribute('style', styleOf(cs) + stuck(from, cs));
       for (const which of ['::before', '::after']) {
         const ps = getComputedStyle(from, which);
         if (ps.content && ps.content !== 'none' && ps.content !== 'normal') {
@@ -713,10 +725,15 @@ function run(input: HarnessInput): void {
     const body = copy(document.body) as Element;
     plain.remove();
     let fonts = '';
+    /** A font from elsewhere comes in many parts, of which a page loads those that it has letters for. */
+    const inUse = (r: CSSFontFaceRule): boolean => [...document.fonts].some((f) => {
+      const same = (name: string, value: string): boolean => (r.style.getPropertyValue(name) || value).replace(/["'\s]/g, '').toLowerCase() === value.replace(/["'\s]/g, '').toLowerCase();
+      return f.status === 'loaded' && same('font-family', f.family) && same('font-style', f.style) && same('unicode-range', f.unicodeRange) && same('font-weight', f.weight);
+    });
     // Also those within a layer, or a condition where that is met.
     const faces = (rules: CSSRuleList): void => {
       for (const r of rules) {
-        if (r instanceof CSSFontFaceRule) fonts += r.cssText;
+        if (r instanceof CSSFontFaceRule) { if (!r.cssText.includes('https://') || inUse(r)) fonts += r.cssText; }
         else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules);
       }
     };
@@ -726,6 +743,15 @@ function run(input: HarnessInput): void {
         // One of the site's own files came as data, and a browser takes that for another site's.
         const data = /^data:text\/css;base64,(.*)$/s.exec(sheet.href ?? '')?.[1];
         if (data) { const own = new CSSStyleSheet(); own.replaceSync(new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))); faces(own.cssRules); }
+        // From a host that the user allowed, and that lets a page read it.
+        if (sheet.href?.startsWith('https:')) {
+          try {
+            const text = await (await fetch(sheet.href, { signal: AbortSignal.timeout(4_000) })).text();
+            const own = new CSSStyleSheet();
+            own.replaceSync(text.replace(/url\(\s*["']?(?!data:)([^"')\s]+)["']?\s*\)/gi, (_, ref: string) => `url("${new URL(ref, sheet.href!).href}")`));
+            faces(own.cssRules);
+          } catch { /* it is drawn with the fonts there are */ }
+        }
       }
     }
     for (const [face, from] of madeOf) {
@@ -757,6 +783,22 @@ function run(input: HarnessInput): void {
         xml = xml.split(url).join(dataOf(new Uint8Array(await got.arrayBuffer()), got.type));
       } catch { /* its page has let it go */ }
     }
+    // Nor does a picture load anything from elsewhere. What the page has from there goes into it, where the host lets a page read it.
+    const without: string[] = [];
+    const remote = /((?:\s(?:src|poster)="|<image\b[^>]*\shref="|url\((?:&quot;|["'])?))(https:\/\/[^"'()\s<>]*?)(?=&quot;|["')])/g;
+    const got = new Map<string, string>();
+    await Promise.all([...new Set([...xml.matchAll(remote)].map((m) => m[2]!))].map(async (as, n) => {
+      const url = as.replace(/&amp;/g, '&');
+      try {
+        if (kept.has(new URL(url).host)) return; // that has been said
+        if (n >= 60) throw new Error('too many');
+        const answer = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+        if (!answer.ok) return; // it is not in the page either
+        const file = await answer.blob();
+        got.set(as, dataOf(new Uint8Array(await file.arrayBuffer()), file.type));
+      } catch { without.push(url.slice(0, 300)); }
+    }));
+    xml = xml.replace(remote, (whole, before: string, as: string) => (got.has(as) ? before + got.get(as)! : whole));
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${Math.max(full, innerHeight)}">${xml}</foreignObject></svg>`;
     const img = new Image();
     await new Promise<void>((ok, no) => {
@@ -772,7 +814,7 @@ function run(input: HarnessInput): void {
     x.fillStyle = '#fff';
     x.fillRect(0, 0, width, height);
     x.drawImage(img, 0, 0);
-    return { picture: c.toDataURL('image/png'), width, height, full };
+    return { picture: c.toDataURL('image/png'), width, height, full, without: without.slice(0, 20) };
   };
 
   addEventListener('message', (e) => {

@@ -11,6 +11,7 @@ import { build, type Rollup } from 'vite';
  */
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '../src/preview');
 
+const DOT = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle r="40" fill="green"/></svg>';
 const row = (n: number): string => `<div style="height:30px;background:${n % 2 ? '#c33' : '#36c'};color:#fff">Line ${n}</div>`;
 const rows = (from: number, to: number): string => Array.from({ length: to - from }, (_, n) => row(from + n)).join('');
 const box = (inner: string): string => `<div id="b" style="width:200px;height:90px;overflow:hidden;position:relative">${inner}</div>`;
@@ -32,6 +33,10 @@ const same: Array<[name: string, html: string, plain: string, other: string]> = 
   ['a narrow page from right to left', `<html dir="rtl"><body style="max-width:200px;margin:0">${text}`, `<html><body dir="rtl" style="max-width:200px;margin:0 0 0 auto">${text}`, `<html dir="rtl"><body>${text}`],
   ['a list that is scrolled', `${box(rows(0, 20))}<script>b.scrollTop = 300</script>`, box(rows(10, 20)), box(rows(0, 20))],
   ['a scrolled list with a header that stays', `${box(`<div style="position:sticky;top:0;height:30px;background:#222;z-index:1"></div>${rows(0, 20)}`)}<script>b.scrollTop = 300</script>`, box(`<div style="height:30px;background:#222"></div>${rows(10, 20)}`), box(rows(10, 20))],
+  ['a scrolled list with a heading that does not stick yet', `${box(`<div style="height:100px;background:#eee"></div><div style="position:sticky;top:0;height:30px;background:#222"></div>${rows(0, 20)}`)}<script>b.scrollTop = 60</script>`, box(`<div style="height:40px;background:#eee"></div><div style="height:30px;background:#222"></div>${rows(0, 20)}`), box(`<div style="height:100px;background:#eee"></div>${rows(0, 20)}`)],
+  ['a scrolled list with a heading that sticks within a part', `${box(`<section>${rows(0, 4)}</section><section><div style="position:sticky;top:0;height:30px;background:#222"></div>${rows(4, 20)}</section>`)}<script>b.scrollTop = 240</script>`, box(`<div style="height:30px;background:#222"></div>${rows(8, 20)}`), box(rows(8, 20))],
+  ['pictures from a host that was allowed', '<style>p{width:40px;height:40px;background:url(https://pics.test/dot.svg?a=1&amp;b=2)}</style><img src="https://pics.test/dot.svg"><p></p>', '<style>p{width:40px;height:40px;background:url(dot.svg)}</style><img src="dot.svg"><p></p>', '<img width="40" height="40"><p></p>'],
+  ['a font from a host that was allowed', `<link rel="stylesheet" href="https://pics.test/fonts.css">${mine}`, `<style>${face}</style>${mine}`, mine],
   ['a choice of pictures', `<style>#d{background:image-set("dot.svg" 1x)}</style>${dot}`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
   ['a choice of pictures that a script makes', `${dot}<script>const s = document.createElement('style'); s.textContent = '#d{background:image-set("dot.svg" 1x)}'; document.head.append(s)</script>`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
   ['icons out of a hidden collection', `${icons}<svg style="display:none">${symbols}</svg>${used}`, drawn, icons + icon('') + icon('')],
@@ -67,18 +72,24 @@ test.beforeAll(async () => {
 
 for (const [name, html, plain, other] of same) test(`the picture shows ${name} as it is`, async ({ page }) => {
   await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  const fonts: string[] = [];
+  await page.route('https://pics.test/**', (r) => r.fulfill({ contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*' }, body: DOT }));
+  // As the large hosts of fonts do it: a stylesheet with the parts, of which a page only loads what it has letters for.
+  await page.route('https://pics.test/fonts.css', (r) => r.fulfill({ contentType: 'text/css', headers: { 'access-control-allow-origin': '*' }, body: '@font-face{font-family:"Mine";font-style:normal;font-weight:400;src:url(files/latin.woff2) format("woff2");unicode-range:U+0000-00FF, U+0131}@font-face{font-family:"Mine";font-style:normal;font-weight:400;src:url(files/greek.woff2) format("woff2");unicode-range:U+0370-03FF}' }));
+  await page.route('https://pics.test/files/*.woff2', (r) => { fonts.push(r.request().url()); return r.fulfill({ contentType: 'font/woff2', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from(font, 'base64') }); });
   await page.goto('http://pictures.test/');
   await page.addScriptTag({ content: code });
-  const picture = (html: string): Promise<string> => page.evaluate(async ({ html, font }) => {
+  const picture = (html: string): Promise<string> => page.evaluate(async ({ html, font, DOT }) => {
     const collection = (color: string): string => `<svg xmlns="http://www.w3.org/2000/svg"><style>.b{fill:${color}}circle{stroke:none}</style><symbol id="i"><circle class="b" r="40"/></symbol></svg>`;
-    const files: Record<string, string> = { 'red.svg': collection('red'), 'blue.svg': collection('blue'), 'mine.woff2': font, 'index.html': `<!doctype html>${html}<!-- dot.svg -->`, 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle r="40" fill="green"/></svg>' };
+    const files: Record<string, string> = { 'red.svg': collection('red'), 'blue.svg': collection('blue'), 'mine.woff2': font, 'index.html': `<!doctype html>${html}<!-- dot.svg -->`, 'dot.svg': DOT };
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string }> } }).preview;
     const bundled = await bundlePage('index.html', { files: Object.entries(files).map(([path, t]) => ({ path, size: t.length })), read: async (path: string) => (path === 'mine.woff2' ? Uint8Array.from(atob(font), (c) => c.charCodeAt(0)) : new TextEncoder().encode(files[path])) });
-    return (await checkPage(bundled.html, { width: 400, height: 220 })).picture;
-  }, { html, font });
+    return (await checkPage(bundled.html, { width: 400, height: 220, hosts: ['pics.test'] })).picture;
+  }, { html, font, DOT });
   const [it, as, not] = [await picture(html), await picture(plain), await picture(other)];
   expect(it === as, 'looks as it should').toBe(true);
   expect(it !== not, 'and that can be told').toBe(true);
+  expect(fonts.filter((url) => url.includes('greek'))).toEqual([]);
 });
 
 test('a page that is looked at is gone as soon as nobody may look any more', async ({ page }) => {
@@ -99,4 +110,18 @@ test('a page that is looked at is gone as soon as nobody may look any more', asy
     return [...out, `last ${frames()}`];
   });
   expect(got).toEqual(['open 1', 'then 0', 'it is over', 'never, it is over', 'last 0']);
+});
+
+test('the look says what the page has and its picture cannot', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.route('https://pics.test/**', (r) => r.fulfill({ contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': 'https://pics.test' }, body: DOT }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const look = await page.evaluate(async () => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ without?: string[]; blocked: string[]; problems: string[] }> } }).preview;
+    const html = '<!doctype html><img src="https://pics.test/a.svg"><img src="https://other.test/b.svg"><a href="https://pics.test/c">c</a>';
+    const { without, blocked, problems } = await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { hosts: ['pics.test'] });
+    return { without, blocked, problems };
+  });
+  expect(look).toEqual({ without: ['https://pics.test/a.svg'], blocked: ['other.test'], problems: [] });
 });
