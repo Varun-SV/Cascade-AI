@@ -10,7 +10,7 @@ const manifest = require('../package.json').contributes.configuration.properties
 const usual = Object.fromEntries(Object.entries(manifest).map(([key, { default: value }]) => [key.slice('cascadeAi.'.length), value]));
 
 /** The settings as VS Code has them, and its questions answered one after the other. */
-function host({ values = {}, answers = [], here = false, keys = [], send, models = [] } = {}) {
+function host({ values = {}, answers = [], here = false, there = ['chatgpt', 'openai'], keys = [], send, models = [] } = {}) {
   const all = { ...usual, ...values }, saved = new Map(), asked = [], targets = [];
   const next = () => answers.shift();
   const window = {
@@ -21,7 +21,7 @@ function host({ values = {}, answers = [], here = false, keys = [], send, models
   const secrets = { get: async k => saved.get(k), store: async (k, v) => { saved.set(k, v); } };
   const workspace = { getConfiguration: () => ({ get: name => all[name], update: async (name, value, target) => { targets.push(target); all[name] = value; } }) };
   const vscode = { window, workspace, env: { openExternal: async () => {} }, Uri: { parse: u => u }, ProgressLocation: {}, ConfigurationTarget: { Global: 1 } };
-  const page = options({ secrets }, vscode, { onComputer: () => here, place: () => here ? { providers: ['chatgpt', 'openai'] } : undefined, local: { models: async () => models }, keys: async () => keys, send });
+  const page = options({ secrets }, vscode, { onComputer: () => here, place: () => here ? { providers: there } : undefined, local: { models: async () => models }, keys: async () => keys, send });
   const settings = runSettings({ secrets }, vscode, send, page.searchService);
   return { all, page, saved, asked, targets, cascade: async (...how) => (await settings.forRequest(0, ...how)).cascade };
 }
@@ -122,4 +122,16 @@ test('all that the page shows is a setting of the user alone, with a default it 
 test('what may be used on this computer can be chosen among the keys in VS Code as well', async () => {
   const some = async h => (await h.page.view()).flatMap(({ items }) => items).find(i => i.name === 'onlyUse').choices.map(c => c.value);
   assert.deepEqual(await some(host({ here: true, keys: [{ type: 'anthropic', apiKey: 'k' }, { type: 'openai', apiKey: 'k' }] })), ['chatgpt', 'openai', 'anthropic']);
+});
+
+test('on this computer with keys only in VS Code, the list comes from their providers', async () => {
+  const send = async () => Response.json({ data: [{ id: 'gpt-5.4' }] });
+  const keys = [{ type: 'openai', apiKey: 'k1' }];
+  const h = host({ here: true, there: [], keys, send, answers: ['openai:gpt-5.4'] });
+  await h.page.pickModel('modelWork');
+  assert.equal(h.all.modelWork, 'openai:gpt-5.4');
+  // Where something is set up there, the program uses that and not these keys.
+  const own = host({ here: true, keys, send: () => assert.fail('not asked'), answers: [undefined] });
+  await own.page.pickModel('modelWork');
+  assert.deepEqual(own.asked[0].items, ['auto', '$(edit) Type a name…']);
 });

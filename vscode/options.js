@@ -131,7 +131,11 @@ function options({ secrets }, vscode, { onComputer, place, local, keys, send }) 
 
   /** The models that can be chosen: what the program here has, or what the providers of the keys in VS Code list. */
   async function models() {
-    if (onComputer()) return local.models();
+    if (onComputer()) {
+      const own = await local.models();
+      // The program is given the keys kept here only where nothing is set up there: the same goes for the list.
+      if (own.length || place()?.providers?.length) return own;
+    }
     const lists = await Promise.all((await keys()).map(async ({ type, apiKey, baseUrl }) => {
       const kind = providers.find(p => p.type === type);
       try {
