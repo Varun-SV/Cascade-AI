@@ -15,7 +15,7 @@ import { type Consent, onConsentedSite } from './egress-rules.js';
 import type { PageEndMode, RequestEnforcer } from './request-enforcer.js';
 import { settlesWithin } from './settles.js';
 import { PRIVATE_FIELDS, PRIVATE_PLACEHOLDER } from '../private-fields.js';
-import { CommandFenced, type CommandTransport, type TabLease, createFencedForwarder } from './tab-lease.js';
+import { CommandDropped, CommandFenced, type CommandTransport, type TabLease, createFencedForwarder } from './tab-lease.js';
 
 const TAB_SESSION = 'cascade-tab-1';
 const SCRIPT_REMOVE_TIMEOUT_MS = 1000;
@@ -386,8 +386,8 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
     };
     const forwarder = createFencedForwarder<Outbound, { result?: Record<string, unknown>; error?: string }>(lease, transport, generation);
     /** `answers`: the tab's reply to this is the agent's answer, so it keeps its place in line. */
-    const forward = (method: string, params: Record<string, unknown>, sessionId: string | undefined, key = nextKey++, answers = false) => {
-      return forwarder.dispatch({ key, method, params, ...(answers ? { answers: true } : {}), ...(toTab(sessionId) ? { sessionId: toTab(sessionId)! } : {}) }, key);
+    const forward = (method: string, params: Record<string, unknown>, sessionId: string | undefined, key = nextKey++, answers = false, wanted?: () => boolean) => {
+      return forwarder.dispatch({ key, method, params, ...(answers ? { answers: true } : {}), ...(toTab(sessionId) ? { sessionId: toTab(sessionId)! } : {}) }, key, wanted);
     };
 
     const end = (why: string): void => {
@@ -678,6 +678,8 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
         answerKey = undefined;
         settle(key, m);
       };
+      // Asked once more right before the browser gets it: a detach can be read while the command is on its way there.
+      const wanted = (): boolean => !answered;
       const deny = (message: string): void => { answer(errorFrame(id, sessionId, message)); };
       const command = { sessionId, giveUp: () => { deny('Command refused: the agent let go of this session'); } };
       underWay.add(command);
@@ -685,7 +687,7 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
         if (method === 'Page.navigateToHistoryEntry') {
           // A page restored from the back-forward cache sends no request, so the
           // request policy alone would never see it.
-          const h = await forward('Page.getNavigationHistory', {}, sessionId);
+          const h = await forward('Page.getNavigationHistory', {}, sessionId, undefined, false, wanted);
           if (answered) return;
           const entries = (h.result?.entries ?? []) as { id: unknown; url?: string }[];
           const entry = entries.find((e) => e.id === params.entryId);
@@ -743,8 +745,8 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
         answerKey = nextKey++;
         awaiting.add(answerKey);
         let r: Awaited<ReturnType<typeof forward>>;
-        try { r = await forward(method, params, sessionId, answerKey, true); } catch (e) {
-          // Fenced: whether it was written is unknown, so it stays counted as pending.
+        try { r = await forward(method, params, sessionId, answerKey, true, wanted); } catch (e) {
+          // Fenced: whether it was written is unknown, so it stays counted as pending. One that was dropped was not.
           if (registering && !(e instanceof CommandFenced)) pendingScripts -= 1;
           throw e;
         }
@@ -761,6 +763,7 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
         answer({ id, sessionId, result: filterReply(method, result, consent) });
       } catch (e) {
         if (e instanceof CommandFenced) { deny(e.message); return; }
+        if (e instanceof CommandDropped) return; // answered when it was given up
         throw e;
       } finally {
         underWay.delete(command);
