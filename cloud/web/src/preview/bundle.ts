@@ -12,7 +12,7 @@ export const SITE = 'https://site.invalid/';
  * What makes a frame, as it stands in HTML or XML. A page in the preview has none: one brings a page of its
  * own, with all that harness.ts took from this one. Their addresses could not be loaded in any case.
  */
-export const FRAMES = '<(\\/?)(?:[\\w.-]+:)?(?:iframe|frameset|frame|object|embed|portal|fencedframe)(?![\\w-])';
+const FRAMES = '<(\\/?)(?:[\\w.-]+:)?(?:iframe|frameset|frame|object|embed|portal|fencedframe)(?![\\w-])';
 /** The most a page may weigh with all it uses. */
 export const MAX_SITE_BYTES = 24 * 1024 * 1024;
 /** Up to here a page's scripts get all pictures there are: many put their names together from parts. */
@@ -306,7 +306,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ site: SITE, frames: FRAMES, entry, assets, data, pages: sitePages(source.files).slice(0, 500) })));
+  first('script', inScript(harness({ site: SITE, entry, assets, data, pages: sitePages(source.files).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = SITE + entry.split('/').slice(0, -1).map((part) => `${encodeURIComponent(part)}/`).join('');

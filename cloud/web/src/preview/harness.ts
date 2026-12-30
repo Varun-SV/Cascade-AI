@@ -6,8 +6,6 @@
 // but show text, a picture, or another page of the same site.
 
 export interface HarnessInput {
-  /** What a frame begins with in HTML (bundle.ts FRAMES). */
-  frames: string;
   /** The address the page believes to be at (bundle.ts SITE). */
   site: string;
   entry: string;
@@ -51,13 +49,48 @@ function run(input: HarnessInput): void {
   // rule that makes it so), which takes the frames out. Nobody can put another gate in its place.
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'XSLTProcessor']) { try { Object.defineProperty(window, name, { value: undefined }); } catch { /* not in this browser */ } }
   const gates = (window as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes;
-  const frames = new RegExp(input.frames, 'gi');
+  // The page's scripts can exchange every method there is, also those of texts and patterns. So the gate calls
+  // none: it looks at one character after the other, and only at those that are there.
+  const small = Object.create(null) as Record<string, string>;
+  for (let c = 65; c <= 90; c++) small[String.fromCharCode(c)] = String.fromCharCode(c + 32);
+  const FRAME_TAGS = ['iframe', 'frame', 'frameset', 'object', 'embed', 'portal', 'fencedframe'];
+  const NONE = null;
+  /** Whether `word` stands in `all` at `at`, in small letters or large ones. */
+  const stands = (all: string, at: number, word: string): boolean => {
+    if (at + word.length > all.length) return false;
+    for (let k = 0; k < word.length; k++) if ((small[all[at + k]!] ?? all[at + k]) !== word[k]) return false;
+    return true;
+  };
+  const holds = (all: string, word: string): boolean => {
+    for (let k = 0; k < all.length; k++) if (stands(all, k, word)) return true;
+    return false;
+  };
+  /** The text with each frame made an element that does nothing, and without entities, which could spell one. */
+  const frameless = (html: string): string => {
+    let out = '';
+    for (let k = 0; k < html.length; k++) {
+      if (html[k] !== '<') { out += html[k]; continue; }
+      if (stands(html, k, '<!entity')) { out += '<!--'; k += 7; continue; }
+      const slash = k + 1 < html.length && html[k + 1] === '/' ? '/' : '';
+      let name = k + 1 + slash.length; // Without the prefix that a name in XML may have.
+      let end = name;
+      for (; end < html.length; end++) {
+        const c = html[end]!;
+        if (c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '/' || c === '>' || c === '<') break;
+        if (c === ':') name = end + 1;
+      }
+      let frame = false;
+      for (let n = 0; n < FRAME_TAGS.length; n++) if (FRAME_TAGS[n]!.length === end - name && stands(html, name, FRAME_TAGS[n]!)) frame = true;
+      if (frame) { out += `<${slash}x-frame`; k = end - 1; } else out += '<';
+    }
+    return out;
+  };
   gates?.createPolicy('default', {
-    // An entity could spell a tag that is not to be seen in the text. Of `srcdoc` nothing is left.
-    createHTML: (html: string, _type: string, sink: string) => (/srcdoc/i.test(sink) ? '' : html.replace(frames, '<$1x-frame').replace(/<!ENTITY/gi, '<!--')),
+    // Of `srcdoc` nothing is left.
+    createHTML: (html: string, _type: string, sink: string) => (holds(sink, 'srcdoc') ? '' : frameless(html)),
     createScriptURL: (url: string) => url,
     // An address that is a script would run in whatever frame it is given to. In a link it is run below.
-    createScript: (code: string, _type: string, sink: string) => (/location/i.test(sink) ? null : code),
+    createScript: (code: string, _type: string, sink: string) => (holds(sink, 'location') ? NONE : code),
   });
   // Libraries that have gates of their own take plain text where they find none, and it comes through this one.
   try { Object.defineProperty(window, 'trustedTypes', { value: undefined }); } catch { /* as it is */ }

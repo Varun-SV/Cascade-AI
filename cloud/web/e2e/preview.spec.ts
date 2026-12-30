@@ -189,6 +189,9 @@ test('a page cannot get out by WebRTC either, which no rule of a page covers', a
     `document.body.append(document.createRange().createContextualFragment(${text(frame)}))`,
     `document.body.append(document.getElementById('t').content.cloneNode(true))`,
     adopt('text/html', frame), adopt('application/xhtml+xml', inXml), adopt('application/xhtml+xml', inXml.replace('xmlns=', 'xmlns:h=').replace(/<(\/?)(div|iframe)/g, '<$1h:$2')),
+    adopt('application/xhtml+xml', inXml.replace('xmlns=', 'xmlns:é=').replace(/<(\/?)(div|iframe)/g, '<$1é:$2')),
+    // The gate is in the page as well: it must not use what the page can exchange.
+    `RegExp.prototype.test = () => false; RegExp.prototype.exec = () => null; String.prototype.replace = function () { return String(this); }; const f = document.createElement('iframe'); f.srcdoc = ${text(`<script>${go}</script>`)}; document.body.append(f)`,
     `setTimeout(() => { document.open(); document.write(${text(frame)}); document.close(); }, 700)`,
   ];
   const html = `<!doctype html><title>rtc</title><body>${frame}<svg><foreignObject>${frame}</foreignObject></svg><template id="t">${frame}</template>${tries.map((t) => `<script>{ try { ${t} } catch (e) { /* refused */ } }</script>`).join('')}<p id="end">all tried</p>`;
