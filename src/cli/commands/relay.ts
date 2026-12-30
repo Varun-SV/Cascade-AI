@@ -24,6 +24,7 @@ import chalk from 'chalk';
 import { CloudClient, type RelayServerInfo } from '../../cloud/client.js';
 import { globalDir } from '../../cloud/session-store.js';
 import { claimStopSignals } from '../exit-guard.js';
+import { browserInstallCommand } from '../../browser/playwright.js';
 import { generateStoredKey, identityFromPrivateKey, publicKeyFromText } from '../../browser/relay/capability.js';
 import { DEFAULT_RUN_TABS, MAX_RUN_TABS, connectDeviceClient, tabsAllowed, type DeviceClient, type DeviceClientOptions, type UserConsent } from '../../browser/relay/device.js';
 
@@ -208,7 +209,7 @@ export async function relayServeCommand(opts: { chromium?: string } = {}): Promi
   if (!stored) { console.log(chalk.dim('\n  This machine is not paired yet. Run `cascade relay pair` first.\n')); process.exitCode = 1; return; }
   const chromiumPath = opts.chromium ?? process.env['CASCADE_RELAY_CHROMIUM'] ?? defaultChromium();
   if (!chromiumPath) {
-    console.log(chalk.red('\n  No Chromium to run. Install Playwright\'s (`npx playwright install chromium`) or pass --chromium <path>.\n'));
+    console.log(chalk.red('\n  No Chromium to run. Install Playwright\'s (`' + browserInstallCommand() + '`) or pass --chromium <path>.\n'));
     process.exitCode = 1;
     return;
   }

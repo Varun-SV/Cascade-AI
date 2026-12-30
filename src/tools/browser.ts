@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolExecuteOptions } from '../types.js';
+import { PLAYWRIGHT_VERSION, browserInstallCommand } from '../browser/playwright.js';
 import { BaseTool } from './base.js';
 import { resolveInWorkspace } from './utils/workspace-path.js';
 
@@ -52,7 +53,7 @@ export class BrowserTool extends BaseTool {
     try {
       playwright = await import('playwright');
     } catch {
-      return 'Error: Playwright is not installed. Run: npm install playwright && npx playwright install chromium';
+      return `Error: Playwright is not installed. Run: npm install playwright@${PLAYWRIGHT_VERSION} && ${browserInstallCommand(PLAYWRIGHT_VERSION)}`;
     }
 
     const action = input['action'] as string;
@@ -70,7 +71,7 @@ export class BrowserTool extends BaseTool {
 
       const launchPromise = playwright.chromium.launch({ headless: true });
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`Browser launch timed out after ${BROWSER_LAUNCH_TIMEOUT_MS}ms. Is Chromium installed? Run: npx playwright install chromium`)), BROWSER_LAUNCH_TIMEOUT_MS),
+        setTimeout(() => reject(new Error(`Browser launch timed out after ${BROWSER_LAUNCH_TIMEOUT_MS}ms. Is Chromium installed? Run: ${browserInstallCommand()}`)), BROWSER_LAUNCH_TIMEOUT_MS),
       );
 
       try {
@@ -79,7 +80,9 @@ export class BrowserTool extends BaseTool {
       } catch (err) {
         this.browser = null;
         this.page = null;
-        return `Browser launch failed: ${err instanceof Error ? err.message : String(err)}`;
+        const message = err instanceof Error ? err.message : String(err);
+        // Playwright says to run `npx playwright install`, which can be another version, with another browser.
+        return `Browser launch failed: ${message}${/playwright install/.test(message) ? `\nRun this version's own: ${browserInstallCommand()}` : ''}`;
       }
     }
 
