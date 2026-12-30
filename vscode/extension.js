@@ -29,8 +29,7 @@ function register(context, vscode, connect = fetch, local = localCascade(context
   let login;
   let loginPending = false;
   const trouble = log(vscode, context.extension?.packageJSON?.version);
-  // Never with what is asked for in an address, or what was sent there.
-  const send = reachable(connect, (url, err) => { const at = new URL(url); trouble.failed(at.host + at.pathname, err); });
+  const send = reachable(connect, trouble.failed);
   const cloud = account(context, send);
   const settings = runSettings(context, vscode, send);
   const idle = () => {

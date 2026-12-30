@@ -41,17 +41,23 @@ test('a page in place of an answer is not taken for one, and a stop stays a stop
   assert.equal(stopped, stop.reason);
 });
 
-test('the log helps, and holds no key, no address of a proxy and nothing that was sent', async () => {
+test('the log says what was tried and what is known of it, and holds nobody\'s words, names or addresses', async () => {
   const lines = [];
-  const http = { proxy: 'http://me:secret@proxy.corp:8080', electronFetch: false };
+  const http = { proxy: 'http://me:hunter2@proxy.corp:8080', electronFetch: false, proxySupport: 'PRIVATE-VALUE' };
   const kept = log({ version: '1.200.0', window: { createOutputChannel: () => ({ appendLine: text => lines.push(text) }) },
     workspace: { getConfiguration: () => ({ inspect: name => ({ globalValue: http[name] }) }) } }, '1.8.1');
-  const note = (at, err) => kept.failed(new URL(at).pathname, err);
-  await from(async () => { throw failed({ code: 'X_FAILED', message: 'via http://me:secret@proxy.corp with csk_abcDEF123' }); }, { body: 'code=PRIVATE' }, note);
-  const all = lines.join('\n');
-  assert.match(all, /VS Code 1\.200\.0.*http\.electronFetch: false.*http\.proxy: set/);
-  assert.match(all, /\/oauth\/register: TypeError fetch failed ← Error X_FAILED/);
-  assert.doesNotMatch(all, /secret|abcDEF123|PRIVATE/);
+  const tried = async (at, error) => { await reachable(async () => { throw error; }, kept.failed)(at, { body: 'code=PRIVATE-BODY' }).catch(() => {}); return lines.at(-1); };
+  const words = 'connecting to proxy.corp:8080 as me:hunter2 with 9f8e7d6c5b4a opaque OPAQUE_KEY_VALUE for /tenant-42/route';
+  assert.match(await tried(url, failed({ code: 'SELF_SIGNED_CERT_IN_CHAIN', message: words })), /Sign-in, first step: certificate, SELF_SIGNED_CERT_IN_CHAIN, TypeError < Error$/);
+  assert.match(await tried('https://llm.inner.example/tenant-42/route/models', failed({ code: 'OPAQUE_KEY_VALUE', message: words })), /Checking a provider key: \w+, TypeError < Error$/);
+  await reachable(async () => new Response('<html>PRIVATE-BODY', { status: 403, headers: { 'Content-Type': 'text/html' } }), kept.failed)('https://cascadeai.in/v1/chat/completions').catch(() => {});
+  assert.match(lines.at(-1), /A message to cascadeai\.in: web page, HTTP 403$/);
+  kept.failed('An action', Object.assign(new Error(words), { name: 'PRIVATE-NAME' }));
+  assert.match(lines.at(-1), /An action: other error$/);
+  assert.match(lines[0], /VS Code 1\.200\.0.*http\.electronFetch: false, http\.proxySupport: other.*http\.proxy: set/);
+  assert.doesNotMatch(lines.join('\n'), /proxy\.corp|8080|hunter2|me:|9f8e7d6c5b4a|OPAQUE|opaque|tenant-42|route|inner\.example|PRIVATE/);
+  // Nor does a message on the screen take a word for a code that is none.
+  assert.doesNotMatch((await from(async () => { throw failed({ code: 'OPAQUE_KEY_VALUE', message: words }); })).message, /OPAQUE|hunter2|proxy\.corp/);
 });
 
 test('the program here gets the way out that VS Code has, from the user\'s own settings', () => {

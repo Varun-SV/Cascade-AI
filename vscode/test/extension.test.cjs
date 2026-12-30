@@ -211,13 +211,13 @@ test('a sign-in that does not get through says why, and leads to the settings an
   assert.deepEqual(shown[0][1], ['Network settings', 'Details']);
   assert.match(h.commands.find(([id]) => id === 'workbench.action.openSettings')[1], /http\.electronFetch/);
   assert.deepEqual(opened, ['details']);
-  assert.match(lines.join('\n'), /cascadeai\.in\/oauth\/register: TypeError fetch failed ← Error SELF_SIGNED_CERT_IN_CHAIN/);
+  assert.match(lines.join('\n'), /Sign-in, first step: certificate, SELF_SIGNED_CERT_IN_CHAIN, TypeError < Error/);
   // Anything else that was not foreseen: not a word of it in the message, but in the details.
   h.api.workspace.getConfiguration = () => { throw new Error('Unable to write csk_abcdef into user settings'); };
   h.ui.showErrorMessage = async (message, ...buttons) => { shown.push([message, buttons]); };
   await h.run('where');
   assert.deepEqual(shown.at(-1)[1], ['Details', 'Setup guide']);
-  assert.match(lines.at(-1), /An action: Error Unable to write … into user settings/);
+  assert.match(lines.at(-1), /An action: Error, (?:place|extension)\.js line \d+$/);
 });
 
 test('what was confirmed for one place goes there, whatever another window sets meanwhile', async t => {
