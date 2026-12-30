@@ -47,10 +47,29 @@ const RIGHTS = 'allow-scripts allow-forms';
 export const canContain = (): boolean => 'trustedTypes' in globalThis;
 export const TOO_OLD = 'This browser is too old to run the page\u2019s scripts safely, so they are off. Update it to see the page as it is.';
 
+/**
+ * Runs in the outer frame. It hears its size from another process, sometimes only after a page in it has begun. To that
+ * page the window would have no width: nothing in it could be scrolled, and a canvas made as large as the window would
+ * be empty. So the page is put in once there is a size, or after a while where the frame is not to be seen.
+ */
+function onceSized(): void {
+  const frame = document.querySelector('iframe')!;
+  const go = (): void => {
+    const page = frame.getAttribute('data-page');
+    if (page === null) return;
+    frame.removeAttribute('data-page');
+    (window as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createHTML: (text: string) => text });
+    frame.srcdoc = page;
+  };
+  if (innerWidth && innerHeight) { go(); return; }
+  addEventListener('resize', () => { if (innerWidth && innerHeight) go(); });
+  setTimeout(go, 3_000);
+}
+
 /** The outer frame's page, with `html` in the inner frame. Its scripts run only where they can be kept in. */
 export const outerPage = (html: string, hosts?: readonly string[], scripts = canContain()): string =>
   `<!doctype html><meta http-equiv="Content-Security-Policy" content="${attribute(framePolicy(hosts))}"><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block;overflow:hidden;background:#fff}</style>`
-  + `<iframe title="Website" sandbox="${scripts ? RIGHTS : ''}" srcdoc="${attribute(html)}"></iframe>`;
+  + `<iframe title="Website" sandbox="${scripts ? RIGHTS : ''}" ${scripts ? 'data-page' : 'srcdoc'}="${attribute(html)}"></iframe>${scripts ? `<script>(${onceSized.toString()})()</script>` : ''}`;
 
 /** `without`: addresses that the page has something from which the picture cannot have. */
 export interface Drawn { picture: string; width: number; height: number; screen: number; screens: number; without?: string[] }

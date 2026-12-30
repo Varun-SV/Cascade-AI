@@ -557,10 +557,11 @@ function run(input: HarnessInput): void {
     try { name = decodeURIComponent(part); } catch { /* a lone % is part of the name */ }
     goTo(name, how);
   };
-  // Last of all listeners: a link that the page follows itself is the page's.
-  addEventListener('click', (e) => {
+  const followed = new WeakSet<Event>();
+  const lead = (e: MouseEvent): void => {
     const link = clicked.get(e) ?? linkOf(e);
-    if (!link || e.defaultPrevented) return;
+    if (!link || e.defaultPrevented || followed.has(e)) return;
+    followed.add(e);
     const href = link.getAttribute('href')!;
     if (/^\s*javascript:/i.test(href)) {
       e.preventDefault();
@@ -582,7 +583,17 @@ function run(input: HarnessInput): void {
     }
     // `//docs.test/x` begins as the page does, which has https.
     else say({ t: 'outside', href: href.trim().replace(/^\/\//, 'https://').slice(0, 500) });
-  });
+  };
+  // Last of all listeners, also of those that the page has here: a link that it follows itself is the page's.
+  addEventListener('click', () => { removeEventListener('click', lead); addEventListener('click', lead); }, true);
+  // One that the page lets go no further would not get here. It is a link all the same, once that listener is through.
+  for (const name of ['stopPropagation', 'stopImmediatePropagation'] as const) {
+    const own = Event.prototype[name];
+    Event.prototype[name] = function (this: Event): void {
+      if (this.type === 'click' && this.eventPhase && !picking && this instanceof MouseEvent) { if (!clicked.has(this)) clicked.set(this, linkOf(this)); queueMicrotask(() => lead(this)); }
+      own.call(this);
+    };
+  }
 
   // ── The picture ──
   const dataOf = (bytes: Uint8Array, type: string): string => {
@@ -591,7 +602,61 @@ function run(input: HarnessInput): void {
     return `data:${type || 'application/octet-stream'};base64,${btoa(raw)}`;
   };
   const wait = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
+  /**
+   * What one picture may take from outside itself: so many bytes, and so much time, for all of it together. What does
+   * not fit is left out and listed, and the picture still comes.
+   */
+  const allowance = () => {
+    const until = performance.now() + 5_000;
+    let bytes = 24_000_000;
+    // As text in the picture, once for each place that has it.
+    let room = 64_000_000;
+    const without: string[] = [];
+    /** Null: it is not there, so the page has not got it either. */
+    const take = async (url: string, most = 5_000): Promise<{ bytes: Uint8Array; type: string } | null> => {
+      const stop = new AbortController();
+      const late = setTimeout(() => stop.abort(), Math.max(0, Math.min(most, until - performance.now())));
+      let mine = 0;
+      try {
+        const answer = await fetch(url, { signal: stop.signal });
+        if (!answer.ok || !answer.body) return null;
+        if (Number(answer.headers.get('content-length')) > bytes) throw new Error('too large');
+        const parts: Uint8Array[] = [];
+        for (const reader = answer.body.getReader(); ;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          mine += value.length;
+          bytes -= value.length;
+          if (bytes < 0) throw new Error('too large');
+          parts.push(value);
+        }
+        const all = new Uint8Array(mine);
+        let at = 0;
+        for (const part of parts) { all.set(part, at); at += part.length; }
+        return { bytes: all, type: (answer.headers.get('content-type') ?? '').split(';')[0]!.trim() };
+      } catch (e) {
+        // Others that are smaller may have it.
+        bytes += mine;
+        stop.abort();
+        throw e;
+      } finally { clearTimeout(late); }
+    };
+    /** `fn` for each, a few at a time. */
+    const each = async <T>(all: readonly T[], fn: (one: T) => Promise<void>): Promise<void> => {
+      let next = 0;
+      await Promise.all(Array.from({ length: 6 }, async () => { while (next < all.length) await fn(all[next++]!); }));
+    };
+    /** Puts data in place of an address, as long as there is room. */
+    const put = (data: string, address: string, said: string): string => {
+      if (room < data.length) { if (!without.includes(said)) without.push(said); return address; }
+      room -= data.length;
+      return data;
+    };
+    return { take, each, put, without };
+  };
   const draw = async (top: number, height: number): Promise<{ picture: string; width: number; height: number; full: number; without: string[] }> => {
+    // A page counts as loaded while its fonts are still on their way.
+    await Promise.race([document.fonts.ready, wait(3_000)]);
     for (const a of document.getAnimations?.() ?? []) { try { a.finish(); } catch { a.cancel(); } }
     const width = innerWidth;
     const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
@@ -626,7 +691,11 @@ function run(input: HarnessInput): void {
       const cs = getComputedStyle(child);
       if (cs.position === 'fixed') return to;
       const { style } = to as HTMLElement;
-      if (cs.display === 'inline' && cs.position === 'static') style.cssText += `position:relative;left:${-x}px;top:${-y}px;`; else style.cssText += `translate:${-x}px ${-y}px;`;
+      if (cs.display === 'inline' && cs.position === 'static') style.cssText += `position:relative;left:${-x}px;top:${-y}px;`; else {
+        // With what it has of its own.
+        const [own = '0px', down = '0px', deep = ''] = cs.translate && cs.translate !== 'none' ? cs.translate.match(/(?:[^\s(]|\([^)]*\))+/g) ?? [] : [];
+        style.cssText += `translate:calc(${own} - ${x}px) calc(${down} - ${y}px) ${deep};`;
+      }
       return to;
     };
     /** How far an element that sticks has moved for that, down here also from within others. Its copy has no edge to stick to, so it is put there. */
@@ -737,23 +806,54 @@ function run(input: HarnessInput): void {
         else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules);
       }
     };
-    for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
-      if (sheet.disabled || (sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches)) continue;
-      try { faces(sheet.cssRules); } catch {
-        // One of the site's own files came as data, and a browser takes that for another site's.
-        const data = /^data:text\/css;base64,(.*)$/s.exec(sheet.href ?? '')?.[1];
-        if (data) { const own = new CSSStyleSheet(); own.replaceSync(new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))); faces(own.cssRules); }
-        // From a host that the user allowed, and that lets a page read it.
-        if (sheet.href?.startsWith('https:')) {
-          try {
-            const text = await (await fetch(sheet.href, { signal: AbortSignal.timeout(4_000) })).text();
-            const own = new CSSStyleSheet();
-            own.replaceSync(text.replace(/url\(\s*["']?(?!data:)([^"')\s]+)["']?\s*\)/gi, (_, ref: string) => `url("${new URL(ref, sheet.href!).href}")`));
-            faces(own.cssRules);
-          } catch { /* it is drawn with the fonts there are */ }
-        }
-      }
-    }
+    const { take, each, put, without } = allowance();
+    const off = (sheet: CSSStyleSheet): boolean => sheet.disabled || Boolean(sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches);
+    const rulesOf = (sheet: CSSStyleSheet): CSSRuleList | null => { try { return sheet.cssRules; } catch { return null; } };
+    // One of the site's own files came as data, and a browser takes that for another site's.
+    const textIn = (href: string | null): string | null => { const data = /^data:text\/css;base64,(.*)$/s.exec(href ?? '')?.[1]; return data === undefined ? null : new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))); };
+    /** The stylesheets elsewhere that one imports, where its conditions are met. */
+    const importedBy = (css: string, base: string): string[] => [...css.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]{1,2000})["']?\s*\)?([^;]{0,300});/gi)].flatMap(([, ref, when]) => {
+      const media = when!.replace(/\blayer\b(?:\s*\([^)]*\))?|supports\((?:[^()]|\([^()]*\))*\)/gi, '').trim();
+      try { const { href } = new URL(ref!, base); return href.startsWith('https:') && (!media || matchMedia(media).matches) ? [href] : []; } catch { return []; }
+    });
+    const linked = (sheet: CSSStyleSheet): string[] => {
+      if (off(sheet)) return [];
+      const rules = rulesOf(sheet);
+      if (rules) return [...rules].flatMap((r) => (r instanceof CSSImportRule && r.styleSheet ? linked(r.styleSheet) : []));
+      const own = textIn(sheet.href);
+      return own === null ? sheet.href?.startsWith('https:') ? [sheet.href] : [] : importedBy(own, input.site);
+    };
+    // From hosts that the user allowed, and that let a page read them. Not all of the time is for these.
+    const texts = new Map<string, string | null>();
+    const load = async (href: string): Promise<void> => {
+      if (texts.has(href) || texts.size >= 40 || kept.has(new URL(href).host)) return;
+      texts.set(href, null);
+      try {
+        const file = await take(href, 2_000);
+        if (!file) return;
+        const css = new TextDecoder().decode(file.bytes);
+        texts.set(href, css);
+        await each(importedBy(css, href), load);
+      } catch { if ([...document.fonts].some((f) => f.status === 'loaded')) without.push(`${href.slice(0, 280)} (its fonts)`); }
+    };
+    if (document.fonts.size) await each([...document.styleSheets].flatMap(linked), load);
+    const seen = new Set<string>();
+    const read = (css: string, base: string): void => {
+      for (const href of importedBy(css, base)) { const other = seen.has(href) ? null : texts.get(href); seen.add(href); if (other) read(other, href); }
+      try {
+        const own = new CSSStyleSheet();
+        own.replaceSync(css.replace(/url\(\s*["']?(?!data:)([^"')\s]+)["']?\s*\)/gi, (_, ref: string) => `url("${new URL(ref, base).href}")`));
+        faces(own.cssRules);
+      } catch { /* no stylesheet: it is drawn with the fonts there are */ }
+    };
+    const open = (sheet: CSSStyleSheet): void => {
+      if (off(sheet)) return;
+      const rules = rulesOf(sheet);
+      if (!rules) { const own = textIn(sheet.href) ?? texts.get(sheet.href ?? ''); if (own) read(own, sheet.href!.startsWith('https:') ? sheet.href! : input.site); return; }
+      for (const r of rules) if (r instanceof CSSImportRule && r.styleSheet) open(r.styleSheet);
+      faces(rules);
+    };
+    for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) open(sheet);
     for (const [face, from] of madeOf) {
       if (!document.fonts.has(face)) continue;
       let src = from;
@@ -777,28 +877,25 @@ function run(input: HarnessInput): void {
     ground.append(body);
     let xml = new XMLSerializer().serializeToString(ground);
     // The picture is a document of its own: what only this one has an address for goes into it.
-    for (const url of new Set(xml.match(/blob:[^"'()\s&<>]+/g))) {
-      try {
-        const got = await (await fetch(url)).blob();
-        xml = xml.split(url).join(dataOf(new Uint8Array(await got.arrayBuffer()), got.type));
-      } catch { /* its page has let it go */ }
-    }
-    // Nor does a picture load anything from elsewhere. What the page has from there goes into it, where the host lets a page read it.
-    const without: string[] = [];
-    const remote = /((?:\s(?:src|poster)="|<image\b[^>]*\shref="|url\((?:&quot;|["'])?))(https:\/\/[^"'()\s<>]*?)(?=&quot;|["')])/g;
     const got = new Map<string, string>();
-    await Promise.all([...new Set([...xml.matchAll(remote)].map((m) => m[2]!))].map(async (as, n) => {
-      const url = as.replace(/&amp;/g, '&');
+    const made = 'a picture or font that a script made';
+    const own = /blob:[^"'()\s&<>]+/g;
+    await each([...new Set(xml.match(own))], async (url) => {
+      try { const file = await take(url); if (file) got.set(url, dataOf(file.bytes, file.type)); } catch (e) { if (e instanceof Error && e.message === 'too large' && !without.includes(made)) without.push(made); /* else its page has let it go */ }
+    });
+    xml = xml.replace(own, (url) => (got.has(url) ? put(got.get(url)!, url, made) : url));
+    // Nor does a picture load anything from elsewhere. What the page has from there goes into it, where the host lets a page read it.
+    const remote = /((?:\s(?:src|poster)="|<image\b[^>]*\shref="|url\((?:&quot;|["'])?))(https:\/\/[^"'()\s<>]*?)(?=&quot;|["')])/g;
+    const plainly = (as: string): string => as.replace(/&amp;/g, '&');
+    await each([...new Set([...xml.matchAll(remote)].map((m) => m[2]!))], async (as) => {
+      const url = plainly(as);
       try {
         if (kept.has(new URL(url).host)) return; // that has been said
-        if (n >= 60) throw new Error('too many');
-        const answer = await fetch(url, { signal: AbortSignal.timeout(4_000) });
-        if (!answer.ok) return; // it is not in the page either
-        const file = await answer.blob();
-        got.set(as, dataOf(new Uint8Array(await file.arrayBuffer()), file.type));
+        const file = await take(url);
+        if (file) got.set(as, dataOf(file.bytes, file.type));
       } catch { without.push(url.slice(0, 300)); }
-    }));
-    xml = xml.replace(remote, (whole, before: string, as: string) => (got.has(as) ? before + got.get(as)! : whole));
+    });
+    xml = xml.replace(remote, (whole, before: string, as: string) => (got.has(as) ? before + put(got.get(as)!, as, plainly(as).slice(0, 300)) : whole));
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${Math.max(full, innerHeight)}">${xml}</foreignObject></svg>`;
     const img = new Image();
     await new Promise<void>((ok, no) => {

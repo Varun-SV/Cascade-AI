@@ -25,7 +25,8 @@ import('./late.js');
 const lazy = './lazy'; import(lazy + '.js?v=' + Date.now()).then((m) => { document.body.dataset.lazy = m.what; }, (e) => { document.body.dataset.lazy = e.message; });
 import(/* webpackChunkName: "m" */ new URL('./lazy/more.js', new URL(document.baseURI + 'js/x'))).then((m) => { document.body.dataset.url = m.default; }, (e) => { document.body.dataset.url = e.message; });
 for (const mode of ['open', 'closed']) customElements.define('nav-' + mode, class extends HTMLElement { connectedCallback() { this.attachShadow({ mode }).innerHTML = '<a href="about.html"><b>By ' + mode + '</b></a>'; this.style.display = 'block'; } });
-document.body.insertAdjacentHTML('beforeend', '<nav-open></nav-open><nav-closed></nav-closed>');
+document.body.insertAdjacentHTML('beforeend', '<nav-open></nav-open><nav-closed></nav-closed><a href="cart">Cart</a><p onclick="event.stopPropagation()"><a href="about.html">Stopped</a></p>');
+addEventListener('click', (e) => { const to = e.target.closest?.('a[href="cart"]'); if (to && !e.defaultPrevented) { e.preventDefault(); document.body.dataset.routed = to.getAttribute('href'); } });
 const far = new Worker('js/work/far.js', { type: 'module' }); far.onmessage = (e) => { document.body.dataset.far = e.data; }; far.onerror = (e) => { document.body.dataset.far = e.message || 'failed'; };
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
@@ -147,6 +148,10 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     await site.getByRole('link', { name: 'Press' }).click();
     await expect(site.locator('#made')).toHaveText('pressed');
 
+    // One that the page follows itself is the page's, wherever it listens.
+    await site.getByRole('link', { name: 'Cart' }).click();
+    await expect(site.locator('body')).toHaveAttribute('data-routed', 'cart');
+
     // A link to elsewhere is the user's to open, also one that names no protocol.
     await site.getByRole('link', { name: 'Guide' }).click();
     await expect(card.getByRole('link', { name: 'Open' })).toHaveAttribute('href', 'https://docs.example.org/guide');
@@ -180,7 +185,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     await site.getByRole('link', { name: 'Home' }).click();
     await expect(site.getByRole('heading', { name: 'Bakery', exact: true })).toBeVisible();
     // So do those within a component, also one that lets nobody look inside.
-    for (const part of ['nav-open', 'nav-closed']) {
+    for (const part of ['nav-open', 'nav-closed', 'text=Stopped']) {
       await site.locator(part).click({ position: { x: 8, y: 8 } });
       await expect(site.getByRole('heading', { name: 'About the bakery' })).toHaveCount(1);
       await site.getByRole('link', { name: 'Home' }).click();
