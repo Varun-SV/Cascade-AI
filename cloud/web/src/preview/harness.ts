@@ -624,7 +624,8 @@ function run(input: HarnessInput): void {
     /** Null: it is not there, so the page has not got it either. `last`: when it has to be there. */
     const take = async (url: string, last = until): Promise<{ bytes: Uint8Array; type: string } | null> => {
       const left = last - performance.now();
-      if (left <= 0) throw new Error('too late');
+      // With next to nothing left, it would only be asked for and dropped.
+      if (left < 100) throw new Error('too late');
       const stop = new AbortController();
       const late = setTimeout(() => stop.abort(), left);
       let mine = 0;
@@ -683,7 +684,8 @@ function run(input: HarnessInput): void {
     plain.style.cssText = 'all:initial';
     document.documentElement.append(plain);
     const usual = getComputedStyle(plain);
-    const props = [...usual].filter((p) => !p.startsWith('--'));
+    // The old name for a border made of a picture says a little more than the page did: it fills the middle.
+    const props = [...usual].filter((p) => !p.startsWith('--') && p !== '-webkit-border-image');
     const base = new Map(props.map((p) => [p, usual.getPropertyValue(p)]));
     // `all` leaves these two as they are, and here that is what the page's root says, which the picture has not.
     base.delete('direction');
@@ -720,9 +722,14 @@ function run(input: HarnessInput): void {
     /** What is placed by the window stands where that is now. In the copy there is only the whole page. */
     const pinned = (from: Element, cs: CSSStyleDeclaration): string => {
       if (cs.position !== 'fixed') return '';
+      const at = `inset:auto;left:${parseFloat(cs.left) || 0}px;top:${(parseFloat(cs.top) || 0) + scrollY}px;`;
+      if (inFront(from)) return at;
       for (let up = from.parentElement ?? (from.getRootNode() as ShadowRoot).host; up; up = up.parentElement ?? (up.getRootNode() as ShadowRoot).host) if (holds(getComputedStyle(up))) return '';
-      return `inset:auto;left:${parseFloat(cs.left) || 0}px;top:${(parseFloat(cs.top) || 0) + scrollY}px;`;
+      return at;
     };
+    /** An open dialog, or what pops up: it is in front of all else, wherever it stands in the page. */
+    const inFront = (from: Element): boolean => [':modal', ':popover-open'].some((what) => { try { return from.matches(what); } catch { return false; /* not in this browser */ } });
+    const front: Element[][] = [];
     /** How far an element that sticks has moved for that, down here also from within others. Its copy has no edge to stick to, so it is put there. */
     const stuck = (from: Element, cs: CSSStyleDeclaration): string => {
       if (cs.position !== 'sticky' || !(from instanceof HTMLElement || from instanceof SVGElement)) return '';
@@ -734,6 +741,31 @@ function run(input: HarnessInput): void {
       if (was === null) from.removeAttribute('style'); else setAttribute.call(from, 'style', was);
       return `position:relative;inset:auto;left:${at.left - own.left}px;top:${at.top - own.top}px;`;
     };
+    /** Buttons, fields and lines that a page has left as the browser makes them are drawn by it only where nobody says how. */
+    const looks = new Map<string, string>();
+    const look = (cs: CSSStyleDeclaration): string => props.filter((p) => /^(appearance|background-(color|image)|border-(top|right|bottom|left)-(width|style|color)|border-(top|bottom)-(left|right)-radius)$/.test(p)).map((p) => cs.getPropertyValue(p)).join('|');
+    const native = (from: Element, cs: CSSStyleDeclaration): string => {
+      if (!/^(button|input|select|textarea|progress|meter|hr)$/.test(from.localName)) return '';
+      const key = [from.localName, getAttribute.call(from, 'type'), from.matches(':disabled'), from.hasAttribute('multiple'), cs.colorScheme].join();
+      let own = looks.get(key);
+      if (own === undefined) {
+        const same = document.createElement(from.localName);
+        for (const name of ['type', 'multiple']) { const value = getAttribute.call(from, name); if (value !== null) setAttribute.call(same, name, value); }
+        if (from.matches(':disabled')) setAttribute.call(same, 'disabled', '');
+        setAttribute.call(same, 'style', `all:revert !important;color-scheme:${cs.colorScheme} !important`);
+        document.documentElement.append(same);
+        looks.set(key, own = look(getComputedStyle(same)));
+        same.remove();
+      }
+      return own === look(cs) ? 'background:revert;border:revert;border-radius:revert;appearance:revert;' : '';
+    };
+    /** Whether a stylesheet of the page speaks of first letters or lines. Else they are not looked for at each element. */
+    const firsts = [...document.styleSheets, ...document.adoptedStyleSheets].some((sheet) => {
+      try { return [...sheet.cssRules].some((r) => /:first-(?:letter|line)/.test(r.cssText)); } catch {
+        const data = /^data:text\/css;base64,(.*)$/s.exec(sheet.href ?? '')?.[1];
+        return data === undefined || /:first-(?:letter|line)/.test(atob(data));
+      }
+    });
     const hidden: Element[] = [];
     const inherited = /^(clip-rule|color|cursor|direction|fill|font|image-rendering|letter|line-height|marker|paint-order|pointer-events|shape-rendering|stroke|text-(align|anchor|indent|rendering|shadow|transform)|visibility|white-space|word|writing-mode)/;
     /**
@@ -767,7 +799,7 @@ function run(input: HarnessInput): void {
     };
     const copy = (from: Node): Node | null => {
       if (from.nodeType === 3) return from.cloneNode();
-      if (!(from instanceof Element) || from === plain || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed)$/i.test(from.tagName)) return null;
+      if (!(from instanceof Element) || from === plain || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed|source|track)$/i.test(from.tagName)) return null;
       const cs = getComputedStyle(from);
       if (cs.display === 'none') {
         // Hidden itself, and yet what a page draws its icons from.
@@ -785,7 +817,9 @@ function run(input: HarnessInput): void {
           if (from instanceof HTMLVideoElement) { c = document.createElement('canvas'); c.width = from.videoWidth; c.height = from.videoHeight; c.getContext('2d')!.drawImage(from, 0, 0); }
           to.setAttribute('src', c.toDataURL());
         } catch { /* a picture of another site in it: left empty */ }
-      } else to = from.cloneNode(false) as Element;
+      } else if (/^[a-z][\w.-]*$/i.test(from.localName)) to = from.cloneNode(false) as Element;
+      else to = document.createElement('span');
+      // The one it shows, and no choice any more: sources beside it would come before that, and are left out above.
       if (from instanceof HTMLImageElement) { to.removeAttribute('srcset'); to.removeAttribute('loading'); if (/^(data|https):/.test(from.currentSrc)) to.setAttribute('src', from.currentSrc);
         // One that a script made is only known in this document, and often not even there any more once it is shown.
         if (from.currentSrc.startsWith('blob:') && from.naturalWidth) {
@@ -800,19 +834,37 @@ function run(input: HarnessInput): void {
       }
       if (from instanceof HTMLOptionElement) to.toggleAttribute('selected', from.selected);
       if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
-      to.setAttribute('style', styleOf(cs) + stuck(from, cs) + pinned(from, cs));
+      const at = count;
+      // In XML a name may not have in it what one in HTML may, as in @click="…". Of attributes only a few are seen anyway.
+      for (const { name: one } of [...to.attributes]) if (!/^(?:[a-z_][\w.-]*|xlink:href|xml:space)$/i.test(one) || /^on/i.test(one)) to.removeAttribute(one);
+      // Text that is cut after some lines needs to be laid out as it was. A table's own height counts its caption, which it then has twice.
+      const more = `${cs.webkitLineClamp && cs.webkitLineClamp !== 'none' ? 'display:-webkit-box;-webkit-box-orient:vertical;' : ''}${from instanceof HTMLTableElement && from.caption ? 'height:auto;' : ''}`;
+      to.setAttribute('style', styleOf(cs) + native(from, cs) + more + stuck(from, cs) + pinned(from, cs));
+      const rule = (which: string, css: string): void => { to.setAttribute('data-cp', String(at)); pseudo += `[data-cp="${at}"]${which}{${css}}`; };
       for (const which of ['::before', '::after']) {
         const ps = getComputedStyle(from, which);
-        if (ps.content && ps.content !== 'none' && ps.content !== 'normal') {
-          to.setAttribute('data-cp', String(count));
-          pseudo += `[data-cp="${count}"]${which}{${styleOf(ps)}}`;
-        }
+        if (ps.content && ps.content !== 'none' && ps.content !== 'normal') rule(which, styleOf(ps));
       }
+      if (firsts && !/^(inline|flex|grid|none|contents)$/.test(cs.display)) for (const which of ['::first-letter', '::first-line']) {
+        const ps = getComputedStyle(from, which);
+        const css = props.filter((p) => /^(color|font-(size|family|weight|style|variant.*)|float|line-height|letter-spacing|text-(transform|decoration-line|shadow)|background-(color|image)|(margin|padding)-(top|right|bottom|left)|border-(top|right|bottom|left)-(width|style|color))$/.test(p) && ps.getPropertyValue(p) !== (/^(color|font|line-height|letter|text-(transform|shadow))/.test(p) ? cs.getPropertyValue(p) : base.get(p))).map((p) => `${p}:${ps.getPropertyValue(p)};`).join('');
+        if (css) rule(which, css);
+      }
+      if (cs.display === 'list-item') { const ps = getComputedStyle(from, '::marker'); rule('::marker', `color:${ps.color};font:${ps.font};${ps.content && ps.content !== 'normal' ? `content:${ps.content};` : ''}`); }
+      if ((from instanceof HTMLInputElement || from instanceof HTMLTextAreaElement) && from.placeholder && !from.value) rule('::placeholder', styleOf(getComputedStyle(from, '::placeholder')));
       // As it is seen: a component's inside, with what the page puts into its slots.
       const inside = insides.get(from) ?? from.shadowRoot;
       const slotted = from instanceof HTMLSlotElement ? from.assignedNodes({ flatten: true }) : [];
+      // Before those within it, which are in front of it in turn.
+      const mine = inFront(from) ? front.push([]) - 1 : -1;
       const into = scrolled(from, to, cs);
       if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) into.appendChild(k); }
+      if (mine >= 0) {
+        const behind = document.createElement('div');
+        behind.setAttribute('style', `${styleOf(getComputedStyle(from, '::backdrop'))}display:block;position:fixed;inset:auto;left:0;top:${scrollY}px;width:${innerWidth}px;height:${innerHeight}px;`);
+        front[mine] = [behind, to];
+        return null;
+      }
       return to;
     };
     const rootStyle = getComputedStyle(document.documentElement);
@@ -909,6 +961,12 @@ function run(input: HarnessInput): void {
     for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) ground.style.setProperty(p, from.getPropertyValue(p));
     if (from === bodyStyle) (body as HTMLElement).style.background = 'none';
     ground.append(body);
+    if (front.length) {
+      const over = document.createElement('div');
+      over.style.cssText = 'all:initial;position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647';
+      over.append(...front.flat());
+      ground.append(over);
+    }
     let xml = new XMLSerializer().serializeToString(ground);
     // The picture is a document of its own: what only this one has an address for goes into it.
     const got = new Map<string, string>();
@@ -930,6 +988,9 @@ function run(input: HarnessInput): void {
       } catch { without.push(url.slice(0, 300)); }
     });
     xml = xml.replace(remote, (whole, before: string, as: string) => (got.has(as) ? before + put(got.get(as)!, as, plainly(as).slice(0, 300)) : whole));
+    // Characters that XML has no place for, not even written out.
+    // eslint-disable-next-line no-control-regex
+    xml = xml.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${Math.max(full, innerHeight)}">${xml}</foreignObject></svg>`;
     const img = new Image();
     await new Promise<void>((ok, no) => {
