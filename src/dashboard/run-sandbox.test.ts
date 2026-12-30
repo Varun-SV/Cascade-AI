@@ -174,7 +174,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
   it('on this computer says once what can\'t be undone, and in a sandbox, where nothing is touched, never', async () => {
     serve();
     const told: unknown[] = [];
-    window.on('run:unrecorded', (e: unknown) => told.push(e));
+    window.on('run:unrecorded', (e: { count: number }) => { if (e.count) told.push(e); });
     const begun = (name: string) => execFileSync('git', ['init', '-q', path.join(dir, 'project', name)]);
     // Chosen by somebody to be left out: no news.
     fs.writeFileSync(path.join(dir, 'project', '.gitignore'), 'left-out/\n');
@@ -190,34 +190,37 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     await send();
     during = async () => 'done';
     expect(told).toEqual([{ sessionId: 'chat', files: ['vendor/'], count: 1 }]);
-    // A window that was away then, or is a new one, hears it as it comes back to the chat, until the next message.
+    // Another window of the same chat: as it comes to it, it hears what stands now, also that nothing does.
     const { port } = (server as unknown as { httpServer: { address(): { port: number } } }).httpServer.address();
-    const comesBack = async () => {
-      const other = io(`http://127.0.0.1:${port}`, { transports: ['websocket'], parser });
-      try {
-        const heard: unknown[] = [];
-        other.on('run:unrecorded', (e: unknown) => heard.push(e));
-        const over = new Promise<void>((r) => { other.on('run:over', () => r()); });
-        await new Promise<void>((r) => { other.on('connect', () => r()); });
-        await expect.poll(() => server.isWorking()).toBe(false);
-        other.emit('join:session', { sessionId: 'chat' });
-        await over;
-        await new Promise((r) => { setTimeout(r, 50); });
-        return heard;
-      } finally { other.disconnect(); }
-    };
-    expect(await comesBack()).toEqual([told[0]]);
-    await send();
-    expect([told.length, await comesBack()]).toEqual([1, []]);
+    const other = io(`http://127.0.0.1:${port}`, { transports: ['websocket'], parser });
+    const none = { sessionId: 'chat', files: [], count: 0 };
+    let shown: unknown = 'nothing heard';
+    other.on('run:unrecorded', (e: unknown) => { shown = e; });
+    const joins = async () => { shown = 'nothing heard'; other.emit('join:session', { sessionId: 'chat' }); await expect.poll(() => shown).not.toBe('nothing heard'); return shown; };
+    try {
+      await new Promise<void>((r) => { other.on('connect', () => r()); });
+      expect(await joins()).toEqual(told[0]);
+      // The next run is begun by the first window. The card goes in this one, too, and stays away.
+      await send();
+      await expect.poll(() => shown).toEqual(none);
+      expect([told.length, await joins()]).toEqual([1, none]);
+      // So it does with one in a sandbox.
+      begun('lib0');
+      await send();
+      await expect.poll(() => shown).toEqual(told[1]);
+      await send('python');
+      await expect.poll(() => shown).toEqual(none);
+    } finally { other.disconnect(); }
+    fs.rmSync(path.join(dir, 'project', 'lib0'), { recursive: true });
     for (const n of [1, 2, 3, 4, 5, 6]) begun(`lib${n}`);
     await send();
-    expect(told[1]).toEqual({ sessionId: 'chat', files: ['lib1/', 'lib2/', 'lib3/', 'lib4/', 'lib5/'], count: 7 });
+    expect(told[2]).toEqual({ sessionId: 'chat', files: ['lib1/', 'lib2/', 'lib3/', 'lib4/', 'lib5/'], count: 7 });
     // All there again, then one lost anew: news once more.
     for (const n of ['vendor', 'lib1', 'lib2', 'lib3', 'lib4', 'lib5', 'lib6']) fs.rmSync(path.join(dir, 'project', n), { recursive: true });
     await send();
     begun('vendor');
     await send();
-    expect(told).toHaveLength(3);
+    expect(told).toHaveLength(4);
   }, 20_000);
 
   it('ends, and leaves nothing behind that looks like work, where its folder can\'t be made', async () => {

@@ -646,6 +646,11 @@ describe('the desktop window', () => {
     await openChat(w);
     await send(w, 'Once more');
     expect(await card.count()).toBe(0);
+    // A window that only looks on has it for as long as it holds: until another run begins, whichever window that was.
+    backend.unrecorded('fix', ['data/shop.db'], 1);
+    await card.waitFor();
+    backend.unrecorded('fix', [], 0);
+    await expect.poll(() => card.count()).toBe(0);
   }, 30_000);
 
   it('works in the Python sandbox where that is chosen, says that it starts, and has its files to be saved', async () => {

@@ -423,7 +423,8 @@ const appSlice = createSlice({
     },
     runUnrecorded(state, action: PayloadAction<{ sessionId: string; files: string[]; count: number }>) {
       const { sessionId, files, count } = action.payload;
-      state.unrecorded[sessionId] = { files, count };
+      // None: another run has begun, perhaps by another window.
+      if (count) state.unrecorded[sessionId] = { files, count }; else delete state.unrecorded[sessionId];
     },
     runStopped(state, action: PayloadAction<{ sessionId: string; of: AppState['stops'][string]['of']; why?: string }>) {
       const { sessionId, of, why = '' } = action.payload;
