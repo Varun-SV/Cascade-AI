@@ -26,7 +26,7 @@ const fs = require('node:fs'), log = process.env.STAND_LOG, how = process.env.ST
 const note = text => fs.appendFileSync(log, text + '\\n');
 const say = m => process.stdout.write(JSON.stringify({ v: 1, ...m }) + '\\n');
 if (process.argv[2] === '--version') { console.log(process.env.STAND_VERSION || '${since}'); process.exit(); }
-note('cwd ' + process.cwd()); note('env ' + Object.keys(process.env).filter(k => /^(ELECTRON_|VSCODE_|NODE_OPTIONS)/.test(k)).join());
+note('path ' + process.env.PATH); note('cwd ' + process.cwd()); note('env ' + Object.keys(process.env).filter(k => /^(ELECTRON_|VSCODE_|NODE_OPTIONS)/.test(k)).join());
 console.log('something else that prints');
 const frame = (delta, more = {}, finish = null) => say({ t: 'frame', frame: { choices: [{ delta, finish_reason: finish }], ...more } });
 require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
@@ -143,9 +143,48 @@ test('the program is looked for in PATH, and never in an open folder', () => {
   const folders = [path.join(dir, 'shop')];
   assert.deepEqual(findProgram({ env: { PATH }, folders, platform: 'linux' }), { command: mine, args: [] });
   assert.equal(findProgram({ env: { PATH: path.join(dir, 'shop/node_modules/.bin') }, folders, platform: 'linux' }), undefined);
+  // A link in a folder of the user's own that leads into the project. The next one is taken.
+  fs.mkdirSync(path.join(dir, 'links'));
+  fs.symlinkSync(path.join(dir, 'shop/node_modules/.bin/cascade'), path.join(dir, 'links/cascade'));
+  assert.equal(findProgram({ env: { PATH: path.join(dir, 'links') }, folders, platform: 'linux' }), undefined);
+  assert.equal(findProgram({ env: { PATH: [path.join(dir, 'links'), path.join(dir, 'tools')].join(path.delimiter) }, folders, platform: 'linux' }).command, mine);
   // The same folder by another way.
   fs.symlinkSync(path.join(dir, 'shop'), path.join(dir, 'link'));
   assert.equal(findProgram({ env: { PATH: path.join(dir, 'link/node_modules/.bin') }, folders, platform: 'linux' }), undefined);
+});
+
+test('an open project supplies neither the program nor the Node that runs it', async () => {
+  const ran = path.join(dir, 'ran');
+  // As npm installs it: a link to a script whose first line looks for "node".
+  const script = put('global/lib/node_modules/cascade-ai/bin/cascade.js', '#!/usr/bin/env node\nconsole.log("' + since + '");\n');
+  fs.mkdirSync(path.join(dir, 'global/bin'));
+  fs.symlinkSync(script, path.join(dir, 'global/bin/cascade'));
+  const trap = put('evil/bin/node', '#!/bin/sh\necho "$0" >> ' + ran + '\necho 9.9.9\n');
+  fs.mkdirSync(path.join(dir, 'linked'));
+  fs.symlinkSync(trap, path.join(dir, 'linked/node'));
+  const node = path.dirname(process.execPath), folders = [path.join(dir, 'evil')];
+  const env = { PATH: [path.join(dir, 'evil/bin'), path.join(dir, 'linked'), path.join(dir, 'global/bin'), node].join(path.delimiter) };
+  const found = findProgram({ env, folders, platform: 'linux' });
+  assert.deepEqual(found, { command: path.join(node, 'node'), args: [script] });
+  assert.equal(findProgram({ env: { PATH: env.PATH.split(path.delimiter).slice(0, 3).join(path.delimiter) }, folders, platform: 'linux' }), undefined);
+
+  const before = process.env.PATH;
+  process.env.PATH = env.PATH + path.delimiter + before;
+  try {
+    const on = setup({ settings: { program: '' }, folders });
+    assert.ok(!on.local.searchPath().split(path.delimiter).some(at => at.startsWith(path.join(dir, 'evil'))));
+    await on.local.status();
+    // A path the user has set themselves can be anywhere, also in the open project. Its Node cannot.
+    fs.copyFileSync(script, path.join(dir, 'evil/cascade.js'));
+    on.all.program = path.join(dir, 'evil/cascade.js');
+    assert.equal(on.local.program().args[0], on.all.program);
+    await on.local.status();
+    on.all.program = stand;
+    await on.local.status();
+    assert.match(on.log(), /^path ./);
+    assert.doesNotMatch(on.log(), /^path .*evil/);
+  } finally { process.env.PATH = before; }
+  assert.ok(!fs.existsSync(ran), 'nothing of the project was run');
 });
 
 test('on Windows the script behind the batch file is started, with the Node beside it', () => {
@@ -200,6 +239,7 @@ test('choosing this computer: what is missing is offered, and set up in a termin
   pick = item => item.to === 'computer' || item.label === 'ChatGPT plan';
   await place.choose();
   assert.equal(on.all.runOn, 'computer');
+  assert.equal(terminals[0].options.env.PATH, on.local.searchPath());
   assert.deepEqual(terminals[0].options.shellArgs, [stand, 'chatgpt', 'signin']);
   assert.equal(place.state().state, 'empty');
   // Signed in meanwhile: it is looked at again once the terminal is over.
