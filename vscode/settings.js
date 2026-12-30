@@ -14,10 +14,13 @@ const providers = [
   { type: 'gemini', label: 'Google Gemini', begins: 'AIza', page: 'https://aistudio.google.com/apikey',
     list: key => ['https://generativelanguage.googleapis.com/v1beta/models', { 'x-goog-api-key': key }] },
   { type: 'openrouter', label: 'OpenRouter', begins: 'sk-or-', page: 'https://openrouter.ai/settings/keys',
-    list: key => ['https://openrouter.ai/api/v1/key', bearer(key)] },
+    list: key => ['https://openrouter.ai/api/v1/key', bearer(key)], models: key => ['https://openrouter.ai/api/v1/models/user', bearer(key)] },
   { type: 'openai-compatible', label: 'Another service', detail: 'Groq, DeepSeek, Mistral and others that work like OpenAI', address: true,
     list: (key, base) => [base + '/models', bearer(key)] },
 ];
+/** All that Cascade can use, also on this computer. */
+const providerNames = { chatgpt: 'ChatGPT plan', copilot: 'GitHub Copilot', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini',
+  openrouter: 'OpenRouter', ollama: 'Ollama', azure: 'Azure OpenAI', 'openai-compatible': 'Another service' };
 const kindOf = type => providers.find(p => p.type === type);
 
 /** The address of a service, as Cascade can reach it: over the internet, and nothing hidden in it. */
@@ -43,27 +46,44 @@ const searches = config => (config.get('webSearch') ?? true) === true;
 const searchesWithProject = config => searches(config) && config.get('webSearchWithProject') === true;
 
 /** The settings as a request takes them. A limit that Cascade cannot keep is said, not left out: it would cost more than was allowed. */
-function runOptions(config, characters = 0, project = false, carried = false) {
+function runOptions(config, characters = 0, project = false, carried = false, { local = false, service } = {}) {
   const thinking = config.get('thinking');
   const limit = config.get('spendingLimit') ?? 0;
   if (limit !== 0 && !(typeof limit === 'number' && limit >= 0.05 && limit <= 25)) {
     throw new CascadeError('Your spending limit has to be between 0.05 and 25 US dollars, or 0 for Cascade’s usual one. Change it in the Cascade AI settings.');
   }
+  const day = config.get('dailyLimit') ?? 0;
+  if (day !== 0 && !(typeof day === 'number' && day >= 0.05 && day <= 1000)) {
+    throw new CascadeError('Your limit for a day has to be between 0.05 and 1,000 US dollars, or 0 for none. Change it in the Cascade AI settings.');
+  }
+  const prefer = config.get('prefer');
+  const chosen = Object.entries({ plan: 'modelPlan', manage: 'modelManage', work: 'modelWork' })
+    .map(([role, name]) => [role, config.get(name)]).filter(([, id]) => id && id !== 'auto');
+  const only = config.get('onlyUse');
   // Several agents read what is attached, or look through the project. The usual 200,000 tokens of a run are gone at once with that.
   const tokens = Math.min(2_000_000, Math.max(project ? 1_000_000 : 0, tokensOf(characters) * 8));
+  // With the project open a search could carry the user's code, so it takes a setting of its own.
+  // What is only carried along gets none at all: such a run has nothing to look up, and no word of its own to the user.
+  const web = project ? searchesWithProject(config) : carried ? false : searches(config) ? undefined : false;
   return {
     ...(thinking !== 'auto' && thinkingLevels.includes(thinking) ? { thinking } : {}),
+    ...(['quality', 'cost'].includes(prefer) ? { prefer } : {}),
+    ...(chosen.length ? { models: Object.fromEntries(chosen) } : {}),
+    ...(config.get('automaticSkills') === true ? { skills: 'auto' } : {}),
     ...(limit ? { max_cost_usd: limit } : {}),
-    // With the project open a search could carry the user's code, so it takes a setting of its own.
-    // What is only carried along gets none at all: such a run has nothing to look up, and no word of its own to the user.
-    ...(project ? { web_search: searchesWithProject(config) } : carried ? { web_search: false } : !searches(config) ? { web_search: false } : {}),
+    ...(day ? { max_cost_per_day_usd: day } : {}),
+    ...(web === undefined ? {} : { web_search: web }),
+    ...(service && web !== false ? { web_search_service: service } : {}),
     ...(config.get('extendedContext') === false ? {} : { extended_context: true }),
     ...(tokens > 200_000 ? { max_tokens_per_run: tokens } : {}),
     ...(project ? { workspace: true } : {}),
+    // What this computer has besides is of no use on the website.
+    ...(local && Array.isArray(only) && only.length ? { use: only } : {}),
   };
 }
 
-function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocation }, send = fetch) {
+/** `searchService`: the user's own, as a request takes it (options.js). */
+function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocation }, send = fetch, searchService = async () => undefined) {
   // Without keys here Cascade uses other ones, those saved for apps. So keys that are
   // here and cannot be read must never look like none: another provider would get the code.
   async function read() {
@@ -81,9 +101,12 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
   /** `local`: for the program on this computer, which uses keys from here only when it has none of its own. */
   async function forRequest(characters, project, carried, local) {
     const keys = await (local ? read().catch(() => []) : read());
+    const config = workspace.getConfiguration('cascadeAi');
+    // Its key goes along only where something may be searched.
+    const service = runOptions(config, 0, project, carried).web_search === false ? undefined : await searchService();
     return {
       ...(keys.length ? { providers: keys.map(({ type, apiKey, baseUrl }) => ({ type, apiKey, ...(baseUrl ? { baseUrl } : {}) })) } : {}),
-      cascade: runOptions(workspace.getConfiguration('cascadeAi'), characters, project, carried),
+      cascade: runOptions(config, characters, project, carried, { local, service }),
     };
   }
 
@@ -189,7 +212,7 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
   /** How many, for the sidebar. Null: they cannot be read. */
   const count = () => read().then(keys => keys.length, () => null);
 
-  return { count, forRequest, manage };
+  return { count, forRequest, manage, read };
 }
 
-module.exports = { keysName, runOptions, runSettings, searchesWithProject, serviceAddress, tokensOf };
+module.exports = { keysName, providerNames, providers, runOptions, runSettings, searchesWithProject, serviceAddress, tokensOf };

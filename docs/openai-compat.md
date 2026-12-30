@@ -88,9 +88,14 @@ one run, each optional and within the website's bounds:
 | field | values |
 |---|---|
 | `thinking` | `auto`, `off`, `low`, `medium`, `high` |
+| `prefer` | `balanced`, `quality` or `cost`: what counts most when Cascade picks a model. For the model `cascade`; the other two are a choice of their own |
+| `models` | `{ "plan": …, "manage": …, "work": … }`, each a model as `provider:model`, for whoever plans, leads a part, or does the work. What is left out stays automatic. `cascade-fast` uses `manage`. A model that can't be had gives the error code `model_unavailable` |
+| `skills` | `auto`: the run picks a skill for each of its agents where one fits, with one small extra call |
 | `max_cost_usd` | 0.05 to 25. With the keys a user saved for apps it can only lower the server's limit |
+| `max_cost_per_day_usd` | 0.05 to 1000. All runs of the account of today (UTC) together: a run gets what is left, and with nothing left none starts (`daily_budget_reached`) |
 | `max_tokens_per_run` | 1,000 to 2,000,000, over all agents |
 | `web_search` | `false` leaves the web out. Together with `workspace` it is out unless this is `true` |
+| `web_search_service` | `{ "tavily_key": … }`, `{ "brave_key": … }` or `{ "searxng_url": … }`: search there |
 | `extended_context` | `true` shortens an input that is over the model's window, where it would fail. The answer's `cascade` object then has `input`: `shortened`, or `partial` if part of it was not read at all |
 | `workspace` | `true`: the app has a project open that the run may read (below) |
 

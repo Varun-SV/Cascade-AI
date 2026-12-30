@@ -281,6 +281,103 @@ function renderPlace() {
   $('#runsOn').textContent = now ? 'On this computer' + (version ? ', with Cascade ' + version : '') + '. Your messages go to your AI providers and not to cascadeai.in.' : 'On cascadeai.in. On this computer it can use your ChatGPT plan.';
 }
 
+// The settings, as the extension describes them. One that the user is typing in is left alone.
+function field(item) {
+  const id = 'option-' + item.name;
+  const send = value => post('set', { name: item.name, value });
+  if (item.kind === 'toggle') {
+    const box = node('input');
+    box.type = 'checkbox';
+    box.checked = item.value === true;
+    box.onchange = () => send(box.checked);
+    return { control: box, id };
+  }
+  if (item.kind === 'choice') {
+    const list = node('select');
+    for (const { value, label } of item.choices) list.append(new Option(label, value, false, value === item.value));
+    list.onchange = () => send(list.value);
+    return { control: list, id };
+  }
+  if (item.kind === 'amount') {
+    const box = node('input');
+    Object.assign(box, { type: 'number', min: '0', max: String(item.most), step: 'any', value: String(item.value ?? 0) });
+    box.onchange = () => {
+      const value = box.value.trim() === '' ? 0 : Number(box.value);
+      const good = value === 0 || (value >= .05 && value <= item.most);
+      box.setCustomValidity(good ? '' : 'From 0.05 to ' + item.most.toLocaleString() + ', or 0.');
+      if (good) send(value); else box.reportValidity();
+    };
+    return { control: box, id, note: item.note };
+  }
+  if (item.kind === 'model') {
+    const name = item.value && item.value !== 'auto' ? item.value : '';
+    const button = node('button', name ? name.slice(name.indexOf(':') + 1) : 'Automatic', 'pick truncate');
+    button.type = 'button';
+    button.title = name || 'Cascade picks for each task';
+    button.onclick = () => post('model', { name: item.name });
+    return { control: button, id };
+  }
+  const chosen = new Set(item.value || []);
+  const group = node('div', '', 'some');
+  if (!item.choices.length) group.append(node('span', 'Nothing is set up on this computer yet.', 'small'));
+  for (const { value, label } of item.choices) {
+    const row = node('label');
+    const box = node('input');
+    box.type = 'checkbox';
+    box.checked = chosen.has(value);
+    box.onchange = () => {
+      if (box.checked) chosen.add(value); else chosen.delete(value);
+      send([...chosen]);
+    };
+    row.append(box, label);
+    group.append(row);
+  }
+  return { group, id };
+}
+function renderOptions() {
+  const page = $('#options');
+  const shown = JSON.stringify(state.settings || []);
+  if (page.dataset.shown === shown) {
+    for (const el of page.querySelectorAll('input, select, button')) el.disabled = busy();
+    return;
+  }
+  const at = page.contains(document.activeElement) ? document.activeElement.id : '';
+  const typing = at && document.activeElement.type === 'number' ? document.activeElement.value : undefined;
+  page.dataset.shown = shown;
+  page.replaceChildren();
+  for (const { group, items } of state.settings || []) {
+    page.append(node('h3', group));
+    for (const item of items) {
+      const { control, group: many, id, note } = field(item);
+      const row = node('div', '', 'option' + (many ? ' wide' : ''));
+      const label = node(many ? 'div' : 'label', item.label, 'name');
+      const help = node('div', item.help, 'small');
+      help.id = id + '-help';
+      if (many) {
+        many.setAttribute('role', 'group');
+        many.setAttribute('aria-label', item.label);
+        many.setAttribute('aria-describedby', help.id);
+        row.append(label, help, many);
+      } else {
+        control.id = label.htmlFor = id;
+        if (item.kind === 'model') control.setAttribute('aria-label', item.label + ': ' + control.textContent);
+        control.setAttribute('aria-describedby', help.id);
+        const side = node('span', '', 'control');
+        if (note) side.append(node('span', note, 'small'));
+        side.append(control);
+        row.append(label, side, help);
+      }
+      for (const el of row.querySelectorAll('input, select, button')) el.disabled = busy();
+      page.append(row);
+    }
+  }
+  const again = at && document.getElementById(at);
+  if (again) {
+    if (typing !== undefined) again.value = typing;
+    again.focus({ preventScroll: true });
+  }
+}
+
 let state;
 let focusRequest;
 let pendingMessage;
@@ -318,7 +415,7 @@ function openPage(name) {
   if (drawer.hidden) previousFocus = document.activeElement;
   for (const el of all('body > :not(#drawer)')) el.inert = true;
   for (const section of all('#drawer > section')) section.hidden = section.id !== name + 'Page';
-  $('#heading').textContent = { history: 'Chat history', snapshot: 'Context preview', account: 'Account and tools', example: 'Activity preview' }[name];
+  $('#heading').textContent = { history: 'Chat history', snapshot: 'Context preview', account: 'Account and tools', settings: 'Settings', example: 'Activity preview' }[name];
   drawer.hidden = false;
   drawer.scrollTop = 0;
   if (name === 'history') {
@@ -398,6 +495,9 @@ function render(next) {
     closePage();
     menu(false);
     question.value = '';
+    // A new chat can begin with a mode of the user's choice. One that has begun goes on as it was.
+    const first = next.settings?.flatMap(({ items }) => items).find(({ name }) => name === 'startMode')?.value;
+    if (!last && [...mode.options].some(option => option.value === first)) mode.value = first;
     $('#threads').replaceChildren();
     $('#notice').hidden = true;
   }
@@ -417,6 +517,7 @@ function render(next) {
   $('#disconnect').hidden = $('#keeps').hidden = account === 'computer';
   $('#keyCount').textContent = account === 'computer' ? 'Used on this computer only when nothing else is set up there.' : state.keys === null ? 'VS Code could not read your keys. Nothing is sent until that works again.' : state.keys ? (state.keys === 1 ? 'One provider key is' : state.keys + ' provider keys are') + ' kept in VS Code and used for your requests.'
     : 'None here yet. Cascade then uses the keys you saved for apps on the website, if any.';
+  renderOptions();
   $('#report').hidden = !state.recent;
   $('#connected').hidden = !account;
   $('#cancel').hidden = !state.running;

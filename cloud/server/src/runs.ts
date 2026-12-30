@@ -268,6 +268,10 @@ const ChatRunPayloadSchema = z.object({
   // set, overrides the server's default safety rail. Bounded so a typo can't
   // disable the guard entirely or set an absurd ceiling.
   maxCostPerRunUsd: z.number().min(0.05).max(25).optional(),
+  // The most that all runs of today (UTC) may cost together. What is left of it is the run's own limit, if that is less.
+  maxCostPerDayUsd: z.number().min(0.05).max(1_000).optional(),
+  // Models of the user's own choice for the three tiers. The others stay with Auto.
+  tierModels: z.object({ t1: optionalNonEmptyString, t2: optionalNonEmptyString, t3: optionalNonEmptyString }).partial().optional(),
   // Opt-in: after the run, distill the conversation into durable memories that
   // future runs will see. Off unless the user turns it on (privacy + cost).
   rememberSession: z.boolean().optional(),
@@ -428,6 +432,8 @@ export interface RunControls {
   openAddresses?: boolean;
   /** Reach the internet by driving a page instead of fetching text. */
   browserMode?: boolean;
+  /** Models of the user's own choice, by tier. */
+  tierModels?: { t1?: string; t2?: string; t3?: string };
   /** User-configured web-search backend (browser-held). Used only when webSearch is on. */
   webSearchConfig?: WebSearchBackend;
   /** Advanced per-tier generation params (developer knobs). */
@@ -732,6 +738,7 @@ export function buildCloudConfig(
     providers,
     keysPlace: 'Settings > API keys',
     cascadeAuto: true,
+    ...(controls.tierModels ? { models: controls.tierModels } : {}),
     autoBias: BIAS_BY_MODE[controls.routingMode ?? 'auto'] ?? 'balanced',
     routing: {
       forceTier: controls.forceTier ?? 'auto',
@@ -1792,6 +1799,9 @@ export function browserAllowanceFor(store: CloudStore, userId: string): BrowserA
   return { take: () => claimBrowserSession(store, userId, store.getUserById(userId)?.plan ?? 'free') };
 }
 
+/** The user's own limit for a day, not the plan's. */
+export class DailySpendError extends Error {}
+
 export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): Promise<ChatRunResult> {
   const { env, store, userId, socket } = deps;
 
@@ -1800,6 +1810,12 @@ export async function runChatTurn(payload: ChatRunPayload, deps: ChatRunDeps): P
   const user = store.getUserById(userId);
   const plan = user?.plan ?? 'free';
   checkDailyLimit(store, userId, plan);
+  if (payload.maxCostPerDayUsd !== undefined) {
+    const spent = store.spend.spendTotals(userId, Date.parse(`${todayKey()}T00:00:00Z`)).spentUsd;
+    const left = payload.maxCostPerDayUsd - spent;
+    if (left < 0.01) throw new DailySpendError(`Today's spending limit of $${payload.maxCostPerDayUsd.toFixed(2)} is reached. It starts again at midnight UTC.`);
+    payload = { ...payload, maxCostPerRunUsd: Math.min(payload.maxCostPerRunUsd ?? deps.env.MAX_COST_PER_RUN_USD, left) };
+  }
   // Browser quota is intentionally NOT checked here. Browser Mode only grants
   // the model permission to use the capability; many runs never open a page.
   // Charging/refusing at run admission made an exhausted user unable to ask an
@@ -2319,6 +2335,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     ...(deps.openProject ? { openAddresses: false } : {}),
     browserMode: payload.browserMode,
     webSearchConfig: payload.webSearchConfig,
+    tierModels: payload.tierModels,
     tierParams: payload.tierParams,
     extendedContext: payload.extendedContext,
     thinking: payload.thinking,

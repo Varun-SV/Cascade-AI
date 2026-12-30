@@ -1,6 +1,7 @@
 'use strict';
 
 const { maxQuestion, modes, tasks } = require('./cascade');
+const { fits } = require('./options');
 
 function selectionInfo(editor) {
   if (!editor || editor.selection.isEmpty) return { name: 'Select code in the editor', detail: 'Choose a snippet to get started.' };
@@ -27,6 +28,8 @@ function actionFor(message) {
   }
   if (['open', 'delete', 'rename', 'preview', 'unpin', 'keep', 'dismiss'].includes(message.type) &&
       typeof message.id === 'string' && message.id.length <= 64) return { type: message.type, id: message.id };
+  if (message.type === 'set' && typeof message.name === 'string' && fits(message.name, message.value)) return { type: 'set', name: message.name, value: message.value };
+  if (message.type === 'model' && ['modelPlan', 'modelManage', 'modelWork'].includes(message.name)) return { type: 'model', name: message.name };
   if (message.type === 'copyText' && typeof message.text === 'string' && message.text.length <= 240000) {
     return { type: 'copyText', text: message.text };
   }

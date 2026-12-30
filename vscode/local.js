@@ -13,7 +13,7 @@ const { CascadeError, endpoint, workspaceEndpoint } = require('./cascade');
 const { networkEnv } = require('./network');
 
 // The first version that answers an editor.
-const since = '1.8.0';
+const since = '1.9.0';
 const packageName = 'cascade-ai';
 /** Whoever asks on this computer. There is no account. */
 const here = { kind: 'computer', id: 'this-computer', access: '' };
@@ -121,7 +121,7 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
       const timer = setTimeout(() => { child.kill(); reject(new Error('timeout')); }, 20000);
       let text = '';
       child.stdout.setEncoding('utf8');
-      child.stdout.on('data', data => { if (text.length < 100000) text += data; });
+      child.stdout.on('data', data => { if (text.length < 1_000_000) text += data; });
       child.on('error', error => { clearTimeout(timer); reject(error); });
       child.on('close', () => { clearTimeout(timer); resolve(text); });
       child.stdin.on('error', () => {});
@@ -159,6 +159,13 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     const said = text.split('\n').map(read).find(m => m?.t === 'status');
     if (!said || !Array.isArray(said.providers)) return { state: 'broken', version: checked.version, message: 'Cascade on this computer did not answer. Try "cascade doctor" in a terminal.' };
     return { state: said.ready === true ? 'ready' : 'empty', version: checked.version, providers: said.providers.filter(p => typeof p === 'string').slice(0, 20) };
+  }
+
+  /** The models that can be chosen there, as { id: 'provider:model', name }. None is called. */
+  async function models() {
+    const text = await output(await ready(), ['editor'], line({ t: 'models' })).catch(() => '');
+    const said = text.split('\n').map(read).find(m => m?.t === 'models');
+    return Array.isArray(said?.models) ? said.models.filter(m => typeof m?.id === 'string' && typeof m.name === 'string').slice(0, 2000) : [];
   }
 
   async function* answer(run, signal) {
@@ -223,7 +230,7 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'text/event-stream' }), body: answer(run, signal || new AbortController().signal) };
   }
 
-  return { environment, folder, program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
+  return { environment, folder, models, program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
 }
 
 module.exports = { findProgram, here, localCascade, older, packageName, since, usagePage };

@@ -2,12 +2,11 @@
 
 const { CascadeError } = require('./cascade');
 const { packageName } = require('./local');
+const { providerNames } = require('./settings');
 
 const install = 'npm install -g ' + packageName;
 const nodePage = 'https://nodejs.org/en/download';
-const names = { chatgpt: 'ChatGPT plan', copilot: 'GitHub Copilot', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini',
-  openrouter: 'OpenRouter', ollama: 'Ollama', azure: 'Azure OpenAI', 'openai-compatible': 'another service' };
-const namesOf = providers => providers.map(p => names[p] || p).join(', ');
+const namesOf = providers => providers.map(p => providerNames[p] || p).join(', ');
 
 /** Where Cascade runs: on cascadeai.in, or on this computer. Kept in the user's own settings, and not for a project to choose. */
 function places(context, vscode, local, { idle, keys, update }) {

@@ -108,6 +108,14 @@
       <button class="link" data-action="clearHistory">Clear local history</button>
     </section>
     <section id="snapshotPage" hidden><h3></h3><pre tabindex="0"></pre></section>
+    <section id="settingsPage" hidden>
+      <div id="options"></div>
+      <h3>More</h3>
+      <button data-action="keys" data-icon="key">Provider keys</button>
+      <button data-action="where" data-icon="computer">Where Cascade runs</button>
+      <button data-action="memory" data-icon="note">Memory</button>
+      <button data-action="settings" data-icon="external">All in VS Code’s settings</button>
+    </section>
     <section id="accountPage" hidden>
       <h3 id="identity"></h3>
       <div id="connected">
@@ -122,7 +130,7 @@
       <p class="small" id="keyCount"></p>
       <button data-action="memory" data-icon="note">Memory</button>
       <p class="small">What Cascade keeps in mind: in all projects, in this one, or only for you. You can also write <b>/remember</b> and a note in the chat.</p>
-      <button data-action="settings" data-icon="gear">Settings</button>
+      <button data-page="settings" data-icon="gear">Settings</button>
       <h3>Tools</h3>
       <button id="previewActivity" data-icon="spark">Preview agent activity</button>
       <button data-action="dashboard" data-icon="tree">Open live agent tree</button>

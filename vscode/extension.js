@@ -9,6 +9,7 @@ const { account, keyName: secretName, sessionName } = require('./auth');
 const { chatSession } = require('./chat');
 const { keysName, runSettings } = require('./settings');
 const { here, localCascade, usagePage } = require('./local');
+const { options, searchKeys } = require('./options');
 const { places } = require('./place');
 const { NetworkError, log, reachable, settingsQuery } = require('./network');
 const setupGuide = 'https://cascadeai.in/docs/other-apps';
@@ -31,11 +32,12 @@ function register(context, vscode, connect = fetch, local = localCascade(context
   const trouble = log(vscode, context.extension?.packageJSON?.version);
   const send = reachable(connect, trouble.failed);
   const cloud = account(context, send);
-  const settings = runSettings(context, vscode, send);
+  const settings = runSettings(context, vscode, send, () => page.searchService());
   const idle = () => {
     if (loginPending || active || chat.busy) throw new CascadeError('Finish or cancel your request first.');
   };
   const place = places(context, vscode, local, { idle, keys: settings.manage, update: () => update() });
+  const page = options(context, vscode, { onComputer: place.onComputer, place: place.state, local, keys: settings.read, send });
   // Who asks, and where to: an account at cascadeai.in, or this computer.
   const auth = {
     ...cloud,
@@ -52,7 +54,7 @@ function register(context, vscode, connect = fetch, local = localCascade(context
   const { update, push } = installSidebar(context, vscode, async () => {
     const identity = await auth.read();
     return {
-      account: identity?.kind, place: place.state(), keys: await settings.count(), loginPending, busy: active, running: !!controller,
+      account: identity?.kind, place: place.state(), settings: page.view(), keys: await settings.count(), loginPending, busy: active, running: !!controller,
       chat: identity ? chat.state(identity.id) : { turns: [], history: [], pins: [] }, completed,
       recent: last ? { title: last.title, meta: last.meta } : null,
     };
@@ -68,6 +70,8 @@ function register(context, vscode, connect = fetch, local = localCascade(context
     }
     if (active || loginPending || chat.busy) return;
     if (action.type === 'here') return place.use('computer');
+    if (action.type === 'set') return page.set(action.name, action.value).finally(update);
+    if (action.type === 'model') return page.pickModel(action.name).finally(update);
     if (action.type === 'run') return review(action.task, action);
     if (['send', 'attach', 'unpin', 'preview', 'new', 'open', 'delete', 'rename', 'clearHistory', 'project', 'keep', 'dismiss'].includes(action.type)) {
       return chat.handle(action);
@@ -75,8 +79,9 @@ function register(context, vscode, connect = fetch, local = localCascade(context
     await commands.executeCommand('cascadeAi.' + action.type);
   }));
   subscriptions.push(secrets.onDidChange(event => {
-    if ([secretName, sessionName, keysName].includes(event.key)) update();
+    if ([secretName, sessionName, keysName, searchKeys].includes(event.key)) update();
   }));
+  if (workspace.onDidChangeConfiguration) subscriptions.push(workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cascadeAi')) update(); }));
   if (workspace.onDidChangeWorkspaceFolders) subscriptions.push(workspace.onDidChangeWorkspaceFolders(() => update()));
   subscriptions.push({ dispose() {
     closed = true;

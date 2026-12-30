@@ -257,14 +257,24 @@
           "order": 0,
           "markdownDescription": "Where Cascade runs. **Cascade AI: Where Cascade Runs** helps you set it up."
         },
-        "cascadeAi.spendingLimit": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 25,
+        "cascadeAi.startMode": {
+          "type": "string",
+          "enum": [
+            "last",
+            "cascade",
+            "cascade-fast",
+            "cascade-quality"
+          ],
+          "enumItemLabels": [
+            "As last time",
+            "Balanced",
+            "Fast",
+            "Quality"
+          ],
+          "default": "last",
+          "description": "The mode a new chat starts with.",
           "scope": "application",
-          "order": 1,
-          "markdownDescription": "The most one request may cost, in US dollars. A run that reaches it stops with what it has. From 0.05 to 25, or **0** for Cascade’s usual limit. With provider keys you saved on the website you can only go below that, not above it."
+          "order": 1
         },
         "cascadeAi.thinking": {
           "type": "string",
@@ -287,33 +297,157 @@
           "order": 2,
           "description": "How much the models think before they answer."
         },
+        "cascadeAi.automaticSkills": {
+          "type": "boolean",
+          "default": true,
+          "description": "Where one fits, an agent works by a skill, such as reviewing code. One small extra call decides it.",
+          "scope": "application",
+          "order": 3
+        },
+        "cascadeAi.prefer": {
+          "type": "string",
+          "enum": [
+            "balanced",
+            "quality",
+            "cost"
+          ],
+          "enumItemLabels": [
+            "Quality and cost",
+            "Quality",
+            "Low cost"
+          ],
+          "default": "balanced",
+          "description": "What counts most when Cascade picks a model. For the Balanced mode.",
+          "scope": "application",
+          "order": 4
+        },
+        "cascadeAi.modelPlan": {
+          "type": "string",
+          "default": "auto",
+          "pattern": "^(auto|[a-z][a-z-]{1,40}:\\S{1,200})$",
+          "patternErrorMessage": "auto, or a provider and a model, like openai:gpt-5.4",
+          "markdownDescription": "The model that plans a big task and checks the result. `auto`, or a provider and a model, like `anthropic:claude-sonnet-5-6`. The sidebar’s settings offer you a list.",
+          "scope": "application",
+          "order": 5
+        },
+        "cascadeAi.modelManage": {
+          "type": "string",
+          "default": "auto",
+          "pattern": "^(auto|[a-z][a-z-]{1,40}:\\S{1,200})$",
+          "patternErrorMessage": "auto, or a provider and a model, like openai:gpt-5.4",
+          "markdownDescription": "The model that leads a part of the work. Fast uses it, too. `auto`, or a provider and a model, like `anthropic:claude-sonnet-5-6`. The sidebar’s settings offer you a list.",
+          "scope": "application",
+          "order": 6
+        },
+        "cascadeAi.modelWork": {
+          "type": "string",
+          "default": "auto",
+          "pattern": "^(auto|[a-z][a-z-]{1,40}:\\S{1,200})$",
+          "patternErrorMessage": "auto, or a provider and a model, like openai:gpt-5.4",
+          "markdownDescription": "The model that does the work: reads, writes and answers. `auto`, or a provider and a model, like `anthropic:claude-sonnet-5-6`. The sidebar’s settings offer you a list.",
+          "scope": "application",
+          "order": 7
+        },
+        "cascadeAi.onlyUse": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "chatgpt",
+              "copilot",
+              "anthropic",
+              "openai",
+              "gemini",
+              "openrouter",
+              "ollama",
+              "azure",
+              "openai-compatible"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "markdownDescription": "On this computer, use only these. Empty: all that is set up. With `chatgpt` alone, no key of yours is ever used.",
+          "scope": "application",
+          "order": 8
+        },
+        "cascadeAi.spendingLimit": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 25,
+          "scope": "application",
+          "order": 9,
+          "markdownDescription": "The most one request may cost, in US dollars. A run that reaches it stops with what it has. From 0.05 to 25, or **0** for Cascade’s usual limit. With provider keys you saved on the website you can only go below that, not above it."
+        },
+        "cascadeAi.dailyLimit": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1000,
+          "markdownDescription": "The most all runs of a day may cost together, in US dollars, also those outside VS Code. **0** for no limit. On cascadeai.in a day begins at midnight UTC.",
+          "scope": "application",
+          "order": 10
+        },
         "cascadeAi.webSearch": {
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "order": 3,
+          "order": 11,
           "markdownDescription": "Agents may search the web and read pages for an answer. While they can read your project the web is off, unless you allow it with the next setting."
         },
         "cascadeAi.webSearchWithProject": {
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "order": 4,
+          "order": 12,
           "markdownDescription": "Agents may search the web **while they can read your project**. A search goes to a search service and can contain words from your code. They still cannot open addresses of their own then."
+        },
+        "cascadeAi.searchService": {
+          "type": "string",
+          "enum": [
+            "usual",
+            "tavily",
+            "brave",
+            "searxng"
+          ],
+          "enumItemLabels": [
+            "The usual one",
+            "Tavily",
+            "Brave Search",
+            "SearXNG"
+          ],
+          "default": "usual",
+          "description": "The service that searches the web. Choose it in the sidebar's settings, which ask for its key.",
+          "scope": "application",
+          "order": 13
+        },
+        "cascadeAi.searxngUrl": {
+          "type": "string",
+          "default": "",
+          "description": "The address of your SearXNG server.",
+          "scope": "application",
+          "order": 14
         },
         "cascadeAi.extendedContext": {
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "order": 5,
+          "order": 15,
           "description": "Shorten what is too long for the model, so that it can still be answered. Without this such a request fails."
         },
         "cascadeAi.memory": {
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "order": 6,
+          "order": 16,
           "markdownDescription": "Send your notes along with each message: those for all projects, those for this one, and its `CASCADE.md` once Cascade may read the project. Open them with **Cascade AI: Memory**."
+        },
+        "cascadeAi.program": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "order": 17,
+          "markdownDescription": "The full path of the `cascade` program on this computer, or of its `bin/cascade.js`. Only needed if it is not found by itself."
         },
         "cascadeAi.dashboardPort": {
           "type": "integer",
@@ -322,14 +456,7 @@
           "maximum": 65535,
           "scope": "application",
           "description": "Local port used by cascade dashboard. Only the IPv4 loopback address is supported.",
-          "order": 9
-        },
-        "cascadeAi.program": {
-          "type": "string",
-          "default": "",
-          "scope": "application",
-          "order": 8,
-          "markdownDescription": "The full path of the `cascade` program on this computer, or of its `bin/cascade.js`. Only needed if it is not found by itself."
+          "order": 18
         }
       }
     },
@@ -341,7 +468,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs test/local.test.cjs test/network.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs test/local.test.cjs test/network.test.cjs test/options.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",

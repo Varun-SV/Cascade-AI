@@ -133,6 +133,19 @@ textarea::placeholder, input::placeholder { color: var(--vscode-input-placeholde
 #project { color: var(--quiet) }
 #project[aria-pressed="true"] { color: var(--link); background: color-mix(in srgb, var(--link) 14%, transparent) }
 #project.off { opacity: .5 }
+.option { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line) }
+h3 + .option { border-top: 0 }
+.option .small { grid-column: 1 / -1 }
+.option .name { font-weight: 500 }
+.option .control { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 11.5em }
+.option.wide { grid-template-columns: minmax(0, 1fr) }
+.option input[type="number"] { width: 5.5em; text-align: right }
+.option input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--vscode-button-background, #2172ce) }
+.option select, .option .pick, .option input[type="number"] { max-width: 100%; border: 1px solid var(--vscode-input-border, var(--line)); background-color: var(--vscode-input-background, var(--tint)); padding: 4px 7px; border-radius: 6px }
+.option select { width: 11.5em; appearance: auto }
+.option .pick { display: block; width: 11.5em }
+.some { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 4px }
+.some label { display: inline-flex; align-items: center; gap: 6px }
 .toolbar { gap: 3px }
 #send, #stop { margin-left: auto; border-radius: 9px }
 #send:disabled { opacity: .55 }
