@@ -1,0 +1,261 @@
+// What runs in a previewed page before the page's own scripts. It tells the app of errors, draws a
+// picture of the page, follows links between the site's pages, and lets the user point at a part of it.
+//
+// The page shares this realm and could say anything in its name. So nothing it says is more than the
+// words of a page: the app checks each message's shape (frame.ts), and none of them does anything
+// but show text, a picture, or another page of the same site.
+
+export interface HarnessInput {
+  entry: string;
+  /** Pictures that scripts name, by path, as data addresses. */
+  assets: Record<string, string>;
+  /** Text files for the page's own fetch(), by path. */
+  data: Record<string, string>;
+}
+
+/** Written as a function for the type checker; it is sent as text and may use nothing from outside. */
+function run(input: HarnessInput): void {
+  const app = window.parent.parent;
+  const post = app.postMessage.bind(app);
+  const say = (msg: Record<string, unknown>): void => post({ cascadePreview: 1, ...msg }, '*');
+  const text = (v: unknown): string => {
+    try { return v instanceof Error ? `${v.name}: ${v.message}` : typeof v === 'string' ? v : JSON.stringify(v) ?? String(v); } catch { return String(v); }
+  };
+  let told = 0;
+  const problem = (kind: string, what: string): void => { if (told++ < 50) say({ t: 'problem', kind, text: what.slice(0, 500) }); };
+  addEventListener('error', (e) => {
+    const el = e.target as Element | null;
+    if (el && el !== (window as unknown) && el.tagName) {
+      const src = el.getAttribute('src') ?? '';
+      if (src && !/^(https?:|\/\/|data:)/.test(src)) problem('missing', `${el.tagName.toLowerCase()} could not load ${src.slice(0, 200)}`);
+    } else problem('error', `${text(e.error ?? e.message)}${e.lineno ? ` (line ${e.lineno})` : ''}`);
+  }, true);
+  addEventListener('unhandledrejection', (e) => problem('error', text(e.reason)));
+  const { error } = console;
+  console.error = (...args: unknown[]) => { problem('console', args.map(text).join(' ')); error.apply(console, args); };
+  document.addEventListener('securitypolicyviolation', (e) => {
+    try {
+      const url = new URL(e.blockedURI);
+      if (url.protocol === 'https:' || url.protocol === 'http:' || url.protocol === 'wss:') say({ t: 'blocked', host: url.host });
+    } catch { /* 'inline', 'eval': not an address */ }
+  });
+
+  // No rule of a page covers this way out in every browser (frame.ts has the one that there is).
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) { try { Object.defineProperty(window, name, { value: undefined }); } catch { /* not in this browser */ } }
+
+  // A frame of its own has no storage, and a page that asks for it would stop there.
+  const storage = (): Storage => {
+    const all = new Map<string, string>();
+    const api = {
+      getItem: (k: string) => all.get(String(k)) ?? null, setItem: (k: string, v: string) => { all.set(String(k), String(v)); },
+      removeItem: (k: string) => { all.delete(String(k)); }, clear: () => all.clear(), key: (i: number) => [...all.keys()][i] ?? null,
+    };
+    return new Proxy(api, {
+      get: (t, k) => (k === 'length' ? all.size : k in t ? t[k as keyof typeof api] : all.get(String(k))),
+      set: (_, k, v) => { all.set(String(k), String(v)); return true; },
+      deleteProperty: (_, k) => { all.delete(String(k)); return true; },
+      ownKeys: () => [...all.keys()],
+      getOwnPropertyDescriptor: (_, k) => (all.has(String(k)) ? { configurable: true, enumerable: true, value: all.get(String(k)) } : undefined),
+    }) as unknown as Storage;
+  };
+  for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(window, name, { value: storage(), configurable: true });
+  let cookie = '';
+  Object.defineProperty(document, 'cookie', { get: () => cookie, set: (v: string) => { const one = String(v).split(';')[0]!; cookie = cookie ? `${cookie}; ${one}` : one; }, configurable: true });
+
+  // The site's own files, by the path a script gives.
+  const root = input.entry.split('/').slice(0, -1);
+  const pathOf = (ref: string): string | null => {
+    const bare = ref.split(/[?#]/)[0]!;
+    if (!bare || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(bare)) return null;
+    const out = [...root];
+    let name = bare;
+    try { name = decodeURIComponent(bare); } catch { /* as it is */ }
+    for (const part of name.split('/')) { if (part === '..') out.pop(); else if (part && part !== '.') out.push(part); }
+    return out.join('/');
+  };
+  const fetched = window.fetch?.bind(window);
+  window.fetch = (what: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const path = pathOf(typeof what === 'string' ? what : what instanceof URL ? what.href : what.url);
+    if (path === null && fetched) return fetched(what, init);
+    const found = path !== null && Object.prototype.hasOwnProperty.call(input.data, path) ? input.data[path] : undefined;
+    if (found === undefined) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
+    return Promise.resolve(new Response(found ?? '', found === undefined ? { status: 404 } : { status: 200, headers: { 'content-type': /json$/.test(path!) ? 'application/json' : 'text/plain' } }));
+  };
+  const fill = (el: Element): void => {
+    const src = el.tagName === 'IMG' ? el.getAttribute('src') : null;
+    const path = src ? pathOf(src) : null;
+    if (path !== null && Object.prototype.hasOwnProperty.call(input.assets, path)) el.setAttribute('src', input.assets[path]!);
+  };
+  new MutationObserver((all) => {
+    for (const m of all) {
+      if (m.type === 'attributes') fill(m.target as Element);
+      for (const n of m.addedNodes) if (n instanceof Element) { fill(n); for (const img of n.querySelectorAll('img')) fill(img); }
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
+
+  // ── Pointing at a part, and links ──
+  let picking = false;
+  let mark: HTMLElement | null = null;
+  const unmark = (): void => { mark?.remove(); mark = null; };
+  const name = (el: Element): string => {
+    const parts: string[] = [];
+    for (let e: Element | null = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
+      if (e.id) { parts.unshift(`#${e.id}`); break; }
+      const cls = [...e.classList].slice(0, 2).map((c) => `.${c}`).join('');
+      const same = e.parentElement ? [...e.parentElement.children].filter((c) => c.tagName === e!.tagName) : [];
+      parts.unshift(e.tagName.toLowerCase() + cls + (same.length > 1 ? `:nth-of-type(${same.indexOf(e) + 1})` : ''));
+    }
+    return parts.join(' > ') || 'body';
+  };
+  addEventListener('mousemove', (e) => {
+    if (!picking || !(e.target instanceof Element) || e.target === mark) return;
+    const r = e.target.getBoundingClientRect();
+    if (!mark) {
+      mark = document.createElement('div');
+      mark.style.cssText = 'all:initial;position:fixed;pointer-events:none;z-index:2147483647;outline:2px solid #2f7dd1;background:#2f7dd122;border-radius:3px';
+      document.documentElement.append(mark);
+    }
+    Object.assign(mark.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  }, true);
+  addEventListener('click', (e) => {
+    const el = e.target instanceof Element ? e.target : null;
+    if (picking && el) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      picking = false;
+      unmark();
+      say({ t: 'picked', selector: name(el).slice(0, 300), text: (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) });
+    }
+  }, true);
+  // Last of all listeners: a link that the page follows itself is the page's.
+  addEventListener('click', (e) => {
+    const link = e.target instanceof Element ? e.target.closest('a[href]') : null;
+    if (!link || e.defaultPrevented) return;
+    const href = link.getAttribute('href')!;
+    if (href.startsWith('#')) {
+      e.preventDefault();
+      const to = href === '#' || href === '#top' ? document.documentElement : document.getElementById(decodeURIComponent(href.slice(1)));
+      to?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    if (/^javascript:/i.test(href)) return;
+    e.preventDefault(); // it could lead nowhere from here
+    const path = pathOf(href);
+    if (path !== null) say({ t: 'link', path: path.slice(0, 500) });
+    else say({ t: 'outside', href: href.slice(0, 500) });
+  });
+
+  // ── The picture ──
+  const wait = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
+  const draw = async (top: number, height: number): Promise<{ picture: string; width: number; height: number; full: number }> => {
+    for (const a of document.getAnimations?.() ?? []) { try { a.finish(); } catch { a.cancel(); } }
+    const width = innerWidth;
+    const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+    const plain = document.createElement('div');
+    plain.style.cssText = 'all:initial';
+    document.documentElement.append(plain);
+    const usual = getComputedStyle(plain);
+    const props = [...usual].filter((p) => !p.startsWith('--'));
+    const base = new Map(props.map((p) => [p, usual.getPropertyValue(p)]));
+    const styleOf = (cs: CSSStyleDeclaration): string => {
+      let css = 'all:initial;';
+      for (const p of props) { const v = cs.getPropertyValue(p); if (v !== base.get(p)) css += `${p}:${v};`; }
+      return css;
+    };
+    let count = 0;
+    let pseudo = '';
+    const copy = (from: Node): Node | null => {
+      if (from.nodeType === 3) return from.cloneNode();
+      if (!(from instanceof Element) || from === plain || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed)$/i.test(from.tagName)) return null;
+      const cs = getComputedStyle(from);
+      if (cs.display === 'none') return null;
+      let to: Element;
+      if (from instanceof HTMLCanvasElement || from instanceof HTMLVideoElement) {
+        to = document.createElement('img');
+        try {
+          let c = from as HTMLCanvasElement;
+          if (from instanceof HTMLVideoElement) { c = document.createElement('canvas'); c.width = from.videoWidth; c.height = from.videoHeight; c.getContext('2d')!.drawImage(from, 0, 0); }
+          to.setAttribute('src', c.toDataURL());
+        } catch { /* a picture of another site in it: left empty */ }
+      } else to = from.cloneNode(false) as Element;
+      if (from instanceof HTMLImageElement) { to.removeAttribute('srcset'); to.removeAttribute('loading'); if (from.currentSrc.startsWith('data:')) to.setAttribute('src', from.currentSrc); }
+      if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
+      to.setAttribute('style', styleOf(cs));
+      for (const which of ['::before', '::after']) {
+        const ps = getComputedStyle(from, which);
+        if (ps.content && ps.content !== 'none' && ps.content !== 'normal') {
+          to.setAttribute('data-cp', String(count));
+          pseudo += `[data-cp="${count}"]${which}{${styleOf(ps)}}`;
+        }
+      }
+      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of from.childNodes) { const k = copy(c); if (k) to.appendChild(k); }
+      return to;
+    };
+    const rootStyle = getComputedStyle(document.documentElement);
+    const bodyStyle = getComputedStyle(document.body);
+    const body = copy(document.body) as Element;
+    plain.remove();
+    let fonts = '';
+    for (const sheet of document.styleSheets) { try { for (const r of sheet.cssRules) if (r instanceof CSSFontFaceRule) fonts += r.cssText; } catch { /* another site's */ } }
+    const style = document.createElement('style');
+    style.textContent = fonts + pseudo;
+    body.prepend(style);
+    const xml = new XMLSerializer().serializeToString(body);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${full}">${xml}</foreignObject></svg>`;
+    const img = new Image();
+    await new Promise<void>((ok, no) => {
+      img.onload = () => ok();
+      img.onerror = () => no(new Error('the page could not be drawn'));
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    });
+    await wait(60); // pictures inside it are ready a moment later
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    const x = c.getContext('2d')!;
+    x.fillStyle = '#fff';
+    x.fillRect(0, 0, width, height);
+    const clear = 'rgba(0, 0, 0, 0)';
+    const ground = rootStyle.backgroundColor !== clear ? rootStyle.backgroundColor : bodyStyle.backgroundColor;
+    if (ground !== clear) { x.fillStyle = ground; x.fillRect(0, 0, width, height); }
+    x.drawImage(img, 0, 0);
+    return { picture: c.toDataURL('image/png'), width, height, full };
+  };
+
+  addEventListener('message', (e) => {
+    if (e.source !== app) return;
+    const ask = e.data as { cascadePreview?: number; t?: string; id?: number; screen?: number };
+    if (ask?.cascadePreview !== 1) return;
+    if (ask.t === 'pick') { picking = true; }
+    if (ask.t === 'unpick') { picking = false; unmark(); }
+    if (ask.t === 'draw') {
+      const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+      const screens = Math.max(1, Math.ceil((full - 8) / innerHeight));
+      const screen = Math.min(screens, Math.max(1, ask.screen ?? 1));
+      const top = (screen - 1) * innerHeight;
+      draw(top, Math.max(64, Math.min(innerHeight, screens === 1 ? innerHeight : full - top))).then(
+        (d) => say({ t: 'drawn', id: ask.id, ...d, screens, screen }),
+        (err: unknown) => say({ t: 'drawn', id: ask.id, error: text(err) }),
+      );
+    }
+  });
+  addEventListener('load', () => say({ t: 'loaded', title: document.title.slice(0, 200) }));
+}
+
+/** In a check nobody scrolls: what would only appear on the way down is there at once. */
+function atOnce(): void {
+  // No class: a compiler could put a helper into it that the page does not have.
+  window.IntersectionObserver = function (this: object, fn: IntersectionObserverCallback) {
+    return Object.assign(this, {
+      observe(el: Element): void {
+        const box = el.getBoundingClientRect();
+        setTimeout(() => fn([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box, intersectionRect: box, rootBounds: null, time: performance.now() } as IntersectionObserverEntry], null as unknown as IntersectionObserver), 0);
+      },
+      unobserve() { /* it is told once */ }, disconnect() { /* nothing goes on */ }, takeRecords: () => [],
+    });
+  } as unknown as typeof IntersectionObserver;
+}
+
+export const harness = (input: HarnessInput): string => `(${run.toString()})(${JSON.stringify(input).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')});`;
+/** For a page that is only looked at once (frame.ts checkPage). */
+export const showAll = (): string => `<script>(${atOnce.toString()})();</script>`;

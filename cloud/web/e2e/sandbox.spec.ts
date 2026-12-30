@@ -1,58 +1,20 @@
 import { test, expect, type Page } from '@playwright/test';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { PASS, startModel, type Say } from './model';
 
 // "Auto", where a chat works: a request that needs something to be run asks for the sandbox, the person turns it on
 // with a button, and the run works there. With the real Python sandbox, in this browser.
 
-const PASS = JSON.stringify({ completeness: 'pass', correctness: 'pass', compliance: 'pass', notes: '' });
 const CODE = "import csv\nrows = list(csv.DictReader(open('attached/sales.csv')))\nprint('TOTAL', sum(int(r['eur']) for r in rows))";
-type Say = string | { name: string; args: object };
 
-/** A model on this computer. Asked to add the sales up it runs Python where it can, and says what came out. */
-function startModel(): Promise<{ url: string; asked: string[]; close: () => Promise<void> }> {
-  const asked: string[] = [];
-  const answerTo = (last: string, tools: string[], all: string): Say => {
-    asked.push(last);
-    if (tools.includes('echo')) return { name: 'echo', args: { text: 'ping' } }; // whether it can use tools at all
-    if (last.startsWith('Self-test')) return PASS;
-    if (last.startsWith('Does this request need something to be run?')) return last.includes('sales.csv') ? '{"use":"python","why":"To add up the figures in sales.csv"}' : '{"use":"none"}';
-    const total = /TOTAL (\d+)/.exec(all)?.[1];
-    if (total) return `Together they took in ${total} euros.`;
-    return tools.includes('run_code') ? { name: 'run_code', args: { language: 'python', code: CODE } } : 'I read them: about a thousand euros.';
-  };
-  const server = http.createServer((req, res) => {
-    if (req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ data: [{ id: 'stub-model' }] }));
-      return;
-    }
-    let body = '';
-    req.on('data', (d) => { body += d; });
-    req.on('end', () => {
-      const { messages, tools = [], stream } = JSON.parse(body) as { messages: Array<{ content: unknown }>; tools?: Array<{ function: { name: string } }>; stream?: boolean };
-      const text = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: { text?: string }) => p.text ?? '').join('') : '');
-      const say = answerTo(text(messages.at(-1)!.content), tools.map((t) => t.function.name), messages.slice(1).map((m) => text(m.content)).join('\n'));
-      const call = typeof say === 'string' ? undefined : [{ index: 0, id: `call_${asked.length}`, type: 'function', function: { name: say.name, arguments: JSON.stringify(say.args) } }];
-      const message = typeof say === 'string' ? { content: say } : { content: null, tool_calls: call };
-      const finish = call ? 'tool_calls' : 'stop';
-      if (!stream) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'stub-model', choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: finish }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
-        return;
-      }
-      const chunk = (delta: object, finish_reason: string | null = null) =>
-        `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'stub-model', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.end(`${chunk(message)}${chunk({}, finish)}data: [DONE]\n\n`);
-    });
-  });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({
-      url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, asked, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }),
-    }));
-  });
-}
+/** Asked to add the sales up it runs Python where it can, and says what came out. */
+const answerTo = (last: string, tools: string[], all: string): Say => {
+  if (tools.includes('echo')) return { name: 'echo', args: { text: 'ping' } }; // whether it can use tools at all
+  if (last.startsWith('Self-test')) return PASS;
+  if (last.startsWith('Does this request need something to be run?')) return last.includes('sales.csv') ? '{"use":"python","why":"To add up the figures in sales.csv"}' : '{"use":"none"}';
+  const total = /TOTAL (\d+)/.exec(all)?.[1];
+  if (total) return `Together they took in ${total} euros.`;
+  return tools.includes('run_code') ? { name: 'run_code', args: { language: 'python', code: CODE } } : 'I read them: about a thousand euros.';
+};
 
 const PROMPT = 'Add up what the shops in the attached list took in this year, please, and tell me the sum.';
 
@@ -76,7 +38,7 @@ const answer = (page: Page) => page.locator('[data-role="assistant"]').last();
 
 test('a request that needs Python asks for it, and works in it once it is turned on', async ({ page }) => {
   test.setTimeout(120_000); // the first start of Python takes a while
-  const model = await startModel();
+  const model = await startModel(answerTo);
   try {
     await ask(page, model.url, 'sandbox-on');
     const offer = page.getByRole('group', { name: 'Turn on the Python sandbox?' });
@@ -101,7 +63,7 @@ test('a request that needs Python asks for it, and works in it once it is turned
 });
 
 test('is answered without it after a no', async ({ page }) => {
-  const model = await startModel();
+  const model = await startModel(answerTo);
   try {
     await ask(page, model.url, 'sandbox-off');
     const offer = page.getByRole('group', { name: 'Turn on the Python sandbox?' });

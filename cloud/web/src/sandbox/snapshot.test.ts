@@ -50,6 +50,7 @@ describe('snapshotFile', () => {
   const deps = (over: Partial<SnapshotDeps> = {}): SnapshotDeps => ({
     image: vi.fn(async () => drawable(800, 600, () => 500).d),
     pdfPage: vi.fn(async () => ({ page: drawable(1236, 1600, () => 2000).d, pages: 8 })),
+    webPage: vi.fn(async () => ({ picture: `data:image/png;base64,${btoa('png')}`, width: 1280, height: 1600, screen: 1, screens: 3, title: 'T', problems: ['ReferenceError: x'], blocked: [] })),
     ...over,
   });
 
@@ -65,6 +66,18 @@ describe('snapshotFile', () => {
     const snap = await snapshotFile(sandbox({ 'book.pdf': bytes('%PDF-1.7') }), { path: '/home/sandbox/book.pdf', page: 3 }, d);
     expect(d.pdfPage).toHaveBeenCalledWith(expect.any(Uint8Array), 3);
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 8 });
+  });
+
+  it('opens a web page with the files it uses, and says what went wrong in it', async () => {
+    const d = deps();
+    const text = (s: string) => new TextEncoder().encode(s);
+    const snap = await snapshotFile(sandbox({ 'site/index.html': text('<link rel="stylesheet" href="a.css"><img src="no.png">'), 'site/a.css': text('h1{color:red}') }), { path: 'site/index.html', width: 390, page: 2 }, d);
+    const [html, opts] = vi.mocked(d.webPage).mock.calls[0]!;
+    expect(html).toContain('<style>h1{color:red}</style>');
+    expect(opts).toEqual({ hosts: [], width: 390, screen: 2 });
+    expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 3 });
+    expect(snap.notes).toContain('site/no.png');
+    expect(snap.notes).toContain('ReferenceError: x');
   });
 
   it('shows exactly the file named, with a file of the same name at the top level too, and nothing for a missing nested one', async () => {

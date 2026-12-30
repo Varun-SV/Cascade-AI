@@ -1,0 +1,90 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MAX_SITE_BYTES, SITE, bundlePage, resolveRef, sitePages } from './bundle';
+
+const site = (files: Record<string, string>) => ({
+  files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })),
+  read: vi.fn(async (path: string) => new TextEncoder().encode(files[path]!)),
+});
+const parsed = (html: string) => new DOMParser().parseFromString(html, 'text/html');
+const decoded = (url: string) => atob(url.split(',')[1]!);
+
+describe('the pages of a sandbox', () => {
+  it('begins with index.html, highest first, and leaves out what packages brought', () => {
+    expect(sitePages(['a.html', 'sub/index.html', 'index.html', 'node_modules/x/index.html', '.cache/index.html', 'b.txt', 'sub/z.htm'].map((path) => ({ path, size: 1 }))))
+      .toEqual(['index.html', 'sub/index.html', 'a.html', 'sub/z.htm']);
+  });
+
+  it('resolves what a page names within the sandbox only', () => {
+    expect(resolveRef('../img/a%20b.png?v=2#x', 'site/css/main.css')).toBe('site/img/a b.png');
+    expect(resolveRef('/a.css', 'site/index.html')).toBe('a.css');
+    for (const ref of ['https://a.test/x.js', '//a.test/x.js', 'data:text/css,', 'blob:x', '#top', '', '../../../etc/passwd', 'javascript:alert(1)']) expect(resolveRef(ref, 'site/index.html'), ref).toBeNull();
+  });
+});
+
+describe('one page out of a site', () => {
+  it('puts styles, their imports and pictures into it', async () => {
+    const { html, missing } = await bundlePage('site/index.html', site({
+      'site/index.html': '<link rel="stylesheet" href="/css/main.css" media="screen"><img src="a.png" srcset="a.png 1x, b.png 2x"><img src="gone.png"><div style="background:url(a.png)"></div>',
+      'site/css/main.css': '@import url("base.css") print; h1{background:url(../a.png)} i{background:url(https://cdn.test/x.png)}',
+      'site/css/base.css': '@import "main.css"; body{margin:0}', 'site/a.png': 'AAA', 'site/b.png': 'BBB',
+    }));
+    const doc = parsed(html);
+    const css = doc.querySelector('style')!;
+    expect(css.media).toBe('screen');
+    expect(css.textContent).toContain('@media print{');
+    expect(css.textContent).toContain('body{margin:0}');
+    expect(css.textContent).toContain(`url("data:image/png;base64,${btoa('AAA')}")`);
+    expect(css.textContent).toContain('url(https://cdn.test/x.png)');
+    const [img, gone] = doc.querySelectorAll('img');
+    expect(decoded(img!.getAttribute('src')!)).toBe('AAA');
+    expect(img!.srcset).toBe(`data:image/png;base64,${btoa('AAA')} 1x, data:image/png;base64,${btoa('BBB')} 2x`);
+    expect(gone!.getAttribute('src')).toBe('data:,');
+    expect(doc.querySelector('div')!.getAttribute('style')).toContain('data:image/png');
+    expect(missing).toEqual(['site/gone.png']);
+  });
+
+  it('wires modules by an import map, and keeps scripts from ending early', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script type="module" src="js/a.js"></script><script src="js/plain.js" defer></script><script type="module">import "./js/b.js"; const s = "x";</script>',
+      'js/a.js': 'import { b } from "./b.js"; import React from "react"; const c = import("./c.js");', 'js/b.js': 'import "./a.js"; export const b = "</script>";', 'js/c.js': 'export default 1', 'js/plain.js': 'let x',
+    }));
+    const doc = parsed(html);
+    const { imports } = JSON.parse(doc.querySelector('script[type=importmap]')!.textContent!) as { imports: Record<string, string> };
+    expect(Object.keys(imports).sort()).toEqual(['cascade-site/js/a.js', 'cascade-site/js/b.js', 'cascade-site/js/c.js']);
+    expect(decoded(imports['cascade-site/js/a.js']!)).toBe('import { b } from "cascade-site/js/b.js"; import React from "react"; const c = import("cascade-site/js/c.js");');
+    const [src, inline] = [...doc.querySelectorAll('script[type=module]')];
+    expect(src!.textContent).toBe('import "cascade-site/js/a.js";');
+    expect(inline!.textContent).toContain('import "cascade-site/js/b.js"');
+    expect(doc.querySelector('script[defer]')!.getAttribute('src')).toMatch(/^data:text\/javascript/);
+    // The map stands before the first module, and what runs beside the page before all of it.
+    const order = [...doc.querySelectorAll('script')].map((s) => s.type);
+    expect(order.slice(0, 2)).toEqual(['', 'importmap']);
+  });
+
+  it('hands over the pictures and data that scripts name, and only those', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script src="app.js"></script>', 'app.js': 'fetch("data/items.json")', 'data/items.json': '[{"img":"img/bread.png"}]', 'data/secret.json': '{"k":1}', 'img/bread.png': 'B', 'img/other.png': 'O',
+    }));
+    const beside = parsed(html).querySelector('script')!.textContent!;
+    expect(beside).toContain('"data/items.json"');
+    expect(beside).toContain('"img/bread.png":"data:image/png');
+    expect(beside).not.toContain('secret');
+    expect(beside).not.toContain('other.png');
+  });
+
+  it('takes out what would break the frame\'s rules or tell a host early', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<head><base href="https://evil.test/"><meta http-equiv="refresh" content="0;url=https://evil.test"><meta http-equiv="Content-Security-Policy" content="x"><link rel="dns-prefetch preconnect" href="https://evil.test"><link rel="preload" href="https://evil.test/x"></head><p>hi',
+    }));
+    const doc = parsed(html);
+    expect(doc.querySelector('base')!.href).toBe(SITE);
+    expect(doc.querySelectorAll('base')).toHaveLength(1);
+    expect(doc.querySelectorAll('meta, link')).toHaveLength(0);
+  });
+
+  it('says so when a site is too large', async () => {
+    const source = site({ 'index.html': '<img src="big.png">', 'big.png': '' });
+    source.files[1]!.size = MAX_SITE_BYTES + 1;
+    await expect(bundlePage('index.html', source)).rejects.toThrow(/more than 24 MB/);
+  });
+});

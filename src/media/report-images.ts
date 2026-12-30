@@ -48,6 +48,8 @@ export interface StoredImage {
   source?: ImageSource;
   /** For a screenshot: where each control the page view listed was, by ref. */
   boxes?: Record<string, Box>;
+  /** For a web page: how much of it this is, and what went wrong in it. The page's own words, among them. */
+  notes?: string;
 }
 
 /** Images kept per run, at most. The oldest goes first. */
@@ -62,9 +64,9 @@ export const MAX_STORED_BYTES = 80 * 1024 * 1024;
 /**
  * Reads a picture of a file in a workspace this machine cannot read itself: a browser
  * sandbox, whose files live in the user's tab. A PDF comes back as the picture of one
- * page. Null when there is no such file there.
+ * page, a web page as one screen of it, `width` pixels wide. Null when there is no such file there.
  */
-export type WorkspaceImageReader = (path: string, opts: { page?: number; signal?: AbortSignal }) => Promise<StoredImage | null>;
+export type WorkspaceImageReader = (path: string, opts: { page?: number; width?: number; signal?: AbortSignal }) => Promise<StoredImage | null>;
 
 export class ImageAssets {
   private readonly images = new Map<string, StoredImage>();

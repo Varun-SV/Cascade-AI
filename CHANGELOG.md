@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- **A website is live in the chat while it is built** (website, in the Python sandbox or the Linux VM). A preview shows the page with its styles, scripts and pictures and follows links between its pages. You can see it as on a phone or in full size, click a part of it to ask for a change, and hand its errors on to be fixed. The agents see the same page: `view_image` gives them a picture of it, at any width, and what went wrong in it. The page runs apart from Cascade and has no network, unless you allow an address.
+
 ### Fixed
 - **VS Code on a company network:** when cascadeai.in cannot be reached, the message says what was in the way (the proxy, a certificate of the company's own, a sign-in or block page) and what to try. **Details** shows a log for your IT, without keys or anything you sent.
 - **VS Code on this computer:** the terminal program gets the proxy from VS Code's settings and trusts the certificates that this computer trusts.
