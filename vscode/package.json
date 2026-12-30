@@ -341,7 +341,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs test/local.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs test/local.test.cjs test/network.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",

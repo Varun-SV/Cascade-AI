@@ -67,6 +67,7 @@ This is about cascadeai.in, where Cascade runs unless you change it. **On this c
 ## If something does not work
 
 - **Cascade is not found on this computer.** Restart VS Code after installing it. If that does not help, enter the path of the `cascade` program in the settings under **Program**: `which cascade` shows it, or `where cascade` on Windows.
+- **It cannot reach cascadeai.in on a company network.** Turn on the VS Code setting **Http: Electron Fetch** and reload the window. VS Code then connects the way your browser does, with its proxy, its sign-in and the certificates of your company. If you know the address of the proxy, you can enter it under **Http: Proxy** instead, and Cascade on this computer uses it, too. The message says what was in the way, and **Details** shows a log that you can send to your IT or to us: it holds no key and nothing of what you sent. A company can also block cascadeai.in or the AI providers. Then only its IT can allow them.
 - **The browser does not come back to VS Code.** Use the browser on the same computer, and allow it to open the local address. Then cancel and sign in again.
 - **You are signed in, but a chat fails.** Open **Provider keys**, choose the key and then **Check**. See on the provider's website that it has credit left.
 - **You saved keys on the website for your apps.** Cascade uses those as long as there are none in VS Code.

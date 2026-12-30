@@ -5,6 +5,15 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- **VS Code on a company network:** when cascadeai.in cannot be reached, the message says what was in the way (the proxy, a certificate of the company's own, a sign-in or block page) and what to try. **Details** shows a log for your IT, without keys or anything you sent.
+- **VS Code on this computer:** the terminal program gets the proxy from VS Code's settings and trusts the certificates that this computer trusts.
+
+### Security
+- **VS Code on this computer:** a folder of the open project whose name begins with two dots was taken for one outside of it when the program is looked for.
+
 ## 1.8.0 - 2026-12-30
 
 ### Added

@@ -8,6 +8,7 @@ const { recordActivity, finishActivity } = require('./activity');
 const { projectAccess, projectSession } = require('./access');
 const { memory } = require('./memory');
 const { here } = require('./local');
+const { NetworkError } = require('./network');
 
 const storageKey = 'cascadeAi.chatHistory.v2';
 const empty = () => ({ id: randomUUID(), title: 'New chat', turns: [] });
@@ -162,6 +163,7 @@ function chatSession({ context, vscode, account, send, bind = () => ({ send, cur
       turn.status = stopped ? 'stopped' : 'error';
       turn.error = stopped ? 'Stopped. This reply won’t be used in later messages.'
         : request.signal.aborted ? 'Nothing arrived for five minutes. ' + again
+        : err instanceof NetworkError && err.begun ? err.message + ' ' + historyFirst
         : err instanceof CascadeError ? err.message.replace(historyFirst, again) : local ? 'Cascade on this computer could not answer. ' + again : 'Connection lost. Check your network and Cascade history before retrying.';
     } finally {
       waiting.done();
