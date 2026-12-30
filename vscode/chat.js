@@ -16,7 +16,8 @@ const titleOf = text => text.trim().replace(/\s+/g, ' ').slice(0, 72);
 
 // Only prompts, answers, context labels and run facts are persisted. Pinned
 // file content lives in the extension host while this thread is open.
-function chatSession({ context, vscode, account, send, update, push, settings }) {
+// `bind` gives the way to an account, and its sign-in as it is later on: for the whole of a turn.
+function chatSession({ context, vscode, account, send, bind = () => ({ send, current: account.current }), update, push, settings }) {
   const { window, workspace } = vscode;
   const storage = context.workspaceState;
   const access = projectAccess(context, vscode);
@@ -100,6 +101,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     const signedIn = await account.current();
     if (closed) return;
     if (signedIn?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
+    const way = bind(signedIn);
     // Another folder may have been opened while a question was. From here on it is these that were agreed to.
     const folders = access.agreed(saved.id);
     if (project && !folders) throw new CascadeError('The open folders changed. Send your message again.');
@@ -125,7 +127,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     // receives the full turn through state(), even if it missed some events.
     let activityChanged = false;
     const reading = project ? projectSession({
-      folders, workspace, account: account.current, owner: saved.id, send, signal: request.signal,
+      folders, workspace, account: way.current, owner: saved.id, send: way.send, signal: request.signal,
       onSeen: names => {
         turn.looked = [...new Set([...turn.looked || [], ...names])].slice(0, 200);
         activityChanged = true;
@@ -145,7 +147,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
       const result = await streamChat(input, signedIn.access, request.signal, answer => {
         turn.answer = answer;
         schedule();
-      }, send, frame => {
+      }, way.send, frame => {
         if (recordActivity(turn, frame)) {
           activityChanged = true;
           schedule();

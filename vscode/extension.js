@@ -1,6 +1,6 @@
 'use strict';
 
-const { CascadeError, checkConnection, dashboardUrl, endpoint, modes, tasks, validateSelection, workspaceEndpoint } = require('./cascade');
+const { CascadeError, checkConnection, dashboardUrl, modes, tasks, validateSelection } = require('./cascade');
 const { complete, patience } = require('./stream');
 const { installSidebar, selectionInfo } = require('./sidebar');
 const { demo, report, costText } = require('./report');
@@ -39,9 +39,11 @@ function register(context, vscode, send = fetch, local = localCascade(context, v
     read: async () => place.onComputer() ? here : cloud.read(),
     current: async () => place.onComputer() ? here : cloud.current(),
   };
-  const ask = (url, options) => (place.onComputer() && [endpoint, workspaceEndpoint].includes(url) ? local.send : send)(url, options);
+  // For whom something was confirmed, there it goes, to the end of the run. The setting can change at any
+  // moment, from another window too: it says who the next one is for, and is not asked again after that.
+  const bind = identity => identity.id === here.id ? { send: local.send, current: async () => here } : { send, current: cloud.current };
   const chat = chatSession({
-    context, vscode, account: auth, send: ask, settings,
+    context, vscode, account: auth, bind, settings,
     update: () => update(), push: message => push(message),
   });
   const { update, push } = installSidebar(context, vscode, async () => {
@@ -256,7 +258,7 @@ function register(context, vscode, send = fetch, local = localCascade(context, v
         const listener = token.onCancellationRequested(() => run.abort());
         try {
           if (token.isCancellationRequested || closed) return;
-          const output = await complete(input, saved.access, run.signal, ask, ({ id }) => {
+          const output = await complete(input, saved.access, run.signal, bind(saved).send, ({ id }) => {
             if (!Number.isInteger(id) || agents.has(id)) return;
             agents.add(id);
             progress?.report?.({ message: agents.size === 1 ? '1 agent at work' : agents.size + ' agents at work' });

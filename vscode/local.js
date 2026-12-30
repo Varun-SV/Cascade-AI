@@ -25,41 +25,56 @@ const inside = (dir, folder) => {
   return !way || (!way.startsWith('..') && !path.isAbsolute(way));
 };
 
+const real = file => { try { return fs.realpathSync.native(file); } catch { return file; } };
+
+/** Whether something is in one of the open folders, as it is named or as it really is. */
+function within(folders) {
+  const open = folders.flatMap(folder => [folder, real(folder)]);
+  return file => [file, real(file)].some(one => open.some(folder => inside(one, folder)));
+}
+
+/** The folders of PATH that commands may come from: whole paths, and none in a project that is open. */
+function safeDirs(folders, env = process.env) {
+  const theirs = within(folders);
+  return String(env.PATH ?? env.Path ?? '').split(path.delimiter).map(dir => dir.replace(/^"|"$/g, ''))
+    .filter(dir => path.isAbsolute(dir) && !theirs(dir));
+}
+
 /**
  * Where the program is, as a command that needs no shell. `chosen` is the path from the user's
- * own settings, which no project can set. Else it is looked for in PATH, but never in a folder
- * that is open: a project could bring its own "cascade".
+ * own settings, which no project can set. Else it is looked for in PATH. An open project could
+ * bring its own "cascade", or its own "node" to run it with, also behind a link: neither is used.
  */
 function findProgram({ chosen, folders = [], env = process.env, platform = process.platform } = {}) {
   const windows = platform === 'win32';
-  const real = file => { try { return fs.realpathSync.native(file); } catch { return file; } };
-  const open = folders.flatMap(folder => [folder, real(folder)]);
-  const dirs = String(env.PATH ?? env.Path ?? '').split(path.delimiter).map(dir => dir.replace(/^"|"$/g, ''))
-    .filter(dir => path.isAbsolute(dir) && ![dir, real(dir)].some(one => open.some(folder => inside(one, folder))));
-  const first = name => dirs.map(dir => path.join(dir, name)).find(isFile);
-  const node = beside => {
-    const name = windows ? 'node.exe' : 'node';
-    const near = beside && path.join(beside, name);
-    return near && isFile(near) ? near : first(name);
+  const theirs = within(folders);
+  const runs = file => {
+    if (!isFile(file)) return false;
+    if (windows) return true;
+    try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; }
   };
+  const dirs = safeDirs(folders, env);
+  const first = name => dirs.map(dir => path.join(dir, name)).find(file => runs(file) && !theirs(file));
+  // npm's program is a script. Its own first line would look for Node once more, so it is given one.
   const viaNode = (script, beside) => {
-    const command = isFile(script) && node(beside);
-    return command ? { command, args: [script] } : undefined;
+    const name = windows ? 'node.exe' : 'node';
+    const near = path.join(beside, name);
+    const node = runs(near) && !theirs(near) ? near : first(name);
+    return isFile(script) && node ? { command: node, args: [script] } : undefined;
   };
-  // On Windows npm makes a batch file, which only a shell can run. The script it starts stands beside it.
-  const behind = file => viaNode(path.join(path.dirname(file), 'node_modules', packageName, 'bin', 'cascade.js'), path.dirname(file));
-  if (chosen) {
-    if (!path.isAbsolute(chosen) || !isFile(chosen)) return undefined;
-    if (/\.[cm]?js$/i.test(chosen)) return viaNode(chosen);
-    return windows && !/\.exe$/i.test(chosen) ? behind(chosen) : { command: chosen, args: [] };
-  }
-  if (!windows) {
-    const file = first('cascade');
-    return file && { command: file, args: [] };
-  }
+  const entry = (file, trusted) => {
+    if (!trusted && theirs(file)) return undefined;
+    // On Windows npm makes a batch file, which only a shell can run. The script it starts stands beside it.
+    if (windows && !/\.(?:exe|[cm]?js)$/i.test(file)) {
+      const script = path.join(path.dirname(file), 'node_modules', packageName, 'bin', 'cascade.js');
+      return trusted || !theirs(script) ? viaNode(script, path.dirname(file)) : undefined;
+    }
+    return /\.[cm]?js$/i.test(real(file)) ? viaNode(real(file), path.dirname(file)) : { command: file, args: [] };
+  };
+  if (chosen) return path.isAbsolute(chosen) && isFile(chosen) ? entry(chosen, true) : undefined;
   for (const dir of dirs) {
-    const file = path.join(dir, 'cascade.cmd');
-    const found = isFile(file) && behind(file);
+    const file = path.join(dir, windows ? 'cascade.cmd' : 'cascade');
+    const found = runs(file) && entry(file);
     if (found) return found;
   }
 }
@@ -76,10 +91,10 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
   const runs = new Set();
   let checked;
 
-  const program = () => find({
-    chosen: String(workspace.getConfiguration?.('cascadeAi')?.get('program') || '').trim(),
-    folders: (workspace.workspaceFolders || []).map(folder => folder.uri.fsPath),
-  });
+  const folders = () => (workspace.workspaceFolders || []).map(folder => folder.uri.fsPath);
+  const program = () => find({ chosen: String(workspace.getConfiguration?.('cascadeAi')?.get('program') || '').trim(), folders: folders() });
+  /** PATH for all that is started here, without the open project. */
+  const searchPath = () => safeDirs(folders()).join(path.delimiter);
 
   /** The extension's own, to start the program in: it would read settings from the one it is in. VS Code only names it. */
   function folder() {
@@ -92,7 +107,8 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     const cwd = folder();
     const env = { ...process.env };
     // VS Code's own, which would change what Node does in there.
-    for (const name of Object.keys(env)) if (/^(?:ELECTRON_|VSCODE_|NODE_OPTIONS$)/.test(name)) delete env[name];
+    for (const name of Object.keys(env)) if (/^(?:ELECTRON_|VSCODE_|NODE_OPTIONS$|PATH$)/i.test(name)) delete env[name];
+    env.PATH = searchPath();
     return spawn(command, [...args, ...more], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   }
 
@@ -205,7 +221,7 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'text/event-stream' }), body: answer(run, signal || new AbortController().signal) };
   }
 
-  return { folder, program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
+  return { folder, program, searchPath, send, status, dispose() { for (const run of [...runs]) finish(run); } };
 }
 
 module.exports = { findProgram, here, localCascade, older, packageName, since, usagePage };
