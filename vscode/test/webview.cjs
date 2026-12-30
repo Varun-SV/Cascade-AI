@@ -281,7 +281,7 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     const { options } = require('../options');
     const manifest = require('../package.json').contributes.configuration.properties;
     const values = Object.fromEntries(Object.entries(manifest).map(([key, { default: value }]) => [key.slice('cascadeAi.'.length), value]));
-    const view = async (more = {}) => options({ secrets: {} }, { window: {}, env: {}, workspace: { getConfiguration: () => ({ get: name => ({ ...values, ...more })[name] }) } },
+    const view = async (more = {}) => options({ secrets: {} }, { window: {}, env: {}, workspace: { getConfiguration: () => ({ get: name => ({ ...values, ...more })[name], inspect: name => ({ globalValue: more[name] }) }) } },
       { onComputer: () => true, place: () => ({ providers: ['chatgpt', 'openai'] }), keys: async () => [] }).view();
     await post({ ...onComputer, place: { state: 'ready', providers: ['chatgpt', 'openai'], version: '1.9.0' }, settings: await view() });
     await click('#account');
@@ -309,6 +309,9 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     assert.equal(await option('spendingLimit').inputValue(), '1.25');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'option-spendingLimit');
     assert.equal(await option('modelPlan').textContent(), 'gpt-5.4');
+    // What was never set here is as the terminal program has it.
+    assert.equal(await option('modelWork').textContent(), 'As in the terminal');
+    assert.equal(await option('thinking').inputValue(), 'inherit');
     for (const width of [180, 240, 320, 460]) await widthCheck(width);
     await page.locator('#option-searchService').scrollIntoViewIfNeeded();
     await capture('settings-2');
