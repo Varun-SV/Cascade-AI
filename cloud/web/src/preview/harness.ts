@@ -135,17 +135,66 @@ function run(input: HarnessInput): void {
     for (let n = 0; n <= root.length; n++) if (known(from(n ? root.slice(0, root.length - n + 1) : []))) return from(n ? root.slice(0, root.length - n + 1) : []);
     return from([]);
   };
+  /** A file of the site with what it is: pictures and sounds as their bytes, for `fetch(…).then((r) => r.blob())`. */
+  const fileOf = (path: string): { type: string; bytes: Uint8Array<ArrayBuffer> } | undefined => {
+    const whole = has(input.assets, path) ? /^data:([^;,]+);base64,(.*)$/s.exec(input.assets[path]!) : null;
+    if (whole) return { type: whole[1]!, bytes: Uint8Array.from(atob(whole[2]!), (c) => c.charCodeAt(0)) };
+    return has(input.data, path) ? { type: /json$/.test(path) ? 'application/json' : 'text/plain', bytes: new TextEncoder().encode(input.data[path]!) } : undefined;
+  };
   const fetched = window.fetch?.bind(window);
   window.fetch = (what: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const path = pathOf(typeof what === 'string' ? what : what instanceof URL ? what.href : what.url);
     if (path === null && fetched) return fetched(what, init);
-    // A picture or a sound as its bytes, with what it is: `fetch(…).then((r) => r.blob())`.
-    const whole = path !== null && has(input.assets, path) ? /^data:([^;,]+);base64,(.*)$/s.exec(input.assets[path]!) : null;
-    if (whole) return Promise.resolve(new Response(Uint8Array.from(atob(whole[2]!), (c) => c.charCodeAt(0)), { status: 200, headers: { 'content-type': whole[1]! } }));
-    const found = path !== null && has(input.data, path) ? input.data[path] : undefined;
-    if (found === undefined) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
-    return Promise.resolve(new Response(found ?? '', found === undefined ? { status: 404 } : { status: 200, headers: { 'content-type': /json$/.test(path!) ? 'application/json' : 'text/plain' } }));
+    const file = path === null ? undefined : fileOf(path);
+    if (!file) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
+    return Promise.resolve(new Response(file?.bytes ?? '', file ? { status: 200, headers: { 'content-type': file.type } } : { status: 404 }));
   };
+  // The older way to ask, which many games and libraries take.
+  const ask = window.XMLHttpRequest?.prototype;
+  if (ask) {
+    const { open, send, abort, setRequestHeader, getResponseHeader, getAllResponseHeaders } = ask;
+    const own = new WeakMap<XMLHttpRequest, { path: string; now: boolean; type: string }>();
+    const shown = ['readyState', 'status', 'statusText', 'response', 'responseText', 'responseURL'];
+    const show = (x: XMLHttpRequest, all: Record<string, unknown>): void => { for (const [name, value] of Object.entries(all)) Object.defineProperty(x, name, { value, configurable: true }); };
+    const tellOf = (x: XMLHttpRequest, ...names: string[]): void => { for (const name of names) x.dispatchEvent(name === 'readystatechange' ? new Event(name) : new ProgressEvent(name)); };
+    ask.open = function (this: XMLHttpRequest, method: string, url: string | URL, later: unknown = true, user?: string | null, password?: string | null): void {
+      const path = pathOf(String(url));
+      own.delete(this);
+      for (const name of shown) Reflect.deleteProperty(this, name);
+      if (path === null) { open.call(this, method, url, Boolean(later), user, password); return; }
+      own.set(this, { path, now: !later, type: '' });
+      show(this, { readyState: 1, status: 0, statusText: '', response: '', responseText: '', responseURL: '' });
+      tellOf(this, 'readystatechange');
+    };
+    ask.send = function (this: XMLHttpRequest, body?: XMLHttpRequestBodyInit | null): void {
+      const mine = own.get(this);
+      if (!mine) { send.call(this, body); return; }
+      const answer = (): void => {
+        if (own.get(this) !== mine) return; // given up, or used for another
+        const file = fileOf(mine.path);
+        if (!file) problem('missing', `XMLHttpRequest(${mine.path}): there is no such file, and no server in a preview`);
+        const bytes = file?.bytes ?? new Uint8Array();
+        const words = new TextDecoder().decode(bytes);
+        const kind = this.responseType;
+        let response: unknown = words;
+        if (kind === 'arraybuffer') response = bytes.buffer;
+        if (kind === 'blob') response = new Blob([bytes], { type: file?.type ?? '' });
+        if (kind === 'json') { try { response = JSON.parse(words); } catch { response = null; } }
+        mine.type = file?.type ?? '';
+        show(this, { readyState: 4, status: file ? 200 : 404, statusText: file ? 'OK' : 'Not Found', response, responseText: words, responseURL: input.site + mine.path });
+        tellOf(this, 'readystatechange', 'load', 'loadend');
+      };
+      if (mine.now) answer(); else setTimeout(answer, 0);
+    };
+    ask.abort = function (this: XMLHttpRequest): void { if (own.delete(this)) { show(this, { readyState: 0 }); tellOf(this, 'abort', 'loadend'); } else abort.call(this); };
+    ask.setRequestHeader = function (this: XMLHttpRequest, name: string, value: string): void { if (!own.has(this)) setRequestHeader.call(this, name, value); };
+    ask.getResponseHeader = function (this: XMLHttpRequest, name: string): string | null { const mine = own.get(this); return mine ? (/^content-type$/i.test(name) && mine.type ? mine.type : null) : getResponseHeader.call(this, name); };
+    ask.getAllResponseHeaders = function (this: XMLHttpRequest): string { const mine = own.get(this); return mine ? (mine.type ? `content-type: ${mine.type}\r\n` : '') : getAllResponseHeaders.call(this); };
+    // It would make a document of a text without the gate above.
+    const kinds = Object.getOwnPropertyDescriptor(ask, 'responseType');
+    if (kinds?.set && kinds.get) Object.defineProperty(ask, 'responseType', { get: kinds.get, set(this: XMLHttpRequest, kind: unknown) { const name = `${kind}`; if (name !== 'document') kinds.set!.call(this, name); }, configurable: false });
+    Object.defineProperty(ask, 'responseXML', { value: null, configurable: false });
+  }
   /** An address of a file of the site as what the file is. Any other stays. */
   const asset = (ref: string): string => {
     const path = pathOf(ref);
@@ -295,7 +344,14 @@ function run(input: HarnessInput): void {
     const body = copy(document.body) as Element;
     plain.remove();
     let fonts = '';
-    for (const sheet of document.styleSheets) { try { for (const r of sheet.cssRules) if (r instanceof CSSFontFaceRule) fonts += r.cssText; } catch { /* another site's */ } }
+    // Also those within a layer, or a condition where that is met.
+    const faces = (rules: CSSRuleList): void => {
+      for (const r of rules) {
+        if (r instanceof CSSFontFaceRule) fonts += r.cssText;
+        else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) { try { faces(sheet.cssRules); } catch { /* another site's */ } }
     const style = document.createElement('style');
     style.textContent = fonts + pseudo;
     body.prepend(style);

@@ -20,7 +20,11 @@ import('./late.js');
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
 fetch('/data/shop.json').then((r) => r.json()).then((d) => { document.body.dataset.root = d.name; });`,
-  'js/late.js': `document.body.dataset.late = 'yes';`,
+  'js/late.js': `const said = document.body.dataset;
+const ask = (url, kind, then) => { const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = kind; x.onload = () => then(x); x.send(); };
+ask('data/shop.json', 'json', (x) => { said.asked = x.status + ' ' + x.response.name + ' ' + x.getResponseHeader('Content-Type'); });
+ask('img/dot.svg', 'blob', (x) => { said.askedBlob = x.response.type; });
+const now = new XMLHttpRequest(); now.open('GET', new URL('../data/shop.json', import.meta.url), false); now.send(); said.late = JSON.parse(now.responseText).name;`,
   'img/dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"></svg>',
   'data/shop.json': '{"name":"From a URL"}',
   'about.html': '<h1>About the bakery</h1><a href="/">Home</a>',
@@ -77,7 +81,9 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    await expect(site.locator('body')).toHaveAttribute('data-late', 'yes');
+    await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
+    await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
+    await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');
     await expect(site.locator('body')).toHaveAttribute('data-blob', /^image\/svg\+xml \d\d/);
     await expect(site.locator('body')).toHaveAttribute('data-root', 'From a URL');
     await expect(site.locator('#n')).toHaveCSS('background-image', /^url\("data:image/);

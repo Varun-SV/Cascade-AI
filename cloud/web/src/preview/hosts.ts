@@ -4,23 +4,24 @@
 import { isAttached } from './bundle.js';
 import { canonicalHost } from './frame.js';
 
-const allowed = new WeakMap<object, { hosts: Set<string>; attached: Set<string> }>();
+/** By host, one entry for each yes: the user's own files that the question named. */
+const allowed = new WeakMap<object, Map<string, ReadonlySet<string>[]>>();
 
 /**
  * For a page with these files in it. The user allowed a host for a page that they saw, and its pictures and
- * scripts change as it is built. A file of their own that was not in it then is another matter: they are asked again.
+ * scripts change as it is built. A file of their own is another matter: each host may get only those that one
+ * yes to this very host named together.
  */
-export const allowedHosts = (sandbox: object, files: readonly string[]): string[] => {
-  const all = allowed.get(sandbox);
-  return all && files.every((f) => !isAttached(f) || all.attached.has(f)) ? [...all.hosts] : [];
-};
+export function allowedHosts(sandbox: object, files: readonly string[]): string[] {
+  const own = files.filter(isAttached);
+  return [...allowed.get(sandbox) ?? []].filter(([, yeses]) => yeses.some((named) => own.every((f) => named.has(f)))).map(([host]) => host);
+}
 
+/** The user's yes to these hosts, for a page with these files in it. */
 export function allowHosts(sandbox: object, hosts: readonly string[], files: readonly string[]): void {
-  const all = allowed.get(sandbox) ?? { hosts: new Set<string>(), attached: new Set<string>() };
-  // Hosts of before that were held back for a new file are not meant by this click.
-  if (files.some((f) => isAttached(f) && !all.attached.has(f))) all.hosts.clear();
-  for (const given of hosts) { const host = canonicalHost(given); if (host) all.hosts.add(host); }
-  for (const f of files) if (isAttached(f)) all.attached.add(f);
+  const all = allowed.get(sandbox) ?? new Map<string, ReadonlySet<string>[]>();
+  const named = new Set(files.filter(isAttached));
+  for (const given of hosts) { const host = canonicalHost(given); if (host) all.set(host, [...all.get(host) ?? [], named]); }
   allowed.set(sandbox, all);
 }
 

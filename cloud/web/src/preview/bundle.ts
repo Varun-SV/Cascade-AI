@@ -17,6 +17,9 @@ export const SITE = 'https://site.invalid/';
 const FRAMES = '<(\\/?)(?:[\\w.-]+:)?(?:iframe|frameset|frame|object|embed|portal|fencedframe)(?![\\w-])';
 /** The most a page may weigh with all it uses. */
 export const MAX_SITE_BYTES = 24 * 1024 * 1024;
+/** The most it may grow to: a file counts as often as it is used, and each use is copied into the page. */
+const MAX_MADE_BYTES = 64 * 1024 * 1024;
+const MAX_USES = 5000;
 /** Up to here a page's scripts get all pictures of a folder that the page names: many put the rest together from parts. */
 const ALL_PICTURES_BYTES = 4 * 1024 * 1024;
 /** The most text files handed to the page for its own fetch(). */
@@ -150,6 +153,12 @@ export function candidates(srcset: string): Array<{ ref: string; size: string }>
   }
 }
 
+/** The address that a file of the site believes to be at. */
+const siteUrl = (path: string): string => SITE + path.split('/').map(encodeURIComponent).join('/');
+
+/** What importsOf says for `import.meta.url`. */
+const OWN = '';
+
 /** Without the spaces and comments that `code` begins with. Step by step: a pattern for this can take for ever on a page made for it. */
 function afterNotes(code: string): string {
   let at = 0;
@@ -161,13 +170,17 @@ function afterNotes(code: string): string {
   }
 }
 
-/** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. */
+/** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. Or its own address (OWN). */
 function importsOf(code: string): Array<{ from: number; to: number; ref: string }> {
   if (!/\b(import|from)\b/.test(code)) return [];
   const out: Array<{ from: number; to: number; ref: string }> = [];
   try {
     for (const { s, e, d } of parse(code)[0]) {
-      if (d === -2) continue; // import.meta
+      if (d === -2) {
+        const own = /^\.url(?![\w$])/.exec(code.slice(e, e + 5));
+        if (own) out.push({ from: s, to: e + 4, ref: OWN });
+        continue;
+      }
       const from = d === -1 ? s - 1 : s;
       const to = d === -1 ? e + 1 : e;
       // Notes for a bundler may stand before it: import(/* name */ './a.js').
@@ -204,7 +217,11 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const missing = new Set<string>();
   const cache = new Map<string, Promise<Uint8Array>>();
   let weight = 0;
+  let made = 0;
+  let uses = 0;
   const bytesOf = (path: string): Promise<Uint8Array> => {
+    made += sizes.get(path) ?? 0;
+    if (++uses > MAX_USES || made > MAX_MADE_BYTES) throw new Error('This page uses its files so often that it grows too large for a preview.');
     let got = cache.get(path);
     if (!got) {
       weight += sizes.get(path) ?? 0;
@@ -264,11 +281,22 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const modules: Record<string, string> = {};
   const moduleName = (path: string): string => `cascade-site/${path}`;
   const js: string[] = [];
+  /** Files that a module names from its own address. */
+  const asked = new Set<string>();
   const wire = async (code: string, base: string): Promise<string> => {
     js.push(code);
     let out = '';
     let at = 0;
     for (const { from, to, ref } of importsOf(code)) {
+      if (ref === OWN) {
+        // It would be the address of the data that the module is given as. Files are named from it: new URL('./a.png', import.meta.url).
+        out += code.slice(at, from) + JSON.stringify(siteUrl(base));
+        at = to;
+        const named = /\bnew\s+URL\(\s*(["'`])([^"'`\\\n$]+)\1\s*,\s*$/.exec(code.slice(Math.max(0, from - 500), from))?.[2];
+        const path = named === undefined ? null : find(named, base);
+        if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
+        continue;
+      }
       const mapped = fromMap(ref);
       if (mapped === null && !/^\.{0,2}\//.test(ref)) continue;
       // What the map says is meant from the page, not from the module.
@@ -327,11 +355,38 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
       await addModule(path);
       el.removeAttribute('src');
       el.textContent = `import ${JSON.stringify(moduleName(path))};`;
+    } else if (el.getAttribute('type') && !/javascript/i.test(el.getAttribute('type')!)) {
+      // For a script that reads it, such as Babel for JSX: it takes the text as well as an address.
+      const text = await textOf(path);
+      js.push(text);
+      el.removeAttribute('src');
+      el.textContent = inScript(text);
     } else {
       // From an address, not inline: so `defer` still waits for the page.
       // Its own import() begins at the script, as in a module.
       el.setAttribute('src', dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
       el.removeAttribute('integrity');
+    }
+  }
+  // A drawing out of a collection, `<use href="icons.svg#cart">`: no browser takes that from data. The collection goes into the page.
+  const collections = new Set<string>();
+  for (const el of [...doc.querySelectorAll('svg use')]) {
+    for (const name of ['href', 'xlink:href']) {
+      const ref = el.getAttribute(name);
+      const path = ref ? find(ref, entry) : null;
+      const part = ref?.split('#')[1];
+      if (path === null || !part) continue;
+      if (!sizes.has(path)) { missing.add(path); continue; }
+      if (!collections.has(path)) {
+        collections.add(path);
+        const all = (await parsePage(await textOf(path))).querySelector('svg');
+        if (!all) continue;
+        const here = doc.importNode(all, true);
+        here.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden');
+        here.setAttribute('aria-hidden', 'true');
+        doc.body.prepend(here);
+      }
+      el.setAttribute(name, `#${part}`);
     }
   }
   // What a page does on a click or a load is code as well.
@@ -378,13 +433,13 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     const called = (path: string, text: string) => text.includes(path.split('/').pop()!);
     let texts = `${itself}\n${code}`;
     const site = namedBy(texts, entry);
-    for (const path of near.filter(isData)) if (site.file(path) || (!isAttached(path) && site.folder(path) && called(path, code))) texts += `\n${await loadText(path)}`;
+    for (const path of near.filter(isData)) if (asked.has(path) || site.file(path) || (!isAttached(path) && site.folder(path) && called(path, code))) texts += `\n${await loadText(path)}`;
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);
     const around = pictures.filter((p) => !isAttached(p) && all.folder(p));
     const few = around.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
-    for (const path of pictures) if (all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = dataUrl(await bytesOf(path), MIME[extension(path)]!); }
+    for (const path of pictures) if (asked.has(path) || all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = dataUrl(await bytesOf(path), MIME[extension(path)]!); }
   }
 
   const first = (tag: string, text: string, type?: string): void => {
@@ -399,7 +454,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   first('script', inScript(harness({ site: SITE, entry, assets, data, pages: sitePages(source.files).filter((p) => !isAttached(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
-  base.href = SITE + entry.split('/').slice(0, -1).map((part) => `${encodeURIComponent(part)}/`).join('');
+  base.href = siteUrl(entry.replace(/[^/]*$/, ''));
   doc.head.prepend(base);
   // On the text and not on its elements: a template holds some that no selector finds.
   const whole = doc.documentElement.outerHTML.replace(new RegExp(FRAMES, 'gi'), '<$1x-frame');

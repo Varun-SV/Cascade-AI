@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { allowHosts } from '../preview/hosts';
 import { MAX_SNAPSHOT_BYTES, SNAPSHOT_EDGE, encodeToFit, isPdf, sniffImage, snapshotFile, type Drawable, type SnapshotDeps } from './snapshot';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -78,6 +79,20 @@ describe('snapshotFile', () => {
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 3 });
     expect(snap.notes).toContain('site/no.png');
     expect(snap.notes).toContain('ReferenceError: x');
+  });
+
+  it('opens each page with the hosts that the user allowed for what is in it', async () => {
+    const text = (t: string) => new TextEncoder().encode(t);
+    const box = sandbox({
+      'one.html': text('<img src="attached/x.png">'), 'two.html': text('<img src="attached/y.png">'), 'three.html': text('<p>none</p>'), 'both.html': text('<img src="attached/x.png"><img src="attached/y.png">'),
+      'attached/x.png': bytes(PNG), 'attached/y.png': bytes(PNG),
+    });
+    const hosts = async (path: string) => { const d = deps(); await snapshotFile(box, { path }, d); return vi.mocked(d.webPage).mock.calls[0]![1].hosts; };
+    allowHosts(box, ['a.test'], ['one.html', 'attached/x.png']);
+    allowHosts(box, ['b.test'], ['two.html', 'attached/y.png']);
+    expect(await Promise.all(['one.html', 'two.html', 'three.html', 'both.html'].map(hosts))).toEqual([['a.test'], ['b.test'], ['a.test', 'b.test'], []]);
+    allowHosts(box, ['c.test'], ['three.html']);
+    expect(await Promise.all(['one.html', 'three.html'].map(hosts))).toEqual([['a.test'], ['a.test', 'b.test', 'c.test']]);
   });
 
   it('shows exactly the file named, with a file of the same name at the top level too, and nothing for a missing nested one', async () => {

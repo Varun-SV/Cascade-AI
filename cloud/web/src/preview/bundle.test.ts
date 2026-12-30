@@ -74,7 +74,7 @@ import(name); import('left-pad'); import.meta.url;`;
     const { imports } = JSON.parse(parsed(html).querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> };
     expect(atob(imports['cascade-site/a.js']!.split(',')[1]!)).toBe(code
       .replace("/* helper */ './x.js'", '/* helper */ "cascade-site/x.js"').replace('* from "./y.js"', '* from "cascade-site/y.js"')
-      .replace('import(`./y.js`)', 'import("cascade-site/y.js")').replace(`"y" */ './y.js'`, '"y" */ "cascade-site/y.js"')
+      .replace('import(`./y.js`)', 'import("cascade-site/y.js")').replace(`"y" */ './y.js'`, '"y" */ "cascade-site/y.js"').replace('import.meta.url', '"https://site.invalid/a.js"')
       .replace("data from './d.json'", 'data from "cascade-site/d.json"'));
     expect(imports['cascade-site/d.json']).toMatch(/^data:application\/json/);
     expect(missing).toEqual([]);
@@ -209,6 +209,40 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed((await bundlePage('a b/c/x.html', site({ 'a b/c/x.html': '<p>' }))).html).querySelector('base')!.getAttribute('href')).toBe(`${SITE}a%20b/c/`);
     expect(doc.querySelectorAll('base')).toHaveLength(1);
     expect(doc.querySelectorAll('meta, link')).toHaveLength(0);
+  });
+
+  it('gives a module its own address, and what it names from there', async () => {
+    const { html, files, missing } = await bundlePage('site/index.html', site({
+      'site/index.html': '<script type="module" src="js/a b.js"></script>', 'site/js/hero.png': 'H', 'site/js/d.json': '{}', 'site/img/other.png': 'O',
+      'site/js/a b.js': 'const u = new URL("./hero.png", import.meta.url); fetch(new URL(`d.json`, import.meta.url)); new URL("gone.png", import.meta.url); import.meta.env; import.meta.urls; "import.meta.url"',
+    }));
+    const { imports } = JSON.parse(parsed(html).querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> };
+    const own = '"https://site.invalid/site/js/a%20b.js"';
+    expect(atob(Object.values(imports)[0]!.split(',')[1]!)).toBe(`const u = new URL("./hero.png", ${own}); fetch(new URL(\`d.json\`, ${own})); new URL("gone.png", ${own}); import.meta.env; import.meta.urls; "import.meta.url"`);
+    expect(files.sort()).toEqual(['site/index.html', 'site/js/a b.js', 'site/js/d.json', 'site/js/hero.png']);
+    expect(missing).toEqual(['site/js/gone.png']);
+  });
+
+  it('puts in what a script reads that is no JavaScript, and a collection of icons once', async () => {
+    const icons = '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="cart"><path d="M0 0"/></symbol><symbol id="x"/></svg>';
+    const { html, missing } = await bundlePage('index.html', site({
+      'index.html': '<script type="text/babel" src="app.jsx"></script><svg><use href="icons.svg#cart"/></svg><svg><use xlink:href="icons.svg#x"/><use href="#own"/><use href="gone.svg#a"/></svg>', 'app.jsx': 'draw(<p>hi</p>)', 'icons.svg': icons,
+    }));
+    const page = parsed(html);
+    expect(page.querySelector('script[type="text/babel"]')!.outerHTML).toBe('<script type="text/babel">draw(<p>hi</p>)</script>');
+    expect(page.querySelectorAll('symbol#cart')).toHaveLength(1);
+    expect([...page.querySelectorAll('use')].map((u) => u.getAttribute('href') ?? u.getAttribute('xlink:href'))).toEqual(['#cart', '#x', '#own', 'gone.svg#a']);
+    expect(missing).toEqual(['gone.svg']);
+  });
+
+  it('does not grow without end from few files', async () => {
+    const sheets = Object.fromEntries(Array.from({ length: 24 }, (_, n) => [`${n}.css`, `@import "${n + 1}.css";@import "${n + 1}.css";`]));
+    const begun = performance.now();
+    await expect(bundlePage('index.html', site({ 'index.html': '<style>@import "0.css";</style>', ...sheets, '24.css': 'a{}' }))).rejects.toThrow(/grows too large/);
+    expect(performance.now() - begun).toBeLessThan(3_000);
+    const picture = site({ 'index.html': '<img src="a.png">'.repeat(40), 'a.png': 'A' });
+    picture.files[1]!.size = 2 * 1024 * 1024;
+    await expect(bundlePage('index.html', picture)).rejects.toThrow(/grows too large/);
   });
 
   it('says so when a site is too large', async () => {

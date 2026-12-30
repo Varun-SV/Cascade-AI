@@ -34,12 +34,31 @@ describe('what the frame may do', () => {
     expect(allowedHosts({}, [])).toEqual([]);
   });
 
+  it('gives a host only what the question for this very host named', () => {
+    const [x, y, plain] = [['index.html', 'attached/x.png'], ['two.html', 'attached/y.png'], ['three.html']];
+    const both = [...x!, ...y!];
+    // Another host for another page: neither gets what the other one was asked about.
+    const one = {};
+    allowHosts(one, ['a.test'], x!);
+    allowHosts(one, ['b.test'], y!);
+    expect([x, y, plain, both].map((files) => allowedHosts(one, files!))).toEqual([['a.test'], ['b.test'], ['a.test', 'b.test'], []]);
+    // A page without any of the user's files says nothing about those of before.
+    const two = {};
+    allowHosts(two, ['a.test'], x!);
+    allowHosts(two, ['b.test'], plain!);
+    expect([x, plain].map((files) => allowedHosts(two, files!))).toEqual([['a.test'], ['a.test', 'b.test']]);
+    // The same host for two pages: each as it was asked, and not both files together.
+    const three = {};
+    allowHosts(three, ['a.test'], x!);
+    allowHosts(three, ['a.test'], y!);
+    expect([x, y, both].map((files) => allowedHosts(three, files!))).toEqual([['a.test'], ['a.test'], []]);
+  });
+
   it('asks again once a file that the user attached is in the page', () => {
     const sandbox = {};
     allowHosts(sandbox, ['a.test'], ['index.html']);
     const now = ['index.html', 'attached/me.jpg'];
     expect(allowedHosts(sandbox, now)).toEqual([]);
-    // What was allowed for the page without it is not allowed along with the next.
     allowHosts(sandbox, ['b.test'], now);
     expect(allowedHosts(sandbox, now)).toEqual(['b.test']);
     expect(allowedHosts(sandbox, [...now, 'attached/two.jpg'])).toEqual([]);
