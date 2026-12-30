@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Terminal:** pasting text with colour codes in it, such as the output of another program, no longer ends Cascade. Enter on the number pad works, and what a terminal reports about its mouse and window focus is not typed.
+- **Front page:** the labels in the 3D scene are painted in the page's own fonts, also on a first visit.
 - **Headings in Word files** bring their own font and spacing, so they look the same in every program that opens them.
 
 ### Security
