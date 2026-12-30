@@ -7,14 +7,17 @@ const { patience, streamChat } = require('./stream');
 const { recordActivity, finishActivity } = require('./activity');
 const { projectAccess, projectSession } = require('./access');
 const { memory } = require('./memory');
+const { here } = require('./local');
 
 const storageKey = 'cascadeAi.chatHistory.v2';
 const empty = () => ({ id: randomUUID(), title: 'New chat', turns: [] });
+const historyFirst = 'Check your Cascade history before retrying.';
 const titleOf = text => text.trim().replace(/\s+/g, ' ').slice(0, 72);
 
 // Only prompts, answers, context labels and run facts are persisted. Pinned
 // file content lives in the extension host while this thread is open.
-function chatSession({ context, vscode, account, send, update, push, settings }) {
+// `bind` gives the way to an account, and its sign-in as it is later on: for the whole of a turn.
+function chatSession({ context, vscode, account, send, bind = () => ({ send, current: account.current }), update, push, settings }) {
   const { window, workspace } = vscode;
   const storage = context.workspaceState;
   const access = projectAccess(context, vscode);
@@ -78,29 +81,32 @@ function chatSession({ context, vscode, account, send, update, push, settings })
       project = now === 'ask' ? await access.ask(saved.id) : now === 'on';
       if (project === undefined) return;
     }
+    const local = saved.id === here.id;
     const changed = current.owner && current.owner !== saved.id;
     // CASCADE.md is a file of the project: it goes along only where the project may be read, in Fast as well.
     const kept = await notes.gather(access.agreed(saved.id));
     if (pins.length || changed) {
       const detail = [
-        changed ? 'This chat used a different sign-in. Continuing shares recent messages with the current account.' : '',
+        !changed ? '' : local ? 'This chat was with cascadeai.in. Continuing sends its recent messages to the AI providers set up on this computer.'
+          : 'This chat used a different sign-in. Continuing shares recent messages with the current account.',
         ...pins.map(p => `${p.name} · ${p.text.length.toLocaleString()} characters`),
         pins.reduce((n, p) => n + p.text.length, 0) > 100000 ? 'That is a lot of text. Every agent that reads it costs money, so this can take longer and cost more.' : '',
         kept.from.length ? 'With your notes: ' + kept.from.join(', ') : '',
-        'Cascade and your providers receive these snapshots, your message and recent conversation. Check for secrets. Provider charges may apply.',
+        (local ? 'Your AI providers' : 'Cascade and your providers') + ' receive these snapshots, your message and recent conversation. Check for secrets. Provider charges may apply.',
       ].filter(Boolean).join('\n');
-      if (!await confirm('Send this context to Cascade?', 'Send message', detail)) return;
+      if (!await confirm(local ? 'Send this context to your AI providers?' : 'Send this context to Cascade?', 'Send message', detail)) return;
     }
     if (closed || !workspace.isTrusted) return;
     // The question can stay open for longer than an access token lasts, and another window can change the account meanwhile.
     const signedIn = await account.current();
     if (closed) return;
     if (signedIn?.id !== saved.id) throw new CascadeError('The account changed. Review the chat before sending again.');
+    const way = bind(signedIn);
     // Another folder may have been opened while a question was. From here on it is these that were agreed to.
     const folders = access.agreed(saved.id);
     if (project && !folders) throw new CascadeError('The open folders changed. Send your message again.');
 
-    const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0), project, kept.project);
+    const extra = await settings?.forRequest(text.length + pins.reduce((n, p) => n + p.text.length, 0), project, kept.project, local);
     if (closed) return;
     const turn = {
       id: randomUUID(), question: text, mode, status: 'streaming', answer: '', startedAt: Date.now(),
@@ -112,6 +118,8 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     current.turns.push(turn);
     current.updated = Date.now();
     threads = [current, ...threads.filter(item => item.id !== current.id)];
+    // A run on this computer leaves nothing in a history elsewhere.
+    const again = local ? 'Try again.' : historyFirst;
     const request = controller = new AbortController();
     const waiting = patience(request);
     refresh();
@@ -119,7 +127,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
     // receives the full turn through state(), even if it missed some events.
     let activityChanged = false;
     const reading = project ? projectSession({
-      folders, workspace, account: account.current, owner: saved.id, send, signal: request.signal,
+      folders, workspace, account: way.current, owner: saved.id, send: way.send, signal: request.signal,
       onSeen: names => {
         turn.looked = [...new Set([...turn.looked || [], ...names])].slice(0, 200);
         activityChanged = true;
@@ -139,7 +147,7 @@ function chatSession({ context, vscode, account, send, update, push, settings })
       const result = await streamChat(input, signedIn.access, request.signal, answer => {
         turn.answer = answer;
         schedule();
-      }, send, frame => {
+      }, way.send, frame => {
         if (recordActivity(turn, frame)) {
           activityChanged = true;
           schedule();
@@ -153,8 +161,8 @@ function chatSession({ context, vscode, account, send, update, push, settings })
       const stopped = request.signal.aborted && request.signal.reason !== 'timeout';
       turn.status = stopped ? 'stopped' : 'error';
       turn.error = stopped ? 'Stopped. This reply won’t be used in later messages.'
-        : request.signal.aborted ? 'Nothing arrived for five minutes. Check your Cascade history before retrying.'
-        : err instanceof CascadeError ? err.message : 'Connection lost. Check your network and Cascade history before retrying.';
+        : request.signal.aborted ? 'Nothing arrived for five minutes. ' + again
+        : err instanceof CascadeError ? err.message.replace(historyFirst, again) : local ? 'Cascade on this computer could not answer. ' + again : 'Connection lost. Check your network and Cascade history before retrying.';
     } finally {
       waiting.done();
       reading?.dispose();

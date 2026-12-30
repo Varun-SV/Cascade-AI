@@ -16,6 +16,7 @@ import { installServerProxyHook } from './server-proxy.js';
 import { Repl } from './repl/index.js';
 import { initCommand } from './commands/init.js';
 import { doctorCommand } from './commands/doctor.js';
+import { editorCommand } from './commands/editor.js';
 import { indexCommand } from './commands/index-cmd.js';
 import {
   loginCommand, logoutCommand, whoamiCommand, sessionsCommand, sessionShowCommand,
@@ -375,6 +376,15 @@ relay
   .description('Remove this machine, on the server and here')
   .action(async () => {
     await relayForgetCommand();
+  });
+
+// ── For the VS Code extension, which starts it (commands/editor.ts) ──
+program
+  .command('editor', { hidden: true })
+  .description('Answer the VS Code extension over standard input and output')
+  .action(async () => {
+    await editorCommand();
+    exitWhenFlushed(0);
   });
 
 // ── A folder on this machine, for your cloud runs ──

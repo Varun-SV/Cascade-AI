@@ -12,6 +12,13 @@ export { tookIn } from './core/steering/standing.js';
 export { RunProgress } from './core/run-progress.js';
 export { putBackInto } from './core/tiers/kept-items.js';
 export { ReasoningStream, withoutReasoning } from './utils/reasoning.js';
+// What an app's extension gets of a run, over /v1 and from `cascade editor` alike.
+export { AnswerStream, reconcileStream } from './editor/answer-stream.js';
+export type { StreamReconciliation } from './editor/answer-stream.js';
+export { RunActivity } from './editor/run-activity.js';
+export type { ActivityFrame } from './editor/run-activity.js';
+export { AppWorkspaceError, AppWorkspaces, projectGuidance as openProjectGuidance } from './editor/app-workspace.js';
+export type { AppWorkspace, AppWorkspaceFrame } from './editor/app-workspace.js';
 export type { SteerOptions, SteerUpdate } from './core/steering/steering.js';
 export * from './core/orchestration/index.js';
 export * from './core/verification/index.js';

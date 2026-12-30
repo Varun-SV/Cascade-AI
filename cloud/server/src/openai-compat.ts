@@ -28,9 +28,7 @@ import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
-import { putBackInto, ReasoningStream, withoutReasoning } from '#cascade-ai';
-import { RunActivity } from './run-activity.js';
-import { AppWorkspaceError, AppWorkspaces } from './app-workspace.js';
+import { AnswerStream, AppWorkspaceError, AppWorkspaces, reconcileStream, RunActivity, withoutReasoning } from '#cascade-ai';
 import type { ProviderConfig, TokenUsage } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore } from './db.js';
@@ -173,7 +171,7 @@ const RunSettingsSchema = z.object({
   web_search: z.boolean(),
   /** An input over the model's window is shortened to fit, where it would fail. */
   extended_context: z.boolean(),
-  /** The app has a project open that the agents may read (app-workspace.ts). Only for a stream that carries the activity. */
+  /** The app has a project open that the agents may read (src/editor/app-workspace.ts). Only for a stream that carries the activity. */
   workspace: z.boolean(),
 }).partial().strict();
 
@@ -477,41 +475,6 @@ export function errorFrame(body: OpenAiError): string {
 }
 
 /**
- * How the streamed deltas relate to the run's authoritative `output`, and
- * therefore how the stream is allowed to end.
- *
- * Live tokens come from the presenter tier (`primary: true`) — the user-facing
- * answer — while `output` is what the run returned and what was persisted. In
- * practice they are identical: every presenter path streams exactly the chunks
- * it then returns. But "in practice" is not a contract, so the stream is
- * checked rather than trusted.
- *
- * The three outcomes are deliberately NOT collapsed into "send a correcting
- * delta". SSE has no operation that retracts bytes already emitted: for
- * `streamed = "Hello there"` and `output = "Hello world."`, appending from the
- * common prefix makes a normal SDK client assemble `"Hello thereworld."` and
- * then read `finish_reason: "stop"` — corrupted output reported as success,
- * which is worse than a visible failure. So divergence terminates the stream
- * with an error and the caller finds out.
- */
-export type StreamReconciliation =
-  /** The stream already carries the whole answer. */
-  | { kind: 'complete' }
-  /** The answer extends what streamed; appending is genuinely correct here. */
-  | { kind: 'append'; text: string }
-  /** Bytes were emitted that are not a prefix of the answer. Unrepairable. */
-  | { kind: 'diverged' };
-
-export function reconcileStream(streamed: string, output: string): StreamReconciliation {
-  if (output === streamed) return { kind: 'complete' };
-  if (output.startsWith(streamed)) return { kind: 'append', text: output.slice(streamed.length) };
-  // Pictures and charts the last pass had left out stand between its paragraphs: here they come under them.
-  const putBack = putBackInto(streamed, output);
-  if (putBack) return { kind: 'append', text: `\n\n${putBack}` };
-  return { kind: 'diverged' };
-}
-
-/**
  * The run-pipeline transport for an HTTP caller: forwards the presenter tier's
  * tokens to a callback and captures the run's real token usage off
  * `session:complete`.
@@ -672,7 +635,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
     });
   };
 
-  /** Projects that apps have open for the runs going on (app-workspace.ts). */
+  /** Projects that apps have open for the runs going on (src/editor/app-workspace.ts). */
   const projects = new AppWorkspaces();
   const ownerOf = (caller: V1Caller): string => [caller.userId, caller.via, 'grantId' in caller ? caller.grantId : ''].join(' ');
 
@@ -814,24 +777,14 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
           }
         })
       : undefined;
-    let visible = activity ? new ReasoningStream() : undefined;
-    let streamed = '';
-    let skippingThought = false;
+    const write = (text: string): void => { res.write(streamChunk(id, created, request.model, { content: text })); };
+    // This client takes thinking apart from the answer. Any other gets the presenter's words as they are.
+    const visible = activity ? new AnswerStream(write) : undefined;
+    let plain = '';
     const sink = new HttpRunSink((text, begins) => {
-      // The presenter may wrap reasoning in split <think> blocks. Keep
-      // those separate even if the tier also emits a public summary.
-      if (visible) {
-        // Another reply may think first as well, after words on the way ("I'll look that up").
-        // Where that can be without a tag, nothing goes out until it is clear which it is: what
-        // is sent cannot be taken back. All of it comes at the end if that never shows.
-        if (begins) visible = new ReasoningStream(begins === 'unmarked');
-        const part = visible.push(text);
-        if (part.reasoning) skippingThought = true;
-        text = skippingThought && !streamed ? part.answer.trimStart() : part.answer;
-        if (!text) return;
-      }
-      streamed += text;
-      res.write(streamChunk(id, created, request.model, { content: text }));
+      if (visible) { visible.push(text, begins); return; }
+      plain += text;
+      write(text);
     }, activity);
 
     try {
@@ -848,6 +801,7 @@ export function registerOpenAiCompatRoutes(app: Express, env: CloudEnv, store: C
           accountContext: !isOutsideApp(caller),
       });
       const output = visible ? withoutReasoning(result.output) : result.output;
+      const streamed = visible ? visible.sent : plain;
       const reconciled = reconcileStream(streamed, output);
       if (reconciled.kind === 'diverged' && !activity) {
         // Bytes are already on the wire and SSE cannot retract them, so the

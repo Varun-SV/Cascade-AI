@@ -8,13 +8,15 @@ const { demo, report, costText } = require('./report');
 const { account, keyName: secretName, sessionName } = require('./auth');
 const { chatSession } = require('./chat');
 const { keysName, runSettings } = require('./settings');
+const { here, localCascade, usagePage } = require('./local');
+const { places } = require('./place');
 const setupGuide = 'https://cascadeai.in/docs/other-apps';
 
 function activate(context) {
   register(context, require('vscode'));
 }
 
-function register(context, vscode, send = fetch) {
+function register(context, vscode, send = fetch, local = localCascade(context, vscode)) {
   const { window, workspace, commands, env, Uri } = vscode;
   const { secrets, subscriptions } = context;
   let active = false;
@@ -25,16 +27,29 @@ function register(context, vscode, send = fetch) {
   let completed = 0;
   let login;
   let loginPending = false;
-  const auth = account(context, send);
+  const cloud = account(context, send);
   const settings = runSettings(context, vscode, send);
+  const idle = () => {
+    if (loginPending || active || chat.busy) throw new CascadeError('Finish or cancel your request first.');
+  };
+  const place = places(context, vscode, local, { idle, keys: settings.manage, update: () => update() });
+  // Who asks, and where to: an account at cascadeai.in, or this computer.
+  const auth = {
+    ...cloud,
+    read: async () => place.onComputer() ? here : cloud.read(),
+    current: async () => place.onComputer() ? here : cloud.current(),
+  };
+  // For whom something was confirmed, there it goes, to the end of the run. The setting can change at any
+  // moment, from another window too: it says who the next one is for, and is not asked again after that.
+  const bind = identity => identity.id === here.id ? { send: local.send, current: async () => here } : { send, current: cloud.current };
   const chat = chatSession({
-    context, vscode, account: auth, send, settings,
+    context, vscode, account: auth, bind, settings,
     update: () => update(), push: message => push(message),
   });
   const { update, push } = installSidebar(context, vscode, async () => {
     const identity = await auth.read();
     return {
-      account: identity?.kind, keys: await settings.count(), loginPending, busy: active, running: !!controller,
+      account: identity?.kind, place: place.state(), keys: await settings.count(), loginPending, busy: active, running: !!controller,
       chat: identity ? chat.state(identity.id) : { turns: [], history: [], pins: [] }, completed,
       recent: last ? { title: last.title, meta: last.meta } : null,
     };
@@ -43,11 +58,13 @@ function register(context, vscode, send = fetch) {
     if (action.type === 'stop') return chat.handle(action);
     if (action.type === 'cancel') return controller?.abort();
     if (action.type === 'guide') return env.openExternal(Uri.parse(setupGuide));
+    if (action.type === 'usage') return env.openExternal(Uri.parse(usagePage));
     if (action.type === 'copyText') {
       await env.clipboard.writeText(action.text);
       return;
     }
     if (active || loginPending || chat.busy) return;
+    if (action.type === 'here') return place.use('computer');
     if (action.type === 'run') return review(action.task, action);
     if (['send', 'attach', 'unpin', 'preview', 'new', 'open', 'delete', 'rename', 'clearHistory', 'project', 'keep', 'dismiss'].includes(action.type)) {
       return chat.handle(action);
@@ -63,6 +80,7 @@ function register(context, vscode, send = fetch) {
     controller?.abort();
     login?.abort();
     chat.dispose();
+    local.dispose();
     panel?.dispose();
   } });
 
@@ -90,7 +108,7 @@ function register(context, vscode, send = fetch) {
 
   async function signIn(provider) {
     if (loginPending || chat.busy) return;
-    if ((await auth.read())?.kind === 'oauth') {
+    if ((await cloud.read())?.kind === 'oauth') {
       throw new CascadeError('Sign out of the current Cascade account before switching accounts.');
     }
     if (loginPending) return;
@@ -109,6 +127,7 @@ function register(context, vscode, send = fetch) {
         } finally { cancel.dispose(); }
       });
       if (!closed) {
+        await place.set('cascade');
         await chat.handle({ type: 'new' });
         window.setStatusBarMessage('Signed in to Cascade AI', 4000);
       }
@@ -129,7 +148,7 @@ function register(context, vscode, send = fetch) {
   }
 
   async function setKey() {
-    if ((await auth.read())?.kind === 'oauth') throw new CascadeError('Sign out before switching to an app key.');
+    if ((await cloud.read())?.kind === 'oauth') throw new CascadeError('Sign out before switching to an app key.');
     const key = (await window.showInputBox({
       title: 'Cascade AI · Set API key',
       prompt: 'Paste an app key from cascadeai.in → Settings → Connected apps. VS Code stores it in SecretStorage.',
@@ -138,6 +157,7 @@ function register(context, vscode, send = fetch) {
     }))?.trim();
     if (!key) return;
     await secrets.store(secretName, key);
+    await place.set('cascade');
     update();
     return key;
   }
@@ -209,12 +229,14 @@ function register(context, vscode, send = fetch) {
       const route = modes.find(m => m.id === draft?.mode) || await window.showQuickPick(modes, { title: 'Cascade AI · Choose a route', placeHolder: 'How should Cascade handle this request?' });
       if (!route) return;
       const kept = await chat.notes.gather(chat.access.agreed(chosen.id));
+      const onHere = chosen.id === here.id;
       const confirmed = await window.showWarningMessage(
-        'Send this selection to cascadeai.in?',
+        onHere ? 'Send this selection to your AI providers?' : 'Send this selection to cascadeai.in?',
         { modal: true, detail: tasks[task].label + ' · ' + route.label + '\n' + source.name + ' · ' + source.detail + ' · ' + code.length.toLocaleString() + ' characters' +
           (kept.from.length ? '\nWith your notes: ' + kept.from.join(', ') : '') +
           '\n\nThe selected text, language and ' + (question ? 'your prompt' : 'a task prompt') +
-          ' go to Cascade and its model providers. The request can appear in your Cascade history and incur charges. Check for secrets before sending.' },
+          (onHere ? ' go from Cascade on this computer to your AI providers, and can incur charges. Check for secrets before sending.'
+            : ' go to Cascade and its model providers. The request can appear in your Cascade history and incur charges. Check for secrets before sending.') },
         'Send selection');
       if (confirmed !== 'Send selection' || closed || !workspace.isTrusted) return;
       // Another window can change the account while this one asks. What was agreed to was for the first.
@@ -225,7 +247,7 @@ function register(context, vscode, send = fetch) {
           editor.selections.length !== 1 || !editor.selection.isEqual(selection)) {
         throw new CascadeError('Your selection changed. Select the code and try again.');
       }
-      const input = { task, code, question, language, mode: route.id, extra: await settings.forRequest(code.length, false, kept.project), notes: kept.text };
+      const input = { task, code, question, language, mode: route.id, extra: await settings.forRequest(code.length, false, kept.project, onHere), notes: kept.text };
       const result = await window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Cascade AI · ' + route.label, cancellable: true,
       }, async (progress, token) => {
@@ -236,14 +258,14 @@ function register(context, vscode, send = fetch) {
         const listener = token.onCancellationRequested(() => run.abort());
         try {
           if (token.isCancellationRequested || closed) return;
-          const output = await complete(input, saved.access, run.signal, send, ({ id }) => {
+          const output = await complete(input, saved.access, run.signal, bind(saved).send, ({ id }) => {
             if (!Number.isInteger(id) || agents.has(id)) return;
             agents.add(id);
             progress?.report?.({ message: agents.size === 1 ? '1 agent at work' : agents.size + ' agents at work' });
           }, waiting.heard);
           if (!run.signal.aborted) return output;
         } catch (err) {
-          if (run.signal.reason === 'timeout') throw new CascadeError('Nothing arrived for five minutes. Check your Cascade history before retrying to avoid duplicate costs.');
+          if (run.signal.reason === 'timeout') throw new CascadeError('Nothing arrived for five minutes. ' + (onHere ? 'Try again.' : 'Check your Cascade history before retrying to avoid duplicate costs.'));
           if (!run.signal.aborted) throw err;
         } finally {
           listener.dispose();
@@ -309,8 +331,8 @@ function register(context, vscode, send = fetch) {
   command('google', () => signIn('google'));
   command('github', () => signIn('github'));
   command('signOut', async () => {
-    if (loginPending || active || chat.busy) throw new CascadeError('Finish or cancel your request first.');
-    try { await auth.logout(); }
+    idle();
+    try { await cloud.logout(); }
     finally {
       panel?.dispose();
       last = undefined;
@@ -321,7 +343,9 @@ function register(context, vscode, send = fetch) {
   });
   command('demo', () => show(demo));
   command('dashboard', openTree);
+  command('where', () => place.choose());
   command('check', async () => {
+    if (place.onComputer()) return place.check();
     const key = (await auth.current())?.access;
     if (!key) throw new CascadeError('Sign in to Cascade or use Cascade AI: Set API Key first.');
     await window.withProgress({
@@ -336,7 +360,7 @@ function register(context, vscode, send = fetch) {
     if (await setKey()) await window.showInformationMessage('Cascade AI saved your app key in VS Code SecretStorage.');
   });
   command('forgetKey', async () => {
-    if (loginPending || active || chat.busy) throw new CascadeError('Finish or cancel your request first.');
+    idle();
     await secrets.delete(secretName);
     if (!await auth.read()) await chat.handle({ type: 'new' });
     update();

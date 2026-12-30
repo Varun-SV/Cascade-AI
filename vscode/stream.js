@@ -177,6 +177,9 @@ async function stream(body, access, signal, onText, send = fetch, onActivity, on
       const reason = frame.error.code;
       if (reason === 'stream_reconciliation_failed') throw new CascadeError('Cascade revised the answer during streaming. The visible draft is incomplete.');
       if (reason === 'workspace_unavailable') throw new CascadeError('Cascade could not read your project, so nothing was run. Try again, or turn off the folder button under your message.');
+      // Only the program on this computer says these, and its words are for the user.
+      if (reason === 'local_failure' && typeof frame.error.message === 'string') throw new CascadeError(frame.error.message.slice(0, 600));
+      if (reason === 'no_provider_keys') throw new CascadeError('Cascade on this computer has no AI provider yet. Choose one with Cascade AI: Where Cascade Runs, or add a key with Cascade AI: Provider Keys.');
       if (reason === 'rate_limit_exceeded') throw new CascadeError(responseError(429));
       throw new CascadeError('Cascade stopped the run. Check your provider settings and usage limits.');
     }

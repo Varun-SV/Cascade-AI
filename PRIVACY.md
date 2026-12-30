@@ -14,6 +14,7 @@ Where they are kept, and what happens to them:
 - **Only on your computer**, in `~/.cascade-ai/chatgpt-accounts.json`, readable by your user account only. They are never sent to Cascade's authors or to Cascade Cloud, never synced (Cascade's key sync leaves them out), and never written to logs.
 - They are used **only by Cascade**, for requests you start (a run, a chat, a command). Cascade makes no background requests on your plan, and no other program or person's activity can use your sign-in.
 - Cascade cannot read your ChatGPT conversations, and the sign-in does not give it access to them.
+- The VS Code extension can use your plan when you let Cascade run on your computer. It hands the question to the Cascade terminal program there and gets the answer: it never receives the sign-in or its tokens.
 - Requests you run on your plan go from your computer to OpenAI, under OpenAI's own terms and privacy policy. Usage counts against your plan's limits; see *Manage usage* in your ChatGPT settings.
 - Sign-ins cannot be exported or copied to another computer. To use your plan on another machine, sign in on that machine.
 

@@ -15,6 +15,7 @@ Ask about your code, and watch a team of AI agents work on the answer. One plans
 - **Review a selection.** Right-click some code and choose **Cascade AI → Review Selection**, **Explain Selection**, **Suggest Tests** or **Ask About Selection**.
 - **Choose how much effort goes in.** **Fast** uses one model. **Balanced** lets Cascade decide. **Quality** can spend more for a more thorough result.
 - **See what it cost,** below each answer, when the model reports it.
+- **Use your ChatGPT plan or GitHub Copilot:** let Cascade run on this computer instead of on cascadeai.in. See [below](#run-on-this-computer).
 - **Set it up in VS Code:** your provider keys, a spending limit for each request, how much the models think, and whether they may search the web.
 
 ## Get started
@@ -26,7 +27,20 @@ Ask about your code, and watch a team of AI agents work on the answer. One plans
 
 Want a look first? The account icon has **Preview agent activity** and an offline demo. Neither needs an account.
 
+## Run on this computer
+
+Cascade can answer here, without an account at cascadeai.in. It then uses the Cascade terminal program with what is set up there: your **ChatGPT plan**, **GitHub Copilot**, provider keys, or Ollama.
+
+1. On the start page click **Run on this computer**, or run **Cascade AI: Where Cascade Runs** at any time.
+2. If the program is missing, **Install** runs `npm install -g cascade-ai` in a terminal. That needs [Node.js](https://nodejs.org) 22.22.2 or newer.
+3. Choose which models to use, for example **ChatGPT plan**, and sign in with your browser. Eligible use counts against your plan and not as API costs. The line under the message box shows when it is in use, and leads to your usage.
+
+Everything else works as described here: the agents read your project only if you allow it, and change and run nothing. Provider keys that you keep in VS Code are used only when nothing else is set up on this computer.
+
 ## What is sent, and where
+
+This is about cascadeai.in, where Cascade runs unless you change it. **On this computer** the same rules hold for your project, but your messages, what you attach and what the agents read go straight to your AI providers. Nothing goes to cascadeai.in, no chat is kept there, and your sign-ins stay in the terminal program: the extension never sees them.
+
 
 - Nothing is sent until you do. You choose what to attach, and are asked before attached code goes out. There is no indexing in the background, and the extension collects no usage data.
 - Your message, what you attached, what the agents read and the recent messages of that chat go to cascadeai.in and to the AI providers you use there. They can charge you for it.
@@ -52,6 +66,7 @@ Want a look first? The account icon has **Preview agent activity** and an offlin
 
 ## If something does not work
 
+- **Cascade is not found on this computer.** Restart VS Code after installing it. If that does not help, enter the path of the `cascade` program in the settings under **Program**: `which cascade` shows it, or `where cascade` on Windows.
 - **The browser does not come back to VS Code.** Use the browser on the same computer, and allow it to open the local address. Then cancel and sign in again.
 - **You are signed in, but a chat fails.** Open **Provider keys**, choose the key and then **Check**. See on the provider's website that it has credit left.
 - **You saved keys on the website for your apps.** Cascade uses those as long as there are none in VS Code.

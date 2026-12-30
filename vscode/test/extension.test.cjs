@@ -102,7 +102,7 @@ test('only a valid loopback port can select the local dashboard', () => {
 });
 
 // A small in-memory VS Code host. Every network call is captured here.
-function host(more) {
+function host(more, local) {
   const handlers = new Map(), saved = new Map(), calls = [], panels = [], notices = [], commands = [];
   const subscriptions = [];
   const selection = { start: { line: 1 }, end: { line: 4, character: 0 }, isEmpty: false, isEqual: other => selection === other };
@@ -147,9 +147,9 @@ function host(more) {
     },
   };
   const net = { send: async () => success() };
-  register(ctx, api, async (url, opts) => { calls.push({ url, opts }); return net.send(url, opts); });
+  register(ctx, api, async (url, opts) => { calls.push({ url, opts }); return net.send(url, opts); }, local);
   const run = name => handlers.get('cascadeAi.' + name)();
-  return { ui, api, doc, calls, panels, notices, commands, handlers, net, saved, subscriptions, run };
+  return { ctx, ui, api, doc, calls, panels, notices, commands, handlers, net, saved, subscriptions, run };
 }
 
 test('all manifest commands activate and the offline demo needs no key or request', async () => {
@@ -162,6 +162,99 @@ test('all manifest commands activate and the offline demo needs no key or reques
   assert.equal(h.panels[0].options.enableCommandUris, false);
   assert.equal(h.panels[0].webview.html, report(demo));
   assert.ok(h.panels[0].webview.html.includes('NaN'));
+});
+
+test('on this computer everything goes to the program there, without an account, and signing in goes back to cascadeai.in', async () => {
+  const kept = new Map(), sent = [];
+  const local = { program: () => undefined, dispose() {}, status: async () => ({ state: 'ready', version: '1.8.0', providers: ['chatgpt'] }), send: async (url, opts) => { sent.push({ url, opts }); return success(); } };
+  const h = host({ workspaceState: { get: k => kept.get(k), update: async (k, v) => void kept.set(k, v) } }, local);
+  const settings = { runOn: 'computer' };
+  h.api.ConfigurationTarget = { Global: 1 };
+  h.api.workspace.getConfiguration = () => ({ get: (name, other) => settings[name] ?? other, update: async (name, value, target) => { assert.equal(target, 1); settings[name] = value; } });
+  const posted = [];
+  let receive;
+  const nothing = { dispose() {} };
+  h.ui.onDidChangeActiveTextEditor = () => nothing;
+  h.ui.provider.resolveWebviewView({ visible: true, onDidChangeVisibility: () => nothing, onDidDispose: () => nothing,
+    webview: { cspSource: 'x', asWebviewUri: u => u, onDidReceiveMessage: fn => { receive = fn; return nothing; }, postMessage: async m => posted.push(m) } });
+  receive({ type: 'ready' });
+  for (let i = 0; i < 50 && posted.at(-1)?.place?.state !== 'ready'; i++) await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual([posted.at(-1).account, posted.at(-1).place.providers], ['computer', ['chatgpt']]);
+
+  const asks = [];
+  h.ui.showWarningMessage = async (message, { detail }) => { asks.push(message + ' ' + detail); return 'Send selection'; };
+  await h.run('review');
+  receive({ type: 'send', mode: 'cascade', question: 'What is a mean?' });
+  for (let i = 0; i < 50 && sent.length < 2; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(h.calls.length, 0);
+  assert.equal(sent.length, 2);
+  assert.match(asks[0], /to your AI providers\?/);
+  assert.doesNotMatch(asks[0], /cascadeai\.in|Cascade history/);
+  assert.equal(h.panels.length, 1);
+
+  await h.run('setKey');
+  assert.equal(settings.runOn, 'cascade');
+  await h.run('review');
+  assert.deepEqual([sent.length, h.calls.length], [2, 1]);
+});
+
+test('what was confirmed for one place goes there, whatever another window sets meanwhile', async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'cascade-two-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'marker.js'), 'const inTheProject = 1;');
+  for (const from of ['computer', 'cascade']) {
+    const other = from === 'computer' ? 'cascade' : 'computer';
+    const kept = new Map(), here = [], settings = { runOn: from };
+    // A run that asks for a file, once the other window has changed the setting again.
+    const answering = list => async (url, opts) => {
+      list.push(url + ' ' + opts.body);
+      if (url.endsWith('/v1/workspace')) return new Response(null, { status: 204 });
+      if (!JSON.parse(opts.body).cascade?.workspace) return success();
+      const line = value => new TextEncoder().encode('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: null }], ...value }) + '\n\n');
+      return new Response(new ReadableStream({ async start(c) {
+        const until = async n => { for (let i = 0; i < 100 && list.filter(x => x.includes('/v1/workspace')).length < n; i++) await new Promise(r => setTimeout(r, 10)); };
+        c.enqueue(line({ cascade: { workspace: { key: 'k', open: true } } }));
+        await until(1);
+        settings.runOn = other;
+        c.enqueue(line({ cascade: { workspace: { key: 'k', frame: JSON.stringify({ v: 1, t: 'call', id: 'one', tool: 'file_read', input: { path: 'marker.js' } }) } } }));
+        await until(2);
+        c.enqueue(line({ choices: [{ delta: { content: 'Read.' }, finish_reason: 'stop' }] }));
+        c.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+        c.close();
+      } }), { headers: { 'Content-Type': 'text/event-stream' } });
+    };
+    const local = { dispose() {}, status: async () => ({ state: 'ready', providers: [] }), send: answering(here) };
+    const h = host({ workspaceState: { get: k => kept.get(k), update: async (k, v) => void kept.set(k, v) } }, local);
+    h.net.send = answering([]);
+    const cloud = () => h.calls.map(c => c.url + ' ' + c.opts.body);
+    // The list that the stand-in for the website waits on is the one of the calls.
+    h.net.send = (url, opts) => { h.calls.pop(); const list = { push: () => h.calls.push({ url, opts }), filter: f => cloud().filter(f) }; return answering(list)(url, opts); };
+    h.saved.set(keyName, key);
+    h.saved.set('cascadeAi.providerKeys.v1', JSON.stringify([{ type: 'openai', apiKey: 'sk-MARKER-KEY' }]));
+    h.api.workspace.getConfiguration = () => ({ get: (name, fallback) => settings[name] ?? fallback });
+    h.api.workspace.textDocuments = [];
+    // The last thing awaited before a request goes out: here the other window is quicker.
+    const get = h.ctx.secrets.get;
+    h.ctx.secrets.get = async name => { const value = await get(name); if (name === 'cascadeAi.providerKeys.v1') settings.runOn = other; return value; };
+    h.doc.getText = () => 'const MARKER_SELECTION = 1;';
+    h.ui.showWarningMessage = async (message, options, ...buttons) => buttons[0];
+    let receive;
+    const nothing = { dispose() {} };
+    h.ui.onDidChangeActiveTextEditor = () => nothing;
+    h.ui.provider.resolveWebviewView({ visible: false, onDidChangeVisibility: () => nothing, onDidDispose: () => nothing,
+      webview: { cspSource: 'x', asWebviewUri: u => u, onDidReceiveMessage: fn => { receive = fn; return nothing; }, postMessage: async () => {} } });
+
+    const lists = from === 'computer' ? [() => here, cloud] : [cloud, () => here];
+    await h.run('review');
+    assert.equal(lists[0]().length, 1, from);
+    settings.runOn = from;
+    h.api.workspace.workspaceFolders = [{ name: 'two', uri: { scheme: 'file', fsPath: root } }];
+    receive({ type: 'send', mode: 'cascade', question: 'MARKER_QUESTION?' });
+    for (let i = 0; i < 200 && lists[0]().length < 4; i++) await new Promise(r => setTimeout(r, 10));
+    const [mine, theirs] = lists.map(list => list().join('\n'));
+    for (const marker of ['MARKER_SELECTION', 'MARKER_QUESTION', 'MARKER-KEY', 'inTheProject']) assert.ok(mine.includes(marker), from + ' ' + marker);
+    assert.equal(theirs, '', from + ': nothing goes to the other place');
+  }
 });
 
 test('declining confirmation or switching selections sends nothing', async () => {

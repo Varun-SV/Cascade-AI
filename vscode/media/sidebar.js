@@ -31,6 +31,7 @@ const paths = {
   pulse: 'M2 12h5l3-8 4 16 3-8h5',
   key: 'M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0M11.7 11.7 21 21m-4-4 3-3m-6 0 2-2',
   note: 'M5 3h14v18H5zM9 8h6M9 12h6M9 16h3',
+  computer: 'M3 4h18v12H3zM8 20h8m-4-4v4',
   gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M18 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
   chevron: 'm6 9 6 6 6-6',
   copy: 'M8 8h12v13H8zM4 16V3h11',
@@ -257,7 +258,27 @@ function renderProject() {
   const label = on ? fast ? 'Fast answers without your project. Balanced and Quality can read it.' : 'Agents can read this project. Click to turn it off.' : 'Let agents read this project';
   button.title = label;
   button.setAttribute('aria-label', label);
-  $('#reach').textContent = on && !fast ? 'Agents can read this project' : 'Sent to Cascade';
+  $('#reach').textContent = on && !fast ? 'Agents can read this project' : state?.place ? 'Sent to your AI providers' : 'Sent to Cascade';
+}
+
+// On this computer: what is in use there, or what is missing. OpenAI asks for the first two of a ChatGPT plan.
+function renderPlace() {
+  const row = $('#place');
+  const { state: now, providers = [], version } = state.place || {};
+  const [text, label, action] = now === 'looking' ? ['Looking for Cascade on this computer…'] :
+    now === 'ready' ? providers.includes('chatgpt') ? ['Using ChatGPT plan', 'Manage usage', 'usage'] : ['On this computer', 'Models', 'where'] :
+    now === 'empty' ? state.keys ? ['On this computer, with your keys in VS Code', 'Change', 'where'] : ['No AI provider is set up on this computer.', 'Set up', 'here'] :
+    now === 'missing' ? ['The Cascade terminal program is not installed.', 'Set up', 'here'] :
+    now === 'old' ? ['Cascade on this computer is too old.', 'Update', 'here'] :
+    now ? ['Cascade on this computer does not answer.', 'Look again', 'here'] : [];
+  row.hidden = !text;
+  row.firstElementChild.textContent = text || '';
+  const button = row.querySelector('button');
+  button.hidden = !label;
+  button.textContent = label || '';
+  button.disabled = busy() && action !== 'usage';
+  button.onclick = () => post(action);
+  $('#runsOn').textContent = now ? 'On this computer' + (version ? ', with Cascade ' + version : '') + '. Your messages go to your AI providers and not to cascadeai.in.' : 'On cascadeai.in. On this computer it can use your ChatGPT plan.';
 }
 
 let state;
@@ -391,9 +412,10 @@ function render(next) {
   $('#chat').hidden = !account || loginPending;
   $('#history').hidden = $('#new').hidden = !account;
   $('#title').textContent = $('#title').title = account && last ? chat.title : 'Cascade AI';
-  $('#identity').textContent = account === 'key' ? 'Connected with an app key' : account ? 'Signed in to Cascade' : 'Signed out';
+  $('#identity').textContent = account === 'computer' ? 'Cascade on this computer' : account === 'key' ? 'Connected with an app key' : account ? 'Signed in to Cascade' : 'Signed out';
   $('#disconnect').lastChild.textContent = account === 'key' ? 'Remove app key' : 'Sign out';
-  $('#keyCount').textContent = state.keys === null ? 'VS Code could not read your keys. Nothing is sent until that works again.' : state.keys ? (state.keys === 1 ? 'One provider key is' : state.keys + ' provider keys are') + ' kept in VS Code and used for your requests.'
+  $('#disconnect').hidden = $('#keeps').hidden = account === 'computer';
+  $('#keyCount').textContent = account === 'computer' ? 'Used on this computer only when nothing else is set up there.' : state.keys === null ? 'VS Code could not read your keys. Nothing is sent until that works again.' : state.keys ? (state.keys === 1 ? 'One provider key is' : state.keys + ' provider keys are') + ' kept in VS Code and used for your requests.'
     : 'None here yet. Cascade then uses the keys you saved for apps on the website, if any.';
   $('#report').hidden = !state.recent;
   $('#connected').hidden = !account;
@@ -435,6 +457,7 @@ function render(next) {
     [...$('#turns').children].forEach((article, n) => chat.turns[n] && renderOffer(article, chat.turns[n]));
     renderPins();
     renderProject();
+    renderPlace();
     if (!drawer.hidden && !$('#historyPage').hidden) renderHistory();
     resize();
     if (scroll) scrollDown();

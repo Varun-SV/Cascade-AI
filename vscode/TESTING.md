@@ -26,6 +26,14 @@ Open the account icon in the Cascade sidebar → **Preview agent activity**. Cli
 
 Already saved keys for apps? Check **Settings → Connected apps → Provider keys for apps and scheduled tasks**. If they need refreshing, **Update from this browser** replaces the saved set with the providers in this browser profile. Check the account and list first.
 
+### Or without an account, on this computer
+
+1. Click **Run on this computer** on the start page. Without the terminal program you are offered to install it.
+2. Choose **ChatGPT plan**. A terminal opens with OpenAI's sign-in. When it is done, the line under the message box says **Using ChatGPT plan**.
+3. Ask something about the project. The answer shows the model, and $0 for what your plan covers.
+4. Press **Stop** during an answer. No `cascade editor` process may be left a few seconds later.
+5. **Where Cascade Runs → cascadeai.in** goes back. Each place asks for the project separately.
+
 ## 3. Test with your own project
 
 Live messages can incur charges. Start small. The offline demo in **Account and tools** opens a built-in sample report without a network call.

@@ -141,7 +141,7 @@ select { appearance: none; padding: 4px 20px 4px 5px; width: 7em; text-overflow:
 option { background: var(--vscode-dropdown-background, var(--bg)) }
 .route span { position: absolute; right: 3px; pointer-events: none }
 .route svg { width: 13px }
-#help { text-align: center; margin-top: 7px; font-size: .82em }
+#help, #place { text-align: center; margin-top: 7px; font-size: .82em }
 #sources { position: absolute; left: 0; bottom: 46px; background: var(--vscode-menu-background, var(--bg)); padding: 5px;
   width: min(100%, 260px); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 5px 18px #0003; max-height: 60vh; overflow-y: auto }
 #sources .small { margin: 6px }
