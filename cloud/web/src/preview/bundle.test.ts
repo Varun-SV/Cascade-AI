@@ -115,6 +115,20 @@ import(name); import('left-pad'); import.meta.url;`;
     const pages = ['index.html', 'about.html', 'blog/index.html'];
     expect(['', 'about', 'about.html', 'blog', 'gone'].map((p) => pageFor(pages, p))).toEqual(['index.html', 'about.html', 'about.html', 'blog/index.html', undefined]);
     expect(pageFor(['.html', 'x.html'], '')).toBeUndefined();
+    const old = ['index.htm', 'docs/index.htm', 'news.htm'];
+    expect(['', 'docs', 'news'].map((p) => pageFor(old, p))).toEqual(old);
+  });
+
+  it('leaves a script that begins as a comment, and still ends it where it ends', async () => {
+    const script = `<!--\nout.push(1);\nconst script = 2, text = '<!-- <script>', is = /<script/.test(text);\nout.push(text, is, 1<script);\n//-->`;
+    const { html } = await bundlePage('index.html', site({ 'index.html': `<script src="a.js"></script><script type="text/babel" src="b.js"></script><p id="after"></p>`, 'a.js': '1', 'b.js': script }));
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    expect(page.querySelector('#after')).not.toBeNull();
+    const code = page.querySelector('script[type="text/babel"]')!.textContent!;
+    expect(code.startsWith('<!--\n')).toBe(true);
+    const out: unknown[] = [];
+    new Function('out', code)(out);
+    expect(out).toEqual([1, '<!-- <script>', true, true]);
   });
 
   it('hands over the pictures and data that scripts name, and only those', async () => {

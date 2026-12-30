@@ -171,7 +171,9 @@ function run(input: HarnessInput): void {
   // The site's own files, by the path a script gives.
   const root = input.entry.split('/').slice(0, -1);
   const has = (all: object, path: string): boolean => Object.prototype.hasOwnProperty.call(all, path);
-  const known = (path: string): boolean => has(input.assets, path) || has(input.data, path) || input.pages.includes(path) || input.pages.includes(path ? `${path}/index.html` : 'index.html');
+  /** The page of a folder. */
+  const pagesOf = (path: string): string[] => ['index.html', 'index.htm'].map((name) => (path ? `${path}/${name}` : name));
+  const known = (path: string): boolean => has(input.assets, path) || has(input.data, path) || input.pages.includes(path) || pagesOf(path).some((one) => input.pages.includes(one));
   const pathOf = (ref: string): string | null => {
     // An address made from the page's own, as `new URL('data.json', document.baseURI)`: its path is the file's.
     if (ref.startsWith(input.site)) { try { return decodeURIComponent(new URL(ref).pathname.slice(1)); } catch { return null; } }
@@ -616,7 +618,7 @@ function run(input: HarnessInput): void {
     const part = at < 0 ? '' : href.slice(at + 1);
     const path = at === 0 ? input.entry : pathOf(href);
     // A part of this very page, however it is called: `#team`, `index.html#team`, `./#team`.
-    if (at >= 0 && path !== null && (path === input.entry || (path ? `${path}/index.html` : 'index.html') === input.entry)) follow(part);
+    if (at >= 0 && path !== null && (path === input.entry || pagesOf(path).includes(input.entry))) follow(part);
     else if (path !== null) {
       let name = part;
       try { name = decodeURIComponent(part); } catch { /* as above */ }
@@ -760,6 +762,9 @@ function run(input: HarnessInput): void {
       to.append(box);
       return box;
     };
+    /** Whether what is scrolled has bars that take no room, or none. In a picture they would be there, and take some. */
+    const bare = (from: Element, cs: CSSStyleDeclaration): boolean => from instanceof HTMLElement && /auto|scroll/.test(`${cs.overflowX} ${cs.overflowY}`)
+      && from.offsetWidth - from.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth) < 1 && from.offsetHeight - from.clientHeight - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth) < 1;
     /** Whether an element is what others within it are placed by, also those that are otherwise by the window. */
     const holds = (cs: CSSStyleDeclaration): boolean => [cs.transform, cs.translate, cs.rotate, cs.scale, cs.perspective, cs.filter, cs.backdropFilter].some((v) => Boolean(v) && v !== 'none')
       || /paint|layout|strict|content/.test(cs.contain) || /transform|translate|rotate|scale|perspective|filter/.test(cs.willChange);
@@ -768,7 +773,11 @@ function run(input: HarnessInput): void {
       if (cs.position !== 'fixed') return '';
       const at = `inset:auto;left:${parseFloat(cs.left) || 0}px;top:${(parseFloat(cs.top) || 0) + scrollY}px;`;
       if (inFront(from)) return at;
-      for (let up = from.parentElement ?? (from.getRootNode() as ShadowRoot).host; up; up = up.parentElement ?? (up.getRootNode() as ShadowRoot).host) if (holds(getComputedStyle(up))) return '';
+      for (let up = from.parentElement ?? (from.getRootNode() as ShadowRoot).host; up; up = up.parentElement ?? (up.getRootNode() as ShadowRoot).host) {
+        const its = getComputedStyle(up);
+        // A filter of html is one of the whole window, and does not count.
+        if (up === document.documentElement && its.filter !== 'none' ? /[^none ]/.test([its.transform, its.translate, its.rotate, its.scale, its.perspective].join(' ')) : holds(its)) return '';
+      }
       return at;
     };
     const front: Array<{ at: number; all: Element[] }> = [];
@@ -847,6 +856,24 @@ function run(input: HarnessInput): void {
     const hidden: Element[] = [];
     const inherited = /^(clip-rule|color|cursor|direction|fill|font|image-rendering|letter|line-height|marker|paint-order|pointer-events|shape-rendering|stroke|text-(align|anchor|indent|rendering|shadow|transform)|visibility|white-space|word|writing-mode)/;
     /**
+     * Each component has names of its own, `#icon`, and in the picture they are all in one place. So those of a
+     * component get its number, with what refers to them there.
+     */
+    const trees = new Map<Node, string>();
+    const apart = (from: Element, copies: Element[]): void => {
+      const tree = from.getRootNode();
+      if (!(tree instanceof ShadowRoot)) return;
+      const front = trees.get(tree) ?? `c${trees.size + 1}-`;
+      trees.set(tree, front);
+      const named = (id: string): string => (tree.getElementById(id) ? front : '') + id;
+      for (const one of copies) for (const { name, value } of [...one.attributes]) {
+        const now = name === 'id' ? front + value
+          : /^(xlink:)?href$/.test(name) && value.startsWith('#') ? `#${named(value.slice(1))}`
+            : value.includes('#') ? value.replace(/(url\(["']?#)([^"')]+)/g, (_, begin: string, id: string) => begin + named(id)) : value;
+        if (now !== value) setAttribute.call(one, name, now);
+      }
+    };
+    /**
      * What an icon is drawn from, `<use href="#cart">`. It gets its colours from there and not from here, so its copy
      * says only what is said of it itself. To tell that, colours that are nobody's come from above meanwhile.
      */
@@ -873,6 +900,7 @@ function run(input: HarnessInput): void {
       if (was === null) above.removeAttribute('style'); else setAttribute.call(above, 'style', was);
       if (own !== undefined) setAttribute.call(to, 'style', own);
       for (const one of copies) if (/^(script|style)$/.test(one.localName)) one.remove();
+      apart(from, copies);
       return to;
     };
     const copy = (from: Node): Node | null => {
@@ -920,9 +948,10 @@ function run(input: HarnessInput): void {
       // In XML a name may not have in it what one in HTML may, as in @click="…". Of attributes only a few are seen anyway.
       for (const { name: one } of [...to.attributes]) if (!/^(?:[a-z_][\w.-]*|xlink:href|xml:space)$/i.test(one) || /^on/i.test(one)) to.removeAttribute(one);
       // Text that is cut after some lines needs to be laid out as it was. A table's own height counts its caption, which it then has twice.
-      const more = `${cs.webkitLineClamp && cs.webkitLineClamp !== 'none' ? 'display:-webkit-box;-webkit-box-orient:vertical;' : ''}${from instanceof HTMLTableElement && from.caption ? 'height:auto;' : ''}`;
+      const more = `${cs.webkitLineClamp && cs.webkitLineClamp !== 'none' ? 'display:-webkit-box;-webkit-box-orient:vertical;' : ''}${from instanceof HTMLTableElement && from.caption ? 'height:auto;' : ''}${bare(from, cs) ? 'scrollbar-width:none;' : ''}`;
       to.setAttribute('style', styleOf(cs) + native(from, cs) + more + stuck(from, cs) + pinned(from, cs));
       if (cs.backgroundAttachment.includes('fixed') && cs.backgroundImage !== 'none' && from !== document.body) standing(from, to, cs);
+      apart(from, [to]);
       const rule = (which: string, css: string): void => { to.setAttribute('data-cp', String(at)); pseudo += `[data-cp="${at}"]${which}{${css}}`; };
       for (const which of ['::before', '::after']) {
         const ps = getComputedStyle(from, which);
@@ -953,6 +982,8 @@ function run(input: HarnessInput): void {
     const body = copy(document.body) as Element;
     for (const one of still) await one();
     aside.remove();
+    // Where the picture is taken, also once the page is back where it was.
+    const taken = { left: scrollX, top: scrollY };
     if (scrollY !== was) scrollTo({ top: was, behavior: 'instant' });
     let fonts = '';
     /** A font from elsewhere comes in many parts, of which a page loads those that it has letters for. */
@@ -1065,7 +1096,7 @@ function run(input: HarnessInput): void {
     const sheet = document.createElement('div');
     sheet.style.cssText = 'all:initial;position:absolute;z-index:-2;box-sizing:border-box;border:0 solid transparent;';
     const high = Math.max(full, innerHeight);
-    const area = from.backgroundAttachment.startsWith('fixed') ? { left: scrollX, top: scrollY, width: innerWidth, height: innerHeight } : { left: x0, top: y0, width: box.width, height: box.height };
+    const area = from.backgroundAttachment.startsWith('fixed') ? { ...taken, width: innerWidth, height: innerHeight } : { left: x0, top: y0, width: box.width, height: box.height };
     const within = from.backgroundAttachment.startsWith('fixed') || from.backgroundOrigin.startsWith('border-box') ? 0 : 1;
     const edge = (side: string): number => within * (px(`border-${side}-width`) + (from.backgroundOrigin.startsWith('content-box') ? px(`padding-${side}`) : 0));
     const [l, t] = [area.left + edge('left'), area.top + edge('top')];

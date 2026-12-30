@@ -132,7 +132,7 @@ export function sitePages(files: readonly SandboxFile[]): string[] {
 
 /** The page a link leads to, by its path without the site's address: a page, a folder with one, or the site's root (''). */
 export const pageFor = (pages: readonly string[], path: string): string | undefined =>
-  pages.find((p) => p === path || p === (path ? `${path}/index.html` : 'index.html') || (path !== '' && p === `${path}.html`));
+  (path ? [path, `${path}/index.html`, `${path}/index.htm`, `${path}.html`, `${path}.htm`] : ['index.html', 'index.htm']).find((p) => pages.includes(p));
 
 /** The file that `ref` names from `base`'s folder. Null: an address elsewhere, or nothing to load. */
 export function resolveRef(ref: string, base: string): string | null {
@@ -249,8 +249,15 @@ function dataUrl(bytes: Uint8Array, mime: string): string {
   for (let i = 0; i < bytes.length; i += 0x8000) raw += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:${mime};base64,${btoa(raw)}`;
 }
-/** Text for the inside of an inline <script>: nothing in it may end the element. */
-const inScript = (text: string): string => text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
+/**
+ * Text for the inside of an inline <script>: nothing in it may end the element, or keep it from ending, as `<!--`
+ * with a later `<script` does. That mark itself stays: old pages begin their scripts with it, as a comment.
+ * Written as a number, a letter means the same in a text, a pattern, a name and in JSON.
+ */
+const inScript = (text: string): string => {
+  const safe = text.replace(/<\/(script)/gi, '<\\/$1');
+  return safe.includes('<!--') ? safe.replace(/<(s)(?=cript)/gi, (_, s: string) => `<\\u00${s.charCodeAt(0).toString(16)}`) : safe;
+};
 
 export async function bundlePage(entry: string, source: SiteSource, most = MAX_MADE_BYTES): Promise<SitePage> {
   const sizes = new Map(source.files.map((f) => [f.path, f.size]));

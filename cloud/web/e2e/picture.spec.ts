@@ -60,6 +60,11 @@ const same: Array<[name: string, html: string, plain: string, other: string]> = 
   ['a font from a host that was allowed', `<link rel="stylesheet" href="https://pics.test/fonts.css">${mine}`, `<style>${face}</style>${mine}`, mine],
   ['a choice of pictures', `<style>#d{background:image-set("dot.svg" 1x)}</style>${dot}`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
   ['a choice of pictures that a script makes', `${dot}<script>const s = document.createElement('style'); s.textContent = '#d{background:image-set("dot.svg" 1x)}'; document.head.append(s)</script>`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
+  ['icons of components that call them the same', `<x-a></x-a><x-b></x-b><script>
+<!--
+for (const [name, color] of [['x-a', '#c33'], ['x-b', '#36c']]) customElements.define(name, class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<svg style="display:none"><symbol id="i"><path fill="' + color + '" d="M0 0h40v40h-40z"/></symbol></svg><svg style="display:block" width="60" height="50"><linearGradient id="g"><stop stop-color="' + color + '"/></linearGradient><use href="#i"/><path fill="url(#g)" d="M45 0h10v40h-10z"/></svg>'; } });
+//-->
+</script>`, ['#c33', '#36c'].map((color) => `<svg style="display:block" width="60" height="50"><path fill="${color}" d="M0 0h40v40h-40zM45 0h10v40h-10z"/></svg>`).join(''), ['#c33', '#c33'].map((color) => `<svg style="display:block" width="60" height="50"><path fill="${color}" d="M0 0h40v40h-40zM45 0h10v40h-10z"/></svg>`).join('')],
   ['icons out of a hidden collection', `${icons}<svg style="display:none">${symbols}</svg>${used}`, drawn, icons + icon('') + icon('')],
   ['icons out of a collection in a hidden part', `${icons}<div style="display:none"><svg><defs>${symbols}</defs></svg></div>${used}`, drawn, icons + icon('') + icon('')],
   ['icons out of a collection without a size', `${icons}<svg style="position:absolute;width:0;height:0">${symbols}</svg>${used}`, drawn, icons + icon('') + icon('')],
@@ -249,6 +254,7 @@ const own: Array<[name: string, html: string]> = [
   ['a ground that begins anew where the page ends', '<style>body{margin:0;background:linear-gradient(red,blue)}</style><div style="height:70px"></div>'],
   ['grounds that stand still', `<style>body{margin:0;height:600px;background:linear-gradient(red,blue) fixed}div{margin:20px;height:50px;border:3px solid;background:center/cover fixed url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Ccircle cx='40' cy='40' r='30' fill='green'/%3E%3C/svg%3E")}div+div{background:right 10px top 30px/50% auto no-repeat fixed linear-gradient(90deg,#fff,#000),#fc0}</style><div></div><div></div>`],
   ['a page whose body is smaller than what is in it', '<style>body{margin:0;width:100px;height:30px;overflow:hidden}div{width:300px;height:90px;background:#c33}</style><div></div>'],
+  ['a list that can be scrolled', '<div style="width:150px;height:80px;overflow:auto;border:1px solid"><p style="height:200px;margin:0;background:#c33">Text that needs all of the room there is in it</p></div>'],
   ['open and shut details', '<details open><summary>Open</summary>Text</details><details><summary>Shut</summary>Text</details>'],
 ];
 for (const [name, html] of own) test(`the picture shows ${name} as the browser does`, async ({ page, context }) => {
@@ -296,6 +302,12 @@ test('further down, what stays on screen is on that screen', async ({ page }) =>
   const it = await picture(`<header style="position:sticky;top:0;height:30px;margin-bottom:-30px;background:#36c"></header>${floor}<i id="i" style="position:fixed;right:10px;bottom:10px;width:40px;height:40px;background:#c33"></i><script>addEventListener('scroll', () => { i.style.background = '#3c3'; })</script>`, 2);
   expect(it).toBe(await picture(`${floor}<header style="position:absolute;top:200px;left:0;width:400px;height:30px;background:#36c"></header><i style="position:absolute;left:350px;top:350px;width:40px;height:40px;background:#3c3"></i>`, 2));
   expect(it).not.toBe(await picture(floor, 2));
+  // Also where html turns all colours round.
+  const bar = '<header style="position:fixed;top:0;left:0;width:400px;height:30px;background:#36c"></header>';
+  expect(await picture(`<style>html{filter:invert(1);background:#fff}</style>${bar}${floor}`, 2)).toBe(await picture(`<style>html{filter:invert(1);background:#fff}</style>${floor}${bar.replace('fixed;top:0', 'absolute;top:200px')}`, 2));
+  // A ground that stands still is there on every screen.
+  const ground = 'linear-gradient(#c33 50%,#36c 50%) no-repeat';
+  expect(await picture(`<style>body{height:880px;margin:0;background:${ground} fixed}</style>`, 2)).toBe(await picture(`<style>html{overflow:hidden;height:100%}body{height:100%;margin:0;background:${ground}}</style>`, 1));
   // The end of the page is less than a screen away: the window stops there, and what stays on screen with it.
   const most = floor.replace('height:200px;background:#ccc', 'height:100px;background:#ccc');
   expect(await picture(`<header style="position:fixed;top:0;left:0;width:400px;height:30px;background:#36c"></header>${most}`, 3)).toBe(await picture(`<style>html{overflow:hidden}</style><div style="height:100px;background:#ddd"></div><div style="height:100px;background:#ccc"></div><header style="position:absolute;top:0;left:0;width:400px;height:30px;background:#36c"></header>`, 1));
