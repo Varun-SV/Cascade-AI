@@ -8,7 +8,7 @@ import { PASS, startModel, type Say } from './model';
 // A website that a run builds in the sandbox is live in the chat, and the run looks at it with view_image. With the
 // real Python sandbox and the real frames, in this browser.
 
-const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script><script src="js/draw.js"></script><script src="js/swap.js"></script>`;
+const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="css/main.css"><h1>Bakery</h1><button id="b">Buy</button><p id="n">none</p><a href="about.html#team">About us</a><img src="gone.png"><script type="module" src="js/app.js"></script><script src="js/draw.js"></script><script src="js/swap.js"></script>`;
 const FILES: Record<string, string> = {
   'index.html': HOME,
   'css/main.css': 'body{background:rgb(1, 2, 3);color:#fff}',
@@ -16,6 +16,8 @@ const FILES: Record<string, string> = {
   'js/one.js': `export const one = 1;\ndocument.body.insertAdjacentHTML('beforeend', '<p id="made">made of text</p><a href="javascript:window.pressed()">Press</a>');\nwindow.pressed = () => { document.getElementById('made').textContent = 'pressed'; };\nfetch(new URL('data/shop.json', document.baseURI)).then((r) => r.json()).then((d) => { document.title = d.name; document.body.dataset.shop = d.name; });`,
   // A picture that is only drawn, a style that a script sets, and paths from the site's root.
   'js/draw.js': `const i = new Image(); i.onload = () => { document.body.dataset.drawn = i.width; }; i.src = 'img/' + 'dot' + '.svg';
+const later = document.createElement('script'); later.src = './js/later.js'; document.head.append(later);
+const work = new Worker('js/work.js'); work.onmessage = (e) => { document.body.dataset.worked = e.data; }; work.postMessage(20);
 import('./late.js');
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
@@ -30,6 +32,8 @@ const wide = new Image(); wide.onload = () => { see.wide = wide.width; }; wide.s
 const card = document.createElement('div'); card.id = 'card'; const inside = card.attachShadow({ mode: 'closed' });
 inside.innerHTML = '<img src="img/dot.svg">'; document.body.append(card);
 setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300);`,
+  'js/later.js': `document.body.dataset.later = document.currentScript.getAttribute('src');`,
+  'js/work.js': `onmessage = (e) => postMessage(e.data + 1);`,
   'css/night.css': '#n{color:rgb(9, 8, 7)}',
   'js/late.js': `const said = document.body.dataset;
 const ask = (url, kind, then) => { const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = kind; x.onload = () => then(x); x.send(); };
@@ -38,7 +42,7 @@ ask('img/dot.svg', 'blob', (x) => { said.askedBlob = x.response.type; });
 const now = new XMLHttpRequest(); now.open('GET', new URL('../data/shop.json', import.meta.url), false); now.send(); said.late = JSON.parse(now.responseText).name;`,
   'img/dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"></svg>',
   'data/shop.json': '{"name":"From a URL"}',
-  'about.html': '<h1>About the bakery</h1><a href="/">Home</a>',
+  'about.html': '<h1>About the bakery</h1><a href="/">Home</a><a href="about.html#top">Up</a><p style="height:3000px"></p><h2 id="team">Team</h2>',
 };
 
 const answerTo = (steps: Array<{ name: string; args: object }>) => {
@@ -92,7 +96,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['later', 'js/later.js'], ['worked', '21'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');
@@ -125,11 +129,14 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
 
     // Links between its pages work, and it can be made large without starting again.
     await site.getByRole('link', { name: 'About us' }).click();
-    await expect(site.getByRole('heading')).toHaveText('About the bakery');
+    await expect(site.getByRole('heading', { name: 'About the bakery' })).toHaveCount(1);
+    await expect(site.getByRole('heading', { name: 'Team' })).toBeInViewport();
+    await site.getByRole('link', { name: 'Up' }).evaluate((a: HTMLElement) => { a.click(); });
+    await expect(site.getByRole('heading', { name: 'Team' })).not.toBeInViewport();
     await site.getByRole('link', { name: 'Home' }).click();
-    await expect(site.getByRole('heading')).toHaveText('Bakery');
+    await expect(site.getByRole('heading', { name: 'Bakery', exact: true })).toBeVisible();
     await card.getByLabel('Page', { exact: true }).selectOption('about.html');
-    await expect(site.getByRole('heading')).toHaveText('About the bakery');
+    await expect(site.getByRole('heading', { name: 'About the bakery' })).toHaveCount(1);
     await card.getByLabel('Page', { exact: true }).selectOption('index.html');
     await site.getByRole('button', { name: 'Buy' }).click();
     await card.getByRole('button', { name: 'Larger' }).click();

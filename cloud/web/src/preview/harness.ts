@@ -220,7 +220,7 @@ function run(input: HarnessInput): void {
   const { getAttribute, setAttribute } = Element.prototype;
   const takers: Array<[new () => Element, string]> = [
     [window.HTMLImageElement, 'src'], [window.HTMLImageElement, 'srcset'], [window.HTMLSourceElement, 'src'], [window.HTMLSourceElement, 'srcset'],
-    [window.HTMLMediaElement, 'src'], [window.HTMLVideoElement, 'poster'], [window.HTMLInputElement, 'src'], [window.HTMLLinkElement, 'href'],
+    [window.HTMLScriptElement, 'src'], [window.HTMLMediaElement, 'src'], [window.HTMLVideoElement, 'poster'], [window.HTMLInputElement, 'src'], [window.HTMLLinkElement, 'href'],
   ];
   const takes = (el: Element, name: string): boolean => takers.some(([kind, one]) => one === name && el instanceof kind);
   const given = (name: string, value: string): string => (name === 'srcset' ? assetsIn(value) : asset(value));
@@ -247,13 +247,27 @@ function run(input: HarnessInput): void {
     const from = root.length ? `${root.join('/')}/` : '';
     return path.startsWith(from) ? path.slice(from.length) : `/${path}`;
   };
+  // A worker is a script of its own, and may only come from what the page itself has.
+  const Worker_ = window.Worker;
+  if (Worker_) {
+    const made = function (url: string | URL, how?: WorkerOptions): Worker {
+      const path = pathOf(String(url));
+      const file = path === null ? undefined : fileOf(path);
+      return new Worker_(file ? URL.createObjectURL(new Blob([file.bytes], { type: 'text/javascript' })) : url, how);
+    };
+    made.prototype = Worker_.prototype;
+    window.Worker = made as unknown as typeof Worker;
+  }
   window.Audio = function (src?: string): HTMLAudioElement {
     const sound = document.createElement('audio');
     if (src !== undefined) sound.src = src;
     return sound;
   } as unknown as typeof Audio;
   /** What came as text, by a parser: pictures, and those of a style. */
-  const inStyle = (css: string): string => (/url\(/i.test(css) ? css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (whole: string, _q: string, ref: string) => (asset(ref) === ref ? whole : `url("${asset(ref)}")`)) : css);
+  const inStyle = (css: string): string => (/url\(/i.test(css) ? css.replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi, (whole: string, a?: string, b?: string, c?: string) => {
+    const ref = a ?? b ?? c ?? '';
+    return asset(ref) === ref ? whole : `url("${asset(ref)}")`;
+  }) : css);
   const fill = (el: Element): void => {
     for (const name of ['src', 'srcset', 'poster', 'href']) {
       const value = takes(el, name) ? getAttribute.call(el, name) : null;
@@ -315,17 +329,15 @@ function run(input: HarnessInput): void {
       say({ t: 'picked', selector: name(el).slice(0, 300), text: (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) });
     }
   }, true);
+  const goTo = (name: string, how: ScrollBehavior = 'smooth'): void => {
+    const to = !name || name === 'top' ? document.documentElement : document.getElementById(name) ?? document.getElementsByName(name)[0];
+    to?.scrollIntoView({ behavior: how });
+  };
   // Last of all listeners: a link that the page follows itself is the page's.
   addEventListener('click', (e) => {
     const link = e.target instanceof Element ? e.target.closest('a[href]') : null;
     if (!link || e.defaultPrevented) return;
     const href = link.getAttribute('href')!;
-    if (href.startsWith('#')) {
-      e.preventDefault();
-      const to = href === '#' || href === '#top' ? document.documentElement : document.getElementById(decodeURIComponent(href.slice(1)));
-      to?.scrollIntoView({ behavior: 'smooth' });
-      return;
-    }
     if (/^\s*javascript:/i.test(href)) {
       e.preventDefault();
       let code = href.replace(/^\s*javascript:/i, '');
@@ -334,8 +346,13 @@ function run(input: HarnessInput): void {
       return;
     }
     e.preventDefault(); // it could lead nowhere from here
-    const path = pathOf(href);
-    if (path !== null) say({ t: 'link', path: path.slice(0, 500) });
+    const at = href.indexOf('#');
+    let part = at < 0 ? '' : href.slice(at + 1);
+    try { part = decodeURIComponent(part); } catch { /* a lone % is part of the name */ }
+    const path = at === 0 ? input.entry : pathOf(href);
+    // A part of this very page, however it is called: `#team`, `index.html#team`, `./#team`.
+    if (at >= 0 && path !== null && (path === input.entry || (path ? `${path}/index.html` : 'index.html') === input.entry)) goTo(part);
+    else if (path !== null) say({ t: 'link', path: path.slice(0, 500), part: part.slice(0, 200) });
     else say({ t: 'outside', href: href.slice(0, 500) });
   });
 
@@ -373,6 +390,7 @@ function run(input: HarnessInput): void {
         } catch { /* a picture of another site in it: left empty */ }
       } else to = from.cloneNode(false) as Element;
       if (from instanceof HTMLImageElement) { to.removeAttribute('srcset'); to.removeAttribute('loading'); if (from.currentSrc.startsWith('data:')) to.setAttribute('src', from.currentSrc); }
+      if (from instanceof HTMLOptionElement) to.toggleAttribute('selected', from.selected);
       if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
       to.setAttribute('style', styleOf(cs));
       for (const which of ['::before', '::after']) {
@@ -441,8 +459,9 @@ function run(input: HarnessInput): void {
 
   addEventListener('message', (e) => {
     if (e.source !== app) return;
-    const ask = e.data as { cascadePreview?: number; t?: string; id?: number; screen?: number };
+    const ask = e.data as { cascadePreview?: number; t?: string; id?: number; screen?: number; part?: string };
     if (ask?.cascadePreview !== 1) return;
+    if (ask.t === 'go') goTo(String(ask.part), 'instant');
     if (ask.t === 'pick') { picking = true; }
     if (ask.t === 'unpick') { picking = false; unmark(); }
     if (ask.t === 'draw') {

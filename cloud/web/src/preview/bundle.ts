@@ -5,6 +5,7 @@
 // The build without eval and without WebAssembly: it only reads, and the app's own rules allow it.
 import { parse } from 'es-module-lexer/js';
 import type { SandboxFile } from '../sandbox/sandbox.js';
+import { isGiven } from '../../../../src/core/given-files.js';
 import { harness } from './harness.js';
 import { parsePage } from './parse.js';
 
@@ -29,8 +30,13 @@ export interface SitePage {
   html: string;
   /** What the page names and the sandbox does not have. */
   missing: string[];
-  /** All files that are in it: what it could send to a host that it may load from. */
+  /**
+   * All files that are in it: what it could send to a host that it may load from. A file of the user's is
+   * named here as they gave it, also where the page has a copy of it by another name.
+   */
   files: string[];
+  /** The names that a link can lead to within it: `about.html#team`. */
+  parts: string[];
 }
 
 export interface SiteSource { files: readonly SandboxFile[]; read(path: string): Promise<Uint8Array> }
@@ -46,14 +52,11 @@ const isData = (path: string): boolean => /\.(json|csv|tsv|txt|md|xml|svg|html?|
 
 const isOwn = (p: string): boolean => !/(^|\/)(node_modules|\.[^/]+|site-packages|__pycache__)\//.test(p);
 
-/** What the user attached lies here (cloud/server/src/sandbox-offer.ts). It is in the sandbox for the run, and in a page only where that names it. */
-export const isAttached = (path: string): boolean => path.startsWith('attached/');
-
 /**
  * What a page asks for by the words of it and its scripts. The sandbox holds more than the site: files of the
- * user, and of other work. `file`: its path is there. `folder`: one it lies in is, with a / or as a word of its own.
+ * user, and of other work. `exactly`: its path is there. `file`: or its name without the ending. `folder`: one it lies in is, with a / or as a word of its own.
  */
-export function namedBy(words: string, entry: string): { file(path: string): boolean; folder(path: string): boolean } {
+export function namedBy(words: string, entry: string): { exactly(path: string): boolean; file(path: string): boolean; folder(path: string): boolean } {
   const from = entry.split('/').slice(0, -1);
   const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // Where a path begins: not in the middle of another one, or of an address.
@@ -77,8 +80,9 @@ export function namedBy(words: string, entry: string): { file(path: string): boo
     return [...new Set([path, to.slice(same).join('/')])];
   };
   return {
+    exactly: (path) => ways(path).some((way) => says(way)),
     // Beside the page also without its ending, as a word of its own: `name + '.png'`.
-    file: (path) => ways(path).some((way) => says(way) || (!way.includes('/') && !isAttached(path) && says(way.replace(/\.[^.]+$/, ''), '["\'`]', '["\'`]'))),
+    file: (path) => ways(path).some((way) => says(way) || (!way.includes('/') && !isGiven(path) && says(way.replace(/\.[^.]+$/, ''), '["\'`]', '["\'`]'))),
     folder: (path) => ways(path).some((way) => {
       const parts = way.split('/').slice(0, -1);
       return parts.some((_, n) => says(parts.slice(0, n + 1).join('/'), '["\'`/]'));
@@ -111,6 +115,10 @@ export function resolveRef(ref: string, base: string): string | null {
   }
   return out.join('/') || null;
 }
+
+/** An address in a style. In quotes it may have brackets in it: url("hero (1).png"). */
+const CSS_URL = /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi;
+const CSS_IMPORT = /@import\s+(?:url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)|"([^"\n]*)"|'([^'\n]*)')([^;{}]{0,1000})(?:;|$)/gi;
 
 /** What stands behind an `@import`'s address, as rules around the sheet: its layer, what must be supported, and for which media. */
 export function aroundImport(rest: string, sheet: string): string {
@@ -200,7 +208,7 @@ function dataUrl(bytes: Uint8Array, mime: string): string {
 /** Text for the inside of an inline <script>: nothing in it may end the element. */
 const inScript = (text: string): string => text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
 
-export async function bundlePage(entry: string, source: SiteSource): Promise<SitePage> {
+export async function bundlePage(entry: string, source: SiteSource, most = MAX_MADE_BYTES): Promise<SitePage> {
   const sizes = new Map(source.files.map((f) => [f.path, f.size]));
   // The site's own root for /absolute paths: where the page is, or a folder above that has the file.
   const find = (ref: string, base: string): string | null => {
@@ -218,10 +226,18 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const cache = new Map<string, Promise<Uint8Array>>();
   let weight = 0;
   let made = 0;
+  let written = 0;
+  const tooLarge = () => new Error('This page uses its files so often that it grows too large for a preview.');
+  /** Each text that goes into the page, as long as it is there: also the same one again. */
+  const put = (text: string): string => {
+    written += text.length;
+    if (written > most) throw tooLarge();
+    return text;
+  };
   let uses = 0;
   const bytesOf = (path: string): Promise<Uint8Array> => {
     made += sizes.get(path) ?? 0;
-    if (++uses > MAX_USES || made > MAX_MADE_BYTES) throw new Error('This page uses its files so often that it grows too large for a preview.');
+    if (++uses > MAX_USES || made > most) throw tooLarge();
     let got = cache.get(path);
     if (!got) {
       weight += sizes.get(path) ?? 0;
@@ -238,7 +254,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     if (path === null) return null;
     if (!sizes.has(path)) { missing.add(path); return null; }
     // With the part of it that is meant: `icons.svg#check`.
-    return dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream') + (/#.*$/s.exec(ref.trim())?.[0] ?? '');
+    return put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream')) + (/#.*$/s.exec(ref.trim())?.[0] ?? '');
   };
 
   const replaceAll = async (text: string, re: RegExp, swap: (m: RegExpMatchArray) => Promise<string>): Promise<string> => {
@@ -248,16 +264,16 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     return out + text.slice(at);
   };
   const css = async (text: string, base: string, seen: readonly string[] = []): Promise<string> => {
-    const whole = await replaceAll(text, /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?\s*([^;]*);/gi, async (m) => {
-      const path = find(m[2]!, base);
+    const whole = await replaceAll(text, CSS_IMPORT, async (m) => {
+      const path = find(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!, base);
       if (path === null) return m[0];
       if (seen.includes(path)) return ''; // in a circle: it is there already
       if (!sizes.has(path)) { missing.add(path); return ''; }
       const inner = await css(await textOf(path), path, [...seen, path]);
-      return aroundImport(m[3]!, inner);
+      return put(aroundImport(m[6]!, inner));
     });
-    return replaceAll(whole, /url\(\s*(["']?)([^"')]+)\1\s*\)/gi, async (m) => {
-      const url = await asData(m[2]!, base);
+    return replaceAll(whole, CSS_URL, async (m) => {
+      const url = await asData(m[1] ?? m[2] ?? m[3]!, base);
       return url ? `url("${url}")` : m[0];
     });
   };
@@ -267,7 +283,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const sheet = async (path: string): Promise<string> => {
     const done = sheets.get(path) ?? dataUrl(new TextEncoder().encode(await css(await textOf(path), path, [path])), 'text/css');
     sheets.set(path, done);
-    return done;
+    return put(done);
   };
 
   const doc = await parsePage(await textOf(entry));
@@ -320,8 +336,8 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   const addModule = async (path: string): Promise<void> => {
     if (moduleName(path) in modules) return;
     modules[moduleName(path)] = '';
-    modules[moduleName(path)] = extension(path) === 'json' ? dataUrl(await bytesOf(path), 'application/json')
-      : dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript');
+    modules[moduleName(path)] = put(extension(path) === 'json' ? dataUrl(await bytesOf(path), 'application/json')
+      : dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
   };
 
   // The frame's own rules apply. One of the page's could only break the preview, and a <base> its links.
@@ -371,7 +387,7 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     } else {
       // From an address, not inline: so `defer` still waits for the page.
       // Its own import() begins at the script, as in a module.
-      el.setAttribute('src', dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
+      el.setAttribute('src', put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript')));
       el.removeAttribute('integrity');
     }
   }
@@ -420,9 +436,22 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     el.setAttribute('srcset', parts.join(', '));
   }
 
-  // What a script may ask for while the page runs: pictures it names, and data for its fetch().
-  const code = js.join('\n');
+  // What a script may ask for while the page runs: other scripts that it puts in, with what those ask for,
+  // pictures it names, and data for its fetch().
   const assets: Record<string, string> = {};
+  for (let more = true; more;) {
+    more = false;
+    const words = js.join('\n');
+    const by = namedBy(words, entry);
+    for (const path of source.files.map((f) => f.path)) {
+      if (!/\.m?js$/i.test(path) || path in assets || moduleName(path) in modules || !(isOwn(path) || isGiven(path))) continue;
+      if (!by.exactly(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
+      assets[path] = ''; // one of a circle finds it done
+      assets[path] = put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
+      more = true;
+    }
+  }
+  const code = js.join('\n');
   const data: Record<string, string> = {};
   let dataLeft = MAX_DATA_BYTES;
   const known = new Set<string>();
@@ -435,21 +464,33 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   };
   if (code.trim()) {
     // Beside the page's own folder as well: what several pages share is often there.
-    const near = source.files.map((f) => f.path).filter((p) => p !== entry && isOwn(p));
+    const near = source.files.map((f) => f.path).filter((p) => p !== entry && (isOwn(p) || isGiven(p)));
     const itself = await textOf(entry);
     const called = (path: string, text: string) => text.includes(path.split('/').pop()!);
     let texts = `${itself}\n${code}`;
     const site = namedBy(texts, entry);
-    for (const path of near.filter(isData)) if (asked.has(path) || site.file(path) || (!isAttached(path) && site.folder(path) && called(path, code))) texts += `\n${await loadText(path)}`;
+    for (const path of near.filter(isData)) if (asked.has(path) || site.file(path) || (!isGiven(path) && site.folder(path) && called(path, code))) texts += `\n${await loadText(path)}`;
     // Styles that a script puts in or changes for others.
     const inCode = namedBy(code, entry);
-    for (const path of near.filter((p) => extension(p) === 'css')) if (inCode.file(path) || (!isAttached(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
+    for (const path of near.filter((p) => extension(p) === 'css')) if (inCode.exactly(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);
-    const around = pictures.filter((p) => !isAttached(p) && all.folder(p));
+    const around = pictures.filter((p) => !isGiven(p) && all.folder(p));
     const few = around.reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
-    for (const path of pictures) if (asked.has(path) || all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = dataUrl(await bytesOf(path), MIME[extension(path)]!); }
+    for (const path of pictures) if (asked.has(path) || all.file(path) || (around.includes(path) && (few || called(path, texts)))) { known.add(path); assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)]!)); }
+  }
+
+  // A run may have copied a file of the user's to where the site has its own: it stays theirs, so it goes by what is in it.
+  const inIt = [...cache.keys()];
+  const theirs = new Set(inIt.filter(isGiven));
+  for (const { path, size } of source.files) {
+    if (!isGiven(path) || theirs.has(path) || !size) continue;
+    for (const p of inIt) {
+      if (isGiven(p) || sizes.get(p) !== size) continue;
+      const [a, b] = await Promise.all([cache.get(p)!, source.read(path)]);
+      if (a.length === b.length && a.every((byte, n) => byte === b[n])) { theirs.add(path); break; }
+    }
   }
 
   const first = (tag: string, text: string, type?: string): void => {
@@ -461,12 +502,13 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
   if (Object.keys(modules).length || Object.keys(imports).length) {
     first('script', inScript(JSON.stringify({ imports: { ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ site: SITE, entry, assets, data, pages: sitePages(source.files).filter((p) => !isAttached(p)).slice(0, 500) })));
+  first('script', inScript(harness({ site: SITE, entry, assets, data, pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));
   doc.head.prepend(base);
   // On the text and not on its elements: a template holds some that no selector finds.
   const whole = doc.documentElement.outerHTML.replace(new RegExp(FRAMES, 'gi'), '<$1x-frame');
-  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...cache.keys()] };
+  if (whole.length > 2 * most) throw tooLarge();
+  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...new Set([...theirs, ...inIt])], parts: [...doc.querySelectorAll('[id], a[name]')].slice(0, 5000).map((el) => el.id || el.getAttribute('name')!) };
 }

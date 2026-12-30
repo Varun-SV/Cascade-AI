@@ -249,6 +249,46 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(parsed(html).querySelector('script')!.textContent).toContain('"css/night.css":"data:text/css');
   });
 
+  it('takes addresses in quotes with brackets in them', async () => {
+    const { html, files, missing } = await bundlePage('index.html', site({
+      'index.html': `<link rel="stylesheet" href="a.css"><p style="background:url('img/hero (1).png')">`,
+      'a.css': '@import url("b (2).css") screen; @import "c.css"\n;i{background:url( "img/hero (1).png" )} b{background:url(img/x.png)} u{background:url(\'no (3).png\')}',
+      'b (2).css': 'a{}', 'c.css': 'b{}', 'img/hero (1).png': 'H', 'img/x.png': 'X',
+    }));
+    expect(files.sort()).toEqual(['a.css', 'b (2).css', 'c.css', 'img/hero (1).png', 'img/x.png', 'index.html']);
+    expect(missing).toEqual(['no (3).png']);
+    const css = decoded(parsed(html).querySelector('link')!.getAttribute('href')!);
+    expect(css).toContain(`i{background:url("data:image/png;base64,${btoa('H')}")}`);
+    expect(css).toContain('@media screen{a{}}');
+    expect(parsed(html).querySelector('p')!.getAttribute('style')).toContain('data:image/png');
+  });
+
+  it('gives a page the scripts that it puts in later, with what those put in', async () => {
+    const { html, files } = await bundlePage('index.html', site({
+      'index.html': `<script src="main.js"></script><div id="app"></div>`, 'main.js': `const s = document.createElement('script'); s.src = './js/one.js'; document.getElementById("app").append(s)`,
+      'js/one.js': `load('js/' + 'two.js'); new Worker('js/work.js'); import('./three.js')`, 'js/two.js': `load('js/one.js')`, 'js/three.js': '', 'js/work.js': '', 'app.js': 'no', 'lib/other.js': 'no',
+    }));
+    expect(files.sort()).toEqual(['index.html', 'js/one.js', 'js/three.js', 'js/two.js', 'js/work.js', 'main.js']);
+    expect(parsed(html).querySelector('script:not([src]):not([type])')!.textContent).toContain('"js/one.js":"data:text/javascript;base64,');
+  });
+
+  it('names the files of the user that are in it, also a copy by another name', async () => {
+    const image = '.cascade/inputs/r1/image-1.png';
+    const all = { [image]: 'PHOTO', 'attached/list.json': '[1,2]', 'attached/same-size.txt': 'photo', 'hero.png': 'PHOTO', 'data.json': '[1,2]', 'other.png': 'OTHER' };
+    const files = async (html: string) => (await bundlePage('index.html', site({ ...all, 'index.html': html }))).files.sort();
+    expect(await files(`<img src="${image}">`)).toEqual([image, 'index.html']);
+    expect(await files(`<script>a.src = "${image}"</script>`)).toEqual([image, 'index.html']);
+    expect(await files('<img src="hero.png">')).toEqual([image, 'hero.png', 'index.html']);
+    expect(await files('<script>fetch("data.json")</script>')).toEqual(['attached/list.json', 'data.json', 'index.html']);
+    expect(await files('<img src="other.png">')).toEqual(['index.html', 'other.png']);
+  });
+
+  it('counts what is written into the page, also a stylesheet that is there already', async () => {
+    const links = (n: number) => bundlePage('index.html', site({ 'index.html': '<link rel="stylesheet" href="a.css">'.repeat(n), 'a.css': 'a{background:url(b.png)}', 'b.png': 'B'.repeat(3_000) }), 30_000);
+    expect((await links(3)).html.match(/data:text\/css/g)).toHaveLength(3);
+    await expect(links(6)).rejects.toThrow(/grows too large/);
+  });
+
   it('does not grow without end from few files', async () => {
     const sheets = Object.fromEntries(Array.from({ length: 24 }, (_, n) => [`${n}.css`, `@import "${n + 1}.css";@import "${n + 1}.css";`]));
     const begun = performance.now();

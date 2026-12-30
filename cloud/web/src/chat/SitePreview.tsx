@@ -26,7 +26,7 @@ const tool = 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-
 export default function SitePreview({ sandbox, version, onAsk }: Props) {
   const [pages, setPages] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; turn: number } | null>(null);
+  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; parts: string[]; turn: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
@@ -51,12 +51,12 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
           setPages((old) => (old.join('\n') === all.join('\n') ? old : all));
           const show = chosen && all.includes(chosen) ? chosen : all[0];
           if (!show) return;
-          const { html, missing, files: used } = await bundlePage(show, { files, read: (path) => sandbox.read(path) });
+          const { html, missing, files: used, parts } = await bundlePage(show, { files, read: (path) => sandbox.read(path) });
           if (gone) return;
           const srcdoc = outerPage(html, allowedHosts(sandbox, used));
           setFailed(canContain() ? null : TOO_OLD);
           // The same page again would only lose what the user did in it.
-          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, turn }));
+          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, parts, turn }));
         } catch (e) {
           if (!gone) setFailed(e instanceof Error ? e.message : String(e));
         }
@@ -76,6 +76,8 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
   ask.current = onAsk;
   // Kept here and not believed of the page: its code can say "picked" whenever it likes. Good for one, and gone with the page.
   const armed = useRef(false);
+  /** The part of the next page that a link named. */
+  const part = useRef('');
   useEffect(() => { armed.current = false; }, [made, sandbox]);
   useEffect(() => {
     const el = frame.current;
@@ -83,7 +85,15 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
     return listen(el, (m) => {
       if (m.t === 'problem') setProblems((all) => (all.includes(m.text) || all.length >= 20 ? all : [...all, m.text]));
       if (m.t === 'blocked') setBlocked((all) => (all.includes(m.host) || all.length >= 20 ? all : [...all, m.host]));
-      if (m.t === 'link') setPages((all) => { const to = pageFor(all, m.path); if (to) setChosen(to); return all; });
+      if (m.t === 'link') {
+        const to = pageFor(pages, m.path);
+        if (to) { part.current = m.part; setChosen(to); }
+      }
+      if (m.t === 'loaded') {
+        // Only a name that is in the page. With any other, one page could tell another what it knows, and that one may load from elsewhere.
+        if (part.current && made.parts.includes(part.current)) tell(el, { t: 'go', part: part.current });
+        part.current = '';
+      }
       if (m.t === 'outside' && /^https?:\/\//i.test(m.href)) setOutside(m.href);
       if (m.t === 'picked' && armed.current) {
         armed.current = false;
@@ -92,7 +102,7 @@ export default function SitePreview({ sandbox, version, onAsk }: Props) {
         ask.current?.(`In ${made.page}, change this part (${m.selector}${m.text ? `, “${m.text}”` : ''}): `);
       }
     });
-  }, [made]);
+  }, [made, pages]);
 
   useBackStep(large, () => setLarge(false));
   useEffect(() => {

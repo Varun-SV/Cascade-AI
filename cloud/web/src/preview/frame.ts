@@ -57,7 +57,7 @@ export type PageMessage =
   | { t: 'loaded'; title: string }
   | { t: 'problem'; kind: 'error' | 'console' | 'missing'; text: string }
   | { t: 'blocked'; host: string }
-  | { t: 'link'; path: string }
+  | { t: 'link'; path: string; part: string }
   | { t: 'outside'; href: string }
   | { t: 'picked'; selector: string; text: string }
   | ({ t: 'drawn'; id: number } & (Drawn | { error: string }));
@@ -76,7 +76,7 @@ export function readMessage(data: unknown): PageMessage | null {
       const host = words(m['host'], 260) ? canonicalHost(m['host']) : null;
       return host ? { t: 'blocked', host } : null;
     }
-    case 'link': return words(m['path'], 500) ? { t: 'link', path: m['path'] } : null;
+    case 'link': return words(m['path'], 500) ? { t: 'link', path: m['path'], part: words(m['part'], 200) ? m['part'] : '' } : null;
     case 'outside': return words(m['href'], 500) ? { t: 'outside', href: m['href'] } : null;
     case 'picked': return words(m['selector'], 300) && words(m['text'], 80) ? { t: 'picked', selector: m['selector'], text: m['text'] } : null;
     case 'drawn':
@@ -105,7 +105,7 @@ export function listen(outer: HTMLIFrameElement, fn: (msg: PageMessage) => void)
   return () => window.removeEventListener('message', on);
 }
 
-export const tell = (outer: HTMLIFrameElement, msg: { t: 'pick' | 'unpick' } | { t: 'draw'; id: number; screen?: number }): void => {
+export const tell = (outer: HTMLIFrameElement, msg: { t: 'pick' | 'unpick' } | { t: 'go'; part: string } | { t: 'draw'; id: number; screen?: number }): void => {
   // It has no origin that could be named. What is said is no secret.
   inner(outer)?.postMessage({ cascadePreview: 1, ...msg }, '*');
 };

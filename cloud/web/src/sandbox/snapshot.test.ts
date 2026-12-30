@@ -95,6 +95,27 @@ describe('snapshotFile', () => {
     expect(await Promise.all(['one.html', 'three.html'].map(hosts))).toEqual([['a.test'], ['a.test', 'b.test', 'c.test']]);
   });
 
+  it('does not take an earlier yes for a picture that the user gave since', async () => {
+    const text = (t: string) => new TextEncoder().encode(t);
+    const image = '.cascade/inputs/r2/image-1.png';
+    const given = new Uint8Array([...bytes(PNG), 7]);
+    const files: Record<string, Uint8Array> = { 'index.html': text('<p>plain</p>') };
+    const box = { files: async () => Object.entries(files).map(([path, b]) => ({ path, size: b.length })), read: async (path: string) => files[path]! };
+    const hosts = async () => { const d = deps(); await snapshotFile(box, { path: 'index.html' }, d); return vi.mocked(d.webPage).mock.calls[0]![1].hosts; };
+    allowHosts(box, ['a.test'], ['index.html']);
+    expect(await hosts()).toEqual(['a.test']);
+    files[image] = given;
+    expect(await hosts()).toEqual(['a.test']); // it is there, and not in the page
+    files['index.html'] = text(`<img src="${image}">`);
+    expect(await hosts()).toEqual([]);
+    // A copy of it by another name is still theirs.
+    files['hero.png'] = given;
+    files['index.html'] = text('<img src="hero.png">');
+    expect(await hosts()).toEqual([]);
+    allowHosts(box, ['a.test'], ['index.html', 'hero.png', image]);
+    expect(await hosts()).toEqual(['a.test']);
+  });
+
   it('shows exactly the file named, with a file of the same name at the top level too, and nothing for a missing nested one', async () => {
     const top = bytes(PNG, 50);
     const nested = bytes(PNG, 80);
