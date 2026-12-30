@@ -12,7 +12,7 @@ const HOME = `<!doctype html><title>Bakery</title><link rel="stylesheet" href="c
 const FILES: Record<string, string> = {
   'index.html': HOME,
   'css/main.css': 'body{background:rgb(1, 2, 3);color:#fff}',
-  'js/app.js': `import { one } from './one.js';\nlet n = 0;\ndocument.getElementById('b').onclick = () => { n += one; document.getElementById('n').textContent = n + ' in the basket'; };\nlocalStorage.setItem('x', '1');\nsetTimeout(() => { broken.here(); }, 20);`,
+  'js/app.js': `import { one } from './one.js';\nconst beside = await import(new URL('./lazy/more.js', import.meta.url));\nconst within = await import((await import('./lazy/where.js')).default);\ndocument.body.dataset.nested = beside.default + ' ' + (beside === within);\nlet n = 0;\ndocument.getElementById('b').onclick = () => { n += one; document.getElementById('n').textContent = n + ' in the basket'; };\nlocalStorage.setItem('x', '1');\nsetTimeout(() => { broken.here(); }, 20);`,
   'js/one.js': `export const one = 1;\ndocument.body.insertAdjacentHTML('beforeend', '<p id="made">made of text</p><a href="javascript:window.pressed()">Press</a><a href="//docs.example.org/guide">Guide</a>');\nwindow.pressed = () => { document.getElementById('made').textContent = 'pressed'; };\nfetch(new URL('data/shop.json', document.baseURI)).then((r) => r.json()).then((d) => { document.title = d.name; document.body.dataset.shop = d.name; });`,
   // A picture that is only drawn, a style that a script sets, and paths from the site's root.
   'js/draw.js': `const i = new Image(); i.onload = () => { document.body.dataset.drawn = i.width; }; i.src = 'img/' + 'dot' + '.svg';
@@ -23,6 +23,9 @@ const film = document.createElement('video'); film.innerHTML = '<track src="data
 const round = new Worker('js/work/round.js', { type: 'module' }); round.postMessage(3); round.onmessage = (e) => { document.body.dataset.round = e.data; }; round.onerror = (e) => { document.body.dataset.round = e.message || 'failed'; };
 import('./late.js');
 const lazy = './lazy'; import(lazy + '.js?v=' + Date.now()).then((m) => { document.body.dataset.lazy = m.what; }, (e) => { document.body.dataset.lazy = e.message; });
+import(/* webpackChunkName: "m" */ new URL('./lazy/more.js', new URL(document.baseURI + 'js/x'))).then((m) => { document.body.dataset.url = m.default; }, (e) => { document.body.dataset.url = e.message; });
+for (const mode of ['open', 'closed']) customElements.define('nav-' + mode, class extends HTMLElement { connectedCallback() { this.attachShadow({ mode }).innerHTML = '<a href="about.html"><b>By ' + mode + '</b></a>'; this.style.display = 'block'; } });
+document.body.insertAdjacentHTML('beforeend', '<nav-open></nav-open><nav-closed></nav-closed>');
 const far = new Worker('js/work/far.js', { type: 'module' }); far.onmessage = (e) => { document.body.dataset.far = e.data; }; far.onerror = (e) => { document.body.dataset.far = e.message || 'failed'; };
 fetch('img/dot.svg').then((r) => r.blob()).then((b) => { document.body.dataset.blob = b.type + ' ' + b.size; });
 document.getElementById('n').style.backgroundImage = 'url(img/dot.svg)';
@@ -53,7 +56,7 @@ setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300
   'data/said.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nHello',
   // Modules by names that are made while it runs, with what they import, in the page and in a worker. And a file that lies beside the worker.
   'js/lazy.js': `import { sub } from './lazy/sub.js';\nconst name = 'more';\nexport const what = 'lazy ' + sub + (await import('./lazy/' + name + '.js')).default;`,
-  'js/lazy/sub.js': 'export const sub = 1;', 'js/lazy/more.js': `import { sub } from './sub.js'; export default sub + 1;`,
+  'js/lazy/where.js': `export default './lazy/more.js'`, 'js/lazy/sub.js': 'export const sub = 1;', 'js/lazy/more.js': `import { sub } from './sub.js'; export default sub + 1;`,
   'js/work/far.js': `const at = '../lazy/';\nconst [m, r] = await Promise.all([import(at + 'more.js'), fetch('far.bin')]);\npostMessage(m.default + ' ' + (await r.arrayBuffer()).byteLength);`,
   'js/work/far.bin': 'four',
   // Modules that import each other in a circle, one of them through a list of them all.
@@ -127,7 +130,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '106'], ['lazy', 'lazy 12'], ['far', '2 4'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '106'], ['lazy', 'lazy 12'], ['far', '2 4'], ['url', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');
@@ -175,6 +178,13 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     await expect(site.getByRole('heading', { name: 'Team' })).not.toBeInViewport();
     await site.getByRole('link', { name: 'Home' }).click();
     await expect(site.getByRole('heading', { name: 'Bakery', exact: true })).toBeVisible();
+    // So do those within a component, also one that lets nobody look inside.
+    for (const part of ['nav-open', 'nav-closed']) {
+      await site.locator(part).click({ position: { x: 8, y: 8 } });
+      await expect(site.getByRole('heading', { name: 'About the bakery' })).toHaveCount(1);
+      await site.getByRole('link', { name: 'Home' }).click();
+      await expect(site.getByRole('heading', { name: 'Bakery', exact: true })).toBeVisible();
+    }
     await card.getByLabel('Page', { exact: true }).selectOption('about.html');
     await expect(site.getByRole('heading', { name: 'About the bakery' })).toHaveCount(1);
     await card.getByLabel('Page', { exact: true }).selectOption('index.html');

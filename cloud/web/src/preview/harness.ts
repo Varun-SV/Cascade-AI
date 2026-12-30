@@ -459,10 +459,15 @@ function run(input: HarnessInput): void {
   watcher.observe(document, everything);
   // The inside of a component is a tree of its own, and one that is closed can only be had here.
   const insides = new WeakMap<Element, ShadowRoot>();
+  /** The link that was clicked, as its component knows it. */
+  const clicked = new WeakMap<Event, Element | undefined>();
+  const linkOf = (e: Event): Element | undefined => e.composedPath().find((n): n is Element => n instanceof Element && n.matches('a[href], area[href]'));
   const { attachShadow } = Element.prototype;
   Element.prototype.attachShadow = function (this: Element, how: ShadowRootInit): ShadowRoot {
     const inside = attachShadow.call(this, how);
     insides.set(this, inside);
+    // From outside, a click in here is one on the component.
+    inside.addEventListener('click', (e) => { if (!clicked.has(e)) clicked.set(e, linkOf(e)); });
     watcher.observe(inside, everything);
     return inside;
   };
@@ -514,7 +519,7 @@ function run(input: HarnessInput): void {
   };
   // Last of all listeners: a link that the page follows itself is the page's.
   addEventListener('click', (e) => {
-    const link = e.target instanceof Element ? e.target.closest('a[href]') : null;
+    const link = clicked.get(e) ?? linkOf(e);
     if (!link || e.defaultPrevented) return;
     const href = link.getAttribute('href')!;
     if (/^\s*javascript:/i.test(href)) {

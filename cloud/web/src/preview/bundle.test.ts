@@ -413,6 +413,17 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(Object.keys(imports).filter((k) => k.startsWith('https:')).sort()).toEqual(['feature.js', 'js/late.js', 'js/main.js', 'js/other.js', 'js/part%20one.js', 'workers/work.js'].map((f) => `https://site.invalid/${f}`));
     expect(html).toContain('import(globalThis.cascadeImport(path, "https://site.invalid/index.html"))');
     expect(files).toContain('workers/engine.wasm');
+    // One within another, and each script still one that can be read.
+    const nested = await bundlePage('index.html', site({
+      'index.html': '<script type="module" src="js/main.js"></script>',
+      'js/main.js': "import('./a.js').then(() => import(new URL('./b.js', import.meta.url))); import(import.meta.url); import(at ? './a.js' : (await import('./a.js')).other // or that\n); import(await import(name));",
+      'js/a.js': '1', 'js/b.js': '2',
+    }));
+    const { imports: by } = JSON.parse(parsed(nested.html).querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> };
+    const own = '"https://site.invalid/js/main.js"';
+    expect(decoded(by['cascade-site/js/main.js']!)).toBe(`import("cascade-site/js/a.js").then(() => import(globalThis.cascadeImport(new URL('./b.js', ${own}), ${own}))); import(globalThis.cascadeImport(${own}, ${own})); import(globalThis.cascadeImport(at ? './a.js' : (await import("cascade-site/js/a.js")).other, ${own}) // or that\n); import(globalThis.cascadeImport(await import(globalThis.cascadeImport(name, ${own})), ${own}));`);
+    expect(by).toHaveProperty(['https://site.invalid/js/b.js']);
+
     // Names put together: all that they can be, and nothing of the user's.
     const { files: all } = await bundlePage('index.html', site({
       'index.html': '<script type="module" src="js/main.js"></script>',

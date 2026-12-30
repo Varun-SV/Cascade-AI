@@ -395,13 +395,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         for (const { path } of source.files) if (path.startsWith(part) && /^[^/]*\.m?js$/i.test(path.slice(part.length)) && isOwn(path) && !isGiven(path)) asked.add(path);
       }
     }
-    let out = '';
-    let at = 0;
+    // One may stand within another: import(new URL('./a.js', import.meta.url)). So what goes around that is put in at two places, and nothing is copied.
+    const edits: Array<{ from: number; to: number; put: string }> = [];
     for (const { from, to, ref } of imported) {
       if (ref === OWN) {
         // It would be the address of the data that the module is given as. Files are named from it: new URL('./a.png', import.meta.url).
-        out += code.slice(at, from) + JSON.stringify(siteUrl(base));
-        at = to;
+        edits.push({ from, to, put: JSON.stringify(siteUrl(base)) });
         const named = /\bnew\s+URL\(\s*(["'`])([^"'`\\\n$]+)\1\s*,\s*$/.exec(code.slice(Math.max(0, from - 500), from))?.[2];
         const path = named === undefined ? null : find(named, base);
         if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
@@ -409,8 +408,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       }
       if (ref === MADE) {
         loose = true;
-        out += `${code.slice(at, from)}globalThis.cascadeImport(${code.slice(from, to)}, ${JSON.stringify(siteUrl(base))})`;
-        at = to;
+        edits.push({ from, to: from, put: 'globalThis.cascadeImport(' }, { from: to, to, put: `, ${JSON.stringify(siteUrl(base))})` });
         continue;
       }
       const mapped = fromMap(ref, base);
@@ -419,14 +417,16 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       const path = mapped === null ? find(ref, base) : find(mapped.to, entry);
       if (path === null) {
         // Elsewhere on the web. A name for all is in the new map as well, one for some modules is not.
-        if (mapped?.scoped) { out += code.slice(at, from) + JSON.stringify(mapped.to); at = to; }
+        if (mapped?.scoped) edits.push({ from, to, put: JSON.stringify(mapped.to) });
         continue;
       }
       if (!sizes.has(path)) { missing.add(path); continue; }
       await addModule(path);
-      out += code.slice(at, from) + JSON.stringify(moduleName(path));
-      at = to;
+      edits.push({ from, to, put: JSON.stringify(moduleName(path)) });
     }
+    let out = '';
+    let at = 0;
+    for (const edit of edits.sort((a, b) => a.from - b.from || a.to - b.to)) { out += code.slice(at, edit.from) + edit.put; at = edit.to; }
     return out + code.slice(at);
   };
   const addModule = async (path: string): Promise<void> => {
