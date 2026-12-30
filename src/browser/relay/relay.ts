@@ -307,6 +307,8 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
     const hiddenSessions = new Set<string>();
     /** Which session each child was announced on: only that one may let it go, and what hangs below it goes too. */
     const announcedOn = new Map<string, string>();
+    /** The agent's commands under way, and how each is given up when it lets go of the session it was for. */
+    const underWay = new Set<{ sessionId: string | undefined; giveUp(): void }>();
     const injected: { identifier: string; sessionId?: string }[] = [];
     // Registrations forwarded but not yet answered. A revoke can discard such a reply,
     // so its identifier is never known; the page step then closes the tab instead.
@@ -586,6 +588,8 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
         void tab.send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }, g).catch(() => {});
         void tab.send('Runtime.runIfWaitingForDebugger', {}, g).catch(() => {});
       }
+      // What it still asked there is over: answered now, with no value, whenever the browser replies. Before the notice.
+      for (const c of [...underWay]) if (gone.has(c.sessionId ?? '')) c.giveUp();
       // Nor what went from below it, on a session the agent no longer has.
       for (let i = missedDetach.length - 1; i >= 0; i--) if (gone.has(missedDetach[i]!.sessionId ?? '')) missedDetach.splice(i, 1);
     };
@@ -664,21 +668,29 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
       const fencedAnswer = 'Command refused: the tab changed hands before the answer could be sent';
       // The command whose reply is the answer, once it is sent: the answer goes in its place.
       let answerKey: number | undefined;
+      // One answer, the first. After it nothing more is sent to the tab for this command either.
+      let answered = false;
       const answer = (m: object): void => {
+        if (answered) return;
+        answered = true;
         if (answerKey === undefined) { out(m); return; }
         const key = answerKey;
         answerKey = undefined;
         settle(key, m);
       };
+      const deny = (message: string): void => { answer(errorFrame(id, sessionId, message)); };
+      const command = { sessionId, giveUp: () => { deny('Command refused: the agent let go of this session'); } };
+      underWay.add(command);
       try {
         if (method === 'Page.navigateToHistoryEntry') {
           // A page restored from the back-forward cache sends no request, so the
           // request policy alone would never see it.
           const h = await forward('Page.getNavigationHistory', {}, sessionId);
+          if (answered) return;
           const entries = (h.result?.entries ?? []) as { id: unknown; url?: string }[];
           const entry = entries.find((e) => e.id === params.entryId);
           if (!entry?.url || entry.url === HIDDEN_HISTORY_URL || !onConsentedSite(entry.url, consent)) {
-            replyError(id, sessionId, 'Denied by Cascade relay policy: that history entry is not on a consented site');
+            deny('Denied by Cascade relay policy: that history entry is not on a consented site');
             return;
           }
         }
@@ -687,21 +699,21 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
           // share the blur, and the first one's clean-up would take it off while the
           // second was being taken.
           const turn = shooting.then(async () => {
-            if (toTab(sessionId) !== undefined) { replyError(id, sessionId, 'Denied by Cascade relay policy: Page.captureScreenshot of a frame'); return; }
+            if (toTab(sessionId) !== undefined) { deny('Denied by Cascade relay policy: Page.captureScreenshot of a frame'); return; }
             // What the page's script cannot see: fields and frames in a closed shadow
             // root. Read from the browser's own DOM, here on the device.
             const dom = await forward('DOM.getDocument', { depth: -1, pierce: true }, sessionId).catch(() => null);
             // The agent cannot enable DOM events (not on its list), so none were wanted.
             await forward('DOM.disable', {}, sessionId).catch(() => undefined);
             if (!dom || dom.error !== undefined || closedRootHolds(dom.result?.root as DomNode | undefined)) {
-              replyError(id, sessionId, 'Denied by Cascade relay policy: Page.captureScreenshot while a field or frame the device cannot blur is on the page');
+              deny('Denied by Cascade relay policy: Page.captureScreenshot while a field or frame the device cannot blur is on the page');
               return;
             }
             // The guard runs in a world of the device's own, not the page's: the page
             // can redefine querySelectorAll, getComputedStyle or anything else in
             // its own world to make a field invisible to a script there. An isolated
             // world has the browser's own versions of all of them, on the same DOM.
-            const refused = () => replyError(id, sessionId, 'Denied by Cascade relay policy: the page could not be prepared for a screenshot');
+            const refused = () => deny('Denied by Cascade relay policy: the page could not be prepared for a screenshot');
             const tree = await forward('Page.getFrameTree', {}, sessionId).catch(() => null);
             const frameId = (tree?.result?.frameTree as { frame?: { id?: unknown } } | undefined)?.frame?.id;
             if (typeof frameId !== 'string') { refused(); return; }
@@ -718,9 +730,9 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
             try { shot = await forward(method, params, sessionId); } finally {
               await forward('Runtime.evaluate', { expression: SHOT_GUARD_OFF, contextId, returnByValue: true }, sessionId).catch(() => undefined);
             }
-            if (!stillOurs()) { replyError(id, sessionId, fencedAnswer); return; }
-            if (shot.error !== undefined) { replyError(id, sessionId, shot.error); return; }
-            out({ id, sessionId, result: { data: typeof shot.result?.data === 'string' ? shot.result.data : '' } });
+            if (!stillOurs()) { deny(fencedAnswer); return; }
+            if (shot.error !== undefined) { deny(shot.error); return; }
+            answer({ id, sessionId, result: { data: typeof shot.result?.data === 'string' ? shot.result.data : '' } });
           });
           shooting = turn.catch(() => undefined);
           await turn;
@@ -744,13 +756,14 @@ export function createDeviceRelay(opts: DeviceRelayOptions): DeviceRelay {
           const s = toTab(sessionId);
           injected.push({ identifier: result.identifier, ...(s ? { sessionId: s } : {}) });
         }
-        if (!stillOurs()) { answer(errorFrame(id, sessionId, fencedAnswer)); return; }
-        if (r.error !== undefined) { answer(errorFrame(id, sessionId, r.error)); return; }
+        if (!stillOurs()) { deny(fencedAnswer); return; }
+        if (r.error !== undefined) { deny(r.error); return; }
         answer({ id, sessionId, result: filterReply(method, result, consent) });
       } catch (e) {
-        if (e instanceof CommandFenced) { answer(errorFrame(id, sessionId, e.message)); return; }
+        if (e instanceof CommandFenced) { deny(e.message); return; }
         throw e;
       } finally {
+        underWay.delete(command);
         // An answer that never came (the relay ended) holds nothing up behind it.
         if (answerKey !== undefined) settle(answerKey, null);
       }
