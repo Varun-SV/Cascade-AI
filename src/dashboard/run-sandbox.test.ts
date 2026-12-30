@@ -190,8 +190,25 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     await send();
     during = async () => 'done';
     expect(told).toEqual([{ sessionId: 'chat', files: ['vendor/'], count: 1 }]);
+    // A window that was away then, or is a new one, hears it as it comes back to the chat, until the next message.
+    const { port } = (server as unknown as { httpServer: { address(): { port: number } } }).httpServer.address();
+    const comesBack = async () => {
+      const other = io(`http://127.0.0.1:${port}`, { transports: ['websocket'], parser });
+      try {
+        const heard: unknown[] = [];
+        other.on('run:unrecorded', (e: unknown) => heard.push(e));
+        const over = new Promise<void>((r) => { other.on('run:over', () => r()); });
+        await new Promise<void>((r) => { other.on('connect', () => r()); });
+        await expect.poll(() => server.isWorking()).toBe(false);
+        other.emit('join:session', { sessionId: 'chat' });
+        await over;
+        await new Promise((r) => { setTimeout(r, 50); });
+        return heard;
+      } finally { other.disconnect(); }
+    };
+    expect(await comesBack()).toEqual([told[0]]);
     await send();
-    expect(told).toHaveLength(1);
+    expect([told.length, await comesBack()]).toEqual([1, []]);
     for (const n of [1, 2, 3, 4, 5, 6]) begun(`lib${n}`);
     await send();
     expect(told[1]).toEqual({ sessionId: 'chat', files: ['lib1/', 'lib2/', 'lib3/', 'lib4/', 'lib5/'], count: 7 });

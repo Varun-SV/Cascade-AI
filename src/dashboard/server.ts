@@ -433,6 +433,7 @@ export class DashboardServer {
       }
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
+      this.missedNow.delete(sessionId); // of the run before
       const progress = new RunProgress();
       this.progress.set(sessionId, progress);
       for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
@@ -590,6 +591,8 @@ export class DashboardServer {
     // raised during a reconnect, or before this client joined.
     this.socket.onJoinSession((sessionId, socketId) => {
       this.showRun(sessionId, socketId);
+      const missed = this.missedNow.get(sessionId);
+      if (missed) this.socket.emitToSocket(socketId, 'run:unrecorded', missed);
       this.replayEscalations(sessionId, socketId);
     });
 
@@ -782,6 +785,7 @@ export class DashboardServer {
       }
       dropSandboxFolder(id);
       this.missedNotice.forget(id);
+      this.missedNow.delete(id);
       this.getGlobalStore().deleteRuntimeSession(id);
       this.socket.broadcast('session:deleted', { sessionId: id });
     }
@@ -844,10 +848,16 @@ export class DashboardServer {
   }
 
   private readonly missedNotice = new MissedNotice();
+  /** What was told of each chat's last run, for a window that was not there then, or is a new one: as long as its card stands. */
+  private readonly missedNow = new Map<string, { sessionId: string; files: string[]; count: number }>();
   /** Auto mode goes ahead all the same, so the person hears what /undo can't put back. In the chat, before the work. */
   private tellMissed(sessionId: string, missed: string[] | undefined, send: (event: string, data: unknown) => void): void {
     const files = this.missedNotice.of(sessionId, missed ? { missed } : null);
-    if (files) send('run:unrecorded', { sessionId, files: files.slice(0, 5), count: files.length });
+    this.missedNow.delete(sessionId);
+    if (!files) return;
+    const notice = { sessionId, files: files.slice(0, 5), count: files.length };
+    this.missedNow.set(sessionId, notice);
+    send('run:unrecorded', notice);
   }
 
   /**
@@ -2120,6 +2130,7 @@ export class DashboardServer {
         const cascade = this.cascadeFor(this.config, folder, sessionId);
         this.activeSessions.set(sessionId, cascade);
         this.saidEarly.set(sessionId, []);
+      this.missedNow.delete(sessionId); // of the run before
         const progress = new RunProgress();
         this.progress.set(sessionId, progress);
         for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
