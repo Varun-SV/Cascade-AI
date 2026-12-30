@@ -79,7 +79,7 @@ const now = new XMLHttpRequest(); now.open('GET', new URL('../data/shop.json', i
   'about.html': '<h1>About the bakery</h1><a href="/">Home</a><a href="about.html#top">Up</a><p style="height:3000px"></p><h2 id="team">Team</h2><p id="kept"></p><script>kept.textContent = [localStorage.x, sessionStorage.getItem("s"), document.cookie].join(" | "); localStorage.removeItem("x")</script>',
 };
 
-const answerTo = (steps: Array<{ name: string; args: object }>) => {
+const answerTo = (steps: Say[]) => {
   let at = 0;
   return (last: string, tools: string[]): Say => {
     if (tools.includes('echo')) return { name: 'echo', args: { text: 'ping' } };
@@ -117,7 +117,8 @@ async function start(page: Page, url: string): Promise<void> {
 test('a website is live in the chat, and the run hears what is wrong with it', async ({ page }) => {
   test.setTimeout(120_000); // the first start of Python takes a while
   const model = await startModel(answerTo([
-    ...Object.entries(FILES).map(([path, content]) => ({ name: 'file_write', args: { path, content } })),
+    // In few steps: a run has only so many.
+    ...Array.from({ length: Math.ceil(Object.keys(FILES).length / 8) }, (_, n) => Object.entries(FILES).slice(n * 8, n * 8 + 8).map(([path, content]) => ({ name: 'file_write', args: { path, content } }))),
     { name: 'view_image', args: { image: 'index.html', width: 390 } },
   ]));
   try {
