@@ -30,7 +30,7 @@
     "mdast-util-gfm": "^3.1.0",
     "mermaid": "^11.4.0",
     "micromark-extension-gfm": "^3.0.0",
-    "pdfjs-dist": "6.4.299",
+    "pdfjs-dist": "6.5.438",
     "pptxgenjs": "^4.0.1",
     "pyodide": "314.0.8",
     "react": "^19.2.0",
@@ -41,8 +41,8 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "socket.io-client": "^4.8.4",
-    "three": "^0.160.0",
-    "v86": "0.5.494"
+    "three": "^0.188.0",
+    "v86": "0.5.530"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
@@ -51,7 +51,7 @@
     "@testing-library/react": "^16.1.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@types/three": "^0.160.0",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.7.1",
     "jsdom": "^30.1.3",

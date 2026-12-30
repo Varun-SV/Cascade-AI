@@ -299,7 +299,9 @@ export function createDescentScene(canvas: HTMLCanvasElement, opts: Options = {}
   let promptSprite: THREE.Sprite | null = null, card: THREE.Sprite | null = null;
   let secSprites: THREE.Sprite[] = [], toolSprites: THREE.Sprite[] = [];
   const dropSprite = (s: THREE.Sprite | null) => { if (!s) return; scene.remove(s); s.material.map?.dispose(); s.material.dispose(); };
+  let said: [string, DescentPlan] | null = null;
   function setPrompt(text: string, plan: DescentPlan) {
+    said = [text, plan];
     [promptSprite, card, ...secSprites, ...toolSprites].forEach(dropSprite);
     const shown = text.length > 46 ? `${text.slice(0, 45)}…` : text;
     promptSprite = label(`“${shown}”`, { h: 0.42 });
@@ -308,6 +310,15 @@ export function createDescentScene(canvas: HTMLCanvasElement, opts: Options = {}
     card = resultCard(plan.file);
     [promptSprite, card, ...secSprites, ...toolSprites].forEach((s) => scene.add(s));
   }
+
+  // A canvas is painted with the fonts there are at that moment, and nothing on the page may have asked
+  // for these yet: the labels are painted once more when they have come.
+  let disposed = false;
+  void Promise.all([`400 44px ${SERIF}`, `500 36px ${MONO}`].map((f) => document.fonts?.load(f, 'Aa'))).then(() => {
+    if (disposed || !said) return;
+    setPrompt(...said);
+    if (opts.still) render(1, 4);
+  }).catch(() => { /* the font did not load: the labels keep the one they have */ });
 
   // ---- the camera's flight ----
   let posCurve: THREE.CatmullRomCurve3, lookCurve: THREE.CatmullRomCurve3, KP: number[] = [];
@@ -528,6 +539,7 @@ export function createDescentScene(canvas: HTMLCanvasElement, opts: Options = {}
     renderStill() { render(1, 4); },
     setActive(next) { active = next; sync(); },
     dispose() {
+      disposed = true;
       running = false;
       cancelAnimationFrame(raf);
       document.removeEventListener('visibilitychange', sync);
