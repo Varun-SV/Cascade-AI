@@ -62,7 +62,7 @@ npm run e2e -w cascade-cloud-web
 
 ### Version bumps
 
-Bump `version` in **both** the root `package.json` **and** `app/package.json`
+Bump `version` in the root `package.json`, in `app/package.json` **and** in `vscode/package.json`
 when your change touches the **SDK, CLI, or desktop app** — merging that to
 `main` triggers the release workflow, which publishes to npm and builds the
 desktop installers. **Cloud-only changes** (`cloud/**`) don't need a bump.

@@ -32,6 +32,8 @@ const REAL_ASSETS = [
   ['Cascade-AI-Setup-0.68.0.exe.blockmap', 131306],
   ['Cascade.AI-0.68.0-arm64-mac.zip.blockmap', 151898],
   ['Cascade.AI-0.68.0-mac.zip.blockmap', 157597],
+  // Not a download of the desktop app.
+  ['cascade-ai-vscode-0.68.0.vsix', 87700],
   ['latest-linux.yml', 708],
   ['latest-mac.yml', 820],
   ['latest.yml', 352],

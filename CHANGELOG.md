@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- **VS Code extension:** each release brings it as a file to install, `cascade-ai-vscode-<version>.vsix`. From now on it has the same version as the rest of Cascade.
+
 ### Fixed
 - **Sharing a browser:** a page with a service worker no longer waits for ever when the run is steered by a newer Playwright. Nothing uses one yet; devices get ready for it here.
 
