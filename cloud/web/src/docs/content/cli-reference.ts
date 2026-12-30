@@ -46,7 +46,7 @@ cascade -p "<prompt>"        # the same, as an option`),
         ['`cascade identity list | create <name> | set-default <name>`', 'Manage identities.'],
       ),
       h2('ChatGPT plan'),
-      p('Use your paid ChatGPT plan for eligible requests, through Sign in with ChatGPT. Not the same as `cascade login`, which signs in to Cascade Cloud. CLI and desktop only. See [Providers and API keys](/docs/providers-and-keys#chatgpt-plan).'),
+      p('Use your paid ChatGPT plan for eligible requests, through Sign in with ChatGPT. Not the same as `cascade login`, which signs in to Cascade Cloud. It is for the CLI and the desktop app, and for the VS Code extension when it runs on this computer. See [Providers and API keys](/docs/providers-and-keys#chatgpt-plan).'),
       table(
         ['Command', 'What it does'],
         ['`cascade chatgpt signin`', '**Continue with ChatGPT**: opens your browser, then saves the sign-in. `--new` adds another account, `--account <number|email|id>` signs in again to a saved one, `--enable-plan` asks again to approve plan usage.'],

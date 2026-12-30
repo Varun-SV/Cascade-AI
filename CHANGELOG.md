@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 1.7.2 - 2026-12-30
+## 1.8.0 - 2026-12-30
 
 ### Added
 - **VS Code: run on this computer.** The extension can use the Cascade terminal program instead of cascadeai.in, and with it your ChatGPT plan, GitHub Copilot, your provider keys or Ollama. No account is needed and nothing goes to cascadeai.in. Choose it on the start page, or with **Cascade AI: Where Cascade Runs**. The agents can do what they could before: read the project where you allow it, and nothing else.
