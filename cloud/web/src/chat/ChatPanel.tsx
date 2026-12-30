@@ -36,7 +36,7 @@ interface Props {
   /** The environment picker in the composer; absent when the server has no workspace relay. */
   workspace?: WorkspacePicker;
   /** The run working in a folder on the user's computer, if this conversation has one. */
-  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'> | null; offer?: SandboxOffer; onAnswerOffer?: (on: boolean) => void };
+  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'> & Partial<Pick<BrowserSandbox, 'onStatus'>> | null; offer?: SandboxOffer; onAnswerOffer?: (on: boolean) => void };
   /** Saves a file a reply links to from this chat's sandbox; absent when there is none. */
   openLocalFile?: OpenLocalFile;
   /** Every file in this chat's sandboxes now: a reply's backticked paths that are there get a card. */

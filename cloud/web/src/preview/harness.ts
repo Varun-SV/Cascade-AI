@@ -97,6 +97,17 @@ function run(input: HarnessInput): void {
   // Libraries that have gates of their own take plain text where they find none, and it comes through this one.
   try { Object.defineProperty(window, 'trustedTypes', { value: undefined }); } catch { /* as it is */ }
 
+  // The page has no address that could change but for the part behind the #. A script that sets another one, as many
+  // apps do for each of their views, goes on with its state, and the address stays.
+  const here = location.href.split('#')[0]!;
+  for (const name of ['pushState', 'replaceState'] as const) {
+    const own = History.prototype[name];
+    History.prototype[name] = function (this: History, state: unknown, unused: string, url?: string | URL | null): void {
+      const at = url === undefined || url === null ? -1 : String(url).indexOf('#');
+      if (at < 0) own.call(this, state, unused); else own.call(this, state, unused, here + String(url).slice(at));
+    };
+  }
+
   // A frame of its own has no storage, and a page that asks for it would stop there.
   const storage = (): Storage => {
     const all = new Map<string, string>();
@@ -343,8 +354,15 @@ function run(input: HarnessInput): void {
     Object.defineProperty(CSSStyleSheet.prototype, name, { value(this: CSSStyleSheet, css: string, ...more: unknown[]) { return own.call(this, inStyle(String(css)), ...more); }, configurable: true, writable: true });
   }
   const Face = window.FontFace;
+  /** What a font was made of: a browser does not tell that again, and the picture needs it. */
+  const madeOf = new Map<FontFace, string | BufferSource>();
   if (Face) {
-    const face = function (family: string, source: string | BufferSource, how?: FontFaceDescriptors): FontFace { return new Face(family, typeof source === 'string' ? inStyle(source) : source, how); };
+    const face = function (family: string, source: string | BufferSource, how?: FontFaceDescriptors): FontFace {
+      const from = typeof source === 'string' ? inStyle(source) : source;
+      const made = new Face(family, from, how);
+      madeOf.set(made, from);
+      return made;
+    };
     face.prototype = Face.prototype;
     window.FontFace = face as unknown as typeof FontFace;
   }
@@ -413,6 +431,13 @@ function run(input: HarnessInput): void {
     const to = !name || name === 'top' ? document.documentElement : document.getElementById(name) ?? document.getElementsByName(name)[0];
     to?.scrollIntoView({ behavior: how });
   };
+  /** As a browser does it: the address gets the part, `hashchange` is told, and the part comes into view. No step for the app's own Back. */
+  const follow = (part: string, how?: ScrollBehavior): void => {
+    location.replace(`${here}#${part}`);
+    let name = part;
+    try { name = decodeURIComponent(part); } catch { /* a lone % is part of the name */ }
+    goTo(name, how);
+  };
   // Last of all listeners: a link that the page follows itself is the page's.
   addEventListener('click', (e) => {
     const link = e.target instanceof Element ? e.target.closest('a[href]') : null;
@@ -427,16 +452,24 @@ function run(input: HarnessInput): void {
     }
     e.preventDefault(); // it could lead nowhere from here
     const at = href.indexOf('#');
-    let part = at < 0 ? '' : href.slice(at + 1);
-    try { part = decodeURIComponent(part); } catch { /* a lone % is part of the name */ }
+    const part = at < 0 ? '' : href.slice(at + 1);
     const path = at === 0 ? input.entry : pathOf(href);
     // A part of this very page, however it is called: `#team`, `index.html#team`, `./#team`.
-    if (at >= 0 && path !== null && (path === input.entry || (path ? `${path}/index.html` : 'index.html') === input.entry)) goTo(part);
-    else if (path !== null) say({ t: 'link', path: path.slice(0, 500), part: part.slice(0, 200) });
+    if (at >= 0 && path !== null && (path === input.entry || (path ? `${path}/index.html` : 'index.html') === input.entry)) follow(part);
+    else if (path !== null) {
+      let name = part;
+      try { name = decodeURIComponent(part); } catch { /* as above */ }
+      say({ t: 'link', path: path.slice(0, 500), part: name.slice(0, 200) });
+    }
     else say({ t: 'outside', href: href.slice(0, 500) });
   });
 
   // ── The picture ──
+  const dataOf = (bytes: Uint8Array, type: string): string => {
+    let raw = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) raw += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${type || 'application/octet-stream'};base64,${btoa(raw)}`;
+  };
   const wait = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
   const draw = async (top: number, height: number): Promise<{ picture: string; width: number; height: number; full: number }> => {
     for (const a of document.getAnimations?.() ?? []) { try { a.finish(); } catch { a.cancel(); } }
@@ -471,7 +504,18 @@ function run(input: HarnessInput): void {
           to.setAttribute('src', c.toDataURL());
         } catch { /* a picture of another site in it: left empty */ }
       } else to = from.cloneNode(false) as Element;
-      if (from instanceof HTMLImageElement) { to.removeAttribute('srcset'); to.removeAttribute('loading'); if (from.currentSrc.startsWith('data:')) to.setAttribute('src', from.currentSrc); }
+      if (from instanceof HTMLImageElement) { to.removeAttribute('srcset'); to.removeAttribute('loading'); if (from.currentSrc.startsWith('data:')) to.setAttribute('src', from.currentSrc);
+        // One that a script made is only known in this document, and often not even there any more once it is shown.
+        if (from.currentSrc.startsWith('blob:') && from.naturalWidth) {
+          try {
+            const c = document.createElement('canvas');
+            c.width = from.naturalWidth;
+            c.height = from.naturalHeight;
+            c.getContext('2d')!.drawImage(from, 0, 0);
+            to.setAttribute('src', c.toDataURL());
+          } catch { /* it stays as it is, and is looked for below */ }
+        }
+      }
       if (from instanceof HTMLOptionElement) to.toggleAttribute('selected', from.selected);
       if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
       to.setAttribute('style', styleOf(cs));
@@ -508,6 +552,15 @@ function run(input: HarnessInput): void {
         if (data) { const own = new CSSStyleSheet(); own.replaceSync(new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))); faces(own.cssRules); }
       }
     }
+    for (const [face, from] of madeOf) {
+      if (!document.fonts.has(face)) continue;
+      let src = from;
+      if (typeof src !== 'string') {
+        const bytes = src instanceof ArrayBuffer ? new Uint8Array(src) : new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+        src = `url("${dataOf(bytes, 'font/woff2')}")`;
+      }
+      fonts += `@font-face{font-family:${JSON.stringify(face.family.replace(/^["']|["']$/g, ''))};src:${src};font-weight:${face.weight};font-style:${face.style};font-stretch:${face.stretch};unicode-range:${face.unicodeRange}}`;
+    }
     const style = document.createElement('style');
     style.textContent = fonts + pseudo;
     body.prepend(style);
@@ -520,7 +573,14 @@ function run(input: HarnessInput): void {
     for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-clip']) ground.style.setProperty(p, from.getPropertyValue(p));
     if (from === bodyStyle) (body as HTMLElement).style.background = 'none';
     ground.append(body);
-    const xml = new XMLSerializer().serializeToString(ground);
+    let xml = new XMLSerializer().serializeToString(ground);
+    // The picture is a document of its own: what only this one has an address for goes into it.
+    for (const url of new Set(xml.match(/blob:[^"'()\s&<>]+/g))) {
+      try {
+        const got = await (await fetch(url)).blob();
+        xml = xml.split(url).join(dataOf(new Uint8Array(await got.arrayBuffer()), got.type));
+      } catch { /* its page has let it go */ }
+    }
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${top} ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${Math.max(full, innerHeight)}">${xml}</foreignObject></svg>`;
     const img = new Image();
     await new Promise<void>((ok, no) => {
@@ -543,7 +603,7 @@ function run(input: HarnessInput): void {
     if (e.source !== app) return;
     const ask = e.data as { cascadePreview?: number; t?: string; id?: number; screen?: number; part?: string };
     if (ask?.cascadePreview !== 1) return;
-    if (ask.t === 'go') goTo(String(ask.part), 'instant');
+    if (ask.t === 'go') follow(encodeURIComponent(String(ask.part)), 'instant');
     if (ask.t === 'pick') { picking = true; }
     if (ask.t === 'unpick') { picking = false; unmark(); }
     if (ask.t === 'draw') {

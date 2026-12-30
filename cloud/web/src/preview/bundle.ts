@@ -441,7 +441,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     }
   }
   // A drawing out of a collection, `<use href="icons.svg#cart">`: no browser takes that from data. The collection goes into the page.
-  const collections = new Set<string>();
+  // Two of them may use the same names, so each gets its own in front.
+  const collections = new Map<string, string>();
   for (const el of [...doc.querySelectorAll('svg use')]) {
     for (const name of ['href', 'xlink:href']) {
       const ref = el.getAttribute(name);
@@ -450,15 +451,25 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (path === null || !part) continue;
       if (!sizes.has(path)) { missing.add(path); continue; }
       if (!collections.has(path)) {
-        collections.add(path);
+        const front = `cascade-${collections.size + 1}-`;
+        collections.set(path, front);
         const all = (await parsePage(await textOf(path))).querySelector('svg');
         if (!all) continue;
         const here = doc.importNode(all, true);
+        const names = new Set([here, ...here.querySelectorAll('[id]')].map((one) => one.id).filter(Boolean));
+        const named = (text: string): string => text.replace(/#([^\s"'(),;{}[\]>+~:.#]+)/g, (whole, id: string) => (names.has(id) ? `#${front}${id}` : whole));
+        for (const one of [here, ...here.querySelectorAll('*')]) {
+          for (const a of [...one.attributes]) {
+            if (a.name === 'id') one.setAttribute('id', front + a.value);
+            else if (a.value.includes('#') && (/href$/.test(a.name) || /url\(/i.test(a.value))) one.setAttribute(a.name, named(a.value));
+          }
+          if (/^style$/i.test(one.tagName)) one.textContent = named(one.textContent ?? '');
+        }
         here.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden');
         here.setAttribute('aria-hidden', 'true');
         doc.body.prepend(here);
       }
-      el.setAttribute(name, `#${part}`);
+      el.setAttribute(name, `#${collections.get(path)!}${part}`);
     }
   }
   // What a page does on a click or a load is code as well.

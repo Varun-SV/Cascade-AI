@@ -233,8 +233,8 @@ import(name); import('left-pad'); import.meta.url;`;
     }));
     const page = parsed(html);
     expect(page.querySelector('script[type="text/babel"]')!.outerHTML).toBe('<script type="text/babel">draw(<p>hi</p>)</script>');
-    expect(page.querySelectorAll('symbol#cart')).toHaveLength(1);
-    expect([...page.querySelectorAll('use')].map((u) => u.getAttribute('href') ?? u.getAttribute('xlink:href'))).toEqual(['#cart', '#x', '#own', 'gone.svg#a']);
+    expect(page.querySelectorAll('symbol#cascade-1-cart')).toHaveLength(1);
+    expect([...page.querySelectorAll('use')].map((u) => u.getAttribute('href') ?? u.getAttribute('xlink:href'))).toEqual(['#cascade-1-cart', '#cascade-1-x', '#own', 'gone.svg#a']);
     expect(missing).toEqual(['gone.svg']);
   });
 
@@ -332,6 +332,17 @@ import(name); import('left-pad'); import.meta.url;`;
     const links = (n: number) => bundlePage('index.html', site({ 'index.html': '<link rel="stylesheet" href="a.css">'.repeat(n), 'a.css': 'a{background:url(b.png)}', 'b.png': 'B'.repeat(3_000) }), 30_000);
     expect((await links(3)).html.match(/data:text\/css/g)).toHaveLength(3);
     await expect(links(6)).rejects.toThrow(/grows too large/);
+  });
+
+  it('keeps the names of two collections of icons apart', async () => {
+    const icons = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg"><style>#g{fill:${color}} .a{color:#fff}</style><linearGradient id="g"/><symbol id="icon"><path fill="url(#g)"/><use href="#g"/><use href="#none"/></symbol></svg>`;
+    const { html } = await bundlePage('index.html', site({ 'index.html': '<p id="icon">own</p><svg><use href="a.svg#icon"/><use href="b.svg#icon"/></svg>', 'a.svg': icons('red'), 'b.svg': icons('blue') }));
+    const page = parsed(html);
+    expect([...page.querySelectorAll('[id]')].map((el) => el.id).sort()).toEqual(['cascade-1-g', 'cascade-1-icon', 'cascade-2-g', 'cascade-2-icon', 'icon']);
+    expect([...page.querySelectorAll('body > svg:last-of-type > use')].map((u) => u.getAttribute('href'))).toEqual(['#cascade-1-icon', '#cascade-2-icon']);
+    const second = page.querySelector('#cascade-2-icon')!;
+    expect([second.querySelector('path')!.getAttribute('fill'), ...[...second.querySelectorAll('use')].map((u) => u.getAttribute('href'))]).toEqual(['url(#cascade-2-g)', '#cascade-2-g', '#none']);
+    expect(second.parentElement!.querySelector('style')!.textContent).toBe('#cascade-2-g{fill:blue} .a{color:#fff}');
   });
 
   it('does not grow without end from few files', async () => {

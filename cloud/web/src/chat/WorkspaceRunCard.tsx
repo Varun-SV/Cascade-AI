@@ -4,7 +4,7 @@ import {
   changedSinceReadFiles, collectChangedFiles, editDiff,
   type ChangeOp, type ChangedFile, type WorkspaceRunView,
 } from '../lib/workspaceRun.js';
-import { idOf } from '../sandbox/id.js';
+import { useSandboxKey } from '../sandbox/useSandboxKey.js';
 import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import SandboxFiles from './SandboxFiles.js';
 import SitePreview from './SitePreview.js';
@@ -83,17 +83,18 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
   );
 }
 
-type OwnSandbox = Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'>;
+type OwnSandbox = Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'> & Partial<Pick<BrowserSandbox, 'onStatus'>>;
 
 /** What the run makes in this tab's sandbox: a website, live, and the files. Looked up again after each of its calls. */
 function InSandbox({ sandbox, version, onAsk }: { sandbox: OwnSandbox | null; version: string; onAsk?: (text: string) => void }) {
   const [calls, setCalls] = useState(0);
+  const key = useSandboxKey(sandbox);
   useEffect(() => sandbox?.onWork?.(() => setCalls((n) => n + 1)), [sandbox]);
   const now = `${version}:${calls}`;
   return (
     <>
       <SitePreview sandbox={sandbox} version={now} {...(onAsk ? { onAsk } : {})} />
-      <SandboxFiles key={sandbox ? idOf(sandbox) : 0} sandbox={sandbox} version={now} />
+      <SandboxFiles key={key} sandbox={sandbox} version={now} />
     </>
   );
 }

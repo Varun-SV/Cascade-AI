@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, Globe, Maximize2, Minimize2, MousePointerClick, RotateCw, Smartphone } from 'lucide-react';
-import { idOf } from '../sandbox/id.js';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
+import { useSandboxKey } from '../sandbox/useSandboxKey.js';
 import { bundlePage, pageFor, sitePages } from '../preview/bundle.js';
 import { canContain, listen, outerPage, tell, TOO_OLD } from '../preview/frame.js';
 import { allowHosts, allowedHosts, inIt } from '../preview/hosts.js';
@@ -9,7 +9,7 @@ import { useBackStep } from '../lib/back.js';
 
 interface Props {
   /** This tab's sandbox, or null when it has none. */
-  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> | null;
+  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> & Partial<Pick<BrowserSandbox, 'onStatus'>> | null;
   /** Changes when the run does something, so the page is made again. */
   version: unknown;
   /** Puts words into the message box, for the user to go on with. */
@@ -25,13 +25,14 @@ const tool = 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-
  * reaches neither the app nor the network (preview/frame.ts); the run sees the same page with view_image.
  */
 export default function SitePreview({ sandbox, ...more }: Props) {
-  return sandbox && <Preview key={idOf(sandbox)} sandbox={sandbox} {...more} />;
+  const key = useSandboxKey(sandbox);
+  return sandbox && <Preview key={key} sandbox={sandbox} {...more} />;
 }
 
 function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Props['sandbox']> }) {
   const [pages, setPages] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; own: string[]; parts: string[]; turn: number } | null>(null);
+  const [made, setMade] = useState<{ srcdoc: string; page: string; missing: string[]; files: string[]; own: string[]; parts: string[]; turn: number; life: number | undefined } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
@@ -49,21 +50,23 @@ function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Pro
     let gone = false;
     const timer = setTimeout(() => {
       void (async () => {
+        const life = sandbox.life;
+        const over = () => gone || sandbox.life !== life;
         try {
           const files = await sandbox.files();
           const all = sitePages(files);
-          if (gone) return;
+          if (over()) return;
           setPages((old) => (old.join('\n') === all.join('\n') ? old : all));
           const show = chosen && all.includes(chosen) ? chosen : all[0];
           if (!show) return;
           const { html, missing, files: used, own, parts } = await bundlePage(show, { files, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) });
-          if (gone) return;
+          if (over()) return;
           const srcdoc = outerPage(html, allowedHosts(sandbox, own));
           setFailed(canContain() ? null : TOO_OLD);
           // The same page again would only lose what the user did in it.
-          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, own, parts, turn }));
+          setMade((old) => (old && old.srcdoc === srcdoc && old.turn === turn ? old : { srcdoc, page: show, missing, files: used, own, parts, turn, life }));
         } catch (e) {
-          if (!gone) setFailed(e instanceof Error ? e.message : String(e));
+          if (!over()) setFailed(e instanceof Error ? e.message : String(e));
         }
       })();
     }, REST_MS);
@@ -173,7 +176,7 @@ function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Pro
       {blocked.length > 0 && (
         <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12.5px] text-ink-300">
           <span className="min-w-0 flex-1">The page wants to load from <b className="font-medium [overflow-wrap:anywhere]">{blocked.join(', ')}</b>. It could also send there what is in it: <span title={(made?.files ?? []).join('\n')} className="[overflow-wrap:anywhere]">{inIt(made?.files ?? [])}</span>.</span>
-          <button type="button" onClick={() => { allowHosts(sandbox, blocked, made?.own ?? []); setTurn((n) => n + 1); }} className="cz-chip shrink-0">Allow</button>
+          <button type="button" onClick={() => { if (!made || made.life !== sandbox.life) return; allowHosts(sandbox, blocked, made.own); setTurn((n) => n + 1); }} className="cz-chip shrink-0">Allow</button>
         </div>
       )}
       {outside && (

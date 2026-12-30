@@ -4,6 +4,8 @@ import '@testing-library/jest-dom/vitest';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import type { PageMessage } from '../preview/frame.js';
 import { digest } from '../preview/digest.js';
+import { allowedHosts } from '../preview/hosts.js';
+import { createLinuxSandbox } from '../sandbox/sandbox.js';
 import SitePreview from './SitePreview.js';
 
 let say: (m: PageMessage) => void = () => {};
@@ -56,6 +58,45 @@ describe('the preview of a website', () => {
     expect(container.querySelector('iframe')).toBeNull();
     await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('It cannot be read.'); }, { timeout: 5_000 });
     expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it('is gone with its page and every yes when a read makes the sandbox start anew', async () => {
+    // The real sandbox, with a worker that answers until it is told to hang.
+    const made: Array<{ hang: boolean; gone: boolean }> = [];
+    const page = new TextEncoder().encode('<p>of the first life</p>');
+    const makeWorker = () => {
+      const w = {
+        hang: false, gone: false, onmessage: null as ((e: MessageEvent) => void) | null, onerror: null,
+        terminate() { this.gone = true; },
+        postMessage(m: { type: string; id?: string }) {
+          const reply = (data: unknown) => queueMicrotask(() => { if (!this.gone) this.onmessage?.({ data } as MessageEvent); });
+          if (m.type === 'boot') reply({ type: 'booted' });
+          if (m.type === 'files') reply({ type: 'files', id: m.id, json: made.length > 1 ? '[]' : JSON.stringify([{ path: 'index.html', size: page.length }]) });
+          if (m.type === 'read' && !this.hang) reply({ type: 'read', id: m.id, bytes: page });
+        },
+      };
+      made.push(w);
+      return w;
+    };
+    const sandbox = createLinuxSandbox({ image: {} as never, makeWorker, callLimitMs: 60 });
+    await sandbox.boot();
+    const { container, rerender } = render(<SitePreview sandbox={sandbox} version={1} />);
+    const rules = () => screen.getByTitle('Preview of index.html').getAttribute('srcdoc')!;
+    await screen.findByTitle('Preview of index.html', {}, { timeout: 4_000 });
+    await act(async () => {});
+    act(() => { say({ t: 'blocked', host: 'a.test' }); });
+    const allow = screen.getByRole('button', { name: 'Allow' });
+    fireEvent.click(allow);
+    await waitFor(() => { expect(rules()).toContain('https://a.test'); }, { timeout: 4_000 });
+
+    made[0]!.hang = true;
+    rerender(<SitePreview sandbox={sandbox} version={2} />);
+    await waitFor(() => { expect(sandbox.life).toBe(1); }, { timeout: 4_000 });
+    await waitFor(() => { expect(container.querySelector('iframe')).toBeNull(); });
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+    expect(allowedHosts(sandbox, [])).toEqual([]);
+    fireEvent.click(allow); // still in someone's hand
+    expect(allowedHosts(sandbox, [])).toEqual([]);
   });
 
   it('goes to a part of another page only by a name that is there', async () => {
