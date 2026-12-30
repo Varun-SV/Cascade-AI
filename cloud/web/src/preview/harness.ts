@@ -149,7 +149,8 @@ function run(input: HarnessInput): void {
   /** An address of a file of the site as what the file is. Any other stays. */
   const asset = (ref: string): string => {
     const path = pathOf(ref);
-    return path !== null && has(input.assets, path) ? input.assets[path]! : ref;
+    const part = ref.indexOf('#'); // `icons.svg#check`
+    return path !== null && has(input.assets, path) ? input.assets[path]! + (part < 0 ? '' : ref.slice(part)) : ref;
   };
   // At once where a script sets it: a picture for a canvas, or a sound, is never put into the page.
   const plays = [window.HTMLImageElement, window.HTMLMediaElement, window.HTMLSourceElement];

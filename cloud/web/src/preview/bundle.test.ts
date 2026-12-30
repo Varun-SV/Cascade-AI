@@ -89,6 +89,25 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(atob(page.querySelector('script[src]')!.getAttribute('src')!.split(',')[1]!)).toBe('import("cascade-site/js/more.js")');
   });
 
+  it('is not held up by a script made of comments', async () => {
+    const odd = `import(${'/**//*'.repeat(20_000)}x)`;
+    const begun = performance.now();
+    await bundlePage('index.html', site({ 'index.html': `<script>${odd}</script><script>import(${'/**/'.repeat(20_000)}'./a.js'${'/**/'.repeat(20_000)}+1)</script>`, 'a.js': '' }));
+    expect(performance.now() - begun).toBeLessThan(2_000);
+  });
+
+  it('knows what a page does on a click, and which part of a picture is meant', async () => {
+    const { html, files } = await bundlePage('index.html', site({
+      'index.html': `<button onclick="fetch('data.json').then(show); import('./more.js')">x</button><img src="icons.svg#check"><img style="background:url(icons.svg?v=1#cross)">`,
+      'data.json': '{"a":1}', 'more.js': '', 'icons.svg': '<svg/>',
+    }));
+    expect(files.sort()).toEqual(['data.json', 'icons.svg', 'index.html', 'more.js']);
+    const page = parsed(html);
+    expect(page.querySelector('button')!.getAttribute('onclick')).toBe(`fetch('data.json').then(show); import("cascade-site/more.js")`);
+    expect(page.querySelector('img')!.getAttribute('src')).toBe(`data:image/svg+xml;base64,${btoa('<svg/>')}#check`);
+    expect(page.querySelectorAll('img')[1]!.getAttribute('style')).toMatch(/#cross"\)$/);
+  });
+
   it('finds the page that a link means', () => {
     const pages = ['index.html', 'about.html', 'blog/index.html'];
     expect(['', 'about', 'about.html', 'blog', 'gone'].map((p) => pageFor(pages, p))).toEqual(['index.html', 'about.html', 'about.html', 'blog/index.html', undefined]);

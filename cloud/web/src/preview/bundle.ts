@@ -150,6 +150,17 @@ export function candidates(srcset: string): Array<{ ref: string; size: string }>
   }
 }
 
+/** Without the spaces and comments that `code` begins with. Step by step: a pattern for this can take for ever on a page made for it. */
+function afterNotes(code: string): string {
+  let at = 0;
+  for (;;) {
+    while (at < code.length && /\s/.test(code[at]!)) at++;
+    const end = code.startsWith('/*', at) ? code.indexOf('*/', at + 2) + 2 : code.startsWith('//', at) ? code.indexOf('\n', at) + 1 : 0;
+    if (end <= at) return code.slice(at);
+    at = end;
+  }
+}
+
 /** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. */
 function importsOf(code: string): Array<{ from: number; to: number; ref: string }> {
   if (!/\b(import|from)\b/.test(code)) return [];
@@ -159,9 +170,10 @@ function importsOf(code: string): Array<{ from: number; to: number; ref: string 
       if (d === -2) continue; // import.meta
       const from = d === -1 ? s - 1 : s;
       const to = d === -1 ? e + 1 : e;
-      // Notes for a bundler may stand before it: import(\/* name *\/ './a.js').
-      const said = /^(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*(["'`])([^"'`\\\n$]+)\1(?:\s|\/\*[^]*?\*\/)*$/.exec(code.slice(from, to));
-      if (said) out.push({ from, to, ref: said[2]! });
+      // Notes for a bundler may stand before it: import(/* name */ './a.js').
+      const text = afterNotes(code.slice(from, to));
+      const said = /^(["'`])([^"'`\\\n$]+)\1/.exec(text);
+      if (said && !afterNotes(text.slice(said[0].length))) out.push({ from, to, ref: said[2]! });
     }
   } catch { /* It is broken, and will say so where it runs. */ }
   return out;
@@ -208,7 +220,8 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
     const path = find(ref, base);
     if (path === null) return null;
     if (!sizes.has(path)) { missing.add(path); return null; }
-    return dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream');
+    // With the part of it that is meant: `icons.svg#check`.
+    return dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream') + (/#.*$/s.exec(ref.trim())?.[0] ?? '');
   };
 
   const replaceAll = async (text: string, re: RegExp, swap: (m: RegExpMatchArray) => Promise<string>): Promise<string> => {
@@ -320,6 +333,10 @@ export async function bundlePage(entry: string, source: SiteSource): Promise<Sit
       el.setAttribute('src', dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
       el.removeAttribute('integrity');
     }
+  }
+  // What a page does on a click or a load is code as well.
+  for (const el of [...doc.querySelectorAll('*')]) {
+    for (const { name, value } of [...el.attributes]) if (/^on[a-z]/i.test(name) && value) el.setAttribute(name, await wire(value, entry));
   }
   for (const el of [...doc.querySelectorAll('img[src], source[src], video[src], audio[src], input[src], video[poster]')]) {
     for (const name of ['src', 'poster']) {
