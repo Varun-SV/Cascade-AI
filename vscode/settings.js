@@ -78,8 +78,9 @@ function runSettings({ secrets }, { window, workspace, env, Uri, ProgressLocatio
 
   /** What goes with a request beside its messages. Without keys here Cascade takes the ones saved for apps. */
   /** `project`: the agents read it. `carried`: a file of it goes along, and nobody reads the project. */
-  async function forRequest(characters, project, carried) {
-    const keys = await read();
+  /** `local`: for the program on this computer, which uses keys from here only when it has none of its own. */
+  async function forRequest(characters, project, carried, local) {
+    const keys = await (local ? read().catch(() => []) : read());
     return {
       ...(keys.length ? { providers: keys.map(({ type, apiKey, baseUrl }) => ({ type, apiKey, ...(baseUrl ? { baseUrl } : {}) })) } : {}),
       cascade: runOptions(workspace.getConfiguration('cascadeAi'), characters, project, carried),

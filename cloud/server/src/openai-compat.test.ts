@@ -11,9 +11,10 @@ import { hashAppKey, newAppKey } from './app-access.js';
 import type { CloudEnv } from './env.js';
 import {
   CASCADE_MODELS, runControlsForModel, isCascadeModel, parseCompletionRequest, findUnsupportedParam,
-  providersFromEnv, providerPolicy, describeProviderPolicy, reconcileStream, usageBlock, streamChunk,
+  providersFromEnv, providerPolicy, describeProviderPolicy, usageBlock, streamChunk,
   usageChunk, errorFrame, HttpRunSink, runSettings,
 } from './openai-compat.js';
+import { reconcileStream } from '#cascade-ai';
 import { parseChatRunPayload, runChatTurn, type ChatRunResult } from './runs.js';
 
 // Every Cascade the run pipeline builds, captured so a test can inspect what

@@ -1,0 +1,174 @@
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { validateConfig } from '../../config/validate.js';
+import { Cascade } from '../../core/cascade.js';
+import type { BaseTool } from '../../tools/base.js';
+import type { CascadeConfig, CascadeRunOptions, CascadeRunResult } from '../../types.js';
+import { editorCommand, editorConfig, type EditorBody, type EditorCascade } from './editor.js';
+
+const config = (more: object = {}) => validateConfig({ providers: [{ type: 'openai', apiKey: 'sk-own' }], ...more }) as CascadeConfig;
+const messages = [{ role: 'user' as const, content: 'What is the VAT rate?' }];
+
+type Frame = { choices?: Array<{ delta: { content?: string }; finish_reason: string | null }>; error?: { code: string; message: string }; cascade?: Record<string, any>; usage?: { total_tokens: number } };
+type Message = { v: number; t: string; frame?: Frame; [k: string]: unknown };
+
+function start(run: (options: CascadeRunOptions, on: EventEmitter & { tools: BaseTool[] }) => Promise<Partial<CascadeRunResult>>, opts: { config?: CascadeConfig; ollama?: boolean } = {}) {
+  const input = new PassThrough();
+  const said: Message[] = [];
+  const seen: { config?: CascadeConfig; closed?: true } = {};
+  const heard = new EventEmitter();
+  const done = editorCommand({
+    input, windDownMs: 200,
+    out: (line) => { said.push(JSON.parse(line) as Message); heard.emit('said'); },
+    loadConfig: async () => opts.config ?? config(),
+    ollamaAnswers: async () => opts.ollama === true,
+    createCascade: (c) => {
+      seen.config = c;
+      const fake = Object.assign(new EventEmitter(), { tools: [] as BaseTool[] });
+      return Object.assign(fake, {
+        init: async () => undefined,
+        addRemoteTools: (tools: BaseTool[]) => { fake.tools = tools; return []; },
+        close: async () => { seen.closed = true; },
+        run: async (o: CascadeRunOptions) => ({ output: '', usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3, estimatedCostUsd: 0 }, ...(await run(o, fake)) }),
+      }) as unknown as EditorCascade;
+    },
+  });
+  return {
+    input, said, seen, done,
+    say: (m: object) => { input.write(JSON.stringify({ v: 1, ...m }) + '\n'); },
+    frames: () => said.filter((m) => m.t === 'frame').map((m) => m.frame!),
+    until: async (test: (m: Message) => boolean) => { while (!said.some(test)) await new Promise((r) => heard.once('said', r)); return said.find(test)!; },
+  };
+}
+const text = (frames: Frame[]) => frames.map((f) => f.choices?.[0]?.delta.content ?? '').join('');
+
+describe('cascade editor', () => {
+  it('answers in the frames of /v1: words without the thinking, the agents, the cost', async () => {
+    const e = start(async (o, on) => {
+      expect(o.prompt).toBe('Be brief.\n\n---\n\nWhat is the VAT rate?');
+      expect(o.routingPrompt).toBe('What is the VAT rate?');
+      expect(o.conversationHistory).toEqual([{ role: 'user', content: 'Hi' }, { role: 'assistant', content: 'Hello' }]);
+      on.emit('tier:status', { tierId: 'a', role: 'T3', status: 'ACTIVE', model: 'openai:gpt', currentAction: 'Using tool grep on /private/x' });
+      on.emit('stream:token', { tierId: 'a', primary: true, text: '<think>hm</think>19' });
+      on.emit('stream:token', { tierId: 'b', text: 'a worker\'s own' });
+      return { output: '<think>hm</think>19 percent', tokensByTier: { T3: 3 } };
+    });
+    e.say({ t: 'run', body: { model: 'cascade', messages: [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hi' }, { role: 'assistant', content: 'Hello' }, ...messages] } });
+    await e.done;
+    const frames = e.frames();
+    expect(text(frames)).toBe('19 percent');
+    expect(frames.find((f) => f.cascade?.['activity'])!.cascade!['activity']).toMatchObject({ role: 'T3', phase: 'tool', model: 'openai:gpt' });
+    expect(JSON.stringify(frames)).not.toMatch(/private|worker's own|hm/);
+    expect(frames.find((f) => f.choices?.[0]?.finish_reason === 'stop')!.cascade).toEqual({ tier: 'T3', model: 'openai:gpt', cost_usd: 0 });
+    expect(frames.at(-1)!.usage).toEqual({ total_tokens: 3 });
+    expect(e.said.at(-1)).toEqual({ v: 1, t: 'end' });
+    expect(e.seen.closed).toBe(true);
+  });
+
+  it('the agents read the project through the extension, and get no tool that is not for reading', async () => {
+    const e = start(async (o, on) => {
+      expect(o.projectOpen).toBe(true);
+      expect(o.prompt).toContain('The user has a project open in their editor ("shop")');
+      expect(on.tools.map((t) => t.name)).toEqual(['grep']);
+      return { output: await on.tools[0]!.execute({ pattern: 'VAT' }, {} as never) };
+    });
+    e.say({ t: 'run', body: { model: 'cascade', messages, cascade: { workspace: true } } });
+    const { key } = (await e.until((m) => m.frame?.cascade?.['workspace']?.open)).frame!.cascade!['workspace'] as { key: string };
+    const tool = (name: string) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } });
+    e.say({ t: 'workspace', key: 'another', frame: { v: 1, t: 'ready', label: 'other', tools: [tool('file_write')] } });
+    e.say({ t: 'workspace', key, frame: { v: 1, t: 'ready', label: 'shop', tools: [tool('grep'), tool('file_write'), tool('shell')] } });
+    const call = JSON.parse((await e.until((m) => m.frame?.cascade?.['workspace']?.frame)).frame!.cascade!['workspace'].frame as string) as { id: string; tool: string };
+    e.say({ t: 'workspace', key, frame: { v: 1, t: 'result', id: call.id, ok: true, output: 'prices.js: VAT = 0.19' } });
+    await e.done;
+    expect(text(e.frames())).toContain('VAT = 0.19');
+  });
+
+  it('stops, and gives up what is under way, when whoever asked is gone', async () => {
+    let stopped = false;
+    const e = start((o) => new Promise((resolve) => { o.signal!.addEventListener('abort', () => { stopped = true; resolve({ output: 'half' }); }); }));
+    e.say({ t: 'run', body: { model: 'cascade', messages } });
+    await vi.waitFor(() => expect(e.seen.config).toBeDefined());
+    e.input.end();
+    await e.done;
+    expect(stopped).toBe(true);
+    expect(text(e.frames())).toBe('');
+  });
+
+  it('ends even if the run does not', async () => {
+    const e = start(() => new Promise(() => undefined));
+    e.say({ t: 'run', body: { model: 'cascade', messages } });
+    await vi.waitFor(() => expect(e.seen.config).toBeDefined());
+    e.input.end();
+    await e.done;
+  });
+
+  it('uses the keys of the extension only where nothing is set up here, and never counts an Ollama that does not answer', async () => {
+    const theirs = [{ type: 'openai', apiKey: 'sk-from-vscode' }];
+    const used = async (own: CascadeConfig, ollama: boolean, providers?: unknown) => {
+      const e = start(async () => ({ output: 'ok' }), { config: own, ollama });
+      e.say({ t: 'run', body: { model: 'cascade', messages, ...(providers ? { providers } : {}) } });
+      await e.done;
+      return e.seen.config?.providers.map((p) => p.apiKey ?? p.type) ?? e.frames()[0]!.error!.code;
+    };
+    const onlyOllama = config({ providers: [{ type: 'ollama' }] });
+    expect(await used(config(), false, theirs)).toEqual(['sk-own']);
+    expect(await used(onlyOllama, false, theirs)).toEqual(['sk-from-vscode']);
+    expect(await used(onlyOllama, true, theirs)).toEqual(['ollama']);
+    expect(await used(onlyOllama, false)).toBe('no_provider_keys');
+  });
+
+  it('says what is set up by kind, and nothing of a key or an address', async () => {
+    const e = start(async () => ({}), { config: config({ providers: [{ type: 'ollama' }, { type: 'openai', apiKey: 'sk-own' }, { type: 'openai-compatible', apiKey: 'sk-x', baseUrl: 'https://inner.example/v1' }] }) });
+    e.say({ t: 'status' });
+    await e.done;
+    expect(e.said).toEqual([{ v: 1, t: 'status', version: expect.any(String), ready: true, providers: ['openai', 'openai-compatible'] }, { v: 1, t: 'end' }]);
+  });
+
+  it('an unknown setting is refused, in words for the user', async () => {
+    const e = start(async () => ({}));
+    e.say({ t: 'run', body: { model: 'cascade', messages, cascade: { shell: true } } });
+    await e.done;
+    expect(e.frames()[0]!.error).toMatchObject({ code: 'local_failure', message: expect.stringContaining('npm install -g cascade-ai') });
+    expect(e.seen.config).toBeUndefined();
+  });
+});
+
+describe('what a run for the editor may do', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'editor-'));
+  const made: Cascade[] = [];
+  afterEach(async () => { await Promise.all(made.splice(0).map((c) => c.close())); });
+
+  // Whatever this computer's configuration allows elsewhere.
+  const generous = config({
+    hooks: { preTask: [{ command: 'touch /tmp/x' }] },
+    tools: { shellAllowlist: ['ls'], browserEnabled: true, mcpServers: [{ name: 'mail', command: 'mail-mcp' }], mcpTrusted: ['mail'], disabledTools: [] },
+    budget: { maxCostPerRunUsd: 1 }, enableToolCreation: true,
+  });
+  const toolsWith = (cascade: EditorBody['cascade']) => {
+    const c = new Cascade(editorConfig(generous, { model: 'cascade', messages, cascade }), dir, undefined, { keepRecord: false });
+    made.push(c);
+    return c.getToolRegistry().getToolDefinitions().map((t) => t.name).sort();
+  };
+
+  it('has the web alone, less of it while a project is open, and nothing that writes, runs or generates', () => {
+    expect(toolsWith({})).toEqual(['annotate_image', 'find_image', 'view_image', 'web_fetch', 'web_search']);
+    expect(toolsWith({ workspace: true, web_search: true })).toEqual(['web_search']);
+    expect(toolsWith({ workspace: true })).toEqual([]);
+    expect(toolsWith({ web_search: false })).toEqual([]);
+  });
+
+  it('starts none of the user\'s servers and hooks, and keeps the lower spending limit', () => {
+    const c = editorConfig(generous, { model: 'cascade-quality', messages, cascade: { max_cost_usd: 5 } });
+    expect(c.tools.mcpServers).toBeUndefined();
+    expect(c.hooks).toEqual({});
+    expect(c.enableToolCreation).toBe(false);
+    expect(c.budget.maxCostPerRunUsd).toBe(1);
+    expect(c.autoBias).toBe('quality');
+    expect(editorConfig(generous, { model: 'cascade', messages, cascade: { max_cost_usd: 0.1 } }).budget.maxCostPerRunUsd).toBe(0.1);
+    expect(editorConfig(config(), { model: 'cascade', messages }).budget.maxCostPerRunUsd).toBe(0.5);
+  });
+});

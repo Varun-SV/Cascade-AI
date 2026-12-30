@@ -102,7 +102,7 @@ test('only a valid loopback port can select the local dashboard', () => {
 });
 
 // A small in-memory VS Code host. Every network call is captured here.
-function host(more) {
+function host(more, local) {
   const handlers = new Map(), saved = new Map(), calls = [], panels = [], notices = [], commands = [];
   const subscriptions = [];
   const selection = { start: { line: 1 }, end: { line: 4, character: 0 }, isEmpty: false, isEqual: other => selection === other };
@@ -147,7 +147,7 @@ function host(more) {
     },
   };
   const net = { send: async () => success() };
-  register(ctx, api, async (url, opts) => { calls.push({ url, opts }); return net.send(url, opts); });
+  register(ctx, api, async (url, opts) => { calls.push({ url, opts }); return net.send(url, opts); }, local);
   const run = name => handlers.get('cascadeAi.' + name)();
   return { ui, api, doc, calls, panels, notices, commands, handlers, net, saved, subscriptions, run };
 }
@@ -162,6 +162,40 @@ test('all manifest commands activate and the offline demo needs no key or reques
   assert.equal(h.panels[0].options.enableCommandUris, false);
   assert.equal(h.panels[0].webview.html, report(demo));
   assert.ok(h.panels[0].webview.html.includes('NaN'));
+});
+
+test('on this computer everything goes to the program there, without an account, and signing in goes back to cascadeai.in', async () => {
+  const kept = new Map(), sent = [];
+  const local = { program: () => undefined, dispose() {}, status: async () => ({ state: 'ready', version: '1.8.0', providers: ['chatgpt'] }), send: async (url, opts) => { sent.push({ url, opts }); return success(); } };
+  const h = host({ workspaceState: { get: k => kept.get(k), update: async (k, v) => void kept.set(k, v) } }, local);
+  const settings = { runOn: 'computer' };
+  h.api.ConfigurationTarget = { Global: 1 };
+  h.api.workspace.getConfiguration = () => ({ get: (name, other) => settings[name] ?? other, update: async (name, value, target) => { assert.equal(target, 1); settings[name] = value; } });
+  const posted = [];
+  let receive;
+  const nothing = { dispose() {} };
+  h.ui.onDidChangeActiveTextEditor = () => nothing;
+  h.ui.provider.resolveWebviewView({ visible: true, onDidChangeVisibility: () => nothing, onDidDispose: () => nothing,
+    webview: { cspSource: 'x', asWebviewUri: u => u, onDidReceiveMessage: fn => { receive = fn; return nothing; }, postMessage: async m => posted.push(m) } });
+  receive({ type: 'ready' });
+  for (let i = 0; i < 50 && posted.at(-1)?.place?.state !== 'ready'; i++) await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual([posted.at(-1).account, posted.at(-1).place.providers], ['computer', ['chatgpt']]);
+
+  const asks = [];
+  h.ui.showWarningMessage = async (message, { detail }) => { asks.push(message + ' ' + detail); return 'Send selection'; };
+  await h.run('review');
+  receive({ type: 'send', mode: 'cascade', question: 'What is a mean?' });
+  for (let i = 0; i < 50 && sent.length < 2; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(h.calls.length, 0);
+  assert.equal(sent.length, 2);
+  assert.match(asks[0], /to your AI providers\?/);
+  assert.doesNotMatch(asks[0], /cascadeai\.in|Cascade history/);
+  assert.equal(h.panels.length, 1);
+
+  await h.run('setKey');
+  assert.equal(settings.runOn, 'cascade');
+  await h.run('review');
+  assert.deepEqual([sent.length, h.calls.length], [2, 1]);
 });
 
 test('declining confirmation or switching selections sends nothing', async () => {

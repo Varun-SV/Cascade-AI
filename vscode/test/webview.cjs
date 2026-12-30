@@ -80,7 +80,7 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     await counts(page.locator('#example .agent'), 4);
     assert.equal((await last()).type, 'ready', 'Preview stays in the sidebar');
     await click('#back');
-    for (const action of ['demo', 'signIn', 'google', 'github', 'setKey', 'guide']) {
+    for (const action of ['demo', 'signIn', 'google', 'github', 'setKey', 'here', 'guide']) {
       await click('#welcome [data-action=' + action + ']');
       assert.equal((await last()).type, action);
     }
@@ -251,6 +251,31 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
       await click('#accountPage [data-action=' + type + ']');
       assert.equal((await last()).type, type);
     }
+    // On this computer: what is in use stands by the message box, or what is missing and how to get it.
+    const row = page.locator('#place');
+    assert.ok(!await row.isVisible());
+    const onComputer = { chat, account: 'computer', keys: 0 };
+    for (const [place, text, label, action] of [
+      [{ state: 'ready', providers: ['chatgpt', 'openai'], version: '1.8.0' }, 'Using ChatGPT plan', 'Manage usage', 'usage'],
+      [{ state: 'ready', providers: ['openai'], version: '1.8.0' }, 'On this computer', 'Models', 'where'],
+      [{ state: 'empty', providers: [], version: '1.8.0' }, 'No AI provider is set up on this computer.', 'Set up', 'here'],
+      [{ state: 'missing' }, 'The Cascade terminal program is not installed.', 'Set up', 'here'],
+      [{ state: 'old', version: '1.7.2' }, 'Cascade on this computer is too old.', 'Update', 'here'],
+    ]) {
+      await post({ ...onComputer, place });
+      assert.equal((await row.textContent()).trim(), text + ' ' + label);
+      await row.locator('button').click();
+      assert.equal((await last()).type, action);
+      for (const width of [180, 240, 320]) await widthCheck(width);
+      if (action === 'usage') await capture('computer');
+    }
+    await post({ ...onComputer, place: { state: 'ready', providers: ['chatgpt'], version: '1.8.0' } });
+    assert.equal(await page.locator('#reach').textContent(), 'Sent to your AI providers');
+    await click('#account');
+    assert.ok(!await page.locator('#disconnect').isVisible());
+    await capture('computer-account');
+    await click('#accountPage [data-action=where]');
+    assert.equal((await last()).type, 'where');
     await post({ chat });
     assert.equal(await page.locator('#turns').textContent(), '');
     await page.goto(root + '/report');

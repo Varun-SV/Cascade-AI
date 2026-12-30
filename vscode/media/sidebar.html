@@ -36,6 +36,9 @@
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38l-.01-1.49c-2.23.49-2.7-.94-2.7-.94-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49l-.01 2.29c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>GitHub
         </button>
         <button class="link" data-action="setKey">Use an app key</button>
+        <div class="divider">or without an account</div>
+        <button class="provider" data-action="here" data-icon="computer">Run on this computer</button>
+        <p class="small">With your ChatGPT plan, GitHub Copilot or provider keys, through the Cascade terminal program.</p>
         <p class="small">Sign-in opens your browser. Review the account before approving access.</p>
       </div>
       <div id="pending" hidden>
@@ -87,6 +90,7 @@
           <div class="small">Snapshots stay attached until removed or you switch chats.</div>
         </div>
       </div>
+      <div class="small" id="place" hidden><span></span> <button type="button" class="link"></button></div>
       <div class="small" id="help" title="Enter to send · Shift+Enter for a new line"><span id="reach">Sent to Cascade</span> · Provider charges may apply</div>
     </form>
   </main>
@@ -109,7 +113,9 @@
       <div id="connected">
         <button data-action="check" data-icon="pulse">Check connection</button>
         <button data-action="signOut" data-icon="exit" id="disconnect">Sign out</button>
-        <p class="small">Signing out keeps this workspace’s chats. Clear history before sharing this computer.</p>
+        <p class="small" id="keeps">Signing out keeps this workspace’s chats. Clear history before sharing this computer.</p>
+        <button data-action="where" data-icon="computer">Where Cascade runs</button>
+        <p class="small" id="runsOn"></p>
       </div>
       <h3>AI providers and settings</h3>
       <button data-action="keys" data-icon="key">Provider keys</button>

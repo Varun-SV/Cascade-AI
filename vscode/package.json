@@ -66,6 +66,12 @@
         "icon": "$(beaker)"
       },
       {
+        "command": "cascadeAi.where",
+        "category": "Cascade AI",
+        "title": "Where Cascade Runs",
+        "icon": "$(server-environment)"
+      },
+      {
         "command": "cascadeAi.keys",
         "category": "Cascade AI",
         "title": "Provider Keys",
@@ -232,6 +238,25 @@
     "configuration": {
       "title": "Cascade AI",
       "properties": {
+        "cascadeAi.runOn": {
+          "type": "string",
+          "enum": [
+            "cascade",
+            "computer"
+          ],
+          "enumItemLabels": [
+            "cascadeai.in",
+            "This computer"
+          ],
+          "enumDescriptions": [
+            "You sign in to Cascade. Nothing to install",
+            "The Cascade terminal program that is installed here, with your ChatGPT plan, GitHub Copilot or provider keys"
+          ],
+          "default": "cascade",
+          "scope": "application",
+          "order": 0,
+          "markdownDescription": "Where Cascade runs. **Cascade AI: Where Cascade Runs** helps you set it up."
+        },
         "cascadeAi.spendingLimit": {
           "type": "number",
           "default": 0,
@@ -298,6 +323,13 @@
           "scope": "application",
           "description": "Local port used by cascade dashboard. Only the IPv4 loopback address is supported.",
           "order": 9
+        },
+        "cascadeAi.program": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "order": 8,
+          "markdownDescription": "The full path of the `cascade` program on this computer, or of its `bin/cascade.js`. Only needed if it is not found by itself."
         }
       }
     },
@@ -309,7 +341,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs",
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs test/local.test.cjs",
     "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
   },
   "icon": "media/icon.png",

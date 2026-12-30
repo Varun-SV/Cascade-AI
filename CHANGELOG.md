@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **VS Code: run on this computer.** The extension can use the Cascade terminal program instead of cascadeai.in, and with it your ChatGPT plan, GitHub Copilot, your provider keys or Ollama. No account is needed and nothing goes to cascadeai.in. Choose it on the start page, or with **Cascade AI: Where Cascade Runs**. The agents can do what they could before: read the project where you allow it, and nothing else.
+
+## 1.7.2 - 2026-12-30
+
+### Added
 - **VS Code extension:** it is on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=varunsv.cascade-ai-vscode), and each release updates it there and brings it as a file, `cascade-ai-vscode-<version>.vsix`. From now on it has the same version as the rest of Cascade.
 
 ### Fixed

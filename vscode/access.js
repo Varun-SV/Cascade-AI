@@ -7,6 +7,7 @@ const { Worker } = require('node:worker_threads');
 const { workspaceEndpoint } = require('./cascade');
 const { tools } = require('./project');
 const { searchesWithProject } = require('./settings');
+const { here } = require('./local');
 
 const accessKey = 'cascadeAi.projectAccess.v1';
 const callLimit = 25000;
@@ -84,7 +85,7 @@ function projectAccess({ workspaceState }, { workspace, window }) {
     const choice = await window.showWarningMessage('Let Cascade’s agents read this project?', { modal: true, detail: [
       folders.map(f => '“' + f.name + '”').join(', '),
       '',
-      'They list folders, search, and read the files your questions need. What they read goes to Cascade and your AI providers, and can cost more.',
+      'They list folders, search, and read the files your questions need. What they read goes to ' + (owner === here.id ? '' : 'Cascade and ') + 'your AI providers, and can cost more.',
       '',
       'Left out: hidden files, what .gitignore lists, and files that usually hold secrets. Text that looks like a key is hidden. They cannot change or run anything.',
       '',
