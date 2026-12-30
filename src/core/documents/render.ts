@@ -242,7 +242,23 @@ export async function renderDocx(md: string, opts: RenderOptions = {}): Promise<
     }
   }
 
+  const heading = (color: string, before: number, run: { size?: number; italics?: boolean } = {}) => ({
+    run: { font: 'Arial', color, ...run },
+    paragraph: { spacing: { before, after: 120 }, keepNext: true },
+  });
   const doc = new Document({
+    // Said here, all of it: a heading style without a font and spacing is filled in by the program
+    // that opens the file, or not at all, and then it sticks to the text around it.
+    styles: {
+      default: {
+        heading1: heading('2E74B5', 240, { size: 32 }),
+        heading2: heading('2E74B5', 200, { size: 26 }),
+        heading3: heading('1F4D78', 140, { size: 24 }),
+        heading4: heading('2E74B5', 120, { italics: true }),
+        heading5: heading('2E74B5', 120),
+        heading6: heading('1F4D78', 60),
+      },
+    },
     numbering: {
       config: [{ reference: 'ol', levels: [{ level: 0, format: 'decimal', text: '%1.', alignment: AlignmentType.START }] }],
     },
