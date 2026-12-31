@@ -544,6 +544,32 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(files.sort()).toEqual(['fonts/other.ttf', 'fonts/own.woff2', 'index.html', 'models/cup.glb', 'notes.bin', 'x.wasm']);
   });
 
+  it('leaves URL lookalikes inside quoted CSS and comments alone', async () => {
+    const literal = String.raw`p::before{content:"url(icon.svg)"} b{--caption:'url("icon.svg")'} i{content:"say \"url(icon.svg)\""}
+      /* url(missing.svg) @import "comment.css"; image-set("ignored.svg" 1x) */
+      u{--choice:"image-set('ignored.svg' 1x)";--example:'@import "hidden.css";'}`;
+    const { html, files, missing } = await bundlePage('index.html', site({
+      'index.html': `<style>${literal}</style><p style="--caption:'url(icon.svg)'">Hello</p>`,
+      'icon.svg': 'icon', 'hidden.css': 'a{}', 'comment.css': 'b{}', 'ignored.svg': 'unused',
+    }));
+    expect(files).toEqual(['index.html']);
+    expect(missing).toEqual([]);
+    expect(parsed(html).querySelector('style')!.textContent).toBe(literal);
+    expect(parsed(html).querySelector('p')!.getAttribute('style')).toBe("--caption:'url(icon.svg)'");
+  });
+
+  it('resolves real imports and pictures beside quoted CSS examples', async () => {
+    const example = `p::before{content:'url(icon.svg)'} /* @import "missing.css"; */`;
+    const { html, missing } = await bundlePage('index.html', site({
+      'index.html': '<link rel="stylesheet" href="main.css">',
+      'main.css': `@import "part.css"; a{background:image-set("icon.svg" 1x,url("icon.svg") 2x)}`,
+      'part.css': `${example} b{background:url(icon.svg)}`, 'icon.svg': 'icon',
+    }));
+    expect(missing).toEqual([]);
+    const url = `url("data:image/svg+xml;base64,${btoa('icon')}")`;
+    expect(decoded(parsed(html).querySelector('link')!.href)).toBe(`${example} b{background:${url}} a{background:image-set(${url} 1x,${url} 2x)}`);
+  });
+
   it('decodes CSS escapes in imports and local URLs before resolving them', async () => {
     const { html, files, missing } = await bundlePage('index.html', site({
       'index.html': '<link rel="stylesheet" href="css/main.css">',

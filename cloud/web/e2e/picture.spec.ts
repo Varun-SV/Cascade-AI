@@ -31,6 +31,10 @@ const mine = '<style>p{font:30px Mine,monospace}</style><p>Fonts differ</p>';
 
 const same: Array<[name: string, html: string, plain: string, other: string]> = [
   ['a broad important rule that matches the element measuring defaults', `<style>div:nth-of-type(1){background-color:red!important}</style>${dot}`, `<style>#d{background-color:red}</style>${dot}`, dot],
+  ['quoted CSS captions next to an actual image',
+    `<style>/* It's text: url(missing.svg) */ p{--caption:"url(dot.svg)"}p::before{content:"url(dot.svg)"}p::after{content:var(--caption)}i{display:block;width:40px;height:40px;background:url(dot.svg)}</style><p> / </p><i></i>`,
+    '<p>url(dot.svg) / url(dot.svg)</p><img style="display:block" src="dot.svg">',
+    '<p> / </p><img style="display:block" src="dot.svg">'],
   ['a page from right to left', `<html dir="rtl"><body>${text}`, `<html><body dir="rtl">${text}`, `<html><body>${text}`],
   ['a narrow page from right to left', `<html dir="rtl"><body style="max-width:200px;margin:0">${text}`, `<html><body dir="rtl" style="max-width:200px;margin:0 0 0 auto">${text}`, `<html dir="rtl"><body>${text}`],
   ['a list that is scrolled', `${box(rows(0, 20))}<script>b.scrollTop = 300</script>`, box(rows(10, 20)), box(rows(0, 20))],
@@ -341,15 +345,16 @@ test('edits to existing CSS rules load local pictures in the live page and its s
   await page.addScriptTag({ content: code });
   const result = await page.evaluate(async (hero) => {
     const { bundlePage, checkPage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string; problems: string[]; blocked: string[] }>; outerPage: (html: string) => string } }).preview;
-    const cards = '<style>div{display:inline-block;width:40px;height:40px}</style>' + '<div></div>'.repeat(6);
+    const cards = '<style>div{display:inline-block;width:40px;height:40px}</style>' + '<div></div>'.repeat(8);
     const bundle = async (styles: string) => {
       const files: Record<string, string> = { 'index.html': `<!doctype html>${cards}${styles}`, 'hero.svg': hero };
       return (await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html;
     };
     // The first !important rule also matches the hidden div used to measure defaults.
-    const html = await bundle(`<style id="rules">div:nth-of-type(1){}div:nth-of-type(2){}div:nth-of-type(3){}div:nth-of-type(4){}div:nth-of-type(5){}div:nth-of-type(6){}</style>
+    const rules = Array.from({ length: 8 }, (_, i) => `div:nth-of-type(${i + 1}){}`).join('');
+    const html = await bundle(`<style id="rules">${rules}</style>
       <script>
-        const [one, two, three, four, five, six] = document.getElementById('rules').sheet.cssRules;
+        const [one, two, three, four, five, six, seven, eight] = document.getElementById('rules').sheet.cssRules;
         const value = 'url("hero.svg")';
         one.style.setProperty('background-image', value, 'important');
         two.style.backgroundImage = value;
@@ -357,6 +362,10 @@ test('edits to existing CSS rules load local pictures in the live page and its s
         four.style.cssText = 'background:' + value;
         five.style = 'background:' + value;
         six.style.background = value;
+        // The final letter of "hero" is a CSS hex escape with a terminator.
+        const escaped = 'her' + String.fromCharCode(92) + '6f .svg';
+        seven.style.backgroundImage = 'url("' + escaped + '")';
+        eight.style.setProperty('background-image', 'url(' + escaped + ')');
         document.body.dataset.priority = one.style.getPropertyPriority('background-image');
         const detached = document.createElement('span').style;
         detached.backgroundImage = value;
@@ -369,15 +378,15 @@ test('edits to existing CSS rules load local pictures in the live page and its s
     frame.setAttribute('sandbox', 'allow-scripts allow-forms');
     frame.srcdoc = outerPage(html);
     document.body.append(frame);
-    const { picture, problems, blocked } = await checkPage(html, { width: 300, height: 70 });
-    const plain = await checkPage(await bundle('<style>div{background:url(hero.svg)}</style>'), { width: 300, height: 70 });
+    const { picture, problems, blocked } = await checkPage(html, { width: 360, height: 70 });
+    const plain = await checkPage(await bundle('<style>div{background:url(hero.svg)}</style>'), { width: 360, height: 70 });
     return { same: picture === plain.picture, problems, blocked };
   }, DOT);
   const site = page.frameLocator('iframe[title="Preview"]').frameLocator('iframe');
   await expect(site.locator('body')).toHaveAttribute('data-priority', 'important');
   await expect(site.locator('body')).toHaveAttribute('data-detached', 'url("hero.svg")');
   await expect(site.locator('body')).toHaveAttribute('data-caption', '"url(hero.svg)"');
-  expect(await site.locator('div').evaluateAll((cards) => cards.map((d) => getComputedStyle(d).backgroundImage.includes('data:image/svg+xml')))).toEqual([true, true, true, true, true, true]);
+  expect(await site.locator('div').evaluateAll((cards) => cards.map((d) => getComputedStyle(d).backgroundImage.includes('data:image/svg+xml')))).toEqual(Array(8).fill(true));
   expect(result).toEqual({ same: true, problems: [], blocked: [] });
 });
 

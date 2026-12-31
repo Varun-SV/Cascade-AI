@@ -795,20 +795,32 @@ function run(input: HarnessInput): void {
     if (src !== undefined) sound.src = src;
     return sound;
   } as unknown as typeof Audio;
-  /** What came as text, by a parser: pictures, and those of a style. */
-  const inStyle = (css: string): string => inUrls(inSets(/@import/i.test(css) ? css.replace(/(@import\s+)(?:"([^"\n]*)"|'([^'\n]*)')/gi, (whole: string, begin: string, a?: string, b?: string) => {
-    const ref = a ?? b ?? '';
-    return asset(ref) === ref ? whole : `${begin}url("${asset(ref)}")`;
-  }) : css));
-  // As in bundle.ts (inSets): this function runs in the page, and has nothing but itself.
-  const inSets = (css: string): string => (/image-set\(/i.test(css) ? css.replace(/image-set\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\([^()]*\))*\))*\)/gi, (all) => all.replace(/([(,]\s*)("[^"\n]*"|'[^'\n]*')/g, (whole: string, before: string, name: string, at: number) => (/type$/i.test(all.slice(0, at)) || /url$/i.test(all.slice(0, at)) ? whole : `${before}url(${name})`))) : css);
-  // A quoted caption or custom property can contain text that looks like a URL.
-  const inUrls = (css: string): string => (/url\(/i.test(css) ? css.replace(/"[^"\\\n]*(?:\\[\s\S][^"\\\n]*)*"|'[^'\\\n]*(?:\\[\s\S][^'\\\n]*)*'|url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi, (whole: string, a?: string, b?: string, c?: string) => {
-    const ref = a ?? b ?? c;
-    if (!ref) return whole;
-    const url = asset(ref);
-    return url === ref ? whole : `url("${url}")`;
-  }) : css);
+  // As in bundle.ts, a quoted caption or comment is not a resource. This
+  // function runs inside the page and cannot import the bundler's expressions.
+  const cssString = /"[^"\\\r\n\f]*(?:\\(?:\r\n|[\s\S])[^"\\\r\n\f]*)*"|'[^'\\\r\n\f]*(?:\\(?:\r\n|[\s\S])[^'\\\r\n\f]*)*'/;
+  const cssBare = /(?=[^"'()\s])[^"'()\\\s]*(?:\\(?:[a-f\d]{1,6}(?:\r\n|[ \t\r\n\f])|[^\r\n\f])[^"'()\\\s]*)*/;
+  const outside = (pattern: string) => new RegExp(String.raw`${cssString.source}|\/\*[\s\S]*?(?:\*\/|$)|${pattern}`, 'gi');
+  const cssSet = outside(String.raw`(image-set\((?:[^()"']|${cssString.source}|\((?:[^()"']|${cssString.source}|\([^()]*\))*\))*\))`);
+  const cssChoice = outside(String.raw`([(,]\s*)(${cssString.source})`);
+  const cssFile = outside(String.raw`(@import\s+)(${cssString.source})|url\(\s*(${cssString.source}|${cssBare.source})\s*\)`);
+  const inStyle = (css: string): string => {
+    if (/image-set\(/i.test(css)) css = css.replace(cssSet, (all, set?: string) => !set ? all : set.replace(cssChoice, (whole, before: string, name: string, at: number) =>
+      (!name || /(?:type|url)$/i.test(set.slice(0, at)) ? whole : `${before}url(${name})`)));
+    if (!/@import|url\(/i.test(css)) return css;
+    return css.replace(cssFile, (whole: string, begin?: string, name?: string, value?: string) => {
+      const token = name ?? value;
+      if (!token) return whole;
+      const raw = /^["']/.test(token) ? token.slice(1, -1) : token;
+      const ref = raw.replace(/\\(?:([a-f\d]{1,6})(?:\r\n|[ \t\r\n\f])?|\r\n|[\r\n\f]|([\s\S]))/gi, (_, hex?: string, literal?: string) => {
+        if (!hex) return literal ?? '';
+        const point = parseInt(hex, 16);
+        return !point || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff) ? '\ufffd' : String.fromCodePoint(point);
+      });
+      const url = asset(ref);
+      // Decoding a fragment must not let it terminate the CSS string or the style element.
+      return url === ref ? whole : `${begin ?? ''}url("${url.replace(/["\\<\r\n\f]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' ')}")`;
+    });
+  };
   // Styles and fonts that a script makes without an element.
   for (const name of ['insertRule', 'replace', 'replaceSync'] as const) {
     const own = CSSStyleSheet.prototype[name] as (this: CSSStyleSheet, css: string, ...more: unknown[]) => unknown;

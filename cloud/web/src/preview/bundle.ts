@@ -156,12 +156,20 @@ export function resolveRef(ref: string, base: string): string | null {
 // Match ordinary text in runs so long data URLs do not use a stack frame per character.
 const CSS_STRING = /"[^"\\\r\n\f]*(?:\\(?:\r\n|[\s\S])[^"\\\r\n\f]*)*"|'[^'\\\r\n\f]*(?:\\(?:\r\n|[\s\S])[^'\\\r\n\f]*)*'/;
 const CSS_BARE = /(?=[^"'()\s])[^"'()\\\s]*(?:\\(?:[a-f\d]{1,6}(?:\r\n|[ \t\r\n\f])|[^\r\n\f])[^"'()\\\s]*)*/;
-const CSS_URL = new RegExp(String.raw`url\(\s*(${CSS_STRING.source}|${CSS_BARE.source})\s*\)`, 'gi');
-const CSS_IMPORT = new RegExp(String.raw`@import\s+(?:${CSS_URL.source}|(${CSS_STRING.source}))([^;{}]{0,1000})(?:;|$)`, 'gi');
+// Consume a comment or string as a whole before matching the next resource.
+// Only an actual resource supplies captures, including its own quoted name.
+const outside = (pattern: string) => new RegExp(String.raw`${CSS_STRING.source}|\/\*[\s\S]*?(?:\*\/|$)|${pattern}`, 'gi');
+const urlToken = String.raw`url\(\s*(${CSS_STRING.source}|${CSS_BARE.source})\s*\)`;
+const CSS_URL = outside(urlToken);
+const CSS_IMPORT = outside(String.raw`@import\s+(?:${urlToken}|(${CSS_STRING.source}))([^;{}]{0,1000})(?:;|$)`);
+function* cssTokens(text: string, pattern: RegExp): Generator<RegExpMatchArray> {
+  for (const m of text.matchAll(pattern)) if (m[1] !== undefined || m[2] !== undefined) yield m;
+}
 /** A choice of pictures by the screen. In it, an address may stand in quotes alone, which is the same as within url(). What stands in type() is none. */
-const CSS_SET = new RegExp(String.raw`image-set\((?:[^()"']|${CSS_STRING.source}|\((?:[^()"']|${CSS_STRING.source}|\([^()]*\))*\))*\)`, 'gi');
-const CSS_CHOICE = new RegExp(String.raw`([(,]\s*)(${CSS_STRING.source})`, 'g');
-const inSets = (css: string): string => css.replace(CSS_SET, (all) => all.replace(CSS_CHOICE, (whole, before: string, name: string, at: number) => (/type$/i.test(all.slice(0, at)) || /url$/i.test(all.slice(0, at)) ? whole : `${before}url(${name})`)));
+const CSS_SET = outside(String.raw`(image-set\((?:[^()"']|${CSS_STRING.source}|\((?:[^()"']|${CSS_STRING.source}|\([^()]*\))*\))*\))`);
+const CSS_CHOICE = outside(String.raw`([(,]\s*)(${CSS_STRING.source})`);
+const inSets = (css: string): string => !/image-set\(/i.test(css) ? css : css.replace(CSS_SET, (all, set?: string) => !set ? all : set.replace(CSS_CHOICE, (whole, before: string, name: string, at: number) =>
+  (!name || /(?:type|url)$/i.test(set.slice(0, at)) ? whole : `${before}url(${name})`)));
 
 const unquote = (token: string): string => /^["']/.test(token) ? token.slice(1, -1) : token;
 /** Resolve the decoded name but keep the original spelling for external URLs. */
@@ -337,7 +345,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const replaceAll = async (text: string, re: RegExp, swap: (m: RegExpMatchArray) => Promise<string>): Promise<string> => {
     let out = '';
     let at = 0;
-    for (const m of text.matchAll(re)) { out += text.slice(at, m.index) + await swap(m); at = m.index! + m[0].length; }
+    for (const m of cssTokens(text, re)) { out += text.slice(at, m.index) + await swap(m); at = m.index! + m[0].length; }
     return out + text.slice(at);
   };
   /** `//host/a.png` takes its scheme from where it stands. What is given as data has none, so it is written out. */
@@ -345,7 +353,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const css = async (text: string, base: string, seen: readonly string[] = []): Promise<string> => {
     const own = inSets(text);
     const imports: Array<{ from: number; to: number; keep?: string; inner?: string; rest?: string }> = [];
-    for (const m of own.matchAll(CSS_IMPORT)) {
+    for (const m of cssTokens(own, CSS_IMPORT)) {
       const at = { from: m.index!, to: m.index! + m[0].length };
       const token = m[1] ?? m[2]!;
       const ref = cssRef(token);
@@ -356,7 +364,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (seen.includes(path) || !sizes.has(path)) imports.push({ ...at, keep: '' }); else imports.push({ ...at, inner: await css(await textOf(path), path, [...seen, path]), rest: m[3]! });
     }
     // An import counts only before all rules. So where one leads elsewhere, here or further within, none is put in as rules.
-    const elsewhere = imports.some(({ keep, inner }) => Boolean(keep) || /@import\b/i.test(inner ?? ''));
+    const elsewhere = imports.some(({ keep, inner }) => Boolean(keep) || (inner && /@import\b/i.test(inner) && !cssTokens(inner, CSS_IMPORT).next().done));
     let whole = '';
     let done = 0;
     for (const { from, to, keep, inner, rest } of imports) {
