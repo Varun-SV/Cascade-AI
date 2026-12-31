@@ -318,15 +318,26 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   /** `//host/a.png` takes its scheme from where it stands. What is given as data has none, so it is written out. */
   const inFull = (ref: string): string => (/^\s*\/\//.test(ref) ? `https:${ref.trim()}` : ref);
   const css = async (text: string, base: string, seen: readonly string[] = []): Promise<string> => {
-    const whole = await replaceAll(inSets(text), CSS_IMPORT, async (m) => {
+    const own = inSets(text);
+    const imports: Array<{ from: number; to: number; keep?: string; inner?: string; rest?: string }> = [];
+    for (const m of own.matchAll(CSS_IMPORT)) {
+      const at = { from: m.index!, to: m.index! + m[0].length };
       const ref = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!;
       const path = find(ref, base);
-      if (path === null) return m[0].replace(ref, () => inFull(ref));
-      if (seen.includes(path)) return ''; // in a circle: it is there already
-      if (!sizes.has(path)) { missing.add(path); return ''; }
-      const inner = await css(await textOf(path), path, [...seen, path]);
-      return put(aroundImport(m[6]!, inner));
-    });
+      if (path === null) { imports.push({ ...at, keep: m[0].replace(ref, () => inFull(ref)) }); continue; }
+      if (!sizes.has(path)) missing.add(path);
+      // One in a circle is there already.
+      if (seen.includes(path) || !sizes.has(path)) imports.push({ ...at, keep: '' }); else imports.push({ ...at, inner: await css(await textOf(path), path, [...seen, path]), rest: m[6]! });
+    }
+    // An import counts only before all rules. So where one leads elsewhere, here or further within, none is put in as rules.
+    const elsewhere = imports.some(({ keep, inner }) => Boolean(keep) || /@import\b/i.test(inner ?? ''));
+    let whole = '';
+    let done = 0;
+    for (const { from, to, keep, inner, rest } of imports) {
+      whole += own.slice(done, from) + (keep ?? put(elsewhere ? `@import url("${dataUrl(new TextEncoder().encode(inner), 'text/css')}")${rest};` : aroundImport(rest!, inner!)));
+      done = to;
+    }
+    whole += own.slice(done);
     return replaceAll(whole, CSS_URL, async (m) => {
       const ref = m[1] ?? m[2] ?? m[3]!;
       const url = await asData(ref, base);

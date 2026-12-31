@@ -320,6 +320,11 @@ document.title = 'done: ' + done`);
 const read = async (what) => (await fetch(what)).text();
 const x = new XMLHttpRequest(); x.open('GET', document.getElementById('s').src, false); x.send();
 console.error([await read(document.querySelector('link').href), await read(document.querySelector('img').src), x.status].join(' '))`)).problems).toEqual([expect.stringContaining('p{color:red} <svg xmlns="http://www.w3.org/2000/svg"/> 200')]);
+  // A style that is loaded anew, and one that comes back after another.
+  expect((await look(`document.body.insertAdjacentHTML('beforeend', '<p></p>');
+const link = document.querySelector('link'); const own = link.href; const said = [];
+const show = (href) => new Promise((ok) => { link.onload = link.onerror = () => { said.push(link.href.split('/').pop() + ' ' + getComputedStyle(document.querySelector('p')).color); ok(); }; link.href = href; });
+await show(own); await show('lang/en.css'); await show(own); console.error(said.join(', '))`)).problems).toEqual([expect.stringContaining('of%20page.css rgb(255, 0, 0), en.css rgb(0, 0, 0), of%20page.css rgb(255, 0, 0)')]);
   // A module that is its own worker.
   expect((await look(`import './both.js';`)).problems).toEqual([expect.stringContaining('from the worker: 42 both.js 200 export const')]);
   // Two files that are the same keep their own names.
@@ -370,6 +375,22 @@ test('files of the site answer as from a server, in the page and in a worker', a
     return (await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {})).problems;
   }, ask);
   expect(problems.filter((one) => !one.includes('no such file')).sort()).toEqual([expect.stringContaining(`page ${told}`), expect.stringContaining(`worker ${told}`)]);
+});
+
+test('a style of its own before one from an allowed host leaves that in force', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.route('https://far.test/**', (r) => r.fulfill({ contentType: 'text/css', headers: { 'access-control-allow-origin': '*' }, body: 'p{z-index:7}' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const problems = await page.evaluate(async () => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ problems: string[] }> } }).preview;
+    const files: Record<string, string> = {
+      'index.html': `<!doctype html><link rel="stylesheet" href="main.css"><p>x</p><script>onload = () => { const c = getComputedStyle(document.querySelector('p')); console.error([c.position, c.left, c.zIndex].join(' ')); }</script>`,
+      'main.css': '@import "own.css"; @import "deep.css" screen; p{position:absolute}', 'own.css': 'p{left:4px}', 'deep.css': '@import url(https://far.test/f.css);',
+    };
+    return (await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, { hosts: ['far.test'] })).problems;
+  });
+  expect(problems).toEqual([expect.stringContaining('absolute 4px 7')]);
 });
 
 /** What only the browser itself can say how it looks. */

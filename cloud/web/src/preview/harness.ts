@@ -210,15 +210,29 @@ function run(input: HarnessInput): void {
     return from([]);
   };
   /** The modules of the page, by the names they have in its map. */
-  const names = (): Record<string, string> => (JSON.parse(document.querySelector('script[type="importmap"]')?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
+  let listed: Record<string, string> | undefined;
+  const names = (): Record<string, string> => {
+    const map = listed ? null : document.querySelector('script[type="importmap"]');
+    if (map) listed = (JSON.parse(map.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
+    return listed ?? {};
+  };
   const kinds: Record<string, string> = { json: 'application/json', geojson: 'application/geo+json', csv: 'text/csv', tsv: 'text/tab-separated-values', xml: 'application/xml', svg: 'image/svg+xml', html: 'text/html', htm: 'text/html', md: 'text/markdown' };
+  /** What the page came with is only there, on its element. A script can ask for it by the address that this says, also once the element shows another. */
+  const came = new Map<string, string>();
+  const carry = (el: Element): void => {
+    const path = getAttribute.call(el, input.mark);
+    const url = getAttribute.call(el, el.localName === 'link' ? 'href' : 'src');
+    if (path !== null && url?.startsWith('data:')) came.set(path, url);
+  };
+  document.addEventListener('DOMContentLoaded', () => { document.querySelectorAll(`[${input.mark}]`).forEach(carry); });
+  /** Nor is a module anywhere else than in the map: it may start itself again as a worker. */
+  const carried = (path: string): string | undefined => {
+    if (!came.has(path)) document.querySelectorAll(`[${input.mark}]`).forEach(carry);
+    return came.get(path) ?? names()[`cascade-site/${path}`];
+  };
   /** A file of the site with what it is: pictures and sounds as their bytes, for `fetch(…).then((r) => r.blob())`. */
   const fileOf = (path: string): { type: string; bytes: Uint8Array<ArrayBuffer> } | undefined => {
-    let data = has(input.assets, path) ? input.assets[path]! : undefined;
-    // What the page came with is only there, on its element: a script can ask for it by the address that this says.
-    if (data === undefined && !has(input.data, path)) for (const el of document.querySelectorAll(`[${input.mark}]`)) if (getAttribute.call(el, input.mark) === path) data ??= getAttribute.call(el, el.localName === 'link' ? 'href' : 'src') ?? undefined;
-    // Nor is a module anywhere else than in the map: it may start itself again as a worker.
-    if (data === undefined && !has(input.data, path)) data = names()[`cascade-site/${path}`];
+    const data = has(input.assets, path) || has(input.data, path) ? input.assets[path] : carried(path);
     const whole = data === undefined ? null : /^data:([^;,]+);base64,([^#]*)/.exec(data);
     if (whole) return { type: whole[1]!, bytes: Uint8Array.from(atob(whole[2]!), (c) => c.charCodeAt(0)) };
     return has(input.data, path) ? { type: kinds[/\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''] ?? 'text/plain', bytes: new TextEncoder().encode(input.data[path]!) } : undefined;
@@ -300,7 +314,8 @@ function run(input: HarnessInput): void {
   const asset = (ref: string): string => {
     const path = pathOf(ref);
     const part = ref.indexOf('#'); // `icons.svg#check`
-    return path !== null && has(input.assets, path) ? input.assets[path]! + (part < 0 ? '' : ref.slice(part)) : ref;
+    const url = path === null ? undefined : has(input.assets, path) ? input.assets[path]! : carried(path);
+    return url === undefined ? ref : url + (part < 0 ? '' : ref.slice(part));
   };
   /** All addresses of a `srcset`: each runs to the next space, commas in it included, but not those at its end. */
   const assetsIn = (srcset: string): string => {
@@ -337,7 +352,9 @@ function run(input: HarnessInput): void {
   const given = (el: Element, name: string, value: string): string => {
     if (el instanceof SVGUseElement) return drawingOf(value);
     if (name === 'srcset') return assetsIn(value);
-    const url = asset(value);
+    let url = asset(value);
+    // The same data once more would not be loaded again, as a file is, and nobody would hear that it was.
+    if (url !== value && el instanceof HTMLLinkElement && getAttribute.call(el, name) === url) url += '#';
     if (url !== value) lastOf.set(el, (lastOf.get(el) ?? new Map<string, { url: string; path: string }>()).set(name, { url, path: pathOf(value)! }));
     return url;
   };
@@ -350,7 +367,7 @@ function run(input: HarnessInput): void {
     const last = lastOf.get(el)?.get(name);
     return last?.url === value ? last.path : (name === 'src' || name === 'href' ? getAttribute.call(el, input.mark) : null) ?? fileIn(value);
   };
-  const forget = (el: Element, name: string): void => { if (name === 'src' || name === 'href') el.removeAttribute(input.mark); };
+  const forget = (el: Element, name: string): void => { if ((name === 'src' || name === 'href') && el.hasAttribute(input.mark)) { carry(el); el.removeAttribute(input.mark); } };
   for (const [{ prototype }, name] of takers) {
     const own = Object.getOwnPropertyDescriptor(prototype, name);
     if (!own?.set || !own.get) continue;
@@ -895,9 +912,9 @@ function run(input: HarnessInput): void {
     };
     /** Whether a stylesheet of the page speaks of first letters or lines. Else they are not looked for at each element. */
     const firsts = [...document.styleSheets, ...document.adoptedStyleSheets].some((sheet) => {
-      try { return [...sheet.cssRules].some((r) => /:first-(?:letter|line)/.test(r.cssText)); } catch {
-        const data = /^data:text\/css;base64,(.*)$/s.exec(sheet.href ?? '')?.[1];
-        return data === undefined || /:first-(?:letter|line)/.test(atob(data));
+      try { return [...sheet.cssRules].some((r) => /:first-(?:letter|line)|^@import/.test(r.cssText)); } catch {
+        const data = /^data:text\/css;base64,([^#]*)/.exec(sheet.href ?? '')?.[1];
+        return data === undefined || /:first-(?:letter|line)|@import/.test(atob(data));
       }
     });
     /** Grounds that stand still while the page moves over them: in a picture they are gone, unless they are told where they are. */
@@ -1086,12 +1103,22 @@ function run(input: HarnessInput): void {
     without.push(...unread);
     const off = (sheet: CSSStyleSheet): boolean => sheet.disabled || Boolean(sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches);
     const rulesOf = (sheet: CSSStyleSheet): CSSRuleList | null => { try { return sheet.cssRules; } catch { return null; } };
+    /** Whether an import with these conditions counts here. */
+    const holdsNow = (when: string): boolean => {
+      const media = when.replace(/\blayer\b(?:\s*\([^)]*\))?|supports\((?:[^()]|\([^()]*\))*\)/gi, '').trim();
+      return !media || matchMedia(media).matches;
+    };
     // One of the site's own files came as data, and a browser takes that for another site's.
-    const textIn = (href: string | null): string | null => { const data = /^data:text\/css;base64,(.*)$/s.exec(href ?? '')?.[1]; return data === undefined ? null : new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))); };
+    const textIn = (href: string | null): string | null => {
+      const data = /^data:text\/css;base64,([^#]*)/.exec(href ?? '')?.[1];
+      if (data === undefined) return null;
+      const css = new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+      // With those of its own that it imports, where their conditions are met.
+      return css.replace(/@import url\("(data:text\/css;base64,[^"]*)"\)([^;]*);/g, (_, one: string, when: string) => (holdsNow(when) ? textIn(one) ?? '' : ''));
+    };
     /** The stylesheets elsewhere that one imports, where its conditions are met. */
     const importedBy = (css: string, base: string): string[] => [...css.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]{1,2000})["']?\s*\)?([^;]{0,300});/gi)].flatMap(([, ref, when]) => {
-      const media = when!.replace(/\blayer\b(?:\s*\([^)]*\))?|supports\((?:[^()]|\([^()]*\))*\)/gi, '').trim();
-      try { const { href } = new URL(ref!, base); return href.startsWith('https:') && (!media || matchMedia(media).matches) ? [href] : []; } catch { return []; }
+      try { const { href } = new URL(ref!, base); return href.startsWith('https:') && holdsNow(when!) ? [href] : []; } catch { return []; }
     });
     const linked = (sheet: CSSStyleSheet): string[] => {
       if (off(sheet)) return [];

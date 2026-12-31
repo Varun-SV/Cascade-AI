@@ -335,6 +335,17 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(js.match(/[^"'(\s]*\/\/[^"')\s]*/g)).toEqual(['https://cdn.test/x.js', 'https://cdn.test/y.js', 'https://cdn.test/z.js']);
   });
 
+  it('keeps imports in front of all rules where one of them leads elsewhere', async () => {
+    const sheet = async (main: string): Promise<string> => atob(parsed((await bundlePage('index.html', site({
+      'index.html': '<link rel="stylesheet" href="main.css">', 'main.css': main, 'a.css': 'a{}', 'deep.css': '@import url(https://far.test/f.css);b{}',
+    }))).html).querySelector('link')!.getAttribute('href')!.split(',')[1]!);
+    const data = (css: string) => `@import url("data:text/css;base64,${btoa(css)}")`;
+    expect(await sheet('@import "a.css"; @import url(https://far.test/f.css); c{}')).toBe(`${data('a{}')}; @import url(https://far.test/f.css); c{}`);
+    expect(await sheet('@import "deep.css" layer(x) supports(display: grid) screen; c{}')).toBe(`${data('@import url(https://far.test/f.css);b{}')} layer(x) supports(display: grid) screen; c{}`);
+    // Otherwise it stays one text, whose rules scripts and the picture can read.
+    expect(await sheet('@import "a.css" screen; c{}')).toBe('@media screen{a{}} c{}');
+  });
+
   it('takes such names of a worker from its own folder', async () => {
     const { files } = await bundlePage('index.html', site({
       'index.html': "<script>new Worker('workers/main.js')</script>", 'workers/main.js': "fetch('lang/' + navigator.language + '.json'); fetch(`../models/${name}.bin`); importScripts('parts/' + name + '.js')",
