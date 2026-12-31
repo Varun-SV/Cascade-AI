@@ -181,6 +181,11 @@ export async function startWindow(dist: string, browser: Browser) {
           selectDirectory: async () => '/home/v/notes',
           // A folder of its own, that a test can look into and write to.
           fs: {
+            chatFile: async (folder: string, href: string) => {
+              calls.push(['chatFile', href, folder]);
+              const file = new URL(href, 'file://' + folder + '/').pathname;
+              return file in disk ? file : null;
+            },
             readDir: async () => Object.keys(disk).map((fullPath) => ({ name: fullPath.split('/').pop(), fullPath, isDirectory: false })),
             readFile: async (p: string) => { if (!(p in disk)) throw new Error('ENOENT: no such file or directory'); return disk[p]; },
             fileInfo: async (p: string) => { if (!(p in disk)) throw new Error('gone'); const head = new TextEncoder().encode(disk[p]); return { size: head.length, head }; },

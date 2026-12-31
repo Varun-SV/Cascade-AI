@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, FileText, HelpCircle, Network, X } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type ExtraProps, type UrlTransform } from 'react-markdown';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import 'katex/dist/katex.min.css';
 import { CHAT_REHYPE_PLUGINS, CHAT_REMARK_PLUGINS, STREAMING_REHYPE_PLUGINS, createAnswerPreparer, usePacedText } from '../lib/markdown.js';
 import { attachmentName, useAttachmentImage } from '../lib/attachments.js';
 import { codeColors } from '../lib/code-colors.js';
 import { money } from '../lib/run-facts.js';
-import { useAppSelector, type ChatAttachmentRef, type ChatMessage } from '../store/index.js';
+import { setView, store, useAppSelector, type ChatAttachmentRef, type ChatMessage } from '../store/index.js';
+import { isOpening } from '../lib/goes-now.js';
+import { openFile, openFiles } from '../lib/open-files.js';
+import { sameFolder } from '../lib/projects.js';
 import { CascadeMark } from './CascadeMark.js';
 import { MermaidBlock } from './MermaidBlock.js';
 import { Picture } from './Elsewhere';
@@ -74,7 +77,50 @@ function CodeBlock({ language, source }: { language: string; source: string }) {
   );
 }
 
+// Markdown normally turns drive letters and file URLs into an empty href,
+// which reloads this window. Keep them as input to ChatLink only, never as
+// destinations for the browser or as image sources.
+const chatUrl: UrlTransform = (url, key, node) =>
+  node.tagName === 'a' && key === 'href' && /^(?:file:|[a-z]:(?:[/\\]|%5c))/i.test(url) ? url : defaultUrlTransform(url);
+
+let lastLink = 0;
+function ChatLink({ node: _node, href = '', children, ...props }: React.ComponentProps<'a'> & ExtraProps) {
+  const [failed, setFailed] = useState(false);
+  if (href.startsWith('#')) return <a {...props} href={href}>{children}</a>;
+  if (/^(?:https?:\/\/|mailto:)/i.test(href)) return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+
+  const follow = async () => {
+    const mine = ++lastLink;
+    const before = store.getState().app;
+    const { workspacePath, sessions, sessionId, place, view } = before;
+    const folder = sessions.find((s) => s.sessionId === sessionId)?.workspacePath;
+    if (!href || isOpening(before) || place !== 'here' || !workspacePath || (folder && !sameFolder(folder, workspacePath))) {
+      setFailed(true);
+      return;
+    }
+    const current = () => {
+      const now = store.getState().app;
+      return mine === lastLink && !isOpening(now) && workspacePath === now.workspacePath && sessionId === now.sessionId && view === now.view && place === now.place;
+    };
+    const path = await window.cascade?.fs.chatFile(workspacePath, href);
+    // Load the tab before switching views. A file can disappear between
+    // checking the link and reading it, or another chat may have been picked.
+    if (path && current()) await openFile(path);
+    if (!current()) return;
+    const opened = !!path && openFiles().active === path;
+    setFailed(!opened);
+    if (opened) store.dispatch(setView('code'));
+  };
+  return (
+    <>
+      <a href="#" title={href || props.title} onClick={(e) => { e.preventDefault(); void follow().catch(() => setFailed(true)); }}>{children}</a>
+      {failed && <span role="status" style={{ color: 'var(--warn)' }}> Couldn’t open this file in the current project.</span>}
+    </>
+  );
+}
+
 export const markdownComponents = {
+  a: ChatLink,
   code({ className, children, ...rest }: { className?: string; children?: React.ReactNode }) {
     const source = String(children).replace(/\n$/, '');
     const language = /language-(\w+)/.exec(className ?? '')?.[1];
@@ -160,7 +206,7 @@ export function Message({ message, compact, facts, doing, children }: {
   const shown = usePacedText(isUser ? '' : answer);
   const [prepare] = useState(createAnswerPreparer);
   const rendered = useMemo(() => (isUser ? null : (
-    <ReactMarkdown remarkPlugins={CHAT_REMARK_PLUGINS} rehypePlugins={message.streaming ? STREAMING_REHYPE_PLUGINS : CHAT_REHYPE_PLUGINS} components={markdownComponents}>{prepare(shown)}</ReactMarkdown>
+    <ReactMarkdown remarkPlugins={CHAT_REMARK_PLUGINS} rehypePlugins={message.streaming ? STREAMING_REHYPE_PLUGINS : CHAT_REHYPE_PLUGINS} urlTransform={chatUrl} components={markdownComponents}>{prepare(shown)}</ReactMarkdown>
   )), [isUser, prepare, shown, message.streaming]);
 
   if (isUser) {

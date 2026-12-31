@@ -8,8 +8,9 @@
 //  it. Those are only shown in their folder.
 
 import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
-import { extname, isAbsolute, relative, resolve } from 'node:path';
+import { open, realpath, stat } from 'node:fs/promises';
+import { extname, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** Extensions the OS would run rather than show. Lowercase, with the dot. */
 const RUNNABLE = new Set([
@@ -30,6 +31,46 @@ export async function insideWorkspace(root: string, target: string): Promise<boo
   const [r, t] = await Promise.all([real(root), real(target)]);
   const rel = relative(r, t);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** Decode a link once, before touching the disk. A chat can name a local
+ * file, never another drive, a network share or a Windows device. */
+export function chatTarget(root: string, href: string, windows = process.platform === 'win32'): string | null {
+  const paths = windows ? win32 : posix;
+  if (!paths.isAbsolute(root)) return null;
+  let path: string;
+  try {
+    if (/^file:/i.test(href)) {
+      const url = new URL(href);
+      if (url.hostname || !/^file:\//i.test(href)) return null;
+      path = fileURLToPath(url, { windows });
+    } else {
+      path = decodeURIComponent(href.split(/[?#]/, 1)[0]!);
+    }
+  } catch { return null; }
+  path = path.replace(/\\/g, '/');
+  if (!path || path.startsWith('//') || path.includes('\0')) return null;
+  if (windows) {
+    path = path.replace(/^\/(?=[a-z]:\/)/i, '');
+    if (path.split('/').some((part) => /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(part))) return null;
+  }
+  if ((windows ? path.replace(/^[a-z]:\//i, '') : path).includes(':')) return null;
+  const target = paths.resolve(root, path);
+  const rel = paths.relative(root, target);
+  return !rel || rel.startsWith('..') || paths.isAbsolute(rel) ? null : target;
+}
+
+/** Only after a click. Resolve links before handing an ordinary file to Code.
+ * A failed lookup must not fall back to the unchecked spelling of the path. */
+export async function chatFile(root: string, href: string): Promise<string | null> {
+  const target = chatTarget(root, href);
+  if (!target) return null;
+  try {
+    const [folder, file] = await Promise.all([realpath(root), realpath(target)]);
+    const rel = relative(folder, file);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
+    return (await stat(file)).isFile() ? file : null;
+  } catch { return null; }
 }
 
 /** Pictures a page can show, by their extension. */

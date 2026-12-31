@@ -748,6 +748,55 @@ describe('the desktop window', () => {
     await expect.poll(tabs).toBe('>b.ts d.ts');
   }, 40_000);
 
+  it('opens a chat file link in Code without navigating the desktop window', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Point me to the source');
+    const run = backend.run('fix');
+    const answer = 'See [the source](./a.ts#L1), [the docs](https://example.com/docs) or [write](mailto:team@example.org).';
+    run.says(answer);
+    const source = w.getByRole('link', { name: 'the source' });
+    await source.waitFor();
+    run.ends(answer);
+    expect(await w.getByRole('link', { name: 'the docs' }).getAttribute('href')).toBe('https://example.com/docs');
+    expect(await w.getByRole('link', { name: 'write', exact: true }).getAttribute('href')).toBe('mailto:team@example.org');
+    const url = w.url();
+    await source.click();
+    expect(w.url()).toBe(url);
+    await w.getByRole('tab', { name: 'a.ts' }).waitFor();
+    await w.locator('.monaco-editor').first().waitFor();
+  }, 30_000);
+
+  it('keeps chat file links that cannot be opened from reloading the chat or losing the draft', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Give me download links');
+    backend.run('fix').ends('[Sandbox](sandbox:/mnt/data/output.csv) [Missing](gone.ts) [Bad](javascript:alert) [Drive](C:/src/demo.ts) [Local](file:///tmp/missing.txt)');
+    const calls = () => w.evaluate(() => (window as unknown as { calls: string[][] }).calls.filter(([name]) => name === 'chatFile').map(([, path]) => path));
+    await w.getByRole('link', { name: 'Missing' }).waitFor();
+    expect(await calls()).toEqual([]);
+    await box(w).fill('Keep writing');
+    for (const name of ['Sandbox', 'Missing', 'Bad', 'Drive', 'Local']) {
+      await w.getByRole('link', { name, exact: true }).press('Enter');
+      expect(await box(w).inputValue({ timeout: 2000 })).toBe('Keep writing');
+    }
+    await expect.poll(calls).toEqual(['gone.ts', 'C:/src/demo.ts', 'file:///tmp/missing.txt']);
+    await expect.poll(() => w.getByRole('status').filter({ hasText: 'open this file' }).count()).toBe(5);
+  }, 30_000);
+
+  it('stays in chat if the target of a chat file link disappears before Code can read it', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Show the source');
+    backend.run('fix').ends('[Source](file:///home/v/cascade/a.ts)');
+    await w.evaluate(() => {
+      window.cascade!.fs.fileInfo = async () => { throw new Error('ENOENT'); };
+    });
+    await w.getByRole('link', { name: 'Source', exact: true }).click();
+    await expect.poll(() => w.getByRole('status').filter({ hasText: 'open this file' }).count()).toBe(1);
+    expect(await box(w).isVisible()).toBe(true);
+  }, 30_000);
+
   it('shows a Markdown file as the page it makes, with the pictures and files beside it, and its text when asked', async () => {
     const w = await open();
     await w.evaluate(() => { Object.assign((window as unknown as { disk: Record<string, string> }).disk, { '/home/v/cascade/README.md': [

@@ -13,6 +13,14 @@ describe('a link followed in the app\'s window', () => {
     expect([linkLeads('http://localhost:5173/', appPage(true)), linkLeads('http://localhost:51730/', appPage(true))]).toEqual(['here', 'browser']);
   });
 
+  it('does not mistake a relative file link for the desktop page', () => {
+    for (const root of [page, appPage(true)]) {
+      for (const file of ['reports/output.csv', 'assets/app.js', 'index.html.bak', 'index.html?file=report']) {
+        expect(linkLeads(root + file, root), file).toBe('nowhere');
+      }
+    }
+  });
+
   it('is held back both where it would replace the page and where it would open a window', () => {
     const opened: string[] = [];
     const heard = new Map<string, (event: { preventDefault(): void; url: string }) => void>();

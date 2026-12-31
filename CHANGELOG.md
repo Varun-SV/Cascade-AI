@@ -5,6 +5,11 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- Clicking a file link in desktop chat could blank the window or reload the app. Files in the open project now open in **Code**. If a link is unavailable, the chat stays open with your draft intact.
+
 ## 1.9.2 - 2026-12-31
 
 ### Added
