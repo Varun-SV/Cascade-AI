@@ -848,6 +848,22 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (asked.has(entry) || inCode.exactly(entry) || byData(entry)) await loadText(entry);
     // Styles that a script puts in or changes for others, or takes out of a list.
     for (const path of near.filter((p) => extension(p) === 'css')) if (asked.has(path) || within(path) || inCode.exactly(path) || byData(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
+    // A script can set a URL on a linked rule. Resolve literal URLs from
+    // the sheets already bundled, even if their folders weren't named in JS.
+    if (sheets.size && /\b(?:cssRules|styleSheets|sheet|insertRule)\b/.test(code)) {
+      let left = MAX_NAMES;
+      const bases = new Set([...sheets.keys()].map((path) => path.replace(/[^/]+$/, '')));
+      for (const match of code.matchAll(new RegExp(String.raw`(?<![\w$.-])${urlToken}`, 'gi'))) {
+        if (left <= 0) break;
+        const ref = cssRef(match[1]!);
+        if (/^\s*(?:[a-z][a-z0-9+.-]*:|[\/#?])/i.test(ref)) continue;
+        for (const base of bases) {
+          if (left-- <= 0) break;
+          const path = resolveRef(ref, base);
+          if (path && sizes.has(path) && isPicture(path) && isOwn(path) && !isGiven(path)) asked.add(path);
+        }
+      }
+    }
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);

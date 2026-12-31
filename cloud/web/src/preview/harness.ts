@@ -199,7 +199,7 @@ function run(input: HarnessInput): void {
   /** The page of a folder. */
   const pagesOf = (path: string): string[] => ['index.html', 'index.htm'].map((name) => (path ? `${path}/${name}` : name));
   const known = (path: string): boolean => has(input.assets, path) || has(input.data, path) || input.pages.includes(path) || pagesOf(path).some((one) => input.pages.includes(one));
-  const pathOf = (ref: string): string | null => {
+  const pathOf = (ref: string, directory = root): string | null => {
     // An address made from the page's own, as `new URL('data.json', document.baseURI)`: its path is the file's.
     if (ref.startsWith(input.site)) { try { return decodeURIComponent(new URL(ref).pathname).split('/').filter(Boolean).join('/'); } catch { return null; } }
     const bare = ref.split(/[?#]/)[0]!;
@@ -211,7 +211,7 @@ function run(input: HarnessInput): void {
       for (const part of name.split('/')) { if (part === '..') out.pop(); else if (part && part !== '.') out.push(part); }
       return out.join('/');
     };
-    if (!name.startsWith('/')) return from(root);
+    if (!name.startsWith('/')) return from(directory);
     // From the site's root: where all files begin, or a folder above the page that has it (as bundle.ts finds it).
     for (let n = 0; n <= root.length; n++) if (known(from(n ? root.slice(0, root.length - n + 1) : []))) return from(n ? root.slice(0, root.length - n + 1) : []);
     return from([]);
@@ -318,8 +318,8 @@ function run(input: HarnessInput): void {
     Object.defineProperty(ask, 'responseXML', { value: null, configurable: false });
   }
   /** An address of a file of the site as what the file is. Any other stays. */
-  const asset = (ref: string): string => {
-    const path = pathOf(ref);
+  const asset = (ref: string, directory = root): string => {
+    const path = pathOf(ref, directory);
     const part = ref.indexOf('#'); // `icons.svg#check`
     const url = path === null ? undefined : has(input.assets, path) ? input.assets[path]! : carried(path);
     return url === undefined ? ref : url + (part < 0 ? '' : ref.slice(part));
@@ -803,10 +803,19 @@ function run(input: HarnessInput): void {
   const cssSet = outside(String.raw`(image-set\((?:[^()"']|${cssString.source}|\((?:[^()"']|${cssString.source}|\([^()]*\))*\))*\))`);
   const cssChoice = outside(String.raw`([(,]\s*)(${cssString.source})`);
   const cssFile = outside(String.raw`(@import\s+)(${cssString.source})|url\(\s*(${cssString.source}|${cssBare.source})\s*\)`);
-  const inStyle = (css: string): string => {
+  const inStyle = (css: string, sheet?: CSSStyleSheet | null): string => {
+    if (!/@import|url\(|image-set\(/i.test(css)) return css;
+    // A linked rule keeps the base of its stylesheet. The link, unlike the
+    // sheet's data URL, distinguishes identical files in different folders.
+    let directory = root;
+    const link = sheet?.ownerNode;
+    if (link instanceof HTMLLinkElement) {
+      const path = fileOn(link, 'href', getAttribute.call(link, 'href') ?? '');
+      if (!path) return css; // A remote sheet resolves its own URLs.
+      directory = path.split('/').slice(0, -1);
+    }
     if (/image-set\(/i.test(css)) css = css.replace(cssSet, (all, set?: string) => !set ? all : set.replace(cssChoice, (whole, before: string, name: string, at: number) =>
       (!name || /(?:type|url)$/i.test(set.slice(0, at)) ? whole : `${before}url(${name})`)));
-    if (!/@import|url\(/i.test(css)) return css;
     return css.replace(cssFile, (whole: string, begin?: string, name?: string, value?: string) => {
       const token = name ?? value;
       if (!token) return whole;
@@ -816,7 +825,7 @@ function run(input: HarnessInput): void {
         const point = parseInt(hex, 16);
         return !point || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff) ? '\ufffd' : String.fromCodePoint(point);
       });
-      const url = asset(ref);
+      const url = asset(ref, directory);
       // Decoding a fragment must not let it terminate the CSS string or the style element.
       return url === ref ? whole : `${begin ?? ''}url("${url.replace(/["\\<\r\n\f]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' ')}")`;
     });
@@ -824,14 +833,20 @@ function run(input: HarnessInput): void {
   // Styles and fonts that a script makes without an element.
   for (const name of ['insertRule', 'replace', 'replaceSync'] as const) {
     const own = CSSStyleSheet.prototype[name] as (this: CSSStyleSheet, css: string, ...more: unknown[]) => unknown;
-    Object.defineProperty(CSSStyleSheet.prototype, name, { value(this: CSSStyleSheet, css: string, ...more: unknown[]) { return own.call(this, inStyle(String(css)), ...more); }, configurable: true, writable: true });
+    Object.defineProperty(CSSStyleSheet.prototype, name, { value(this: CSSStyleSheet, css: string, ...more: unknown[]) { return own.call(this, inStyle(String(css), this), ...more); }, configurable: true, writable: true });
+  }
+  if (typeof CSSGroupingRule !== 'undefined') {
+    const insert = CSSGroupingRule.prototype.insertRule;
+    CSSGroupingRule.prototype.insertRule = function (this: CSSGroupingRule, rule: string, ...more: [index?: number]): number {
+      return insert.call(this, inStyle(String(rule), this.parentStyleSheet), ...more);
+    };
   }
   // A declaration edited on a rule has no element mutation for the observer below.
   // Keep the browser's declaration object so parentRule, priorities and method calls still work.
   const declaration = CSSStyleDeclaration.prototype;
   const { setProperty, getPropertyValue } = declaration;
   const forRule = (style: CSSStyleDeclaration, value: string | null): string | null =>
-    style.parentRule && value != null ? inStyle(String(value)) : value;
+    style.parentRule && value != null ? inStyle(String(value), style.parentRule.parentStyleSheet) : value;
   declaration.setProperty = function (this: CSSStyleDeclaration, ...args: Parameters<typeof setProperty>): void {
     if (args.length >= 2) args[1] = forRule(this, args[1]);
     setProperty.apply(this, args);
@@ -1406,6 +1421,9 @@ function run(input: HarnessInput): void {
       const into = scrolled(from, to, cs);
       if (from instanceof HTMLTextAreaElement) into.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) into.appendChild(k); }
       if (inFront(from)) {
+        // The top layer is serialized outside the element's original ancestors.
+        const language = from.closest('[lang]')?.getAttribute('lang');
+        if (language != null) to.setAttribute('lang', language);
         const behind = document.createElement('div');
         behind.setAttribute('style', `${styleOf(getComputedStyle(from, '::backdrop'))}display:block;position:fixed;inset:auto;left:0;top:${scrollY}px;width:${innerWidth}px;height:${innerHeight}px;`);
         front.push({ at: opened.get(from) ?? 0, all: [behind, to] });
@@ -1594,6 +1612,9 @@ function run(input: HarnessInput): void {
     for (const p of ['filter', 'opacity']) ground.style.setProperty(p, rootStyle.getPropertyValue(p));
     ground.append(wrapped ? page : body);
     const whole = document.createElement('div');
+    // Language affects case conversion and hyphenation. The serialized tree
+    // has no html element to inherit it from, even when the root has no box.
+    if (root.hasAttribute('lang')) whole.lang = root.lang;
     whole.style.cssText = 'all:initial;display:block;position:relative;';
     whole.append(ground);
     if (front.length) {

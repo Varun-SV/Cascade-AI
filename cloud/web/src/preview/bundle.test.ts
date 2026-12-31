@@ -503,6 +503,18 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(missing).toEqual(['gone.svg']);
   });
 
+  it('discovers CSS rule URLs from the actual link path without taking siblings or attachments', async () => {
+    const source = site({
+      'index.html': `<link rel="stylesheet" href="css&#47;theme.css"><link rel="stylesheet" href="attached/theme.css">
+        <script>document.styleSheets[0].cssRules[0].style.backgroundImage = 'url("hero.svg")'</script>`,
+      'css/theme.css': 'p{}', 'css/hero.svg': 'picture', 'css/private.svg': 'unrelated',
+      'attached/theme.css': 'b{}', 'attached/hero.svg': 'private',
+    });
+    const { html, files } = await bundlePage('index.html', source);
+    expect(files.sort()).toEqual(['attached/theme.css', 'css/hero.svg', 'css/theme.css', 'index.html']);
+    expect(parsed(html).querySelector('script')!.textContent).toContain('"css/hero.svg":"data:image/svg+xml');
+  });
+
   it('leaves a stylesheet its switches, and gives scripts those that they name', async () => {
     const { html, files } = await bundlePage('index.html', site({
       'index.html': '<link id="theme" rel="stylesheet" href="css/light.css" integrity="x"><link rel="alternate stylesheet" title="Big" href="big.css"><link rel="stylesheet" href="dark.css" disabled><script>theme.href = "css/night.css"</script>',

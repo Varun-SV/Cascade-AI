@@ -30,6 +30,12 @@ const used = icon('<use href="#i"/>') + icon('<use href="#i"/>', 'color:#0aa;fil
 const mine = '<style>p{font:30px Mine,monospace}</style><p>Fonts differ</p>';
 
 const same: Array<[name: string, html: string, plain: string, other: string]> = [
+  ['a document language with a local override',
+    '<html lang="tr"><body><p style="text-transform:uppercase">istanbul <span lang="en">istanbul</span></p>',
+    '<p>İSTANBUL <span>ISTANBUL</span></p>', '<p>ISTANBUL <span>ISTANBUL</span></p>'],
+  ['a dialog with its enclosing language',
+    '<html lang="en"><body><section lang="tr"><dialog id="d" style="text-transform:uppercase">istanbul</dialog></section><script>d.showModal()</script>',
+    '<dialog id="d">İSTANBUL</dialog><script>d.showModal()</script>', '<dialog id="d">ISTANBUL</dialog><script>d.showModal()</script>'],
   ['a broad important rule that matches the element measuring defaults', `<style>div:nth-of-type(1){background-color:red!important}</style>${dot}`, `<style>#d{background-color:red}</style>${dot}`, dot],
   ['quoted CSS captions next to an actual image',
     `<style>/* It's text: url(missing.svg) */ p{--caption:"url(dot.svg)"}p::before{content:"url(dot.svg)"}p::after{content:var(--caption)}i{display:block;width:40px;height:40px;background:url(dot.svg)}</style><p> / </p><i></i>`,
@@ -154,6 +160,30 @@ for (const [name, html, plain, other] of same) test(`the picture shows ${name} a
   if (it !== as) for (const [which, one] of [['it', it], ['as', as]] as const) await test.info().attach(which, { contentType: 'image/png', body: Buffer.from(one.split(',')[1]!, 'base64') });
   expect(where, 'looks as it should').toBe('');
   expect(it !== not, 'and that can be told').toBe(true);
+});
+
+test('the serialized picture carries language without relying on Chromium’s -webkit-locale', async ({ page }) => {
+  await page.route('http://pictures.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const problems = await page.evaluate(async () => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ problems: string[] }> } }).preview;
+    const source = `<!doctype html><html lang="tr"><body><p>istanbul</p><section lang="en"><dialog id="d">istanbul</dialog></section><script>
+      d.showModal();
+      const serialize = XMLSerializer.prototype.serializeToString;
+      XMLSerializer.prototype.serializeToString = function(root) {
+        const xml = serialize.call(this, root);
+        if (root.querySelector?.('dialog')) {
+          const doc = new DOMParser().parseFromString(xml, 'application/xml');
+          console.error('languages ' + ['p', 'dialog'].map(tag => doc.querySelector(tag)?.closest('[lang]')?.getAttribute('lang')).join('/'));
+        }
+        return xml;
+      };
+    </script>`;
+    const { html } = await bundlePage('index.html', { files: [{ path: 'index.html', size: source.length }], read: async () => new TextEncoder().encode(source) });
+    return (await checkPage(html, {})).problems;
+  });
+  expect(problems).toEqual([expect.stringContaining('languages tr/en')]);
 });
 
 test('a page that is looked at is gone as soon as nobody may look any more', async ({ page }) => {
@@ -387,6 +417,47 @@ test('edits to existing CSS rules load local pictures in the live page and its s
   await expect(site.locator('body')).toHaveAttribute('data-detached', 'url("hero.svg")');
   await expect(site.locator('body')).toHaveAttribute('data-caption', '"url(hero.svg)"');
   expect(await site.locator('div').evaluateAll((cards) => cards.map((d) => getComputedStyle(d).backgroundImage.includes('data:image/svg+xml')))).toEqual(Array(8).fill(true));
+  expect(result).toEqual({ same: true, problems: [], blocked: [] });
+});
+
+test('rule mutations resolve pictures beside the owning stylesheet in both previews', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const result = await page.evaluate(async (hero) => {
+    const { bundlePage, checkPage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string; problems: string[]; blocked: string[] }>; outerPage: (html: string) => string } }).preview;
+    const bundle = async (styles: string) => {
+      const files: Record<string, string> = {
+        'index.html': `<!doctype html><style>i,b,u,em{display:inline-block;width:40px;height:40px}</style>${styles}<i></i><b></b><u></u><em></em>`,
+        // Identical stylesheets in different folders must keep distinct base URLs.
+        'css/theme.css': 'i{}@media all{}', 'alt/theme.css': 'i{}@media all{}', 'hero.svg': hero.replace('green', 'red'),
+        'css/hero.svg': hero, 'alt/hero.svg': hero.replace('green', 'blue'), 'css/only.svg': hero,
+      };
+      return (await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html;
+    };
+    const html = await bundle(`<link rel="stylesheet" href="css/theme.css?v=1"><link rel="stylesheet" href="alt/theme.css"><script>
+      const [first, second] = Array.from(document.querySelectorAll('link'), link => link.sheet);
+      first.cssRules[0].style.backgroundImage = 'url("hero.svg")';
+      second.cssRules[0].selectorText = 'b';
+      second.cssRules[0].style.setProperty('background', 'url(hero.svg)');
+      first.insertRule('u{background:url("only.svg")}');
+      second.cssRules[1].insertRule('em{background:url(hero.svg)}');
+    </script>`);
+    const frame = document.createElement('iframe');
+    frame.title = 'Preview';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.srcdoc = outerPage(html);
+    document.body.append(frame);
+    const size = { width: 220, height: 70 };
+    const { picture, problems, blocked } = await checkPage(html, size);
+    const plain = await checkPage(await bundle('<style>i{background:url(css/hero.svg)}b{background:url(alt/hero.svg)}u{background:url(css/only.svg)}em{background:url(alt/hero.svg)}</style>'), size);
+    return { same: picture === plain.picture, problems, blocked };
+  }, DOT);
+  const site = page.frameLocator('iframe[title="Preview"]').frameLocator('iframe');
+  await expect(site.locator('i,b,u,em')).toHaveCount(4);
+  const images = await site.locator('i,b,u,em').evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundImage));
+  const blue = DOT.replace('green', 'blue');
+  expect(images).toEqual([DOT, blue, DOT, blue].map((svg) => `url("data:image/svg+xml;base64,${btoa(svg)}")`));
   expect(result).toEqual({ same: true, problems: [], blocked: [] });
 });
 
