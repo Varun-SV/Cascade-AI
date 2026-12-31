@@ -31,11 +31,17 @@ export function siteResolver(entry: string, files: { has(path: string): boolean 
 export function pageReferences(page: string, text: string, files: { has(path: string): boolean }, base = page): Set<string> {
   const find = siteResolver(page, files);
   const refs = new Set<string>();
-  const add = (ref: string): void => {
-    const path = find(ref, base);
+  const add = (ref: string, from = base): void => {
+    const path = find(ref, from);
     if (path && /\.(?:css|m?js|json|svg)$/i.test(path)) refs.add(path);
   };
-  for (const m of text.matchAll(/["'`]([^"'`<>\r\n]+)/g)) add(m[1]!);
+  const script = /\.m?js$/i.test(base);
+  for (const m of text.matchAll(/["'`]([^"'`<>\r\n]+)/g)) {
+    // fetch() in an external script resolves relative to the document. Module
+    // imports and stylesheet references resolve relative to their own files.
+    const request = script && /\b(?:fetch|Request)\s*\(\s*$/.test(text.slice(Math.max(0, m.index - 64), m.index));
+    add(m[1]!, request ? page : base);
+  }
   // Unquoted HTML attributes and CSS url().
   for (const m of text.matchAll(/(?:\b(?:src|href|data)\s*=|\burl\()\s*([^"'`<>\s)]+)/gi)) add(m[1]!);
   return refs;
@@ -51,42 +57,42 @@ export async function includeAssetPages(
   refs: ReadonlyMap<string, Set<string>>, sizes: ReadonlyMap<string, number>,
   read: (path: string) => Promise<Uint8Array | null>, remaining = 2 * 1024 * 1024,
 ): Promise<void> {
-  const indirect = new Set(assets);
-  for (const [page, paths] of refs) {
-    for (const asset of assets) if (paths.has(asset)) { selected.add(page); indirect.delete(asset); }
-  }
-  const indexes = new Set<string>();
-  for (const asset of assets) {
-    const dir = asset.split('/');
-    while (dir.length) {
-      dir.pop();
-      const index = ['index.html', 'index.htm'].map((p) => [...dir, p].join('/')).find((p) => pages.includes(p));
-      if (!index) continue;
-      if (indirect.has(asset) && /\.(?:css|m?js)$/i.test(asset)) selected.add(index);
-      else indexes.add(index);
-      break;
-    }
-  }
-
-  const cache = new Map<string, string>();
   const changed = new Set(assets);
-  for (const index of indexes) {
-    if (selected.has(index)) continue;
+  const unmatched = new Set(assets);
+  const include = (page: string, paths: Set<string>) => {
+    for (const path of paths) if (changed.has(path)) { selected.add(page); unmatched.delete(path); }
+  };
+  for (const [page, paths] of refs) include(page, paths);
+
+  // The same script can be loaded from different page roots. Share its bytes,
+  // but resolve its links in the context of each page.
+  const cache = new Map<string, string>();
+  for (const [page, paths] of refs) {
     // A Set visits newly discovered dependencies once, including in cyclic imports.
-    const pending = new Set(refs.get(index));
+    const pending = new Set(paths);
     for (const path of pending) {
+      if (selected.has(page) && !unmatched.size) break;
       if (!/\.(?:css|m?js)$/i.test(path) || /(^|\/)(?:\.|node_modules\/|site-packages\/|__pycache__\/)/.test(path)) continue;
       const size = sizes.get(path);
-      if (size === undefined) continue;
+      if (!size) continue;
       if (!cache.has(path)) {
         if (cache.size + refs.size >= MOST_SITE_READS || size > remaining) continue;
         remaining -= size;
         const bytes = await read(path);
         cache.set(path, bytes ? new TextDecoder().decode(bytes) : '');
       }
-      const links = pageReferences(index, cache.get(path)!, sizes, path);
-      if ([...links].some((file) => changed.has(file))) { selected.add(index); break; }
+      const links = pageReferences(page, cache.get(path)!, sizes, path);
+      include(page, links);
       for (const file of links) pending.add(file);
+    }
+  }
+  for (const asset of unmatched) {
+    if (!sizes.has(asset) || !/\.(?:css|m?js)$/i.test(asset)) continue;
+    const dir = asset.split('/');
+    while (dir.length) {
+      dir.pop();
+      const index = ['index.html', 'index.htm'].map((p) => [...dir, p].join('/')).find((p) => pages.includes(p));
+      if (index) { selected.add(index); break; }
     }
   }
 }

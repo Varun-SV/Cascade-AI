@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { attachSandboxBridge, type SandboxSocket } from './bridge';
-import type { BrowserSandbox } from './sandbox';
+import { createPythonSandbox, type BrowserSandbox } from './sandbox';
 import { PYTHON_SANDBOX_TOOLS } from './tools';
 
 function fakeSocket() {
@@ -136,6 +136,35 @@ describe('the pages a run may have changed', () => {
     expect(read).not.toHaveBeenCalledWith('shop/unrelated.js');
   });
 
+  it('checks the non-index page that imports a changed script instead of an unrelated index', async () => {
+    const site = {
+      'index.html': '<h1>Home</h1>', 'about.html': '<script type="module" src="boot.js"></script>',
+      'boot.js': 'import "./shared.js"', 'shared.js': '', 'other.js': '',
+    };
+    expect((await list(site, ['shared.js'])).pages).toEqual(['about.html']);
+    expect((await list(site, ['other.js'])).pages).toEqual(['index.html']);
+  });
+
+  it('distinguishes same-named scripts imported by pages in different folders', async () => {
+    const site = {
+      'docs/index.html': '', 'docs/about.html': '<script type="module" src="boot.js"></script>',
+      'docs/boot.js': 'import "./shared.js"', 'docs/shared.js': '',
+      'shop/index.html': '', 'shop/about.html': '<script type="module" src="boot.js"></script>',
+      'shop/boot.js': 'import "./shared.js"', 'shop/shared.js': '',
+    };
+    expect((await list(site, ['docs/shared.js'])).pages).toEqual(['docs/about.html']);
+    expect((await list(site, ['shop/shared.js'])).pages).toEqual(['shop/about.html']);
+  });
+
+  it('resolves a nested script’s fetch relative to the document that loads it', async () => {
+    const site = {
+      'index.html': '', 'about.html': '<script src="scripts/boot.js"></script>',
+      'scripts/boot.js': 'fetch("./items.json")', 'items.json': '[]', 'scripts/items.json': '[]',
+    };
+    expect((await list(site, ['items.json'])).pages).toEqual(['about.html']);
+    expect((await list(site, ['scripts/items.json'])).pages).toEqual([]);
+  });
+
   it('leaves existing pages alone when analysis saves unrelated data or a chart', async () => {
     const site = {
       'index.html': '<script src="app.js">', 'app.js': 'fetch("items.json")',
@@ -144,6 +173,17 @@ describe('the pages a run may have changed', () => {
     expect((await list(site, ['report.json', 'plot.svg'])).pages).toEqual([]);
     expect((await list(site, ['items.json'])).pages).toEqual(['index.html']);
     expect((await list({ 'old.html': '', 'report.json': '' }, ['report.json'])).pages).toEqual([]);
+  });
+
+  it('checks all consumers of a stylesheet once, including shared cyclic imports', async () => {
+    const { pages, read } = await list({
+      'index.html': '<p>Home</p>', 'a.html': '<link href="style/base.css">', 'b.html': '<link href="style/base.css">',
+      'style/base.css': '@import "./theme.css"', 'style/theme.css': '@import "./base.css";p{background:url(../logo.svg)}',
+      'logo.svg': '',
+    }, ['b.html', 'style/theme.css', 'logo.svg']);
+    expect(pages).toEqual(['b.html', 'a.html']);
+    expect(vi.mocked(read).mock.calls.filter(([name]) => name === 'style/base.css')).toHaveLength(1);
+    expect(vi.mocked(read).mock.calls.filter(([name]) => name === 'style/theme.css')).toHaveLength(1);
   });
 
   it('leaves an unrelated index alone and bounds dependency reads', async () => {
@@ -298,6 +338,34 @@ describe('web files changed by a script in this run', () => {
     expect(await changes('two')).toEqual({ changed: ['two.js'] });
   });
 
+  it.each(['app.js', 'module.mjs', 'theme.css', 'data.json', 'logo.svg'])('checks surviving consumers of a removed %s', async (asset) => {
+    const { call, changes } = setup({ 'index.html': `<script src="${asset}"></script>`, [asset]: 'old', 'other.html': '' });
+    await call('shell', { command: `rm ${asset}`, remove: asset });
+    await call('run_code', { code: 'print(2)' });
+    expect(await changes()).toEqual({ changed: [asset] });
+    expect(JSON.parse((await call('_pages', { touched: (await changes()).changed })).output)).toEqual(['index.html']);
+    await call('shell', { writes: { [asset]: 'old' } });
+    expect(await changes()).toEqual({ changed: [] });
+  });
+
+  it('tracks both sides of a rename and drops dependencies created and removed in this run', async () => {
+    const { call, changes } = setup({ 'about.html': '<script src="app.js">', 'app.js': 'old' });
+    await call('shell', { remove: 'app.js', writes: { 'renamed.js': 'old' } });
+    expect((await changes()).changed.sort()).toEqual(['app.js', 'renamed.js']);
+    await call('shell', { remove: 'renamed.js' });
+    await call('file_write', { path: 'temp.css', writes: { 'temp.css': 'temp' } });
+    await call('run_code', { remove: 'temp.css' });
+    expect(await changes()).toEqual({ changed: ['app.js'] });
+    expect(JSON.parse((await call('_pages', { touched: (await changes()).changed })).output)).toEqual(['about.html']);
+  });
+
+  it('does not guess that an unrelated page used a deleted script', async () => {
+    const { call, changes } = setup({ 'index.html': '<h1>Home</h1>', 'tools.js': 'old' });
+    await call('shell', { remove: 'tools.js' });
+    expect(await changes()).toEqual({ changed: ['tools.js'] });
+    expect(JSON.parse((await call('_pages', { touched: ['tools.js'] })).output)).toEqual([]);
+  });
+
   it('keeps large files out of the digest reads and drops reverted edits and temporary files', async () => {
     const { sandbox, call, changes } = setup({ 'large.js': ' '.repeat(300_000), 'app.js': 'old' });
     await call('shell', { writes: { 'large.js': ' '.repeat(300_001), 'app.js': 'new', 'temp.html': 'tmp' } });
@@ -327,5 +395,54 @@ describe('web files changed by a script in this run', () => {
     fire('sandbox:frame', { key: 'one', frame: JSON.stringify({ v: 1, t: 'cancel', id: cancelled.id }) });
     expect(await changes()).toEqual({ changed: [] });
     expect(cancelled.result()).toBeUndefined();
+  });
+
+  it.each([
+    { stop: 'timeout', next: 'run_code', status: 'idle' },
+    { stop: 'crash', next: 'shell', status: 'failed' },
+  ])('tracks the first $next after a worker $stop on the same bridge key', async ({ stop, next, status }) => {
+    // Exercise the real sandbox queue, timeout, life counter and lazy boot. Only the worker is stubbed.
+    const sandbox = createPythonSandbox({
+      runnerOrigin: 'https://runner.test', callLimitMs: 25,
+      makeWorker() {
+        const site: Record<string, string> = { 'existing.html': 'untouched', 'app.js': 'old' };
+        return {
+          onmessage: null, onerror: null, terminate() {},
+          postMessage(message) {
+            const { type, id, path, input } = message as { type: string; id: string; path: string; input: string };
+            const reply = (data: object) => queueMicrotask(() => this.onmessage?.({ data: { id, ...data } } as MessageEvent));
+            if (type === 'boot') return reply({ type: 'booted' });
+            if (type === 'files') return reply({ type, json: JSON.stringify(Object.entries(site).map(([path, text]) => ({ path, size: text.length }))) });
+            if (type === 'read') return reply({ type, bytes: encode(site[path]!) });
+            const command = JSON.parse(input);
+            if (command.stop === 'timeout') return;
+            if (command.stop === 'crash') return this.onerror?.(new Event('error'));
+            Object.assign(site, command.writes);
+            reply({ type: 'result', json: JSON.stringify({ ok: true, output: 'done' }) });
+          },
+        };
+      },
+    });
+    const { socket, fire, frames } = fakeSocket();
+    attachSandboxBridge(socket, () => sandbox);
+    const key = 'recover';
+    fire('sandbox:open', { key, runtime: 'python' });
+    await vi.waitUntil(() => frames().find((f) => f.t === 'ready'), { interval: 1 });
+    let n = 0;
+    const call = (tool: string, input: object) => {
+      const id = String(++n);
+      fire('sandbox:frame', { key, frame: JSON.stringify({ v: 1, t: 'call', id, tool, input }) });
+      return vi.waitUntil(() => frames().find((f) => f.id === id), { interval: 1 });
+    };
+    const changes = async () => JSON.parse((await call('_pages', { scriptChanges: true })).output).changed;
+    await call('shell', { writes: { 'old.html': 'old worker' } });
+    expect(await changes()).toEqual(['old.html']);
+    expect((await call('shell', { stop })).ok).toBe(false);
+    expect(sandbox.life).toBe(1);
+    expect(await changes()).toEqual([]);
+    expect(sandbox.status).toBe(status);
+    expect((await call(next, { writes: { 'app.js': 'new', 'fresh.html': 'fresh' } })).ok).toBe(true);
+    expect((await changes()).sort()).toEqual(['app.js', 'fresh.html']);
+    sandbox.dispose();
   });
 });

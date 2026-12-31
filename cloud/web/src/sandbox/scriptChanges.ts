@@ -34,23 +34,50 @@ async function listing(sandbox: BrowserSandbox, active: () => boolean): Promise<
 }
 
 const differs = (a: Stamp | undefined, b: Stamp) => !a || a.size !== b.size || (a.hash !== undefined && b.hash !== undefined && a.hash !== b.hash);
+const dependency = /\.(?:css|m?js|json|svg)$/i;
 
 /** Belongs to one open bridge key, even when two runs use the same sandbox. */
 export function scriptChanges(sandbox: BrowserSandbox) {
-  const life = sandbox.life;
+  let life = sandbox.life;
   const original = new Map<string, Stamp | undefined>();
+  const createdByWrite = new Set<string>();
   const current = () => sandbox.life === life && sandbox.status === 'ready';
   return {
     paths: () => current() ? [...original.keys()].slice(0, 50) : [],
     async call(tool: string, input: Record<string, unknown>, pending: () => boolean) {
+      const script = tool === 'run_code' || tool === 'shell';
+      // After a timeout the next call would boot a new worker. Boot before
+      // listing instead, so even its first script has a real baseline.
+      if (script && pending() && sandbox.status !== 'ready') await sandbox.boot();
+      if (life !== sandbox.life) {
+        original.clear();
+        createdByWrite.clear();
+        life = sandbox.life;
+      }
       const active = () => pending() && current();
-      const before = tool === 'run_code' || tool === 'shell' ? await listing(sandbox, active).catch(() => null) : null;
+      const before = script ? await listing(sandbox, active).catch(() => null) : null;
+      // Remember temporary dependencies written directly, too. Removing one
+      // later in a script must not count as deleting a pre-existing file.
+      const write = tool === 'file_write' && typeof input.path === 'string' ? normalizeSandboxPath(input.path) : null;
+      let existed = true;
+      if (write && dependency.test(write) && !createdByWrite.has(write) && !original.has(write)) {
+        const files = active() ? await sandbox.files().catch(() => []) : [];
+        existed = files.some((f) => f.path === write);
+      }
       if (!pending()) return;
       const result = await sandbox.call(tool, input);
+      if (write && !existed && result.ok && active()) createdByWrite.add(write);
       if (before && result.ok && active()) {
         const after = await listing(sandbox, active).catch(() => null);
         if (after && active()) {
-          for (const path of original.keys()) if (!after.has(path)) original.delete(path);
+          // Removed pages cannot be opened. Removed dependencies can still
+          // break pages that reference them. Keep them until restored.
+          for (const [path, old] of before) {
+            if (old && !after.has(path) && dependency.test(path) && !createdByWrite.has(path) && !original.has(path)) original.set(path, old);
+          }
+          for (const [path, initial] of original) {
+            if (!after.has(path) && (!initial || !dependency.test(path) || createdByWrite.has(path))) original.delete(path);
+          }
           for (const [path, stamp] of after) {
             const old = before.get(path);
             if (!stamp || old === null || !differs(old, stamp)) continue;
