@@ -516,7 +516,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     }
     // Browsers cache modules by the resulting URL, even when two import-map keys
     // differ. Disambiguate identical bodies that never read import.meta.url.
-    modules[name] = suffix ? url + put('#' + encodeURIComponent(siteUrl(path) + suffix)) : url;
+    modules[name] = url + put('#' + encodeURIComponent(siteUrl(path) + suffix));
     return name;
   };
 
@@ -795,7 +795,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const typed = /\bwith["'`]?\s*:/.test(code);
     const all = [...Object.entries(assets).filter(([path]) => /\.m?js$/i.test(path) || (typed && extension(path) === 'css')),
       ...(typed ? Object.entries(data).filter(([path]) => extension(path) === 'json').map(([path, text]) => [path, dataUrl(new TextEncoder().encode(text), 'application/json')] as const) : [])];
-    for (const [path, url] of all) byAddress[siteUrl(path)] = put(url);
+    for (const [path, url] of all) {
+      const address = siteUrl(path);
+      byAddress[address] = put(url + '#' + encodeURIComponent(address));
+    }
     for (const [name, address] of moduleAddresses) byAddress[address] = put(modules[name]!);
   }
   if (Object.keys(modules).length || Object.keys(imports).length || loose) {

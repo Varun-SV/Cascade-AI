@@ -80,6 +80,7 @@ for (const [name, color] of [['x-a', '#c33'], ['x-b', '#36c']]) customElements.d
   ] as const).map(([name, html]): [string, string, string, string] => [`icons ${name}`, html, '<svg width="90" height="90"><circle r="40" fill="red"/></svg>', '<svg width="90" height="90"></svg>']),
   ['a scene in 3D', `<canvas id="c" width="90" height="90"></canvas><script>const g = c.getContext('webgl', { alpha: false }); if (g) { g.clearColor(0, .4, .8, 1); g.clear(g.COLOR_BUFFER_BIT); } else c.style.background = 'rgb(0, 102, 204)';</script>`, '<canvas style="background:rgb(0, 102, 204)" width="90" height="90"></canvas>', '<canvas width="90" height="90"></canvas>'],
   ['a component with insides of its own', `<x-card><b>slotted</b></x-card><script>customElements.define('x-card', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<style>${css}</style><h2>Inside</h2><slot></slot>'; } })</script>`, `<style>${css}</style><h2>Inside</h2><b>slotted</b>`, '<b>slotted</b>'],
+  ['a stylesheet made by the page from a blob', `<h2>Local</h2><script>const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = URL.createObjectURL(new Blob(['${css}'], { type: 'text/css' })); document.head.append(link)</script>`, `<style>${css}</style><h2>Local</h2>`, '<h2>Local</h2>'],
   ['a font from a stylesheet without an element', `<script>const s = new CSSStyleSheet(); s.replaceSync('${face}'); document.adoptedStyleSheets = [s]</script>${mine}`, `<style>${face}</style>${mine}`, mine],
 ];
 
@@ -449,6 +450,14 @@ test('a font that a script makes an address for is there, in the page and in the
 /** What only the browser itself can say how it looks. */
 const own: Array<[name: string, html: string]> = [
   ['buttons and fields without a style', '<button>Press</button> <button disabled>No</button> <input value="Ann"> <select><option>One<option selected>Two</select> <input type="checkbox" checked> <input type="radio"> <progress value=".4"></progress><hr>'],
+  ['mixed checkboxes with and without a check underneath', `<style>
+    .bulk:indeterminate{width:36px;height:24px;accent-color:#076}
+    .custom{appearance:none;width:24px;height:24px;border:2px solid #36c}
+    .custom:indeterminate::before{content:"";display:block;background:#36c;width:12px;height:4px;margin:8px 4px}
+    </style><label><input type="checkbox">All</label>
+    <label><input type="checkbox" checked class="bulk">Rows</label>
+    <label><input type="checkbox" class="custom">Files</label>
+    <script>document.querySelectorAll('input').forEach(box => box.indeterminate = true)</script>`],
   ['fields with one', '<style>input,button{border:1px solid #c33;border-radius:8px;padding:6px;background:#fee}</style><input value="Ann"><button>Go</button>'],
   ['a table with a caption', '<table border="1" style="border-collapse:collapse"><caption>All of it</caption><tr><th>A<th>B<tr><td rowspan="2">1<td>2<tr><td>3</table>'],
   ['a page in dark', '<style>:root{color-scheme:dark}body{background:#111;color:#eee}</style><p>Text</p><input value="x"><button>B</button>'],

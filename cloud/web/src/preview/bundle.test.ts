@@ -7,7 +7,7 @@ const site = (files: Record<string, string>) => ({
   read: vi.fn(async (path: string) => new TextEncoder().encode(files[path]!)),
 });
 const parsed = (html: string) => new DOMParser().parseFromString(html, 'text/html');
-const decoded = (url: string) => atob(url.split(',')[1]!);
+const decoded = (url: string) => atob(new URL(url).pathname.split(',')[1]!);
 
 describe('the pages of a sandbox', () => {
   it('begins with index.html, highest first, and leaves out what packages brought', () => {
@@ -23,6 +23,20 @@ describe('the pages of a sandbox', () => {
 });
 
 describe('one page out of a site', () => {
+  it('gives different files different module instances even when their bytes match', async () => {
+    const code = 'export default {};';
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script type="module">import "./a.js"; import "./b.js"; const name = "./lazy.js"; import(name);</script>',
+      'a.js': code, 'b.js': code, 'lazy.js': code,
+    }));
+    const modules = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(new Set(['a.js', 'b.js', 'lazy.js'].map(path => modules[SITE + path])).size).toBe(3);
+    for (const path of ['a.js', 'b.js']) {
+      expect(modules['cascade-site/' + path]).toBe(modules[SITE + path]);
+      expect(decoded(modules[SITE + path]!)).toBe(code);
+    }
+  });
+
   it('matches an import-map scope against the whole module URL, including the query', async () => {
     const { html } = await bundlePage('index.html', site({
       'index.html': '<script type="importmap">{"imports":{"theme":"./light.js"},"scopes":{"./@shop/config+.js?dark":{"theme":"./dark.js"}}}</script><script type="module">import "./@shop/config+.js?dark";</script>',
@@ -31,7 +45,7 @@ describe('one page out of a site', () => {
     }));
     const modules = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
     const url = modules['cascade-site/@shop/config+.js?dark']!;
-    expect(decoded(url.split('#')[0]!)).toContain('import "cascade-site/dark.js"');
+    expect(decoded(url)).toContain('import "cascade-site/dark.js"');
     expect(modules[SITE + '@shop/config+.js?dark']).toBe(url);
   });
 
@@ -50,7 +64,7 @@ describe('one page out of a site', () => {
     for (const suffix of ['?value=a#one', '?value=b#two', '?value=a#two']) {
       const url = modules['cascade-site/config.js' + suffix]!;
       expect(modules[SITE + 'config.js' + suffix]).toBe(url);
-      expect(decoded(url.split('#')[0]!)).toContain('export default "' + SITE + 'config.js' + suffix + '"');
+      expect(decoded(url)).toContain('export default "' + SITE + 'config.js' + suffix + '"');
     }
     expect(modules['cascade-site/same.js?value=a']).not.toBe(modules['cascade-site/same.js?value=b']);
   });
@@ -129,7 +143,7 @@ import data from './d.json' with { type: 'json' };
 import(name); import('left-pad'); import.meta.url;`;
     const { html, missing } = await bundlePage('index.html', site({ 'index.html': '<script type="module" src="a.js"></script>', 'a.js': code, 'x.js': 'export const x = 1', 'y.js': '', 'd.json': '{"a":1}' }));
     const { imports } = JSON.parse(parsed(html).querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> };
-    expect(atob(imports['cascade-site/a.js']!.split(',')[1]!)).toBe(code
+    expect(decoded(imports['cascade-site/a.js']!)).toBe(code
       .replace("/* helper */ './x.js'", '/* helper */ "cascade-site/x.js"').replace('* from "./y.js"', '* from "cascade-site/y.js"')
       .replace('import(`./y.js`)', 'import("cascade-site/y.js")').replace(`"y" */ './y.js'`, '"y" */ "cascade-site/y.js"').replace('import.meta.url', '"https://site.invalid/a.js"')
       .replace("data from './d.json'", 'data from "cascade-site/d.json"').replace('import(name)', 'import(globalThis.cascadeImport(name, "https://site.invalid/a.js"))'));
@@ -289,7 +303,7 @@ import(name); import('left-pad'); import.meta.url;`;
     }));
     const { imports } = JSON.parse(parsed(html).querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> };
     const own = '"https://site.invalid/site/js/a%20b.js"';
-    expect(atob(Object.values(imports)[0]!.split(',')[1]!)).toBe(`const u = new URL("./hero.png", ${own}); fetch(new URL(\`d.json\`, ${own})); new URL("gone.png", ${own}); import.meta.env; import.meta.urls; "import.meta.url"`);
+    expect(decoded(Object.values(imports)[0]!)).toBe(`const u = new URL("./hero.png", ${own}); fetch(new URL(\`d.json\`, ${own})); new URL("gone.png", ${own}); import.meta.env; import.meta.urls; "import.meta.url"`);
     expect(files.sort()).toEqual(['site/index.html', 'site/js/a b.js', 'site/js/d.json', 'site/js/hero.png']);
     expect(missing).toEqual(['site/js/gone.png']);
   });
@@ -330,7 +344,7 @@ import(name); import('left-pad'); import.meta.url;`;
     }));
     const page = parsed(html);
     const map = (JSON.parse(page.querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> }).imports;
-    const code = (name: string) => atob(map[`cascade-site/site/${name}`]!.split(',')[1]!);
+    const code = (name: string) => decoded(map[`cascade-site/site/${name}`]!);
     expect(code('js/main.js')).toBe('import "cascade-site/site/js/helper.js"; import "https://cdn.test/web.js"; import "cascade-site/site/js/deep/a.js"; import "cascade-site/site/js/one.js"; import "cascade-site/site/js/new.js"; import \'far/x.js\'');
     expect([code('js/deep/a.js'), code('js/one.js')]).toEqual(['import "cascade-site/site/deep.js"', 'import "cascade-site/site/one-only.js"']);
     expect(page.querySelectorAll('script[type="module"]')[1]!.textContent).toBe(`import "cascade-site/site/top.js"; import 'web'`);
@@ -385,7 +399,7 @@ import(name); import('left-pad'); import.meta.url;`;
     const page = parsed(html);
     const css = atob(page.querySelector('link')!.getAttribute('href')!.split(',')[1]!);
     expect(css.match(/[^"'(\s]*\/\/[^"')\s]*/g)).toEqual(['https://fonts.test/f.css', 'https://fonts.test/g.css', 'https://pics.test/a.png', 'https://pics.test/b.png', 'https://pics.test/c.png']);
-    const js = atob((JSON.parse(page.querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> }).imports['cascade-site/a.js']!.split(',')[1]!);
+    const js = decoded((JSON.parse(page.querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> }).imports['cascade-site/a.js']!);
     expect(js.match(/[^"'(\s]*\/\/[^"')\s]*/g)).toEqual(['https://cdn.test/x.js', 'https://cdn.test/y.js', 'https://cdn.test/z.js']);
   });
 
@@ -419,7 +433,7 @@ import(name); import('left-pad'); import.meta.url;`;
   it('takes a style that a module imports', async () => {
     const { html, files } = await bundlePage('index.html', site({ 'index.html': '<script type="module" src="js/main.js"></script>', 'js/main.js': "import sheet from './card.css' with { type: 'css' };", 'js/card.css': '.a{color:red}' }));
     expect(files.sort()).toEqual(['index.html', 'js/card.css', 'js/main.js']);
-    expect(html).toContain(`"cascade-site/js/card.css":"data:text/css;base64,${btoa('.a{color:red}')}"`);
+    expect(html).toContain(`"cascade-site/js/card.css":"data:text/css;base64,${btoa('.a{color:red}')}#${encodeURIComponent(SITE + 'js/card.css')}"`);
   });
 
   it('takes a style that lies beside the module that asks for it', async () => {

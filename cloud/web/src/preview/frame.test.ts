@@ -20,6 +20,14 @@ describe('what the frame may do', () => {
     expect(outerPage('', [], false)).toContain('sandbox=""');
   });
 
+  it('lets a page link its own blob stylesheet while remote styles still need approval', () => {
+    for (const hosts of [[], ['cdn.test']]) {
+      const rules = framePolicy(hosts).split('; ');
+      expect(rules.find((r) => r.startsWith('style-src '))).toBe(`style-src 'unsafe-inline' data: blob:${hosts.length ? ' https://cdn.test' : ''}`);
+      expect(rules).toContain("frame-src 'none'");
+    }
+  });
+
   it('takes a host only as a name: never the app\'s own, and nothing that adds a rule', () => {
     expect(framePolicy(['cdn.test', 'a.test; script-src *', "x.test 'unsafe-hashes'", '*', 'localhost', location.host, 'site.invalid'])).toContain('blob: https://cdn.test;');
     // Open connections go only to a host that was allowed, and only by the safe way.

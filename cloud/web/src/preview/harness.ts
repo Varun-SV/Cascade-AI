@@ -417,7 +417,8 @@ function run(input: HarnessInput): void {
   const moduleAt = (url: string): string => {
     if (!url.startsWith(input.site) || !/[?#]/.test(url) || has(names(), url)) return url;
     const base = url.split(/[?#]/)[0]!;
-    let data = names()[base];
+    // Replace the base module's identity with this complete URL.
+    let data = names()[base]?.split('#')[0];
     if (!data?.startsWith('data:')) return url;
     const positions = input.meta[base];
     if (positions?.length && data.startsWith('data:text/javascript;base64,')) {
@@ -1106,7 +1107,20 @@ function run(input: HarnessInput): void {
       if (cs.backgroundAttachment.includes('fixed') && cs.backgroundImage !== 'none' && from !== document.body) standing(from, to, cs);
       apart(from, [to]);
       const rule = (which: string, css: string): void => { to.setAttribute('data-cp', String(at)); pseudo += `[data-cp="${at}"]${which}{${css}}`; };
-      for (const which of ['::before', '::after']) {
+      // The mixed state has no HTML attribute. Keep the input's box and draw the
+      // native square and dash inside it. A page with appearance:none draws its own.
+      if (from instanceof HTMLInputElement && from.type === 'checkbox' && from.indeterminate && cs.appearance !== 'none') {
+        const side = Math.min(parseFloat(cs.width), parseFloat(cs.height));
+        const disabled = from.matches(':disabled');
+        // Chromium's defaults in light and dark. The SVG image has no system AccentColor.
+        const fill = disabled ? 'light-dark(#d1d1d1,#757575)' : cs.accentColor === 'auto' ? 'light-dark(#0075ff,#99c8ff)' : cs.accentColor;
+        // Scale from the browser's 13px square without snapping the dash to whole pixels.
+        const dash = encodeURIComponent('<svg viewBox="0 0 13 13" xmlns="http://www.w3.org/2000/svg"><rect x="2.5" y="5.5" width="8" height="2" rx="1"/></svg>');
+        // An inline square gives the copy the same baseline beside its label.
+        add(to, 'appearance:none;background:none;line-height:0;text-align:center;' + (cs.position === 'static' ? 'position:relative;' : ''));
+        rule('::before', `content:"";display:inline-block;width:${side}px;height:${side}px;margin-block:${(parseFloat(cs.height) - side) / 2}px;background:${fill};border-radius:2px;`);
+        rule('::after', `content:"";position:absolute;inset:0;mask:url("data:image/svg+xml,${dash}") center/contain no-repeat;background:${disabled ? 'light-dark(#ededed,Field)' : 'Field'};`);
+      } else for (const which of ['::before', '::after']) {
         const ps = getComputedStyle(from, which);
         if (ps.content && ps.content !== 'none' && ps.content !== 'normal') rule(which, styleOf(ps));
       }

@@ -31,7 +31,7 @@ export const isHost = (host: string): boolean => canonicalHost(host) !== null;
 export function framePolicy(hosts: readonly string[] = []): string {
   const out = [...new Set(hosts.flatMap((h) => canonicalHost(h) ?? []))].map((h) => ` https://${h}`).join('');
   return [
-    "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${out}`, `style-src 'unsafe-inline' data:${out}`,
+    "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${out}`, `style-src 'unsafe-inline' data: blob:${out}`,
     `img-src data: blob:${out}`, `media-src data: blob:${out}`, `font-src data: blob:${out}`, `connect-src data: blob:${out}${out.replace(/ https:/g, ' wss:')}`, 'worker-src blob:',
     "frame-src 'none'", "form-action 'none'", "webrtc 'block'",
     // Only the gate in harness.ts turns text into a part of the page, and no other one can be made.
