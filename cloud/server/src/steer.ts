@@ -4,7 +4,7 @@
 //   chat:steer    { runId, id, text, as? }   the page names each message; its name again sets a new course for it
 //   chat:unsteer  { runId, id }              taken back, while nobody has started on it
 //   chat:unsteer  { conversationId, id }     the same for one that waits with no run to say it to (socket.ts)
-//   chat:steered  { runId, conversationId, id, text, status, to?, late? }
+//   chat:steered  { runId, conversationId, id, text, status, answer?, to?, late? }
 //   chat:unsteered { runId, conversationId, id }   it is not waiting any more: taken back, or saved as a turn of its own; to every tab of the user's
 //   chat:run      { …, waited? }              the turn is something that waited, by its name
 
@@ -12,7 +12,7 @@ import { withAdded, type Cascade, type SteerUpdate } from '#cascade-ai';
 import type { CloudMessage } from './db.js';
 import type { RunSocket } from './runs.js';
 
-/** Characters in one message, and messages in one run: each costs a call on the user's key. */
+/** Characters in one message, and messages in one run. Each may need a call on the user's key. */
 const MAX_TEXT = 100_000;
 const MAX_MESSAGES = 100;
 

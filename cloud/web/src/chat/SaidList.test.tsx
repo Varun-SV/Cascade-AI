@@ -8,6 +8,15 @@ afterEach(cleanup);
 const said = (status: Said['status'], more: Partial<Said> = {}): Said => ({ id: status, text: 'Use Rust', status, ...more });
 
 describe('where a message to a run stands', () => {
+  it('shows a status answer as a reply both live and in the saved chat', () => {
+    const reply = said('answered', { text: 'Status?', answer: 'A worker is checking the tests.' });
+    const { rerender } = render(<SaidInChat items={[reply]} live onLater={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent(reply.answer!);
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<SaidInChat items={[reply]} />);
+    expect(screen.getByText(reply.answer!)).toBeInTheDocument();
+  });
+
   it('is shown under the words themselves, and can be put off until someone has started on it', () => {
     const onLater = vi.fn();
     const { rerender } = render(<SaidInChat items={[said('passed', { to: ['Backend'] })]} live onLater={onLater} />);

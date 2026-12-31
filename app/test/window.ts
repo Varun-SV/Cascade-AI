@@ -251,6 +251,7 @@ export async function startWindow(dist: string, browser: Browser) {
         io.emit('session:complete', { sessionId, result: { output } });
       },
       says: (text: string) => io.emit('stream:token', { sessionId, tierId: 'm', text, primary: true }),
+      answered: (reply: object) => io.emit('session:steered', { sessionId, ...reply }),
       asks: (command: string, more: object = {}) => io.emit('permission:user-required', { sessionId, id: `ask ${command}`, toolName: 'shell', input: { command }, requestedBy: 'b', ...more }),
       edits: () => io.emit('permission:user-required', { sessionId, id: 'edit', toolName: 'file_edit', input: { path: '/home/v/cascade/src/auth/session.ts', old_string: '  return refreshToken();', new_string: '  pending ??= refreshToken();\n  return pending;' }, requestedBy: 'T3_330ac71f', subtaskContext: 'Direct Request' }),
       plans: () => io.emit('plan:approval-required', { sessionId, taskId: 't', t3Count: 3, estCostUsd: 0.12, plan: { reasoning: 'Three parts', sections: ['Backend', 'Web app', 'Tests'].map((sectionTitle) => ({ sectionTitle, description: `The ${sectionTitle}`, t3Subtasks: [{}] })) } }),
@@ -261,10 +262,10 @@ export async function startWindow(dist: string, browser: Browser) {
       },
       /** Stopped by one of the limits on what it may cost. */
       reaches: (limit: string, output: string) => io.emit('session:complete', { sessionId, result: { output, limit } }),
-      ends: (output: string, parts: Record<string, number> = { 'Fix the refresh': 0.021 }, costUnknown = false) => {
+      ends: (output: string, parts: Record<string, number> = { 'Fix the refresh': 0.021 }, costUnknown = false, steered?: object[]) => {
         io.emit('cost:update', { totalCostUsd: 0.0312, totalTokens: 4920 });
         io.emit('run:why', { sessionId, capturedAt: ago(0), decisions: [], savedUsd: 0, savedPct: 0, totalCostUsd: 0.0312, totalTokens: 4920, costByTier: {}, durationMs: 84_000 });
-        io.emit('session:complete', { sessionId, result: { output, costByFeature: parts, usage: { costUnknown } } });
+        io.emit('session:complete', { sessionId, result: { output, costByFeature: parts, usage: { costUnknown }, steered } });
       },
     };
   };

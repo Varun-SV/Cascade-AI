@@ -186,7 +186,8 @@ Workers on one run share a board so they don't each pay to find out the same thi
 ### Other ways to steer a run
 
 - **Boardroom plan review** (`planApproval: "always"`): Complex runs pause so you can approve or edit T1's sections, worker counts and estimated cost before anything spawns.
-- **Say something while it works.** Type during a run, on the web, in the desktop app or in the terminal. A small model tells a change to the work from what comes next. A change goes to the managers whose part it touches, who adjust their workers, and to T1, so the final check counts it as part of the request. The rest waits and is sent by itself afterwards. `/steer` and `/next` say outright which it is.
+- **Ask for progress.** Type “What’s happening right now?” or “What are the managers and workers doing?” in web chat, the desktop app or the terminal. Cascade answers from the latest activity reports. These questions take no model call, leave the work alone and stay out of the queue.
+- **Change the work or queue another task.** A small model sorts other messages, including less familiar ways of asking for progress. A change goes to the managers whose part it touches, who adjust their workers, and to T1, so the final check counts it as part of the request. A new task waits and is sent by itself afterwards. In the terminal, use `/steer` for a change and `/next` for a new task.
 - **Resume** (`/continue`): pick a run back up after a token budget stop, a crash or Ctrl-C. Finished sections are restored and only the rest is re-planned.
 - **Work that falls short is put right by the run itself.** When an answer doesn't pass its check, the worker is told what was found; if that isn't enough, its manager rewrites the instructions and it goes on with a stronger model, twice at most. If it still falls short, the work is kept and the answer says what is missing.
 - **Paused sections** are the exception: a run stops for you only when it needs something nobody else has, such as a file or a choice that is yours, or when it has nothing at all to show. One card, with the question: answer it, Retry or Skip. With no answer in five minutes the run carries on with what it has.
@@ -806,6 +807,8 @@ const out = await cascade.run({
 ```
 
 `cascade.steer('Use Rust instead')` says something to the run that is going on: a change to it, or what comes next (`{ as: 'change' }` or `{ as: 'next' }` says which). `'steer'` events tell where each message stands, and the result's `steered` what became of it.
+
+During a run, `cascade.steer('Status?')` returns an update with `status: 'answered'` and a short `answer`. Listen for `'steer'` events for questions that first return `'sorting'`. Only send a message again when its final status is `'next'`.
 
 An aborted run resolves (not rejects) with the partial output. Connect an MCP server programmatically with `McpClient`. Tools are added by extending `BaseTool` or bundling them as a `ToolPlugin` (see [Development](#development)).
 

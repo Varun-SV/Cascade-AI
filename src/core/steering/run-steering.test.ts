@@ -12,6 +12,51 @@ import type { SteerUpdate } from './steering.js';
 
 const RUST = 'Use Rust instead of Go';
 
+describe('a question about the run itself', () => {
+  it('answers from the active team while a real change is still being sorted, without changing the work', async () => {
+    const work = gate<string>();
+    const sort = gate<string>();
+    const r = await start('T1', { work: () => work.passed, sort: () => sort.passed });
+    await r.when('work', about('Do api-work'));
+    r.cascade.steer('Then write a guide');
+    await r.when('sort');
+    const text = 'Can you give me a short status update?';
+    const update = r.cascade.steer(text, { id: 'update' });
+    const live = r.cascade.steered();
+    sort.open('{"kind":"next"}');
+    work.open('ready');
+    const result = await r.run;
+    expect(update).toMatchObject({ status: 'answered', answer: expect.stringMatching(/manager.*Backend.*worker.*Do api-work/i) });
+    expect(live).toEqual([expect.objectContaining({ status: 'sorting' }), update]);
+    expect(r.states('update')).toEqual(['answered']);
+    expect(r.of('sort')).toHaveLength(1);
+    expect(r.asked.some((a) => a.all.includes(text) || a.system.includes(text))).toBe(false);
+    expect(result.output).toBe('THE ANSWER');
+    expect(result.steered).toEqual([expect.objectContaining({ status: 'next' }), update]);
+    expect(leftToSay(live, result.steered, true).map((s) => s.text)).toEqual(['Then write a guide']);
+    expect(withAdded('Build it', result.steered)).toBe('Build it');
+  });
+
+  it('lets the small sorter recognize other languages, without sending the question into any assignment', async () => {
+    const work = gate<string>();
+    const r = await start('T3', { work: () => work.passed, sort: () => '{"kind":"status","for":[]}' });
+    await r.when('work');
+    const text = '¿Cómo va el trabajo?';
+    r.cascade.steer(text);
+    await r.when('sort');
+    await r.cascade.getRouter().getSteering()!.settled();
+    const live = r.cascade.steered();
+    work.open('done');
+    const result = await r.run;
+    expect(r.states()).toEqual(['sorting', 'answered']);
+    expect(live[0]?.answer).toMatch(/worker/i);
+    expect(r.of('sort').map((a) => a.model)).toEqual(['small']);
+    expect(r.asked.filter((a) => a.kind !== 'sort' && a.all.includes(text))).toEqual([]);
+    expect(result.output).toBe('done');
+    expect(result.steered).toEqual(live);
+  });
+});
+
 describe('a change sent while the work is going on', () => {
   it('goes to the manager whose part it touches, and to no one else', async () => {
     const first = gate<string>();

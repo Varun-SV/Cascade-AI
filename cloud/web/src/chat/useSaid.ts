@@ -21,7 +21,7 @@ interface RunEnd { runId?: string; conversationId?: string; cancelled?: boolean;
 /** Not sent after all, or not known to be: it waits, for the user to send. */
 const held = (s: Kept): Kept => ({ ...s, status: 'next', waiting: 'asks', sending: undefined });
 
-const shown = ({ id, text, status, to, late, waiting }: Kept): UpNext => ({ id, text, status, ...(to?.length ? { to } : {}), ...(late ? { late } : {}), ...(waiting ? { waiting } : {}) });
+const shown = ({ id, text, status, answer, to, late, waiting }: Kept): UpNext => ({ id, text, status, ...(answer ? { answer } : {}), ...(to?.length ? { to } : {}), ...(late ? { late } : {}), ...(waiting ? { waiting } : {}) });
 
 export function useSaid(socket: Socket | null) {
   const [kept, show] = useState<Kept[]>([]);
@@ -52,9 +52,9 @@ export function useSaid(socket: Socket | null) {
     if (!socket) return;
     const onSteered = (e: Said & { runId?: string; conversationId?: string }) => {
       if (!e?.id || !e.runId) return;
-      const { id, text, status, to, late, runId, conversationId } = e;
+      const { id, text, status, answer, to, late, runId, conversationId } = e;
       setKept((all) => {
-        const said: Kept = { id, text, status, to, late, runId, conversationId };
+        const said: Kept = { id, text, status, answer, to, late, runId, conversationId };
         const had = all.find((s) => s.id === id);
         if (had?.waiting) return all; // its run is over, and it has had its last word
         return had ? all.map((s) => (s === had ? { ...said, asks: had.asks } : s)) : [...all, said];

@@ -31,6 +31,7 @@ export function standing(s: Said, over = false): string {
   const who = s.to?.length ? names(s.to) : '';
   if (s.status === 'next') return s.late ? 'Goes next: it came too late for this answer' : 'Goes next';
   if (s.status === 'sorting') return 'Reading it…';
+  if (s.status === 'answered') return s.answer ?? 'Progress update';
   if (s.status === 'noted') return 'Nothing to do for this one';
   if (s.status === 'done') return who ? `Worked in by ${who}` : 'Worked in';
   if (over) return `${who ? `Passed to ${who}` : 'Passed on'}. Check the answer for it`;
@@ -47,7 +48,8 @@ export function leftToSay<T extends UpNext>(said: readonly T[], steered: readonl
   return said.flatMap((s) => {
     if (s.waiting) return [s];
     const last = steered?.find((x) => x.id === s.id);
-    return (last ?? s).status === 'noted' || (last && last.status !== 'next') ? [] : [{ ...s, ...last, status: 'next', late: well ? last?.late : undefined, waiting: well && !s.asks ? 'goes' : 'asks' }];
+    if (last ? last.status !== 'next' : s.status === 'noted' || s.status === 'answered') return [];
+    return [{ ...s, ...last, status: 'next', late: well ? last?.late : undefined, waiting: well && !s.asks ? 'goes' : 'asks' }];
   });
 }
 

@@ -52,6 +52,22 @@ async function running(prompt = 'Build it in Go') {
 }
 
 describe('something said while a run is going on', () => {
+  it('shows an immediate status answer and never sends it as a new task', async () => {
+    const { fake, chat } = await running();
+    const text = 'What are the workers doing?';
+    act(() => { chat().say(text); });
+    const id = fake.said()[0]!['id'];
+    const reply = { id, text, status: 'answered', answer: 'A worker is checking the tests.' };
+    act(() => { fake.stands(0, id, reply.status, reply); });
+    expect(chat().said).toEqual([reply]);
+    expect([chat().upNext, chat().busyHere]).toEqual([[], true]);
+    saved = [{ id: 'u1', role: 'user', content: 'Build it in Go' }, { id: 'a1', role: 'assistant', content: 'done', steered: [reply] }];
+    await act(async () => { fake.end(0, [reply]); });
+    await waitFor(() => expect(chat().messages.at(-1)?.steered).toEqual([reply]));
+    expect([chat().said, chat().upNext, chat().nextToGo]).toEqual([[], [], null]);
+    expect(fake.runs).toHaveLength(1);
+  });
+
   it('goes to that run, and stands as the server says', async () => {
     const { fake, chat } = await running();
     act(() => { chat().say('Use Rust'); });

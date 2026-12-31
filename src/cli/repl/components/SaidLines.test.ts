@@ -6,6 +6,10 @@ const said = (id: string, status: UpNext['status'], more: Partial<UpNext> = {}):
 const lines = (all: UpNext[]) => saidLines(all).map((l) => `${l.lead}${l.text}${l.note ? ` · ${l.note}` : ''}`);
 
 describe('what was typed during a run, above the prompt', () => {
+  it('leaves the full status reply in the transcript and the live lines for changes and queued tasks', () => {
+    expect(lines([said('a', 'next'), said('b', 'answered', { answer: 'Checking the tests.' })])).toEqual(['Up next  Say a']);
+  });
+
   it('says where each change stands, then what comes next', () => {
     expect(lines([said('a', 'working', { to: ['Backend'] }), said('b', 'next'), said('c', 'sorting'), said('d', 'next', { late: true })])).toEqual([
       '↳ Say a · “Backend” is working it in', '↳ Say c · Reading it…', 'Up next  Say b', '         Say d · came too late for this answer',
