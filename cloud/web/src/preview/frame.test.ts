@@ -162,11 +162,12 @@ describe('what a page says', () => {
   });
 
   it('counts as wrong only what cannot be right elsewhere', () => {
-    const look = { picture: '', width: 1, height: 1, screen: 1, screens: 1, title: '', problems: [], blocked: [] as string[], errors: ['ReferenceError: x', 'SyntaxError: y'], needsServer: false };
+    const look = { picture: '', width: 1, height: 1, screen: 1, screens: 1, title: '', problems: [], blocked: [] as string[], errors: ['ReferenceError: x', 'SyntaxError: y'], syntaxErrors: ['SyntaxError: y'], needsServer: false };
     expect(pageFaults(look, ['a.png'], false)).toEqual(['It uses a.png, which is not there.', 'ReferenceError: x', 'SyntaxError: y']);
     // A library from the web, or a server of its own, may be all it lacks here.
     expect(pageFaults({ ...look, blocked: ['cdn.test'] }, [], false)).toEqual(['SyntaxError: y']);
     expect(pageFaults({ ...look, needsServer: true }, [], false)).toEqual(['SyntaxError: y']);
+    expect(pageFaults({ ...look, needsServer: true, syntaxErrors: [] }, [], false)).toEqual([]);
     expect(pageFaults(look, ['a.png'], true)).toEqual([]);
   });
 });

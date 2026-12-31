@@ -27,17 +27,66 @@ export function siteResolver(entry: string, files: { has(path: string): boolean 
   };
 }
 
-/** Literal resource paths in markup, inline scripts and styles. The repair pass only
- * inspects the page itself. A resource named only by another file gets the index fallback. */
-export function pageReferences(page: string, text: string, files: { has(path: string): boolean }): Set<string> {
+/** A path in a script or stylesheet can be relative to that file, with the site rooted at the page. */
+export function pageReferences(page: string, text: string, files: { has(path: string): boolean }, base = page): Set<string> {
   const find = siteResolver(page, files);
   const refs = new Set<string>();
   const add = (ref: string): void => {
-    const path = find(ref);
+    const path = find(ref, base);
     if (path && /\.(?:css|m?js|json|svg)$/i.test(path)) refs.add(path);
   };
   for (const m of text.matchAll(/["'`]([^"'`<>\r\n]+)/g)) add(m[1]!);
   // Unquoted HTML attributes and CSS url().
   for (const m of text.matchAll(/(?:\b(?:src|href|data)\s*=|\burl\()\s*([^"'`<>\s)]+)/gi)) add(m[1]!);
   return refs;
+}
+
+/** A sandbox may have a slow serial port. Share the scan limit between pages and their dependencies. */
+export const MOST_SITE_READS = 60;
+
+/** Include direct users first. For a file named by no page, keep checking the nearest index.
+ * When a different page names it, check that index only if its scripts or styles lead to the file. */
+export async function includeAssetPages(
+  selected: Set<string>, assets: readonly string[], pages: readonly string[],
+  refs: ReadonlyMap<string, Set<string>>, sizes: ReadonlyMap<string, number>,
+  read: (path: string) => Promise<Uint8Array | null>, remaining = 2 * 1024 * 1024,
+): Promise<void> {
+  const indirect = new Set(assets);
+  for (const [page, paths] of refs) {
+    for (const asset of assets) if (paths.has(asset)) { selected.add(page); indirect.delete(asset); }
+  }
+  const indexes = new Set<string>();
+  for (const asset of assets) {
+    const dir = asset.split('/');
+    while (dir.length) {
+      dir.pop();
+      const index = ['index.html', 'index.htm'].map((p) => [...dir, p].join('/')).find((p) => pages.includes(p));
+      if (!index) continue;
+      if (indirect.has(asset)) selected.add(index);
+      else indexes.add(index);
+      break;
+    }
+  }
+
+  const cache = new Map<string, string>();
+  const changed = new Set(assets);
+  for (const index of indexes) {
+    if (selected.has(index)) continue;
+    // A Set visits newly discovered dependencies once, including in cyclic imports.
+    const pending = new Set(refs.get(index));
+    for (const path of pending) {
+      if (!/\.(?:css|m?js)$/i.test(path) || /(^|\/)(?:\.|node_modules\/|site-packages\/|__pycache__\/)/.test(path)) continue;
+      const size = sizes.get(path);
+      if (size === undefined) continue;
+      if (!cache.has(path)) {
+        if (cache.size + refs.size >= MOST_SITE_READS || size > remaining) continue;
+        remaining -= size;
+        const bytes = await read(path);
+        cache.set(path, bytes ? new TextDecoder().decode(bytes) : '');
+      }
+      const links = pageReferences(index, cache.get(path)!, sizes, path);
+      if ([...links].some((file) => changed.has(file))) { selected.add(index); break; }
+      for (const file of links) pending.add(file);
+    }
+  }
 }

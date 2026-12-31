@@ -51,13 +51,21 @@ function run(input: HarnessInput): void {
   let told = 0;
   /** What is being pressed, while the page is tried. */
   let pressing = '';
-  const problem = (kind: string, what: string): void => { if (told++ < 50) say({ t: 'problem', kind, text: `${pressing && `After a click on “${pressing}”: `}${what}`.slice(0, 500) }); };
+  const problem = (kind: string, what: string, ref?: string): void => {
+    if (told++ < 50) say({ t: 'problem', kind, text: `${pressing && `After a click on “${pressing}”: `}${what}`.slice(0, 500), ...(ref && ref.length <= 500 ? { ref } : {}) });
+  };
   addEventListener('error', (e) => {
     const el = e.target as Element | null;
     if (el && el !== (window as unknown) && el.tagName) {
-      const src = el.getAttribute('src') ?? '';
-      if (src && !/^(https?:|\/\/|data:)/.test(src)) problem('missing', `${el.tagName.toLowerCase()} could not load ${src.slice(0, 200)}`);
-    } else problem('error', `${text(e.error ?? e.message)}${e.lineno ? ` (line ${e.lineno})` : ''}`);
+      const src = (el.getAttribute(el instanceof HTMLLinkElement ? 'href' : 'src') ?? '').trim();
+      const ref = src.startsWith(input.site) ? '/' + src.slice(input.site.length) : src;
+      if (ref && !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(ref)) problem('missing', `${el.tagName.toLowerCase()} could not load ${ref.slice(0, 200)}`, ref);
+    } else {
+      // Promise rejections (including response.json()) arrive separately below.
+      // A JSON.parse in an XHR handler also reports a line, but in the parser.
+      const syntax = e.lineno && e.error instanceof SyntaxError && !/\n\s*at JSON\.parse\b/.test(e.error.stack ?? '');
+      problem(syntax ? 'syntax' : 'error', `${text(e.error ?? e.message)}${e.lineno ? ` (line ${e.lineno})` : ''}`);
+    }
   }, true);
   addEventListener('unhandledrejection', (e) => problem('error', text(e.reason)));
   const { error } = console;

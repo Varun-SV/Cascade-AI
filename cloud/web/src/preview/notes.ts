@@ -9,7 +9,8 @@ import type { PageLook } from './frame.js';
 export function pageFaults(look: PageLook, missing: readonly string[], unbuilt: boolean): string[] {
   if (unbuilt) return [];
   const alone = !look.blocked.length && !look.needsServer;
-  return [...missing.map((f) => `It uses ${f}, which is not there.`), ...look.errors.filter((e) => alone || /\bSyntaxError\b/.test(e))];
+  const errors = alone ? look.errors : look.syntaxErrors ?? [];
+  return [...missing.map((f) => `It uses ${f}, which is not there.`), ...errors];
 }
 
 export function pageNotes(look: PageLook, missing: readonly string[], unbuilt = false): string {

@@ -87,6 +87,19 @@ describe('snapshotFile', () => {
     expect(vi.mocked(d.webPage).mock.calls[1]![1]).toEqual({ hosts: [], press: true, signal: expect.any(AbortSignal) as AbortSignal });
   });
 
+  it('reports local resources that first fail on a click, once and only when absent', async () => {
+    const d = deps();
+    const check = d.webPage;
+    d.webPage = async (...args) => ({
+      ...await check(...args), errors: [],
+      failedResources: ['no.png?v=3', 'late%20file.js?v=2', 'bad.png', '/bad.png', 'blob:temporary', 'https://cdn.test/external.png'],
+    });
+    const snap = await snapshotFile(sandbox({
+      'site/index.html': new TextEncoder().encode('<img src="no.png">'), 'site/bad.png': bytes(PNG),
+    }), { path: 'site/index.html', press: true }, d);
+    expect(snap.faults).toEqual(['It uses site/no.png, which is not there.', 'It uses site/late file.js, which is not there.']);
+  });
+
   it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {
     const text = (t: string) => new TextEncoder().encode(t);
     const image = '.cascade/inputs/r2/image-1.png';

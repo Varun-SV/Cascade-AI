@@ -141,6 +141,20 @@ export const pageFor = (pages: readonly string[], path: string): string | undefi
 
 export { resolveRef };
 
+/** A failed load can also be a corrupt file or a blocked URL. Only a local
+ * path absent from the file list counts as missing. Never read it to find out. */
+export function missingFiles(entry: string, files: SiteSource['files'], bundled: string[], failed: readonly string[] = []): string[] {
+  if (!failed.length) return bundled;
+  const listed = new Set(files.map((file) => file.path));
+  const find = siteResolver(entry, listed);
+  const missing = new Set(bundled);
+  for (const ref of failed) {
+    const path = find(ref);
+    if (path && !listed.has(path)) missing.add(path);
+  }
+  return [...missing].slice(0, 20);
+}
+
 /** Quoted CSS strings can contain escaped quotes and line continuations. An
  * unquoted URL can also contain an escaped bracket or space, including the
  * optional whitespace terminating up to six hexadecimal digits. */

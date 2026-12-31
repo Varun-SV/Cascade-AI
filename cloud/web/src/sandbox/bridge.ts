@@ -10,7 +10,7 @@ import type { BrowserSandbox, SandboxRuntime } from './sandbox.js';
 import { snapshotFile, type SnapshotDeps } from './snapshot.js';
 import { normalizeSandboxPath } from './paths.js';
 import { sitePages } from '../preview/bundle.js';
-import { pageReferences } from '../../../../src/workspace/site-paths.js';
+import { includeAssetPages, MOST_SITE_READS, pageReferences } from '../../../../src/workspace/site-paths.js';
 
 export interface SandboxSocket {
   on(event: string, fn: (msg: unknown) => void): unknown;
@@ -38,27 +38,20 @@ async function changedPages(sandbox: BrowserSandbox, touched: unknown, closed: (
 
   // A sandbox may be a VM with a slow serial port. Bound the search and read one page at a time.
   const sizes = new Map(files.map((f) => [f.path, f.size]));
-  const indirect = new Set(assets);
+  const refs = new Map<string, Set<string>>();
+  const active = () => !closed() && sandbox.life === life;
+  const read = async (path: string) => active() ? sandbox.read(path).catch(() => null) : null;
   let remaining = 2 * 1024 * 1024;
-  for (const page of pages.slice(0, 60)) {
-    if (closed() || sandbox.life !== life) return [];
+  for (const page of pages.slice(0, MOST_SITE_READS)) {
+    if (!active()) return [];
     const size = sizes.get(page)!;
     if (size > remaining) continue;
     remaining -= size;
-    const bytes = await sandbox.read(page).catch(() => null);
-    if (!bytes) continue;
-    const refs = pageReferences(page, new TextDecoder().decode(bytes), sizes);
-    for (const asset of assets) if (refs.has(asset)) { selected.add(page); indirect.delete(asset); }
+    const bytes = await read(page);
+    refs.set(page, bytes ? pageReferences(page, new TextDecoder().decode(bytes), sizes) : new Set());
   }
-  // For a dependency named only in a script or stylesheet, try its nearest index page.
-  for (const asset of indirect) {
-    const dir = asset.split('/');
-    while (dir.length) {
-      dir.pop();
-      const index = ['index.html', 'index.htm'].map((p) => [...dir, p].join('/')).find((p) => pages.includes(p));
-      if (index) { selected.add(index); break; }
-    }
-  }
+  await includeAssetPages(selected, assets, pages, refs, sizes, read, remaining);
+  if (!active()) return [];
   return selected.size ? [...selected] : pages;
 }
 

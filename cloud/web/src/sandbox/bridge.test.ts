@@ -125,6 +125,40 @@ describe('the pages a run may have changed', () => {
     expect((await list(site, ['./shared/main.css', 'z.html'])).pages).toEqual(['z.html', 'a.html', 'shop/b.html']);
   });
 
+  it('checks the index that imports a changed script even when another page names it directly', async () => {
+    const site = {
+      'index.html': '<script type="module" src="scripts/boot.js">', 'scripts/boot.js': 'import "../shared.js"',
+      'about.html': '<script src="shared.js">', 'shared.js': '',
+      'shop/index.html': '<script src="unrelated.js">', 'shop/unrelated.js': '',
+    };
+    const { pages, read } = await list(site, ['shared.js']);
+    expect(pages.sort()).toEqual(['about.html', 'index.html']);
+    expect(read).not.toHaveBeenCalledWith('shop/unrelated.js');
+  });
+
+  it('leaves an unrelated index alone and bounds dependency reads', async () => {
+    const site = {
+      'index.html': '<script src="loop.js"></script><script src="big.js">', 'loop.js': 'import "./loop.js"; import "./.private.js"',
+      '.private.js': 'import "./shared.js"',
+      'big.js': 'import "./shared.js"' + ' '.repeat(2 * 1024 * 1024),
+      'about.html': '<script src="shared.js">', 'shared.js': '',
+    };
+    const { pages, read } = await list(site, ['shared.js']);
+    expect(pages).toEqual(['about.html']);
+    expect(read).not.toHaveBeenCalledWith('big.js');
+    expect(read).not.toHaveBeenCalledWith('.private.js');
+    expect(read).toHaveBeenCalledTimes(3); // the two pages and one read of loop.js
+  });
+
+  it('counts scripts and pages against the same scan limit', async () => {
+    const chain = Object.fromEntries(old.map((_, i) => [`part${i}.js`, `import "./part${i + 1}.js"`]));
+    const { read } = await list({
+      'index.html': '<script src="part0.js">', 'about.html': '<script src="shared.js">', 'shared.js': '', ...chain,
+    }, ['shared.js']);
+    expect(read).toHaveBeenCalledTimes(60);
+    expect(read).not.toHaveBeenCalledWith('part58.js');
+  });
+
   it('keeps a same-named script in a subfolder from displacing the index that uses it indirectly', async () => {
     const site = {
       'index.html': '<script src="boot.js">', 'boot.js': 'import "./app.js"', 'app.js': '',

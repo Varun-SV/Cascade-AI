@@ -114,7 +114,7 @@ let font = '';
 test.beforeAll(async () => {
   const made = await build({
     configFile: false, logLevel: 'silent',
-    plugins: [{ name: 'entry', resolveId: (id) => (id.endsWith('pictures.ts') ? join(SOURCE, 'pictures.ts') : null), load: (id) => (id === join(SOURCE, 'pictures.ts') ? "export { bundlePage } from './bundle.ts'; export { checkPage, listen, outerPage } from './frame.ts';" : null) }],
+    plugins: [{ name: 'entry', resolveId: (id) => (id.endsWith('pictures.ts') ? join(SOURCE, 'pictures.ts') : null), load: (id) => (id === join(SOURCE, 'pictures.ts') ? "export { bundlePage } from './bundle.ts'; export { checkPage, listen, outerPage } from './frame.ts'; export { pageFaults } from './notes.ts';" : null) }],
     build: { write: false, minify: false, lib: { entry: 'pictures.ts', formats: ['iife'], name: 'preview' } },
   }) as Rollup.RollupOutput[];
   // One of the app's own fonts.
@@ -194,6 +194,32 @@ test('the serialized picture carries language without relying on Chromium’s -w
     return (await checkPage(html, {})).problems;
   });
   expect(problems).toEqual([expect.stringContaining('languages tr/en')]);
+});
+
+test('files named only by a click reach the repair check', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const result = await page.evaluate(async () => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: typeof import('../src/preview/bundle') & typeof import('../src/preview/frame') }).preview;
+    const source = `<button>Open</button><script>
+      document.querySelector('button').onclick = () => {
+        for (const tag of ['img', 'script']) {
+          const el = document.createElement(tag);
+          el.src = ['gone', tag === 'img' ? 'png' : 'js'].join('.') + '?v=2';
+          document.body.append(el);
+        }
+      };
+    </script>`;
+    const { html, missing } = await bundlePage('site/index.html', {
+      files: [{ path: 'site/index.html', size: source.length }], read: async () => new TextEncoder().encode(source),
+    });
+    const look = await checkPage(html, { press: true });
+    return { missing, problems: look.problems, failed: look.failedResources?.sort() };
+  });
+  expect(result.missing).toEqual([]);
+  expect(result.problems.join(' ')).toContain('could not load gone.png');
+  expect(result.failed).toEqual(['gone.js?v=2', 'gone.png?v=2']);
 });
 
 test('a page that is looked at is gone as soon as nobody may look any more', async ({ page }) => {
@@ -956,6 +982,41 @@ test('further down, what stays on screen is on that screen', async ({ page }) =>
   // The end of the page is less than a screen away: the window stops there, and what stays on screen with it.
   const most = floor.replace('height:200px;background:#ccc', 'height:100px;background:#ccc');
   expect(await picture(`<header style="position:fixed;top:0;left:0;width:400px;height:30px;background:#36c"></header>${most}`, 3)).toBe(await picture(`<style>html{overflow:hidden}</style><div style="height:100px;background:#ddd"></div><div style="height:100px;background:#ccc"></div><header style="position:absolute;top:0;left:0;width:400px;height:30px;background:#36c"></header>`, 1));
+});
+
+test('an unavailable API does not trigger repairs for parsing its empty response', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const look = (scripts: string) => page.evaluate(async (scripts) => {
+    const { bundlePage, checkPage, pageFaults } = (window as unknown as { preview: {
+      bundlePage(entry: string, source: object): Promise<{ html: string }>;
+      checkPage(html: string, opts: object): Promise<{ needsServer: boolean; problems: string[] }>;
+      pageFaults(look: object, missing: string[], unbuilt: boolean): string[];
+    } }).preview;
+    const bytes = new TextEncoder().encode('<!doctype html><body>' + scripts);
+    const { html } = await bundlePage('index.html', { files: [{ path: 'index.html', size: bytes.length }], read: async () => bytes });
+    const seen = await checkPage(html, { width: 320, height: 180 });
+    return { needsServer: seen.needsServer, problems: seen.problems, faults: pageFaults(seen, [], false) };
+  }, scripts);
+  const api = `<script>fetch('/api/items').then(r => r.json())</script>`;
+  const unavailable = await look(api);
+  expect(unavailable.needsServer).toBe(true);
+  expect(unavailable.problems).toContainEqual(expect.stringContaining('SyntaxError'));
+  expect(unavailable.faults).toEqual([]);
+  const both = await look(`<script>fetch('/api/items').then(r => r.text()).then(JSON.parse)</script><script>const broken = ;</script>`);
+  expect(both.faults).toEqual([expect.stringMatching(/SyntaxError: .*\(line \d+\)/)]);
+  const xhr = await look(`<script>
+    const call = new XMLHttpRequest();
+    call.onload = () => JSON.parse(call.responseText);
+    call.open('GET', '/api/items');
+    call.send();
+  </script>`);
+  expect(xhr.needsServer).toBe(true);
+  expect(xhr.problems).toContainEqual(expect.stringContaining('SyntaxError'));
+  expect(xhr.faults).toEqual([]);
+  // Rejections still count on a self-contained page.
+  expect((await look('<script>Promise.reject(new SyntaxError("bad local data"))</script>')).faults).toEqual(['SyntaxError: bad local data']);
 });
 
 test('a page begins in a window that has a size, also where its frame gets one later', async ({ page }) => {

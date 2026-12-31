@@ -75,7 +75,7 @@ export const outerPage = (html: string, hosts?: readonly string[], scripts = can
 export interface Drawn { picture: string; width: number; height: number; screen: number; screens: number; without?: string[] }
 export type PageMessage =
   | { t: 'loaded'; title: string }
-  | { t: 'problem'; kind: 'error' | 'console' | 'missing' | 'server'; text: string }
+  | { t: 'problem'; kind: 'error' | 'syntax' | 'console' | 'missing' | 'server'; text: string; ref?: string }
   | { t: 'blocked'; host: string }
   | { t: 'link'; path: string; part: string }
   | { t: 'outside'; href: string }
@@ -111,7 +111,11 @@ export function readMessage(data: unknown): PageMessage | null {
   if (!m || typeof m !== 'object' || m['cascadePreview'] !== 1) return null;
   switch (m['t']) {
     case 'loaded': return words(m['title'], 200) ? { t: 'loaded', title: m['title'] } : null;
-    case 'problem': return (m['kind'] === 'error' || m['kind'] === 'console' || m['kind'] === 'missing' || m['kind'] === 'server') && words(m['text'], 500) ? { t: 'problem', kind: m['kind'], text: m['text'] } : null;
+    case 'problem': {
+      const kind = m['kind'];
+      if ((kind !== 'error' && kind !== 'syntax' && kind !== 'console' && kind !== 'missing' && kind !== 'server') || !words(m['text'], 500)) return null;
+      return { t: 'problem', kind, text: m['text'], ...(kind === 'missing' && words(m['ref'], 500) ? { ref: m['ref'] } : {}) };
+    }
     case 'blocked': {
       const host = words(m['host'], 260) ? canonicalHost(m['host']) : null;
       return host ? { t: 'blocked', host } : null;
@@ -158,6 +162,10 @@ export interface PageLook extends Drawn {
   blocked: string[];
   /** Of the problems, the errors of its scripts. */
   errors: string[];
+  /** Resource URLs to check against the site's file list, including after a click. */
+  failedResources?: string[];
+  /** Syntax errors reported for a script, separate from promise rejections. */
+  syntaxErrors?: string[];
   /** It needs a server or another feature the preview cannot provide. */
   needsServer: boolean;
 }
@@ -183,6 +191,8 @@ export async function checkPage(html: string, opts: { width?: number; height?: n
   const problems = new Set<string>();
   const blocked = new Set<string>();
   const errors = new Set<string>();
+  const failed = new Set<string>();
+  const syntaxErrors = new Set<string>();
   let needsServer = false;
   let title = '';
   let loaded!: () => void;
@@ -194,7 +204,11 @@ export async function checkPage(html: string, opts: { width?: number; height?: n
   const quiet = listen(outer, (m) => {
     if (m.t === 'loaded') { title = m.title; loaded(); }
     if (m.t === 'problem' && problems.size < 20) problems.add(m.text);
-    if (m.t === 'problem' && m.kind === 'error' && errors.size < 20) errors.add(m.text);
+    if (m.t === 'problem' && (m.kind === 'error' || m.kind === 'syntax') && errors.size < 20) {
+      errors.add(m.text);
+      if (m.kind === 'syntax') syntaxErrors.add(m.text);
+    }
+    if (m.t === 'problem' && m.kind === 'missing' && m.ref && failed.size < 20) failed.add(m.ref);
     if (m.t === 'problem' && m.kind === 'server') needsServer = true;
     if (m.t === 'tried') tried();
     if (m.t === 'blocked' && blocked.size < 20) blocked.add(m.host);
@@ -214,7 +228,7 @@ export async function checkPage(html: string, opts: { width?: number; height?: n
     const got = await within(isDrawn, DRAW_MS, 'The page did not answer. One of its scripts may never come to an end.');
     if ('error' in got) throw new Error(got.error);
     if (opts.press) { tell(outer, { t: 'try', id: 2 }); await within(isTried, DRAW_MS, 'The page did not answer once its buttons were pressed.').catch((e: Error) => { errors.add(e.message); }); }
-    return { ...got, title, problems: [...problems], blocked: [...blocked], errors: [...errors], needsServer };
+    return { ...got, title, problems: [...problems], blocked: [...blocked], errors: [...errors], syntaxErrors: [...syntaxErrors], failedResources: [...failed], needsServer };
   } finally {
     opts.signal?.removeEventListener('abort', stop!);
     timers.forEach(clearTimeout);
