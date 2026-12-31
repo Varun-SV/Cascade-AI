@@ -8,7 +8,7 @@ import type { SandboxFile } from '../sandbox/sandbox.js';
 import { isGiven } from '../../../../src/core/given-files.js';
 import { inCircle, Modules, standIn, telling } from './circle.js';
 import { digest } from './digest.js';
-import { harness, type HarnessInput } from './harness.js';
+import { harness, type HarnessInput, withAddress } from './harness.js';
 import { parsePage } from './parse.js';
 
 /** The address a previewed page believes to be at. There is none: without it, its links would be the app's. */
@@ -385,6 +385,21 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const begins = all.filter(([name]) => name.endsWith('/') && ref.startsWith(name)).sort(([a], [b]) => b.length - a.length)[0];
     return begins ? begins[1] + ref.slice(begins[0].length) : null;
   };
+  // The browser still applies the page's map to the rewritten name. When the
+  // target also matches a key, let it do the one lookup by the original alias.
+  // A computed prefix can acquire a suffix that matches an exact entry later.
+  const keys = Object.keys(imports).map((key) => full(key, entry));
+  const remote = (alias: string, to: string, scoped: boolean): string => {
+    const url = inFull(to);
+    const again = keys.some((key) => key === url || (key.endsWith('/') && url.startsWith(key)) || (alias.endsWith('/') && key.startsWith(url)));
+    if (!again) return url;
+    if (!scoped) return alias;
+    // The original scope no longer applies to a data URL. Give its target a separate name.
+    let name = `cascade-remote/${url}`;
+    while (Object.hasOwn(imports, name)) name = '_' + name;
+    modules[name] = url;
+    return name;
+  };
   /** Where the page's own map leads what a module names. `scoped`: only for modules like this one. */
   const fromMap = (ref: string, base: string, from: string): { to: string; scoped: boolean } | null => {
     const name = full(ref, base);
@@ -483,7 +498,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (path === null) {
         // A data URL has no folder for resolving aliases. Only unscoped bare names
         // can be left to the page's import map. The frame still decides which hosts may load.
-        if (mapped && (mapped.scoped || byUrl)) edits.push({ from, to, put: JSON.stringify(inFull(mapped.to)) });
+        if (mapped && (mapped.scoped || byUrl)) edits.push({ from, to, put: JSON.stringify(remote(full(ref, base), mapped.to, mapped.scoped)) });
         else if (!mapped && inFull(ref) !== ref) edits.push({ from, to, put: JSON.stringify(inFull(ref)) });
         continue;
       }
@@ -718,7 +733,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         const leads: Names = {};
         for (const [name, to] of Object.entries(map)) {
           const path = find(to.endsWith('/') ? `${to}x` : to, entry);
-          if (path === null) leads[full(name, entry)] = inFull(to);
+          if (path === null) leads[full(name, entry)] = remote(full(name, entry), to, !!where);
           else if (to.endsWith('/')) {
             for (const { path: one } of source.files) if (one.startsWith(path.slice(0, -1)) && /\.m?js$/i.test(one) && isOwn(one) && !isGiven(one)) asked.add(one);
             leads[full(name, entry)] = siteUrl(path.slice(0, -1));
@@ -753,10 +768,16 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const code = js.join('\n');
   // Only a worker needs these: on the page itself a browser sorts a circle out.
   const circles: HarnessInput['circles'] = {};
-  const workers = /\bWorker\s*\(/.test(code);
+  const workers = /\bWorker\b/.test(code);
   if (workers) {
-    const all = new Modules(wired);
     const round = new Set(inCircle(wired));
+    // Cycle handling moves imports around. Insert the worker's URL lookup
+    // while the offsets from wire() still point at the right literals.
+    for (const name of round) {
+      const base = moduleAddresses.get(name)!;
+      if (meta[base]) wired.set(name, withAddress(wired.get(name)!, base, meta[base], `globalThis.cascadeWorkerURL(${JSON.stringify(base)})`));
+    }
+    const all = new Modules(wired);
     for (const name of round) {
       const it = telling(name, all, round);
       if (it) circles[name] = { before: put(it.before), loads: it.loads, code: put(it.code), standIn: put(standIn(name, it.names)), changing: it.changing, early: it.early };

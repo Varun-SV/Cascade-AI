@@ -36,8 +36,23 @@ export interface HarnessInput {
   pages: string[];
 }
 
+// Only change the URL literals inserted by the bundler. The same string
+// written by the page can mean something else entirely.
+export function withAddress(source: string, base: string, positions: readonly number[] | undefined, replacement: string): string {
+  if (!positions?.length) return source;
+  const was = JSON.stringify(base);
+  let text = '';
+  let at = 0;
+  for (const pos of positions) {
+    if (!source.startsWith(was, pos)) return source;
+    text += source.slice(at, pos) + replacement;
+    at = pos + was.length;
+  }
+  return text + source.slice(at);
+}
+
 /** Written as a function for the type checker; it is sent as text and may use nothing from outside. */
-function run(input: HarnessInput): void {
+function run(input: HarnessInput, insertURL: typeof withAddress): void {
   const app = window.parent.parent;
   const post = app.postMessage.bind(app);
   const say = (msg: Record<string, unknown>): void => post({ cascadePreview: 1, ...msg }, '*');
@@ -412,21 +427,6 @@ function run(input: HarnessInput): void {
     if (file) return `${called(file)}#${drawn[2]!}`;
     return path === undefined ? value : writtenOn(this, small, value!) ?? called(path);
   };
-  // Only change the URL literals inserted by the bundler. The same string
-  // written by the page can mean something else entirely.
-  const withAddress = (source: string, base: string, replacement: string): string => {
-    const positions = input.meta[base];
-    if (!positions?.length) return source;
-    const was = JSON.stringify(base);
-    let text = '';
-    let at = 0;
-    for (const pos of positions) {
-      if (!source.startsWith(was, pos)) return source;
-      text += source.slice(at, pos) + replacement;
-      at = pos + was.length;
-    }
-    return text + source.slice(at);
-  };
   // import(name) can choose a new query at run time. Prefer the import map so a
   // static and a dynamic import of the same address share one module instance.
   const moduleAt = (url: string): string => {
@@ -438,7 +438,7 @@ function run(input: HarnessInput): void {
     const positions = input.meta[base];
     if (positions?.length && data.startsWith('data:text/javascript;base64,')) {
       const source = new TextDecoder().decode(Uint8Array.from(atob(data.split(',')[1]!), (c) => c.charCodeAt(0)));
-      data = dataOf(new TextEncoder().encode(withAddress(source, base, JSON.stringify(url))), 'text/javascript');
+      data = dataOf(new TextEncoder().encode(insertURL(source, base, positions, JSON.stringify(url))), 'text/javascript');
     }
     return data + '#' + encodeURIComponent(url);
   };
@@ -464,7 +464,7 @@ function run(input: HarnessInput): void {
     // Several workers can start from the same source with different queries.
     // Resolve their entry address in each worker, including workers of workers.
     const workerText = (text: string, base: string): string =>
-      withAddress(text, base, `globalThis.cascadeWorkerURL(${JSON.stringify(base)})`);
+      insertURL(text, base, input.meta[base], `globalThis.cascadeWorkerURL(${JSON.stringify(base)})`);
     let files: Record<string, string> | undefined;
     /** The addresses of modules for all workers. One of its own where some import each other in a circle: there it matters who is asked first. */
     const shared = new Map<string, string>();
@@ -609,7 +609,7 @@ function run(input: HarnessInput): void {
       const base = siteUrl(path!);
       const own = new URL(base + (/[?#].*$/s.exec(String(url))?.[0] ?? '')).href;
       const text = new TextDecoder().decode(file.bytes);
-      const source = how?.type === 'module' ? inRound(name, [name]) ?? withAddress(text, base, JSON.stringify(own)) : text;
+      const source = how?.type === 'module' ? inRound(name, [name]) ?? insertURL(text, base, input.meta[base], JSON.stringify(own)) : text;
       const code = linked(source, map, Object.keys(input.circles).length ? new Map() : shared, [name]);
       // That has been said, and it stays silent.
       if (unable) return new Worker_(address('', 'text/javascript'));
@@ -1443,6 +1443,6 @@ function atOnce(): void {
   } as unknown as typeof IntersectionObserver;
 }
 
-export const harness = (input: HarnessInput): string => `(${run.toString()})(${JSON.stringify(input).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')});`;
+export const harness = (input: HarnessInput): string => `(${run.toString()})(${JSON.stringify(input).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}, ${withAddress.toString()});`;
 /** For a page that is only looked at once (frame.ts checkPage). */
 export const showAll = (): string => `<script>(${atOnce.toString()})();</script>`;

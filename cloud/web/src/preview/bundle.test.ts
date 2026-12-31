@@ -288,6 +288,34 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(missing).toEqual([]);
   });
 
+  it('applies a remote alias only once even if its destination also has an import-map entry', async () => {
+    const imports = { './alias.js': 'https://a.test/x.js', './lib/': 'https://a.test/', 'https://a.test/x.js': 'https://b.test/y.js' };
+    const { html } = await bundlePage('index.html', site({
+      'index.html': `<script type="importmap">${JSON.stringify({ imports })}</script><script type="module" src="js/main.js"></script>`,
+      'js/main.js': 'import "../alias.js"; import("../lib/x.js"); import "https://a.test/x.js"; import(name);',
+    }));
+    const map = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(map).toMatchObject(imports);
+    expect(decoded(map['cascade-site/js/main.js']!)).toContain(`import "${SITE}alias.js"; import("${SITE}lib/x.js"); import "https://b.test/y.js";`);
+    const given = /"names":(\[.*?\]\]),"drawings"/.exec(html)![1]!;
+    expect(JSON.parse(given)).toEqual([['', { [SITE + 'alias.js']: SITE + 'alias.js', [SITE + 'lib/']: SITE + 'lib/', 'https://a.test/x.js': 'https://b.test/y.js' }]]);
+  });
+
+  it('keeps scoped destinations separate from global aliases for the same URL', async () => {
+    const imports = { 'https://a.test/x.js': 'https://b.test/y.js' };
+    const scopes = { './js/': { theme: 'https://a.test/x.js', 'lib/': 'https://a.test/' } };
+    const { html } = await bundlePage('site/index.html', site({
+      'site/index.html': `<script type="importmap">${JSON.stringify({ imports, scopes })}</script><script type="module" src="js/main.js"></script>`,
+      'site/js/main.js': 'import "theme"; import(name);',
+    }));
+    const map = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    const specifier = decoded(map['cascade-site/site/js/main.js']!).split('"')[1]!;
+    expect(map[specifier]).toBe('https://a.test/x.js');
+    const given = JSON.parse(/"names":(\[.*?\]\]),"drawings"/.exec(html)![1]!);
+    expect(map[given[0][1]['lib/']]).toBe('https://a.test/');
+    expect(map).toMatchObject(imports);
+  });
+
   it('keeps the same remote prefix for an import whose path is computed at runtime', async () => {
     const { html } = await bundlePage('index.html', site({
       'index.html': '<script type="importmap">{"imports":{"./js/lib/":"//cdn.test/v2/"}}</script><script type="module" src="js/main.js"></script>',
@@ -451,9 +479,9 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(await sheet('@import "a.css" screen; c{}')).toBe('@media screen{a{}} c{}');
   });
 
-  it('keeps the URL locations for a worker even without a dynamic import', async () => {
+  it.each(['new Worker', 'const W = Worker; new W'])('keeps the URL locations for %s even without a dynamic import', async (start) => {
     const { html } = await bundlePage('index.html', site({
-      'index.html': '<script>new Worker("work.js?mode=dark", { type: "module" })</script>',
+      'index.html': `<script>${start}("work.js?mode=dark", { type: "module" })</script>`,
       'work.js': 'postMessage(new URL(import.meta.url).search);',
     }));
     expect(html).toContain('"meta":{"https://site.invalid/work.js":[20]}');

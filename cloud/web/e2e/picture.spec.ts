@@ -301,6 +301,7 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
     const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><script data-theme src="./theme.js?name=dark#a"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'theme.js': `window.theme = new URL(document.currentScript.src).searchParams.get('name')`, 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;',
+      'loop.js': 'import "./other.js"; postMessage(new URL(import.meta.url).search);', 'other.js': 'import "./loop.js";',
       'deep/first.js': `const ask = (w, what) => new Promise((ok, no) => { w.onmessage = (e) => ok(e.data); w.onerror = (e) => no(new Error(e.message)); w.postMessage(what); });
 onmessage = async (e) => postMessage([e.data, self.name, import.meta.url.split('/').pop(), await ask(new Worker(new URL('./second.js?x=1', import.meta.url), { type: 'module' }), 2), await ask(new Worker('third.js'), 0)].join(' '));`,
       'deep/second.js': `import { half } from '../half.js'; onmessage = (e) => postMessage(self.location.href.split('/').pop() + ' ' + import.meta.url.split('/').pop() + ' ' + half * e.data);`,
@@ -339,6 +340,8 @@ await show(own); await show('lang/en.css'); await show(own); console.error(said.
   // A worker that starts others: a module that the page has as well, and a plain script, by its own address and beside itself.
   expect((await look(`import { half } from './half.js';
 const w = new Worker('deep/first.js?mode=dark#one', { type: 'module', name: 'one' }); w.onmessage = (e) => console.error(half + ' ' + e.data); w.onerror = (e) => console.error('failed ' + e.message); w.postMessage('hi');`)).problems).toEqual([expect.stringContaining('21 hi one first.js?mode=dark#one second.js?x=1 second.js?x=1 42 third 21')]);
+  // The entry URL survives the worker's special handling for circular imports.
+  expect((await look(`new Worker('loop.js?mode=dark', { type: 'module' }).onmessage = e => console.error('loop ' + e.data);`)).problems).toEqual([expect.stringContaining('loop ?mode=dark')]);
   // A module that is its own worker.
   expect((await look(`import './both.js';`)).problems).toEqual([expect.stringContaining('from the worker: 42 both.js 200 export const')]);
   // Two files that are the same keep their own names.
