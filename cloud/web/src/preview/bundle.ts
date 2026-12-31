@@ -197,7 +197,7 @@ export function candidates(srcset: string): Array<{ ref: string; size: string }>
 }
 
 /** The address that a file of the site believes to be at. */
-const siteUrl = (path: string): string => SITE + path.split('/').map(encodeURIComponent).join('/');
+const siteUrl = (path: string): string => new URL(SITE + path.replace(/[%?#]/g, encodeURIComponent)).href;
 
 /** Stands in the page where what the site kept goes (hosts.ts withKept). In quotes, it can be nowhere else before that. */
 export const KEPT_HERE = 'cascade-kept-here';
@@ -368,13 +368,13 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   /** As the standard compares them: a path by where it leads, any other name as it is. */
   const full = (ref: string, base: string): string => {
     if (!/^\.{0,2}\//.test(ref)) return ref;
-    try { return decodeURIComponent(new URL(ref, siteUrl(base)).href); } catch { return ref; }
+    try { return new URL(ref, siteUrl(base)).href; } catch { return ref; }
   };
   try {
     const all = JSON.parse(ownMap?.textContent ?? '{}') as { imports?: unknown; scopes?: Record<string, unknown> };
     imports = names(all.imports);
     // The narrowest first.
-    scopes = Object.entries(all.scopes ?? {}).map(([where, some]): [string, Names] => [decodeURIComponent(new URL(where, siteUrl(entry)).href), names(some)]).sort(([a], [b]) => (a < b ? 1 : -1));
+    scopes = Object.entries(all.scopes ?? {}).map(([where, some]): [string, Names] => [new URL(where, siteUrl(entry)).href, names(some)]).sort(([a], [b]) => (a < b ? 1 : -1));
   } catch { /* the page's own is broken: it is no use to it either way */ }
   ownMap?.remove();
   /** Where a map leads a name, or null: by the name itself, else by the longest beginning with a / at its end. */
@@ -386,9 +386,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     return begins ? begins[1] + ref.slice(begins[0].length) : null;
   };
   /** Where the page's own map leads what a module names. `scoped`: only for modules like this one. */
-  const fromMap = (ref: string, base: string): { to: string; scoped: boolean } | null => {
+  const fromMap = (ref: string, base: string, from: string): { to: string; scoped: boolean } | null => {
     const name = full(ref, base);
-    const from = decodeURIComponent(siteUrl(base));
     for (const [where, map] of scopes) {
       const to = where === from || (where.endsWith('/') && from.startsWith(where)) ? inMap(map, name) : null;
       if (to !== null) return { to, scoped: true };
@@ -399,7 +398,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
 
   // Modules find each other by name through an import map.
   const modules: Record<string, string> = {};
-  const moduleName = (path: string): string => `cascade-site/${path}`;
+  // A file can have several module instances. Keep a literal ? or # in a filename
+  // separate from the suffix, and normalize spaces and non-ASCII text as a URL would.
+  const moduleName = (path: string): string => `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`;
+  const moduleAddresses = new Map<string, string>();
+  const meta: Record<string, number[]> = {};
   const js: string[] = [];
   /** The text of each module, for those that import each other in a circle. */
   const wired = new Map<string, string>();
@@ -421,7 +424,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const [others, pictures] = [light(isOther), light(isPicture)];
     return all.filter((path) => (isOther(path) ? others : isPicture(path) ? pictures : true));
   };
-  const wire = async (code: string, base: string): Promise<string> => {
+  const wire = async (code: string, base: string, suffix = ''): Promise<string> => {
+    const address = siteUrl(base) + suffix;
     js.push(code);
     // What a worker loads, from its own folder.
     for (const [, all] of code.matchAll(/\bimportScripts\s*\(([^()]{1,2000})\)/g)) {
@@ -454,11 +458,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       }
     }
     // One may stand within another: import(new URL('./a.js', import.meta.url)). So what goes around that is put in at two places, and nothing is copied.
-    const edits: Array<{ from: number; to: number; put: string }> = [];
+    const edits: Array<{ from: number; to: number; put: string; own?: boolean }> = [];
     for (const { from, to, ref } of imported) {
       if (ref === OWN) {
         // It would be the address of the data that the module is given as. Files are named from it: new URL('./a.png', import.meta.url).
-        edits.push({ from, to, put: JSON.stringify(siteUrl(base)) });
+        edits.push({ from, to, put: JSON.stringify(address), own: true });
         const named = /\bnew\s+URL\(\s*(["'`])([^"'`\\\n$]+)\1\s*,\s*$/.exec(code.slice(Math.max(0, from - 500), from))?.[2];
         const path = named === undefined ? null : find(named, base);
         if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
@@ -466,10 +470,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       }
       if (ref === MADE) {
         loose = true;
-        edits.push({ from, to: from, put: 'globalThis.cascadeImport(' }, { from: to, to, put: `, ${JSON.stringify(siteUrl(base))})` });
+        edits.push({ from, to: from, put: 'globalThis.cascadeImport(' }, { from: to, to, put: `, ${JSON.stringify(address)})`, own: true });
         continue;
       }
-      const mapped = fromMap(ref, base);
+      const mapped = fromMap(ref, base, address);
       if (mapped === null && !/^\.{0,2}\//.test(ref)) continue;
       // What the map says is meant from the page, not from the module.
       const path = mapped === null ? find(ref, base) : find(mapped.to, entry);
@@ -479,23 +483,41 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         continue;
       }
       if (!sizes.has(path)) { missing.add(path); continue; }
-      await addModule(path);
-      edits.push({ from, to, put: JSON.stringify(moduleName(path)) });
+      edits.push({ from, to, put: JSON.stringify(await addModule(path, mapped?.to ?? ref)) });
     }
     let out = '';
     let at = 0;
-    for (const edit of edits.sort((a, b) => a.from - b.from || a.to - b.to)) { out += code.slice(at, edit.from) + edit.put; at = edit.to; }
+    // If a suffix is supplied only at run time, the harness needs the positions of
+    // these URL literals. No other string in the source may be rewritten.
+    const positions: number[] = [];
+    for (const edit of edits.sort((a, b) => a.from - b.from || a.to - b.to)) {
+      out += code.slice(at, edit.from);
+      if (edit.own) positions.push(out.length + edit.put.indexOf('"'));
+      out += edit.put;
+      at = edit.to;
+    }
+    if (!suffix && positions.length && base !== entry) meta[address] = positions;
     return out + code.slice(at);
   };
-  const addModule = async (path: string): Promise<void> => {
-    if (moduleName(path) in modules) return;
-    modules[moduleName(path)] = '';
-    if (extension(path) === 'json') { modules[moduleName(path)] = put(dataUrl(await bytesOf(path), 'application/json')); return; }
-    // import sheet from './card.css' with { type: 'css' }
-    if (extension(path) === 'css') { modules[moduleName(path)] = await sheet(path); return; }
-    const text = await wire(await textOf(path), path);
-    wired.set(moduleName(path), text);
-    modules[moduleName(path)] = put(dataUrl(new TextEncoder().encode(text), 'text/javascript'));
+  const addModule = async (path: string, ref: string): Promise<string> => {
+    const tail = /[?#].*$/s.exec(ref.trim())?.[0] ?? '';
+    const suffix = tail ? new URL(tail, SITE).href.slice(SITE.length) : '';
+    const name = moduleName(path) + suffix;
+    if (name in modules) return name;
+    modules[name] = ''; // A circular import can already refer to this instance.
+    moduleAddresses.set(name, siteUrl(path) + suffix);
+    let url: string;
+    if (extension(path) === 'json') url = put(dataUrl(await bytesOf(path), 'application/json'));
+    else if (extension(path) === 'css') url = await sheet(path);
+    else {
+      const text = await wire(await textOf(path), path, suffix);
+      wired.set(name, text);
+      url = put(dataUrl(new TextEncoder().encode(text), 'text/javascript'));
+    }
+    // Browsers cache modules by the resulting URL, even when two import-map keys
+    // differ. Disambiguate identical bodies that never read import.meta.url.
+    modules[name] = suffix ? url + put('#' + encodeURIComponent(siteUrl(path) + suffix)) : url;
+    return name;
   };
 
   /** Also what is in templates, and in those within them: a script puts it into the page as it is. */
@@ -545,9 +567,9 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (path === null) continue;
     if (!sizes.has(path)) { missing.add(path); el.remove(); continue; }
     if (module) {
-      await addModule(path);
+      const name = await addModule(path, src);
       el.removeAttribute('src');
-      el.textContent = `import ${JSON.stringify(moduleName(path))};`;
+      el.textContent = `import ${JSON.stringify(name)};`;
     } else if (el.getAttribute('type') && !/javascript/i.test(el.getAttribute('type')!)) {
       // For a script that reads it, such as Babel for JSX: it takes the text as well as an address.
       const text = await textOf(path);
@@ -695,7 +717,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
           else if (to.endsWith('/')) {
             for (const { path: one } of source.files) if (one.startsWith(path.slice(0, -1)) && /\.m?js$/i.test(one) && isOwn(one) && !isGiven(one)) asked.add(one);
             leads[full(name, entry)] = siteUrl(path.slice(0, -1));
-          } else if (sizes.has(path)) { await addModule(path); leads[full(name, entry)] = moduleName(path); }
+          } else if (sizes.has(path)) leads[full(name, entry)] = await addModule(path, to);
         }
         mapped.push([where, leads]);
       }
@@ -771,14 +793,15 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (loose) {
     // import(name, { with: { type: 'json' } })
     const typed = /\bwith["'`]?\s*:/.test(code);
-    const all = [...Object.entries(modules).map(([name, url]) => [name.slice(moduleName('').length), url] as const), ...Object.entries(assets).filter(([path]) => /\.m?js$/i.test(path) || (typed && extension(path) === 'css')),
+    const all = [...Object.entries(assets).filter(([path]) => /\.m?js$/i.test(path) || (typed && extension(path) === 'css')),
       ...(typed ? Object.entries(data).filter(([path]) => extension(path) === 'json').map(([path, text]) => [path, dataUrl(new TextEncoder().encode(text), 'application/json')] as const) : [])];
-    for (const [path, url] of all) byAddress[new URL(path.split('/').map((one) => one.replace(/[%?#]/g, encodeURIComponent)).join('/'), SITE).href] = put(url);
+    for (const [path, url] of all) byAddress[siteUrl(path)] = put(url);
+    for (const [name, address] of moduleAddresses) byAddress[address] = put(modules[name]!);
   }
   if (Object.keys(modules).length || Object.keys(imports).length || loose) {
     first('script', inScript(JSON.stringify({ imports: { ...byAddress, ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, meta: loose ? meta : {}, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));

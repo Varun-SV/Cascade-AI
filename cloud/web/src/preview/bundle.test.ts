@@ -23,6 +23,60 @@ describe('the pages of a sandbox', () => {
 });
 
 describe('one page out of a site', () => {
+  it('matches an import-map scope against the whole module URL, including the query', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script type="importmap">{"imports":{"theme":"./light.js"},"scopes":{"./@shop/config+.js?dark":{"theme":"./dark.js"}}}</script><script type="module">import "./@shop/config+.js?dark";</script>',
+      '@shop/config+.js': 'import "theme"; import(name);',
+      'light.js': '1', 'dark.js': '2',
+    }));
+    const modules = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    const url = modules['cascade-site/@shop/config+.js?dark']!;
+    expect(decoded(url.split('#')[0]!)).toContain('import "cascade-site/dark.js"');
+    expect(modules[SITE + '@shop/config+.js?dark']).toBe(url);
+  });
+
+  it('reads a module once but keeps its query and fragment in each identity and import.meta.url', async () => {
+    const source = site({
+      'index.html': '<script type="importmap">{"imports":{"alias":"./config.js?value=a#one"}}</script><script type="module" src="config.js?value=a#one"></script><script type="module">import "alias"; import "./config.js?value=b#two"; import("./config.js?value=a#two"); import(name);</script>',
+      'config.js': 'export default import.meta.url; import "./same.js?value=a"; import "./same.js?value=b";',
+      'same.js': 'window.count++;',
+    });
+    const { html, missing } = await bundlePage('index.html', source);
+    const doc = parsed(html);
+    const modules = JSON.parse(doc.querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(missing).toEqual([]);
+    expect(source.read.mock.calls.filter(([path]) => path === 'config.js')).toHaveLength(1);
+    expect(doc.querySelector('script[type=module]')!.textContent).toBe('import "cascade-site/config.js?value=a#one";');
+    for (const suffix of ['?value=a#one', '?value=b#two', '?value=a#two']) {
+      const url = modules['cascade-site/config.js' + suffix]!;
+      expect(modules[SITE + 'config.js' + suffix]).toBe(url);
+      expect(decoded(url.split('#')[0]!)).toContain('export default "' + SITE + 'config.js' + suffix + '"');
+    }
+    expect(modules['cascade-site/same.js?value=a']).not.toBe(modules['cascade-site/same.js?value=b']);
+  });
+
+  it.each(['localStorage', 'sessionStorage'] as const)('exposes the keys of %s to the in operator', async (name) => {
+    const { html } = await bundlePage('index.html', site({ 'index.html': '<p>Menu</p>' }));
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    try {
+      // Run the preview's script in its own window. jsdom lacks these SVG constructors.
+      const w = frame.contentWindow as Window & typeof globalThis;
+      Object.assign(w, { SVGImageElement: class {}, SVGUseElement: class {} });
+      w.eval(parsed(html).querySelector('script')!.textContent!);
+      const store = w[name];
+      expect('theme' in store).toBe(false);
+      store.setItem('theme', '');
+      expect('theme' in store).toBe(true);
+      store.removeItem('theme');
+      expect('theme' in store).toBe(false);
+      store['theme'] = 'dark';
+      expect('theme' in store).toBe(true);
+      store.clear();
+      expect('theme' in store).toBe(false);
+      for (const key of ['length', 'getItem', 'setItem', 'removeItem', 'key', 'clear']) expect(key in store, key).toBe(true);
+    } finally { frame.remove(); }
+  });
+
   it('puts styles, their imports and pictures into it', async () => {
     const { html, missing } = await bundlePage('site/index.html', site({
       'site/index.html': '<link rel="stylesheet" href="/css/main.css" media="screen"><img src="a.png" srcset="a.png 1x, b.png 2x"><img src="gone.png"><div style="background:url(a.png)"></div>',

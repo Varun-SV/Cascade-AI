@@ -15,6 +15,8 @@ export interface HarnessInput {
   drawings: Record<string, string>;
   /** Whether a script loads modules by names that it makes. */
   loose: boolean;
+  /** URL literals inserted into a module, for a query or fragment chosen at run time. */
+  meta: Record<string, number[]>;
   /** For those: where the page's import map leads. Each part with the address that it counts for, '' for all. */
   names: Array<[where: string, map: Record<string, string>]>;
   /** Of modules that import each other in a circle, by name: the text for a worker, and what stands in for it. */
@@ -162,6 +164,7 @@ function run(input: HarnessInput): void {
     };
     return new Proxy(api, {
       get: (t, k) => (k === 'length' ? all.size : k in t ? t[k as keyof typeof api] : all.get(String(k))),
+      has: (t, k) => k === 'length' || k in t || (typeof k === 'string' && all.has(k)),
       set: (_, k, v) => { put(String(k), v as string); return true; },
       deleteProperty: (_, k) => { drop(String(k)); return true; },
       ownKeys: () => [...all.keys()],
@@ -228,7 +231,7 @@ function run(input: HarnessInput): void {
   /** Nor is a module anywhere else than in the map: it may start itself again as a worker. */
   const carried = (path: string): string | undefined => {
     if (!came.has(path)) document.querySelectorAll(`[${input.mark}]`).forEach(carry);
-    return came.get(path) ?? names()[`cascade-site/${path}`];
+    return came.get(path) ?? names()[`cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`];
   };
   /** A file of the site with what it is: pictures and sounds as their bytes, for `fetch(…).then((r) => r.blob())`. */
   const fileOf = (path: string): { type: string; bytes: Uint8Array<ArrayBuffer> } | undefined => {
@@ -378,7 +381,13 @@ function run(input: HarnessInput): void {
     if (!own?.set || !own.get) continue;
     Object.defineProperty(prototype, name, {
       ...own,
-      get(this: Element) { const value = String(own.get!.call(this)); const path = fileOn(this, name, value); return path === undefined ? value : input.site + path.split('/').map(encodeURIComponent).join('/') + (/[?#].*$/s.exec(writtenOn(this, name, value) ?? '')?.[0] ?? ''); },
+      get(this: Element) {
+        const value = String(own.get!.call(this));
+        const path = fileOn(this, name, value);
+        if (path === undefined) return value;
+        const suffix = /[?#].*$/s.exec(writtenOn(this, name, value) ?? '')?.[0] ?? '';
+        return new URL(input.site + path.split('/').map(encodeURIComponent).join('/') + suffix).href;
+      },
       set(this: Element, value: unknown) { forget(this, name); own.set!.call(this, given(this, name, String(value))); },
     });
   }
@@ -403,7 +412,28 @@ function run(input: HarnessInput): void {
     if (file) return `${called(file)}#${drawn[2]!}`;
     return path === undefined ? value : writtenOn(this, small, value!) ?? called(path);
   };
-  // A module by a name that a script makes: import(name). In the page's import map it stands by its address alone, without what may follow that.
+  // import(name) can choose a new query at run time. Prefer the import map so a
+  // static and a dynamic import of the same address share one module instance.
+  const moduleAt = (url: string): string => {
+    if (!url.startsWith(input.site) || !/[?#]/.test(url) || has(names(), url)) return url;
+    const base = url.split(/[?#]/)[0]!;
+    let data = names()[base];
+    if (!data?.startsWith('data:')) return url;
+    const positions = input.meta[base];
+    if (positions?.length && data.startsWith('data:text/javascript;base64,')) {
+      const source = new TextDecoder().decode(Uint8Array.from(atob(data.split(',')[1]!), (c) => c.charCodeAt(0)));
+      const was = JSON.stringify(base);
+      let text = '';
+      let at = 0;
+      for (const pos of positions) {
+        if (!source.startsWith(was, pos)) return url;
+        text += source.slice(at, pos) + JSON.stringify(url);
+        at = pos + was.length;
+      }
+      data = dataOf(new TextEncoder().encode(text + source.slice(at)), 'text/javascript');
+    }
+    return data + '#' + encodeURIComponent(url);
+  };
   Object.defineProperty(window, 'cascadeImport', { value: (ref: unknown, base: string): string => {
     const name = String(ref);
     const address = /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name);
@@ -412,10 +442,10 @@ function run(input: HarnessInput): void {
     for (const [where, map] of input.names) {
       if (where && where !== base && !(where.endsWith('/') && base.startsWith(where))) continue;
       const begin = url in map ? url : Object.keys(map).filter((one) => one.endsWith('/') && url.startsWith(one)).sort((a, b) => b.length - a.length)[0];
-      if (begin !== undefined) { const to = map[begin]! + url.slice(begin.length); return to.startsWith(input.site) ? to.split(/[?#]/)[0]! : to; }
+      if (begin !== undefined) return moduleAt(map[begin]! + url.slice(begin.length));
     }
     if (!address) return name;
-    return url.startsWith(input.site) ? url.split(/[?#]/)[0]! : url;
+    return moduleAt(url);
   } });
   // A worker is a script of its own, without the page's import map and without all that is done here. So its
   // modules get addresses of their own, and it is told where the site's files are, for importScripts and fetch.
@@ -435,7 +465,7 @@ function run(input: HarnessInput): void {
       const map = names();
       files = Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => {
         const file = fileOf(path)!;
-        const name = `cascade-site/${path}`;
+        const name = `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`;
         // What a script imports has a name, which a worker cannot look up.
         let url = shared.get(name);
         const text = !url && file.type === 'text/javascript' ? new TextDecoder().decode(file.bytes) : '';
@@ -444,10 +474,12 @@ function run(input: HarnessInput): void {
       }));
       // Its modules can be read as files, and where a name is made while it runs, imported from there as well.
       for (const name of Object.keys(map)) {
+        if (!name.startsWith('cascade-site/')) continue;
         const path = name.slice('cascade-site/'.length);
-        if (!name.startsWith('cascade-site/') || siteUrl(path) in files) continue;
+        const key = new URL(input.site + path).href;
+        if (key in files) continue;
         const file = fileOf(path);
-        if (input.loose || nests) files[siteUrl(path)] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[siteUrl(path)] = address(file.bytes, file.type);
+        if (input.loose || nests) files[key] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[key] = address(file.bytes, file.type);
       }
       return files;
     };
@@ -464,7 +496,7 @@ function run(input: HarnessInput): void {
       if (/\bWorker\b/.test(code)) nests = true;
       return code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
       const name = JSON.parse(quoted) as string;
-      const from = /^data:([^;,]+);base64,(.*)$/s.exec(map[name] ?? '');
+      const from = /^data:([^;,]+);base64,([^#]*)/.exec(map[name] ?? '');
       if (!from) return quoted;
       const circle = input.circles[name];
       // An address is only there once its text is. Where a circle closes, something stands in for the module (circle.ts).
@@ -491,7 +523,7 @@ function run(input: HarnessInput): void {
     };
     const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string }): void => {
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
-      const to = (url: string): string => all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
+      const to = (url: string): string => all[whole(url)] ?? all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
       // It takes over the page's rules, and has no document that a frame could come into.
       const as = (x: string): string => x;
       (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
@@ -558,7 +590,7 @@ function run(input: HarnessInput): void {
       const file = path === null ? undefined : fileOf(path);
       if (!file) return new Worker_(url, how);
       const map = names();
-      const name = `cascade-site/${path!}`;
+      const name = `cascade-site/${path!.replace(/[%?#]/g, encodeURIComponent)}`;
       unable = false;
       const code = linked(how?.type === 'module' ? inRound(name, [name]) ?? new TextDecoder().decode(file.bytes) : new TextDecoder().decode(file.bytes), map, Object.keys(input.circles).length ? new Map() : shared, [name]);
       // That has been said, and it stays silent.

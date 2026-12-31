@@ -218,6 +218,42 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
   }
 });
 
+test('modules keep their URL identity and both stores report saved keys', async ({ page }) => {
+  test.setTimeout(120_000);
+  const html = `<p id="modules"></p><p id="stores"></p>
+    <script>
+      document.querySelector('#stores').textContent = [localStorage, sessionStorage].map(store => {
+        store.setItem('cart', '');
+        const saved = 'cart' in store;
+        store.removeItem('cart');
+        return [saved, 'cart' in store, 'length' in store, 'getItem' in store].join(' ');
+      }).join(' / ');
+    </script>
+    <script type="module">
+      import a from './config.js?value=a';
+      import b from './config.js?value=b#two';
+      import './count.js?first';
+      import './count.js?second';
+      const load = value => import('./config.js?value=' + value);
+      const again = await load('a');
+      const c = await load('c#three');
+      document.querySelector('#modules').textContent = [a.label, b.label, a === again.default, c.default.label, window.count].join(' ');
+    </script>`;
+  const model = await startModel(answerTo([[
+    { name: 'file_write', args: { path: 'index.html', content: html } },
+    { name: 'file_write', args: { path: 'config.js', content: "const url = new URL(import.meta.url); export default { label: url.searchParams.get('value') + url.hash };" } },
+    { name: 'file_write', args: { path: 'count.js', content: 'window.count = (window.count || 0) + 1;' } },
+  ]]));
+  try {
+    await start(page, model.url);
+    const site = page.getByRole('region', { name: 'Website preview' }).frameLocator('iframe').frameLocator('iframe');
+    await expect(site.locator('#stores')).toHaveText('true false true true / true false true true', { timeout: 90_000 });
+    await expect(site.locator('#modules')).toHaveText('a b#two true c#three 2', { timeout: 15_000 });
+  } finally {
+    await model.close();
+  }
+});
+
 test('a website that a script writes appears while the run still works', async ({ page }) => {
   test.setTimeout(120_000);
   let go!: () => void;
