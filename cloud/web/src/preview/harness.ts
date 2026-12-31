@@ -211,7 +211,10 @@ function run(input: HarnessInput): void {
   };
   /** A file of the site with what it is: pictures and sounds as their bytes, for `fetch(…).then((r) => r.blob())`. */
   const fileOf = (path: string): { type: string; bytes: Uint8Array<ArrayBuffer> } | undefined => {
-    const whole = has(input.assets, path) ? /^data:([^;,]+);base64,(.*)$/s.exec(input.assets[path]!) : null;
+    let data = has(input.assets, path) ? input.assets[path]! : undefined;
+    // What the page came with is only there, on its element: a script can ask for it by the address that this says.
+    if (data === undefined && !has(input.data, path)) for (const el of document.querySelectorAll(`[${input.mark}]`)) if (getAttribute.call(el, input.mark) === path) data ??= getAttribute.call(el, el.localName === 'link' ? 'href' : 'src') ?? undefined;
+    const whole = data === undefined ? null : /^data:([^;,]+);base64,([^#]*)/.exec(data);
     if (whole) return { type: whole[1]!, bytes: Uint8Array.from(atob(whole[2]!), (c) => c.charCodeAt(0)) };
     return has(input.data, path) ? { type: /json$/.test(path) ? 'application/json' : 'text/plain', bytes: new TextEncoder().encode(input.data[path]!) } : undefined;
   };

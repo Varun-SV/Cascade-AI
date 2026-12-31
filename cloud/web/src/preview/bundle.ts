@@ -386,6 +386,20 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const asked = new Set<string>();
   /** Whether a script loads modules by names that it makes. */
   let loose = false;
+  // Names put together, as for the languages of a page: fetch('lang/' + language + '.json'). Then all that lies right in that folder may be meant.
+  const byParts = (code: string, base = entry): ((path: string) => boolean) => {
+    const parts = [...new Set([...code.matchAll(/(["'`])([^"'`\\\n$]{1,300}\/)(?:\1|\$\{)/g)].slice(0, MAX_NAMES).map((m) => find(`${m[2]!}x`, base)?.slice(0, -1)))].filter(Boolean) as string[];
+    return (path) => isOwn(path) && !isGiven(path) && parts.some((part) => path.startsWith(part) && !path.includes('/', part.length));
+  };
+  /** What neither the page nor a script can read as it is, such as a 3D model. */
+  const isOther = (path: string): boolean => !isPicture(path) && !isData(path) && !/\.(css|m?js)$/i.test(path);
+  /** Of these only as many as may well be meant all together. */
+  const inFolders = (within: (path: string) => boolean): string[] => {
+    const all = source.files.map((f) => f.path).filter(within);
+    const light = (some: (path: string) => boolean): boolean => all.filter(some).reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
+    const [others, pictures] = [light(isOther), light(isPicture)];
+    return all.filter((path) => (isOther(path) ? others : isPicture(path) ? pictures : true));
+  };
   const wire = async (code: string, base: string): Promise<string> => {
     js.push(code);
     // What a worker loads, from its own folder.
@@ -401,6 +415,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     // A script that is not beside the page may be a worker's, and that asks for files from its own folder.
     // Another script only where one can be loaded by a name: what an import says, a map may lead elsewhere.
     if (makes || base.replace(/[^/]*$/, '') !== entry.replace(/[^/]*$/, '')) {
+      for (const path of inFolders(byParts(code, base))) asked.add(path);
       for (const [, , ref] of code.matchAll(/(["'`])([^"'`\\\n$]{1,300}\.[a-z0-9]{1,8})\1/gi)) {
         if (!most--) break;
         const path = !makes && /\.m?js$/i.test(ref!) ? null : find(ref!, base);
@@ -628,11 +643,6 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const inData: Array<ReturnType<typeof namedBy>> = [];
   const byData = (path: string): boolean => inData.some((one) => one.exactly(path));
   const rest = new Set(near.filter((p) => isData(p) || isList(p)));
-  // Names put together, as for the languages of a page: fetch('lang/' + language + '.json'). Then all that lies right in that folder may be meant.
-  const byParts = (code: string): ((path: string) => boolean) => {
-    const parts = [...new Set([...code.matchAll(/(["'`])([^"'`\\\n$]{1,300}\/)(?:\1|\$\{)/g)].slice(0, MAX_NAMES).map((m) => find(`${m[2]!}x`, entry)?.slice(0, -1)))].filter(Boolean) as string[];
-    return (path) => !isGiven(path) && parts.some((part) => path.startsWith(part) && !path.includes('/', part.length));
-  };
   const follow = async (code: string): Promise<boolean> => {
     if (!code.trim()) return false;
     const before = rest.size;
@@ -708,9 +718,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (collections.size || /<use\b|["'`]use["'`]|\.svg#/.test(texts.slice(itself.length))) for (const path of Object.keys(assets)) if (extension(path) === 'svg' && /\sid\s*=/.test(await textOf(path))) await collect(path);
     await settle();
     // Any other file by its own path: a 3D model, WebAssembly, whatever a script reads itself.
-    const isOther = (path: string): boolean => !isPicture(path) && !isData(path) && !/\.(css|m?js)$/i.test(path);
-    const notMany = near.filter((p) => isOther(p) && within(p)).reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
-    for (const path of near) if (isOther(path) && !(path in assets) && !(moduleName(path) in modules) && (asked.has(path) || inCode.exactly(path) || byData(path) || (notMany && within(path)))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
+    const inOnes = new Set(inFolders(within));
+    for (const path of near) if (isOther(path) && !(path in assets) && !(moduleName(path) in modules) && (asked.has(path) || inCode.exactly(path) || byData(path) || inOnes.has(path))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
   }
 
   // A run may have copied or moved a file of the user's to where the site has its own. It stays theirs, so it goes

@@ -322,6 +322,14 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(files.sort()).toEqual(['app.js', 'index.html', 'lang/de.json', 'lang/en.json', 'models/car.glb', 'pages/shop.js', 'parts/top.html', 'themes/dark.css']);
   });
 
+  it('takes such names of a worker from its own folder', async () => {
+    const { files } = await bundlePage('index.html', site({
+      'index.html': "<script>new Worker('workers/main.js')</script>", 'workers/main.js': "fetch('lang/' + navigator.language + '.json'); fetch(`../models/${name}.bin`); importScripts('parts/' + name + '.js')",
+      'workers/lang/en.json': '{}', 'workers/lang/old/fr.json': '{}', 'models/car.bin': 'B', 'workers/parts/a.js': '1', 'workers/notes.json': '{}', 'attached/lang/en.json': '{}',
+    }));
+    expect(files.sort()).toEqual(['index.html', 'models/car.bin', 'workers/lang/en.json', 'workers/main.js', 'workers/parts/a.js']);
+  });
+
   it('gives data and styles an address for an import by a name that is made', async () => {
     const pages = { 'index.html': '<script type="module" src="js/main.js"></script>', 'js/lang/en.json': '{"a":1}', 'js/lang/en.css': 'b{}', 'js/lang/note.txt': 'x' };
     const map = async (code: string) => Object.keys((JSON.parse(parsed((await bundlePage('index.html', site({ ...pages, 'js/main.js': code }))).html).querySelector('script[type="importmap"]')!.textContent!) as { imports: object }).imports).filter((name) => !/\.js$/.test(name)).sort();
