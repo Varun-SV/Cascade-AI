@@ -24,8 +24,13 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => { await backend?.close(); await browser?.close(); fs.rmSync(dist, { recursive: true, force: true }); });
 afterEach(async () => {
-  for (const w of opened.splice(0)) { expect(w.problems).toEqual([]); await w.context().close(); }
-  backend.forget();
+  const windows = opened.splice(0);
+  try {
+    await Promise.all(browser.contexts().map((context) => context.close()));
+  } finally {
+    backend.forget();
+  }
+  for (const w of windows) expect(w.problems).toEqual([]);
 });
 
 const box = (w: Window) => w.getByLabel('Message Cascade');
@@ -845,17 +850,26 @@ describe('the desktop window', () => {
     const w = await open();
     await openChat(w);
     const card = w.getByRole('region', { name: 'Website preview' });
-    await expect.poll(() => inside(card).locator('h1').evaluate((h) => getComputedStyle(h).color)).toBe('rgb(1, 2, 3)');
+    const heading = inside(card).locator('h1');
+    await heading.waitFor();
+    await expect.poll(() => heading.evaluate((h) => getComputedStyle(h).color)).toBe('rgb(1, 2, 3)');
     await inside(card).getByRole('button', { name: 'Buy' }).click();
     await inside(card).getByRole('button', { name: 'Sold' }).waitFor();
     await card.getByRole('button', { name: 'Change a part' }).click();
-    await inside(card).locator('h1').click();
+    await heading.click();
     await expect.poll(() => box(w).inputValue()).toBe('In site/index.html, change this part (h1, “Bakery”): ');
     await box(w).fill('');
     await card.getByText('Something in the page went wrong').click();
     await card.getByRole('button', { name: 'Ask to fix it' }).click();
     await expect.poll(() => box(w).inputValue()).toContain('Error: no oven');
+    forgive(w, 'no oven');
+    // The longer message shrinks the thread. Let it finish scrolling before clicking inside its moving frame.
+    await w.waitForFunction(() => {
+      const thread = document.querySelector('.cx-thread')!;
+      return thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1;
+    });
     await inside(card).getByRole('link', { name: 'About' }).click();
+    await card.getByTitle('Preview of site/about.html').waitFor();
     await inside(card).getByRole('heading', { name: 'About us' }).waitFor();
     await card.getByRole('button', { name: 'Larger' }).click();
     await expect.poll(async () => (await card.boundingBox())?.height).toBe(900);
@@ -865,7 +879,6 @@ describe('the desktop window', () => {
     // It is this chat's: another one, which changed nothing, shows none.
     await openChat(w, 'Write release notes');
     expect(await card.count()).toBe(0);
-    forgive(w, 'no oven');
   }, 40_000);
 
   const previewInCode = async (file: string, saved: string, draft?: string) => {
