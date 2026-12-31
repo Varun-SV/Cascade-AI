@@ -144,6 +144,18 @@ describe('one page out of a site', () => {
     expect(order.slice(0, 2)).toEqual(['', 'importmap']);
   });
 
+  it('uses the decoded name of escaped imports and re-exports when finding files', async () => {
+    const { html, files, missing } = await bundlePage('index.html', site({
+      'index.html': '<script type="module" src="js/main.js"></script>',
+      'js/main.js': String.raw`import './de\u0070.js'; export * from "./\x61.js"; import('./c\u{6f}de.js');`,
+      'js/dep.js': 'export const dep = 1;', 'js/a.js': 'export const a = 2;', 'js/code.js': 'export {}',
+    }));
+    const map = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(decoded(map['cascade-site/js/main.js']!)).toBe('import "cascade-site/js/dep.js"; export * from "cascade-site/js/a.js"; import("cascade-site/js/code.js");');
+    expect(files).toEqual(expect.arrayContaining(['js/dep.js', 'js/a.js', 'js/code.js']));
+    expect(missing).toEqual([]);
+  });
+
   it('finds imports as a browser does, and changes no other text', async () => {
     const code = `import { x } from /* helper */ './x.js';
 export * from "./y.js";

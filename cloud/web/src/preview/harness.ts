@@ -25,6 +25,8 @@ export interface HarnessInput {
   kept: Kept | string | null;
   /** The attribute that names the file an element's address was made of (bundle.ts). */
   mark: string;
+  /** Temporary child of each declarative closed shadow root, or empty if none. */
+  probe: string;
   /** The address the page believes to be at (bundle.ts SITE). */
   site: string;
   entry: string;
@@ -36,23 +38,8 @@ export interface HarnessInput {
   pages: string[];
 }
 
-// Only change the URL literals inserted by the bundler. The same string
-// written by the page can mean something else entirely.
-export function withAddress(source: string, base: string, positions: readonly number[] | undefined, replacement: string): string {
-  if (!positions?.length) return source;
-  const was = JSON.stringify(base);
-  let text = '';
-  let at = 0;
-  for (const pos of positions) {
-    if (!source.startsWith(was, pos)) return source;
-    text += source.slice(at, pos) + replacement;
-    at = pos + was.length;
-  }
-  return text + source.slice(at);
-}
-
 /** Written as a function for the type checker; it is sent as text and may use nothing from outside. */
-function run(input: HarnessInput, insertURL: typeof withAddress): void {
+function run(input: HarnessInput): void {
   const app = window.parent.parent;
   const post = app.postMessage.bind(app);
   const say = (msg: Record<string, unknown>): void => post({ cascadePreview: 1, ...msg }, '*');
@@ -427,6 +414,21 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
     if (file) return `${called(file)}#${drawn[2]!}`;
     return path === undefined ? value : writtenOn(this, small, value!) ?? called(path);
   };
+  // Only change the URL literals inserted by the bundler. The same string
+  // written by the page can mean something else entirely.
+  function insertURL(source: string, base: string, positions: readonly number[] | undefined, replacement: string): string {
+    if (!positions?.length) return source;
+    const was = JSON.stringify(base);
+    let text = '';
+    let at = 0;
+    for (const pos of positions) {
+      if (!source.startsWith(was, pos)) return source;
+      text += source.slice(at, pos) + replacement;
+      at = pos + was.length;
+    }
+    return text + source.slice(at);
+  }
+
   // import(name) can choose a new query at run time. Prefer the import map so a
   // static and a dynamic import of the same address share one module instance.
   const moduleAt = (url: string): string => {
@@ -461,10 +463,9 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
   if (Worker_) {
     const address = (bytes: BlobPart, type: string): string => URL.createObjectURL(new Blob([bytes], { type }));
     const siteUrl = (path: string): string => new URL(path.split('/').map((p) => p.replace(/[%?#]/g, encodeURIComponent)).join('/'), input.site).href;
-    // Several workers can start from the same source with different queries.
-    // Resolve their entry address in each worker, including workers of workers.
-    const workerText = (text: string, base: string): string =>
-      insertURL(text, base, input.meta[base], `globalThis.cascadeWorkerURL(${JSON.stringify(base)})`);
+    // A worker started with a runtime suffix is a separate module. Its dependencies
+    // keep their own URLs even when they import the entry file without that suffix.
+    const entries: Record<string, string> = {};
     let files: Record<string, string> | undefined;
     /** The addresses of modules for all workers. One of its own where some import each other in a circle: there it matters who is asked first. */
     const shared = new Map<string, string>();
@@ -481,7 +482,7 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
         // What a script imports has a name, which a worker cannot look up.
         let url = shared.get(name);
         const text = !url && file.type === 'text/javascript' ? new TextDecoder().decode(file.bytes) : '';
-        if (text && (input.meta[siteUrl(path)] || text.includes('"cascade-site/'))) shared.set(name, url = address(linked(workerText(text, siteUrl(path)), map, shared, [name]), file.type));
+        if (text.includes('"cascade-site/')) shared.set(name, url = address(linked(inRound(name, [name]) ?? text, map, shared, [name]), file.type));
         return [siteUrl(path), url ?? address(file.bytes, file.type)];
       }));
       // Its modules can be read as files, and where a name is made while it runs, imported from there as well.
@@ -492,6 +493,20 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
         if (key in files) continue;
         const file = fileOf(path);
         if (input.loose || nests) files[key] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[key] = address(file.bytes, file.type);
+      }
+      // Nested workers are started in another realm. Give them an entry blob
+      // for a new query or fragment, separate from the file used by imports.
+      const dependencies = new Map<string, string>();
+      if (nests) for (const base of Object.keys(files)) {
+        if (/[?#]/.test(base) || entries[base]) continue;
+        const path = pathOf(base);
+        if (!path) continue;
+        const name = `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`;
+        if (!input.meta[base] && !input.circles[name]) continue;
+        const file = fileOf(path);
+        if (!file || file.type !== 'text/javascript') continue;
+        const source = insertURL(new TextDecoder().decode(file.bytes), base, input.meta[base], 'globalThis.cascadeWorkerURL');
+        entries[base] = address(linked(source, map, dependencies, []), file.type);
       }
       return files;
     };
@@ -525,8 +540,7 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
           url = address(circle.standIn, 'text/javascript');
           if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
         } else {
-          const base = new URL(input.site + name.slice('cascade-site/'.length)).href;
-          const text = inRound(name, [...within, name]) ?? workerText(new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0))), base);
+          const text = inRound(name, [...within, name]) ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
           url = address(from[1] === 'application/json' ? text : linked(text, map, made, [...within, name]), from[1]!);
         }
         made.set(key, url);
@@ -534,10 +548,10 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
       return JSON.stringify(url);
       });
     };
-    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string }): void => {
+    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string; entries: Record<string, string> }): void => {
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
       const to = (url: string): string => all[whole(url)] ?? all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
-      Object.defineProperty(self, 'cascadeWorkerURL', { value: (base: string) => base === own.split(/[?#]/)[0] ? own : base });
+      Object.defineProperty(self, 'cascadeWorkerURL', { value: own });
       // It takes over the page's rules, and has no document that a frame could come into.
       const as = (x: string): string => x;
       (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
@@ -548,9 +562,9 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
       // One that it starts is told the same, and so on.
       if (Inner) self.Worker = new Proxy(Inner, { construct: (it, [url, how]: [unknown, WorkerOptions?], by) => {
         const real = whole(String(url));
-        const there = to(real);
-        if (there === real) return Reflect.construct(it, [url, how], by) as object;
         const module = how?.type === 'module';
+        const there = module && !all[real] ? parts.entries[real.split(/[?#]/)[0]!] ?? to(real) : to(real);
+        if (there === real) return Reflect.construct(it, [url, how], by) as object;
         const begin = module ? `(${parts.start})(self, import(${JSON.stringify(there)}));` : `importScripts(${JSON.stringify(there)});`;
         const code = `(${parts.about})(self, ${JSON.stringify(all)}, ${JSON.stringify(real)}, ${JSON.stringify(site)}, ${parts.from}, ${JSON.stringify(parts)});\n${begin}`;
         return Reflect.construct(it, [URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), module ? { ...how, type: 'classic' } : how], by) as object;
@@ -601,22 +615,26 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
     };
     const made = function (url: string | URL, how?: WorkerOptions): Worker {
       const path = pathOf(String(url));
-      const file = path === null ? undefined : fileOf(path);
-      if (!file) return new Worker_(url, how);
+      if (path === null) return new Worker_(url, how);
       const map = names();
-      const name = `cascade-site/${path!.replace(/[%?#]/g, encodeURIComponent)}`;
-      unable = false;
-      const base = siteUrl(path!);
+      const base = siteUrl(path);
       const own = new URL(base + (/[?#].*$/s.exec(String(url))?.[0] ?? '')).href;
-      const text = new TextDecoder().decode(file.bytes);
-      const source = how?.type === 'module' ? inRound(name, [name]) ?? insertURL(text, base, input.meta[base], JSON.stringify(own)) : text;
+      const suffix = how?.type === 'module' ? own.slice(base.length) : '';
+      const name = `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}${suffix}`;
+      const exact = suffix && /^data:text\/javascript;base64,([^#]*)/.exec(map[name] ?? '');
+      const bytes = exact ? Uint8Array.from(atob(exact[1]!), (c) => c.charCodeAt(0)) : fileOf(path)?.bytes;
+      if (!bytes) return new Worker_(url, how);
+      unable = false;
+      const text = new TextDecoder().decode(bytes);
+      const entry = suffix && !exact ? insertURL(text, base, input.meta[base], JSON.stringify(own)) : text;
+      const source = how?.type === 'module' ? inRound(name, [name]) ?? entry : text;
       const code = linked(source, map, Object.keys(input.circles).length ? new Map() : shared, [name]);
       // That has been said, and it stays silent.
       if (unable) return new Worker_(address('', 'text/javascript'));
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
       const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from) })});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from), entries })});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;
@@ -716,14 +734,25 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
   /** The link that was clicked, as its component knows it. */
   const clicked = new WeakMap<Event, Element | undefined>();
   const linkOf = (e: Event): Element | undefined => e.composedPath().find((n): n is Element => n instanceof Element && n.matches('a[href], area[href]'));
-  const { attachShadow } = Element.prototype;
-  Element.prototype.attachShadow = function (this: Element, how: ShadowRootInit): ShadowRoot {
-    const inside = attachShadow.call(this, how);
-    insides.set(this, inside);
+  const remember = (inside: ShadowRoot): void => {
+    if (insides.get(inside.host) === inside) return;
+    insides.set(inside.host, inside);
     inside.addEventListener('beforetoggle', onToggle, true);
     // From outside, a click in here is one on the component.
     inside.addEventListener('click', (e) => { if (!clicked.has(e)) clicked.set(e, linkOf(e)); });
     watcher.observe(inside, everything);
+  };
+  if (input.probe) customElements.define(input.probe, class extends HTMLElement {
+    connectedCallback(): void {
+      const root = this.getRootNode();
+      this.remove();
+      if (root instanceof ShadowRoot) remember(root);
+    }
+  });
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (this: Element, how: ShadowRootInit): ShadowRoot {
+    const inside = attachShadow.call(this, how);
+    remember(inside);
     return inside;
   };
 
@@ -1169,19 +1198,22 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
     const taken = { left: scrollX, top: scrollY };
     if (scrollY !== was) scrollTo({ top: was, behavior: 'instant' });
     let fonts = '';
+    let counters = '';
     /** A font from elsewhere comes in many parts, of which a page loads those that it has letters for. */
     const inUse = (r: CSSFontFaceRule): boolean => [...document.fonts].some((f) => {
       const same = (name: string, value: string): boolean => (r.style.getPropertyValue(name) || value).replace(/["'\s]/g, '').toLowerCase() === value.replace(/["'\s]/g, '').toLowerCase();
       return f.status === 'loaded' && same('font-family', f.family) && same('font-style', f.style) && same('unicode-range', f.unicodeRange) && same('font-weight', f.weight);
     });
-    // Also those within a layer, or a condition where that is met.
-    const faces = (rules: CSSRuleList, base: string | null): void => {
+    // Computed values name fonts and counter styles but do not carry their definitions.
+    // Include those within a layer, or a condition where that is met.
+    const definitions = (rules: CSSRuleList, base: string | null): void => {
       for (const r of rules) {
-        if (r instanceof CSSFontFaceRule) {
+        if (typeof CSSCounterStyleRule !== 'undefined' && r instanceof CSSCounterStyleRule) counters += r.cssText;
+        else if (r instanceof CSSFontFaceRule) {
           const css = base === null ? r.cssText : r.cssText.replace(/url\(\s*["']?(?!data:|blob:)([^"')\s]+)["']?\s*\)/gi, (whole, ref: string) => { try { return `url("${new URL(ref, base).href}")`; } catch { return whole; } });
           if (!css.includes('https://') || inUse(r)) fonts += css;
         }
-        else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) faces((r as CSSGroupingRule).cssRules, base);
+        else if (r instanceof CSSMediaRule ? matchMedia(r.conditionText).matches : r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : r instanceof CSSGroupingRule && !(r instanceof CSSStyleRule)) definitions((r as CSSGroupingRule).cssRules, base);
       }
     };
     const { take, each, put, without } = allowance();
@@ -1253,7 +1285,7 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
       try {
         const own = new CSSStyleSheet();
         own.replaceSync(css);
-        faces(own.cssRules, base);
+        definitions(own.cssRules, base);
       } catch { /* no stylesheet: it is drawn with the fonts there are */ }
     };
     const open = (sheet: CSSStyleSheet): void => {
@@ -1262,7 +1294,7 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
       if (!rules) { const own = textIn(sheet.href) ?? texts.get(sheet.href ?? ''); if (own) read(own, sheet.href!.startsWith('https:') ? sheet.href! : input.site); return; }
       for (const r of rules) if (counted(r)) open(r.styleSheet);
       // What it names is meant from where it lies.
-      faces(rules, sheet.href?.startsWith('https:') ? sheet.href : null);
+      definitions(rules, sheet.href?.startsWith('https:') ? sheet.href : null);
     };
     for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) open(sheet);
     for (const [face, from] of madeOf) {
@@ -1275,7 +1307,7 @@ function run(input: HarnessInput, insertURL: typeof withAddress): void {
       fonts += `@font-face{font-family:${JSON.stringify(face.family.replace(/^["']|["']$/g, ''))};src:${src};font-weight:${face.weight};font-style:${face.style};font-stretch:${face.stretch};unicode-range:${face.unicodeRange}}`;
     }
     const style = document.createElement('style');
-    style.textContent = fonts + pseudo;
+    style.textContent = fonts + counters + pseudo;
     body.prepend(style, ...hidden);
     // The ground is html's, or body's where html has none, and goes behind all of the page.
     const clear = 'rgba(0, 0, 0, 0)';
@@ -1443,6 +1475,6 @@ function atOnce(): void {
   } as unknown as typeof IntersectionObserver;
 }
 
-export const harness = (input: HarnessInput): string => `(${run.toString()})(${JSON.stringify(input).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}, ${withAddress.toString()});`;
+export const harness = (input: HarnessInput): string => `(${run.toString()})(${JSON.stringify(input).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')});`;
 /** For a page that is only looked at once (frame.ts checkPage). */
 export const showAll = (): string => `<script>(${atOnce.toString()})();</script>`;

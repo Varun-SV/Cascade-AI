@@ -8,7 +8,7 @@ import type { SandboxFile } from '../sandbox/sandbox.js';
 import { isGiven } from '../../../../src/core/given-files.js';
 import { inCircle, Modules, standIn, telling } from './circle.js';
 import { digest } from './digest.js';
-import { harness, type HarnessInput, withAddress } from './harness.js';
+import { harness, type HarnessInput } from './harness.js';
 import { parsePage } from './parse.js';
 
 /** The address a previewed page believes to be at. There is none: without it, its links would be the app's. */
@@ -232,7 +232,7 @@ function importsOf(code: string): Array<{ from: number; to: number; ref: string 
   if (!/\b(import|from)\b/.test(code)) return [];
   const out: Array<{ from: number; to: number; ref: string }> = [];
   try {
-    for (const { s, e, d } of parse(code)[0]) {
+    for (const { s, e, d, n } of parse(code)[0]) {
       if (d === -2) {
         const own = /^\.url(?![\w$])/.exec(code.slice(e, e + 5));
         if (own) out.push({ from: s, to: e + 4, ref: OWN });
@@ -240,6 +240,9 @@ function importsOf(code: string): Array<{ from: number; to: number; ref: string 
       }
       const from = d === -1 ? s - 1 : s;
       const to = d === -1 ? e + 1 : e;
+      // The lexer decodes JavaScript escapes. Keep the source offsets so the
+      // replacement covers the original quoted literal, including its escapes.
+      if (n !== undefined) { out.push({ from, to, ref: n }); continue; }
       // Notes for a bundler may stand before it: import(/* name */ './a.js').
       const text = afterNotes(code.slice(from, to));
       const said = /^(["'`])([^"'`\\\n$]+)\1/.exec(text);
@@ -771,12 +774,6 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const workers = /\bWorker\b/.test(code);
   if (workers) {
     const round = new Set(inCircle(wired));
-    // Cycle handling moves imports around. Insert the worker's URL lookup
-    // while the offsets from wire() still point at the right literals.
-    for (const name of round) {
-      const base = moduleAddresses.get(name)!;
-      if (meta[base]) wired.set(name, withAddress(wired.get(name)!, base, meta[base], `globalThis.cascadeWorkerURL(${JSON.stringify(base)})`));
-    }
     const all = new Modules(wired);
     for (const name of round) {
       const it = telling(name, all, round);
@@ -842,7 +839,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (Object.keys(modules).length || Object.keys(imports).length || loose) {
     first('script', inScript(JSON.stringify({ imports: { ...byAddress, ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, meta: loose || workers ? meta : {}, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  // The HTML parser creates these roots without calling attachShadow. A temporary
+  // child can register each one from inside, without opening it to the page.
+  const closed = everywhere('template[shadowrootmode="closed" i]');
+  const probe = closed.length ? `cascade-root-${(await digest(await cache.get(entry)!)).slice(0, 12)}` : '';
+  for (const template of closed) (template as HTMLTemplateElement).content.prepend(doc.createElement(probe));
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, probe, entry, assets, data, circles, loose, meta: loose || workers ? meta : {}, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));

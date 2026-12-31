@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +81,9 @@ for (const [name, color] of [['x-a', '#c33'], ['x-b', '#36c']]) customElements.d
   ] as const).map(([name, html]): [string, string, string, string] => [`icons ${name}`, html, '<svg width="90" height="90"><circle r="40" fill="red"/></svg>', '<svg width="90" height="90"></svg>']),
   ['a scene in 3D', `<canvas id="c" width="90" height="90"></canvas><script>const g = c.getContext('webgl', { alpha: false }); if (g) { g.clearColor(0, .4, .8, 1); g.clear(g.COLOR_BUFFER_BIT); } else c.style.background = 'rgb(0, 102, 204)';</script>`, '<canvas style="background:rgb(0, 102, 204)" width="90" height="90"></canvas>', '<canvas width="90" height="90"></canvas>'],
   ['a component with insides of its own', `<x-card><b>slotted</b></x-card><script>customElements.define('x-card', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<style>${css}</style><h2>Inside</h2><slot></slot>'; } })</script>`, `<style>${css}</style><h2>Inside</h2><b>slotted</b>`, '<b>slotted</b>'],
+  ['a declarative closed shadow root', `<div id="card"><template shadowrootmode="closed"><style>${css}</style><h2>Inside</h2><slot></slot><div><template shadowrootmode="closed"><p>Nested</p><iframe hidden></iframe></template></div></template><b>Slotted</b></div>
+    <script>document.body.append(document.getElementById('card').shadowRoot === null && !window.frames.length ? 'Closed' : 'Exposed')</script>`,
+    `<style>${css}</style><div><h2>Inside</h2><b>Slotted</b><div><p>Nested</p></div></div>Closed`, '<div><b>Slotted</b></div>Closed'],
   ['a stylesheet made by the page from a blob', `<h2>Local</h2><script>const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = URL.createObjectURL(new Blob(['${css}'], { type: 'text/css' })); document.head.append(link)</script>`, `<style>${css}</style><h2>Local</h2>`, '<h2>Local</h2>'],
   ['a font from a stylesheet without an element', `<script>const s = new CSSStyleSheet(); s.replaceSync('${face}'); document.adoptedStyleSheets = [s]</script>${mine}`, `<style>${face}</style>${mine}`, mine],
 ];
@@ -280,6 +284,24 @@ test('grounds that stand still and never come do not cost the picture', async ({
   expect(without).toHaveLength(18);
 });
 
+test('snapshot counter styles cannot request unapproved symbols', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  let requests = 0;
+  await page.route('https://blocked.test/**', (r) => { requests++; return r.abort(); });
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const { picture } = await page.evaluate(async () => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string }> } }).preview;
+    const html = `<!doctype html><style>
+        @counter-style signs { system: cyclic; symbols: url("https://blocked.test/symbol.svg"); }
+        @counter-style labels { system: cyclic; symbols: "url(https://blocked.test/text.svg)"; }
+      </style><ol><li style="list-style-type: signs">One<li style="list-style-type: labels">Two</ol>`;
+    return checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, {});
+  });
+  expect(picture).toMatch(/^data:image\/png/);
+  expect(requests).toBe(0);
+});
+
 test('a host that was allowed is so for open connections too', async ({ page }) => {
   await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
   await page.goto('http://pictures.test/');
@@ -294,6 +316,61 @@ test('a host that was allowed is so for open connections too', async ({ page }) 
   expect(await blocked(['live.test'])).toEqual([]);
 });
 
+test('module workers keep both URLs in a circular import, directly and inside another worker', async ({ page }) => {
+  // A reply after module evaluation marks the end of each worker's messages.
+  const files: Record<string, string> = {
+    'index.html': `<!doctype html><body><script>
+      const run = url => new Promise(resolve => {
+        const worker = new Worker(url, { type: 'module' });
+        const seen = [];
+        worker.onmessage = ({ data }) => {
+          if (data === null) { worker.terminate(); resolve(seen); } else seen.push(data);
+        };
+        worker.onerror = e => resolve(['error: ' + e.message]);
+        worker.postMessage('done');
+      });
+      Promise.all([run('loop.js?mode=dark'), run('nested.js')]).then(values => {
+        document.body.appendChild(document.createElement('pre')).textContent = JSON.stringify(values);
+      });
+    </script>`,
+    'loop.js': 'import "./other.js"; postMessage(new URL(import.meta.url).search); onmessage = () => postMessage(null);',
+    'other.js': 'import "./loop.js";',
+    'nested.js': `const child = new Worker('loop.js?mode=dark', { type: 'module' });
+      child.onmessage = e => postMessage(e.data);
+      onmessage = e => child.postMessage(e.data);`,
+  };
+  // Chromium can fetch a nested worker without going through page.route.
+  const server = createServer((req, res) => {
+    const path = (req.url ?? '').split('?')[0]!.slice(1);
+    if (!Object.hasOwn(files, path)) { res.writeHead(404).end(); return; }
+    res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : 'text/html');
+    res.end(files[path]);
+  });
+  try {
+    await new Promise<void>((ok, no) => { server.once('error', no); server.listen(0, '127.0.0.1', ok); });
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No worker fixture port');
+    await page.goto(`http://127.0.0.1:${address.port}/index.html`);
+    const native = JSON.parse(await page.locator('pre').innerText());
+    expect(native).toEqual([['', '?mode=dark'], ['', '?mode=dark']]);
+
+    await page.addScriptTag({ content: code });
+    await page.evaluate(async (files) => {
+      const { bundlePage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; outerPage: (html: string) => string } }).preview;
+      const { html } = await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) });
+      const frame = document.createElement('iframe');
+      frame.title = 'Preview';
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+      frame.srcdoc = outerPage(html);
+      document.body.append(frame);
+    }, files);
+    const result = await page.frameLocator('iframe[title="Preview"]').frameLocator('iframe').locator('pre').innerText();
+    expect(JSON.parse(result)).toEqual(native);
+  } finally {
+    await new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections(); });
+  }
+});
+
 test('a page goes on where the preview cannot give it all that a browser does', async ({ page }) => {
   await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
   await page.goto('http://pictures.test/');
@@ -301,7 +378,6 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
     const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><script data-theme src="./theme.js?name=dark#a"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'theme.js': `window.theme = new URL(document.currentScript.src).searchParams.get('name')`, 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;',
-      'loop.js': 'import "./other.js"; postMessage(new URL(import.meta.url).search);', 'other.js': 'import "./loop.js";',
       'deep/first.js': `const ask = (w, what) => new Promise((ok, no) => { w.onmessage = (e) => ok(e.data); w.onerror = (e) => no(new Error(e.message)); w.postMessage(what); });
 onmessage = async (e) => postMessage([e.data, self.name, import.meta.url.split('/').pop(), await ask(new Worker(new URL('./second.js?x=1', import.meta.url), { type: 'module' }), 2), await ask(new Worker('third.js'), 0)].join(' '));`,
       'deep/second.js': `import { half } from '../half.js'; onmessage = (e) => postMessage(self.location.href.split('/').pop() + ' ' + import.meta.url.split('/').pop() + ' ' + half * e.data);`,
@@ -340,8 +416,6 @@ await show(own); await show('lang/en.css'); await show(own); console.error(said.
   // A worker that starts others: a module that the page has as well, and a plain script, by its own address and beside itself.
   expect((await look(`import { half } from './half.js';
 const w = new Worker('deep/first.js?mode=dark#one', { type: 'module', name: 'one' }); w.onmessage = (e) => console.error(half + ' ' + e.data); w.onerror = (e) => console.error('failed ' + e.message); w.postMessage('hi');`)).problems).toEqual([expect.stringContaining('21 hi one first.js?mode=dark#one second.js?x=1 second.js?x=1 42 third 21')]);
-  // The entry URL survives the worker's special handling for circular imports.
-  expect((await look(`new Worker('loop.js?mode=dark', { type: 'module' }).onmessage = e => console.error('loop ' + e.data);`)).problems).toEqual([expect.stringContaining('loop ?mode=dark')]);
   // A module that is its own worker.
   expect((await look(`import './both.js';`)).problems).toEqual([expect.stringContaining('from the worker: 42 both.js 200 export const')]);
   // Two files that are the same keep their own names.
@@ -476,6 +550,15 @@ const own: Array<[name: string, html: string]> = [
   ['grounds that stand still', `<style>body{margin:0;height:600px;background:linear-gradient(red,blue) fixed}div{margin:20px;height:50px;border:3px solid;background:center/cover fixed url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Ccircle cx='40' cy='40' r='30' fill='green'/%3E%3C/svg%3E")}div+div{background:right 10px top 30px/50% auto no-repeat fixed linear-gradient(90deg,#fff,#000),#fc0}</style><div></div><div></div>`],
   ['a page whose body is smaller than what is in it', '<style>body{margin:0;width:100px;height:30px;overflow:hidden}div{width:300px;height:90px;background:#c33}</style><div></div>'],
   ['a list that can be scrolled', '<div style="width:150px;height:80px;overflow:auto;border:1px solid"><p style="height:200px;margin:0;background:#c33">Text that needs all of the room there is in it</p></div>'],
+  ['custom counter styles in list markers and generated text', `<style>
+    @counter-style check { system: cyclic; symbols: "✓"; suffix: " "; }
+    @media screen { @supports (display: grid) { @layer tags {
+      @counter-style letter { system: cyclic; symbols: "A" "B"; }
+    } } }
+    @media print { @counter-style letter { system: cyclic; symbols: "X"; } }
+    ol { list-style-type: check; font: 22px sans-serif; }
+    li::before { content: counter(list-item, letter) " "; }
+  </style><ol><li>First<li>Second</ol>`],
   ['open and shut details', '<details open><summary>Open</summary>Text</details><details><summary>Shut</summary>Text</details>'],
 ];
 for (const [name, html] of own) test(`the picture shows ${name} as the browser does`, async ({ page, context }) => {
