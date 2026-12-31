@@ -5,7 +5,7 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.9.2 - 2026-12-31
 
 ### Added
 - Ask “What’s happening right now?” during a run in the desktop app, web chat or terminal. Cascade gives a short update on the managers and workers without interrupting them or adding a follow-up task.
