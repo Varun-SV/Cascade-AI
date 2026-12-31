@@ -299,7 +299,7 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   await page.addScriptTag({ content: code });
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
-    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
+    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;', 'both.js': `import { half } from './half.js'; if (typeof document === 'undefined') postMessage(half * 2 + ' ' + import.meta.url.split('/').pop()); else new Worker(import.meta.url, { type: 'module' }).onmessage = (e) => console.error('from the worker: ' + e.data);`, 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
     const { title, problems } = await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {});
     return { title, problems };
   }, script);
@@ -320,6 +320,8 @@ document.title = 'done: ' + done`);
 const read = async (what) => (await fetch(what)).text();
 const x = new XMLHttpRequest(); x.open('GET', document.getElementById('s').src, false); x.send();
 console.error([await read(document.querySelector('link').href), await read(document.querySelector('img').src), x.status].join(' '))`)).problems).toEqual([expect.stringContaining('p{color:red} <svg xmlns="http://www.w3.org/2000/svg"/> 200')]);
+  // A module that is its own worker.
+  expect((await look(`import './both.js';`)).problems).toEqual([expect.stringContaining('from the worker: 42 both.js')]);
   // Two files that are the same keep their own names.
   expect((await look(`const [came, made] = [document.querySelector('img'), new Image()];
 made.src = 'dot.svg'; const own = made.src; made.setAttribute('src', 'same.svg');
@@ -348,10 +350,17 @@ test('files of the site answer as from a server, in the page and in a worker', a
   const c = new AbortController(); const given = fetch('data/list.json', { signal: c.signal }); c.abort(); out.push(await given.then(() => 'came', (e) => e.name));
   out.push(await new Promise((ok) => { const x = new XMLHttpRequest(); const seen = []; for (const e of ['loadstart', 'progress', 'load']) x.addEventListener(e, (v) => seen.push(e + v.loaded)); x.onloadend = () => ok([at(x.responseURL), x.getResponseHeader('Content-Length'), ...seen].join('+')); x.open('GET', 'data/list.json?v=2'); x.send(); }));
   const gone = await fetch('data/none.json'); out.push(gone.status + ' ' + gone.statusText);
+  const old = (method, url, kind) => new Promise((ok) => { const x = new XMLHttpRequest(); x.onloadend = () => ok([x.status, x.statusText, at(x.responseURL), kind ? x.response.byteLength : x.responseText.length, x.getResponseHeader('content-length') || 0].join(':')); x.open(method, url); x.responseType = kind; x.send(); });
+  out.push(await old('HEAD', 'data/list.json', ''), await old('HEAD', 'data/list.json', 'arraybuffer'), await old('GET', 'data/none.json', ''));
+  const again = new XMLHttpRequest(); for (const url of ['data/none.json', 'data/list.json']) await new Promise((ok) => { again.onloadend = ok; again.open('GET', url); again.send(); }); out.push(again.status + ':' + again.responseText.length);
+  // Given up before, or in the same breath: also where the answer is made up here.
+  const name = (one) => one.then(() => 'came', (e) => e.name); const late = new AbortController();
+  const some = [name(fetch('data/list.json', { method: 'HEAD', signal: AbortSignal.abort() })), name(fetch('data/none.json', { signal: AbortSignal.abort() })), name(fetch(new Request('data/none.json', { signal: AbortSignal.abort() }))), name(fetch(new Request('data/list.json', { method: 'HEAD', signal: late.signal }))), name(fetch('data/none.json', { signal: late.signal }))];
+  late.abort(); out.push(new Set(await Promise.all(some)).size + ' ' + (await some[0]));
   return out.join(', ');
 }`;
   // As a real server answers, and Chromium tells it.
-  const told = '200, OK, basic, /data/list.json?v=1, /data/list.json?v=1, 9, a,b, /data/list.json, 200:0, AbortError, /data/list.json?v=2+9+loadstart0+progress9+load9, 404 Not Found';
+  const told = '200, OK, basic, /data/list.json?v=1, /data/list.json?v=1, 9, a,b, /data/list.json, 200:0, AbortError, /data/list.json?v=2+9+loadstart0+progress9+load9, 404 Not Found, 200:OK:/data/list.json:0:9, 200:OK:/data/list.json:0:9, 404:Not Found:/data/none.json:0:0, 200:9, 1 AbortError';
   const problems = await page.evaluate(async (ask) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ problems: string[] }> } }).preview;
     const files: Record<string, string> = {

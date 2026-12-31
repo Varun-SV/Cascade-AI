@@ -209,12 +209,16 @@ function run(input: HarnessInput): void {
     for (let n = 0; n <= root.length; n++) if (known(from(n ? root.slice(0, root.length - n + 1) : []))) return from(n ? root.slice(0, root.length - n + 1) : []);
     return from([]);
   };
+  /** The modules of the page, by the names they have in its map. */
+  const names = (): Record<string, string> => (JSON.parse(document.querySelector('script[type="importmap"]')?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
   const kinds: Record<string, string> = { json: 'application/json', geojson: 'application/geo+json', csv: 'text/csv', tsv: 'text/tab-separated-values', xml: 'application/xml', svg: 'image/svg+xml', html: 'text/html', htm: 'text/html', md: 'text/markdown' };
   /** A file of the site with what it is: pictures and sounds as their bytes, for `fetch(…).then((r) => r.blob())`. */
   const fileOf = (path: string): { type: string; bytes: Uint8Array<ArrayBuffer> } | undefined => {
     let data = has(input.assets, path) ? input.assets[path]! : undefined;
     // What the page came with is only there, on its element: a script can ask for it by the address that this says.
     if (data === undefined && !has(input.data, path)) for (const el of document.querySelectorAll(`[${input.mark}]`)) if (getAttribute.call(el, input.mark) === path) data ??= getAttribute.call(el, el.localName === 'link' ? 'href' : 'src') ?? undefined;
+    // Nor is a module anywhere else than in the map: it may start itself again as a worker.
+    if (data === undefined && !has(input.data, path)) data = names()[`cascade-site/${path}`];
     const whole = data === undefined ? null : /^data:([^;,]+);base64,([^#]*)/.exec(data);
     if (whole) return { type: whole[1]!, bytes: Uint8Array.from(atob(whole[2]!), (c) => c.charCodeAt(0)) };
     return has(input.data, path) ? { type: kinds[/\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''] ?? 'text/plain', bytes: new TextEncoder().encode(input.data[path]!) } : undefined;
@@ -400,7 +404,6 @@ function run(input: HarnessInput): void {
     let files: Record<string, string> | undefined;
     /** The addresses of modules for all workers. One of its own where some import each other in a circle: there it matters who is asked first. */
     const shared = new Map<string, string>();
-    const names = (): Record<string, string> => (JSON.parse(document.querySelector('script[type="importmap"]')?.textContent ?? '{}') as { imports?: Record<string, string> }).imports ?? {};
     const allFiles = (): Record<string, string> => {
       if (files) return files;
       const map = names();
@@ -469,17 +472,30 @@ function run(input: HarnessInput): void {
         const there = to(url);
         const only = /^head$/i.test(init?.method ?? made?.method ?? '');
         if (there === url && !url.startsWith(site)) return ask.call(self as never, made ?? url, init);
+        // It may be given up already, or in the same breath.
+        const signal = init?.signal ?? made?.signal;
+        await undefined;
+        signal?.throwIfAborted();
         if (there === url) return named(new Response(only ? null : '', { status: 404, statusText: 'Not Found' }), url);
-        const answer = await ask.call(self as never, made && Asked && !only ? new Asked(there, made) : there, only ? undefined : init);
+        const answer = await ask.call(self as never, made && Asked && !only ? new Asked(there, made) : there, only ? (signal ? { signal } : undefined) : init);
         return named(only ? new Response(null, answer) : answer, url);
       };
       if (Older) {
-        const { open } = Older.prototype;
-        const at = Object.getOwnPropertyDescriptor(Older.prototype, 'responseURL')?.get;
-        Older.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...how: unknown[]) {
+        const { prototype } = Older;
+        const { open } = prototype;
+        prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...how: unknown[]) {
           const real = whole(String(url)).split('#')[0]!;
-          if (at) Object.defineProperty(this, 'responseURL', { get: () => { const said = at.call(this) as string; return said && to(real) !== real ? real : said; }, configurable: true });
-          (open as (...all: unknown[]) => void).call(this, method, to(String(url)), ...how); } as typeof open;
+          const there = to(real);
+          const gone = there === real && real.startsWith(site);
+          const only = /^head$/i.test(method) && there !== real;
+          for (const name of ['responseURL', 'status', 'statusText', 'response', 'responseText']) Reflect.deleteProperty(this, name);
+          // What stands for a file can only be read as a whole, and nothing stands for one that is not there.
+          (open as (...all: unknown[]) => void).call(this, only || gone ? 'GET' : method, gone ? 'data:text/plain,' : there, ...how);
+          const say = (name: string, as: (was: unknown) => unknown): void => { const own = Object.getOwnPropertyDescriptor(prototype, name)?.get; if (own) Object.defineProperty(this, name, { get: () => as(own.call(this)), configurable: true }); };
+          if (there !== real || gone) say('responseURL', (was) => was && real);
+          if (gone) { say('status', (was) => was && 404); say('statusText', (was) => was && 'Not Found'); }
+          if (only) { say('responseText', () => ''); say('response', (was) => (typeof was === 'string' ? '' : was instanceof ArrayBuffer ? new ArrayBuffer(0) : was instanceof Blob ? new Blob([], { type: was.type }) : null)); }
+        } as typeof open;
       }
     };
     /** What the page says to a module that is not there yet, is said to it once it is. */
