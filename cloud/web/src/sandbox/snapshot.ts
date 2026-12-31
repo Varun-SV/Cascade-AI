@@ -5,6 +5,7 @@
 // run could not see what it made in the sandbox, and delivered a picture book whose cover
 // had a star over the main character's face.
 
+import type { SiteFiles } from '../preview/site.js';
 import type { BrowserSandbox } from './sandbox.js';
 import { resolveSandboxFile } from './paths.js';
 import { bundlePage, missingFiles } from '../preview/bundle.js';
@@ -81,7 +82,7 @@ export async function encodeToFit(d: Drawable): Promise<{ bytes: Uint8Array; wid
  * has none there, which the server reads as "not in this workspace".
  */
 export async function snapshotFile(
-  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> & Partial<Pick<BrowserSandbox, 'onStatus'>>,
+  sandbox: SiteFiles & Partial<Pick<BrowserSandbox, 'onStatus'>>,
   input: Record<string, unknown>,
   deps: SnapshotDeps = browserDeps,
 ): Promise<Snapshot> {
@@ -100,7 +101,7 @@ export async function snapshotFile(
 }
 
 async function look(
-  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'>, input: Record<string, unknown>, deps: SnapshotDeps,
+  sandbox: SiteFiles, input: Record<string, unknown>, deps: SnapshotDeps,
   still: <T>(work: Promise<T>) => Promise<T>, check: () => void, signal: AbortSignal,
 ): Promise<Snapshot> {
   const asked = typeof input['path'] === 'string' ? input['path'].trim() : '';
@@ -114,7 +115,9 @@ async function look(
     // As the user has it before them, with what the site keeps.
     const former = Array.isArray(input['changed']) ? new Set<string>(input['changed']) : undefined;
     const made = await still(bundlePage(hit.path, { files, former, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) }));
-    const { html, missing: bundled, unbuilt, hosts } = forSnapshot(sandbox, hit.path, made, input['press'] === true);
+    // Only a live, online look may reuse a visible preview's host grants.
+    const isolated = input['press'] === true || (!!sandbox.offline && await still(sandbox.offline()) !== false);
+    const { html, missing: bundled, unbuilt, hosts } = forSnapshot(sandbox, hit.path, made, isolated);
     const width = number('width');
     const screen = number('page');
     const seen = await deps.webPage(html, { signal, hosts, ...(width ? { width } : {}), ...(screen ? { screen } : {}), ...(input['press'] === true ? { press: true } : {}) });

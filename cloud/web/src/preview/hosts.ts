@@ -57,10 +57,10 @@ export function keep(place: Place, all: Kept, by: Pick<Page, 'own' | 'theirs'> &
 
 /** A folder look has its own read policy. Reuse storage only when its freshly
  * built page matches every contributor. Host consent still checks the file fingerprints. */
-export function forSnapshot<T extends Page>(source: Place & { preview?(entry: string): object | undefined }, entry: string, page: T, press: boolean) {
-  const live = !press && source.preview?.(entry);
+export function forSnapshot<T extends Page>(source: Place & { preview?(entry: string): object | undefined }, entry: string, page: T, isolated: boolean) {
+  const live = !isolated && source.preview?.(entry);
   const copy = withKept(live && of(live).kept.raw === page.html ? live : source, page);
-  return { ...copy, hosts: press ? [] : allowedHosts(live || source, copy.own) };
+  return { ...copy, hosts: isolated ? [] : allowedHosts(live || source, copy.own) };
 }
 
 /** The page with what the site's pages kept so far, and with what of the user's that may hold. */

@@ -357,13 +357,18 @@ export class DashboardSocket {
   }
 
   /** The files of a website in the open folder: `look` names the look they are read for, if it is a run's. */
-  onSite(files: (look: unknown, folder: unknown) => Promise<unknown>, read: (path: unknown, look: unknown, folder: unknown) => Promise<Uint8Array>): void {
+  onSite(
+    files: (look: unknown, folder: unknown) => Promise<unknown>,
+    read: (path: unknown, look: unknown, folder: unknown) => Promise<Uint8Array>,
+    offline: (look: unknown) => Promise<boolean>,
+  ): void {
     const answer = (work: Promise<unknown>, reply: unknown): void => {
       if (typeof reply !== 'function') { work.catch(() => undefined); return; }
       work.then((value) => reply({ ok: true, value }), (e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     };
     this.io.on('connection', (socket) => {
       socket.on('site:files', (msg: { look?: unknown; folder?: unknown } | null, reply: unknown) => answer(files(msg?.look, msg?.folder), reply));
+      socket.on('site:offline', (msg: { look?: unknown } | null, reply: unknown) => answer(offline(msg?.look), reply));
       socket.on('site:read', (msg: { path?: unknown; look?: unknown; folder?: unknown } | null, reply: unknown) => answer(read(msg?.path, msg?.look, msg?.folder), reply));
     });
   }

@@ -31,6 +31,8 @@ export function folderSite(socket: Socket, source: { folder: string } | { look: 
   return {
     files: () => ask<SandboxFile[]>('site:files', {}),
     read: async (path) => new Uint8Array(await ask<ArrayBuffer>('site:read', { path })),
+    // A dependency read can make a worker local-only. Only an explicit no permits use of approved hosts.
+    ...('look' in source ? { offline: () => ask<boolean>('site:offline', {}).then((value) => value !== false, () => true) } : {}),
   };
 }
 

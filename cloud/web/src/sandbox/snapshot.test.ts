@@ -148,6 +148,28 @@ describe('snapshotFile', () => {
     expect(nested.read.mock.calls).toEqual([['site/about.html'], ['site/app.js']]);
   });
 
+  it.each([true, false])('checks for local-only processing after the last bundle read (already offline: %s)', async (initial) => {
+    const text = (v: string) => new TextEncoder().encode(v);
+    const files = sandbox({ 'index.html': text('<script src="local.js"></script>'), 'local.js': text('window.menu = 1') });
+    let local = initial;
+    const box = {
+      ...files,
+      read: async (path: string) => {
+        if (path === 'local.js') local = true;
+        return files.read(path);
+      },
+      offline: vi.fn(async () => local),
+    };
+    allowHosts(box, ['approved.test'], []);
+    const d = deps();
+    await snapshotFile(box, { path: 'index.html' }, d);
+    expect(files.read).toHaveBeenCalledWith('local.js');
+    const opts = vi.mocked(d.webPage).mock.calls[0]![1];
+    expect(opts.hosts).toEqual([]);
+    expect(opts.press).toBeUndefined();
+    expect(box.offline).toHaveBeenCalledOnce();
+  });
+
   it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {
     const text = (t: string) => new TextEncoder().encode(t);
     const image = '.cascade/inputs/r2/image-1.png';

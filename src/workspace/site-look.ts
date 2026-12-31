@@ -21,7 +21,7 @@ import { includeAssetPages, MOST_SITE_READS, pageReferences } from './site-paths
 /** Loading and drawing take the window up to 25 s (LOAD_MS and DRAW_MS in preview/frame.ts). */
 const LOOK_TIMEOUT_MS = 40_000;
 
-interface Look { root: string; mayRead: MayRead }
+interface Look { root: string; mayRead: MayRead; isOffline: () => boolean }
 const looks = new Map<string, Look>();
 /** What a window may read for a look that is going on, by the look's id. */
 export const lookOf = (id: unknown): Look | undefined => (typeof id === 'string' ? looks.get(id) : undefined);
@@ -60,7 +60,7 @@ async function verifyReport(root: string, report: Report, mayRead: MayRead) {
 
 /** For a run in `root`: view_image's reader, for web pages only (everything else it reads itself), and the check of the pages it made. */
 export function folderPages(root: string, window: SandboxTransport, timeoutMs = LOOK_TIMEOUT_MS, sessionId?: string): { reader: WorkspaceImageReader; pages: WebPages } {
-  const ask = (input: Record<string, unknown>, mayRead: MayRead, signal?: AbortSignal): Promise<string> => new Promise((ok, no) => {
+  const ask = (input: Record<string, unknown>, mayRead: MayRead, signal?: AbortSignal, isOffline = () => false): Promise<string> => new Promise((ok, no) => {
     const look = randomUUID();
     const over = (then: () => void): void => {
       clearTimeout(timer);
@@ -79,7 +79,9 @@ export function folderPages(root: string, window: SandboxTransport, timeoutMs = 
     const gone = (): void => over(() => no(new Error('the window closed')));
     const stopped = (): void => over(() => no(new Error('stopped')));
     const timer = setTimeout(() => over(() => no(new Error('the window did not answer'))), timeoutMs);
-    looks.set(look, { root, mayRead });
+    // Reading a dependency can move a worker to a local-only model. Keep the
+    // live policy here for the renderer to check after the last read.
+    looks.set(look, { root, mayRead, isOffline });
     window.on('site:looked', heard);
     window.on('disconnect', gone);
     signal?.addEventListener('abort', stopped);
@@ -95,7 +97,7 @@ export function folderPages(root: string, window: SandboxTransport, timeoutMs = 
     const mayRead = opts.mayRead ?? (() => true);
     if (!mayRead(resolve(root, within))) return null;
     const media = remoteWorkspaceMedia({ request: async (_tool, input, signal) => {
-      const reply = await ask({ ...input, verifyMissing: true }, mayRead, signal);
+      const reply = await ask({ ...input, verifyMissing: true }, mayRead, signal, opts.isOffline);
       const report = JSON.parse(reply) as Report;
       if (!strings(report.missing).length) return reply;
       const { absent, limited, reliable } = await verifyReport(root, report, mayRead);

@@ -382,6 +382,7 @@ export class DashboardServer {
     this.socket.onSite(
       async (look, folder) => { const { root, mayRead } = siteOf(look, folder); return siteFiles(root, mayRead); },
       async (path, look, folder) => { const { root, mayRead } = siteOf(look, folder); return readSiteFile(root, path, mayRead); },
+      async (look) => lookOf(look)?.isOffline() ?? true,
     );
     this.socket.onConfigGet((socketId) => {
       // The COMPLETE snapshot, from the same builder the desktop IPC reply

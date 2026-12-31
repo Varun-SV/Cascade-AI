@@ -410,6 +410,7 @@ export class ViewImageTool extends WorkspaceImageTool {
         image = (await this.deps.assets.reader(locator, {
           ...(page ? { page } : {}), ...(width ? { width } : {}),
           mayRead: (abs, to) => !this.isProtectedPath(abs) && (to === 'scan' ? scan : read)(abs),
+          ...(options.isOffline ? { isOffline: options.isOffline } : {}),
           ...(options.signal ? { signal: options.signal } : {}),
         })) ?? undefined;
       } catch (err) {

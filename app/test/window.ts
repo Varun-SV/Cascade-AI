@@ -138,11 +138,13 @@ export async function startWindow(dist: string, browser: Browser) {
     res.end(fs.readFileSync(file));
   });
   let site: Record<string, string> = {};
+  const offline = new Map<string, () => unknown>();
   const io = new Server(server, { parser });
   io.on('connection', (socket) => { socket.onAny((event: string, data: Record<string, unknown>) => { told.push({ event, data }); });
     // The website in the open folder, as the backend gives its files out.
     socket.on('site:files', (_msg: unknown, reply: (said: unknown) => void) => reply({ ok: true, value: Object.entries(site).map(([file, text]) => ({ path: file, size: text.length })) }));
     socket.on('site:read', (msg: { path: string }, reply: (said: unknown) => void) => reply(msg.path in site ? { ok: true, value: Buffer.from(site[msg.path]!) } : { ok: false, error: 'none' }));
+    socket.on('site:offline', ({ look }: { look: string }, reply: (said: unknown) => void) => reply(offline.get(look)?.() ?? { ok: true, value: false }));
   });
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   const { port } = server.address() as AddressInfo;
@@ -275,5 +277,5 @@ export async function startWindow(dist: string, browser: Browser) {
     if (!window) throw new Error('No window advertised site:look.');
     window.emit('site:look', msg);
   };
-  return { hasSite, looksAt, open, run, unrecorded, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); site = {}; }, close: async () => { await io.close(); server.close(); } };
+  return { hasSite, looksAt, offline, open, run, unrecorded, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); offline.clear(); site = {}; }, close: async () => { await io.close(); server.close(); } };
 }

@@ -288,6 +288,37 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     } finally { other.disconnect(); }
   });
 
+  it('rechecks the live offline decision for a look after reading a dependency', async () => {
+    await reconnect({ siteLook: true });
+    fs.writeFileSync(path.join(dir, 'project', 'index.html'), '<script src="menu.js"></script>');
+    fs.writeFileSync(path.join(dir, 'project', 'menu.js'), 'window.menu = 1');
+    const decisions: unknown[] = [];
+    let local = false;
+    let last = '';
+    window.on('site:look', ({ look }: { look: string }) => {
+      last = look;
+      const offline = () => window.timeout(1500).emitWithAck('site:offline', { look }).catch(() => null);
+      void (async () => {
+        decisions.push(await offline());
+        await window.timeout(5000).emitWithAck('site:read', { look, path: 'menu.js' });
+        decisions.push(await offline());
+        window.emit('site:looked', { look, ok: true, output: JSON.stringify({ mime: 'image/png', data: 'eA==', width: 1, height: 1 }) });
+      })();
+    });
+    during = async (tools) => {
+      const view = () => tools.execute('view_image', { image: 'index.html' }, {
+        tierId: 'w', showImage: () => {}, isOffline: () => local,
+        mayRead: (file: string, to: unknown) => { if (to === 'model' && file.endsWith('menu.js')) local = true; return true; },
+      } as unknown as ToolExecuteOptions);
+      await view();
+      await view();
+      return 'shown';
+    };
+    expect(await send()).toEqual({ output: 'shown' });
+    expect(decisions).toEqual([false, true, true, true].map(value => ({ ok: true, value })));
+    expect(await window.timeout(3000).emitWithAck('site:offline', { look: last })).toEqual({ ok: true, value: true });
+  }, 20_000);
+
   it('looks at a web page of the open folder in the window, which is given its files by the rules of the run', async () => {
     Object.assign(server, { desktopToken: 'desktop' });
     await reconnect({ token: 'desktop', siteLook: true });

@@ -999,6 +999,43 @@ describe('the desktop window', () => {
     await card.getByRole('button', { name: 'Allow', exact: true }).waitFor();
   }, 45_000);
 
+  it('keeps an approved host offline when a look starts or becomes local-only', async () => {
+    const folder = '/home/v/cascade';
+    backend.hasSite({
+      'shop.html': '<h1>Shop</h1><script src="prices.js"></script><script src="https://shop.test/widget.js"></script>',
+      'prices.js': 'window.price = 42',
+    });
+    backend.changed.set('fix', [{ filePath: folder + '/shop.html', added: 1, removed: 0, made: true, parts: [] }]);
+    const w = await open();
+    let requests = 0;
+    await w.route('https://shop.test/widget.js', (route) => {
+      requests++;
+      return route.fulfill({ contentType: 'application/javascript', body: 'document.querySelector("h1").textContent = "Price " + window.price' });
+    });
+    await openChat(w);
+    const card = w.getByRole('region', { name: 'Website preview' });
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    await inside(card).getByRole('heading', { name: 'Price 42' }).waitFor();
+    expect(requests).toBe(1);
+
+    backend.offline.set('local', () => ({ ok: true, value: true }));
+    // This worker becomes local-only when it reads a dependency, after reading the HTML.
+    backend.offline.set('late', () => ({ ok: true, value: backend.wasTold('site:read').some((m) => m.look === 'late' && m.path === 'prices.js') }));
+    backend.offline.set('failed', () => ({ ok: false, error: 'look expired' }));
+    backend.offline.set('missing', () => ({ ok: true }));
+    const notes: string[] = [];
+    for (const look of backend.offline.keys()) {
+      backend.looksAt({ look, folder, sessionId: 'fix', path: 'shop.html' });
+      const reply = () => backend.wasTold('site:looked').find((m) => m.look === look);
+      await expect.poll(() => reply()?.ok, { timeout: 15_000 }).toBe(true);
+      expect(backend.wasTold('site:read')).toContainEqual({ look, path: 'prices.js' });
+      notes.push((JSON.parse(reply()!.output as string) as { notes: string }).notes);
+    }
+    expect(requests).toBe(1);
+    expect(backend.wasTold('site:offline')).toEqual([...backend.offline.keys()].map((look) => ({ look })));
+    for (const note of notes) expect(note).toContain('shop.test');
+  }, 45_000);
+
   it('shows a web page in the Code view when asked, and looks at one for a run', async () => {
     backend.hasSite({ 'a.html': '<h1>From the folder</h1><script>throw new Error("broken")</script>' });
     const w = await open();

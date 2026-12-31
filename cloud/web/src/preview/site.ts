@@ -16,6 +16,8 @@ export interface SiteFiles {
   readonly life?: number;
   /** A preview opened from an editor tab must start on that file, with any unsaved text. */
   readonly editor?: { path: string; draft?: string };
+  /** Query after bundling. A dependency read may have made the worker local-only. */
+  offline?(): Promise<boolean>;
   /** A look may share the displayed page's consent, never its file reader. */
   preview?(entry: string): object | undefined;
 }

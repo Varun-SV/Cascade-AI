@@ -354,17 +354,21 @@ describe('view_image', () => {
     expect(await tool.execute({ image: 'book.pdf', page: 4 }, { showImage } as never)).toMatch(/Looked so far \(1\)/);
   });
 
-  it('scans the folder for a web page without reading unrelated files into the model', async () => {
+  it.each([true, false])('skips unrelated files and keeps the page reader’s offline check live (already local-only: %s)', async (alreadyOffline) => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-view-')));
     try {
       for (const name of ['index.html', 'main.css', 'other.html', 'private.txt']) await fs.writeFile(path.join(root, name), '');
       const assets = new ImageAssets();
       const reads: string[] = [];
       let listed: string[] = [];
-      assets.setReader(async (page, { mayRead }) => {
+      let offline = alreadyOffline;
+      const observed: Array<boolean | undefined> = [];
+      assets.setReader(async (page, { mayRead, isOffline }) => {
         listed = (await siteFiles(root, mayRead)).map((f) => f.path).sort();
         await readSiteFile(root, page, mayRead);
+        observed.push(isOffline?.());
         await readSiteFile(root, 'main.css', mayRead);
+        observed.push(isOffline?.());
         return { bytes: await picture(30, 30), mime: 'image/jpeg', width: 30, height: 30 };
       });
       const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
@@ -372,9 +376,11 @@ describe('view_image', () => {
         // A scan skips local-only files. A model read of one would move the subtask to a private model.
         if (to === 'scan') return !file.endsWith('private.txt');
         reads.push(path.basename(file));
+        if (file.endsWith('main.css')) offline = true;
         return true;
       };
-      expect(await tool.execute({ image: 'index.html' }, { mayRead } as never)).toMatch(/^The page was opened/);
+      expect(await tool.execute({ image: 'index.html' }, { mayRead, isOffline: () => offline } as never)).toMatch(/^The page was opened/);
+      expect(observed).toEqual([alreadyOffline, true]);
       expect(reads).toEqual(['index.html', 'main.css']);
       expect(listed).toEqual(['index.html', 'main.css', 'other.html']);
     } finally { await fs.rm(root, { recursive: true, force: true }); }
