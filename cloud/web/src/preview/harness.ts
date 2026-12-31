@@ -412,6 +412,21 @@ function run(input: HarnessInput): void {
     if (file) return `${called(file)}#${drawn[2]!}`;
     return path === undefined ? value : writtenOn(this, small, value!) ?? called(path);
   };
+  // Only change the URL literals inserted by the bundler. The same string
+  // written by the page can mean something else entirely.
+  const withAddress = (source: string, base: string, replacement: string): string => {
+    const positions = input.meta[base];
+    if (!positions?.length) return source;
+    const was = JSON.stringify(base);
+    let text = '';
+    let at = 0;
+    for (const pos of positions) {
+      if (!source.startsWith(was, pos)) return source;
+      text += source.slice(at, pos) + replacement;
+      at = pos + was.length;
+    }
+    return text + source.slice(at);
+  };
   // import(name) can choose a new query at run time. Prefer the import map so a
   // static and a dynamic import of the same address share one module instance.
   const moduleAt = (url: string): string => {
@@ -423,15 +438,7 @@ function run(input: HarnessInput): void {
     const positions = input.meta[base];
     if (positions?.length && data.startsWith('data:text/javascript;base64,')) {
       const source = new TextDecoder().decode(Uint8Array.from(atob(data.split(',')[1]!), (c) => c.charCodeAt(0)));
-      const was = JSON.stringify(base);
-      let text = '';
-      let at = 0;
-      for (const pos of positions) {
-        if (!source.startsWith(was, pos)) return url;
-        text += source.slice(at, pos) + JSON.stringify(url);
-        at = pos + was.length;
-      }
-      data = dataOf(new TextEncoder().encode(text + source.slice(at)), 'text/javascript');
+      data = dataOf(new TextEncoder().encode(withAddress(source, base, JSON.stringify(url))), 'text/javascript');
     }
     return data + '#' + encodeURIComponent(url);
   };
@@ -454,6 +461,10 @@ function run(input: HarnessInput): void {
   if (Worker_) {
     const address = (bytes: BlobPart, type: string): string => URL.createObjectURL(new Blob([bytes], { type }));
     const siteUrl = (path: string): string => new URL(path.split('/').map((p) => p.replace(/[%?#]/g, encodeURIComponent)).join('/'), input.site).href;
+    // Several workers can start from the same source with different queries.
+    // Resolve their entry address in each worker, including workers of workers.
+    const workerText = (text: string, base: string): string =>
+      withAddress(text, base, `globalThis.cascadeWorkerURL(${JSON.stringify(base)})`);
     let files: Record<string, string> | undefined;
     /** The addresses of modules for all workers. One of its own where some import each other in a circle: there it matters who is asked first. */
     const shared = new Map<string, string>();
@@ -470,7 +481,7 @@ function run(input: HarnessInput): void {
         // What a script imports has a name, which a worker cannot look up.
         let url = shared.get(name);
         const text = !url && file.type === 'text/javascript' ? new TextDecoder().decode(file.bytes) : '';
-        if (text.includes('"cascade-site/')) shared.set(name, url = address(linked(text, map, shared, [name]), file.type));
+        if (text && (input.meta[siteUrl(path)] || text.includes('"cascade-site/'))) shared.set(name, url = address(linked(workerText(text, siteUrl(path)), map, shared, [name]), file.type));
         return [siteUrl(path), url ?? address(file.bytes, file.type)];
       }));
       // Its modules can be read as files, and where a name is made while it runs, imported from there as well.
@@ -514,7 +525,8 @@ function run(input: HarnessInput): void {
           url = address(circle.standIn, 'text/javascript');
           if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
         } else {
-          const text = inRound(name, [...within, name]) ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
+          const base = new URL(input.site + name.slice('cascade-site/'.length)).href;
+          const text = inRound(name, [...within, name]) ?? workerText(new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0))), base);
           url = address(from[1] === 'application/json' ? text : linked(text, map, made, [...within, name]), from[1]!);
         }
         made.set(key, url);
@@ -525,6 +537,7 @@ function run(input: HarnessInput): void {
     const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string }): void => {
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
       const to = (url: string): string => all[whole(url)] ?? all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
+      Object.defineProperty(self, 'cascadeWorkerURL', { value: (base: string) => base === own.split(/[?#]/)[0] ? own : base });
       // It takes over the page's rules, and has no document that a frame could come into.
       const as = (x: string): string => x;
       (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
@@ -593,13 +606,17 @@ function run(input: HarnessInput): void {
       const map = names();
       const name = `cascade-site/${path!.replace(/[%?#]/g, encodeURIComponent)}`;
       unable = false;
-      const code = linked(how?.type === 'module' ? inRound(name, [name]) ?? new TextDecoder().decode(file.bytes) : new TextDecoder().decode(file.bytes), map, Object.keys(input.circles).length ? new Map() : shared, [name]);
+      const base = siteUrl(path!);
+      const own = new URL(base + (/[?#].*$/s.exec(String(url))?.[0] ?? '')).href;
+      const text = new TextDecoder().decode(file.bytes);
+      const source = how?.type === 'module' ? inRound(name, [name]) ?? withAddress(text, base, JSON.stringify(own)) : text;
+      const code = linked(source, map, Object.keys(input.circles).length ? new Map() : shared, [name]);
       // That has been said, and it stays silent.
       if (unable) return new Worker_(address('', 'text/javascript'));
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
       const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!) + (/[?#].*$/s.exec(String(url))?.[0] ?? ''))}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from) })});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from) })});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;

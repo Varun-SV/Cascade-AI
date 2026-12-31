@@ -272,6 +272,31 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(missing).toEqual([]);
   });
 
+  it('resolves remote URL aliases before a local module loses its base URL', async () => {
+    const imports = {
+      './js/alias.js': 'https://cdn.test/real.js', './js/lib/': '//cdn.test/v2/',
+      '/old.js': 'https://cdn.test/new.js', 'https://old.test/a.js': 'https://cdn.test/a.js',
+      pkg: 'https://cdn.test/pkg.js', 'vendor/': 'https://cdn.test/vendor/',
+    };
+    const { html, missing } = await bundlePage('index.html', site({
+      'index.html': `<script type="importmap">${JSON.stringify({ imports })}</script><script type="module" src="js/main.js"></script>`,
+      'js/main.js': 'import "./alias.js"; import("../js/lib/item.js?v=1#part"); export * from "/old.js"; import("https://old.test/a.js"); import "pkg"; import("vendor/x.js");',
+    }));
+    const map = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(decoded(map['cascade-site/js/main.js']!)).toBe('import "https://cdn.test/real.js"; import("https://cdn.test/v2/item.js?v=1#part"); export * from "https://cdn.test/new.js"; import("https://cdn.test/a.js"); import "pkg"; import("vendor/x.js");');
+    expect(map).toMatchObject(imports);
+    expect(missing).toEqual([]);
+  });
+
+  it('keeps the same remote prefix for an import whose path is computed at runtime', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script type="importmap">{"imports":{"./js/lib/":"//cdn.test/v2/"}}</script><script type="module" src="js/main.js"></script>',
+      'js/main.js': 'const part = "item"; import("./lib/" + part + ".js");',
+    }));
+    const given = /"names":(\[.*?\]\]),"drawings"/.exec(html)![1]!;
+    expect(JSON.parse(given)).toEqual([['', { [SITE + 'js/lib/']: 'https://cdn.test/v2/' }]]);
+  });
+
   it('puts in the pictures of a drawing', async () => {
     const { html, missing } = await bundlePage('index.html', site({ 'index.html': '<svg><image href="a.png"/><image xlink:href="b.png"/><image href="gone.png"/><use href="#x"/></svg>', 'a.png': 'A', 'b.png': 'B' }));
     const [a, b, gone] = [...parsed(html).querySelectorAll('image')];
@@ -424,6 +449,14 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(await sheet('@import "deep.css" layer(x) supports(display: grid) screen; c{}')).toBe(`${data('@import url(https://far.test/f.css);b{}')} layer(x) supports(display: grid) screen; c{}`);
     // Otherwise it stays one text, whose rules scripts and the picture can read.
     expect(await sheet('@import "a.css" screen; c{}')).toBe('@media screen{a{}} c{}');
+  });
+
+  it('keeps the URL locations for a worker even without a dynamic import', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script>new Worker("work.js?mode=dark", { type: "module" })</script>',
+      'work.js': 'postMessage(new URL(import.meta.url).search);',
+    }));
+    expect(html).toContain('"meta":{"https://site.invalid/work.js":[20]}');
   });
 
   it('takes such names of a worker from its own folder', async () => {

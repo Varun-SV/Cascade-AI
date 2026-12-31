@@ -476,12 +476,15 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         continue;
       }
       const mapped = fromMap(ref, base, address);
-      if (mapped === null && !/^\.{0,2}\//.test(ref)) continue;
+      const byUrl = /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(ref);
+      if (mapped === null && !byUrl) continue;
       // What the map says is meant from the page, not from the module.
       const path = mapped === null ? find(ref, base) : find(mapped.to, entry);
       if (path === null) {
-        // Elsewhere on the web. A name for all is in the new map as well, one for some modules is not.
-        if (mapped?.scoped) edits.push({ from, to, put: JSON.stringify(inFull(mapped.to)) }); else if (mapped === null && inFull(ref) !== ref) edits.push({ from, to, put: JSON.stringify(inFull(ref)) });
+        // A data URL has no folder for resolving aliases. Only unscoped bare names
+        // can be left to the page's import map. The frame still decides which hosts may load.
+        if (mapped && (mapped.scoped || byUrl)) edits.push({ from, to, put: JSON.stringify(inFull(mapped.to)) });
+        else if (!mapped && inFull(ref) !== ref) edits.push({ from, to, put: JSON.stringify(inFull(ref)) });
         continue;
       }
       if (!sizes.has(path)) { missing.add(path); continue; }
@@ -715,7 +718,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         const leads: Names = {};
         for (const [name, to] of Object.entries(map)) {
           const path = find(to.endsWith('/') ? `${to}x` : to, entry);
-          if (path === null) leads[full(name, entry)] = to;
+          if (path === null) leads[full(name, entry)] = inFull(to);
           else if (to.endsWith('/')) {
             for (const { path: one } of source.files) if (one.startsWith(path.slice(0, -1)) && /\.m?js$/i.test(one) && isOwn(one) && !isGiven(one)) asked.add(one);
             leads[full(name, entry)] = siteUrl(path.slice(0, -1));
@@ -750,7 +753,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const code = js.join('\n');
   // Only a worker needs these: on the page itself a browser sorts a circle out.
   const circles: HarnessInput['circles'] = {};
-  if (/\bWorker\s*\(/.test(code)) {
+  const workers = /\bWorker\s*\(/.test(code);
+  if (workers) {
     const all = new Modules(wired);
     const round = new Set(inCircle(wired));
     for (const name of round) {
@@ -817,7 +821,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   if (Object.keys(modules).length || Object.keys(imports).length || loose) {
     first('script', inScript(JSON.stringify({ imports: { ...byAddress, ...imports, ...modules } })), 'importmap');
   }
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, meta: loose ? meta : {}, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, entry, assets, data, circles, loose, meta: loose || workers ? meta : {}, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));
