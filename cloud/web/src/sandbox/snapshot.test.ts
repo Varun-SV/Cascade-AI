@@ -96,6 +96,15 @@ describe('snapshotFile', () => {
     expect(snap).toMatchObject({ missing: ['private.js'], syntaxErrors, faults: ['ReferenceError: menu', ...syntaxErrors] });
   });
 
+  it('separates the snapshot context from possible downstream effects of a withheld script', async () => {
+    const box = sandbox({ 'index.html': new TextEncoder().encode('<script src="private.js"></script>') });
+    const snap = await snapshotFile(box, { path: 'index.html', verifyMissing: true }, deps());
+    expect(snap.missing).toEqual(['private.js']);
+    expect(snap.context).toContain('screen 1 of 3');
+    expect(snap.context).not.toMatch(/private\.js|ReferenceError|no errors/);
+    expect(snap.notes).toContain('ReferenceError: x');
+  });
+
   it('sends missing paths separately for a folder to check against its read policy', async () => {
     const input = { path: 'index.html', press: true, verifyMissing: true };
     const box = sandbox({ 'index.html': new TextEncoder().encode('<link rel="stylesheet" href="private.css"><img src="gone.png">') });

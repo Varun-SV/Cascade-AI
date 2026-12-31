@@ -224,9 +224,38 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(updates).toEqual([{ ...site, assets: ['shop/data.json'] }, { ...site, assets: ['shop/data.json', 'shop/main.css'] }]);
   });
 
+  const reconnect = async (auth: Record<string, unknown>) => {
+    window.disconnect();
+    window.auth = auth;
+    await new Promise<void>((done) => { window.once('connect', done); window.connect(); });
+  };
+
+  it.each(['dashboard', 'wrong desktop token'])('skips folder checks promptly without a qualified preview window (%s)', async (client) => {
+    if (client === 'wrong desktop token') {
+      Object.assign(server, { desktopToken: 'desktop' });
+      await reconnect({ token: 'other', siteLook: true });
+    }
+    fs.writeFileSync(path.join(dir, 'project', 'a.html'), '<h1>Hi</h1>');
+    const asked = vi.fn();
+    window.on('site:look', asked);
+    const scan = vi.fn(() => true);
+    during = async (tools, cascade) => {
+      const signal = AbortSignal.timeout(1000);
+      const pages = cascade['webPages']!;
+      const listed = await pages.list(['a.html'], signal, scan);
+      await tools.execute('view_image', { image: 'a.html' }, { tierId: 'w', signal, showImage: () => {} } as unknown as ToolExecuteOptions);
+      const checked = await pages.check('a.html', signal).then(() => true, () => false);
+      return !listed.length && !checked && !signal.aborted ? 'skipped' : 'did not skip';
+    };
+    const result = await send();
+    expect(asked).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
+    expect(result).toEqual({ output: 'skipped' });
+  });
+
   it('sends folder looks to the reconnected session alone and stops when its last window leaves', async () => {
     const { port } = (server as unknown as { httpServer: { address(): { port: number } } }).httpServer.address();
-    const other = io(`http://127.0.0.1:${port}`, { transports: ['websocket'], parser });
+    const other = io(`http://127.0.0.1:${port}`, { auth: { siteLook: true }, transports: ['websocket'], parser });
     const wrong = vi.fn();
     other.on('site:look', wrong);
     other.emit('join:session', { sessionId: 'other' });
@@ -240,8 +269,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
       window.emit('join:session', { sessionId: 'chat' });
     });
     during = async (tools, cascade) => {
-      window.disconnect();
-      window.connect();
+      await reconnect({ siteLook: true });
       await join();
       const signal = AbortSignal.timeout(1500);
       await tools.execute('view_image', { image: 'a.html' }, { tierId: 'w', signal, showImage: () => {} } as unknown as ToolExecuteOptions);
@@ -261,6 +289,8 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
   });
 
   it('looks at a web page of the open folder in the window, which is given its files by the rules of the run', async () => {
+    Object.assign(server, { desktopToken: 'desktop' });
+    await reconnect({ token: 'desktop', siteLook: true });
     const site = path.join(dir, 'project', 'site');
     fs.mkdirSync(site);
     for (const [name, text] of [['index.html', '<h1>Hi'], ['main.css', 'h1{}'], ['private.css', 'b{}'], ['.env', 'KEY=1']]) fs.writeFileSync(path.join(site, name!), text!);
@@ -287,7 +317,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
       return 'looked';
     };
     expect(await send()).toEqual({ output: 'looked' });
-    expect(seen).toEqual([{ path: 'site/index.html', width: 390, folder: path.join(dir, 'project'), sessionId: 'chat' }, ['site/index.html', 'site/main.css'], ['h1{}', 'no', 'no', 'no']]);
+    expect(seen).toEqual([{ path: 'site/index.html', width: 390, verifyMissing: true, folder: path.join(dir, 'project'), sessionId: 'chat' }, ['site/index.html', 'site/main.css'], ['h1{}', 'no', 'no', 'no']]);
     expect(looked[0]).toMatch(/^Showing the whole image[^]*It reported no errors\.$/);
     expect(looked[1]).toMatch(/^Error: no web page can be shown/);
     expect(shown).toHaveLength(1);

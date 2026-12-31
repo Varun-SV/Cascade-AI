@@ -151,6 +151,39 @@ describe('the pages of a folder that a run may have changed', () => {
     ]);
   });
 
+  it('verifies explicit snapshot notes without discarding the picture, context or independent syntax errors', async () => {
+    write({ 'shop.html': '<script src="private.js"></script>', 'private.js': 'function showMenu() {}' });
+    const w = window((m) => {
+      const syntaxErrors = ['SyntaxError: unexpected )'];
+      const faults = ['ReferenceError: showMenu is not defined', ...syntaxErrors];
+      const verified = { missing: ['private.js', 'missing.svg'], faults, syntaxErrors, context: 'Screen 2. Blocked cdn.test.' };
+      return { ok: true, output: JSON.stringify({
+        mime: 'image/png', data: 'eA==', width: 1, height: 1, notes: 'Missing private.js. ReferenceError: showMenu is not defined',
+        ...(m['verifyMissing'] ? verified : {}),
+      }) };
+    });
+    const { reader } = folderPages(root, w);
+    const got = await reader('shop.html', { page: 2, mayRead: (p) => !p.endsWith('private.js') });
+    expect(got?.bytes.toString()).toBe('x');
+    expect(got?.notes).not.toMatch(/private\.js|showMenu|ReferenceError/);
+    expect(got?.notes).toContain('Screen 2. Blocked cdn.test.');
+    expect(got?.notes).toContain('not available to this preview');
+    expect(got?.notes).toContain('SyntaxError: unexpected )');
+    expect(got?.notes).toContain('- missing.svg');
+    expect(w.asked[0]).toMatchObject({ path: 'shop.html', page: 2, verifyMissing: true });
+    expect(w.asked[0]).not.toHaveProperty('press');
+  });
+
+  it('keeps ordinary notes when an explicit snapshot only has genuinely missing files', async () => {
+    const w = window(() => ({ ok: true, output: JSON.stringify({
+      mime: 'image/png', data: 'eA==', width: 1, height: 1, missing: ['lost.js'], notes: 'ReferenceError: menu',
+    }) }));
+    const got = await folderPages(root, w).reader('index.html', {});
+    expect(got?.notes).toContain('ReferenceError: menu');
+    expect(got?.notes).toContain('- lost.js');
+    expect(got?.notes).not.toContain('not available to this preview');
+  });
+
   it('ignores failures that depend on an unavailable script, while keeping independent syntax errors', async () => {
     write({ 'index.html': '<script src="private.js"></script><script>showMenu()</script>', 'private.js': 'function showMenu() {}' });
     const syntaxErrors = ['Uncaught SyntaxError: missing )'];

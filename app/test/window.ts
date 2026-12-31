@@ -269,7 +269,11 @@ export async function startWindow(dist: string, browser: Browser) {
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
   const works = (id: string): void => { busy = id; };
   const hasSite = (files: Record<string, string>): void => { site = files; };
-  /** A run asks to look at a page of it. */
-  const looksAt = (msg: object): void => { io.emit('site:look', msg); };
+  /** The backend asks only a window that advertised its page handler. */
+  const looksAt = (msg: object): void => {
+    const window = [...io.sockets.sockets.values()].find((s) => s.handshake.auth?.siteLook === true);
+    if (!window) throw new Error('No window advertised site:look.');
+    window.emit('site:look', msg);
+  };
   return { hasSite, looksAt, open, run, unrecorded, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); site = {}; }, close: async () => { await io.close(); server.close(); } };
 }

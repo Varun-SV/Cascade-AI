@@ -17,7 +17,7 @@ export const MAX_SNAPSHOT_BYTES = 170 * 1024;
 /** The longest edge a picture is sent at: enough to read a page's text and see its details. */
 export const SNAPSHOT_EDGE = 1600;
 
-export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string; faults?: string[]; missing?: string[]; syntaxErrors?: string[] }
+export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string; context?: string; faults?: string[]; missing?: string[]; syntaxErrors?: string[] }
 
 /** Something drawable at a size: a decoded image or a rendered page. */
 export interface Drawable {
@@ -124,9 +124,12 @@ async function look(
     // A folder can hide files from this run. Its host checks which paths can be reported.
     const verify = input['verifyMissing'] === true;
     const report = verify ? [] : missing;
+    const pending = verify && !unbuilt && missing.length > 0 && input['press'] !== true;
     return {
       mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens,
-      notes: pageNotes(seen, report, unbuilt), faults: pageFaults(seen, report, unbuilt),
+      notes: pageNotes(seen, report, unbuilt, pending), faults: pageFaults(seen, report, unbuilt),
+      // The host may need to drop script errors caused by files this look could not read.
+      ...(pending ? { context: pageNotes({ ...seen, problems: [] }, [], false, true) } : {}),
       ...(verify ? { missing: unbuilt ? [] : missing, syntaxErrors: seen.syntaxErrors ?? [] } : {}),
     };
   }

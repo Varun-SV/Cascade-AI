@@ -370,7 +370,7 @@ export function App() {
   useEffect(() => {
     if (!backendPort) return;
     const socket = io(`http://localhost:${backendPort}`, {
-      auth: { token: authToken },
+      auth: { token: authToken, siteLook: true },
       transports: ['websocket'],
       parser,
     });

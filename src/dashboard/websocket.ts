@@ -334,6 +334,11 @@ export class DashboardSocket {
     return typeof token === 'string' ? token : undefined;
   }
 
+  /** The desktop handles site:look. A dashboard can join the same session without a renderer. */
+  canShowSite(socketId: string): boolean {
+    return this.io.sockets.sockets.get(socketId)?.handshake.auth?.siteLook === true;
+  }
+
   /** Every live connection's id. */
   socketIds(): string[] {
     return [...this.io.sockets.sockets.keys()];

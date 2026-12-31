@@ -27,7 +27,7 @@ import { PendingAccounting } from './pending-accounting.js';
 import { DELIVERY_IN_APP, dropSandboxFolder, forSandbox, sandboxFolder, tidySandboxFolder } from './run-sandbox.js';
 import { IN_THE_APP, SandboxRunError, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
 import { livePage, readSiteFile, siteFiles } from '../workspace/site-files.js';
-import { folderPages, lookOf, pagesAround } from '../workspace/site-look.js';
+import { folderPages, lookOf } from '../workspace/site-look.js';
 import { readChanged } from '../workspace/protocol.js';
 import { remoteWorkspaceMedia } from '../workspace/remote-media.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
@@ -547,14 +547,14 @@ export class DashboardServer {
           // A reload replaces the window's socket. Each look stays on one live connection for its whole reply.
           const current = () => {
             const id = [socketId, ...this.socket.sessionViewers(sessionId)].find((id) =>
-              this.socket.hasSocket(id) && (!this.desktopToken || this.isDesktopWindow(id)));
+              this.socket.canShowSite(id) && (!this.desktopToken || this.isDesktopWindow(id)));
             const window = id && this.socket.transportOf(id);
             return window ? folderPages(folder, window, undefined, sessionId) : null;
           };
           cascade.setRemoteWorkspaceMedia({
             reader: async (...args) => current()?.reader(...args) ?? null,
             pages: {
-              list: (touched, _signal, mayRead) => pagesAround(folder, touched, mayRead),
+              list: async (...args) => current()?.pages.list(...args) ?? [],
               check: async (...args) => {
                 const place = current();
                 if (!place) throw new Error('The window closed.');
