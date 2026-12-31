@@ -279,6 +279,39 @@ test('grounds that stand still and never come do not cost the picture', async ({
   expect(without).toHaveLength(18);
 });
 
+test('a host that was allowed is so for open connections too', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const blocked = (hosts: string[]) => page.evaluate(async (hosts) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ blocked: string[] }> } }).preview;
+    const html = '<!doctype html><script>new WebSocket("wss://live.test/news")</script>';
+    return (await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { hosts })).blocked;
+  }, hosts);
+  expect(await blocked([])).toEqual(['live.test']);
+  expect(await blocked(['other.test'])).toEqual(['live.test']);
+  expect(await blocked(['live.test'])).toEqual([]);
+});
+
+test('a page goes on where the preview cannot give it all that a browser does', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const look = (script: string) => page.evaluate(async (script) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
+    const files: Record<string, string> = { 'index.html': `<!doctype html><body><script type="module">${script}</script>`, 'card.css': 'body{margin:7px}', 'sw.js': '' };
+    const { title, problems } = await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {});
+    return { title, problems };
+  }, script);
+  expect(await look(`if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+import sheet from './card.css' with { type: 'css' };
+document.adoptedStyleSheets = [sheet];
+document.title = [getComputedStyle(document.body).margin, confirm('Delete it?'), prompt('Your name?', 'Ann')].join(' ')`)).toEqual({ title: '7px true Ann', problems: [] });
+  const { title, problems } = await look(`document.title = window.indexedDB ? 'kept' : 'not kept'`);
+  expect(title).toBe('not kept');
+  expect(problems).toEqual([expect.stringContaining('The preview has no database (IndexedDB)')]);
+});
+
 /** What only the browser itself can say how it looks. */
 const own: Array<[name: string, html: string]> = [
   ['buttons and fields without a style', '<button>Press</button> <button disabled>No</button> <input value="Ann"> <select><option>One<option selected>Two</select> <input type="checkbox" checked> <input type="radio"> <progress value=".4"></progress><hr>'],

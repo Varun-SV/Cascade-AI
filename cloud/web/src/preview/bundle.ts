@@ -455,6 +455,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (moduleName(path) in modules) return;
     modules[moduleName(path)] = '';
     if (extension(path) === 'json') { modules[moduleName(path)] = put(dataUrl(await bytesOf(path), 'application/json')); return; }
+    // import sheet from './card.css' with { type: 'css' }
+    if (extension(path) === 'css') { modules[moduleName(path)] = await sheet(path); return; }
     const text = await wire(await textOf(path), path);
     wired.set(moduleName(path), text);
     modules[moduleName(path)] = put(dataUrl(new TextEncoder().encode(text), 'text/javascript'));
@@ -687,7 +689,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const texts = `${itself}\n${code}\n${told.join('\n')}`;
     // Styles that a script puts in or changes for others, or takes out of a list.
     const inCode = namedBy(code, entry);
-    for (const path of near.filter((p) => extension(p) === 'css')) if (inCode.exactly(path) || byData(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
+    for (const path of near.filter((p) => extension(p) === 'css')) if (asked.has(path) || inCode.exactly(path) || byData(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);

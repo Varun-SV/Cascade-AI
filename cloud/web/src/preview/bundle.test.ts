@@ -316,6 +316,20 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(files.sort()).toEqual(['data/items.json', 'data/last.json', 'index.html', 'lists/all.json', 'lists/more.csv', 'models/robot.glb', 'photos/a.png']);
   });
 
+  it('takes a style that a module imports', async () => {
+    const { html, files } = await bundlePage('index.html', site({ 'index.html': '<script type="module" src="js/main.js"></script>', 'js/main.js': "import sheet from './card.css' with { type: 'css' };", 'js/card.css': '.a{color:red}' }));
+    expect(files.sort()).toEqual(['index.html', 'js/card.css', 'js/main.js']);
+    expect(html).toContain(`"cascade-site/js/card.css":"data:text/css;base64,${btoa('.a{color:red}')}"`);
+  });
+
+  it('takes a style that lies beside the module that asks for it', async () => {
+    const { files } = await bundlePage('index.html', site({
+      'index.html': '<script type="module" src="js/main.js"></script>', 'js/main.js': "const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = new URL('./theme.css', import.meta.url); document.head.append(l);",
+      'js/theme.css': 'b{}', 'js/other.css': 'i{}',
+    }));
+    expect(files.sort()).toEqual(['index.html', 'js/main.js', 'js/theme.css']);
+  });
+
   it('follows a list to styles, scripts and what those name', async () => {
     const { files } = await bundlePage('index.html', site({
       'index.html': '<script>fetch("site.json")</script>', 'site.json': '{"theme":"themes/dark.css","plugin":"plugins/clock.js"}', 'themes/dark.css': 'b{color:red}', 'themes/light.css': 'b{}',

@@ -21,6 +21,9 @@ describe('what the frame may do', () => {
 
   it('takes a host only as a name: never the app\'s own, and nothing that adds a rule', () => {
     expect(framePolicy(['cdn.test', 'a.test; script-src *', "x.test 'unsafe-hashes'", '*', 'localhost', location.host, 'site.invalid'])).toContain('blob: https://cdn.test;');
+    // Open connections go only to a host that was allowed, and only by the safe way.
+    expect(framePolicy(['cdn.test']).match(/[^ ;]*wss?:[^ ;]*/g)).toEqual(['wss://cdn.test']);
+    expect(framePolicy([])).not.toMatch(/wss?:/);
     for (const bad of ['a.test; script-src *', "x.test 'self'", '*', '*.test', 'https://a.test', 'a.test/x', '', location.host]) expect(isHost(bad), bad).toBe(false);
     // One host in many spellings is one host, and the app's own is refused in all of them.
     for (const own of ['app.test', 'APP.test', 'app.test:443', 'app.test:8443', 'app.test.', 'app.test.:443']) { vi.stubGlobal('location', { host: 'app.test', hostname: 'app.test' }); expect(canonicalHost(own), own).toBeNull(); }

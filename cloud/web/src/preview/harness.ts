@@ -63,6 +63,17 @@ function run(input: HarnessInput): void {
     } catch { /* 'inline', 'eval': not an address */ }
   });
 
+  // What a page without an address of its own may not have. Asking for it would stop the script that does, though
+  // most ask whether it is there, or go on without it.
+  try { delete (Navigator.prototype as unknown as { serviceWorker?: unknown }).serviceWorker; } catch { /* it stays as it is */ }
+  for (const [name, what] of [['indexedDB', 'database (IndexedDB)'], ['caches', 'cache storage']] as const) {
+    let told = false;
+    const get = (): undefined => { if (!told) { told = true; problem('error', `The preview has no ${what} for the page. In a browser this works.`); } };
+    try { Object.defineProperty(window, name, { get, configurable: true }); } catch { /* it stays as it is */ }
+  }
+  // No window comes up from within the preview. A question that nobody sees is answered as somebody would who has just clicked.
+  Object.assign(window, { confirm: () => true, prompt: (_: unknown, answer: unknown = '') => String(answer) });
+
   // No rule of a page keeps WebRTC in, so the page does not get it. A frame of its own would bring it a new
   // one, so it gets none: all text that becomes a part of the page goes through this one gate (frame.ts has the
   // rule that makes it so), which takes the frames out. Nobody can put another gate in its place.
