@@ -53,7 +53,7 @@ const wide = new Image(); wide.onload = () => { see.wide = wide.width; }; wide.s
 const card = document.createElement('div'); card.id = 'card'; const inside = card.attachShadow({ mode: 'closed' });
 inside.innerHTML = '<img src="img/dot.svg">'; document.body.append(card);
 setTimeout(() => { see.inside = inside.querySelector('img').naturalWidth; }, 300);`,
-  'js/later.js': `document.body.dataset.later = document.currentScript.getAttribute('src');`,
+  'js/later.js': `document.body.dataset.later = new URL(document.currentScript.src).pathname + ' ' + document.currentScript.getAttribute('src');`,
   'js/work.js': `importScripts('work/add.js'); onmessage = (e) => postMessage(add(e.data));`,
   'js/work/add.js': `self.add = (n) => n + 1;`,
   'data/said.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nHello',
@@ -137,7 +137,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     // Styles from a file, and scripts that work: a module, with one that it imports, and data by a whole address.
     await expect(site.locator('body')).toHaveAttribute('data-shop', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-drawn', '7');
-    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '1106'], ['lazy', 'lazy 12'], ['far', '2 4 4 4 4 4 far.bin ?of=2'], ['url', '2'], ['mapped', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', 'js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
+    for (const [name, value] of [['night', 'rgb(9, 8, 7)'], ['day', 'rgb(255, 255, 255)'], ['theme', 'css/night.css'], ['lamp', 'true img/dot.svg'], ['wide', '7'], ['round', '1106'], ['lazy', 'lazy 12'], ['far', '2 4 4 4 4 4 far.bin ?of=2'], ['url', '2'], ['mapped', '2'], ['nested', '2 true'], ['said', '1 Hello'], ['scene', 'drawn img/dot.svg'], ['older', 'drawn'], ['late2', 'rgb(4, 5, 6)'], ['state', '1 2 #first'], ['self', '/data/shop.json js/swap.js'], ['cookie', 'theme=dark; n=a=b'], ['sheet', 'url("data:image'], ['later', '/js/later.js ./js/later.js'], ['worked', '21'], ['own', 'hello own 2 From a URL'], ['inside', '7']] as const) await expect(site.locator('body')).toHaveAttribute(`data-${name}`, value);
     await expect(site.locator('body')).toHaveAttribute('data-late', 'From a URL');
     await expect(site.locator('body')).toHaveAttribute('data-asked', '200 From a URL application/json');
     await expect(site.locator('body')).toHaveAttribute('data-asked-blob', 'image/svg+xml');

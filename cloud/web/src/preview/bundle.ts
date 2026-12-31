@@ -203,6 +203,12 @@ const siteUrl = (path: string): string => SITE + path.split('/').map(encodeURICo
 export const KEPT_HERE = 'cascade-kept-here';
 /** Which file an element's address was, for a script that asks (harness.ts). */
 const FILE_MARK = 'data-cascade-file';
+/** Says on an element of the page which file it has, and how that was written there if not by its path alone: `widget.js?theme=dark`. */
+function markFile(el: Element, path: string, ref: string, entry: string): void {
+  el.setAttribute(FILE_MARK, path);
+  const folder = entry.replace(/[^/]*$/, '');
+  if (ref !== (path.startsWith(folder) ? path.slice(folder.length) : `/${path}`)) el.setAttribute(`${FILE_MARK}-as`, ref);
+}
 
 /** What importsOf says for `import.meta.url`. */
 const OWN = '';
@@ -518,8 +524,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (!rel.split(/\s+/).includes('stylesheet')) { el.remove(); continue; }
     if (!sizes.has(path)) { missing.add(path); el.remove(); continue; }
     // It stays a link, with its id, its media and whether it is on: scripts find it, and switch it.
+    markFile(el, path, el.getAttribute('href')!, entry);
     el.setAttribute('href', await sheet(path));
-    el.setAttribute(FILE_MARK, path);
     el.removeAttribute('integrity');
   }
   for (const el of everywhere('[style]')) {
@@ -552,7 +558,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       // From an address, not inline: so `defer` still waits for the page.
       // Its own import() begins at the script, as in a module.
       el.setAttribute('src', put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript')));
-      el.setAttribute(FILE_MARK, path);
+      markFile(el, path, src, entry);
       el.removeAttribute('integrity');
     }
   }
@@ -622,7 +628,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       // One that is not there shows as broken, and is told of once (`missing`).
       const path = find(ref, entry);
       if (url || path !== null) el.setAttribute(name, url ?? 'data:,');
-      if (name === 'src' && url && path !== null) el.setAttribute(FILE_MARK, path);
+      if (name === 'src' && url && path !== null) markFile(el, path, ref, entry);
     }
   }
   for (const el of everywhere('svg image')) {

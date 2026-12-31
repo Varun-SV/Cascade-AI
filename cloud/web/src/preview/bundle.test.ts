@@ -464,7 +464,7 @@ import(name); import('left-pad'); import.meta.url;`;
   });
 
   it('counts what is written into the page, also a stylesheet that is there already', async () => {
-    const links = (n: number) => bundlePage('index.html', site({ 'index.html': '<link rel="stylesheet" href="a.css">'.repeat(n), 'a.css': 'a{background:url(b.png)}', 'b.png': 'B'.repeat(6_000) }), 60_000);
+    const links = (n: number) => bundlePage('index.html', site({ 'index.html': '<link rel="stylesheet" href="a.css">'.repeat(n), 'a.css': 'a{background:url(b.png)}', 'b.png': 'B'.repeat(12_000) }), 120_000);
     expect((await links(3)).html.match(/data:text\/css/g)).toHaveLength(3);
     await expect(links(6)).rejects.toThrow(/grows too large/);
   });

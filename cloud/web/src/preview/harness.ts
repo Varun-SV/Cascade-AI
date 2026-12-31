@@ -348,14 +348,14 @@ function run(input: HarnessInput): void {
     return front && at + 1 < value.length ? `#${front}${value.slice(at + 1)}` : value;
   };
   /** What an element was given last, by name: two files may be the same, and one address would not tell which it is. */
-  const lastOf = new WeakMap<Element, Map<string, { url: string; path: string }>>();
+  const lastOf = new WeakMap<Element, Map<string, { url: string; path: string; ref: string }>>();
   const given = (el: Element, name: string, value: string): string => {
     if (el instanceof SVGUseElement) return drawingOf(value);
     if (name === 'srcset') return assetsIn(value);
     let url = asset(value);
     // The same data once more would not be loaded again, as a file is, and nobody would hear that it was.
     if (url !== value && el instanceof HTMLLinkElement && getAttribute.call(el, name) === url) url += '#';
-    if (url !== value) lastOf.set(el, (lastOf.get(el) ?? new Map<string, { url: string; path: string }>()).set(name, { url, path: pathOf(value)! }));
+    if (url !== value) lastOf.set(el, (lastOf.get(el) ?? new Map<string, { url: string; path: string; ref: string }>()).set(name, { url, path: pathOf(value)!, ref: value }));
     return url;
   };
   /** The file that an address was made of: a script that asks which picture is there is told by name (`img.src.includes('off.png')`). */
@@ -367,13 +367,18 @@ function run(input: HarnessInput): void {
     const last = lastOf.get(el)?.get(name);
     return last?.url === value ? last.path : (name === 'src' || name === 'href' ? getAttribute.call(el, input.mark) : null) ?? fileIn(value);
   };
-  const forget = (el: Element, name: string): void => { if ((name === 'src' || name === 'href') && el.hasAttribute(input.mark)) { carry(el); el.removeAttribute(input.mark); } };
+  /** How that was written: `widget.js?theme=dark`. Null: as its path. */
+  const writtenOn = (el: Element, name: string, value: string): string | null => {
+    const last = lastOf.get(el)?.get(name);
+    return last?.url === value ? last.ref : name === 'src' || name === 'href' ? getAttribute.call(el, `${input.mark}-as`) : null;
+  };
+  const forget = (el: Element, name: string): void => { if ((name === 'src' || name === 'href') && el.hasAttribute(input.mark)) { carry(el); el.removeAttribute(input.mark); el.removeAttribute(`${input.mark}-as`); } };
   for (const [{ prototype }, name] of takers) {
     const own = Object.getOwnPropertyDescriptor(prototype, name);
     if (!own?.set || !own.get) continue;
     Object.defineProperty(prototype, name, {
       ...own,
-      get(this: Element) { const value = String(own.get!.call(this)); const path = fileOn(this, name, value); return path === undefined ? value : input.site + path.split('/').map(encodeURIComponent).join('/'); },
+      get(this: Element) { const value = String(own.get!.call(this)); const path = fileOn(this, name, value); return path === undefined ? value : input.site + path.split('/').map(encodeURIComponent).join('/') + (/[?#].*$/s.exec(writtenOn(this, name, value) ?? '')?.[0] ?? ''); },
       set(this: Element, value: unknown) { forget(this, name); own.set!.call(this, given(this, name, String(value))); },
     });
   }
@@ -396,7 +401,7 @@ function run(input: HarnessInput): void {
     const drawn = value !== null && this instanceof SVGUseElement ? /^#(cascade-\d+-)(.*)$/s.exec(value) : null;
     const file = drawn && Object.keys(input.drawings).find((one) => input.drawings[one] === drawn[1]);
     if (file) return `${called(file)}#${drawn[2]!}`;
-    return path === undefined ? value : called(path);
+    return path === undefined ? value : writtenOn(this, small, value!) ?? called(path);
   };
   // A module by a name that a script makes: import(name). In the page's import map it stands by its address alone, without what may follow that.
   Object.defineProperty(window, 'cascadeImport', { value: (ref: unknown, base: string): string => {
@@ -1139,7 +1144,10 @@ function run(input: HarnessInput): void {
       return !left || matchMedia(left).matches;
     };
     /** A browser loads some that it does not use, and has a stylesheet for them. */
-    const counted = (r: CSSRule): r is CSSImportRule & { styleSheet: CSSStyleSheet } => r instanceof CSSImportRule && r.styleSheet !== null && holdsNow(r.supportsText ? `supports(${r.supportsText})` : '');
+    const counted = (r: CSSRule): r is CSSImportRule & { styleSheet: CSSStyleSheet } =>
+      r instanceof CSSImportRule && r.styleSheet !== null &&
+      (!r.media.mediaText || matchMedia(r.media.mediaText).matches) &&
+      holdsNow(r.supportsText ? `supports(${r.supportsText})` : '');
     // One of the site's own files came as data, and a browser takes that for another site's.
     const textIn = (href: string | null): string | null => {
       const data = /^data:text\/css;base64,([^#]*)/.exec(href ?? '')?.[1];

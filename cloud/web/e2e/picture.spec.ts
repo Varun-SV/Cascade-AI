@@ -299,7 +299,7 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   await page.addScriptTag({ content: code });
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
-    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;',
+    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><script data-theme src="./theme.js?name=dark#a"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'theme.js': `window.theme = new URL(document.currentScript.src).searchParams.get('name')`, 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;',
       'deep/first.js': `const ask = (w, what) => new Promise((ok, no) => { w.onmessage = (e) => ok(e.data); w.onerror = (e) => no(new Error(e.message)); w.postMessage(what); });
 onmessage = async (e) => postMessage([e.data, self.name, await ask(new Worker(new URL('./second.js?x=1', import.meta.url), { type: 'module' }), 2), await ask(new Worker('third.js'), 0)].join(' '));`,
       'deep/second.js': `import { half } from '../half.js'; onmessage = (e) => postMessage(self.location.href.split('/').pop() + ' ' + half * e.data);`,
@@ -325,6 +325,11 @@ document.title = 'done: ' + done`);
 const read = async (what) => (await fetch(what)).text();
 const x = new XMLHttpRequest(); x.open('GET', document.getElementById('s').src, false); x.send();
 console.error([await read(document.querySelector('link').href), await read(document.querySelector('img').src), x.status].join(' '))`)).problems).toEqual([expect.stringContaining('p{color:red} <svg xmlns="http://www.w3.org/2000/svg"/> 200')]);
+  // What follows an address is what a script is told by it.
+  expect((await look(`const told = []; const tell = (el, name) => told.push(el[name].replace('https://site.invalid', '') + ' ' + el.getAttribute(name));
+tell(document.querySelector('script[data-theme]'), 'src'); const i = new Image(); for (const ref of ['dot.svg?v=2#top', './dot.svg', '/dot.svg?x', 'https://site.invalid/dot.svg?y']) { i.src = ref; tell(i, 'src'); }
+const p = document.createElement('link'); p.rel = 'stylesheet'; p.setAttribute('href', 'card.css?night'); tell(p, 'href'); console.error(window.theme + ' ' + told.join(', '))`)).problems)
+    .toEqual([expect.stringContaining('dark /theme.js?name=dark#a ./theme.js?name=dark#a, /dot.svg?v=2#top dot.svg?v=2#top, /dot.svg ./dot.svg, /dot.svg?x /dot.svg?x, /dot.svg?y https://site.invalid/dot.svg?y, /card.css?night card.css?night')]);
   // A style that is loaded anew, and one that comes back after another.
   expect((await look(`document.body.insertAdjacentHTML('beforeend', '<p></p>');
 const link = document.querySelector('link'); const own = link.href; const said = [];
