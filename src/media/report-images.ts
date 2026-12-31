@@ -22,6 +22,7 @@
 import type { GeneratedAsset } from '../core/multimodal/generate.js';
 import { parseHtml, type Node } from '../tools/open-web/html.js';
 import { safeFetch } from '../tools/utils/safe-fetch.js';
+import type { MayRead } from '../workspace/site-files.js';
 
 /** A rectangle in an image's own pixels. */
 export interface Box { x: number; y: number; w: number; h: number }
@@ -64,9 +65,10 @@ export const MAX_STORED_BYTES = 80 * 1024 * 1024;
 /**
  * Reads a picture of a file in a workspace this machine cannot read itself: a browser
  * sandbox, whose files live in the user's tab. A PDF comes back as the picture of one
- * page, a web page as one screen of it, `width` pixels wide. Null when there is no such file there.
+ * page, a web page as one screen of it, `width` pixels wide. `mayRead`: what the run may
+ * read, for files of this machine. Null when there is no such file there.
  */
-export type WorkspaceImageReader = (path: string, opts: { page?: number; width?: number; signal?: AbortSignal }) => Promise<StoredImage | null>;
+export type WorkspaceImageReader = (path: string, opts: { page?: number; width?: number; signal?: AbortSignal; mayRead?: MayRead }) => Promise<StoredImage | null>;
 
 export class ImageAssets {
   private readonly images = new Map<string, StoredImage>();

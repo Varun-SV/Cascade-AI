@@ -839,9 +839,10 @@ import(name); import('left-pad'); import.meta.url;`;
     const pictures = await look('<script>a.src = "img/" + n + ".png"</script>');
     expect(pictures.own).toEqual([]);
     expect(pictures.read).toEqual([...Object.keys(many), 'index.html'].sort());
-    // Where nobody knows what was given, by where it lies.
+    // In a folder of the user's nobody knows what was given: all but the page's own code is theirs.
     expect((await look(`<script>a.src = "${image}"</script>`, false)).own).toEqual([await mark('PHOTO')]);
-    expect((await look('<img src="hero.png">', false)).own).toEqual([]);
+    expect((await look('<img src="hero.png">', false)).own).toEqual([await mark('PHOTO')]);
+    expect((await look('<script>1</script><p>x</p>', false)).own).toEqual([]);
   });
 
   it('counts what is written into the page, also a stylesheet that is there already', async () => {

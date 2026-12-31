@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { ImageAssets } from '../media/report-images.js';
+import { readSiteFile, siteFiles } from '../workspace/site-files.js';
 import { AnnotateImageTool, FindImageTool, buildReportImageTools } from './report-images.js';
 import { BrowserControlTool, type BrowserAction, type BrowserController } from './browser-control.js';
 
@@ -351,6 +352,32 @@ describe('view_image', () => {
     expect(views[0]!.caption).toMatch(/^view_image: book\.pdf page 3,/);
     // Another page is a picture of its own, with looks of its own.
     expect(await tool.execute({ image: 'book.pdf', page: 4 }, { showImage } as never)).toMatch(/Looked so far \(1\)/);
+  });
+
+  it('scans the folder for a web page without reading unrelated files into the model', async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cascade-view-')));
+    try {
+      for (const name of ['index.html', 'main.css', 'other.html', 'private.txt']) await fs.writeFile(path.join(root, name), '');
+      const assets = new ImageAssets();
+      const reads: string[] = [];
+      let listed: string[] = [];
+      assets.setReader(async (page, { mayRead }) => {
+        listed = (await siteFiles(root, mayRead)).map((f) => f.path).sort();
+        await readSiteFile(root, page, mayRead);
+        await readSiteFile(root, 'main.css', mayRead);
+        return { bytes: await picture(30, 30), mime: 'image/jpeg', width: 30, height: 30 };
+      });
+      const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+      const mayRead = (file: string, to: string) => {
+        // A scan skips local-only files. A model read of one would move the subtask to a private model.
+        if (to === 'scan') return !file.endsWith('private.txt');
+        reads.push(path.basename(file));
+        return true;
+      };
+      expect(await tool.execute({ image: 'index.html' }, { mayRead } as never)).toMatch(/^The page was opened/);
+      expect(reads).toEqual(['index.html', 'main.css']);
+      expect(listed).toEqual(['index.html', 'main.css', 'other.html']);
+    } finally { await fs.rm(root, { recursive: true, force: true }); }
   });
 
   it('shows a web page at a width of its own, with what went wrong in it, which a model without eyes can read too', async () => {

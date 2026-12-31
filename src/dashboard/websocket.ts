@@ -346,6 +346,23 @@ export class DashboardSocket {
   /** The connection of the window that started a run, for the sandbox in it. */
   transportOf(socketId: string): SandboxTransport | undefined { return this.io.sockets.sockets.get(socketId); }
 
+  /** A reconnect gives the window a new id. Only viewers of this session can take over a look. */
+  sessionViewers(sessionId: string): string[] {
+    return [...(this.io.sockets.adapter.rooms.get(`session:${sessionId}`) ?? [])];
+  }
+
+  /** The files of a website in the open folder: `look` names the look they are read for, if it is a run's. */
+  onSite(files: (look: unknown, folder: unknown) => Promise<unknown>, read: (path: unknown, look: unknown, folder: unknown) => Promise<Uint8Array>): void {
+    const answer = (work: Promise<unknown>, reply: unknown): void => {
+      if (typeof reply !== 'function') { work.catch(() => undefined); return; }
+      work.then((value) => reply({ ok: true, value }), (e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    };
+    this.io.on('connection', (socket) => {
+      socket.on('site:files', (msg: { look?: unknown; folder?: unknown } | null, reply: unknown) => answer(files(msg?.look, msg?.folder), reply));
+      socket.on('site:read', (msg: { path?: unknown; look?: unknown; folder?: unknown } | null, reply: unknown) => answer(read(msg?.path, msg?.look, msg?.folder), reply));
+    });
+  }
+
   onConfigGet(callback: (socketId: string) => void): void {
     this.io.on('connection', (socket) => {
       socket.on('config:get', () => callback(socket.id));

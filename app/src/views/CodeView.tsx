@@ -1,4 +1,4 @@
-import { lazy, useState, useEffect, useRef, Suspense } from 'react';
+import { lazy, useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import type { Socket } from 'socket.io-client';
 import { type OnMount } from '@monaco-editor/react';
 import { Code2, Copy, FileCode, FolderOpen, Pin, Search, X, MessageSquare } from 'lucide-react';
@@ -6,6 +6,9 @@ import { FileTree } from '../components/FileTree.js';
 import { menuAt } from '../components/ContextMenu.js';
 import { FilePreview } from '../components/FilePreview.js';
 import { MarkdownFile } from '../components/MarkdownFile.js';
+import { SiteCard } from '../components/SiteCard.js';
+import { folderSite } from '../lib/site.js';
+import { askAboutSite } from '../lib/begin-message.js';
 import type { Choice } from '../components/Menu.js';
 import { closeFile, editFile, isEdited, keepFile, openFile, refreshFiles, saveAndClose, saveFile, showAsText, showFile, takeDisk, useOpenFiles } from '../lib/open-files.js';
 import { ChatPanel } from '../components/ChatPanel.js';
@@ -18,6 +21,10 @@ import { useAppSelector, useAppDispatch, openedInCode, toggleCodeChat } from '..
 const MonacoEditor = lazy(() => import('../components/MonacoEditor.js').then((m) => ({ default: m.MonacoEditor })));
 
 interface SearchHit { file: string; line: number; text: string }
+
+/** A web page can be shown as one. Its text comes first: a file is opened here to be worked on. */
+const canShow = (path: string): boolean => /\.html?$/i.test(path);
+const asText = (file: { path: string; asText?: boolean }): boolean => file.asText ?? canShow(file.path);
 
 
 export function CodeView({ socket }: { socket: Socket | null }) {
@@ -40,6 +47,7 @@ export function CodeView({ socket }: { socket: Socket | null }) {
   // reopened file shows what is on disk, not the old buffer.
   const keptModels = useRef(new Set<string>());
   const splitRef = useRef<HTMLDivElement>(null);
+  const live = useAppSelector((s) => s.app.liveSite);
   const [chatWidth, setChatWidth] = useState(320);
   const [resizingChat, setResizingChat] = useState(false);
   const [recent, setRecent] = useState<string[]>(foldersOpened);
@@ -61,6 +69,15 @@ export function CodeView({ socket }: { socket: Socket | null }) {
   }, [resizingChat]);
 
   const active = files.find((f) => f.path === shown) ?? null;
+  // Tabs outlive a workspace switch. Match the full folder name, including its case.
+  const root = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  const preview = active && canShow(active.path) && !asText(active) ? active.path.replace(/\\/g, '/') : null;
+  const page = preview?.startsWith(root) ? preview.slice(root.length) : null;
+  const draft = page && active && isEdited(active) ? active.content : undefined;
+  // Only this Code tab sees its draft. Chat previews and agent reads still use the saved files.
+  const site = useMemo(() => (socket && workspacePath && page ? {
+    ...folderSite(socket, { folder: workspacePath }), editor: { path: page, draft },
+  } : null), [socket, workspacePath, page, draft]);
 
   useEffect(() => {
     if (active?.kind === 'text') keptModels.current.add(active.path);
@@ -177,10 +194,10 @@ export function CodeView({ socket }: { socket: Socket | null }) {
           </span>
         )}
         <div style={{ flex: 1 }} />
-        {active?.language === 'markdown' && (
-          <div className="cx-pick is-small" role="radiogroup" aria-label="Show Markdown as">
-            <button type="button" role="radio" aria-checked={!active.asText} onClick={() => showAsText(active.path, false)}>Page</button>
-            <button type="button" role="radio" aria-checked={!!active.asText} onClick={() => showAsText(active.path, true)}>Text</button>
+        {(active?.language === 'markdown' || (active && canShow(active.path))) && (
+          <div className="cx-pick is-small" role="radiogroup" aria-label={active.language === 'markdown' ? 'Show Markdown as' : 'Show the web page as'}>
+            <button type="button" role="radio" aria-checked={!asText(active)} onClick={() => showAsText(active.path, false)}>Page</button>
+            <button type="button" role="radio" aria-checked={asText(active)} onClick={() => showAsText(active.path, true)}>Text</button>
           </div>
         )}
         {iconBtn(MessageSquare, 'Toggle chat panel', () => dispatch(toggleCodeChat()), codeChatVisible)}
@@ -273,6 +290,10 @@ export function CodeView({ socket }: { socket: Socket | null }) {
           <div style={{ flex: 1, overflow: 'hidden' }}>
             {active && active.language === 'markdown' && !active.asText ? (
               <MarkdownFile key={active.path} path={active.path} text={active.content} />
+            ) : preview && !page ? (
+              <p role="alert" className="cx-site-said">Open the folder containing {nameOf(preview)} to preview it.</p>
+            ) : active && site ? (
+              <SiteCard key={active.path} full source={site} start={site.editor.path} version={live ?? active.saved} onAsk={askAboutSite} />
             ) : active && active.kind !== 'text' ? (
               <FilePreview key={active.path} path={active.path} kind={active.kind} mime={active.mime} size={active.size} />
             ) : active ? (

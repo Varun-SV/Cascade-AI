@@ -372,6 +372,23 @@
 .cx-result > button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 15px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .cx-result > button:hover { background: var(--bg-raised); }
 .cx-result footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px; padding: 9px 15px; border-top: 1px solid var(--border); color: var(--text-muted); }
+.cx-site header { display: flex; align-items: center; gap: 6px; padding: 7px 9px 7px 15px; color: var(--text-muted); }
+.cx-site header .cx-name, .cx-site header select { min-width: 0; max-width: 45%; color: var(--text); font-family: var(--font-mono); font-size: 12.5px; }
+.cx-site header select { padding: 3px 0; border: 0; background: var(--bg-surface); }
+.cx-site header [aria-pressed='true'] { color: var(--accent); }
+/* Not a line of a list, as the others in such a card are. */
+.cx-result > .cx-site-page { align-items: stretch; justify-content: center; gap: 0; height: min(460px, 60vh); padding: 0; background: var(--bg-raised); }
+.cx-site-page iframe { height: 100%; border: 0; background: #fff; }
+.cx-site-said { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 9px 15px; color: var(--text-muted); overflow-wrap: anywhere; }
+.cx-result > .cx-site-said { height: auto; font-family: inherit; font-size: 12.5px; }
+.cx-site-said a { flex-shrink: 0; text-decoration: none; }
+.cx-site-wrong { padding: 9px 15px; color: var(--text-muted); font-size: 12.5px; }
+.cx-site-wrong summary { cursor: pointer; }
+.cx-site-wrong summary svg { color: var(--warn); vertical-align: -2px; }
+.cx-site-wrong ul { margin: 6px 0; padding: 0; list-style: none; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.cx-site.is-large { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
+.cx-site.is-full { display: flex; flex-direction: column; height: 100%; margin: 0; border: 0; border-radius: 0; }
+.cx-site.is-large > .cx-site-page, .cx-site.is-full > .cx-site-page { flex: 1; height: auto; min-height: 0; }
 .cx-changes { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .cx-changes-sum { display: flex; align-items: center; gap: 9px; flex-shrink: 0; padding: 11px 18px 7px; font-size: 13px; font-weight: 600; }
 .cx-changes-list { flex: 0 1 auto; max-height: 34%; overflow: auto; padding: 0 9px 8px; }

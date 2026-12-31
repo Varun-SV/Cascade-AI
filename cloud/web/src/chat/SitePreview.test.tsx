@@ -74,6 +74,17 @@ describe('the preview of a website', () => {
     expect(screen.queryByTitle(/^Preview of/)).toBeNull();
   });
 
+  it('does not leave one page standing under the name of another', async () => {
+    const sandbox = { files: async () => ['index.html', 'two.html'].map((path) => ({ path, size: 1 })), read: async (path: string) => { if (path === 'two.html') throw new Error('It cannot be read.'); return new TextEncoder().encode('<p>one</p>'); } } as unknown as BrowserSandbox;
+    const { container } = render(<SitePreview sandbox={sandbox} version={1} />);
+    await screen.findByTitle('Preview of index.html', {}, { timeout: 4_000 });
+    fireEvent.change(screen.getByLabelText('Page'), { target: { value: 'two.html' } });
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('It cannot be read.'); });
+    expect(container.querySelector('iframe')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Page'), { target: { value: 'index.html' } });
+    await screen.findByTitle('Preview of index.html');
+  });
+
   it('is gone with its page and every yes when a read makes the sandbox start anew', async () => {
     // The real sandbox, with a worker that answers until it is told to hang.
     const made: Array<{ hang: boolean; gone: boolean }> = [];

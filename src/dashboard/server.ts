@@ -26,6 +26,9 @@ import { Checkpoints, MissedNotice } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DELIVERY_IN_APP, dropSandboxFolder, forSandbox, sandboxFolder, tidySandboxFolder } from './run-sandbox.js';
 import { IN_THE_APP, SandboxRunError, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
+import { readSiteFile, siteFiles } from '../workspace/site-files.js';
+import { folderPages, lookOf, pagesAround } from '../workspace/site-look.js';
+import { readChanged } from '../workspace/protocol.js';
 import { remoteWorkspaceMedia } from '../workspace/remote-media.js';
 import { DashboardSocket, type SaidToRun } from './websocket.js';
 import { withAdded } from '../core/steering/changes.js';
@@ -179,6 +182,11 @@ const BUSY_FILES = 'Cascade is still working. Stop the run first, or wait until 
 /** The same folder however it is written, as the desktop app groups chats by it (app/src/lib/projects.ts). */
 const folderKey = (folder: string): string => folder.replace(/[\\/]+/g, '/').replace(/(?<=.)\/$/, '');
 
+/** Which website the window should show when it joins a run already in progress. */
+interface DesktopProgress extends RunProgress {
+  site?: { sessionId: string; folder: string; page?: string; assets?: string[] };
+}
+
 export class DashboardServer {
   private app: express.Application;
   private httpServer: ReturnType<typeof createServer>;
@@ -193,7 +201,7 @@ export class DashboardServer {
   /** Said to a run still getting ready (its checkpoint is being made), by session: handed over as it begins. */
   private readonly saidEarly = new Map<string, SaidToRun[]>();
   /** What each run going on has done so far, for a window that opens its session meanwhile. */
-  private readonly progress = new Map<string, RunProgress>();
+  private readonly progress = new Map<string, DesktopProgress>();
   /**
    * Run accounting no desktop window has confirmed yet (see PendingAccounting).
    * Kept only when the host is the desktop app, the one client that sends it
@@ -362,6 +370,19 @@ export class DashboardServer {
     // Settings panel: reply with a redacted snapshot so the UI can pre-fill the
     // current per-tier models, budget, and which providers already have a key
     // (the keys themselves are never sent back to the renderer).
+    // A look that is over reads nothing: only without one are the files for the person at the window.
+    const siteOf = (look: unknown, folder: unknown) => {
+      // A request from a card left open during a project switch belongs to the previous folder.
+      if (folder !== undefined && (typeof folder !== 'string' || folderKey(folder) !== folderKey(this.workspacePath))) throw new Error('The open folder has changed.');
+      if (look === undefined) return { root: this.workspacePath, mayRead: () => true };
+      const its = lookOf(look);
+      if (!its) throw new Error('This look at the page is over.');
+      return its;
+    };
+    this.socket.onSite(
+      async (look, folder) => { const { root, mayRead } = siteOf(look, folder); return siteFiles(root, mayRead); },
+      async (path, look, folder) => { const { root, mayRead } = siteOf(look, folder); return readSiteFile(root, path, mayRead); },
+    );
     this.socket.onConfigGet((socketId) => {
       // The COMPLETE snapshot, from the same builder the desktop IPC reply
       // uses. A partial one was not merely incomplete: the panel keeps its own
@@ -434,8 +455,22 @@ export class DashboardServer {
       this.activeSessions.set(sessionId, cascade);
       this.saidEarly.set(sessionId, []);
       this.dropMissed(sessionId);
-      const progress = new RunProgress();
+      const progress: DesktopProgress = new RunProgress();
       this.progress.set(sessionId, progress);
+      // The window need not have the Changes pane open. A command can write a page too,
+      // and even an edit with the same line count should refresh it. No tool output goes out.
+      if (!sandbox) cascade.on('tool:result', ({ toolName }: { toolName: string }) => {
+        if (!['file_write', 'file_edit', 'file_delete', 'shell', 'run_code', 'code_execute'].includes(toolName)) return;
+        const { wrote } = cascade.filesOfRun();
+        const changed = new Set([...wrote, ...cascade.removedPageDependencies()]);
+        const files = [...changed].filter((f) => /\.(html?|css|m?js|json|svg)$/i.test(f) && !f.split('/').some((p) => p.startsWith('.')));
+        if (!files.length) return;
+        const page = files.find((f) => /\.html?$/i.test(f));
+        const assets = page ? [] : readChanged(files).filter((file) => !cascade.getToolRegistry().isProtected(path.resolve(folder, file)));
+        if (!page && !assets.length) return;
+        progress.site = { sessionId, folder, ...(page ? { page } : { assets }) };
+        this.emitToSessionClients(socketId, sessionId, 'site:changed', progress.site);
+      });
       for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
       if (this.currentPageProvider && !sandbox) cascade.setCurrentPageProvider(this.currentPageProvider);
       if (this.browserController && !sandbox) cascade.setBrowserController(this.browserController, this.browserActorRelease);
@@ -507,6 +542,25 @@ export class DashboardServer {
           place = await openPageSandbox(window, sandbox, { chat: sessionId, signal: abortController.signal, place: IN_THE_APP });
           cascade.addRemoteTools(place.remote.tools);
           cascade.setRemoteWorkspaceMedia(remoteWorkspaceMedia(place.remote));
+        } else {
+          // A reload replaces the window's socket. Each look stays on one live connection for its whole reply.
+          const current = () => {
+            const id = [socketId, ...this.socket.sessionViewers(sessionId)].find((id) =>
+              this.socket.hasSocket(id) && (!this.desktopToken || this.isDesktopWindow(id)));
+            const window = id && this.socket.transportOf(id);
+            return window ? folderPages(folder, window) : null;
+          };
+          cascade.setRemoteWorkspaceMedia({
+            reader: async (...args) => current()?.reader(...args) ?? null,
+            pages: {
+              list: (touched, _signal, mayRead) => pagesAround(folder, touched, mayRead),
+              check: async (...args) => {
+                const place = current();
+                if (!place) throw new Error('The window closed.');
+                return place.pages.check(...args);
+              },
+            },
+          });
         }
         const running = cascade.run({
           prompt: place && sandbox ? `${sandboxGuidance(place.remote, sandbox, DELIVERY_IN_APP, [], IN_THE_APP.inside)}\n\n---\n\n${runPrompt}` : runPrompt,
@@ -1261,7 +1315,10 @@ export class DashboardServer {
   private showRun(sessionId: string, socketId: string): void {
     for (const [id, of] of this.gone) if (of === sessionId) this.socket.emitToSocket(socketId, 'session:unsteered', { sessionId, id });
     const progress = this.progress.get(sessionId);
-    if (progress) this.socket.emitToSocket(socketId, 'run:progress', { sessionId, ...progress.soFar(), steered: this.activeSessions.get(sessionId)?.steered() ?? [] });
+    if (progress) {
+      this.socket.emitToSocket(socketId, 'run:progress', { sessionId, ...progress.soFar(), steered: this.activeSessions.get(sessionId)?.steered() ?? [] });
+      if (progress.site) this.socket.emitToSocket(socketId, 'site:changed', progress.site);
+    }
     // Not while one is getting ready: it is told of that as it goes.
     else if (!this.activeSessions.has(sessionId) && !this.activeControllers.has(sessionId)) this.socket.emitToSocket(socketId, 'run:over', { sessionId, ...this.ends.get(sessionId) });
   }

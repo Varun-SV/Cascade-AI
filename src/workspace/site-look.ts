@@ -1,0 +1,122 @@
+// ─────────────────────────────────────────────
+//  Cascade AI — A run looks at a website in the open folder, in the window that started it
+// ─────────────────────────────────────────────
+//
+//  view_image on an .html file needs a browser. The app's window is one: it is asked with
+//  `site:look`, puts the page together (cloud/web/src/preview), draws it, and answers with
+//  `site:looked`, the answer a browser sandbox gives to `_snapshot`.
+//
+//  The window reads the page's files from here, under the look's id: what the run itself may
+//  not read (privacy.paths, protected files) is not there for its page either.
+
+import { randomUUID } from 'node:crypto';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import type { WorkspaceImageReader } from '../media/report-images.js';
+import type { SandboxTransport } from './page-sandbox.js';
+import { remoteWorkspaceMedia } from './remote-media.js';
+import type { WebPages } from '../core/tiers/page-mend.js';
+import { mayReportMissing, readSiteFile, siteFiles, type MayRead } from './site-files.js';
+import { includeAssetPages, MOST_SITE_READS, pageReferences } from './site-paths.js';
+
+/** Loading and drawing take the window up to 25 s (LOAD_MS and DRAW_MS in preview/frame.ts). */
+const LOOK_TIMEOUT_MS = 40_000;
+
+interface Look { root: string; mayRead: MayRead }
+const looks = new Map<string, Look>();
+/** What a window may read for a look that is going on, by the look's id. */
+export const lookOf = (id: unknown): Look | undefined => (typeof id === 'string' ? looks.get(id) : undefined);
+
+const dependency = (path: string) => /\.(css|m?js|json|svg)$/i.test(path) && !/^[a-z]:/i.test(path);
+
+/** A name missing from the allowed listing may simply have been withheld.
+ * Check the same paths we would permit in a missing-file report. */
+async function formerDependencies(root: string, touched: readonly string[], mayRead: MayRead): Promise<string[]> {
+  const names = [...new Set(touched.filter(dependency))];
+  const former: string[] = [];
+  for (let i = 0; i < names.length; i += MOST_SITE_READS) {
+    const batch = names.slice(i, i + MOST_SITE_READS);
+    const missing = await Promise.all(batch.map((path) => mayReportMissing(root, path, mayRead)));
+    former.push(...batch.filter((_, n) => missing[n]));
+  }
+  return former;
+}
+
+/** For a run in `root`: view_image's reader, for web pages only (everything else it reads itself), and the check of the pages it made. */
+export function folderPages(root: string, window: SandboxTransport, timeoutMs = LOOK_TIMEOUT_MS): { reader: WorkspaceImageReader; pages: WebPages } {
+  const ask = (input: Record<string, unknown>, mayRead: MayRead, signal?: AbortSignal): Promise<string> => new Promise((ok, no) => {
+    const look = randomUUID();
+    const over = (then: () => void): void => {
+      clearTimeout(timer);
+      window.off('site:looked', heard);
+      window.off('disconnect', gone);
+      signal?.removeEventListener('abort', stopped);
+      looks.delete(look);
+      then();
+    };
+    const heard = (msg: unknown): void => {
+      const m = msg as { look?: unknown; ok?: unknown; output?: unknown; error?: unknown } | null;
+      if (!m || m.look !== look) return;
+      if (m.ok === true && typeof m.output === 'string') over(() => ok(m.output as string));
+      else over(() => no(new Error(typeof m.error === 'string' ? m.error.slice(0, 500) : 'the page could not be shown')));
+    };
+    const gone = (): void => over(() => no(new Error('the window closed')));
+    const stopped = (): void => over(() => no(new Error('stopped')));
+    const timer = setTimeout(() => over(() => no(new Error('the window did not answer'))), timeoutMs);
+    looks.set(look, { root, mayRead });
+    window.on('site:looked', heard);
+    window.on('disconnect', gone);
+    signal?.addEventListener('abort', stopped);
+    if (signal?.aborted) { stopped(); return; }
+    window.emit('site:look', { look, ...input });
+  });
+  const reader: WorkspaceImageReader = async (path, opts) => {
+    if (!/\.html?$/i.test(path) || /^[a-z]+:\/\//i.test(path)) return null;
+    const within = relative(root, resolve(root, path));
+    if (!within || isAbsolute(within) || within.split(sep)[0] === '..') return null;
+    // A named local-only page can move the worker to a private model before the folder is scanned.
+    const mayRead = opts.mayRead ?? (() => true);
+    if (!mayRead(resolve(root, within))) return null;
+    const media = remoteWorkspaceMedia({ request: (_tool, input, signal) => ask(input, mayRead, signal) });
+    return media.reader(within.split(sep).join('/'), opts);
+  };
+  const check: WebPages['check'] = async (page, stop, mayRead = () => true, touched = []) => {
+    // The window only sees an allowed subset of the folder. Check missing paths here, without
+    // telling it which files were withheld or asking the worker to replace them.
+    const changed = await formerDependencies(root, touched, mayRead);
+    const reply = await ask({ path: page, press: true, verifyMissing: true, ...(changed.length ? { changed } : {}) }, mayRead, stop);
+    const { missing, faults, syntaxErrors } = JSON.parse(reply) as { missing?: unknown; faults?: unknown; syntaxErrors?: unknown };
+    if (!Array.isArray(faults)) throw new Error('The window returned an incomplete page check.');
+    const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    const paths = strings(missing).slice(0, 20);
+    const confirmed = await Promise.all(paths.map((path) => mayReportMissing(root, path, mayRead)));
+    const absent = paths.filter((_, i) => confirmed[i]);
+    // A withheld dependency can cause downstream exceptions in valid code.
+    // As for an offline server, keep only independent script syntax errors.
+    const errors = strings(faults);
+    const syntax = new Set(strings(syntaxErrors));
+    const reliable = absent.length === paths.length ? errors : errors.filter((error) =>
+      syntaxErrors === undefined ? /^(?:Uncaught )?SyntaxError:/.test(error) : syntax.has(error));
+    if (paths.length && !absent.length && !reliable.length) throw new Error('The page could not be checked with the available files.');
+    return [...absent.map((path) => `It uses ${path}, which is not there.`), ...reliable];
+  };
+  return { reader, pages: { check, list: (touched, _signal, mayRead) => pagesAround(root, touched, mayRead) } };
+}
+
+/** The pages a run touched and those using its changed scripts, styles or data. */
+export async function pagesAround(root: string, touched: readonly string[], mayRead: MayRead = () => true): Promise<string[]> {
+  const sizes = new Map((await siteFiles(root, mayRead)).map((f) => [f.path, f.size]));
+  const all = [...sizes.keys()].filter((f) => /\.html?$/i.test(f));
+  const out = new Set(touched.filter((f) => all.includes(f)));
+  const former = new Set(await formerDependencies(root, touched.filter((p) => !sizes.has(p)), mayRead));
+  // Match the locations a page used before a deletion, but read only live files.
+  const locations = { has: (path: string) => sizes.has(path) || former.has(path) };
+  const parts = touched.filter((f) => dependency(f) && locations.has(f));
+  if (!parts.length) return [...out];
+  const read = (path: string) => readSiteFile(root, path, mayRead).catch(() => null);
+  const references = await Promise.all(all.slice(0, MOST_SITE_READS).map(async (page) => {
+    const bytes = await read(page);
+    return [page, bytes ? pageReferences(page, new TextDecoder().decode(bytes), locations) : new Set<string>()] as const;
+  }));
+  await includeAssetPages(out, parts, all, new Map(references), sizes, read);
+  return [...out];
+}

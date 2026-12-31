@@ -71,7 +71,7 @@ import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from
 import { plainFileLinks } from './file-links.js';
 import { acceptanceDirFor, hideFromGit } from './tiers/acceptance-checks.js';
 import { leftNote, MAX_MENDS, mendSubtask, pageFaults, sameFaults, touchesPages, type WebPages } from './tiers/page-mend.js';
-import { theWork, lookedThrough, mayLookAgain, secondLookSubtask, unfinishedNote, workTouched } from './tiers/second-look.js';
+import { canBeTried, isToRead, theWork, lookedThrough, mayLookAgain, secondLookSubtask, unfinishedNote, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
 import { buildDocumentTools } from '../tools/generate-document.js';
@@ -3006,8 +3006,12 @@ ${prompt}`
       const pages = this.webPages;
       if (!pages) return answer;
       const unverified = new Set<string>();
+      const privacy = this.router.getPrivacyPaths?.();
+      const mayRead = (abs: string) => !this.toolRegistry.isProtected(abs) && !(privacy?.hasPolicies() && privacy.coversFile(abs, this.workspacePath));
       const inspect = async () => {
         const touched = Object.values(workTouched(this.router, this.toolRegistry)).flat();
+        // A removed dependency can break a surviving page. Only local checks use the local board.
+        if (!pages.scriptChanges) touched.push(...this.removedPageDependencies());
         if (!touchesPages(touched, !!pages.scriptChanges)) return [];
         steering?.beginPageCheck();
         // A command can write a page and then fail, including in a retry.
@@ -3018,7 +3022,7 @@ ${prompt}`
           touched.push(...generated);
         }
         if (!touchesPages(touched, false)) return [];
-        return pageFaults(pages, [...new Set(touched)], options.signal, unverified);
+        return pageFaults(pages, [...new Set(touched)], options.signal, unverified, mayRead);
       };
       const check = () => inspect().catch((err: unknown) => {
         options.signal?.throwIfAborted();
@@ -3617,6 +3621,18 @@ ${prompt}`
   /** What the last run, or the one going on, has done to files so far: of one that failed there is no result to say so. */
   filesOfRun(): { wrote: string[]; took: string[] } {
     return this.router.peekRunMemory?.()?.filesOfRun?.() ?? { wrote: [], took: [] };
+  }
+
+  /** Confirmed local removals for live previews and repair, excluding settings and private files. */
+  removedPageDependencies(): string[] {
+    const removed = this.router.peekRunMemory?.()?.removedFiles?.() ?? [];
+    const privacy = this.router.getPrivacyPaths?.();
+    return removed.filter((file) => {
+      if (!/\.(?:css|m?js|json|svg)$/i.test(file) || path.isAbsolute(file) || /(^|\/)\.|\\/.test(file)) return false;
+      const abs = path.resolve(this.workspacePath, file);
+      return (canBeTried(file) || isToRead(file)) && !this.toolRegistry.isProtected(abs)
+        && !(privacy?.hasPolicies() && privacy.coversFile(abs, this.workspacePath));
+    });
   }
 
   /**

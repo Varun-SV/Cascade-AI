@@ -405,7 +405,13 @@ export class ViewImageTool extends WorkspaceImageTool {
     // A workspace this machine cannot read (a browser sandbox) shows its own files.
     if (!image && this.deps.assets.reader) {
       try {
-        image = (await this.deps.assets.reader(locator, { ...(page ? { page } : {}), ...(width ? { width } : {}), ...(options.signal ? { signal: options.signal } : {}) })) ?? undefined;
+        const scan = this.readGate(options, 'scan');
+        const read = this.readGate(options);
+        image = (await this.deps.assets.reader(locator, {
+          ...(page ? { page } : {}), ...(width ? { width } : {}),
+          mayRead: (abs, to) => !this.isProtectedPath(abs) && (to === 'scan' ? scan : read)(abs),
+          ...(options.signal ? { signal: options.signal } : {}),
+        })) ?? undefined;
       } catch (err) {
         return `Error: could not show ${locator}: ${err instanceof Error ? err.message : String(err)}`;
       }

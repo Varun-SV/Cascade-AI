@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { withChanges } from '../steering/changes.js';
 import { start } from '../test-support/engine.js';
@@ -69,6 +71,42 @@ const siteRun = (repairScript = false) => start('T3', {
 const run = { prompt: 'Save a menu as index.html.', approvalCallback: async () => ({ approved: true, always: true }) };
 
 describe('checking the pages before handing them over', () => {
+  it.each(['file_delete', 'run_code', 'scratch', 'missing', 'settings', 'protected'])('checks only confirmed local dependency removals (%s)', async (mode) => {
+    const file = mode === 'settings' ? 'site/package.json' : 'site/app.js';
+    const command = mode === 'run_code' || mode === 'protected';
+    const { cascade, dir } = await start('T3', {
+      work: (a) => {
+        if (mode === 'scratch' && a.nth === 1) return { toolCalls: [{ id: 'write', name: 'file_write', input: { path: file, content: 'scratch' } }] };
+        if (a.nth === (mode === 'scratch' ? 2 : 1)) return { toolCalls: [command
+          ? { id: 'remove', name: 'run_code', input: { language: 'python', code: 'import os; os.remove("site/app.js")' } }
+          : { id: 'remove', name: 'file_delete', input: { path: file } }] };
+        return 'Done.';
+      },
+    }, { hold: true, config: { tools: { enabledTools: ['file_delete', 'file_write'], requireApprovalFor: [], shellAllowlist: [], shellBlocklist: [], browserEnabled: false } } });
+    const abs = path.join(dir, file);
+    fs.mkdirSync(path.dirname(abs));
+    if (mode !== 'scratch' && mode !== 'missing') fs.writeFileSync(abs, 'old');
+    const tools = cascade.getToolRegistry();
+    if (command) tools.register(new class extends BaseTool {
+      readonly name = 'run_code';
+      readonly description = 'run_code';
+      readonly inputSchema = { type: 'object' };
+      async execute() { fs.unlinkSync(abs); return 'Done.'; }
+    }());
+    if (mode === 'protected') tools.protectFiles([abs]);
+    const list = vi.fn(async (touched: readonly string[]) => touched.includes(file) ? ['site/about.html'] : []);
+    const check = vi.fn(async () => []);
+    cascade.setRemoteWorkspaceMedia({ pages: { list, check } });
+    const result = await cascade.run({ ...run, prompt: 'Remove the obsolete script and keep the site working.' });
+    expect(fs.existsSync(abs)).toBe(false);
+    expect(result.took).toEqual(command ? [file] : []);
+    if (mode === 'file_delete' || mode === 'run_code') {
+      expect(list.mock.calls[0]?.[0]).toEqual([file]);
+      expect(check).toHaveBeenCalledOnce();
+      expect(result.wrote).not.toContain(file);
+    } else expect(list).not.toHaveBeenCalled();
+  });
+
   it.each(['read-only', 'tracking unsupported', 'page written', 'mixed writes', 'failed after write', 'failed without write'])('only repairs affected pages after remote Python (%s)', async (mode) => {
     const mixed = mode === 'mixed writes';
     const failed = mode.startsWith('failed');
