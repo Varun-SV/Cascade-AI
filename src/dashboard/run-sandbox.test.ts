@@ -148,6 +148,8 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
       vi.spyOn(cascade, 'filesOfRun').mockReturnValue({ wrote, took: [] });
       const done = (toolName: string) => cascade.emit('tool:result', { toolName, output: 'the result stays here' });
       done('file_write');
+      fs.mkdirSync(path.join(dir, 'project', 'site'));
+      fs.writeFileSync(path.join(dir, 'project', 'site/index.html'), '<h1>Home</h1>');
       wrote.push('site/index.html');
       done('shell');
       done('file_read');
@@ -157,6 +159,36 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(await send()).toEqual({ output: 'finished' });
     const update = { sessionId: 'chat', folder: path.join(dir, 'project'), page: 'site/index.html' };
     expect(updates).toEqual([update, update]);
+  });
+
+  it('drops deleted pages from live selection before trying other pages and then assets', async () => {
+    const updates: unknown[] = [];
+    window.on('site:changed', (msg: unknown) => updates.push(msg));
+    const folder = path.join(dir, 'project');
+    during = async (_tools, cascade) => {
+      const wrote = ['old.html'];
+      vi.spyOn(cascade, 'filesOfRun').mockReturnValue({ wrote, took: [] });
+      const done = (toolName: string) => cascade.emit('tool:result', { toolName });
+      fs.writeFileSync(path.join(folder, 'index.html'), '<h1>Unrelated</h1>');
+      fs.writeFileSync(path.join(folder, 'old.html'), '<h1>Before</h1>');
+      done('file_write');
+      fs.unlinkSync(path.join(folder, 'old.html'));
+      done('file_delete');
+      fs.mkdirSync(path.join(folder, 'vendor'));
+      fs.writeFileSync(path.join(folder, 'vendor/template.html'), '');
+      fs.writeFileSync(path.join(folder, 'new.html'), '<h1>After</h1>');
+      wrote.push('vendor/template.html', 'style.css', 'new.html');
+      done('shell');
+      fs.unlinkSync(path.join(folder, 'new.html'));
+      done('file_delete');
+      return 'finished';
+    };
+    expect(await send()).toEqual({ output: 'finished' });
+    const site = { sessionId: 'chat', folder };
+    expect(updates).toEqual([
+      { ...site, page: 'old.html' }, { ...site, assets: [] },
+      { ...site, page: 'new.html' }, { ...site, assets: ['style.css'] },
+    ]);
   });
 
   it('refreshes a surviving page after a local dependency is deleted', async () => {

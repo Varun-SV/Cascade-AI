@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { pageFaults } from '../core/tiers/page-mend.js';
 import { folderPages, lookOf, pagesAround } from './site-look.js';
@@ -33,6 +33,35 @@ describe('the pages of a folder that a run may have changed', () => {
     expect(await pagesAround(root, ['lib/deep.js'])).toEqual(['index.html']);
     expect(await pagesAround(root, ['shop/src/x.js'])).toEqual(['shop/index.html']);
     expect(await pagesAround(root, ['README.md'])).toEqual([]);
+  });
+
+  it('skips oversized HTML before reading it and shares 2 MiB between pages and their dependencies', async () => {
+    const limit = 2 * 1024 * 1024;
+    const boot = 'import "./menu.js"';
+    const menu = 'fetch("./items.json"); import "./extra.js"';
+    // The page and its first two scripts fit exactly. A third script would exceed the budget.
+    write({
+      'archive.html': 'x'.repeat(limit + 1),
+      'about.html': '<script src="boot.js"></script>'.padEnd(limit - boot.length - menu.length),
+      'boot.js': boot, 'menu.js': menu, 'extra.js': 'fetch("./extra.json")',
+      'items.json': '[]', 'extra.json': '[]',
+    });
+    const read = new Set<string>();
+    const pages = await pagesAround(root, ['items.json', 'extra.json'], (file, to) => {
+      if (to !== 'scan') read.add(basename(file));
+      return true;
+    });
+    expect(pages).toEqual(['about.html']);
+    expect([...read]).toEqual(['about.html', 'boot.js', 'menu.js']);
+  });
+
+  it('does not read a page that grew past the reserved bytes after listing', async () => {
+    write({ 'shop.html': 'x', 'items.json': '[]' });
+    const pages = await pagesAround(root, ['items.json'], (file, to) => {
+      if (to !== 'scan' && file === join(root, 'shop.html')) writeFileSync(file, '<script>fetch("items.json")</script>');
+      return true;
+    });
+    expect(pages).toEqual([]);
   });
 
   it('checks an index that loads the same resource indirectly as another page does directly', async () => {

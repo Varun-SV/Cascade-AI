@@ -29,7 +29,8 @@ const asText = (file: { path: string; asText?: boolean }): boolean => file.asTex
 
 export function CodeView({ socket }: { socket: Socket | null }) {
   const workspacePath = useAppSelector((s) => s.app.workspacePath);
-  const sessionId = useAppSelector((s) => s.app.sessionId);
+  // The chat beside the editor changes before its transcript has finished loading.
+  const sessionId = useAppSelector((s) => s.app.activeSessionId ?? s.app.sessionId);
   const codeChatVisible = useAppSelector((s) => s.app.codeChatVisible);
   const dispatch = useAppDispatch();
   const { files, active: shown } = useOpenFiles();
@@ -76,9 +77,10 @@ export function CodeView({ socket }: { socket: Socket | null }) {
   const page = preview?.startsWith(root) ? preview.slice(root.length) : null;
   const draft = page && active && isEdited(active) ? active.content : undefined;
   // Only this Code tab sees its draft. Chat previews and agent reads still use the saved files.
+  // Host permissions and page storage belong to this chat, even when the tab stays open.
   const site = useMemo(() => (socket && workspacePath && page ? {
     ...folderSite(socket, { folder: workspacePath }), editor: { path: page, draft },
-  } : null), [socket, workspacePath, page, draft]);
+  } : null), [socket, workspacePath, sessionId, page, draft]);
 
   useEffect(() => {
     if (active?.kind === 'text') keptModels.current.add(active.path);

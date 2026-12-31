@@ -25,7 +25,8 @@ export function ChatSites({ chat, socket, version, working }: { chat: string; so
     return [path];
   }) ?? [];
   const page = live?.page ?? touched.find((p) => /\.html?$/i.test(p));
-  const folder = useMemo(() => (socket && workspace ? folderSite(socket, { folder: workspace }) : null), [socket, workspace]);
+  // The source holds the host permissions and page storage of this chat alone.
+  const folder = useMemo(() => (socket && workspace ? folderSite(socket, { folder: workspace }) : null), [socket, workspace, chat]);
   // Repeated edits to the same assets refresh the displayed page without searching the folder again.
   const assets = page ? '' : touched.join('\0');
   const [match, setMatch] = useState<{ folder: typeof folder; assets: string; page?: string }>();

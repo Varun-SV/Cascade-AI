@@ -919,13 +919,16 @@ describe('the desktop window', () => {
     expect(backend.wasTold('site:read')).toEqual([]);
   }, 40_000);
 
-  it('uses the chat preview’s allowed host and saved state for a look in that chat and folder only', async () => {
+  for (const view of ['chat', 'Code']) it(`uses the ${view} preview’s allowed host and saved state for a look in that chat and folder only`, async () => {
     const folder = '/home/v/cascade';
-    backend.hasSite({ 'shop.html': `<h1>Cart</h1>
+    const shop = `<h1>Cart</h1>
       <button onclick="localStorage.item='apple'; this.textContent='Added'">Add</button>
       <script src="https://shop.test/widget.js"></script>
-      <script>console.error('Cart item', localStorage.item || 'empty')</script>` });
-    backend.changed.set('fix', [{ filePath: folder + '/shop.html', added: 4, removed: 0, made: true, parts: [] }]);
+      <script>console.error('Cart item', localStorage.item || 'empty')</script>`;
+    backend.hasSite({ 'shop.html': shop });
+    if (view === 'chat') {
+      for (const id of ['fix', 'docs']) backend.changed.set(id, [{ filePath: folder + '/shop.html', added: 4, removed: 0, made: true, parts: [] }]);
+    }
     const w = await open();
     let requests = 0;
     await w.route('https://shop.test/widget.js', (route) => {
@@ -933,6 +936,13 @@ describe('the desktop window', () => {
       return route.fulfill({ contentType: 'application/javascript', body: 'document.querySelector("h1").textContent="Cart ready"' });
     });
     await openChat(w);
+    if (view === 'Code') {
+      await w.evaluate((shop) => { (window as unknown as { disk: Record<string, string> }).disk['/home/v/cascade/shop.html'] = shop; }, shop);
+      await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+      await w.getByTitle('Toggle chat panel').click();
+      await w.locator('.cx-file', { hasText: 'shop.html' }).click();
+      await w.getByRole('radio', { name: 'Page' }).click();
+    }
     const card = w.getByRole('region', { name: 'Website preview' });
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     await inside(card).getByRole('heading', { name: 'Cart ready' }).waitFor();
@@ -945,8 +955,14 @@ describe('the desktop window', () => {
       const reply = () => backend.wasTold('site:looked').find((m) => m.look === look);
       await expect.poll(() => reply()?.ok, { timeout: 15_000 }).toBe(true);
       // Folder identity is for the preview state. Only the look authorizes file access.
-      expect(backend.wasTold('site:files').at(-1)).toEqual({ look });
-      expect(backend.wasTold('site:read').at(-1)).toEqual({ look, path: 'shop.html' });
+      if (view === 'Code' || look === 'switched') {
+        // The visible preview can refresh at the same time as a look during a chat switch.
+        expect(backend.wasTold('site:files').filter((m) => m.look === look)).toEqual([{ look }]);
+        expect(backend.wasTold('site:read').filter((m) => m.look === look)).toEqual([{ look, path: 'shop.html' }]);
+      } else {
+        expect(backend.wasTold('site:files').at(-1)).toEqual({ look });
+        expect(backend.wasTold('site:read').at(-1)).toEqual({ look, path: 'shop.html' });
+      }
       return (JSON.parse(reply()!.output as string) as { notes: string }).notes;
     };
     for (const other of [await notes('project', { folder: '/home/v/audio' }), await notes('chat', { sessionId: 'docs' })]) {
@@ -959,6 +975,28 @@ describe('the desktop window', () => {
     expect(same).toContain('Cart item apple');
     expect(same).not.toContain('shop.test');
     expect(requests).toBe(2);
+
+    // The editor stays open on the same saved page when the chat beside it changes.
+    if (view === 'Code') {
+      const release = backend.holdChats();
+      try {
+        await Promise.all([
+          w.waitForRequest((r) => new URL(r.url()).pathname === '/api/sessions/docs'),
+          w.getByRole('combobox', { name: 'Chat' }).selectOption('docs'),
+        ]);
+        // A late look from the previous chat must already have lost access.
+        const pending = await notes('pending');
+        expect(pending).toContain('Cart item empty');
+        expect(pending).toContain('shop.test');
+      } finally { release(); }
+    } else await openChat(w, 'Write release notes');
+    await expect.poll(() => backend.wasTold('join:session')).toContainEqual({ sessionId: 'docs' });
+    await inside(card).getByRole('heading', { name: /Cart/ }).waitFor();
+    const switched = await notes('switched', { sessionId: 'docs' });
+    expect(switched).toContain('Cart item empty');
+    expect(switched).toContain('shop.test');
+    expect(requests).toBe(2);
+    await card.getByRole('button', { name: 'Allow', exact: true }).waitFor();
   }, 45_000);
 
   it('shows a web page in the Code view when asked, and looks at one for a run', async () => {

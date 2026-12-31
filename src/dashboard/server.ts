@@ -26,7 +26,7 @@ import { Checkpoints, MissedNotice } from '../core/checkpoints.js';
 import { PendingAccounting } from './pending-accounting.js';
 import { DELIVERY_IN_APP, dropSandboxFolder, forSandbox, sandboxFolder, tidySandboxFolder } from './run-sandbox.js';
 import { IN_THE_APP, SandboxRunError, openPageSandbox, sandboxGuidance } from '../workspace/page-sandbox.js';
-import { readSiteFile, siteFiles } from '../workspace/site-files.js';
+import { livePage, readSiteFile, siteFiles } from '../workspace/site-files.js';
 import { folderPages, lookOf, pagesAround } from '../workspace/site-look.js';
 import { readChanged } from '../workspace/protocol.js';
 import { remoteWorkspaceMedia } from '../workspace/remote-media.js';
@@ -464,10 +464,11 @@ export class DashboardServer {
         const { wrote } = cascade.filesOfRun();
         const changed = new Set([...wrote, ...cascade.removedPageDependencies()]);
         const files = [...changed].filter((f) => /\.(html?|css|m?js|json|svg)$/i.test(f) && !f.split('/').some((p) => p.startsWith('.')));
-        if (!files.length) return;
-        const page = files.find((f) => /\.html?$/i.test(f));
-        const assets = page ? [] : readChanged(files).filter((file) => !cascade.getToolRegistry().isProtected(path.resolve(folder, file)));
-        if (!page && !assets.length) return;
+        const permitted = (file: string) => !cascade.getToolRegistry().isProtected(path.resolve(folder, file));
+        const page = files.find((file) => livePage(folder, file) && permitted(file));
+        const assets = page ? [] : readChanged(files.filter((file) => !/\.html?$/i.test(file))).filter(permitted);
+        // An empty update also clears the last displayed page after it was removed.
+        if (!page && !assets.length && !progress.site) return;
         progress.site = { sessionId, folder, ...(page ? { page } : { assets }) };
         this.emitToSessionClients(socketId, sessionId, 'site:changed', progress.site);
       });

@@ -113,11 +113,18 @@ export async function pagesAround(root: string, touched: readonly string[], mayR
   const locations = { has: (path: string) => sizes.has(path) || former.has(path) };
   const parts = touched.filter((f) => dependency(f) && locations.has(f));
   if (!parts.length) return [...out];
-  const read = (path: string) => readSiteFile(root, path, mayRead).catch(() => null);
-  const references = await Promise.all(all.slice(0, MOST_SITE_READS).map(async (page) => {
+  // A file can grow between the listing and opening it. Only allocate the bytes reserved for it.
+  const read = (path: string) => readSiteFile(root, path, mayRead, sizes.get(path) ?? 0).catch(() => null);
+  // As in the browser sandbox, share one read budget across pages and their dependencies.
+  const references = new Map<string, Set<string>>();
+  let remaining = 2 * 1024 * 1024;
+  for (const page of all.slice(0, MOST_SITE_READS)) {
+    const size = sizes.get(page)!;
+    if (size > remaining) continue;
+    remaining -= size;
     const bytes = await read(page);
-    return [page, bytes ? pageReferences(page, new TextDecoder().decode(bytes), locations) : new Set<string>()] as const;
-  }));
-  await includeAssetPages(out, parts, all, new Map(references), sizes, read);
+    references.set(page, bytes ? pageReferences(page, new TextDecoder().decode(bytes), locations) : new Set());
+  }
+  await includeAssetPages(out, parts, all, references, sizes, read, remaining);
   return [...out];
 }

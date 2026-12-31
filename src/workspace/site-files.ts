@@ -6,9 +6,10 @@
 //  opened these files: a page did, by being looked at. So they are only ever ordinary files
 //  inside the folder, links followed first, and nothing hidden: no .env, no .git.
 
-import { constants } from 'node:fs';
+import { constants, lstatSync } from 'node:fs';
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { isGiven } from '../core/given-files.js';
 
 export interface SiteFile { path: string; size: number }
 /** A scan only asks whether to list the file. A read can move a worker to a private model. */
@@ -25,6 +26,23 @@ function plain(path: unknown): string | null {
   if (typeof path !== 'string' || !path || path.length > 1000 || /[\\\0]/.test(path)) return null;
   const parts = path.split('/');
   return parts.some((p) => !p || p.startsWith('.') || NOT_THESE.has(p)) ? null : parts.join('/');
+}
+
+/** A run's write history includes old names. Check just the candidate's path
+ * before publishing it, using the same depth and link rules as a folder listing. */
+export function livePage(root: string, path: string): boolean {
+  if (!root || !/\.html?$/i.test(path) || !plain(path) || isAbsolute(path) || isGiven(path)) return false;
+  const parts = path.split('/');
+  if (parts.length > DEEPEST) return false;
+  let current = root;
+  try {
+    for (const dir of parts.slice(0, -1)) {
+      current = join(current, dir);
+      if (!lstatSync(current).isDirectory()) return false;
+    }
+    const file = lstatSync(join(root, path));
+    return file.isFile() && file.size <= MOST_BYTES;
+  } catch { return false; }
 }
 
 /** A gap in a filtered or truncated listing does not establish that a file is
@@ -72,7 +90,7 @@ export async function siteFiles(root: string, mayRead: MayRead = () => true): Pr
 }
 
 /** One of them. Throws where it is none, says no more than that. */
-export async function readSiteFile(root: string, path: unknown, mayRead: MayRead = () => true): Promise<Uint8Array> {
+export async function readSiteFile(root: string, path: unknown, mayRead: MayRead = () => true, reservedBytes = MOST_BYTES): Promise<Uint8Array> {
   const name = plain(path);
   const no = (): Error => new Error(`There is no such file in the folder: ${String(path).slice(0, 200)}`);
   if (!root || !name) throw no();
@@ -85,7 +103,7 @@ export async function readSiteFile(root: string, path: unknown, mayRead: MayRead
   try {
     const about = await file.stat();
     if (!about.isFile()) throw no();
-    if (about.size > MOST_BYTES) throw new Error(`${name} is too large for the preview.`);
+    if (about.size > Math.min(MOST_BYTES, reservedBytes)) throw new Error(`${name} is too large for the preview.`);
     const bytes = Buffer.alloc(about.size);
     let at = 0;
     while (at < bytes.length) {

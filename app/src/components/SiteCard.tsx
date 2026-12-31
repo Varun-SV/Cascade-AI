@@ -29,7 +29,8 @@ export function SiteCard({ source, version, start, full = false, working = false
   const [large, setLarge] = useState(false);
   const [phone, setPhone] = useState(false);
   const key = useSandboxKey(source);
-  const view = useMemo(() => new SiteView(source, { onAsk: (text) => { setLarge(false); ask.current?.(text); } }), [source, key]);
+  const requireChoice = !!start;
+  const view = useMemo(() => new SiteView(source, { requireChoice, onAsk: (text) => { setLarge(false); ask.current?.(text); } }), [source, key, requireChoice]);
   const site = useSyncExternalStore(view.subscribe, view.state);
   const frame = useRef<HTMLIFrameElement>(null);
 

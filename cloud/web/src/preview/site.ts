@@ -52,7 +52,7 @@ export class SiteView {
   private part = '';
 
   /** `onAsk` gets words for the message box: a part of the page that the user pointed at. */
-  constructor(private readonly source: SiteFiles, private readonly opts: { onAsk?: (text: string) => void; restMs?: number } = {}) {}
+  constructor(private readonly source: SiteFiles, private readonly opts: { onAsk?: (text: string) => void; restMs?: number; requireChoice?: boolean } = {}) {}
 
   readonly state = (): SiteState => this.now;
   readonly subscribe = (fn: () => void): (() => void) => {
@@ -112,7 +112,9 @@ export class SiteView {
         this.set({ pages, page: null, made: null, picking: false, failed: `Cannot preview ${editor.path}. It is not in this folder's list of web pages.` });
         return;
       }
-      const page = this.chosen && pages.includes(this.chosen) ? this.chosen : editor?.path ?? pages[0] ?? null;
+      // A desktop card follows a specific site in a folder that can contain several projects.
+      const fallback = editor?.path ?? (this.opts.requireChoice ? null : pages[0] ?? null);
+      const page = this.chosen && pages.includes(this.chosen) ? this.chosen : fallback;
       meant = { pages, page };
       if (!page) { this.set({ pages, page: null, made: null, failed: null }); return; }
       const draft = editor?.path === page && editor.draft !== undefined ? new TextEncoder().encode(editor.draft) : undefined;

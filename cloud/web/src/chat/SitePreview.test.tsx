@@ -5,6 +5,7 @@ import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import type { PageMessage } from '../preview/frame.js';
 import { digest } from '../preview/digest.js';
 import { allowedHosts } from '../preview/hosts.js';
+import { SiteView } from '../preview/site.js';
 import { createLinuxSandbox } from '../sandbox/sandbox.js';
 import SitePreview from './SitePreview.js';
 
@@ -14,6 +15,16 @@ vi.mock('../preview/frame.js', async (real) => ({ ...await real<object>(), tell:
 afterEach(cleanup);
 
 describe('the preview of a website', () => {
+  it('never opens an unrelated index if a selected folder page vanishes before the refresh', async () => {
+    const read = vi.fn(async () => new TextEncoder().encode('<h1>Other site</h1>'));
+    const view = new SiteView({ files: async () => [{ path: 'index.html', size: 19 }], read }, { requireChoice: true });
+    view.choose('removed.html');
+    await waitFor(() => expect(view.state().pages).toEqual(['index.html']));
+    expect(read).not.toHaveBeenCalled();
+    expect(view.state().page).toBeNull();
+    view.dispose();
+  });
+
   it('asks again for a host once a picture that the user gave is in the page', async () => {
     const image = '.cascade/inputs/r2/image-1.png';
     const gave = new Map<string, string>();
