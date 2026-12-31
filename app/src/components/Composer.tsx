@@ -64,7 +64,7 @@ export function Composer({ boxRef, text, onText, files, onAddFiles, onRemoveFile
           if (dictation.onKey(e.key)) e.preventDefault();
           else if (e.key === 'Enter') { e.preventDefault(); onSend(); }
         }}
-        placeholder={running ? 'Change something, or say what comes next' : first ? 'What would you like done?' : 'Ask for more, or something else'}
+        placeholder={running ? 'Ask for progress, change the task, or queue another' : first ? 'What would you like done?' : 'Ask for more, or something else'}
       />
       <div className="cx-tools">
         <input ref={fileInput} type="file" accept={IMAGE_TYPES.join(',')} multiple hidden onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ''; onAddFiles(list); }} />

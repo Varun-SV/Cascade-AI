@@ -2,7 +2,7 @@
 //  Cascade AI — Messages sent while a run is going on
 // ─────────────────────────────────────────────
 //
-//  A message sent mid-run either changes the work going on, or is the next thing to do. A small
+//  A progress question gets a snapshot. Other requests change the work or go next. A small
 //  model says which, and whose part of the work a change touches. The change goes to those
 //  managers, who work out what it means for each of their workers (adjust.ts). The administrator
 //  is told at once, and again when it is in, so every check from then on counts it as part of the
@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { parseModelJson } from '../../utils/json-extract.js';
 import { boundOriginalRequest } from '../tiers/original-request.js';
 import { tookIn } from './standing.js';
+import { asksForStatus, LiveStatus } from './status.js';
 
 /** Something the user asked to have changed while the run was going on. */
 export interface UserChange {
@@ -28,8 +29,11 @@ export interface SteerUpdate extends UserChange {
    * `sorting`: being read. `passed`: a change, handed to whoever it is for. `working`: they have
    * started on it. `done`: worked in. `next`: not for this run; the host sends it when the run is over.
    * `noted`: it asks for nothing ("great"), so nothing is done about it, now or then.
+   * `answered`: a question about progress, answered here without changing or queuing work.
    */
-  status: 'sorting' | 'passed' | 'working' | 'done' | 'next' | 'noted';
+  status: 'sorting' | 'passed' | 'working' | 'done' | 'next' | 'noted' | 'answered';
+  /** The run's progress when the question was answered. */
+  answer?: string;
   /** Who has it, by the titles on screen. Absent where one agent does the whole run. */
   to?: string[];
   /** Meant for this run, which could no longer take it in. */
@@ -91,6 +95,7 @@ export function asksForNothing(text: string): boolean {
 }
 
 export class Steering {
+  readonly progress = new LiveStatus();
   private entries: Entry[] = [];
   private root?: Steerable;
   private over = false;
@@ -130,13 +135,17 @@ export class Steering {
   take(text: string, { id = randomUUID(), as }: SteerOptions = {}): SteerUpdate {
     const known = this.entries.find((e) => e.id === id);
     // Someone has started on it, it is on that course already, or the run is over: it stays as it is.
-    const stays = (e: Entry) => e.held || e.status === 'working' || e.status === 'done' || (e.status !== 'noted' && (this.over || (as === 'next') === (e.status === 'next')));
+    const stays = (e: Entry) => e.held || e.status === 'working' || e.status === 'done' || e.status === 'answered' || (e.status !== 'noted' && (this.over || (as === 'next') === (e.status === 'next')));
     if (known && (!as || stays(known))) {
       this.say(shown(known));
       return shown(known);
     }
-    const status = !as && asksForNothing(text) ? 'noted' : this.over || as === 'next' ? 'next' : 'sorting';
+    // This read doesn't join the chain of changes, even when another message is still being sorted.
+    let status: Entry['status'] = this.over || as === 'next' ? 'next' : 'sorting';
+    if (!as && asksForStatus(text)) status = 'answered';
+    else if (!as && asksForNothing(text)) status = 'noted';
     const entry: Entry = { id, text: known?.text ?? text, status, waitingOn: new Set() };
+    if (status === 'answered') entry.answer = this.progress.answer(this.over);
     // A new one in its place: whoever was reading the old one finds it gone.
     if (known) this.entries = this.entries.map((e) => (e === known ? entry : e));
     else this.entries.push(entry);
@@ -148,14 +157,14 @@ export class Steering {
   /** Take a message back before anyone has started on it. */
   withdraw(id: string): boolean {
     const entry = this.entries.find((e) => e.id === id);
-    if (!entry || entry.held || entry.status === 'working' || entry.status === 'done') return false;
+    if (!entry || entry.held || entry.status === 'working' || entry.status === 'done' || entry.status === 'answered') return false;
     this.entries = this.entries.filter((e) => e !== entry);
     return true;
   }
 
   /** Whether a change still stands: the user may have taken it back, or put it off. */
   stands(id: string): boolean {
-    return this.entries.some((e) => e.id === id && e.status !== 'next' && e.status !== 'noted');
+    return this.entries.some((e) => e.id === id && (e.status === 'sorting' || tookIn(e)));
   }
 
   /** What the user has asked to have changed so far, in order: part of the request. */
@@ -267,6 +276,7 @@ export class Steering {
     let parts = this.root?.workParts() ?? [];
     let route = await this.route(entry, parts, sure);
     if (gone()) return;
+    if (route === 'status') { this.move(entry, 'answered', { answer: this.progress.answer(this.over) }); return; }
     if (route === 'next' || route === 'none') { this.move(entry, route === 'none' ? 'noted' : 'next'); return; }
     // Planned while it was being read: now it can be said whose it is.
     if (!parts.length && (parts = this.root?.workParts() ?? []).length) {
@@ -280,13 +290,15 @@ export class Steering {
   }
 
   /** Whose part a message touches, or that it is for the next run, or for nobody. */
-  private async route(entry: Entry, parts: readonly WorkPart[], sure: boolean): Promise<string[] | 'next' | 'none'> {
+  private async route(entry: Entry, parts: readonly WorkPart[], sure: boolean): Promise<string[] | 'next' | 'none' | 'status'> {
     if (sure && parts.length <= 1) return parts.map((p) => p.id);
     const earlier = this.changes().filter((c) => c.id !== entry.id);
     const prompt = sortPrompt(this.request, earlier, parts, entry.text, sure);
     for (const strong of [false, true]) {
       const said = readRoute(await this.ask(prompt, strong).catch(() => ''), parts);
       if (typeof said === 'string' && sure) break;
+      // Never discard instructions the sorter didn't see in a shortened message.
+      if (said === 'status' && entry.text.length > 4_000) return 'next';
       // Never on the small model's word alone: what may ask for something goes next.
       if (said === 'none' && (entry.text.length > MAX_BARE || /[?？؟]/.test(entry.text))) return 'next';
       if (said) return said;
@@ -297,8 +309,8 @@ export class Steering {
   }
 }
 
-function shown({ id, text, status, to, late, held }: Entry): SteerUpdate {
-  return { id, text, status: held && status === 'passed' ? 'working' : status, ...(to?.length ? { to } : {}), ...(late ? { late } : {}) };
+function shown({ id, text, status, answer, to, late, held }: Entry): SteerUpdate {
+  return { id, text, status: held && status === 'passed' ? 'working' : status, ...(answer ? { answer } : {}), ...(to?.length ? { to } : {}), ...(late ? { late } : {}) };
 }
 
 export function sortPrompt(request: string, earlier: readonly UserChange[], parts: readonly WorkPart[], message: string, sure = false): string {
@@ -321,18 +333,20 @@ ${boundOriginalRequest(message, 4_000)}
 "wants" says in a few words what the user wants from this message.
 ${sure ? 'The message is for the work going on: "kind" is "change".' : `"kind" says what it is:
 - "change": the result of the work above has to be different. The message corrects it, narrows or widens it, adds or drops a part of it, sets its style, or gives a fact it needs.
+- "status": ONLY asks how this run is going or what the team is doing now, in any language. If it also asks for a change ("how far along, and fix the logo"), use "change". A question about the result, a status page, or a later update is not "status".
 - "next": the result above stays as it is, and the message wants something else: another thing ("now do the same for cats"), a later step made from the finished result ("then print it", "turn it into slides after this", "send it to Ana when it is done"), or an answer to a question ("what is it made of?").
 - "none": the message wants nothing. It only says thanks, or that it is fine. One that wants something beside that ("thanks, then compare them") is a "change" or "next".
 A message that starts with "then", "next", "after that" or "now ... another", or says "afterwards" or "when it is done", is "next". Only an order inside the result itself ("first the name, then the price") is a "change".`}
-"for" lists the parts, by id, whose own work has to be different because of the message: as few as cover it, whether they are finished or not. If it adds something no part covers, the one closest to it. Leave it empty for "next" and "none"${parts.length ? '' : ', and while the work is still being planned'}.
+"for" lists the parts, by id, whose own work has to be different because of the message: as few as cover it, whether they are finished or not. If it adds something no part covers, the one closest to it. Leave it empty for anything other than "change"${parts.length ? '' : ', and while the work is still being planned'}.
 
-Reply with JSON only: {"wants": "<a few words>", "kind": ${sure ? '"change"' : '"change", "next" or "none"'}, "for": ["<id>"]}`;
+Reply with JSON only: {"wants": "<a few words>", "kind": ${sure ? '"change"' : '"change", "status", "next" or "none"'}, "for": ["<id>"]}`;
 }
 
 /** What the model said, or null when it cannot be read. A change it names no known part for is everyone's. */
-export function readRoute(reply: string, parts: readonly WorkPart[]): string[] | 'next' | 'none' | null {
+export function readRoute(reply: string, parts: readonly WorkPart[]): string[] | 'next' | 'none' | 'status' | null {
   const said = parseModelJson<{ kind?: unknown; for?: unknown }>(reply, 'object');
   if (said?.kind === 'next' || said?.kind === 'none') return said.kind;
+  if (said?.kind === 'status') return said.for === undefined || (Array.isArray(said.for) && !said.for.length) ? 'status' : null;
   if (said?.kind !== 'change') return null;
   const named = (Array.isArray(said.for) ? said.for : [said.for]).map(String);
   const known = parts.filter((p) => named.includes(p.id)).map((p) => p.id);

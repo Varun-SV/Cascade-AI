@@ -20,7 +20,7 @@ function box(over: Partial<React.ComponentProps<typeof Composer>> = {}) {
 describe('the message box while a run is going on', () => {
   it('sends what is typed to the run, with Enter or the button, and keeps Stop in reach', () => {
     const { onSay, onSend, onStop, text } = box();
-    expect(text.placeholder).toBe('Change something, or say what comes next');
+    expect(text.placeholder).toBe('Ask for progress, change the task, or queue another');
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull(); // nothing to send yet
     fireEvent.change(text, { target: { value: 'Use Rust' } });
     fireEvent.keyDown(text, { key: 'Enter' });

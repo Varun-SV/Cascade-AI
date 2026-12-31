@@ -13,6 +13,7 @@ describe('where a message to a run stands', () => {
     [said('done', { to: ['Backend', 'Docs', 'Site', 'Tests'] }), true, 'Worked in by “Backend”, “Docs” and 2 more'],
     [said('done'), true, 'Worked in'],
     [said('noted'), true, 'Nothing to do for this one'],
+    [said('answered', { answer: 'One worker is testing.' }), true, 'One worker is testing.'],
     // Nobody said it is in, and the run is over: the answer is where to look.
     [said('working', { to: ['Backend'] }), true, 'Passed to “Backend”. Check the answer for it'],
     [said('done', { to: ['x'.repeat(80)] }), true, `Worked in by “${'x'.repeat(47)}…”`],
@@ -27,6 +28,13 @@ describe('where a message to a run stands', () => {
 });
 
 describe('what is still to go once a run is over', () => {
+  it('never queues an answered question, even without a final transcript', () => {
+    const update = said('answered', { answer: 'One worker is testing.' });
+    expect(leftToSay([update], undefined, false)).toEqual([]);
+    expect(leftToSay([update], [], true)).toEqual([]);
+    expect(leftToSay([said('sorting', { id: update.id })], [update], true)).toEqual([]);
+  });
+
   const all: UpNext[] = [said('working', { id: 'a' }), said('next', { id: 'b' }), said('sorting', { id: 'c' }), { ...said('next', { id: 'd' }), waiting: 'asks' }];
   const steered = [said('done', { id: 'a' }), said('next', { id: 'b' }), said('next', { id: 'c', late: true })];
 

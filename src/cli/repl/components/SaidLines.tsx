@@ -19,7 +19,7 @@ export function saidLines(said: readonly UpNext[]): SaidLine[] {
   const lead = (i: number) => (i ? ' '.repeat(NEXT.length) : NEXT);
   const next = said.filter((s) => s.status === 'next');
   return [
-    ...said.filter((s) => s.status !== 'next').slice(-SHOWN).map((s) => ({ key: s.id, lead: '↳ ', text: short(s.text), note: standing(s) })),
+    ...said.filter((s) => s.status !== 'next' && s.status !== 'answered').slice(-SHOWN).map((s) => ({ key: s.id, lead: '↳ ', text: short(s.text), note: standing(s) })),
     ...next.slice(0, SHOWN).map((s, i) => ({
       key: s.id, lead: lead(i), text: short(s.text),
       note: !i && s.waiting === 'asks' ? 'Esc to edit or send it' : s.late ? 'came too late for this answer' : '',

@@ -599,7 +599,7 @@ export default function Composer({
         ref={textRef}
         aria-label="Message Cascade"
         className="max-h-[200px] min-h-12 w-full resize-none bg-transparent px-2 pb-1.5 pt-2 text-[15.5px] leading-[1.45] text-ink-50 outline-none placeholder:text-ink-500"
-        placeholder={elsewhereBusy ? 'Your other chats are using every run your plan allows at once. Send when one finishes.' : busy && onSay ? 'Change something, or say what comes next' : 'Ask Cascade anything'}
+        placeholder={elsewhereBusy ? 'Your other chats are using every run your plan allows at once. Send when one finishes.' : busy && onSay ? 'Ask for progress, change the task, or queue another' : 'Ask Cascade anything'}
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={onKeyDown}

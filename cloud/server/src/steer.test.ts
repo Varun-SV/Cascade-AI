@@ -59,6 +59,29 @@ async function server() {
 }
 
 describe('something said to a run that is going on', () => {
+  it('answers a progress question while the worker is busy and replays it without changing the conversation', async () => {
+    const s = await server();
+    const running = s.ask('Write a composting guide');
+    await s.working;
+    const text = 'What are the managers and workers doing?';
+    s.say({ id: 'progress', text });
+    const live = s.emitted.find((e) => e.event === 'chat:steered')?.p;
+    const replay: unknown[] = [];
+    replayAdopted([s.run], { emit: (e: string, p: unknown) => { if (e === 'chat:steered') replay.push(p); return true; } } as never);
+    s.release();
+    const result = await running;
+    expect(live).toMatchObject({ runId: 'run-1', status: 'answered', text, answer: expect.stringMatching(/manager.*worker.*Guide/i) });
+    expect(replay).toEqual([live]);
+    expect(s.told('progress')).toEqual(['answered']);
+    expect(result.steered).toEqual([{ id: 'progress', status: 'answered', text, answer: live!['answer'] }]);
+    const saved = s.store.getActivePath(result.conversationId);
+    expect(saved[1]?.steered).toEqual(result.steered);
+    expect(snapshotOf('t', saved, () => 0).messages[0]!.content).toBe('Write a composting guide');
+    await s.ask('Now a title for it', { conversationId: result.conversationId });
+    expect(s.stub.bodies.join('\n')).not.toContain(text);
+    expect(s.stub.bodies.join('\n')).not.toContain(live!['answer']);
+  }, 8_000);
+
   it('reaches it, is answered as it is dealt with, and stays with the chat', async () => {
     const s = await server();
     const running = s.ask('Write a composting guide');

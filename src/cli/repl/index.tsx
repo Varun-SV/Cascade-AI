@@ -75,7 +75,7 @@ import { StatusBar } from './components/StatusBar.js';
 import { DictationLine } from './components/DictationLine.js';
 import { SaidLines, saidLines } from './components/SaidLines.js';
 import { withAdded } from '../../core/steering/changes.js';
-import { nextToGo, saidReducer, type SaidAction, type SaidState } from '../../core/steering/standing.js';
+import { nextToGo, saidReducer, standing, tookIn, type SaidAction, type SaidState } from '../../core/steering/standing.js';
 import type { SteerOptions, SteerUpdate } from '../../core/steering/steering.js';
 import { terminalDictation } from '../dictation/index.js';
 import { intoBox } from '../../core/speech/insert.js';
@@ -1389,7 +1389,13 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     cascade.on('tier:root', onRoot);
     cascade.on('stream:token', answer.token);
     cascade.on('stream:replace', answer.replace);
-    cascade.on('steer', (update: SteerUpdate) => mark({ type: 'stands', said: { ...update, sessionId: TERMINAL } }));
+    cascade.on('steer', (update: SteerUpdate) => {
+      mark({ type: 'stands', said: { ...update, sessionId: TERMINAL } });
+      // A notice wraps in the transcript and leaves the live answer buffer alone.
+      if (update.status === 'answered') dispatch({ type: 'ADD_NOTICE', message: {
+        id: update.id, role: 'system', content: standing(update), timestamp: new Date().toISOString(), command: true,
+      } });
+    });
     cascade.on('tier:status', (ev: TierStatusEvent) => {
       pendingStatusEvents.push(ev);
       if (!statusThrottleTimeout) statusThrottleTimeout = setTimeout(flushStatus, 100);
@@ -1545,10 +1551,11 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       const stopped = runAbortRef.current?.signal.aborted === true;
       endedWell = !stopped;
       // What was asked for meanwhile stands between the request and the answer it went into.
-      for (const { text, status } of (steered ?? []).filter((s) => s.status !== 'next')) {
+      for (const update of (steered ?? []).filter((s) => s.status === 'noted' || tookIn(s))) {
+        const { text } = update;
         const at = new Date().toISOString();
         // A thank-you stays on screen, and is no part of what was asked for.
-        const asks = status !== 'noted'; // see tookIn: only a change of the run is part of that
+        const asks = tookIn(update);
         dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: text, timestamp: at, ...(asks ? { added: true } : { command: true }) } });
         if (asks) persistMessage('user', text, at, true);
       }
@@ -2161,7 +2168,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
               setInput(sanitizeTerminalInput(val));
             }}
             onSubmit={handleSubmit}
-            placeholder={state.isExecuting ? 'Change something, or say what comes next…' : 'Ask Cascade anything… (/help for commands)'}
+            placeholder={state.isExecuting ? 'Ask for progress, change the task, or queue another…' : 'Ask Cascade anything… (/help for commands)'}
           />
         </Box>
       </Box>

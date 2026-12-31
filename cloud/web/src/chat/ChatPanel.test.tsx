@@ -77,6 +77,15 @@ describe('ChatPanel — what the user said while a run was going on', () => {
     expect(screen.queryByText('Then a tweet')).toBeNull();
   });
 
+  it('keeps a progress reply below a long streaming answer so it is visible at the end of the chat', () => {
+    const answer = 'A worker is testing the build.';
+    renderPanel({ messages: [user, { id: 'streaming', role: 'assistant', content: 'Still writing', streaming: true }],
+      said: [{ id: 's', text: 'Status?', status: 'answered', answer }] });
+    const streamed = document.querySelector('[data-role="assistant"]')!;
+    expect(streamed).toHaveTextContent('Still writing');
+    expect(streamed.compareDocumentPosition(screen.getByText(answer)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows what goes next above the box, and passes on what is done with it', () => {
     const onSetCourse = vi.fn(); const onTakeBack = vi.fn();
     renderPanel({ messages: [user], upNext: [{ id: 'n', text: 'Then a tweet', status: 'next' }], onSetCourse, onTakeBack });

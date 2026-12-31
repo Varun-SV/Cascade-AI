@@ -1,7 +1,7 @@
 import type { Place } from '../lib/places.js';
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadDrafts, saveDrafts } from '../lib/drafts.js';
-import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from '@cascade/steering';
+import { saidReducer, tookIn, withLatest, type Said, type SaidAction, type SaidState } from '@cascade/steering';
 import { useDispatch, useSelector } from 'react-redux';
 import type { Beside, Crew } from '../lib/run-facts.js';
 import type { FileChange } from '../lib/changes.js';
@@ -49,6 +49,8 @@ export interface ChatMessage {
   model?: string;
   timestamp: number;
   streaming?: boolean;
+  /** Keep progress replies readable in this window after the run ends, outside the conversation sent to the model. */
+  progressReplies?: Said[];
   /** Files sent with the message, kept by the local backend. */
   attachments?: ChatAttachmentRef[];
 }
@@ -533,6 +535,8 @@ const appSlice = createSlice({
       state.said = saidReducer(state.said, act);
       // What went into the answer stands between the request and that answer, as the saved session has it.
       if (act.type !== 'over' || act.sessionId !== state.sessionId || state.messages.at(-1)?.role !== 'assistant') return;
+      const replies = (act.steered ?? []).filter((s) => s.status === 'answered');
+      if (replies.length) state.messages.at(-1)!.progressReplies = replies;
       const added = (act.steered ?? []).filter(tookIn);
       state.messages.splice(-1, 0, ...added.map((s) => ({ id: s.id, role: 'user' as const, content: s.text, timestamp: Date.now() })));
     },

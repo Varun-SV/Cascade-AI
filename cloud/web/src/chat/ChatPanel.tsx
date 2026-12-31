@@ -224,6 +224,9 @@ export default function ChatPanel({
 
   // The answer watched here is complete: the finished reply has taken the streaming one's place.
   const last = messages.at(-1);
+  // A status reply should stay in view even after the streamed answer fills the screen.
+  const during = last?.streaming ? said.filter((s) => s.status !== 'answered') : [];
+  const below = last?.streaming ? said.filter((s) => s.status === 'answered') : said;
   const wasStreaming = useRef(false);
   useEffect(() => {
     if (wasStreaming.current && last?.role === 'assistant' && !last.streaming && !last.cancelled) {
@@ -315,7 +318,7 @@ export default function ChatPanel({
                     >
                       {/* What was asked for along the way, between the request and its answer. */}
                       {m.role === 'assistant' && (m.streaming
-                        ? said.length > 0 && <div className="mb-[26px]"><SaidInChat items={said} live onLater={(id) => onSetCourse?.(id, 'next')} /></div>
+                        ? during.length > 0 && <div className="mb-[26px]"><SaidInChat items={during} live onLater={(id) => onSetCourse?.(id, 'next')} /></div>
                         : m.steered && <SaidInChat items={m.steered} />)}
                       <Message
                         message={m}
@@ -330,7 +333,7 @@ export default function ChatPanel({
                     </motion.div>
                   ))}
                 </AnimatePresence>
-                {busy && !last?.streaming && <SaidInChat items={said} live onLater={(id) => onSetCourse?.(id, 'next')} />}
+                {busy && <SaidInChat items={below} live onLater={(id) => onSetCourse?.(id, 'next')} />}
                 {compactionNotice && (
                   <div className={note}><Layers size={14} className="shrink-0 text-ink-500" /><span>{compactionNotice}</span></div>
                 )}

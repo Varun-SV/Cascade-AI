@@ -112,6 +112,7 @@ import {
 import { GuidanceQueue } from './steering/guidance.js';
 import { withChanges } from './steering/changes.js';
 import { Steering, asksForNothing, type SteerOptions, type SteerUpdate, type UserChange } from './steering/steering.js';
+import type { ProgressReport } from './steering/status.js';
 import { SkillChoice, skillBlock } from './skills/choice.js';
 import { workspaceNeed, workspaceQuestion, type WorkspaceNeed } from './workspace-offer.js';
 import { CurrentPageTool, type CurrentPageProvider } from '../tools/current-page.js';
@@ -364,7 +365,8 @@ export class Cascade extends EventEmitter {
    * A change goes to those managers, who adjust their workers, and the administrator counts it as
    * part of the request from then on. How it goes on is told by 'steer' events and, at the end, by
    * the result's `steered`. One whose status is `next` is not for this run: send it as the next
-   * message. One that is `noted` asks for nothing.
+   * message. One that is `noted` asks for nothing. An `answered` progress question has its
+   * snapshot in `answer` and never becomes part of this or the next request.
    */
   steer(text: string, options: SteerOptions = {}): SteerUpdate {
     const said = text.trim();
@@ -2949,7 +2951,7 @@ ${prompt}`
       on(event: 'stream:token', listener: (event: { text: string }) => void): TierEventSource;
       on(event: 'stream:replace', listener: (event: unknown) => void): TierEventSource;
       on(event: 'log', listener: (event: unknown) => void): TierEventSource;
-      on(event: 'tier:status', listener: (event: unknown) => void): TierEventSource;
+      on(event: 'tier:status', listener: (event: ProgressReport) => void): TierEventSource;
       on(event: 'tier:thinking', listener: (event: unknown) => void): TierEventSource;
       on(
         event: 'tool:approval-request',
@@ -2968,7 +2970,10 @@ ${prompt}`
       });
       tier.on('stream:replace', (e) => this.emit('stream:replace', e));
       tier.on('log', (e) => this.emit('log', e));
-      tier.on('tier:status', (e) => this.emit('tier:status', e));
+      tier.on('tier:status', (e) => {
+        steering?.progress.take(e);
+        this.emit('tier:status', e);
+      });
       tier.on('tier:thinking', (e) => this.emit('tier:thinking', e));
       // Accumulate finished sections so an interruption can checkpoint them.
       tier.on('section:complete', ({ revised, ...e }: CompletedNode & { revised?: boolean }) => {

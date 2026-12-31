@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { Fragment, useState, useRef, useEffect } from 'react';
 import type { Socket } from 'socket.io-client';
 import { messageSent, pageDictation } from '@cascade/speech';
 import { useDictation } from './Dictation.js';
@@ -184,13 +184,16 @@ export function ChatPanel({ socket, compact }: Props) {
         <div className="cx-lane">
           {compact && messages.length === 0 && <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.5 }}>Ask about this code, or for a change to it.</p>}
           {messages.map((msg) => (
-            <Message
-              key={msg.id} message={msg} compact={compact}
-              facts={msg === last ? facts : undefined}
-              doing={msg === last && msg.streaming ? starting ?? doingNow(here, !!msg.content.trim()) : undefined}
-            >
-              {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
-            </Message>
+            <Fragment key={msg.id}>
+              <Message
+                message={msg} compact={compact}
+                facts={msg === last ? facts : undefined}
+                doing={msg === last && msg.streaming ? starting ?? doingNow(here, !!msg.content.trim()) : undefined}
+              >
+                {msg === last && done && <SessionRating key={msg.id} socket={socket} sessionId={sessionId} />}
+              </Message>
+              {msg.progressReplies && <SaidInChat items={msg.progressReplies} />}
+            </Fragment>
           ))}
           {currentSessionId && <UnrecordedCard sessionId={currentSessionId} />}
           {!streaming && currentSessionId && <StoppedCard sessionId={currentSessionId} onAgain={asked && !opening ? () => ask(asked.content, { files: asked.attachments ?? [] }) : undefined} />}

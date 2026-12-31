@@ -127,6 +127,29 @@ describe('the desktop window', () => {
     expect(await beside.count()).toBe(0);
   }, 30_000);
 
+  it('shows a live status answer in chat and keeps the current run going without starting another', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the tests');
+    const run = backend.run('fix');
+    run.team();
+    const text = 'What are the workers doing?';
+    const answer = 'A worker is checking the tests.';
+    await box(w).fill(text);
+    await box(w).press('Enter');
+    await expect.poll(() => backend.wasTold('session:steer')).toMatchObject([{ sessionId: 'fix', message: text }]);
+    const update = { id: backend.wasTold('session:steer')[0]!['id'], text, status: 'answered', answer };
+    run.answered(update);
+    await w.getByRole('status').filter({ hasText: answer }).waitFor();
+    expect(await w.getByRole('list', { name: 'Up next' }).count()).toBe(0);
+    run.ends('All tests passed.', {}, false, [update]);
+    await w.getByText('All tests passed.').waitFor();
+    expect(await w.getByText(answer).count()).toBe(1);
+    expect(await w.getByText(text).count()).toBe(1);
+    expect(backend.wasTold('cascade:run')).toHaveLength(1);
+    expect(await w.getByRole('list', { name: 'Up next' }).count()).toBe(0);
+  }, 30_000);
+
   it('asks in the chat whether a tool may be used, and no key typed below answers it', async () => {
     const w = await open();
     await openChat(w);

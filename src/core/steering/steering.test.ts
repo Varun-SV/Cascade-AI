@@ -7,6 +7,12 @@ import { Steering, asksForNothing, readRoute, sortPrompt, type SteerUpdate, type
 const parts: WorkPart[] = [{ id: 's1', title: 'Backend', about: 'x', state: 'working' }, { id: 's2', title: 'Docs', about: 'y', state: 'done' }];
 
 describe('what the small model said about a message', () => {
+  it('can recognize a pure progress question, but not one that also names parts to change', () => {
+    expect(sortPrompt('Build it', [], parts, 'How far along?')).toContain('"status"');
+    expect(readRoute('{"kind":"status","for":[]}', parts)).toBe('status');
+    expect(readRoute('{"kind":"status","for":["s1"]}', parts)).toBeNull();
+  });
+
   it('is read from its JSON, with what it wraps around it', () => {
     expect(readRoute('{"wants":"Rust","kind":"change","for":["s1"]}', parts)).toEqual(['s1']);
     expect(readRoute('Sure!\n```json\n{"kind":"next","for":[]}\n```', parts)).toBe('next');
@@ -32,6 +38,76 @@ describe('what the small model said about a message', () => {
 describe('a message that is only thanks, praise or an OK', () => {
   it.each(['Thanks!', 'thank you so much', 'OK', 'ok, great - thanks a lot!', 'That’s perfect 👍🏽', 'looks good', 'Great work, thank you.', '🎉', '❤️'])('is known without a model: %s', (text) => { expect(asksForNothing(text)).toBe(true); });
   it.each(['', '...', 'Thanks, then compare the outputs', 'good?', 'ok?', 'is this good', 'make it great', 'ok do it', 'great but shorter', 'no thanks to the intro', 'thanks 2', '🛑', 'fine tune it', 'nice font please', 'merci'])('is not taken for that: "%s"', (text) => { expect(asksForNothing(text)).toBe(false); });
+});
+
+describe('an update on the current run', () => {
+  it('uses only recent display information, with no tool details or raw output, and keeps past replies as they were', () => {
+    const s = new Steering('Build it', async () => 'unused');
+    const first = s.take('Status?');
+    expect(first.answer).toMatch(/getting started/i);
+    const t1 = { tierId: 'a', role: 'T1', label: 'Administrator', status: 'ACTIVE', currentAction: 'Analyzing task and planning execution' } as const;
+    s.progress.take(t1);
+    expect(s.take('Status?').answer).toMatch(/planning/i);
+    const worker = { tierId: 'w', role: 'T3', label: 'Tests\n\x1b[31mfor login\x1b[0m', status: 'ACTIVE', currentAction: 'Using tool: private-tool', output: 'raw output' } as const;
+    s.progress.take(worker);
+    const tool = s.take('Status?');
+    expect(tool.answer).toMatch(/Tests for login.*using a tool/);
+    expect(tool.answer).not.toMatch(/private-tool|raw output|\x1b/);
+    s.progress.take({ ...worker, status: 'COMPLETED' });
+    s.progress.take({ ...worker, tierId: 'w2', status: 'BLOCKED' });
+    s.progress.take({ ...worker, tierId: 'w3', status: 'FAILED' });
+    s.progress.take({ ...t1, currentAction: 'Compiling final output' });
+    expect(s.take('Status?').answer).toMatch(/final answer.*1 worker finished, 1 blocked, 1 failed/);
+    expect(s.updates()[2]).toEqual(tool);
+    expect(s.take('Status?', { id: tool.id, as: 'next' })).toEqual(tool);
+    expect(s.withdraw(tool.id)).toBe(false);
+    expect(s.changes()).toEqual([]);
+    expect(s.open().size).toBe(0);
+    expect(new Steering('New run', async () => '').take('Status?').answer).toBe(first.answer);
+  });
+
+  it('keeps a large team brief and redacts sensitive labels', () => {
+    const s = new Steering('Build it', async () => '');
+    for (let i = 0; i < 100; i++) s.progress.take({
+      tierId: String(i), role: i < 10 ? 'T2' : 'T3', label: 'password=private-value ' + 'x'.repeat(1000), status: 'ACTIVE',
+    });
+    const { answer } = s.take('Status?');
+    expect(answer).toMatch(/9 managers and 89 workers/);
+    expect(answer).not.toContain('private-value');
+    expect(answer!.length).toBeLessThan(300);
+  });
+
+  it('refuses a status classification when the sorter saw only part of the request', async () => {
+    const s = new Steering('Build it', async () => '{"kind":"status","for":[]}');
+    s.take('Status? ' + 'x'.repeat(5000));
+    await s.settled();
+    expect(s.updates()[0]?.status).toBe('next');
+  });
+
+  it.each(['Status?', 'Any progress?', 'Update?', 'What is happening currently?', 'What’s going on right now?', 'What is the current situation?', 'How far along are we?', 'What are the managers and workers doing?', 'Please give me a quick update.', 'What’s the status of this run?', 'Can I get a quick status update?'])('is immediate even while the answer is being written: %s', (text) => {
+    const s = new Steering('Build it', async () => 'unused');
+    s.close();
+    const update = s.take(text);
+    expect(update).toMatchObject({ status: 'answered', answer: expect.stringMatching(/answer/i) });
+    expect(s.stands(update.id)).toBe(false);
+    expect(s.changes()).toEqual([]);
+    expect(s.take(text, { id: update.id })).toEqual(update);
+    expect(s.updates()).toEqual([update]);
+  });
+
+  it('keeps mixed requests, questions about the result and explicit routes on their usual course', async () => {
+    const taken: string[] = [];
+    const s = new Steering('Build it', async (prompt) => prompt.includes('What is it made of?') ? '{"kind":"next"}' : '{"kind":"change","for":["s1"]}');
+    s.attach({ workParts: () => parts, takeChange: ({ text }) => taken.push(text) });
+    const changes = ['Add a status page', 'What’s going on? Also add tests', 'Give me a status update and fix the logo'];
+    for (const text of changes) s.take(text);
+    s.take('Status?', { as: 'change' });
+    s.take('What is it made of?');
+    s.take('Status?', { as: 'next' });
+    await s.settled();
+    expect(taken).toEqual([...changes, 'Status?']);
+    expect(s.updates().slice(-2).map((u) => u.status)).toEqual(['next', 'next']);
+  });
 });
 
 describe('what a manager said about a change', () => {
