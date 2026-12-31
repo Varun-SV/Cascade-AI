@@ -37,6 +37,18 @@ describe('one page out of a site', () => {
     }
   });
 
+  it('resolves static dependencies from a scoped URL used only by a computed import', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script type="importmap">{"imports":{"theme":"./light.js"},"scopes":{"./config.js?dark":{"theme":"./dark.js"}}}</script><script type="module">const mode = "dark"; import("./config.js?" + mode);</script>',
+      'config.js': 'import "theme"; export default import.meta.url;',
+      'light.js': '1', 'dark.js': '2',
+    }));
+    const modules = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(decoded(modules[SITE + 'config.js']!)).toContain('import "cascade-site/light.js"');
+    expect(modules[SITE + 'config.js?dark']).toBeDefined();
+    expect(decoded(modules[SITE + 'config.js?dark']!)).toBe('import "cascade-site/dark.js"; export default "' + SITE + 'config.js?dark";');
+  });
+
   it('matches an import-map scope against the whole module URL, including the query', async () => {
     const { html } = await bundlePage('index.html', site({
       'index.html': '<script type="importmap">{"imports":{"theme":"./light.js"},"scopes":{"./@shop/config+.js?dark":{"theme":"./dark.js"}}}</script><script type="module">import "./@shop/config+.js?dark";</script>',

@@ -402,6 +402,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // separate from the suffix, and normalize spaces and non-ASCII text as a URL would.
   const moduleName = (path: string): string => `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`;
   const moduleAddresses = new Map<string, string>();
+  const scriptPaths = new Map<string, string>();
   const meta: Record<string, number[]> = {};
   const js: string[] = [];
   /** The text of each module, for those that import each other in a circle. */
@@ -426,6 +427,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   };
   const wire = async (code: string, base: string, suffix = ''): Promise<string> => {
     const address = siteUrl(base) + suffix;
+    if (base !== entry) scriptPaths.set(siteUrl(base), base);
     js.push(code);
     // What a worker loads, from its own folder.
     for (const [, all] of code.matchAll(/\bimportScripts\s*\(([^()]{1,2000})\)/g)) {
@@ -731,6 +733,17 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (!asked.has(path) && !by.exactly(path) && !byData(path) && !within(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
       assets[path] = ''; // one of a circle finds it done
       assets[path] = put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
+      more = true;
+    }
+    // A computed import can select an exact scope without the full URL ever
+    // appearing in a script. Resolve its static dependencies from that URL.
+    // Only prepare variants of scripts already included by the normal file rules.
+    if (loose) for (const [where] of scopes) {
+      const start = where.search(/[?#]/);
+      if (start < 0) continue;
+      const path = scriptPaths.get(where.slice(0, start));
+      if (!path || moduleName(path) + where.slice(start) in modules) continue;
+      await addModule(path, where);
       more = true;
     }
   }

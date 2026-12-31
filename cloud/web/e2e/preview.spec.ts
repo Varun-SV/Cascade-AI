@@ -221,6 +221,7 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
 test('modules keep their URL identity and both stores report saved keys', async ({ page }) => {
   test.setTimeout(120_000);
   const html = `<p id="modules"></p><p id="stores"></p>
+    <script type="importmap">{"imports":{"theme":"./light.js"},"scopes":{"./config.js?dark":{"theme":"./dark.js"}}}</script>
     <script>
       document.querySelector('#stores').textContent = [localStorage, sessionStorage].map(store => {
         store.setItem('cart', '');
@@ -239,11 +240,16 @@ test('modules keep their URL identity and both stores report saved keys', async 
       const load = value => import('./config.js?value=' + value);
       const again = await load('a');
       const c = await load('c#three');
+      const mode = 'dark';
+      const dark = await import('./config.js?' + mode);
+      document.body.dataset.themes = [a.theme, c.default.theme, dark.default.theme].join(' ');
       document.querySelector('#modules').textContent = [a.label, b.label, a === again.default, c.default.label, window.count, left !== right].join(' ');
     </script>`;
   const model = await startModel(answerTo([[
     { name: 'file_write', args: { path: 'index.html', content: html } },
-    { name: 'file_write', args: { path: 'config.js', content: "const url = new URL(import.meta.url); export default { label: url.searchParams.get('value') + url.hash };" } },
+    { name: 'file_write', args: { path: 'config.js', content: "import theme from 'theme'; const url = new URL(import.meta.url); export default { theme, label: url.searchParams.get('value') + url.hash };" } },
+    { name: 'file_write', args: { path: 'light.js', content: 'export default "light";' } },
+    { name: 'file_write', args: { path: 'dark.js', content: 'export default "dark";' } },
     { name: 'file_write', args: { path: 'left.js', content: 'export default {};' } },
     { name: 'file_write', args: { path: 'right.js', content: 'export default {};' } },
     { name: 'file_write', args: { path: 'count.js', content: 'window.count = (window.count || 0) + 1;' } },
@@ -253,6 +259,7 @@ test('modules keep their URL identity and both stores report saved keys', async 
     const site = page.getByRole('region', { name: 'Website preview' }).frameLocator('iframe').frameLocator('iframe');
     await expect(site.locator('#stores')).toHaveText('true false true true / true false true true', { timeout: 90_000 });
     await expect(site.locator('#modules')).toHaveText('a b#two true c#three 2 true', { timeout: 15_000 });
+    await expect(site.locator('body')).toHaveAttribute('data-themes', 'light light dark');
   } finally {
     await model.close();
   }
