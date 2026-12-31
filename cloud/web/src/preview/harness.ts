@@ -818,7 +818,7 @@ function run(input: HarnessInput): void {
       }
     });
     /** Grounds that stand still while the page moves over them: in a picture they are gone, unless they are told where they are. */
-    const still: Array<() => Promise<void>> = [];
+    const still: Array<{ urls: string[]; place: (size: (url: string) => { width: number; height: number } | undefined) => void }> = [];
     /** As text: a browser writes a changed style anew, and loses borders that are only there in parts. */
     const add = (to: Element, css: string): void => { to.setAttribute('style', `${to.getAttribute('style') ?? ''}${css}`); };
     const layers = (list: string): string[] => {
@@ -831,26 +831,25 @@ function run(input: HarnessInput): void {
       const [images, sizes, xs, ys, origins, moves] = ['image', 'size', 'position-x', 'position-y', 'origin', 'attachment'].map((p) => layers(cs.getPropertyValue(`background-${p}`))) as [string[], string[], string[], string[], string[], string[]];
       const box = from.getBoundingClientRect();
       const [left, top] = [box.left + parseFloat(cs.borderLeftWidth), box.top + parseFloat(cs.borderTopWidth)];
-      still.push(async () => {
-        const at = (list: string[], n: number): string => list[n % list.length]!;
-        const out = await Promise.all(images.map(async (image, n) => {
+      const at = (list: string[], n: number): string => list[n % list.length]!;
+      const urls = images.map((image, n) => (at(moves, n) === 'fixed' ? /^url\("?(.*?)"?\)$/s.exec(image)?.[1] : undefined));
+      still.push({ urls: urls.filter((url) => url !== undefined), place: (size) => {
+        const out = images.map((image, n) => {
           if (at(moves, n) !== 'fixed' || image === 'none') return [at(sizes, n), at(xs, n), at(ys, n), at(origins, n)];
           // As large as the window, or in the shape of the picture.
-          const url = /^url\("?(.*?)"?\)$/s.exec(image)?.[1];
-          const own = new Image();
-          if (url) await Promise.race([new Promise<unknown>((ok) => { own.onload = own.onerror = ok; own.src = url; }), wait(1000)]);
-          const shape = own.naturalWidth && own.naturalHeight ? own.naturalWidth / own.naturalHeight : 0;
-          const size = at(sizes, n);
+          const own = urls[n] === undefined ? undefined : size(urls[n]);
+          const shape = own ? own.width / own.height : 0;
+          const how = at(sizes, n);
           const long = (value: string | undefined, of: number): number | undefined => (!value || value === 'auto' ? undefined : [...value.matchAll(/(?:([+-])\s+)?(-?[\d.]+)(px|%)/g)].reduce((sum, [, sign, much, unit]) => sum + (sign === '-' ? -1 : 1) * Number(much) * (unit === '%' ? of / 100 : 1), 0));
-          let [w, h] = size.split(/\s+(?![^(]*\))/).map((one, k) => long(one, k ? innerHeight : innerWidth)) as [number | undefined, number | undefined];
-          if (/^(cover|contain)$/.test(size)) { w = shape ? Math[size === 'cover' ? 'max' : 'min'](innerWidth, innerHeight * shape) : innerWidth; h = shape ? w / shape : innerHeight; }
-          if (w === undefined && h === undefined) [w, h] = shape ? [own.naturalWidth, own.naturalHeight] : [innerWidth, innerHeight];
+          let [w, h] = how.split(/\s+(?![^(]*\))/).map((one, k) => long(one, k ? innerHeight : innerWidth)) as [number | undefined, number | undefined];
+          if (/^(cover|contain)$/.test(how)) { w = shape ? Math[how === 'cover' ? 'max' : 'min'](innerWidth, innerHeight * shape) : innerWidth; h = shape ? w / shape : innerHeight; }
+          if (w === undefined && h === undefined) [w, h] = own ? [own.width, own.height] : [innerWidth, innerHeight];
           w ??= shape ? h! * shape : innerWidth;
           h ??= shape ? w / shape : innerHeight;
           return [`${w}px ${h}px`, `${long(at(xs, n), innerWidth - w)! - left}px`, `${long(at(ys, n), innerHeight - h)! - top}px`, 'padding-box'];
-        }));
+        });
         add(to, `background-attachment:scroll;${['size', 'position-x', 'position-y', 'origin'].map((p, k) => `background-${p}:${out.map((one) => one[k]!).join(', ')};`).join('')}`);
-      });
+      } });
     };
     const unread = new Set<string>();
     const hidden: Element[] = [];
@@ -980,7 +979,6 @@ function run(input: HarnessInput): void {
     const rootStyle = getComputedStyle(document.documentElement);
     const bodyStyle = getComputedStyle(document.body);
     const body = copy(document.body) as Element;
-    for (const one of still) await one();
     aside.remove();
     // Where the picture is taken, also once the page is back where it was.
     const taken = { left: scrollX, top: scrollY };
@@ -1123,6 +1121,24 @@ function run(input: HarnessInput): void {
       // Beside the page: what is done to all of it is not done to them.
       whole.append(over);
     }
+    // How large the pictures are that stand still. What is from elsewhere is read once, for this and to be put in, in the time there is for all.
+    const there = new Map<string, string | null>();
+    const sized = new Map<string, { width: number; height: number }>();
+    await each([...new Set(still.flatMap((one) => one.urls))], async (url) => {
+      let data: string | null = url;
+      if (url.startsWith('https:')) {
+        data = null;
+        there.set(url, null);
+        if (kept.has(new URL(url).host)) return; // that has been said
+        try { const file = await take(url); if (file) data = dataOf(file.bytes, file.type); } catch { without.push(url.slice(0, 300)); }
+        there.set(url, data);
+      }
+      if (data === null) return;
+      const own = new Image();
+      await new Promise((ok) => { own.onload = own.onerror = ok; own.src = data; });
+      if (own.naturalWidth && own.naturalHeight) sized.set(url, { width: own.naturalWidth, height: own.naturalHeight });
+    });
+    for (const one of still) one.place((url) => sized.get(url));
     let xml = new XMLSerializer().serializeToString(whole);
     // The picture is a document of its own: what only this one has an address for goes into it.
     const got = new Map<string, string>();
@@ -1137,6 +1153,9 @@ function run(input: HarnessInput): void {
     const plainly = (as: string): string => as.replace(/&amp;/g, '&');
     await each([...new Set([...xml.matchAll(remote)].map((m) => m[2]!))], async (as) => {
       const url = plainly(as);
+      const had = there.get(url);
+      if (had) got.set(as, had);
+      if (had !== undefined) return;
       try {
         if (kept.has(new URL(url).host)) return; // that has been said
         const file = await take(url);
@@ -1183,7 +1202,12 @@ function run(input: HarnessInput): void {
       );
     }
   });
-  addEventListener('load', () => say({ t: 'loaded', title: document.title.slice(0, 200) }));
+  // A picture from a host that never answers would keep it from ever being loaded. By then it is taken as it stands.
+  let there = false;
+  const ready = (): void => { if (there || !document.body) return; there = true; clearInterval(late); say({ t: 'loaded', title: document.title.slice(0, 200) }); };
+  const begun = performance.now();
+  const late = setInterval(() => { if (performance.now() - begun > 8_000) ready(); }, 500);
+  addEventListener('load', ready);
 }
 
 /** In a check nobody scrolls: what would only appear on the way down is there at once. */

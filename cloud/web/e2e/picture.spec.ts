@@ -57,6 +57,7 @@ const same: Array<[name: string, html: string, plain: string, other: string]> = 
   ['the marks of a list', '<style>li::marker{color:#c33;content:"> "}</style><ul><li>one<li>two</ul>', `<ul style="list-style-type:'> '"><li style="color:#c33"><span style="color:#000">one</span><li style="color:#c33"><span style="color:#000">two</span></ul>`, '<ul><li>one<li>two</ul>'],
   ['drawings with pictures from a host that was allowed', '<svg width="90" height="40"><image href="https://pics.test/dot.svg?new" width="40" height="40"/><image xlink:href="https://pics.test/dot.svg?old" x="45" width="40" height="40"/></svg>', '<svg width="90" height="40"><image href="dot.svg" width="40" height="40"/><image href="dot.svg" x="45" width="40" height="40"/></svg>', '<svg width="90" height="40"></svg>'],
   ['the cover of a video from a host that was allowed', '<video preload="none" width="40" height="40" poster="https://pics.test/dot.svg"></video><input type="image" src="https://pics.test/dot.svg?send">', '<img src="dot.svg"><span style="font-size:0"></span> <img src="dot.svg">'.replace('> <', '><'), '<img width="40" height="40">'],
+  ['a ground that stands still from a host that was allowed', '<style>body{margin:0}div{height:50px;background:center/cover fixed url("https://pics.test/dot.svg")}</style><div></div>', '<style>body{margin:0}div{height:50px;background:center/cover fixed url(dot.svg)}</style><div></div>', '<div></div>'],
   ['a font from a host that was allowed', `<link rel="stylesheet" href="https://pics.test/fonts.css">${mine}`, `<style>${face}</style>${mine}`, mine],
   ['a choice of pictures', `<style>#d{background:image-set("dot.svg" 1x)}</style>${dot}`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
   ['a choice of pictures that a script makes', `${dot}<script>const s = document.createElement('style'); s.textContent = '#d{background:image-set("dot.svg" 1x)}'; document.head.append(s)</script>`, `<style>#d{background:url(dot.svg)}</style>${dot}`, dot],
@@ -235,6 +236,47 @@ test('stylesheets that import others share one queue and one time, and leave som
   // Some did not come in time and are named. The picture beside them did.
   expect(without.length).toBeGreaterThan(0);
   expect(without.filter((one) => !one.endsWith('.css (its fonts)'))).toEqual([]);
+});
+
+test('grounds that stand still are read once, in the same queue and time as all else', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  const asked = new Map<string, number>();
+  let now = { open: 0, most: 0, seen: [] as string[] };
+  // For the page they are there at once. For the picture each takes a second and a half, and twenty of them more than there is.
+  await page.route('https://pics.test/**', async (r) => {
+    const url = r.request().url();
+    if (count(asked, url) > 1) { const mine = now; mine.seen.push(url); mine.most = Math.max(mine.most, ++mine.open); await new Promise((ok) => { setTimeout(ok, 1_500); }); mine.open--; }
+    await r.fulfill({ contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="green"/></svg>' }).catch(() => { /* it was given up */ });
+  });
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const urls = Array.from({ length: 20 }, (_, n) => `https://pics.test/ground.svg?n=${n}`);
+  const { picture, without, took } = await answered(asked, ['/ground.svg?n=0'], () => { now = { open: 0, most: 0, seen: [] }; return page.evaluate(async (html) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture?: string; without?: string[] }> } }).preview;
+    const begun = performance.now();
+    const look = await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { hosts: ['pics.test'] });
+    return { picture: look.picture, without: look.without ?? [], took: performance.now() - begun };
+  }, `<!doctype html>${urls.slice(0, 18).map((url) => `<div style="height:9px;background:url(${url}) center/cover fixed"></div>`).join('')}<div style="height:9px;background:url(${urls[18]}) fixed,url(${urls[19]}) fixed"></div>`); });
+  expect(picture).toMatch(/^data:image\/png/);
+  expect(took).toBeLessThan(9_000);
+  expect(now.most).toBeLessThanOrEqual(6);
+  expect(new Set(now.seen).size).toBe(now.seen.length);
+  expect(without.length).toBeGreaterThan(0);
+  expect(without.every((one) => urls.includes(one))).toBe(true);
+});
+
+test('grounds that stand still and never come do not cost the picture', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.route('https://pics.test/**', () => { /* it never answers */ });
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const { picture, without } = await page.evaluate(async (html) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture?: string; without?: string[] }> } }).preview;
+    const look = await checkPage((await bundlePage('index.html', { files: [{ path: 'index.html', size: html.length }], read: async () => new TextEncoder().encode(html) })).html, { hosts: ['pics.test'] });
+    return { picture: look.picture, without: look.without ?? [] };
+  }, `<!doctype html>${Array.from({ length: 18 }, (_, n) => `<div style="height:9px;background:url(https://pics.test/${n}.svg) center/cover fixed"></div>`).join('')}`);
+  expect(picture).toMatch(/^data:image\/png/);
+  expect(without).toHaveLength(18);
 });
 
 /** What only the browser itself can say how it looks. */
