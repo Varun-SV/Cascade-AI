@@ -144,6 +144,24 @@ describe('one page out of a site', () => {
     expect(order.slice(0, 2)).toEqual(['', 'importmap']);
   });
 
+  it('keeps every JavaScript MIME type external and resolves its imports from the script', async () => {
+    const types = ['application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+      'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2', 'text/javascript1.3',
+      'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript'];
+    const { html, files, missing } = await bundlePage('index.html', site({
+      'index.html': types.map(type => `<script type=" ${type.toUpperCase()} " defer src="js/main.js"></script>`).join('') +
+        '<script id="data" type="text/javascript-template" src="template.txt"></script>',
+      'js/main.js': 'import("./dep.js");', 'js/dep.js': 'export default 1;', 'template.txt': 'template',
+    }));
+    expect(files).toContain('js/dep.js');
+    expect(missing).toEqual([]);
+    const doc = parsed(html);
+    const scripts = doc.querySelectorAll('script[defer][src]');
+    expect(scripts).toHaveLength(types.length);
+    for (const script of scripts) expect(decoded(script.getAttribute('src')!)).toBe('import("cascade-site/js/dep.js");');
+    expect(doc.querySelector('#data')!.textContent).toBe('template');
+  });
+
   it('recognizes module types with mixed case and ASCII whitespace without changing them', async () => {
     const { html, files, missing } = await bundlePage('index.html', site({
       'index.html': '<script type="IMPORTmap">{"imports":{"extra":"./other.js"}}</script><script id="main" type="MODULE" src="js/main.js"></script><script id="inline" type=" \tMoDuLe\n">import "extra";</script>',

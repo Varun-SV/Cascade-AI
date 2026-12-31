@@ -501,12 +501,26 @@ function run(input: HarnessInput): void {
     const siteUrl = (path: string): string => new URL(path.split('/').map((p) => p.replace(/[%?#]/g, encodeURIComponent)).join('/'), input.site).href;
     // Link a worker's static imports, computed imports and runtime URL variants
     // against one registry. In a circle the order depends on the entry module.
-    type Registry = { urls: Map<string, string>; entries: Record<string, string>; files?: Record<string, string>; nested?: boolean };
-    const registry = (): Registry => ({ urls: new Map(), entries: {} });
-    const shared = Object.keys(input.circles).length ? undefined : registry();
+    type Registry = { urls: Map<string, string>; entries: Record<string, string>; files?: Record<string, string>; nested?: boolean; owned: string[]; users: number };
+    const registry = (): Registry => ({ urls: new Map(), entries: {}, owned: [], users: 0 });
+    const cyclic = Object.keys(input.circles).length > 0;
+    let shared: Registry | undefined;
+    // Only scripts need linking. Keep one copy of each immutable file for the page.
+    const resources = new Map<string, string>();
+    const resource = (name: string, bytes: BlobPart, type: string): string => {
+      const url = resources.get(name) ?? address(bytes, type);
+      resources.set(name, url);
+      return url;
+    };
+    const script = (owned: string[], bytes: BlobPart): string => {
+      const url = address(bytes, 'text/javascript');
+      owned.push(url);
+      return url;
+    };
     /** Whether a worker may start others. Those may be modules of the page. */
     let nests = false;
-    const variants = ({ urls, entries }: Registry, bases: string[]): void => {
+    const variants = (graph: Registry, bases: string[]): void => {
+      const { entries } = graph;
       const map = names();
       // New queries and fragments chosen inside a worker need distinct module
       // identities. The fragment of this blob carries the requested site URL.
@@ -519,7 +533,7 @@ function run(input: HarnessInput): void {
         const file = fileOf(path);
         if (!file || file.type !== 'text/javascript') continue;
         const source = insertURL(new TextDecoder().decode(file.bytes), base, input.meta[base], 'globalThis.decodeURIComponent(import.meta.url.split("#")[1])');
-        entries[base] = address(linked(source, map, urls, []), file.type);
+        entries[base] = script(graph.owned, linked(source, map, graph, []));
       }
     };
     const allFiles = (graph: Registry): Record<string, string> => {
@@ -528,14 +542,17 @@ function run(input: HarnessInput): void {
       const { urls } = graph;
       const map = names();
       const files = Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => {
-        const file = fileOf(path)!;
         const name = `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`;
-        // What a script imports has a name, which a worker cannot look up.
-        let url = urls.get(name);
-        const text = !url && file.type === 'text/javascript' ? new TextDecoder().decode(file.bytes) : '';
+        // Consult the cache before decoding a potentially large asset.
+        let url = urls.get(name) ?? resources.get(name);
         if (!url) {
-          const bytes = text.includes('"cascade-site/') ? linked(inRound(name, [name]) ?? text, map, urls, [name]) : file.bytes;
-          urls.set(name, url = address(bytes, file.type));
+          const file = fileOf(path)!;
+          if (file.type !== 'text/javascript') url = resource(name, file.bytes, file.type);
+          else {
+            const text = new TextDecoder().decode(file.bytes);
+            const bytes = text.includes('"cascade-site/') ? linked(inRound(name, [name]) ?? text, map, graph, [name]) : file.bytes;
+            urls.set(name, url = script(graph.owned, bytes));
+          }
         }
         return [siteUrl(path), url];
       }));
@@ -545,8 +562,11 @@ function run(input: HarnessInput): void {
         const path = name.slice('cascade-site/'.length);
         const key = new URL(input.site + path).href;
         if (key in files) continue;
-        const file = fileOf(path);
-        if (input.loose || nests) files[key] = JSON.parse(linked(JSON.stringify(name), map, urls, [])) as string; else if (file) files[key] = address(file.bytes, file.type);
+        if (input.loose || nests) files[key] = JSON.parse(linked(JSON.stringify(name), map, graph, [])) as string;
+        else {
+          const file = fileOf(path);
+          if (file) files[key] = file.type === 'text/javascript' ? script(graph.owned, file.bytes) : resource(name, file.bytes, file.type);
+        }
       }
       if (input.loose || nests) variants(graph, Object.keys(files));
       graph.files = files;
@@ -560,8 +580,8 @@ function run(input: HarnessInput): void {
       if (it?.early.length) problem('error', `Modules of a worker import each other in a circle (${own(name)}). In the preview ${it.early.map(own).join(', ')} may start earlier than in a browser, and miss what others do first.`);
       return it && it.before + it.loads.map((one) => (within.includes(one.name) ? one.still : one.load)).join('') + it.code;
     };
-    /** The code with an address for each module it names. `made` are those of this worker, by name, `within` those it is in the middle of. */
-    const linked = (code: string, map: Record<string, string>, made: Map<string, string>, within: readonly string[]): string => {
+    /** The code with an address for each module it names. `within` are those it is in the middle of. */
+    const linked = (code: string, map: Record<string, string>, graph: Registry, within: readonly string[]): string => {
       if (/\bWorker\b/.test(code)) nests = true;
       return code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
       const name = JSON.parse(quoted) as string;
@@ -570,7 +590,7 @@ function run(input: HarnessInput): void {
       const circle = input.circles[name];
       // An address is only there once its text is. Where a circle closes, something stands in for the module (circle.ts).
       const key = within.includes(name) ? `stand-in ${name}` : name;
-      let url = made.get(key);
+      let url = graph.urls.get(key) ?? resources.get(key);
       if (!url) {
         if (key !== name) {
           if (!circle) {
@@ -579,13 +599,13 @@ function run(input: HarnessInput): void {
             problem('error', `The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
             return quoted;
           }
-          url = address(circle.standIn, 'text/javascript');
+          url = script(graph.owned, circle.standIn);
           if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
         } else {
           const text = inRound(name, [...within, name]) ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
-          url = address(from[1] === 'application/json' ? text : linked(text, map, made, [...within, name]), from[1]!);
+          url = from[1] === 'text/javascript' ? script(graph.owned, linked(text, map, graph, [...within, name])) : resource(name, text, from[1]!);
         }
-        made.set(key, url);
+        graph.urls.set(key, url);
       }
       return JSON.stringify(url);
       });
@@ -593,8 +613,16 @@ function run(input: HarnessInput): void {
     type Addresses = { files: Record<string, string>; entries: Record<string, string> };
     // For a nested worker starting with a new query or fragment, link the
     // variant before its unsuffixed source. A cycle may run both of them.
-    let nestedVariants: Addresses | undefined;
-    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string; main: Addresses; variants?: Addresses }, entry?: string, variant = false): void => {
+    let nestedVariants: Registry | undefined;
+    const about = (self: { close(): void; postMessage(data: unknown): void; importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string; main: Addresses; variants?: Addresses }, entry?: string, variant = false, closing?: string): void => {
+      // A dedicated worker has no close event on its parent. Only the root
+      // signals it is done. Its children may stop independently.
+      if (closing) {
+        const close = self.close.bind(self);
+        const post = self.postMessage.bind(self);
+        post(closing + '.ready');
+        self.close = () => { if (closing) { post(closing); closing = undefined; } close(); };
+      }
       const graph = variant && parts.variants ? parts.variants : parts.main;
       const all = graph.files;
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
@@ -633,7 +661,9 @@ function run(input: HarnessInput): void {
         if (there === real) return Reflect.construct(it, [url, how], by) as object;
         const begin = module ? `(${parts.start})(self, import(${JSON.stringify(there)}));` : `importScripts(${JSON.stringify(there)});`;
         const code = `(${parts.about})(self, ${JSON.stringify(real)}, ${JSON.stringify(site)}, ${parts.from}, ${JSON.stringify(parts)}, ${module ? JSON.stringify(there) : 'undefined'}, ${variant});\n${begin}`;
-        return Reflect.construct(it, [URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), module ? { ...how, type: 'classic' } : how], by) as object;
+        const bootstrap = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        try { return Reflect.construct(it, [bootstrap, module ? { ...how, type: 'classic' } : how], by) as object; }
+        finally { URL.revokeObjectURL(bootstrap); }
       } });
       if (importScripts) self.importScripts = (...urls) => { importScripts.apply(self, urls.map((url) => to(String(url)))); };
       if (Asked) self.Request = new Proxy(Asked, { construct: (it, [what, ...how]: unknown[], by) => Reflect.construct(it, [Asked.prototype.isPrototypeOf(what as object) ? what : whole(String(what)), ...how], by) as object });
@@ -679,6 +709,21 @@ function run(input: HarnessInput): void {
         for (const e of early) self.dispatchEvent(new MessageEvent('message', { data: e.data as unknown, ports: [...e.ports] }));
       }, (e: unknown) => { setTimeout(() => { throw e; }, 0); });
     };
+    // The constructor takes the bootstrap immediately. Imported modules can
+    // still be needed much later, by this worker or one of its descendants.
+    const boot = (code: string, options?: WorkerOptions): Worker => {
+      const url = address(code, 'text/javascript');
+      try { return new Worker_(url, options); }
+      finally { URL.revokeObjectURL(url); }
+    };
+    const running = new WeakMap<Worker, () => void>();
+    const finish = (worker: Worker): void => {
+      const release = running.get(worker);
+      running.delete(worker);
+      release?.();
+    };
+    const terminate = Worker_.prototype.terminate;
+    Worker_.prototype.terminate = function (this: Worker): void { terminate.call(this); finish(this); };
     const made = function (url: string | URL, how?: WorkerOptions): Worker {
       const path = pathOf(String(url));
       if (path === null) return new Worker_(url, how);
@@ -694,24 +739,53 @@ function run(input: HarnessInput): void {
       const text = new TextDecoder().decode(bytes);
       const entry = suffix && !exact ? insertURL(text, base, input.meta[base], JSON.stringify(own)) : text;
       const source = how?.type === 'module' ? inRound(name, [name]) ?? entry : text;
-      const graph = shared ?? registry();
-      const code = linked(source, map, graph.urls, [name]);
-      // That has been said, and it stays silent.
-      if (unable) return new Worker_(address('', 'text/javascript'));
-      // Browsers start no module worker for a page without an origin. A plain one may load the module.
-      const module = how?.type === 'module';
-      const blob = module ? graph.urls.get(name) ?? address(code, 'text/javascript') : undefined;
-      if (blob && (!suffix || exact)) graph.urls.set(name, blob);
-      const urlOfEntry = JSON.stringify(blob);
-      const begin = module ? `(${start})(self, import(${urlOfEntry}));` : code;
-      const main = { files: allFiles(graph), entries: graph.entries };
-      if (!shared && nests && !nestedVariants) {
-        const child = registry();
-        variants(child, Object.keys(main.files));
-        nestedVariants = { files: allFiles(child), entries: child.entries };
+      const held: Registry[] = [];
+      const keep = (graph: Registry): Registry => { held.push(graph); graph.users++; return graph; };
+      const owned: string[] = [];
+      const release = (): void => {
+        for (const graph of held) if (--graph.users === 0) {
+          if (graph === shared) shared = undefined;
+          if (graph === nestedVariants) nestedVariants = undefined;
+          for (const url of graph.owned) URL.revokeObjectURL(url);
+        }
+        for (const url of owned) URL.revokeObjectURL(url);
+      };
+      let started = false;
+      try {
+        const graph = keep(cyclic ? registry() : shared ??= registry());
+        const code = linked(source, map, graph, [name]);
+        if (unable) return boot('');
+        // Browsers start no module worker for a page without an origin. A plain one may load the module.
+        const module = how?.type === 'module';
+        const blob = module ? graph.urls.get(name) ?? script(suffix && !exact ? owned : graph.owned, code) : undefined;
+        if (blob && (!suffix || exact)) graph.urls.set(name, blob);
+        const urlOfEntry = JSON.stringify(blob);
+        const begin = module ? `(${start})(self, import(${urlOfEntry}));` : code;
+        const main = { files: allFiles(graph), entries: graph.entries };
+        let nested: Addresses | undefined;
+        if (cyclic && nests) {
+          const child = keep(nestedVariants ??= registry());
+          if (!child.files) variants(child, Object.keys(main.files));
+          nested = { files: allFiles(child), entries: child.entries };
+        }
+        const parts = { about: String(about), start: String(start), from: String(from), main, variants: nested };
+        const closing = crypto.getRandomValues(new Uint32Array(4)).join('.');
+        const worker = boot(`(${about})(self, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify(parts)}, ${urlOfEntry}, false, ${JSON.stringify(closing)});\n${begin}`, module ? { ...how, type: 'classic' } : how);
+        // A script that did not even parse cannot announce its own close.
+        // After the bootstrap ran, an error need not stop the worker.
+        const failed = (e: ErrorEvent): void => { if (e.isTrusted) finish(worker); };
+        worker.addEventListener('error', failed, true);
+        worker.addEventListener('message', (e) => {
+          if (!e.isTrusted) return;
+          if (e.data === closing + '.ready') { e.stopImmediatePropagation(); worker.removeEventListener('error', failed, true); }
+          if (e.data === closing) { e.stopImmediatePropagation(); finish(worker); }
+        }, true);
+        running.set(worker, release);
+        started = true;
+        return worker;
+      } finally {
+        if (!started) release();
       }
-      const parts = { about: String(about), start: String(start), from: String(from), main, variants: nestedVariants };
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify(parts)}, ${urlOfEntry});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;
@@ -728,14 +802,53 @@ function run(input: HarnessInput): void {
   }) : css));
   // As in bundle.ts (inSets): this function runs in the page, and has nothing but itself.
   const inSets = (css: string): string => (/image-set\(/i.test(css) ? css.replace(/image-set\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\([^()]*\))*\))*\)/gi, (all) => all.replace(/([(,]\s*)("[^"\n]*"|'[^'\n]*')/g, (whole: string, before: string, name: string, at: number) => (/type$/i.test(all.slice(0, at)) || /url$/i.test(all.slice(0, at)) ? whole : `${before}url(${name})`))) : css);
-  const inUrls = (css: string): string => (/url\(/i.test(css) ? css.replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi, (whole: string, a?: string, b?: string, c?: string) => {
-    const ref = a ?? b ?? c ?? '';
-    return asset(ref) === ref ? whole : `url("${asset(ref)}")`;
+  // A quoted caption or custom property can contain text that looks like a URL.
+  const inUrls = (css: string): string => (/url\(/i.test(css) ? css.replace(/"[^"\\\n]*(?:\\[\s\S][^"\\\n]*)*"|'[^'\\\n]*(?:\\[\s\S][^'\\\n]*)*'|url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi, (whole: string, a?: string, b?: string, c?: string) => {
+    const ref = a ?? b ?? c;
+    if (!ref) return whole;
+    const url = asset(ref);
+    return url === ref ? whole : `url("${url}")`;
   }) : css);
   // Styles and fonts that a script makes without an element.
   for (const name of ['insertRule', 'replace', 'replaceSync'] as const) {
     const own = CSSStyleSheet.prototype[name] as (this: CSSStyleSheet, css: string, ...more: unknown[]) => unknown;
     Object.defineProperty(CSSStyleSheet.prototype, name, { value(this: CSSStyleSheet, css: string, ...more: unknown[]) { return own.call(this, inStyle(String(css)), ...more); }, configurable: true, writable: true });
+  }
+  // A declaration edited on a rule has no element mutation for the observer below.
+  // Keep the browser's declaration object so parentRule, priorities and method calls still work.
+  const declaration = CSSStyleDeclaration.prototype;
+  const { setProperty, getPropertyValue } = declaration;
+  const forRule = (style: CSSStyleDeclaration, value: string | null): string | null =>
+    style.parentRule && value != null ? inStyle(String(value)) : value;
+  declaration.setProperty = function (this: CSSStyleDeclaration, ...args: Parameters<typeof setProperty>): void {
+    if (args.length >= 2) args[1] = forRule(this, args[1]);
+    setProperty.apply(this, args);
+  };
+  const cssText = Object.getOwnPropertyDescriptor(declaration, 'cssText');
+  if (cssText?.set) Object.defineProperty(declaration, 'cssText', {
+    ...cssText,
+    set(this: CSSStyleDeclaration, value: string) { cssText.set!.call(this, forRule(this, value)); },
+  });
+  // Named CSS properties can be supplied by the browser without prototype accessors.
+  for (const property of [
+    'background', 'background-image', 'border-image', 'border-image-source', 'mask', 'mask-image', 'mask-border', 'mask-border-source',
+    'list-style', 'list-style-image', 'cursor', 'content', 'clip-path', 'filter', 'backdrop-filter', 'shape-outside', 'offset-path',
+    'fill', 'stroke', 'marker', 'marker-start', 'marker-mid', 'marker-end',
+  ]) {
+    const camel = property.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+    for (const name of new Set([property, camel])) {
+      if (!(name in document.documentElement.style)) continue;
+      const native = Object.getOwnPropertyDescriptor(declaration, name);
+      if (native && (!native.set || !native.configurable)) continue;
+      Object.defineProperty(declaration, name, {
+        configurable: true, enumerable: true,
+        get: native?.get ?? function (this: CSSStyleDeclaration) { return getPropertyValue.call(this, property); },
+        set(this: CSSStyleDeclaration, value: string) {
+          if (native?.set) native.set.call(this, forRule(this, value));
+          else setProperty.call(this, property, forRule(this, value));
+        },
+      });
+    }
   }
   const Face = window.FontFace;
   /** What a font was made of: a browser does not tell that again, and the picture needs it. */
@@ -995,7 +1108,8 @@ function run(input: HarnessInput): void {
     const width = innerWidth;
     const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
     const plain = document.createElement('div');
-    plain.style.cssText = 'all:initial';
+    // A page's !important rules must not become the baseline omitted from every copy.
+    plain.style.cssText = 'all:initial!important';
     // In a place of its own: html may be a grid, which moves what is right in it and makes blocks of it.
     const aside = document.createElement('div');
     aside.style.cssText = 'all:initial!important;display:block!important;position:absolute!important;width:0!important;height:0!important;overflow:hidden!important';
@@ -1027,12 +1141,14 @@ function run(input: HarnessInput): void {
      */
     const scrolled = (from: Element, to: Element, cs: CSSStyleDeclaration): Element => {
       const { scrollLeft: x, scrollTop: y } = from;
-      if ((!x && !y) || from === document.body || !(from instanceof HTMLElement) || from instanceof HTMLTextAreaElement || from instanceof HTMLSelectElement || from instanceof HTMLInputElement) return to;
+      if ((!x && !y) || from === document.body || !(from instanceof HTMLElement) || from instanceof HTMLSelectElement || from instanceof HTMLInputElement) return to;
       const box = document.createElement('div');
       // What is placed by this element has moved, and what is placed by one around it has not.
       const places = cs.position !== 'static' || holds(cs);
       const shift = places ? `position:relative;inset:auto;left:${-x}px;top:${-y}px;margin:0;` : `position:static;margin:${-y}px ${cs.direction === 'rtl' ? x : 0}px 0 ${cs.direction === 'rtl' ? 0 : -x}px;`;
       box.setAttribute('style', `${styleOf(cs)}${/^(inline-)?(flex|grid)$/.test(cs.display) ? `display:${cs.display.replace('inline-', '')}` : 'display:flow-root'};${shift}box-sizing:border-box;width:${from.clientWidth}px;height:${from.clientHeight}px;min-width:0;max-width:none;min-height:0;max-height:none;border:0;overflow:visible;background:none;box-shadow:none;outline:none;float:none;z-index:auto;opacity:1;transform:none;translate:none;rotate:none;scale:none;perspective:none;filter:none;backdrop-filter:none;clip-path:none;mask:none;contain:none;will-change:auto;mix-blend-mode:normal;animation:none;transition:none;`);
+      // The default size of a monospace font may differ from the reference element's.
+      if (from instanceof HTMLTextAreaElement) add(box, `font-size:${cs.fontSize};`);
       // As text: a browser that reads and writes a style that begins with `all` leaves some of it out.
       setAttribute.call(to, 'style', `${getAttribute.call(to, 'style')!}display:${cs.display.startsWith('inline') ? 'inline-block' : 'block'};box-sizing:border-box;width:${from.offsetWidth}px;height:${from.offsetHeight}px;padding:0;`);
       const cp = getAttribute.call(to, 'data-cp');
@@ -1209,7 +1325,11 @@ function run(input: HarnessInput): void {
       }
       if (from instanceof SVGElement && /^(defs|symbol)$/.test(from.localName)) return drawing(from);
       let to: Element;
-      if (from instanceof HTMLCanvasElement || from instanceof HTMLVideoElement) {
+      // A serialized textarea starts at the beginning of its value. Give its
+      // scrolled text a real box that can be moved inside the field instead.
+      const shiftedText = from instanceof HTMLTextAreaElement && (from.scrollTop !== 0 || from.scrollLeft !== 0);
+      if (shiftedText) to = document.createElement('div');
+      else if (from instanceof HTMLCanvasElement || from instanceof HTMLVideoElement) {
         to = document.createElement('img');
         // Until it plays, a video shows its cover; it may not even have a picture of its own yet.
         const cover = from instanceof HTMLVideoElement && from.paused && !from.played.length && !from.currentTime ? getAttribute.call(from, 'poster')?.trim().replace(/^\/\//, 'https://') : null;
@@ -1243,7 +1363,7 @@ function run(input: HarnessInput): void {
       for (const { name: one } of [...to.attributes]) if (!/^(?:[a-z_][\w.-]*|xlink:href|xml:space)$/i.test(one) || /^on/i.test(one)) to.removeAttribute(one);
       // Text that is cut after some lines needs to be laid out as it was. A table's own height counts its caption, which it then has twice.
       const more = `${cs.webkitLineClamp && cs.webkitLineClamp !== 'none' ? 'display:-webkit-box;-webkit-box-orient:vertical;' : ''}${from instanceof HTMLTableElement && from.caption ? 'height:auto;' : ''}${bare(from, cs) ? 'scrollbar-width:none;' : ''}`;
-      to.setAttribute('style', styleOf(cs) + native(from, cs) + more + stuck(from, cs) + pinned(from, cs));
+      to.setAttribute('style', styleOf(cs) + (shiftedText ? '' : native(from, cs)) + more + stuck(from, cs) + pinned(from, cs));
       if (cs.backgroundAttachment.includes('fixed') && cs.backgroundImage !== 'none' && from !== document.body) standing(from, to, cs);
       apart(from, [to]);
       const rule = rulesFor(to, count);
@@ -1272,7 +1392,7 @@ function run(input: HarnessInput): void {
       const inside = insides.get(from) ?? from.shadowRoot;
       const slotted = from instanceof HTMLSlotElement ? from.assignedNodes({ flatten: true }) : [];
       const into = scrolled(from, to, cs);
-      if (from instanceof HTMLTextAreaElement) to.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) into.appendChild(k); }
+      if (from instanceof HTMLTextAreaElement) into.textContent = from.value; else for (const c of inside?.childNodes ?? (slotted.length ? slotted : from.childNodes)) { const k = copy(c); if (k) into.appendChild(k); }
       if (inFront(from)) {
         const behind = document.createElement('div');
         behind.setAttribute('style', `${styleOf(getComputedStyle(from, '::backdrop'))}display:block;position:fixed;inset:auto;left:0;top:${scrollY}px;width:${innerWidth}px;height:${innerHeight}px;`);

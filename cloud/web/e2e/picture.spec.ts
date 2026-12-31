@@ -30,6 +30,7 @@ const used = icon('<use href="#i"/>') + icon('<use href="#i"/>', 'color:#0aa;fil
 const mine = '<style>p{font:30px Mine,monospace}</style><p>Fonts differ</p>';
 
 const same: Array<[name: string, html: string, plain: string, other: string]> = [
+  ['a broad important rule that matches the element measuring defaults', `<style>div:nth-of-type(1){background-color:red!important}</style>${dot}`, `<style>#d{background-color:red}</style>${dot}`, dot],
   ['a page from right to left', `<html dir="rtl"><body>${text}`, `<html><body dir="rtl">${text}`, `<html><body>${text}`],
   ['a narrow page from right to left', `<html dir="rtl"><body style="max-width:200px;margin:0">${text}`, `<html><body dir="rtl" style="max-width:200px;margin:0 0 0 auto">${text}`, `<html dir="rtl"><body>${text}`],
   ['a list that is scrolled', `${box(rows(0, 20))}<script>b.scrollTop = 300</script>`, box(rows(10, 20)), box(rows(0, 20))],
@@ -284,6 +285,27 @@ test('grounds that stand still and never come do not cost the picture', async ({
   expect(without).toHaveLength(18);
 });
 
+test('a classic ECMAScript file runs after parsing and imports from its own directory', async ({ page }) => {
+  await page.route('http://pictures.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  await page.evaluate(async () => {
+    const { bundlePage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; outerPage: (html: string) => string } }).preview;
+    const files: Record<string, string> = {
+      'index.html': '<!doctype html><script type="text/ecmascript" defer src="js/main.js"></script><p>Parsed</p>',
+      'js/main.js': 'const p = document.querySelector("p"); import("./dep.js").then(m => p.textContent += m.default);',
+      'js/dep.js': 'export default " and loaded";',
+    };
+    const { html } = await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) });
+    const frame = document.createElement('iframe');
+    frame.title = 'Preview';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.srcdoc = outerPage(html);
+    document.body.append(frame);
+  });
+  await expect(page.frameLocator('iframe[title="Preview"]').frameLocator('iframe').locator('p')).toHaveText('Parsed and loaded');
+});
+
 test('document.write loads local scripts in parser order with their original URLs', async ({ page }) => {
   await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
   await page.goto('http://pictures.test/');
@@ -311,6 +333,52 @@ test('document.write loads local scripts in parser order with their original URL
   const title = 'https://site.invalid/helper.js?a=1&b=2#here|./helper.js?a=1&b=2#here|a > b|second|0|<script src=helper.js></script>';
   expect(result).toEqual({ title, problems: [], blocked: [] });
   await expect(page.frameLocator('iframe[title="Preview"]').frameLocator('iframe').locator('body')).toHaveText(title, { useInnerText: true });
+});
+
+test('edits to existing CSS rules load local pictures in the live page and its snapshot', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const result = await page.evaluate(async (hero) => {
+    const { bundlePage, checkPage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string; problems: string[]; blocked: string[] }>; outerPage: (html: string) => string } }).preview;
+    const cards = '<style>div{display:inline-block;width:40px;height:40px}</style>' + '<div></div>'.repeat(6);
+    const bundle = async (styles: string) => {
+      const files: Record<string, string> = { 'index.html': `<!doctype html>${cards}${styles}`, 'hero.svg': hero };
+      return (await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html;
+    };
+    // The first !important rule also matches the hidden div used to measure defaults.
+    const html = await bundle(`<style id="rules">div:nth-of-type(1){}div:nth-of-type(2){}div:nth-of-type(3){}div:nth-of-type(4){}div:nth-of-type(5){}div:nth-of-type(6){}</style>
+      <script>
+        const [one, two, three, four, five, six] = document.getElementById('rules').sheet.cssRules;
+        const value = 'url("hero.svg")';
+        one.style.setProperty('background-image', value, 'important');
+        two.style.backgroundImage = value;
+        three.style['background-image'] = value;
+        four.style.cssText = 'background:' + value;
+        five.style = 'background:' + value;
+        six.style.background = value;
+        document.body.dataset.priority = one.style.getPropertyPriority('background-image');
+        const detached = document.createElement('span').style;
+        detached.backgroundImage = value;
+        document.body.dataset.detached = detached.backgroundImage;
+        one.style.setProperty('--caption', '"url(hero.svg)"');
+        document.body.dataset.caption = one.style.getPropertyValue('--caption');
+      </script>`);
+    const frame = document.createElement('iframe');
+    frame.title = 'Preview';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.srcdoc = outerPage(html);
+    document.body.append(frame);
+    const { picture, problems, blocked } = await checkPage(html, { width: 300, height: 70 });
+    const plain = await checkPage(await bundle('<style>div{background:url(hero.svg)}</style>'), { width: 300, height: 70 });
+    return { same: picture === plain.picture, problems, blocked };
+  }, DOT);
+  const site = page.frameLocator('iframe[title="Preview"]').frameLocator('iframe');
+  await expect(site.locator('body')).toHaveAttribute('data-priority', 'important');
+  await expect(site.locator('body')).toHaveAttribute('data-detached', 'url("hero.svg")');
+  await expect(site.locator('body')).toHaveAttribute('data-caption', '"url(hero.svg)"');
+  expect(await site.locator('div').evaluateAll((cards) => cards.map((d) => getComputedStyle(d).backgroundImage.includes('data:image/svg+xml')))).toEqual([true, true, true, true, true, true]);
+  expect(result).toEqual({ same: true, problems: [], blocked: [] });
 });
 
 test('snapshot counter styles cannot request unapproved symbols', async ({ page }) => {
@@ -449,6 +517,85 @@ test('module workers keep URL identities in circular and computed imports, direc
   } finally {
     await new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections(); });
   }
+});
+
+for (const cycle of [true, false]) test(`worker churn shares files and releases scripts${cycle ? ' with a module cycle' : ''}`, async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const files = {
+    'index.html': `<!doctype html><body><pre></pre>${cycle ? '<script type="module">import "./a.js"</script>' : ''}<script>
+      const live = new Map(), create = URL.createObjectURL, revoke = URL.revokeObjectURL;
+      let copies = 0, duplicates = 0, answer = '', messages = 0;
+      const report = () => {
+        document.querySelector('pre').textContent = JSON.stringify({answer, copies, live: [...live.values()].sort(), duplicates, messages});
+      };
+      URL.createObjectURL = blob => {
+        const url = create(blob);
+        live.set(url, blob.type);
+        if (blob.type === 'application/octet-stream') copies++;
+        return url;
+      };
+      URL.revokeObjectURL = url => {
+        if (!live.delete(url)) duplicates++;
+        revoke(url);
+        report();
+      };
+      const ask = (worker, value) => new Promise((ok, no) => {
+        worker.onmessage = e => { messages++; ok(e.data); };
+        worker.onerror = e => no(new Error(e.message));
+        worker.postMessage(value);
+      });
+      (async () => {
+        // These both start a nested worker. One still needs its files after the others have stopped.
+        const first = new Worker('parent.js', {type: 'module'});
+        const last = new Worker('parent.js', {type: 'module'});
+        await Promise.all([ask(first, 'ready'), ask(last, 'ready')]);
+        first.terminate();
+        try { new Worker('plain.js', {type: 'invalid'}); } catch {}
+        const errored = w => new Promise(ok => { w.onerror = e => { e.preventDefault(); ok(); }; });
+        await errored(new Worker('broken.js'));
+        // A runtime exception can leave a working listener behind.
+        const survivor = new Worker('survivor.js');
+        await errored(survivor);
+        if (await ask(survivor, 'read') !== 1) throw new Error('lost dependency');
+        survivor.terminate();
+        for (let i = 0; i < 6; i++) {
+          const w = new Worker('plain.js?run=' + i, i % 2 ? {type: 'module'} : {});
+          await ask(w, i < 2 ? 'close' : 'ping');
+          if (i >= 2) { w.terminate(); w.terminate(); }
+        }
+        answer = await ask(last, 'read');
+        last.terminate();
+        report();
+      })().catch(e => { answer = String(e); report(); });
+    </script>`,
+    ...(cycle ? { 'a.js': 'import "./b.js";', 'b.js': 'import "./a.js";' } : {}),
+    'broken.js': 'function {',
+    'survivor.js': `onmessage = async () => postMessage((await import('./' + 'helper.js')).value); throw new Error('recoverable');`,
+    'plain.js': 'onmessage = e => { postMessage("done"); if (e.data === "close") close(); };',
+    'parent.js': `const child = new Worker('child.js?x', {type: 'module'});
+      child.onmessage = e => postMessage(e.data);
+      onmessage = e => child.postMessage(e.data);`,
+    'child.js': `onmessage = async e => {
+      if (e.data === 'ready') return postMessage('ready');
+      const bytes = await (await fetch('payload.bin')).arrayBuffer();
+      postMessage((await import('./' + 'helper.js')).value + bytes.byteLength);
+    };`,
+    'helper.js': 'export const value = 1;',
+    'payload.bin': 'x'.repeat(65536),
+  };
+  await page.evaluate(async (files: Record<string, string>) => {
+    const { bundlePage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; outerPage: (html: string) => string } }).preview;
+    const { html } = await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) });
+    const frame = document.createElement('iframe');
+    frame.title = 'Preview';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.srcdoc = outerPage(html);
+    document.body.append(frame);
+  }, files);
+  const report = page.frameLocator('iframe[title="Preview"]').frameLocator('iframe').locator('pre');
+  await expect(report).toHaveText(JSON.stringify({ answer: 65537, copies: 1, live: ['application/octet-stream'], duplicates: 0, messages: 10 }));
 });
 
 test('a page goes on where the preview cannot give it all that a browser does', async ({ page }) => {
@@ -643,6 +790,15 @@ const own: Array<[name: string, html: string]> = [
   ['grounds that stand still', `<style>body{margin:0;height:600px;background:linear-gradient(red,blue) fixed}div{margin:20px;height:50px;border:3px solid;background:center/cover fixed url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Ccircle cx='40' cy='40' r='30' fill='green'/%3E%3C/svg%3E")}div+div{background:right 10px top 30px/50% auto no-repeat fixed linear-gradient(90deg,#fff,#000),#fc0}</style><div></div><div></div>`],
   ['a page whose body is smaller than what is in it', '<style>body{margin:0;width:100px;height:30px;overflow:hidden}div{width:300px;height:90px;background:#c33}</style><div></div>'],
   ['a list that can be scrolled', '<div style="width:150px;height:80px;overflow:auto;border:1px solid"><p style="height:200px;margin:0;background:#c33">Text that needs all of the room there is in it</p></div>'],
+  ['a textarea scrolled to its latest wrapped lines', `<textarea id="log" rows="3" cols="18">Old</textarea><script>
+    log.value = ['First', 'Second', 'Third', 'The latest entry wraps onto the next line', 'Last'].join('\\n');
+    log.scrollTop = log.scrollHeight;
+  </script>`],
+  ['a textarea scrolled along and down', `<textarea wrap="off" id="code" style="font:16px/22px monospace;padding:6px;border:2px solid #36c;width:150px;height:64px;resize:none">First
+Second
+0123456789 &lt;section&gt; contents
+0123456789 &lt;/section&gt;
+Last</textarea><script>code.scrollTop = 37; code.scrollLeft = 93;</script>`],
   ['custom counter styles in list markers and generated text', `<style>
     @counter-style check { system: cyclic; symbols: "✓"; suffix: " "; }
     @media screen { @supports (display: grid) { @layer tags {

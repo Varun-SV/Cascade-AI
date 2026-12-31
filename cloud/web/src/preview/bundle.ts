@@ -66,6 +66,8 @@ const extension = (path: string): string => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.t
 /** Pictures, sounds and fonts. */
 const isPicture = (path: string): boolean => /^(image|video|audio|font)\//.test(MIME[extension(path)] ?? '');
 const isData = (path: string): boolean => /\.(json|csv|tsv|txt|md|xml|svg|html?|geojson)$/i.test(path);
+/** The JavaScript MIME types in the HTML standard, including legacy aliases. */
+const JAVASCRIPT_TYPE = /^(?:(?:application|text)\/(?:x-)?(?:javascript|ecmascript)|text\/(?:javascript1\.[0-5]|jscript|livescript))$/;
 
 /** Other files that name some: a 3D model its parts and pictures, a playlist its pieces, a drawn font its letters. */
 const isList = (path: string): boolean => /\.(gltf|obj|mtl|dae|fnt|atlas|tmx|m3u8?|mpd|ya?ml|toml|webmanifest)$/i.test(path);
@@ -628,7 +630,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     // which may leave a whitespace-padded module inactive.
     const type = (el.getAttribute('type') ?? '').replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase();
     const module = type === 'module';
-    const classic = !type || type.includes('javascript');
+    const classic = !type || JAVASCRIPT_TYPE.test(type);
     const src = el.getAttribute('src');
     if (src === null) {
       // A plain script can load modules as well, with import().
