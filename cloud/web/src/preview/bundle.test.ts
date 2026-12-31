@@ -144,6 +144,22 @@ describe('one page out of a site', () => {
     expect(order.slice(0, 2)).toEqual(['', 'importmap']);
   });
 
+  it('recognizes module types with mixed case and ASCII whitespace without changing them', async () => {
+    const { html, files, missing } = await bundlePage('index.html', site({
+      'index.html': '<script type="IMPORTmap">{"imports":{"extra":"./other.js"}}</script><script id="main" type="MODULE" src="js/main.js"></script><script id="inline" type=" \tMoDuLe\n">import "extra";</script>',
+      'js/main.js': 'import "./dep.js";', 'js/dep.js': 'export const n = 1;', 'other.js': '',
+    }));
+    expect(files.sort()).toEqual(['index.html', 'js/dep.js', 'js/main.js', 'other.js']);
+    expect(missing).toEqual([]);
+    const doc = parsed(html);
+    const map = JSON.parse(doc.querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(decoded(map['cascade-site/js/main.js']!)).toBe('import "cascade-site/js/dep.js";');
+    expect(doc.querySelector('#main')!.textContent).toBe('import "cascade-site/js/main.js";');
+    expect(doc.querySelector('#main')!.getAttribute('type')).toBe('MODULE');
+    expect(doc.querySelector('#inline')!.getAttribute('type')).toBe(' \tMoDuLe\n');
+    expect(doc.querySelector('#inline')!.textContent).toBe('import "cascade-site/other.js";');
+  });
+
   it('discovers a worker resolved beside the original module, including a mapped name', async () => {
     const { html, files, missing } = await bundlePage('site/index.html', site({
       'site/index.html': '<script type="importmap">{"imports":{"job":"./jobs/work.js"}}</script><script type="module" src="js/main.js"></script>',
@@ -508,6 +524,34 @@ import(name); import('left-pad'); import.meta.url;`;
       'fonts/own.woff2': 'F', 'fonts/other.ttf': 'O', 'models/cup.glb': 'G', 'models/other.glb': 'no', 'x.wasm': 'W', 'notes.bin': 'B', 'other.bin': 'no', 'attached/x.bin': 'no',
     }));
     expect(files.sort()).toEqual(['fonts/other.ttf', 'fonts/own.woff2', 'index.html', 'models/cup.glb', 'notes.bin', 'x.wasm']);
+  });
+
+  it('decodes CSS escapes in imports and local URLs before resolving them', async () => {
+    const { html, files, missing } = await bundlePage('index.html', site({
+      'index.html': '<link rel="stylesheet" href="css/main.css">',
+      'css/main.css': String.raw`@import "theme\20 one.css" screen; @import url(sub/other\ sheet.css);
+        a{background:url("hero\20 image.svg")} b{background:url(hero\000020 image.svg)}
+        i{background:image-set("a\"b.png" 1x, url(icon\(2\).png) 2x)}`,
+      'css/theme one.css': 'p{color:red}', 'css/sub/other sheet.css': String.raw`u{background:url('../hero\ image.svg')}`,
+      'css/hero image.svg': 'H', 'css/a"b.png': 'A', 'css/icon(2).png': 'I',
+    }));
+    expect(missing).toEqual([]);
+    expect(files.sort()).toEqual(['css/a"b.png', 'css/hero image.svg', 'css/icon(2).png', 'css/main.css', 'css/sub/other sheet.css', 'css/theme one.css', 'index.html']);
+    const css = decoded(parsed(html).querySelector('link')!.getAttribute('href')!);
+    expect(css).toContain('@media screen{p{color:red}}');
+    expect(css.match(/data:image\/svg\+xml;base64,SA==/g)).toHaveLength(3);
+    expect(css).toContain('image-set(url("data:image/png;base64,QQ==") 1x, url("data:image/png;base64,SQ==") 2x)');
+  });
+
+  it('keeps escaped remote CSS URLs remote and escapes CSS fragments when embedding a local file', async () => {
+    const { html, missing } = await bundlePage('index.html', site({
+      'index.html': String.raw`<style>a{background:url("\2f /example.test/hero\20 image.svg")} b{background:url("hero.svg#icon\22 \3c ")} </style>`,
+      'hero.svg': 'H',
+    }));
+    expect(missing).toEqual([]);
+    const css = parsed(html).querySelector('style')!.textContent!;
+    expect(css).toContain(String.raw`url("https:\2f /example.test/hero\20 image.svg")`);
+    expect(css).toContain(String.raw`url("data:image/svg+xml;base64,SA==#icon\22 \3c ")`);
   });
 
   it('takes addresses in quotes with brackets in them', async () => {

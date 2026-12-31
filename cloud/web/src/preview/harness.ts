@@ -499,41 +499,18 @@ function run(input: HarnessInput): void {
   if (Worker_) {
     const address = (bytes: BlobPart, type: string): string => URL.createObjectURL(new Blob([bytes], { type }));
     const siteUrl = (path: string): string => new URL(path.split('/').map((p) => p.replace(/[%?#]/g, encodeURIComponent)).join('/'), input.site).href;
-    // A worker started with a runtime suffix is a separate module. Its dependencies
-    // keep their own URLs even when they import the entry file without that suffix.
-    const entries: Record<string, string> = {};
-    let files: Record<string, string> | undefined;
-    /** The addresses of modules for all workers. One of its own where some import each other in a circle: there it matters who is asked first. */
-    const shared = new Map<string, string>();
+    // Link a worker's static imports, computed imports and runtime URL variants
+    // against one registry. In a circle the order depends on the entry module.
+    type Registry = { urls: Map<string, string>; entries: Record<string, string>; files?: Record<string, string>; nested?: boolean };
+    const registry = (): Registry => ({ urls: new Map(), entries: {} });
+    const shared = Object.keys(input.circles).length ? undefined : registry();
     /** Whether a worker may start others. Those may be modules of the page. */
     let nests = false;
-    let nested = false;
-    const allFiles = (): Record<string, string> => {
-      if (files && nested === nests) return files;
-      nested = nests;
+    const variants = ({ urls, entries }: Registry, bases: string[]): void => {
       const map = names();
-      files = Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => {
-        const file = fileOf(path)!;
-        const name = `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`;
-        // What a script imports has a name, which a worker cannot look up.
-        let url = shared.get(name);
-        const text = !url && file.type === 'text/javascript' ? new TextDecoder().decode(file.bytes) : '';
-        if (text.includes('"cascade-site/')) shared.set(name, url = address(linked(inRound(name, [name]) ?? text, map, shared, [name]), file.type));
-        return [siteUrl(path), url ?? address(file.bytes, file.type)];
-      }));
-      // Its modules can be read as files, and where a name is made while it runs, imported from there as well.
-      for (const name of Object.keys(map)) {
-        if (!name.startsWith('cascade-site/')) continue;
-        const path = name.slice('cascade-site/'.length);
-        const key = new URL(input.site + path).href;
-        if (key in files) continue;
-        const file = fileOf(path);
-        if (input.loose || nests) files[key] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[key] = address(file.bytes, file.type);
-      }
       // New queries and fragments chosen inside a worker need distinct module
       // identities. The fragment of this blob carries the requested site URL.
-      const dependencies = Object.keys(input.circles).length ? new Map<string, string>() : shared;
-      if (input.loose || nests) for (const base of Object.keys(files)) {
+      for (const base of bases) {
         if (/[?#]/.test(base) || entries[base]) continue;
         const path = pathOf(base);
         if (!path) continue;
@@ -542,8 +519,37 @@ function run(input: HarnessInput): void {
         const file = fileOf(path);
         if (!file || file.type !== 'text/javascript') continue;
         const source = insertURL(new TextDecoder().decode(file.bytes), base, input.meta[base], 'globalThis.decodeURIComponent(import.meta.url.split("#")[1])');
-        entries[base] = address(linked(source, map, dependencies, []), file.type);
+        entries[base] = address(linked(source, map, urls, []), file.type);
       }
+    };
+    const allFiles = (graph: Registry): Record<string, string> => {
+      if (graph.files && graph.nested === nests) return graph.files;
+      graph.nested = nests;
+      const { urls } = graph;
+      const map = names();
+      const files = Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => {
+        const file = fileOf(path)!;
+        const name = `cascade-site/${path.replace(/[%?#]/g, encodeURIComponent)}`;
+        // What a script imports has a name, which a worker cannot look up.
+        let url = urls.get(name);
+        const text = !url && file.type === 'text/javascript' ? new TextDecoder().decode(file.bytes) : '';
+        if (!url) {
+          const bytes = text.includes('"cascade-site/') ? linked(inRound(name, [name]) ?? text, map, urls, [name]) : file.bytes;
+          urls.set(name, url = address(bytes, file.type));
+        }
+        return [siteUrl(path), url];
+      }));
+      // Its modules can be read as files, and where a name is made while it runs, imported from there as well.
+      for (const name of Object.keys(map)) {
+        if (!name.startsWith('cascade-site/')) continue;
+        const path = name.slice('cascade-site/'.length);
+        const key = new URL(input.site + path).href;
+        if (key in files) continue;
+        const file = fileOf(path);
+        if (input.loose || nests) files[key] = JSON.parse(linked(JSON.stringify(name), map, urls, [])) as string; else if (file) files[key] = address(file.bytes, file.type);
+      }
+      if (input.loose || nests) variants(graph, Object.keys(files));
+      graph.files = files;
       return files;
     };
     let unable = false;
@@ -584,13 +590,19 @@ function run(input: HarnessInput): void {
       return JSON.stringify(url);
       });
     };
-    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string; entries: Record<string, string> }, entry?: string): void => {
+    type Addresses = { files: Record<string, string>; entries: Record<string, string> };
+    // For a nested worker starting with a new query or fragment, link the
+    // variant before its unsuffixed source. A cycle may run both of them.
+    let nestedVariants: Addresses | undefined;
+    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string; main: Addresses; variants?: Addresses }, entry?: string, variant = false): void => {
+      const graph = variant && parts.variants ? parts.variants : parts.main;
+      const all = graph.files;
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
       const to = (url: string): string => all[whole(url)] ?? all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
-      const moduleAt = (url: string): string => {
-        if (all[url]) return all[url]!;
+      const moduleAt = (url: string, { files, entries } = graph): string => {
+        if (files[url]) return files[url]!;
         const base = url.split(/[?#]/)[0]!;
-        const blob = parts.entries[base] ?? all[base];
+        const blob = entries[base] ?? files[base];
         return blob ? blob + '#' + encodeURIComponent(url) : url;
       };
       // A worker has its own module URLs, without the document's import maps.
@@ -616,10 +628,11 @@ function run(input: HarnessInput): void {
       if (Inner) self.Worker = new Proxy(Inner, { construct: (it, [url, how]: [unknown, WorkerOptions?], by) => {
         const real = whole(String(url));
         const module = how?.type === 'module';
-        const there = module ? moduleAt(real) : to(real);
+        const variant = module && !parts.main.files[real] && !!parts.variants;
+        const there = module ? moduleAt(real, variant ? parts.variants : parts.main) : to(real);
         if (there === real) return Reflect.construct(it, [url, how], by) as object;
         const begin = module ? `(${parts.start})(self, import(${JSON.stringify(there)}));` : `importScripts(${JSON.stringify(there)});`;
-        const code = `(${parts.about})(self, ${JSON.stringify(all)}, ${JSON.stringify(real)}, ${JSON.stringify(site)}, ${parts.from}, ${JSON.stringify(parts)});\n${begin}`;
+        const code = `(${parts.about})(self, ${JSON.stringify(real)}, ${JSON.stringify(site)}, ${parts.from}, ${JSON.stringify(parts)}, ${module ? JSON.stringify(there) : 'undefined'}, ${variant});\n${begin}`;
         return Reflect.construct(it, [URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), module ? { ...how, type: 'classic' } : how], by) as object;
       } });
       if (importScripts) self.importScripts = (...urls) => { importScripts.apply(self, urls.map((url) => to(String(url)))); };
@@ -681,14 +694,24 @@ function run(input: HarnessInput): void {
       const text = new TextDecoder().decode(bytes);
       const entry = suffix && !exact ? insertURL(text, base, input.meta[base], JSON.stringify(own)) : text;
       const source = how?.type === 'module' ? inRound(name, [name]) ?? entry : text;
-      const code = linked(source, map, Object.keys(input.circles).length ? new Map() : shared, [name]);
+      const graph = shared ?? registry();
+      const code = linked(source, map, graph.urls, [name]);
       // That has been said, and it stays silent.
       if (unable) return new Worker_(address('', 'text/javascript'));
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
-      const urlOfEntry = module ? JSON.stringify(address(code, 'text/javascript')) : 'undefined';
+      const blob = module ? graph.urls.get(name) ?? address(code, 'text/javascript') : undefined;
+      if (blob && (!suffix || exact)) graph.urls.set(name, blob);
+      const urlOfEntry = JSON.stringify(blob);
       const begin = module ? `(${start})(self, import(${urlOfEntry}));` : code;
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from), entries })}, ${urlOfEntry});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
+      const main = { files: allFiles(graph), entries: graph.entries };
+      if (!shared && nests && !nestedVariants) {
+        const child = registry();
+        variants(child, Object.keys(main.files));
+        nestedVariants = { files: allFiles(child), entries: child.entries };
+      }
+      const parts = { about: String(about), start: String(start), from: String(from), main, variants: nestedVariants };
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify(parts)}, ${urlOfEntry});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;
@@ -1157,6 +1180,24 @@ function run(input: HarnessInput): void {
       apart(from, copies);
       return to;
     };
+    const rulesFor = (to: Element, at: number) => (which: string, css: string): void => {
+      to.setAttribute('data-cp', String(at));
+      pseudo += `[data-cp="${at}"]${which}{${css}}`;
+    };
+    const generated = (from: Element, rule: ReturnType<typeof rulesFor>, viewport = false): void => {
+      for (const which of ['::before', '::after']) {
+        const ps = getComputedStyle(from, which);
+        if (!ps.content || ps.content === 'none' || ps.content === 'normal') continue;
+        let css = styleOf(ps);
+        // In the picture the viewport spans the full page. Keep either edge
+        // of a fixed label relative to the screen that is being captured.
+        if (viewport && ps.position === 'fixed') {
+          if (ps.top !== 'auto') css += `top:calc(${ps.top} + ${scrollY}px);`;
+          if (ps.bottom !== 'auto') css += `bottom:calc(${ps.bottom} + ${Math.max(0, full - innerHeight) - scrollY}px);`;
+        }
+        rule(which, css);
+      }
+    };
     const copy = (from: Node): Node | null => {
       if (from.nodeType === 3) return from.cloneNode();
       if (!(from instanceof Element) || from === aside || from === mark || ++count > 6000 || /^(script|noscript|style|link|meta|title|iframe|template|object|embed|source|track)$/i.test(from.tagName)) return null;
@@ -1198,7 +1239,6 @@ function run(input: HarnessInput): void {
       if (from instanceof HTMLInputElement && from.type === 'image' && from.src) to.setAttribute('src', from.src.startsWith('https:') && !from.src.startsWith(input.site) ? from.src : getAttribute.call(from, 'src')!);
       if (from instanceof HTMLOptionElement) to.toggleAttribute('selected', from.selected);
       if (from instanceof HTMLInputElement) { to.setAttribute('value', from.value); if (from.checked) to.setAttribute('checked', ''); else to.removeAttribute('checked'); }
-      const at = count;
       // In XML a name may not have in it what one in HTML may, as in @click="…". Of attributes only a few are seen anyway.
       for (const { name: one } of [...to.attributes]) if (!/^(?:[a-z_][\w.-]*|xlink:href|xml:space)$/i.test(one) || /^on/i.test(one)) to.removeAttribute(one);
       // Text that is cut after some lines needs to be laid out as it was. A table's own height counts its caption, which it then has twice.
@@ -1206,7 +1246,7 @@ function run(input: HarnessInput): void {
       to.setAttribute('style', styleOf(cs) + native(from, cs) + more + stuck(from, cs) + pinned(from, cs));
       if (cs.backgroundAttachment.includes('fixed') && cs.backgroundImage !== 'none' && from !== document.body) standing(from, to, cs);
       apart(from, [to]);
-      const rule = (which: string, css: string): void => { to.setAttribute('data-cp', String(at)); pseudo += `[data-cp="${at}"]${which}{${css}}`; };
+      const rule = rulesFor(to, count);
       // The mixed state has no HTML attribute. Keep the input's box and draw the
       // native square and dash inside it. A page with appearance:none draws its own.
       if (from instanceof HTMLInputElement && from.type === 'checkbox' && from.indeterminate && cs.appearance !== 'none') {
@@ -1220,10 +1260,7 @@ function run(input: HarnessInput): void {
         add(to, 'appearance:none;background:none;line-height:0;text-align:center;' + (cs.position === 'static' ? 'position:relative;' : ''));
         rule('::before', `content:"";display:inline-block;width:${side}px;height:${side}px;margin-block:${(parseFloat(cs.height) - side) / 2}px;background:${fill};border-radius:2px;`);
         rule('::after', `content:"";position:absolute;inset:0;mask:url("data:image/svg+xml,${dash}") center/contain no-repeat;background:${disabled ? 'light-dark(#ededed,Field)' : 'Field'};`);
-      } else for (const which of ['::before', '::after']) {
-        const ps = getComputedStyle(from, which);
-        if (ps.content && ps.content !== 'none' && ps.content !== 'normal') rule(which, styleOf(ps));
-      }
+      } else generated(from, rule);
       if (firsts && !/^(inline|flex|grid|none|contents)$/.test(cs.display)) for (const which of ['::first-letter', '::first-line']) {
         const ps = getComputedStyle(from, which);
         const css = props.filter((p) => /^(color|font-(size|family|weight|style|variant.*)|float|line-height|letter-spacing|text-(transform|decoration-line|shadow)|background-(color|image)|(margin|padding)-(top|right|bottom|left)|border-(top|right|bottom|left)-(width|style|color))$/.test(p) && ps.getPropertyValue(p) !== (/^(color|font|line-height|letter|text-(transform|shadow))/.test(p) ? cs.getPropertyValue(p) : base.get(p))).map((p) => `${p}:${ps.getPropertyValue(p)};`).join('');
@@ -1244,7 +1281,13 @@ function run(input: HarnessInput): void {
       }
       return to;
     };
-    const rootStyle = getComputedStyle(document.documentElement);
+    const root = document.documentElement;
+    const rootStyle = getComputedStyle(root);
+    const transformed = [rootStyle.transform, rootStyle.translate, rootStyle.rotate, rootStyle.scale, rootStyle.perspective].some((v) => v && v !== 'none');
+    // Give html its own box when its generated content sits on either side of body.
+    const page = document.createElement('div');
+    generated(root, rulesFor(page, 0), !transformed);
+    const wrapped = transformed || page.hasAttribute('data-cp');
     const bodyStyle = getComputedStyle(document.body);
     const body = copy(document.body) as Element;
     aside.remove();
@@ -1376,13 +1419,10 @@ function run(input: HarnessInput): void {
     // A transformed root needs its original box for the origin, percentage shifts
     // and the placement of its children. Its bounding rectangle already includes
     // the transform. Keep the canvas background outside that box.
-    const root = document.documentElement;
-    const transformed = [rootStyle.transform, rootStyle.translate, rootStyle.rotate, rootStyle.scale, rootStyle.perspective].some((v) => v && v !== 'none');
     const box = transformed ? { left: root.offsetLeft, top: root.offsetTop, width: root.offsetWidth, height: root.offsetHeight } : root.getBoundingClientRect();
     const px = (name: string): number => parseFloat(rootStyle.getPropertyValue(name)) || 0;
     const [x0, y0] = transformed ? [box.left, box.top] : [box.left + scrollX, box.top + scrollY];
-    const page = transformed ? document.createElement('div') : body;
-    if (transformed) {
+    if (wrapped) {
       // On the empty reference element even the default origin computes to 0 0.
       page.setAttribute('style', styleOf(rootStyle) + `transform-origin:${rootStyle.transformOrigin};perspective-origin:${rootStyle.perspectiveOrigin};background:none;filter:none;opacity:1;overflow:visible;` + (rootStyle.display === 'block' ? 'display:flow-root;' : ''));
       page.append(body);
@@ -1412,7 +1452,7 @@ function run(input: HarnessInput): void {
     sheet.style.cssText += `left:${Math.min(0, l)}px;top:${Math.min(0, t)}px;width:${width - Math.min(0, l) - Math.min(0, r)}px;height:${high - Math.min(0, t) - Math.min(0, b)}px;border-width:${[t, r, b, l].map((one) => `${Math.max(0, one)}px`).join(' ')};`;
     for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-blend-mode']) sheet.style.setProperty(p, from.getPropertyValue(p));
     ground.append(sheet);
-    if (!transformed && ['top', 'right', 'bottom', 'left'].some((side) => px(`border-${side}-width`))) {
+    if (!wrapped && ['top', 'right', 'bottom', 'left'].some((side) => px(`border-${side}-width`))) {
       const line = document.createElement('div');
       line.style.cssText = `all:initial;position:absolute;z-index:-1;box-sizing:border-box;left:${x0}px;top:${y0}px;width:${box.width}px;height:${box.height}px;`;
       for (const p of props) if (/^border-/.test(p)) line.style.setProperty(p, rootStyle.getPropertyValue(p));
@@ -1420,7 +1460,7 @@ function run(input: HarnessInput): void {
     }
     // Some pages become dark by this.
     for (const p of ['filter', 'opacity']) ground.style.setProperty(p, rootStyle.getPropertyValue(p));
-    ground.append(page);
+    ground.append(wrapped ? page : body);
     const whole = document.createElement('div');
     whole.style.cssText = 'all:initial;display:block;position:relative;';
     whole.append(ground);

@@ -351,7 +351,7 @@ test('import.meta.resolve uses the original module URL and its import map', asyn
   await page.addScriptTag({ content: code });
   const files = {
     'site/index.html': `<!doctype html><script type="importmap">{"imports":{"job":"./other.js","lib/":"./assets/","classic":"./tasks/plain.js?second"},"scopes":{"./js/":{"job":"./tasks/run.js?mode=dark#one"}}}</script>
-      <pre></pre><script type="module" src="./js/main.js"></script>`,
+      <pre></pre><script type="MoDuLe" src="./js/main.js"></script>`,
     'site/js/main.js': `const resolve = import.meta.resolve;
       const ask = url => new Promise(ok => { new Worker(url, { type: 'module' }).onmessage = e => ok(e.data); });
       let unknown = false;
@@ -393,7 +393,10 @@ test('module workers keep URL identities in circular and computed imports, direc
         document.body.appendChild(document.createElement('pre')).textContent = JSON.stringify(values);
       });
     </script>`,
-    'self.js': `const me = import.meta.url;
+    'helper.js': 'self.initialized = (self.initialized || 0) + 1; export const marker = {};',
+    'self.js': `import { marker } from './helper.js';
+      export { marker };
+      const me = import.meta.url;
       export const instance = self.started = (self.started || 0) + 1;
       export const url = me;
       if (instance === 1) onmessage = async () => {
@@ -401,6 +404,8 @@ test('module workers keep URL identities in circular and computed imports, direc
         const base = await import(me.split(/[?#]/)[0]);
         const other = await import(new URL('#second', me));
         postMessage([same.instance, base.instance, other.instance, new URL(other.url).hash, (await import(me)).instance]);
+        const computed = await import('./' + 'helper.js');
+        postMessage([marker === computed.marker, marker === base.marker, marker === other.marker, self.initialized]);
         postMessage(null);
       };`,
     'relay.js': `const child = new Worker('self.js?mode=dark#first', { type: 'module' });
@@ -425,8 +430,9 @@ test('module workers keep URL identities in circular and computed imports, direc
     if (!address || typeof address === 'string') throw new Error('No worker fixture port');
     await page.goto(`http://127.0.0.1:${address.port}/index.html`);
     const native = JSON.parse(await page.locator('pre').innerText());
+    const oneHelper = [true, true, true, 1];
     expect(native).toEqual([['', '?mode=dark'], ['', '?mode=dark'],
-      [[1, 1, 2, '#second', 1]], [[1, 2, 3, '#second', 1]], [[1, 2, 3, '#second', 1]]]);
+      [[1, 1, 2, '#second', 1], oneHelper], [[1, 2, 3, '#second', 1], oneHelper], [[1, 2, 3, '#second', 1], oneHelper]]);
 
     await page.addScriptTag({ content: code });
     await page.evaluate(async (files) => {
@@ -619,6 +625,14 @@ const own: Array<[name: string, html: string]> = [
   ['a page that html puts in the middle', '<style>html{display:grid;place-items:center;min-height:100vh;background:#eee}body{margin:0;width:120px;height:60px;background:#c33;position:relative;top:9px}p{margin:10px;height:20px;background:#fff}</style><p></p>'],
   ['a page that html puts to the end', '<style>html{display:flex;justify-content:flex-end;padding:12px}body{margin:5px;width:120px;background:#c33;transform:translateX(-9px)}</style><p>Text</p>'],
   ['a page with a line and room around it', '<style>html{border:6px solid #36c;padding:10px;max-width:200px;margin:0 auto}body{background:#c33}</style><p>Text</p>'],
+  ['generated content on the root alongside the body', `<style>
+    html{border:4px solid #36c;padding:8px;background:#eee}
+    html::before{content:"Draft";position:fixed;right:8px;top:12px;padding:6px;background:#fc0}
+    html::after{content:"End";display:block;background:#3c3}
+    body{margin:0;width:160px;background:#eee}
+    body::before{content:"Start ";color:#c33}
+  </style>Text`],
+  ['generated content on a transformed root', '<style>html{transform:scale(.75);transform-origin:0 0}html::before{display:block;content:"";height:24px;background:#36c}body{margin:0}</style>Text'],
   ['a scaled root with its origin at the corner', '<style>html{transform:scale(.5);transform-origin:0 0;background:#fea}body{margin:0}div{width:200px;height:200px;background:#c33}</style><div></div>'],
   ['a translated and scaled root with an offset origin', '<style>html{width:240px;height:160px;margin:10px auto;border:4px solid #36c;transform:translate(30px,18px) scale(.5);transform-origin:50% 25%;display:grid;place-items:center}body{margin:0;width:100px;height:60px;background:#c33}div{height:18px;background:#060}</style><div></div>'],
   ['a root with separate translate and scale', '<style>html{width:200px;height:100px;translate:25% 20%;scale:.5}body{margin:0}div{width:120px;height:80px;background:#36c}</style><div></div>'],
@@ -687,6 +701,8 @@ test('further down, what stays on screen is on that screen', async ({ page }) =>
   expect(it).not.toBe(await picture(floor, 2));
   // Also where html turns all colours round.
   const bar = '<header style="position:fixed;top:0;left:0;width:400px;height:30px;background:#36c"></header>';
+  const ends = '<style>html::before,html::after{content:"";position:fixed;left:0;width:400px;height:30px;background:#36c}html::before{top:0}html::after{bottom:0}</style>';
+  expect(await picture(ends + floor, 2)).toBe(await picture(bar + floor + bar.replace('top:0', 'bottom:0'), 2));
   expect(await picture(`<style>html{filter:invert(1);background:#fff}</style>${bar}${floor}`, 2)).toBe(await picture(`<style>html{filter:invert(1);background:#fff}</style>${floor}${bar.replace('fixed;top:0', 'absolute;top:200px')}`, 2));
   // A ground that stands still is there on every screen.
   const ground = 'linear-gradient(#c33 50%,#36c 50%) no-repeat';

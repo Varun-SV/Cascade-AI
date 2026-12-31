@@ -148,12 +148,26 @@ export function resolveRef(ref: string, base: string): string | null {
   return out.join('/') || null;
 }
 
-/** An address in a style. In quotes it may have brackets in it: url("hero (1).png"). */
-const CSS_URL = /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)/gi;
+/** Quoted CSS strings can contain escaped quotes and line continuations. An
+ * unquoted URL can also contain an escaped bracket or space, including the
+ * optional whitespace terminating up to six hexadecimal digits. */
+// Match ordinary text in runs so long data URLs do not use a stack frame per character.
+const CSS_STRING = /"[^"\\\r\n\f]*(?:\\(?:\r\n|[\s\S])[^"\\\r\n\f]*)*"|'[^'\\\r\n\f]*(?:\\(?:\r\n|[\s\S])[^'\\\r\n\f]*)*'/;
+const CSS_BARE = /(?=[^"'()\s])[^"'()\\\s]*(?:\\(?:[a-f\d]{1,6}(?:\r\n|[ \t\r\n\f])|[^\r\n\f])[^"'()\\\s]*)*/;
+const CSS_URL = new RegExp(String.raw`url\(\s*(${CSS_STRING.source}|${CSS_BARE.source})\s*\)`, 'gi');
+const CSS_IMPORT = new RegExp(String.raw`@import\s+(?:${CSS_URL.source}|(${CSS_STRING.source}))([^;{}]{0,1000})(?:;|$)`, 'gi');
 /** A choice of pictures by the screen. In it, an address may stand in quotes alone, which is the same as within url(). What stands in type() is none. */
-const CSS_SET = /image-set\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\((?:[^()"']|"[^"\n]*"|'[^'\n]*'|\([^()]*\))*\))*\)/gi;
-const inSets = (css: string): string => css.replace(CSS_SET, (all) => all.replace(/([(,]\s*)("[^"\n]*"|'[^'\n]*')/g, (whole, before: string, name: string, at: number) => (/type$/i.test(all.slice(0, at)) || /url$/i.test(all.slice(0, at)) ? whole : `${before}url(${name})`)));
-const CSS_IMPORT = /@import\s+(?:url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)|"([^"\n]*)"|'([^'\n]*)')([^;{}]{0,1000})(?:;|$)/gi;
+const CSS_SET = new RegExp(String.raw`image-set\((?:[^()"']|${CSS_STRING.source}|\((?:[^()"']|${CSS_STRING.source}|\([^()]*\))*\))*\)`, 'gi');
+const CSS_CHOICE = new RegExp(String.raw`([(,]\s*)(${CSS_STRING.source})`, 'g');
+const inSets = (css: string): string => css.replace(CSS_SET, (all) => all.replace(CSS_CHOICE, (whole, before: string, name: string, at: number) => (/type$/i.test(all.slice(0, at)) || /url$/i.test(all.slice(0, at)) ? whole : `${before}url(${name})`)));
+
+const unquote = (token: string): string => /^["']/.test(token) ? token.slice(1, -1) : token;
+/** Resolve the decoded name but keep the original spelling for external URLs. */
+const cssRef = (token: string): string => unquote(token).replace(/\\(?:([a-f\d]{1,6})(?:\r\n|[ \t\r\n\f])?|\r\n|[\r\n\f]|([\s\S]))/gi, (_, hex?: string, literal?: string) => {
+  if (!hex) return literal ?? '';
+  const point = parseInt(hex, 16);
+  return !point || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff) ? '\ufffd' : String.fromCodePoint(point);
+});
 
 /** What stands behind an `@import`'s address, as rules around the sheet: its layer, what must be supported, and for which media. */
 export function aroundImport(rest: string, sheet: string): string {
@@ -325,18 +339,19 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     return out + text.slice(at);
   };
   /** `//host/a.png` takes its scheme from where it stands. What is given as data has none, so it is written out. */
-  const inFull = (ref: string): string => (/^\s*\/\//.test(ref) ? `https:${ref.trim()}` : ref);
+  const inFull = (ref: string, raw = ref): string => (/^\s*\/\//.test(ref) ? `https:${raw.trim()}` : raw);
   const css = async (text: string, base: string, seen: readonly string[] = []): Promise<string> => {
     const own = inSets(text);
     const imports: Array<{ from: number; to: number; keep?: string; inner?: string; rest?: string }> = [];
     for (const m of own.matchAll(CSS_IMPORT)) {
       const at = { from: m.index!, to: m.index! + m[0].length };
-      const ref = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!;
+      const token = m[1] ?? m[2]!;
+      const ref = cssRef(token);
       const path = find(ref, base);
-      if (path === null) { imports.push({ ...at, keep: m[0].replace(ref, () => inFull(ref)) }); continue; }
+      if (path === null) { imports.push({ ...at, keep: m[0].replace(unquote(token), (raw) => inFull(ref, raw)) }); continue; }
       if (!sizes.has(path)) missing.add(path);
       // One in a circle is there already.
-      if (seen.includes(path) || !sizes.has(path)) imports.push({ ...at, keep: '' }); else imports.push({ ...at, inner: await css(await textOf(path), path, [...seen, path]), rest: m[6]! });
+      if (seen.includes(path) || !sizes.has(path)) imports.push({ ...at, keep: '' }); else imports.push({ ...at, inner: await css(await textOf(path), path, [...seen, path]), rest: m[3]! });
     }
     // An import counts only before all rules. So where one leads elsewhere, here or further within, none is put in as rules.
     const elsewhere = imports.some(({ keep, inner }) => Boolean(keep) || /@import\b/i.test(inner ?? ''));
@@ -348,9 +363,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     }
     whole += own.slice(done);
     return replaceAll(whole, CSS_URL, async (m) => {
-      const ref = m[1] ?? m[2] ?? m[3]!;
+      const ref = cssRef(m[1]!);
       const url = await asData(ref, base);
-      return url ? `url("${url}")` : m[0].replace(ref, () => inFull(ref));
+      // A decoded fragment must stay inside both the CSS string and the style element.
+      return url ? `url("${url.replace(/["\\<\r\n\f]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' ')}")` : m[0].replace(unquote(m[1]!), (raw) => inFull(ref, raw));
     });
   };
 
@@ -608,11 +624,15 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   }
 
   for (const el of everywhere('script')) {
-    const module = el.getAttribute('type') === 'module';
+    // Normalize for discovery only. Keep the original type for the browser,
+    // which may leave a whitespace-padded module inactive.
+    const type = (el.getAttribute('type') ?? '').replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase();
+    const module = type === 'module';
+    const classic = !type || type.includes('javascript');
     const src = el.getAttribute('src');
     if (src === null) {
       // A plain script can load modules as well, with import().
-      if (module || !el.getAttribute('type') || /javascript/i.test(el.getAttribute('type')!)) el.textContent = inScript(await wire(el.textContent ?? '', entry)); else js.push(el.textContent ?? '');
+      if (module || classic) el.textContent = inScript(await wire(el.textContent ?? '', entry)); else js.push(el.textContent ?? '');
       continue;
     }
     const path = find(src, entry);
@@ -622,7 +642,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       const name = await addModule(path, src);
       el.removeAttribute('src');
       el.textContent = `import ${JSON.stringify(name)};`;
-    } else if (el.getAttribute('type') && !/javascript/i.test(el.getAttribute('type')!)) {
+    } else if (!classic) {
       // For a script that reads it, such as Babel for JSX: it takes the text as well as an address.
       const text = await textOf(path);
       js.push(text);
