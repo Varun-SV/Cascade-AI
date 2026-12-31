@@ -1131,7 +1131,17 @@ function run(input: HarnessInput): void {
     if (top !== was) { scrollTo({ top, behavior: 'instant' }); await wait(150); }
     // The last screen is often less than one. A window cannot go further than the end of the page, so it shows some of the one before.
     if (top && scrollY && scrollY !== top) { top = scrollY; height = innerHeight; }
-    for (const a of document.getAnimations?.() ?? []) { try { a.finish(); } catch { a.cancel(); } }
+    for (const animation of document.getAnimations?.() ?? []) {
+      // A loop has no final frame. Even when playing backwards, keep the
+      // visible iteration instead of jumping to the start or removing it.
+      try {
+        if (animation.playbackRate !== 0 && animation.effect?.getComputedTiming().endTime !== Infinity) {
+          animation.finish();
+          continue;
+        }
+      } catch { /* A timeline can also reject finish(). */ }
+      try { animation.pause(); } catch { /* Leave its current styles intact. */ }
+    }
     const width = innerWidth;
     const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
     const plain = document.createElement('div');

@@ -18,6 +18,7 @@ const rows = (from: number, to: number): string => Array.from({ length: to - fro
 const box = (inner: string): string => `<div id="b" style="width:200px;height:90px;overflow:hidden;position:relative">${inner}</div>`;
 const text = '<p>שלום world, 123!</p><div style="display:flex;gap:5px"><i style="width:40px;height:20px;background:red"></i><i style="width:40px;height:20px;background:blue"></i></div>';
 const dot = '<div style="width:90px;height:90px" id="d"></div>';
+const indicator = '<div id="lamp" style="width:30px;height:30px;background:#36c"></div>';
 const css = 'h2{color:#a00;margin:10px}';
 const face = '@font-face{font-family:Mine;src:url(mine.woff2)}';
 /** Three icons out of one collection: in the colours of where they are, of a style, and of their own. */
@@ -30,6 +31,15 @@ const used = icon('<use href="#i"/>') + icon('<use href="#i"/>', 'color:#0aa;fil
 const mine = '<style>p{font:30px Mine,monospace}</style><p>Fonts differ</p>';
 
 const same: Array<[name: string, html: string, plain: string, other: string]> = [
+  ['a visible indicator with an infinite animation',
+    `<style>@keyframes visible{from,to{opacity:1}}#lamp{opacity:0;animation:visible 1s infinite}</style>${indicator}`,
+    indicator, `<style>#lamp{opacity:0}</style>${indicator}`],
+  ['an infinite animation paused during its second iteration',
+    `${indicator}<script>const motion=lamp.animate([{transform:'translateX(0)'},{transform:'translateX(80px)'}],{duration:1000,iterations:Infinity});motion.pause();motion.playbackRate=-1;motion.currentTime=1250;</script>`,
+    `<style>#lamp{transform:translateX(20px)}</style>${indicator}`, indicator],
+  ['the final frame of a finite animation',
+    `<style>@keyframes enter{from{opacity:0}to{opacity:1}}#lamp{animation:enter 60s forwards}</style>${indicator}`,
+    indicator, `<style>#lamp{opacity:0}</style>${indicator}`],
   ['a document language with a local override',
     '<html lang="tr"><body><p style="text-transform:uppercase">istanbul <span lang="en">istanbul</span></p>',
     '<p>İSTANBUL <span>ISTANBUL</span></p>', '<p>ISTANBUL <span>ISTANBUL</span></p>'],
