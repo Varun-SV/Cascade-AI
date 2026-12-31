@@ -348,6 +348,27 @@ describe('web files changed by a script in this run', () => {
     expect(await changes()).toEqual({ changed: [] });
   });
 
+  it.each([
+    { name: 'direct nested reference', boot: false, root: false, remove: 'site/app.js', affected: true },
+    { name: 'nested module import', boot: true, root: false, remove: 'site/app.js', affected: true },
+    { name: 'root script removed with a nested fallback', boot: false, root: true, remove: 'app.js', affected: true },
+    { name: 'nested script shadowed by the root', boot: false, root: true, remove: 'site/app.js', affected: false },
+  ])('resolves /app.js as it was before deletion ($name)', async ({ boot, root, remove, affected }) => {
+    const { sandbox, call, changes } = setup({
+      'site/about.html': boot ? '<script type="module" src="boot.js"></script>' : '<script src="/app.js"></script>',
+      'site/app.js': 'nested', 'site/index.html': '<p>Unrelated</p>',
+      ...(boot ? { 'site/boot.js': 'import "/app.js"' } : {}),
+      ...(root ? { 'app.js': 'root' } : {}),
+    });
+    await call('shell', { command: `rm ${remove}`, remove });
+    const { changed } = await changes();
+    expect(changed).toEqual([remove]);
+    vi.mocked(sandbox.read).mockClear(); // The script tracker read the file while it still existed.
+    const result = await call('_pages', { touched: changed });
+    expect(sandbox.read).not.toHaveBeenCalledWith(remove);
+    expect(JSON.parse(result.output)).toEqual(affected ? ['site/about.html'] : []);
+  });
+
   it('tracks both sides of a rename and drops dependencies created and removed in this run', async () => {
     const { call, changes } = setup({ 'about.html': '<script src="app.js">', 'app.js': 'old' });
     await call('shell', { remove: 'app.js', writes: { 'renamed.js': 'old' } });

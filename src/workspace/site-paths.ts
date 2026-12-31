@@ -13,17 +13,21 @@ export function resolveRef(ref: string, base: string): string | null {
 
 /** Local paths the preview can load. Absolute paths try the workspace first, then the
  * page's enclosing folders, nearest first, for a site in a subfolder. */
-export function siteResolver(entry: string, files: { has(path: string): boolean }) {
+export function siteResolver(entry: string, files: { has(path: string): boolean }, former?: ReadonlySet<string>) {
   return (ref: string, base = entry): string | null => {
     const path = resolveRef(ref, base);
     if (path === null || files.has(path)) return path;
     if (!ref.trim().startsWith('/')) return path;
     const folders = entry.split('/').slice(0, -1);
+    // A former location is useful for reporting a missing file only after
+    // exhausting the live alternatives. It must never hide a surviving copy.
+    let missing = former?.has(path) ? path : undefined;
     for (let n = folders.length; n > 0; n--) {
       const there = [...folders.slice(0, n), path].join('/');
       if (files.has(there)) return there;
+      if (!missing && former?.has(there)) missing = there;
     }
-    return path;
+    return missing ?? path;
   };
 }
 
@@ -58,6 +62,7 @@ export async function includeAssetPages(
   read: (path: string) => Promise<Uint8Array | null>, remaining = 2 * 1024 * 1024,
 ): Promise<void> {
   const changed = new Set(assets);
+  const locations = { has: (path: string) => sizes.has(path) || changed.has(path) };
   const unmatched = new Set(assets);
   const include = (page: string, paths: Set<string>) => {
     for (const path of paths) if (changed.has(path)) { selected.add(page); unmatched.delete(path); }
@@ -81,7 +86,7 @@ export async function includeAssetPages(
         const bytes = await read(path);
         cache.set(path, bytes ? new TextDecoder().decode(bytes) : '');
       }
-      const links = pageReferences(page, cache.get(path)!, sizes, path);
+      const links = pageReferences(page, cache.get(path)!, locations, path);
       include(page, links);
       for (const file of links) pending.add(file);
     }

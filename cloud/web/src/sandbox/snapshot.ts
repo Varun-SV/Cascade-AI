@@ -112,13 +112,14 @@ async function look(
   const number = (name: string) => (typeof input[name] === 'number' && Number.isInteger(input[name]) && (input[name] as number) > 0 ? input[name] as number : undefined);
   if (/\.html?$/i.test(hit.path)) {
     // As the user has it before them, with what the site keeps.
-    const { html, missing: bundled, unbuilt, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
+    const former = Array.isArray(input['changed']) ? new Set<string>(input['changed']) : undefined;
+    const { html, missing: bundled, unbuilt, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, former, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
     const width = number('width');
     const screen = number('page');
     const seen = await deps.webPage(html, { signal, hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}), ...(input['press'] === true ? { press: true } : {}) });
     const drawn = await deps.image(Uint8Array.from(atob(seen.picture.split(',')[1]!), (c) => c.charCodeAt(0)));
     const fit = await encodeToFit(drawn);
-    const missing = missingFiles(hit.path, files, bundled, seen.failedResources);
+    const missing = missingFiles(hit.path, files, bundled, seen.failedResources, former);
     return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens, notes: pageNotes(seen, missing, unbuilt), faults: pageFaults(seen, missing, unbuilt) };
   }
   const bytes = await sandbox.read(hit.path);

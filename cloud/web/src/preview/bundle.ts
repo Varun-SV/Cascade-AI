@@ -52,6 +52,8 @@ export interface SitePage {
 
 export interface SiteSource {
   files: readonly SandboxFile[];
+  /** Former locations for missing-file reports. Never used to read files. */
+  former?: ReadonlySet<string>;
   read(path: string): Promise<Uint8Array>;
   /** What the user gave (sandbox.ts). Without it, only what lies where such files are put is known as theirs. */
   given?(): Promise<ReadonlyMap<string, string>>;
@@ -143,10 +145,10 @@ export { resolveRef };
 
 /** A failed load can also be a corrupt file or a blocked URL. Only a local
  * path absent from the file list counts as missing. Never read it to find out. */
-export function missingFiles(entry: string, files: SiteSource['files'], bundled: string[], failed: readonly string[] = []): string[] {
+export function missingFiles(entry: string, files: SiteSource['files'], bundled: string[], failed: readonly string[] = [], former?: ReadonlySet<string>): string[] {
   if (!failed.length) return bundled;
   const listed = new Set(files.map((file) => file.path));
-  const find = siteResolver(entry, listed);
+  const find = siteResolver(entry, listed, former);
   const missing = new Set(bundled);
   for (const ref of failed) {
     const path = find(ref);
@@ -299,7 +301,7 @@ const inScript = (text: string): string => {
 
 export async function bundlePage(entry: string, source: SiteSource, most = MAX_MADE_BYTES): Promise<SitePage> {
   const sizes = new Map(source.files.map((f) => [f.path, f.size]));
-  const find = siteResolver(entry, sizes);
+  const find = siteResolver(entry, sizes, source.former);
   const missing = new Set<string>();
   const cache = new Map<string, Promise<Uint8Array>>();
   let weight = 0;

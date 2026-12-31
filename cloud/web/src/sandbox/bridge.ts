@@ -39,6 +39,9 @@ async function changedPages(sandbox: BrowserSandbox, touched: unknown, closed: (
 
   // A sandbox may be a VM with a slow serial port. Bound the search and read one page at a time.
   const sizes = new Map(files.map((f) => [f.path, f.size]));
+  // Include deleted locations when finding consumers. Only files still in
+  // the sandbox have a size and can actually be read.
+  const locations = { has: (path: string) => sizes.has(path) || changed.has(path) };
   const refs = new Map<string, Set<string>>();
   const active = () => !closed() && sandbox.life === life;
   const read = async (path: string) => active() ? sandbox.read(path).catch(() => null) : null;
@@ -49,7 +52,7 @@ async function changedPages(sandbox: BrowserSandbox, touched: unknown, closed: (
     if (size > remaining) continue;
     remaining -= size;
     const bytes = await read(page);
-    refs.set(page, bytes ? pageReferences(page, new TextDecoder().decode(bytes), sizes) : new Set());
+    refs.set(page, bytes ? pageReferences(page, new TextDecoder().decode(bytes), locations) : new Set());
   }
   await includeAssetPages(selected, assets, pages, refs, sizes, read, remaining);
   if (!active()) return [];
@@ -112,7 +115,8 @@ export function attachSandboxBridge(
     const id = frame.id;
     // The server's own call, not a tool of the run's: a picture of a file, for view_image.
     if (frame.tool === '_snapshot') {
-      void snapshotFile(sandbox, frame.input ?? {}, ...(hooks.snapshot ? [hooks.snapshot] : [])).then(
+      const input = frame.input?.press === true ? { ...frame.input, changed: run.scripts.paths() } : frame.input ?? {};
+      void snapshotFile(sandbox, input, ...(hooks.snapshot ? [hooks.snapshot] : [])).then(
         (snap) => { if (open.get(msg.key) === run) send(msg.key, { t: 'result', id, ok: true, output: JSON.stringify(snap) }); },
         (err: unknown) => { if (open.get(msg.key) === run) send(msg.key, { t: 'result', id, ok: false, error: err instanceof Error ? err.message : String(err) }); },
       );

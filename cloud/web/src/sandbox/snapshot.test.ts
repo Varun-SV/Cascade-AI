@@ -100,6 +100,22 @@ describe('snapshotFile', () => {
     expect(snap.faults).toEqual(['It uses site/no.png, which is not there.', 'It uses site/late file.js, which is not there.']);
   });
 
+  it('reports a removed dependency under the nested site without reading it or shadowing a surviving copy', async () => {
+    const text = (value: string) => new TextEncoder().encode(value);
+    const page = { 'site/about.html': text('<script src="/app.js"></script>') };
+    const input = { path: 'site/about.html', press: true, changed: ['site/app.js'] };
+    const box = sandbox(page);
+    const result = await snapshotFile(box, input, deps());
+    expect(result.faults).toContain('It uses site/app.js, which is not there.');
+    expect(box.read.mock.calls).toEqual([['site/about.html']]);
+    const root = sandbox({ ...page, 'app.js': text('window.loaded = true') });
+    expect((await snapshotFile(root, input, deps())).faults).toEqual(['ReferenceError: x']);
+    expect(root.read.mock.calls).toEqual([['site/about.html'], ['app.js']]);
+    const nested = sandbox({ ...page, 'site/app.js': text('window.loaded = true') });
+    expect((await snapshotFile(nested, { ...input, changed: ['app.js'] }, deps())).faults).toEqual(['ReferenceError: x']);
+    expect(nested.read.mock.calls).toEqual([['site/about.html'], ['site/app.js']]);
+  });
+
   it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {
     const text = (t: string) => new TextEncoder().encode(t);
     const image = '.cascade/inputs/r2/image-1.png';
