@@ -247,6 +247,17 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(out).toEqual([1, '<!-- <script>', true, true]);
   });
 
+  it('shares the cached entry source only when a script asks for it', async () => {
+    const source = async (code: string) => {
+      const files = site({ 'site/index.html': `<a href="index.html">Back to home</a><script>${code}</script>` });
+      const { html } = await bundlePage('site/index.html', files);
+      expect(files.read).toHaveBeenCalledTimes(1);
+      return parsed(html).querySelector('script')!.textContent!;
+    };
+    expect(await source('fetch("index.html")')).toContain('Back to home');
+    expect(await source('console.log("hello")')).not.toContain('Back to home');
+  });
+
   it('hands over the pictures and data that scripts name, and only those', async () => {
     const { html } = await bundlePage('index.html', site({
       'index.html': '<script src="app.js"></script>', 'app.js': 'fetch("data/items.json")', 'data/items.json': '[{"img":"img/bread.png"}]', 'data/secret.json': '{"k":1}', 'img/bread.png': 'B', 'img/other.png': 'O',

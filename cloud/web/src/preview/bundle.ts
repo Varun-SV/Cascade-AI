@@ -811,9 +811,12 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   }
   if (code.trim()) {
     const texts = `${itself}\n${code}\n${told.join('\n')}`;
-    // Styles that a script puts in or changes for others, or takes out of a list.
     const inCode = namedBy(code, entry);
     const within = byParts(code);
+    // The entry is outside the search above. Serve its cached source, before
+    // bundling, only when a script or a file it reads names the document.
+    if (asked.has(entry) || inCode.exactly(entry) || byData(entry)) await loadText(entry);
+    // Styles that a script puts in or changes for others, or takes out of a list.
     for (const path of near.filter((p) => extension(p) === 'css')) if (asked.has(path) || within(path) || inCode.exactly(path) || byData(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);

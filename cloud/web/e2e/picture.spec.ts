@@ -284,6 +284,35 @@ test('grounds that stand still and never come do not cost the picture', async ({
   expect(without).toHaveLength(18);
 });
 
+test('document.write loads local scripts in parser order with their original URLs', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const files: Record<string, string> = {
+    'index.html': `<!doctype html><body><script>
+      window.log = [];
+      document.write('<textarea hidden><script src=helper.js><\\/script></textarea><scr', 'ipt data-note="a > b" src="./helper.js?a=1&amp;b=2#here"><\\/script>');
+      document.writeln('<SCRIPT SRC=second.js><\\/SCRIPT><iframe hidden></iframe>');
+    </script><script>document.body.append(document.title = [...log, frames.length, document.querySelector('textarea').value].join('|'))</script>`,
+    'helper.js': 'log.push(document.currentScript.src, document.currentScript.getAttribute("src"), document.currentScript.dataset.note)',
+    'second.js': 'log.push("second")',
+  };
+  const result = await page.evaluate(async (files) => {
+    const { bundlePage, checkPage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[]; blocked: string[] }>; outerPage: (html: string) => string } }).preview;
+    const { html } = await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) });
+    const frame = document.createElement('iframe');
+    frame.title = 'Preview';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.srcdoc = outerPage(html);
+    document.body.append(frame);
+    const { title, problems, blocked } = await checkPage(html, {});
+    return { title, problems, blocked };
+  }, files);
+  const title = 'https://site.invalid/helper.js?a=1&b=2#here|./helper.js?a=1&b=2#here|a > b|second|0|<script src=helper.js></script>';
+  expect(result).toEqual({ title, problems: [], blocked: [] });
+  await expect(page.frameLocator('iframe[title="Preview"]').frameLocator('iframe').locator('body')).toHaveText(title, { useInnerText: true });
+});
+
 test('snapshot counter styles cannot request unapproved symbols', async ({ page }) => {
   await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
   let requests = 0;
@@ -347,7 +376,7 @@ test('import.meta.resolve uses the original module URL and its import map', asyn
   await expect(page.frameLocator('iframe[title="Preview"]').frameLocator('iframe').locator('pre')).toHaveText('https://site.invalid/site/js/near.txt https://site.invalid/site/tasks/run.js?mode=dark#one ?second https://site.invalid/site/assets/cat.png?v=1 https://site.invalid/site/not-yet.js true');
 });
 
-test('module workers keep both URLs in a circular import, directly and inside another worker', async ({ page }) => {
+test('module workers keep URL identities in circular and computed imports, directly and inside another worker', async ({ page }) => {
   // A reply after module evaluation marks the end of each worker's messages.
   const files: Record<string, string> = {
     'index.html': `<!doctype html><body><script>
@@ -360,10 +389,23 @@ test('module workers keep both URLs in a circular import, directly and inside an
         worker.onerror = e => resolve(['error: ' + e.message]);
         worker.postMessage('done');
       });
-      Promise.all([run('loop.js?mode=dark'), run('nested.js')]).then(values => {
+      Promise.all([run('loop.js?mode=dark'), run('nested.js'), run('self.js'), run('self.js?mode=dark#first'), run('relay.js')]).then(values => {
         document.body.appendChild(document.createElement('pre')).textContent = JSON.stringify(values);
       });
     </script>`,
+    'self.js': `const me = import.meta.url;
+      export const instance = self.started = (self.started || 0) + 1;
+      export const url = me;
+      if (instance === 1) onmessage = async () => {
+        const same = await import(me);
+        const base = await import(me.split(/[?#]/)[0]);
+        const other = await import(new URL('#second', me));
+        postMessage([same.instance, base.instance, other.instance, new URL(other.url).hash, (await import(me)).instance]);
+        postMessage(null);
+      };`,
+    'relay.js': `const child = new Worker('self.js?mode=dark#first', { type: 'module' });
+      child.onmessage = e => postMessage(e.data);
+      onmessage = e => child.postMessage(e.data);`,
     'loop.js': 'import "./other.js"; postMessage(new URL(import.meta.url).search); onmessage = () => postMessage(null);',
     'other.js': 'import "./loop.js";',
     'nested.js': `const child = new Worker('loop.js?mode=dark', { type: 'module' });
@@ -383,7 +425,8 @@ test('module workers keep both URLs in a circular import, directly and inside an
     if (!address || typeof address === 'string') throw new Error('No worker fixture port');
     await page.goto(`http://127.0.0.1:${address.port}/index.html`);
     const native = JSON.parse(await page.locator('pre').innerText());
-    expect(native).toEqual([['', '?mode=dark'], ['', '?mode=dark']]);
+    expect(native).toEqual([['', '?mode=dark'], ['', '?mode=dark'],
+      [[1, 1, 2, '#second', 1]], [[1, 2, 3, '#second', 1]], [[1, 2, 3, '#second', 1]]]);
 
     await page.addScriptTag({ content: code });
     await page.evaluate(async (files) => {
@@ -470,8 +513,10 @@ test('files of the site answer as from a server, in the page and in a worker', a
   await page.goto('http://pictures.test/');
   await page.addScriptTag({ content: code });
   const ask = `async () => {
+  const source = await fetch('./index.html?template#copy');
+  const original = (await source.text()).startsWith('<!doctype html><body><script>/* data/more.csv */');
   const r = await fetch('data/list.json?v=1#x'); const at = (url) => url.replace('https://site.invalid', '');
-  const out = [r.status, r.statusText, r.type, at(r.url), at(r.clone().url), r.headers.get('content-length')];
+  const out = [source.status, original, r.status, r.statusText, r.type, at(r.url), at(r.clone().url), r.headers.get('content-length')];
   out.push((await (await fetch(new URL('more.csv', r.url))).text()), at((await fetch(new Request('data/list.json'))).url));
   const head = await fetch('data/list.json', { method: 'HEAD' }); out.push(head.status + ':' + (await head.text()).length);
   const c = new AbortController(); const given = fetch('data/list.json', { signal: c.signal }); c.abort(); out.push(await given.then(() => 'came', (e) => e.name));
@@ -496,7 +541,7 @@ test('files of the site answer as from a server, in the page and in a worker', a
     };
     return (await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {})).problems;
   }, ask);
-  expect(problems.filter((one) => !one.includes('no such file')).sort()).toEqual([expect.stringContaining(`page ${told}`), expect.stringContaining(`worker ${told}`)]);
+  expect(problems.filter((one) => !one.includes('no such file')).sort()).toEqual([expect.stringContaining(`page 200, true, ${told}`), expect.stringContaining(`worker 200, true, ${told}`)]);
 });
 
 test('a style of its own before one from an allowed host leaves that in force', async ({ page }) => {

@@ -416,6 +416,38 @@ function run(input: HarnessInput): void {
     if (file) return `${called(file)}#${drawn[2]!}`;
     return path === undefined ? value : writtenOn(this, small, value!) ?? called(path);
   };
+  // The parser starts a written script before the observer can change its address.
+  // Ask an inert template which opening tags are real (not comments or text), and
+  // replace only those. The surrounding markup can be part of a longer write.
+  const written = (html: string): string => {
+    if (!/<script[\s/]/i.test(html)) return html;
+    const mark = `${input.mark}-write`;
+    const start = /<script(?=[\s/])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+    const template = document.createElement('template');
+    template.innerHTML = html.replace(start, (tag, at: number) => `<script ${mark}="${at}"${tag.slice(7)}`);
+    const changed = new Map<number, string>();
+    for (const el of template.content.querySelectorAll(`script[${mark}][src]`)) {
+      const ref = getAttribute.call(el, 'src')!;
+      const url = asset(ref);
+      if (url === ref) continue;
+      const at = Number(getAttribute.call(el, mark));
+      el.removeAttribute(mark);
+      setAttribute.call(el, 'src', url);
+      setAttribute.call(el, input.mark, pathOf(ref)!);
+      setAttribute.call(el, `${input.mark}-as`, ref);
+      el.textContent = '';
+      changed.set(at, el.outerHTML.slice(0, -'</script>'.length));
+    }
+    return html.replace(start, (tag, at: number) => changed.get(at) ?? tag);
+  };
+  for (const name of ['write', 'writeln'] as const) {
+    const write = Document.prototype[name];
+    Document.prototype[name] = function (this: Document, ...parts: string[]): void {
+      if (this !== document) return write.apply(this, parts);
+      // The native write still passes the full result through the Trusted Types gate.
+      write.call(this, written(parts.map(String).join('')));
+    };
+  }
   // Only change the URL literals inserted by the bundler. The same string
   // written by the page can mean something else entirely.
   function insertURL(source: string, base: string, positions: readonly number[] | undefined, replacement: string): string {
@@ -498,10 +530,10 @@ function run(input: HarnessInput): void {
         const file = fileOf(path);
         if (input.loose || nests) files[key] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[key] = address(file.bytes, file.type);
       }
-      // Nested workers are started in another realm. Give them an entry blob
-      // for a new query or fragment, separate from the file used by imports.
-      const dependencies = new Map<string, string>();
-      if (nests) for (const base of Object.keys(files)) {
+      // New queries and fragments chosen inside a worker need distinct module
+      // identities. The fragment of this blob carries the requested site URL.
+      const dependencies = Object.keys(input.circles).length ? new Map<string, string>() : shared;
+      if (input.loose || nests) for (const base of Object.keys(files)) {
         if (/[?#]/.test(base) || entries[base]) continue;
         const path = pathOf(base);
         if (!path) continue;
@@ -509,7 +541,7 @@ function run(input: HarnessInput): void {
         if (!input.meta[base] && !input.circles[name]) continue;
         const file = fileOf(path);
         if (!file || file.type !== 'text/javascript') continue;
-        const source = insertURL(new TextDecoder().decode(file.bytes), base, input.meta[base], 'globalThis.cascadeWorkerURL');
+        const source = insertURL(new TextDecoder().decode(file.bytes), base, input.meta[base], 'globalThis.decodeURIComponent(import.meta.url.split("#")[1])');
         entries[base] = address(linked(source, map, dependencies, []), file.type);
       }
       return files;
@@ -552,10 +584,15 @@ function run(input: HarnessInput): void {
       return JSON.stringify(url);
       });
     };
-    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string; entries: Record<string, string> }): void => {
+    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string; entries: Record<string, string> }, entry?: string): void => {
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
       const to = (url: string): string => all[whole(url)] ?? all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
-      Object.defineProperty(self, 'cascadeWorkerURL', { value: own });
+      const moduleAt = (url: string): string => {
+        if (all[url]) return all[url]!;
+        const base = url.split(/[?#]/)[0]!;
+        const blob = parts.entries[base] ?? all[base];
+        return blob ? blob + '#' + encodeURIComponent(url) : url;
+      };
       // A worker has its own module URLs, without the document's import maps.
       Object.defineProperty(self, 'cascadeResolve', { value: (base: string) => (ref: unknown) => {
         const name = String(ref);
@@ -565,7 +602,13 @@ function run(input: HarnessInput): void {
       // It takes over the page's rules, and has no document that a frame could come into.
       const as = (x: string): string => x;
       (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
-      (self as unknown as { cascadeImport: (ref: unknown, base: string) => string }).cascadeImport = (ref, base) => { const name = String(ref); return /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name) ? to(new URL(name, base).href) : name; };
+      (self as unknown as { cascadeImport: (ref: unknown, base: string) => string }).cascadeImport = (ref, base) => {
+        const name = String(ref);
+        if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name)) return name;
+        const url = new URL(name, base).href;
+        // Only this worker imports its own entry blob. Its children have their own module maps.
+        return entry && url === own ? entry : moduleAt(url);
+      };
       // Where it is, by which many look for what lies beside them.
       try { Object.defineProperty(self, 'location', { value: new URL(own), configurable: true }); } catch { /* this browser does not let that be changed */ }
       const { importScripts, fetch: ask, Request: Asked, XMLHttpRequest: Older, Worker: Inner } = self;
@@ -573,7 +616,7 @@ function run(input: HarnessInput): void {
       if (Inner) self.Worker = new Proxy(Inner, { construct: (it, [url, how]: [unknown, WorkerOptions?], by) => {
         const real = whole(String(url));
         const module = how?.type === 'module';
-        const there = module && !all[real] ? parts.entries[real.split(/[?#]/)[0]!] ?? to(real) : to(real);
+        const there = module ? moduleAt(real) : to(real);
         if (there === real) return Reflect.construct(it, [url, how], by) as object;
         const begin = module ? `(${parts.start})(self, import(${JSON.stringify(there)}));` : `importScripts(${JSON.stringify(there)});`;
         const code = `(${parts.about})(self, ${JSON.stringify(all)}, ${JSON.stringify(real)}, ${JSON.stringify(site)}, ${parts.from}, ${JSON.stringify(parts)});\n${begin}`;
@@ -643,8 +686,9 @@ function run(input: HarnessInput): void {
       if (unable) return new Worker_(address('', 'text/javascript'));
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
-      const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from), entries })});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
+      const urlOfEntry = module ? JSON.stringify(address(code, 'text/javascript')) : 'undefined';
+      const begin = module ? `(${start})(self, import(${urlOfEntry}));` : code;
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(own)}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from), entries })}, ${urlOfEntry});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;
