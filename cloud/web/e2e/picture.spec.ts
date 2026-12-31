@@ -299,7 +299,7 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   await page.addScriptTag({ content: code });
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
-    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
+    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
     const { title, problems } = await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {});
     return { title, problems };
   }, script);
@@ -320,6 +320,10 @@ document.title = 'done: ' + done`);
 const read = async (what) => (await fetch(what)).text();
 const x = new XMLHttpRequest(); x.open('GET', document.getElementById('s').src, false); x.send();
 console.error([await read(document.querySelector('link').href), await read(document.querySelector('img').src), x.status].join(' '))`)).problems).toEqual([expect.stringContaining('p{color:red} <svg xmlns="http://www.w3.org/2000/svg"/> 200')]);
+  // Two files that are the same keep their own names.
+  expect((await look(`const [came, made] = [document.querySelector('img'), new Image()];
+made.src = 'dot.svg'; const own = made.src; made.setAttribute('src', 'same.svg');
+console.error([came.src, came.getAttribute('src'), own, made.src, made.getAttribute('src')].map((one) => one.split('/').pop()).join(' '))`)).problems).toEqual([expect.stringContaining('dot.svg dot.svg dot.svg same.svg same.svg')]);
   // By names that are put together: data and styles, asked for and imported.
   expect((await look(`const l = 'en-GB'.slice(0, 2);
 const asked = await (await fetch('lang/' + l + '.json')).json();
@@ -330,6 +334,33 @@ console.error([asked.hello, data.hello, getComputedStyle(document.body).padding]
   const { title, problems } = await look(`document.title = window.indexedDB ? 'kept' : 'not kept'`);
   expect(title).toBe('not kept');
   expect(problems).toEqual([expect.stringContaining('The preview has no database (IndexedDB)')]);
+});
+
+test('files of the site answer as from a server, in the page and in a worker', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const ask = `async () => {
+  const r = await fetch('data/list.json?v=1#x'); const at = (url) => url.replace('https://site.invalid', '');
+  const out = [r.status, r.statusText, r.type, at(r.url), at(r.clone().url), r.headers.get('content-length')];
+  out.push((await (await fetch(new URL('more.csv', r.url))).text()), at((await fetch(new Request('data/list.json'))).url));
+  const head = await fetch('data/list.json', { method: 'HEAD' }); out.push(head.status + ':' + (await head.text()).length);
+  const c = new AbortController(); const given = fetch('data/list.json', { signal: c.signal }); c.abort(); out.push(await given.then(() => 'came', (e) => e.name));
+  out.push(await new Promise((ok) => { const x = new XMLHttpRequest(); const seen = []; for (const e of ['loadstart', 'progress', 'load']) x.addEventListener(e, (v) => seen.push(e + v.loaded)); x.onloadend = () => ok([at(x.responseURL), x.getResponseHeader('Content-Length'), ...seen].join('+')); x.open('GET', 'data/list.json?v=2'); x.send(); }));
+  const gone = await fetch('data/none.json'); out.push(gone.status + ' ' + gone.statusText);
+  return out.join(', ');
+}`;
+  // As a real server answers, and Chromium tells it.
+  const told = '200, OK, basic, /data/list.json?v=1, /data/list.json?v=1, 9, a,b, /data/list.json, 200:0, AbortError, /data/list.json?v=2+9+loadstart0+progress9+load9, 404 Not Found';
+  const problems = await page.evaluate(async (ask) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ problems: string[] }> } }).preview;
+    const files: Record<string, string> = {
+      'index.html': `<!doctype html><body><script>/* data/more.csv */ (${ask})().then((x) => console.error('page ' + x)); new Worker('worker.js').onmessage = (e) => console.error('worker ' + e.data)</script>`,
+      'worker.js': `(${ask})().then(postMessage)`, 'data/list.json': '{"a":"b"}', 'data/more.csv': 'a,b',
+    };
+    return (await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {})).problems;
+  }, ask);
+  expect(problems.filter((one) => !one.includes('no such file')).sort()).toEqual([expect.stringContaining(`page ${told}`), expect.stringContaining(`worker ${told}`)]);
 });
 
 /** What only the browser itself can say how it looks. */

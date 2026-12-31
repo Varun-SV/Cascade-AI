@@ -209,6 +209,7 @@ function run(input: HarnessInput): void {
     for (let n = 0; n <= root.length; n++) if (known(from(n ? root.slice(0, root.length - n + 1) : []))) return from(n ? root.slice(0, root.length - n + 1) : []);
     return from([]);
   };
+  const kinds: Record<string, string> = { json: 'application/json', geojson: 'application/geo+json', csv: 'text/csv', tsv: 'text/tab-separated-values', xml: 'application/xml', svg: 'image/svg+xml', html: 'text/html', htm: 'text/html', md: 'text/markdown' };
   /** A file of the site with what it is: pictures and sounds as their bytes, for `fetch(…).then((r) => r.blob())`. */
   const fileOf = (path: string): { type: string; bytes: Uint8Array<ArrayBuffer> } | undefined => {
     let data = has(input.assets, path) ? input.assets[path]! : undefined;
@@ -216,30 +217,48 @@ function run(input: HarnessInput): void {
     if (data === undefined && !has(input.data, path)) for (const el of document.querySelectorAll(`[${input.mark}]`)) if (getAttribute.call(el, input.mark) === path) data ??= getAttribute.call(el, el.localName === 'link' ? 'href' : 'src') ?? undefined;
     const whole = data === undefined ? null : /^data:([^;,]+);base64,([^#]*)/.exec(data);
     if (whole) return { type: whole[1]!, bytes: Uint8Array.from(atob(whole[2]!), (c) => c.charCodeAt(0)) };
-    return has(input.data, path) ? { type: /json$/.test(path) ? 'application/json' : 'text/plain', bytes: new TextEncoder().encode(input.data[path]!) } : undefined;
+    return has(input.data, path) ? { type: kinds[/\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''] ?? 'text/plain', bytes: new TextEncoder().encode(input.data[path]!) } : undefined;
+  };
+  /** Where a file of the site says that it comes from: loaders look for others beside that. */
+  const addressOf = (path: string, asked: string): string => {
+    let search = '';
+    try { search = new URL(asked, document.baseURI).search; } catch { /* it has none then */ }
+    return input.site + path.split('/').map(encodeURIComponent).join('/') + search;
+  };
+  /** An answer as a server would have given it, from that address. It also runs in a worker, by itself. */
+  const from = (answer: Response, url: string): Response => {
+    const { clone } = answer;
+    const named = (one: Response): Response => Object.defineProperties(one, { url: { value: url }, type: { value: 'basic' }, clone: { value: () => named(clone.call(one)) } });
+    return named(answer);
   };
   const fetched = window.fetch?.bind(window);
-  window.fetch = (what: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const path = pathOf(typeof what === 'string' ? what : what instanceof URL ? what.href : what.url);
+  window.fetch = async (what: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const made = typeof what === 'object' && 'url' in what ? what : undefined;
+    const asked = made ? made.url : String(what);
+    const path = pathOf(asked);
     if (path === null && fetched) return fetched(what, init);
+    // It may be given up in the same breath.
+    await undefined;
+    (init?.signal ?? made?.signal)?.throwIfAborted();
     const file = path === null ? undefined : fileOf(path);
     if (!file) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
-    return Promise.resolve(new Response(file?.bytes ?? '', file ? { status: 200, headers: { 'content-type': file.type } } : { status: 404 }));
+    const only = /^head$/i.test(init?.method ?? made?.method ?? '');
+    return from(new Response(only ? null : file?.bytes ?? '', file ? { status: 200, statusText: 'OK', headers: { 'content-type': file.type, 'content-length': String(file.bytes.length) } } : { status: 404, statusText: 'Not Found' }), addressOf(path ?? '', asked));
   };
   // The older way to ask, which many games and libraries take.
   const ask = window.XMLHttpRequest?.prototype;
   if (ask) {
     const { open, send, abort, setRequestHeader, getResponseHeader, getAllResponseHeaders } = ask;
-    const own = new WeakMap<XMLHttpRequest, { path: string; now: boolean; type: string }>();
+    const own = new WeakMap<XMLHttpRequest, { path: string; url: string; only: boolean; now: boolean; type: string; size: number }>();
     const shown = ['readyState', 'status', 'statusText', 'response', 'responseText', 'responseURL'];
     const show = (x: XMLHttpRequest, all: Record<string, unknown>): void => { for (const [name, value] of Object.entries(all)) Object.defineProperty(x, name, { value, configurable: true }); };
-    const tellOf = (x: XMLHttpRequest, ...names: string[]): void => { for (const name of names) x.dispatchEvent(name === 'readystatechange' ? new Event(name) : new ProgressEvent(name)); };
+    const tellOf = (x: XMLHttpRequest, ...names: string[]): void => { const size = (own.get(x)?.type && own.get(x)?.size) || 0; for (const name of names) x.dispatchEvent(name === 'readystatechange' ? new Event(name) : new ProgressEvent(name, { lengthComputable: size > 0, loaded: size, total: size })); };
     ask.open = function (this: XMLHttpRequest, method: string, url: string | URL, later: unknown = true, user?: string | null, password?: string | null): void {
       const path = pathOf(String(url));
       own.delete(this);
       for (const name of shown) Reflect.deleteProperty(this, name);
       if (path === null) { open.call(this, method, url, Boolean(later), user, password); return; }
-      own.set(this, { path, now: !later, type: '' });
+      own.set(this, { path, url: addressOf(path, String(url)), only: /^head$/i.test(method), now: !later, type: '', size: 0 });
       show(this, { readyState: 1, status: 0, statusText: '', response: '', responseText: '', responseURL: '' });
       tellOf(this, 'readystatechange');
     };
@@ -250,7 +269,7 @@ function run(input: HarnessInput): void {
         if (own.get(this) !== mine) return; // given up, or used for another
         const file = fileOf(mine.path);
         if (!file) problem('missing', `XMLHttpRequest(${mine.path}): there is no such file, and no server in a preview`);
-        const bytes = file?.bytes ?? new Uint8Array();
+        const bytes = (!mine.only && file?.bytes) || new Uint8Array();
         const words = new TextDecoder().decode(bytes);
         const kind = this.responseType;
         let response: unknown = words;
@@ -258,18 +277,19 @@ function run(input: HarnessInput): void {
         if (kind === 'blob') response = new Blob([bytes], { type: file?.type ?? '' });
         if (kind === 'json') { try { response = JSON.parse(words); } catch { response = null; } }
         mine.type = file?.type ?? '';
-        show(this, { readyState: 4, status: file ? 200 : 404, statusText: file ? 'OK' : 'Not Found', response, responseText: words, responseURL: input.site + mine.path });
-        tellOf(this, 'readystatechange', 'load', 'loadend');
+        mine.size = file?.bytes.length ?? 0;
+        show(this, { readyState: 4, status: file ? 200 : 404, statusText: file ? 'OK' : 'Not Found', response, responseText: words, responseURL: mine.url });
+        tellOf(this, 'readystatechange', ...(mine.now ? [] : ['progress']), 'load', 'loadend');
       };
-      if (mine.now) answer(); else setTimeout(answer, 0);
+      if (mine.now) answer(); else { tellOf(this, 'loadstart'); setTimeout(answer, 0); }
     };
     ask.abort = function (this: XMLHttpRequest): void { if (own.delete(this)) { show(this, { readyState: 0 }); tellOf(this, 'abort', 'loadend'); } else abort.call(this); };
     ask.setRequestHeader = function (this: XMLHttpRequest, name: string, value: string): void { if (!own.has(this)) setRequestHeader.call(this, name, value); };
-    ask.getResponseHeader = function (this: XMLHttpRequest, name: string): string | null { const mine = own.get(this); return mine ? (/^content-type$/i.test(name) && mine.type ? mine.type : null) : getResponseHeader.call(this, name); };
-    ask.getAllResponseHeaders = function (this: XMLHttpRequest): string { const mine = own.get(this); return mine ? (mine.type ? `content-type: ${mine.type}\r\n` : '') : getAllResponseHeaders.call(this); };
+    ask.getResponseHeader = function (this: XMLHttpRequest, name: string): string | null { const mine = own.get(this); return mine ? (mine.type ? ({ 'content-type': mine.type, 'content-length': String(mine.size) } as Record<string, string>)[name.toLowerCase()] ?? null : null) : getResponseHeader.call(this, name); };
+    ask.getAllResponseHeaders = function (this: XMLHttpRequest): string { const mine = own.get(this); return mine ? (mine.type ? `content-length: ${mine.size}\r\ncontent-type: ${mine.type}\r\n` : '') : getAllResponseHeaders.call(this); };
     // It would make a document of a text without the gate above.
-    const kinds = Object.getOwnPropertyDescriptor(ask, 'responseType');
-    if (kinds?.set && kinds.get) Object.defineProperty(ask, 'responseType', { get: kinds.get, set(this: XMLHttpRequest, kind: unknown) { const name = `${kind}`; if (name !== 'document') kinds.set!.call(this, name); }, configurable: false });
+    const taken = Object.getOwnPropertyDescriptor(ask, 'responseType');
+    if (taken?.set && taken.get) Object.defineProperty(ask, 'responseType', { get: taken.get, set(this: XMLHttpRequest, kind: unknown) { const name = `${kind}`; if (name !== 'document') taken.set!.call(this, name); }, configurable: false });
     Object.defineProperty(ask, 'responseXML', { value: null, configurable: false });
   }
   /** An address of a file of the site as what the file is. Any other stays. */
@@ -308,13 +328,24 @@ function run(input: HarnessInput): void {
     const front = path === null ? undefined : input.drawings[path];
     return front && at + 1 < value.length ? `#${front}${value.slice(at + 1)}` : value;
   };
-  const given = (el: Element, name: string, value: string): string => (el instanceof SVGUseElement ? drawingOf(value) : name === 'srcset' ? assetsIn(value) : asset(value));
+  /** What an element was given last, by name: two files may be the same, and one address would not tell which it is. */
+  const lastOf = new WeakMap<Element, Map<string, { url: string; path: string }>>();
+  const given = (el: Element, name: string, value: string): string => {
+    if (el instanceof SVGUseElement) return drawingOf(value);
+    if (name === 'srcset') return assetsIn(value);
+    const url = asset(value);
+    if (url !== value) lastOf.set(el, (lastOf.get(el) ?? new Map<string, { url: string; path: string }>()).set(name, { url, path: pathOf(value)! }));
+    return url;
+  };
   /** The file that an address was made of: a script that asks which picture is there is told by name (`img.src.includes('off.png')`). */
   const files = new Map(Object.entries(input.assets).map(([path, url]) => [url, path]));
   const fileIn = (value: string): string | undefined => (value.startsWith('data:') ? files.get(value.split('#')[0]!) : undefined);
   /** The file an element has there. What the page came with is named on the element itself. */
-  const fileOn = (el: Element, name: string, value: string): string | undefined =>
-    fileIn(value) ?? (value.startsWith('data:') && (name === 'src' || name === 'href') ? getAttribute.call(el, input.mark) ?? undefined : undefined);
+  const fileOn = (el: Element, name: string, value: string): string | undefined => {
+    if (!value.startsWith('data:')) return undefined;
+    const last = lastOf.get(el)?.get(name);
+    return last?.url === value ? last.path : (name === 'src' || name === 'href' ? getAttribute.call(el, input.mark) : null) ?? fileIn(value);
+  };
   const forget = (el: Element, name: string): void => { if (name === 'src' || name === 'href') el.removeAttribute(input.mark); };
   for (const [{ prototype }, name] of takers) {
     const own = Object.getOwnPropertyDescriptor(prototype, name);
@@ -420,7 +451,7 @@ function run(input: HarnessInput): void {
       }
       return JSON.stringify(url);
     });
-    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest }, all: Record<string, string>, own: string): void => {
+    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest }, all: Record<string, string>, own: string, site: string, named: typeof from): void => {
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
       const to = (url: string): string => all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
       // It takes over the page's rules, and has no document that a frame could come into.
@@ -432,14 +463,23 @@ function run(input: HarnessInput): void {
       const { importScripts, fetch: ask, Request: Asked, XMLHttpRequest: Older } = self;
       if (importScripts) self.importScripts = (...urls) => { importScripts.apply(self, urls.map((url) => to(String(url)))); };
       if (Asked) self.Request = new Proxy(Asked, { construct: (it, [what, ...how]: unknown[], by) => Reflect.construct(it, [Asked.prototype.isPrototypeOf(what as object) ? what : whole(String(what)), ...how], by) as object });
-      if (ask) self.fetch = (what, init) => {
-        if (!Asked?.prototype.isPrototypeOf(what as object)) return ask.call(self as never, to(String(what)), init);
-        const { url } = what as Request;
-        return ask.call(self as never, to(url) === url ? what : new Asked(to(url), what as Request), init);
+      if (ask) self.fetch = async (what, init) => {
+        const made = Asked?.prototype.isPrototypeOf(what as object) ? what as Request : undefined;
+        const url = whole(made ? made.url : String(what)).split('#')[0]!;
+        const there = to(url);
+        const only = /^head$/i.test(init?.method ?? made?.method ?? '');
+        if (there === url && !url.startsWith(site)) return ask.call(self as never, made ?? url, init);
+        if (there === url) return named(new Response(only ? null : '', { status: 404, statusText: 'Not Found' }), url);
+        const answer = await ask.call(self as never, made && Asked && !only ? new Asked(there, made) : there, only ? undefined : init);
+        return named(only ? new Response(null, answer) : answer, url);
       };
       if (Older) {
         const { open } = Older.prototype;
-        Older.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...how: unknown[]) { (open as (...all: unknown[]) => void).call(this, method, to(String(url)), ...how); } as typeof open;
+        const at = Object.getOwnPropertyDescriptor(Older.prototype, 'responseURL')?.get;
+        Older.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...how: unknown[]) {
+          const real = whole(String(url)).split('#')[0]!;
+          if (at) Object.defineProperty(this, 'responseURL', { get: () => { const said = at.call(this) as string; return said && to(real) !== real ? real : said; }, configurable: true });
+          (open as (...all: unknown[]) => void).call(this, method, to(String(url)), ...how); } as typeof open;
       }
     };
     /** What the page says to a module that is not there yet, is said to it once it is. */
@@ -465,7 +505,7 @@ function run(input: HarnessInput): void {
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
       const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!) + (/[?#].*$/s.exec(String(url))?.[0] ?? ''))});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!) + (/[?#].*$/s.exec(String(url))?.[0] ?? ''))}, ${JSON.stringify(input.site)}, ${from});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;
